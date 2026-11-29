@@ -15,4 +15,4 @@
 
 ### Security
 
-- An agent's own token can no longer open its memory to read through the memory-read opt-in routes.
+- The memory-read opt-in routes now require the agent's owner or an admin, like the other agent settings routes.
