@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from tests.test_agent_registry import feeds_client  # noqa: F401
+from test_agent_registry import feeds_client  # noqa: F401
 
 
 @pytest.mark.asyncio

@@ -11,7 +11,7 @@ from tinyagentos.native_agent_identity import (
     ensure_native_agent_identity,
     token_path,
 )
-from tests.test_native_agent_identity import _ensure, _stores
+from test_native_agent_identity import _ensure, _stores
 
 
 async def _native_rows(registry, data_dir):
