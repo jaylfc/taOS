@@ -223,7 +223,7 @@ class TestRootLoggerRestoredBetweenTests:
         then calls the same restore helper the fixture uses, and asserts the
         state matches the snapshot.
         """
-        from tests.conftest import _save_root_logger_state, _restore_root_logger_state
+        from conftest import _save_root_logger_state, _restore_root_logger_state
         from tinyagentos.app import create_app
 
         root = logging.getLogger()
@@ -251,7 +251,7 @@ class TestRootLoggerRestoredBetweenTests:
         After restoring root to WARNING via setLevel(), the child's cache
         must be invalidated so isEnabledFor(INFO) returns False.
         """
-        from tests.conftest import _save_root_logger_state, _restore_root_logger_state
+        from conftest import _save_root_logger_state, _restore_root_logger_state
 
         root = logging.getLogger()
         # Ensure root starts at INFO so child caches INFO as enabled
