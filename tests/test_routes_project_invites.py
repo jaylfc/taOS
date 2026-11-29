@@ -1620,6 +1620,12 @@ async def test_pending_mine_returns_owners_invites(client, app):
     )
     try:
         pid = await _create_project(client, slug="mine-proj")
+
+        # Pre-fix baseline on dev: no invites yet -> empty list, not 404.
+        resp = await client.get("/api/agents/invites/pending/mine")
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == [], resp.text
+
         mint_resp = await client.post(
             f"/api/projects/{pid}/invites",
             json={"scopes": ["a2a_send"], "approval_mode": "auto"},
