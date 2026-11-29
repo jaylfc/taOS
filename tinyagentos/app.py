@@ -228,6 +228,23 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.registry import AppRegistry
 
     data_dir = resolve_data_dir(data_dir)
+    # The controller never writes under the program directory: every
+    # writable path lives under the data dir (or an explicit env var such
+    # as TAOS_MODELS_ROOT). Fail fast with a clear message if the data dir
+    # itself cannot be written, instead of crashing deep into startup.
+    data_dir = Path(data_dir)
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Refusing to start: data directory {data_dir} is not writable "
+            f"({exc}). Set TAOS_DATA_DIR to a writable directory."
+        ) from exc
+    if not os.access(data_dir, os.W_OK):
+        raise RuntimeError(
+            f"Refusing to start: data directory {data_dir} is not writable. "
+            f"Set TAOS_DATA_DIR to a writable directory."
+        )
     # Root the process-global taosmd agent registry at the app's resolved
     # data_dir so every consumer (the /api/agents/deploy route, the v2 persona
     # startup migration, CLI entry points) registers into a single source of
@@ -1145,15 +1162,14 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # See docs/design/framework-agnostic-runtime.md.
         app.state.agent_workspaces_dir.mkdir(parents=True, exist_ok=True)
         app.state.agent_memory_dir.mkdir(parents=True, exist_ok=True)
-        app.state.models_dir = data_dir / "models"
-        app.state.models_dir.mkdir(parents=True, exist_ok=True)
-        # Shared model layout root (~/models/<backend>/<family>/<id>/...)
-        # — the new home for everything backend installers download.
-        # Kept distinct from the legacy data/models scan target so old
-        # files there still get discovered.
+        # Model files live under the data dir, never under the install
+        # tree (read-only on update-installed releases). The shared
+        # installers' root is the same tree; override it with
+        # TAOS_MODELS_ROOT when models live elsewhere.
         from tinyagentos.installers.model_paths import models_root
-        app.state.models_root = models_root()
-        app.state.models_root.mkdir(parents=True, exist_ok=True)
+        app.state.models_dir = models_root(data_dir)
+        app.state.models_root = app.state.models_dir
+        app.state.models_dir.mkdir(parents=True, exist_ok=True)
         app.state.torrent_settings_store = torrent_settings_store
 
         # Ensure the local token file exists before any request can arrive.

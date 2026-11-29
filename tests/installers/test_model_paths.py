@@ -1,9 +1,7 @@
 """Tests for the shared model-layout path helpers."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -79,30 +77,25 @@ class TestModelsRoot:
         monkeypatch.setenv("TAOS_MODELS_ROOT", str(tmp_path / "alt"))
         assert models_root() == tmp_path / "alt"
 
-    def test_default_is_install_dir_relative(self, monkeypatch):
-        """Default must be derived from where the code lives (parents[2] of
-        tinyagentos/installers/model_paths.py = the install/repo root), not
-        $HOME — this is the fix for the startup crash where a stale
-        service-account HOME pointed at the pre-move /opt/tinyagentos dir.
+    def test_default_is_home_based(self, monkeypatch):
+        """No install-tree fallback: the default never lands under the
+        program directory, which is read-only on update-installed releases.
         """
         monkeypatch.delenv("TAOS_MODELS_ROOT", raising=False)
-        import tinyagentos.installers.model_paths as model_paths_mod
+        assert models_root() == Path.home() / "models"
 
-        expected_root = Path(model_paths_mod.__file__).resolve().parents[2]
-        assert models_root() == expected_root / "models"
-
-    def test_default_does_not_depend_on_home(self, monkeypatch, tmp_path):
-        """Pinning the bug: even with a bogus/unwritable $HOME, models_root()
-        must still resolve under the install dir, not under that bogus home.
-        """
+    def test_data_dir_argument(self, monkeypatch, tmp_path):
+        """With a data dir supplied, the root lives under the data dir so
+        every writable path stays out of the install tree."""
         monkeypatch.delenv("TAOS_MODELS_ROOT", raising=False)
-        bogus_home = tmp_path / "stale-home-that-does-not-exist"
-        monkeypatch.setenv("HOME", str(bogus_home))
+        assert models_root(tmp_path) == tmp_path / "models"
+        assert models_root(tmp_path / "nested") == tmp_path / "nested" / "models"
 
-        root = models_root()
-
-        assert str(bogus_home) not in str(root)
+    def test_data_dir_argument_yields_relative_path(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("TAOS_MODELS_ROOT", raising=False)
+        root = models_root(tmp_path)
         assert root.name == "models"
+        assert str(Path.home()) not in str(root)
 
 
 class TestFilenameFromUrl:
