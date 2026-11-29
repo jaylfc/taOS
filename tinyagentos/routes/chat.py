@@ -658,7 +658,14 @@ def caller_can_read_channel(request: Request, channel: dict) -> bool:
         # A per-agent token reads only the channels its own agent is a member of.
         return str(bound) in [str(m) for m in members]
     uid = getattr(request.state, "user_id", None)
-    return bool(uid) and str(uid) in members
+    if not uid:
+        return False
+    if str(uid) in members:
+        return True
+    # An agent DM lists the literal "user" as a member; the agent's registry
+    # owner is recorded on the channel (migrations/agent_dm_owner.py).
+    owner = (channel.get("settings") or {}).get("owner_user_id")
+    return bool(owner) and "user" in members and str(owner) == str(uid)
 
 
 def channel_read_denied(request: Request, channel: dict) -> JSONResponse | None:
@@ -1165,8 +1172,10 @@ async def search_messages(
         if uid is None:
             readable_channel_ids = []
         else:
-            member_channels = await ch_store.list_channels(member_id=str(uid))
-            readable_channel_ids = [c["id"] for c in member_channels if caller_can_read_channel(request, c)]
+            # caller_can_read_channel decides per channel (member, or the agent
+            # DM's recorded owner), so filter the full list rather than a LIKE.
+            all_channels = await ch_store.list_channels()
+            readable_channel_ids = [c["id"] for c in all_channels if caller_can_read_channel(request, c)]
 
     # If a specific channel_id was requested, intersect with readable
     if channel_id is not None:
