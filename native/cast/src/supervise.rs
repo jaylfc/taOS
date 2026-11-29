@@ -79,7 +79,7 @@ pub fn tvpipe_args(to: &str, size: &str, fps: u32) -> Vec<String> {
     .collect()
 }
 
-fn wallpaper_path(size: &str) -> Option<String> {
+pub fn wallpaper_path(size: &str) -> Option<String> {
     let o = Command::new("taos-wallpaper")
         .args(["path", "--size", size])
         .output()
@@ -333,7 +333,12 @@ fn close_code(dir: &Path, kids: &mut [(String, Child)]) {
 
 /// Waits for EOF on stdin (the supervisor closed or lost its end) and restores.
 pub fn watchdog() -> Result<(), String> {
-    let dir = state::dir()?;
+    watchdog_in(&state::dir()?)
+}
+
+/// The same watchdog for another engine's state directory.
+pub fn watchdog_in(dir: &Path) -> Result<(), String> {
+    let dir = dir.to_path_buf();
     let mut sink = [0u8; 64];
     let mut stdin = std::io::stdin();
     while stdin.read(&mut sink).map(|n| n > 0).unwrap_or(false) {}
