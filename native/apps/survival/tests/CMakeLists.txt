@@ -15,12 +15,28 @@ add_test(NAME apps_tst_survival_engine COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PL
          TAOS_SURVIVAL_ALLOW_FILE_URLS=1 $<TARGET_FILE:tst_survival_engine>)
 set_tests_properties(apps_tst_survival_engine PROPERTIES TIMEOUT 300)
 
+add_executable(tst_survival_packs tst_survival_packs.cpp)
+target_link_libraries(tst_survival_packs PRIVATE taos_survival_core Qt6::Test)
+target_include_directories(tst_survival_packs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(tst_survival_packs PRIVATE SURVIVAL_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../catalog" SURVIVAL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+taos_survival_rpath(tst_survival_packs)
+add_test(NAME apps_tst_survival_packs COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen
+         TAOS_SURVIVAL_ALLOW_FILE_URLS=1 $<TARGET_FILE:tst_survival_packs>)
+set_tests_properties(apps_tst_survival_packs PROPERTIES TIMEOUT 300)
+
+add_executable(tst_survival_gear tst_survival_gear.cpp)
+target_link_libraries(tst_survival_gear PRIVATE taos_survival_core Qt6::Test)
+target_compile_definitions(tst_survival_gear PRIVATE SURVIVAL_CLI="$<TARGET_FILE:taos-survival-cli>" SURVIVAL_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../catalog" SURVIVAL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+add_dependencies(tst_survival_gear taos-survival-cli)
+taos_survival_rpath(tst_survival_gear)
+add_test(NAME apps_tst_survival_gear COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_survival_gear>)
+set_tests_properties(apps_tst_survival_gear PROPERTIES TIMEOUT 120)
+
 if(PYTHON3)
   add_executable(tst_survival_ui tst_survival_ui.cpp fakemesh.h)
   target_link_libraries(tst_survival_ui PRIVATE taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml taos_survival_faces)
   target_include_directories(tst_survival_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests)
-  target_compile_definitions(tst_survival_ui PRIVATE FAKE_APPS_PY="${CMAKE_SOURCE_DIR}/tests/fake_apps_controller.py"
-                             MESH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+  target_compile_definitions(tst_survival_ui PRIVATE SURVIVAL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data" MESH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures" FAKE_APPS_PY="${CMAKE_SOURCE_DIR}/tests/fake_apps_controller.py")
   taos_apps_use_common(tst_survival_ui)
   set(_files)
   foreach(f ${TAOS_SURVIVAL_QML})
@@ -35,8 +51,8 @@ if(PYTHON3)
            XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/home_ui/config TMPDIR=${CMAKE_CURRENT_BINARY_DIR}
            TAOS_APPEARANCE_MIRROR_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_ui/mirror
            TAOS_SYSTEM_APPEARANCE=${CMAKE_CURRENT_BINARY_DIR}/home_ui/etc-appearance.json
-           TAOS_SYSTEM_THEME_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_ui/system-themes TAOS_SURVIVAL_NO_SYSTEMCTL=1
-           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_survival_ui>)
+           TAOS_SYSTEM_THEME_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_ui/system-themes
+           TAOS_SURVIVAL_NO_SYSTEMCTL=1 TAOS_SURVIVAL_ALLOW_FILE_URLS=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_survival_ui>)
   set_tests_properties(apps_tst_survival_ui PROPERTIES TIMEOUT 300)
 endif()
 
@@ -52,3 +68,26 @@ add_test(NAME apps_tst_survival_mesh COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLAT
          XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_mesh HOME=${CMAKE_CURRENT_BINARY_DIR}/home_mesh TMPDIR=${CMAKE_CURRENT_BINARY_DIR}
          $<TARGET_FILE:tst_survival_mesh>)
 set_tests_properties(apps_tst_survival_mesh PROPERTIES TIMEOUT 300)
+
+# Moving a board between networks: the sequence and its order, against the same stand-in engines.
+add_executable(tst_survival_switch tst_survival_switch.cpp fakemesh.h)
+target_link_libraries(tst_survival_switch PRIVATE taos_survival_faces Qt6::Test)
+target_include_directories(tst_survival_switch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(tst_survival_switch PRIVATE MESH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+taos_survival_rpath(tst_survival_switch)
+add_test(NAME apps_tst_survival_switch COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen TAOS_SURVIVAL_NO_SYSTEMCTL=1
+         XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_switch HOME=${CMAKE_CURRENT_BINARY_DIR}/home_switch TMPDIR=${CMAKE_CURRENT_BINARY_DIR}
+         $<TARGET_FILE:tst_survival_switch>)
+set_tests_properties(apps_tst_survival_switch PROPERTIES TIMEOUT 300)
+
+# Stand-in engines for pictures (shots.sh) and for running the app without radios. Never installed.
+add_executable(fake-survival-engines fake_engines_main.cpp fakemesh.h)
+target_link_libraries(fake-survival-engines PRIVATE Qt6::Test Qt6::Network Qt6::Core)
+target_include_directories(fake-survival-engines PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(fake-survival-engines PRIVATE MESH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
+# Writes the test ZIM and PMTiles into a folder, for pictures. Never installed.
+add_executable(make-survival-fixture-packs make_fixture_packs.cpp fixtures.h)
+target_link_libraries(make-survival-fixture-packs PRIVATE taos_survival_core)
+target_include_directories(make-survival-fixture-packs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+taos_survival_rpath(make-survival-fixture-packs)

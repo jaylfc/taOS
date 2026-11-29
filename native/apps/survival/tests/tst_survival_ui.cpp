@@ -58,6 +58,7 @@ private Q_SLOTS:
         qputenv("XDG_CONFIG_HOME", (r + u"/config"_s).toUtf8());
         qputenv("TAOS_SURVIVAL_DIR", (r + u"/survival"_s).toUtf8());
         qputenv("TAOS_REDUCE_MOTION", "1");
+        qputenv("TAOS_SURVIVAL_CATALOG_URL", QByteArray("file://") + SURVIVAL_TEST_DATA + "/opds");
         QDir().mkpath(r + u"/survival/packs"_s);
         QVERIFY(Fixture::writeZim(r + u"/survival/packs/lib.zim"_s));
         QVERIFY(Fixture::writePmtiles(r + u"/survival/packs/area.pmtiles"_s));
@@ -127,16 +128,26 @@ private Q_SLOTS:
         QTest::qWait(150);
         QVERIFY(!m_win->grabWindow().isNull());
     }
-    void packs_page_lists_the_catalogue_and_the_installed_pack()
+    void packs_page_lists_installed_and_browses_the_catalogue()
     {
         section("library");
-        m_win->findChild<QObject *>(u"x"_s);   // (nothing: the Packs view is a mode of the Library page)
         auto *page = byName(m_win, u"page-library"_s);
         QVERIFY(page);
         page->setProperty("mode", u"packs"_s);
-        QTest::qWait(200);
+        QTest::qWait(250);
         QVERIFY(findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"pack-local-lib"_s && i->isVisible(); }));
-        QVERIFY(findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"pack-wikipedia-medicine-mini"_s && i->isVisible(); }));
+        // Browse shows what the catalogue offers (a fixture feed), with the https-less entries already dropped
+        auto *browser = byName(m_win, u"packBrowser"_s);
+        QVERIFY(browser);
+        browser->setProperty("tab", u"browse"_s);
+        QVERIFY(waitFor([&] { return findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"result-kiwix:wikipedia_en_all_nopic_2026-06"_s && i->isVisible(); }) != nullptr; }, 6000));
+        QVERIFY(findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"result-kiwix:libretexts.org_en_math_2026-01"_s && i->isVisible(); }));
+        QVERIFY(!findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName().contains(u"evil"_s); }));
+        for (const char *t : {"collections", "maps", "learn", "models", "installed"}) {
+            browser->setProperty("tab", QString::fromLatin1(t));
+            QTest::qWait(150);
+            QVERIFY(!m_win->grabWindow().isNull());
+        }
         page->setProperty("mode", u"read"_s);
     }
     void map_opens_the_map_pack_and_taostak_shows_radios_and_messages()
@@ -182,15 +193,15 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(page, "back");
         qunsetenv("TAOS_SURVIVAL_DEMO");
         const int plans = m_fw->count(u"POST"_s, u"/v1/flash/plan"_s), runs = m_fw->count(u"POST"_s, u"/v1/flash/run"_s);
-        const QStringList args{u"--section"_s, u"taostak"_s, u"--tak-view"_s, u"firmware"_s, u"--demo"_s, u"fwstep=result;typed=Heltec V3"_s};
+        const QStringList args{u"--section"_s, u"taostak"_s, u"--tak-view"_s, u"switch:/dev/ttyUSB0"_s, u"--demo"_s, u"swstep=review;swgo=run;typed=Heltec V3"_s};
         QMetaObject::invokeMethod(m_win, "applyArgs", Q_ARG(QVariant, args));
         QTest::qWait(1500);
         QCOMPARE(m_fw->count(u"POST"_s, u"/v1/flash/plan"_s), plans);   // not even a plan
         QCOMPARE(m_fw->count(u"POST"_s, u"/v1/flash/run"_s), runs);
         QMetaObject::invokeMethod(page, "back");
-        // with the switch the screens can be scripted for pictures, but a result still needs the plan first
+        // with the switch the screens can be scripted for pictures: a plan is asked for, a flash never is unless swgo says so
         qputenv("TAOS_SURVIVAL_DEMO", "1");
-        const QStringList planArgs{u"--section"_s, u"taostak"_s, u"--tak-view"_s, u"firmware"_s, u"--demo"_s, u"fwstep=plan"_s};
+        const QStringList planArgs{u"--section"_s, u"taostak"_s, u"--tak-view"_s, u"switch:/dev/ttyUSB0"_s, u"--demo"_s, u"swstep=review"_s};
         QMetaObject::invokeMethod(m_win, "applyArgs", Q_ARG(QVariant, planArgs));
         QTRY_VERIFY_WITH_TIMEOUT(m_fw->count(u"POST"_s, u"/v1/flash/plan"_s) == plans + 1, 5000);
         QCOMPARE(m_fw->count(u"POST"_s, u"/v1/flash/run"_s), runs);
@@ -276,6 +287,8 @@ private Q_SLOTS:
         QTest::qWait(250);
         QVERIFY(visibleByName(m_win, u"radio-!28af67cc"_s));
         QVERIFY(visibleByName(m_win, u"firmwareRow"_s));
+        QVERIFY(visibleByName(m_win, u"reticulumComing"_s));         // Reticulum is shown as coming, with what it needs
+        QVERIFY(!visibleByName(m_win, u"firmwareChip"_s));           // this radio has not reported a firmware version: none is shown
         QVERIFY(waitFor([&] { return visibleByName(m_win, u"device-row-/dev/ttyACM0"_s) != nullptr; }, 5000));
         QVERIFY(visibleByName(m_win, u"connect-/dev/ttyACM0"_s)->isEnabled());   // offered, never pressed here
         QCOMPARE(m_mesh->count(u"radios.connect"_s), 0);
@@ -308,14 +321,16 @@ private Q_SLOTS:
         open("firmware", QString());
         QVERIFY(waitFor([&] { return visibleByName(m_win, u"fw-meshcore|heltec-v3"_s) != nullptr; }, 5000));
         QVERIFY(waitFor([&] { return visibleByName(m_win, u"device-usb-10c4-ea60-SN1-1-1"_s) != nullptr; }, 5000));
-        QMetaObject::invokeMethod(visibleByName(m_win, u"switch-usb-10c4-ea60-SN1-1-1"_s), "clicked");
-        QTest::qWait(250);
-        auto *choice = visibleByName(m_win, u"choice-meshtastic:heltec-v3:2.7.26.54e0d8d"_s);
+        QMetaObject::invokeMethod(visibleByName(m_win, u"switch-usb-10c4-ea60-SN1-1-1"_s), "clicked");   // opens the Switch network page
+        QVERIFY(waitFor([&] { return visibleByName(m_win, u"choice-meshcore:heltec-v3:1.18.0:usb"_s) != nullptr; }, 5000));
+        QVERIFY(visibleByName(m_win, u"choice-reticulum"_s));                         // shown as coming, not clickable
+        QVERIFY(!visibleByName(m_win, u"choice-rnode:heltec-v3:1.86"_s));             // no Reticulum driver: no RNode flash offered
+        auto *choice = visibleByName(m_win, u"choice-meshcore:heltec-v3:1.18.0:usb"_s);
         QVERIFY(choice);
         QMetaObject::invokeMethod(choice, "clicked");
         QVERIFY(waitFor([&] { return visibleByName(m_win, u"confirmField"_s) != nullptr; }, 5000));
         auto *typed = visibleByName(m_win, u"confirmField"_s);
-        auto *flash = visibleByName(m_win, u"flashButton"_s);
+        auto *flash = visibleByName(m_win, u"switchButton"_s);
         QVERIFY(flash && !flash->isEnabled());
         typed->setProperty("text", u"heltec v3"_s);
         QTest::qWait(100);
@@ -416,13 +431,38 @@ private Q_SLOTS:
         QVERIFY(provider.requestImage(u"local-lib/index"_s, &size, QSize()).isNull());   // not an image
         QVERIFY(provider.requestImage(u"other-pack/I/drop.png"_s, &size, QSize()).isNull());
     }
-    void kit_lists_the_templates()
+    void kit_is_a_gear_manager_with_a_devices_kind()
     {
         section("kit");
         QVERIFY(visibleByName(m_win, u"page-kit"_s));
-        QVERIFY(waitFor([&] { return visibleByName(m_win, u"kit-pocket"_s) != nullptr; }));
-        QVERIFY(visibleByName(m_win, u"kit-laptop"_s));
+        QVERIFY(visibleByName(m_win, u"readiness"_s));
+        QVERIFY(visibleByName(m_win, u"kit-devices"_s));
+        auto *gear = m_backend->gear();
+        QVERIFY(gear);
+        // starting from a list makes a kit with every line at zero; filling an item changes the readiness
+        QString id;
+        QMetaObject::invokeMethod(gear, "createFromScenario", Q_RETURN_ARG(QString, id), Q_ARG(QString, u"first-aid"_s), Q_ARG(QString, QString()), Q_ARG(bool, false));
+        QVERIFY(!id.isEmpty());
+        QTest::qWait(200);
+        QVERIFY(visibleByName(m_win, u"kit-"_s + id));
+        QCOMPARE(gear->property("selected").toString(), id);
         QVERIFY(!m_win->grabWindow().isNull());
+        QMetaObject::invokeMethod(gear, "runAudit", Q_ARG(QString, u"first-aid"_s));
+        QCOMPARE(gear->property("audit").toMap().value(u"score"_s).toInt(), 0);
+        QVariantMap item{{u"name"_s, u"Scissors"_s}, {u"category"_s, u"firstaid"_s}, {u"qty"_s, u"1"_s}, {u"unit"_s, u"pcs"_s}, {u"expires"_s, u"not a date"_s}};
+        QString err;
+        QMetaObject::invokeMethod(gear, "saveItem", Q_RETURN_ARG(QString, err), Q_ARG(QVariantMap, item));
+        QVERIFY(!err.isEmpty());   // a bad date is refused in words
+        item[u"expires"_s] = u"2099-01-01"_s;
+        QMetaObject::invokeMethod(gear, "saveItem", Q_RETURN_ARG(QString, err), Q_ARG(QVariantMap, item));
+        QVERIFY2(err.isEmpty(), qPrintable(err));
+        QVERIFY(gear->property("audit").toMap().value(u"score"_s).toInt() > 0);
+        QMetaObject::invokeMethod(gear, "select", Q_ARG(QString, u"devices"_s));
+        QTest::qWait(200);
+        QVERIFY(waitFor([&] { return visibleByName(m_win, u"kit-pocket"_s) != nullptr; }));   // the device checks are the Devices kind
+        QVERIFY(!m_win->grabWindow().isNull());
+        QMetaObject::invokeMethod(gear, "select", Q_ARG(QString, QString()));
+        QMetaObject::invokeMethod(gear, "removeKit", Q_ARG(QString, id));
     }
     void keyboard_switches_sections()
     {

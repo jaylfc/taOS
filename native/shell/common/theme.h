@@ -50,6 +50,8 @@ class Theme : public QObject {
     Q_PROPERTY(QColor glassTint READ glassTint NOTIFY changed)
     Q_PROPERTY(QColor glassVeil READ glassVeil NOTIFY changed)
     Q_PROPERTY(QColor glassStroke READ glassStroke NOTIFY changed)
+    // Colour of drop shadows under menus and panels (opaque; the caller sets the opacity).
+    Q_PROPERTY(QColor shadow READ shadow NOTIFY changed)
     Q_PROPERTY(QColor glassHighlight READ glassHighlight NOTIFY changed)
     Q_PROPERTY(QColor scrim READ scrim NOTIFY changed)
     Q_PROPERTY(qreal blurRadius READ blurRadius CONSTANT)
@@ -149,6 +151,7 @@ public:
     QColor glassTint() const;
     QColor glassVeil() const;
     QColor glassStroke() const;
+    QColor shadow() const { return QColor(0, 0, 0); }
     QColor glassHighlight() const;
     QColor scrim() const;
     qreal blurRadius() const { return 64; }
