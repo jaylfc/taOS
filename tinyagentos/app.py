@@ -2084,9 +2084,13 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # SIGKILLs at the 45s stop timeout (this was the real restart-hang;
         # github_identities was the omission). close() is idempotent, so this
         # never double-closes and catches any future store we forget to list.
+        # app.state is Starlette's State: attrs live in _state, not __dict__,
+        # so vars(app.state) would only yield {"_state": {...}} and this loop
+        # would close nothing. Iterate app.state directly instead.
         from tinyagentos.base_store import BaseStore as _BaseStore
 
-        for _name, _obj in list(vars(app.state).items()):
+        for _name in list(app.state):
+            _obj = getattr(app.state, _name, None)
             if isinstance(_obj, _BaseStore):
                 try:
                     await _obj.close()
