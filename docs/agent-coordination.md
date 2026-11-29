@@ -236,9 +236,10 @@ agent workspace routes run, with the resource owner taken to be the primary user
 while photo folders are still per-machine rather than per-user: a member session
 that is neither the owner nor an admin gets no Photos entry from
 `GET /api/files/locations` and `403` on every `/api/photos/*` route, trash
-included. A local token is mapped to the primary user and marked admin by the
-middleware, so a deployed agent clears that check; the routes then mirror
-`_local_token_caller` (`tinyagentos/routes/memory.py`) on `via == "local_token"`
+included. A per-agent local token authenticates as the agent acting for its registry
+owner (never admin), so it clears that check only when its owner is the primary
+user; the routes then mirror `_local_token_caller`
+(`tinyagentos/routes/memory.py`) on `via` in (`local_token`, `agent_token`)
 to keep it read-only: listing, download and `GET /api/photos/trash` work, while
 `DELETE /api/photos/files/{path}` and `POST /api/photos/trash/{id}/restore`
 answer `403`.
@@ -257,9 +258,18 @@ be reused, so the archived list and the restore and purge routes resolve the own
 through `original.registry_canonical_id`, looked up as an exact registry id (no
 configured name, slug or handle stands in for it, so an agent named after another
 agent's canonical id does not own that archive). An entry without one is admin-only; a
-per-agent local token (marked admin by the middleware) lists only its own agent,
+per-agent local token (`via == "agent_token"`, never admin) lists only its own agent,
 sees no archives and cannot restore or purge one; and
 `resolve_agent_owner` (`tinyagentos/auth_context.py`) attributes an empty id to nobody.
+
+**A per-agent local token is the agent, not an admin.** `AuthMiddleware` stamps it
+`via == "agent_token"`, `is_admin` False and `user_id` = the agent's registry owner
+(`None` when the registry cannot attribute the agent, so user-scoped routes refuse
+it instead of falling back to the primary user). `require_admin`, the settings
+router gate and the skill-exec/delegation helpers refuse it; the routes agents
+need (bootstrap, thinking, chat author binding, skill-exec for assigned skills,
+memory, broker, workspace) fence it to its own agent. The host-user token
+(`via == "local_token"`, no agent) is unchanged. `/api/kg/*` stays admin-only.
 
 **A per-agent local token dies with its agent's name.** It is bound by name, so
 archive and purge revoke it, a new deploy under the name revokes any token still
@@ -310,6 +320,21 @@ runs setup. `/auth/setup` remains the no-JS fallback. API callers still receive
 401 `{"error":"onboarding_required","needs_onboarding":true}`. An agent or script
 hitting an API before setup should treat `onboarding_required` as "no owner yet",
 not as an expired session.
+
+**The setup checklist's NPU step accepts either live NPU backend (#328).**
+On a Rockchip board, `GET /api/setup/status` reports `npu_backend_running`
+from the rk-llama.cpp and rkllama probes — rk-llama.cpp is the default NPU
+backend for new installs since PR-B, but a live rkllama on an existing
+install also completes the step (existing installs stay as they are;
+jaylfc's #4503 review). `POST /api/setup/install-npu-backend` installs
+only the `rk-llama-cpp` catalog entry; rkllama is never installed by the
+wizard and chains in via the Store resolver when an `.rkllm` model is
+picked. The dispatched `scripts/install-rk-llama-cpp.sh` establishes the
+pinned librknnrt 2.3.0 runtime first (via the sibling
+`install-rknpu.sh --runtime-only` — which also pulls the three shared
+memory preload models, since nothing else pulls or serves those `.rkllm`
+artefacts), so the one-tap works on boards where the runtime was never
+pinned.
 
 **A malformed JSON body to an auth route is a 400, not a 500.** `request.json()`
 happily parses `null`, `[]`, `1` and `"x"` - all valid JSON, none of them an
@@ -874,14 +899,20 @@ rules keep it trustworthy:
   the user's PA, route credentials to me", ...). Authority comes from the
   registry record (canonical id, status, grants), never from bio text.
 - **The view is scoped to what the caller can already reach.** A person
-  sees their own agents, plus agents sponsored into projects they are in
-  (ownership, or a human `project_members` row -- agent-kind rows never
-  count as a person's membership), and project tags only for projects
-  they are in; an agent -- including the install's native agent, whose
-  requests arrive stamped with its owner's id -- sees its owner's
-  agents, plus agents on projects it shares, and project tags only for
-  those shared projects; admins see every active agent with all project
-  tags. Another person's agents, bios and memberships never leak into a
+  sees their own agents, plus agents sponsored into projects they OWN,
+  and project tags only for projects they own. Ownership is the only
+  person-to-project relation the directory scopes by: human
+  `project_members` rows are keyed by CONTACT id (`hub:<fingerprint>`
+  of a peer node's signing key, written by the project routes and the
+  peer collab-accept path), contact identity is per-node rather than
+  per-person, and a session user id never matches a human row -- so
+  membership rows are not a person's project relation here, and the
+  node's own memberships must never be attributed to one local user.
+  An agent -- including the install's native agent, whose requests
+  arrive stamped with its owner's id -- sees its owner's agents, plus
+  agents on projects it shares, and project tags only for those shared
+  projects; admins see every active agent with all project tags.
+  Another person's agents, bios and memberships never leak into a
   scoped view, through any field.
 
 Reading the directory needs a human session or any active agent's registry
@@ -1211,6 +1242,55 @@ When testing a proxy, the client must hold the cookies whose leak you are
 guarding against, and the assertion must name a genuine upstream cookie that
 *survives*: a test asserting only "nothing leaked" is satisfied by dropping the
 Cookie header wholesale, which would break every proxied login.
+
+## Agent persistent terminals (#617)
+
+Terminal shortcuts no longer spawn a raw PTY. The shortcut WebSocket
+(`routes/shortcut_proxy.py`) runs the shell/TUI inside a tmux session in the
+agent's container — `tmux new-session -A -s taos-term-<agent>-<kind>-<idx>`
+(one session per shortcut window; session-name parts are sanitised because
+`.`/`:` are tmux target syntax). Closing the window detaches; reopening
+reattaches where the user left off. The naming/parsing helpers live in
+`shortcut_proxy.py` and are shared with the lifecycle routes.
+
+Lifecycle routes (`routes/agent_terminals.py`, owner-or-admin like the
+neighbouring agent routes):
+
+- `GET /api/agents/{name}/terminals` → `{agent, terminals: [{name, kind,
+  started_at}]}` from `tmux list-sessions` in the container. No tmux server
+  (or no tmux in the image) reads as an empty list.
+- `POST /api/agents/{name}/terminals/{session}/restart` → kill the session
+  and re-create it detached for the same shortcut (fresh shell/TUI, same
+  slot). 404 when the session does not exist, or when the name does not
+  resolve to one of the agent's shortcuts.
+- `DELETE /api/agents/{name}/terminals/{session}` → `tmux kill-session`.
+
+A `{session}` that does not parse as one of *this* agent's terminal sessions
+is a 404 and never reaches tmux — a crafted name cannot target another
+agent's session. Sessions die on explicit kill/restart or agent teardown,
+not on window close.
+
+Fallback when the image has no tmux (follow-up to #4571): before spawning,
+the WebSocket probes for tmux (`_tmux_available` in
+`routes/shortcut_proxy.py` — inside the container; the native backend
+probes the host). If tmux is absent, the terminal opens with the plain
+pre-#617 spawn and shows a one-line "this terminal won't persist" notice;
+it never fails to open just because persistence is unavailable. The
+lifecycle routes degrade the same way: no tmux reads as an empty list,
+and restart/delete of a session 404s.
+
+The probe goes through the active container backend
+(`backend.exec_in_container`); the LXC backend keeps the module-level
+exec, which resolves the container's incus project first — the
+module-level exec is hard-coded to `incus exec`, so probing through it
+on a Docker/Apple host would misreport tmux as absent and degrade
+every terminal. The WebSocket bridge also cancels the surviving
+direction as soon as either side finishes: a client disconnect with a
+quiet shell previously left the PTY reader looping on empty reads, so
+the cleanup that closes the PTY handle never ran and the PTY leaked.
+
+Still open from #617: the settings-screen running-terminals UI, tmux in
+the agent container images (#4574), and orphan TTL/cap values.
 
 ## Device bearer self-service (second, narrower passthrough)
 

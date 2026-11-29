@@ -18,7 +18,9 @@ from tinyagentos.auth_context import (
 )
 from tinyagentos.chat.reactions import maybe_trigger_semantic
 from tinyagentos.device_auth import current_user_or_device
-from tinyagentos.session_turns import session_date, stamp_turn
+from tinyagentos.session_turns import UNKNOWN, session_date, stamp_turn
+from tinyagentos.turn_ingest import agent_shelves, enqueue_turn, role_for
+from tinyagentos.user_memory import user_namespace
 
 router = APIRouter()
 
@@ -124,6 +126,45 @@ async def _capture_user_memory(
         logger.debug(f"user memory capture failed: {e}")
 
 
+async def _ingest_chat_turn(app, channel: dict | None, message: dict, fields: dict) -> None:
+    """Queue one chat turn for taOSmd's ingest.  Never raises.
+
+    Shelves: the own shelf of every agent in the channel (an agent only ever
+    gets conversations it took part in), plus, for a person's own message, that
+    person's user-memory shelf when they capture conversations.
+    """
+    try:
+        shelves = agent_shelves(getattr(app.state, "config", None), channel)
+        author_type = message.get("author_type")
+        # The person is the authenticated principal recorded when the turn was
+        # written (turn_owner), never the request-supplied author_id: a caller
+        # cannot put a turn on another person's shelf.
+        person = fields.get("turn_owner")
+        user_memory = getattr(app.state, "user_memory", None)
+        auth = getattr(app.state, "auth", None)
+        if (author_type == "user" and user_memory and auth is not None
+                and person and person != UNKNOWN and auth.get_user_by_id(str(person))):
+            try:
+                settings = await user_memory.get_settings(str(person))
+            except Exception:
+                logger.warning(
+                    "person shelf skipped for turn %s: settings unreadable",
+                    message.get("id"), exc_info=True)
+                settings = {}
+            if settings.get("capture_conversations"):
+                shelves.append(user_namespace(str(person)))
+        await enqueue_turn(
+            getattr(app.state, "turn_ingest", None),
+            turn_id=f"chat:{message.get('id')}" if message.get("id") else None,
+            shelves=shelves,
+            role=role_for(author_type),
+            text=message.get("content") or "",
+            fields=fields,
+        )
+    except Exception:
+        logger.error("chat turn ingest queueing failed for %s", message.get("id"), exc_info=True)
+
+
 async def _beads_on_chat_message(app, channel: dict, message: dict) -> None:
     """Best-effort hand-off to the Beads bridge. Never raises."""
     bridge = getattr(app.state, "beads_bridge", None)
@@ -225,6 +266,9 @@ async def chat_ws(websocket: WebSocket):
                     _spawn_background(
                         _beads_on_chat_message(websocket.app, _ws_channel, message)
                     )
+
+                _spawn_background(_ingest_chat_turn(
+                    websocket.app, _ws_channel, message, dict(_ws_turn)))
 
                 # Capture user message into user memory (async, non-blocking)
                 user_memory = getattr(websocket.app.state, "user_memory", None)
@@ -491,6 +535,9 @@ async def post_message(request: Request, user: CurrentUser = Depends(current_use
     await ch_store.update_last_message_at(channel_id)
     await hub.broadcast(channel_id, {"type": "message", "seq": hub.next_seq(), **message})
 
+    _spawn_background(_ingest_chat_turn(
+        request.app, _http_channel, message, dict(_http_turn)))
+
     # Capture user messages into user memory (skip agent messages)
     if body.get("author_type", "agent") == "user":
         user_memory = getattr(request.app.state, "user_memory", None)
@@ -605,8 +652,13 @@ def caller_can_read_channel(request: Request, channel: dict) -> bool:
         return True
     if getattr(request.state, "via", None) == "local_token":
         return True
+    members = channel.get("members") or []
+    bound = getattr(request.state, "agent_name", None)
+    if bound and getattr(request.state, "via", None) == "agent_token":
+        # A per-agent token reads only the channels its own agent is a member of.
+        return str(bound) in [str(m) for m in members]
     uid = getattr(request.state, "user_id", None)
-    return bool(uid) and str(uid) in (channel.get("members") or [])
+    return bool(uid) and str(uid) in members
 
 
 def channel_read_denied(request: Request, channel: dict) -> JSONResponse | None:
@@ -1105,6 +1157,9 @@ async def search_messages(
     is_local_token = getattr(request.state, "via", None) == "local_token"
     if is_admin or is_local_token:
         readable_channel_ids = None  # None means all channels
+    elif getattr(request.state, "via", None) == "agent_token":
+        member_channels = await ch_store.list_channels(member_id=str(request.state.agent_name))
+        readable_channel_ids = [c["id"] for c in member_channels if caller_can_read_channel(request, c)]
     else:
         uid = getattr(request.state, "user_id", None)
         if uid is None:
