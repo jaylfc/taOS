@@ -152,6 +152,21 @@ def _token_near_expiry(data_dir: Path | str) -> bool:
     return exp - time.time() < _RENEW_WITHIN_SECONDS
 
 
+def _token_subject(data_dir: Path | str) -> str:
+    """The ``sub`` claim of the token file, or "" when it cannot be read."""
+    import base64
+    import json
+
+    try:
+        raw = token_path(data_dir).read_text(encoding="utf-8").strip()
+        payload = raw.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (OSError, IndexError, ValueError):
+        return ""
+    sub = claims.get("sub") if isinstance(claims, dict) else ""
+    return sub if isinstance(sub, str) else ""
+
+
 def _has_token(data_dir: Path | str) -> bool:
     """True only if a NON-EMPTY token file exists.
 
@@ -266,10 +281,18 @@ async def ensure_native_agent_identity(
         logger.info("native agent identity deferred: install has no owner yet")
         return None
 
-    existing = await registry.list_for_install(install, status="active")
-    record = next(
-        (r for r in existing if r.get("origin") == NATIVE_AGENT_ORIGIN), None
-    )
+    every = await registry.list_for_install(install)
+    native = [r for r in every if r.get("origin") == NATIVE_AGENT_ORIGIN]
+    record = next((r for r in native if r.get("status") == "active"), None)
+
+    if record is None and native:
+        # The OS agent was revoked or suspended on purpose. Registering a fresh
+        # identity here (this runs hourly) would undo that, so leave it alone.
+        logger.warning(
+            "native agent identity is %s; not re-registering or renewing its token",
+            native[-1].get("status"),
+        )
+        return None
 
     if record is None:
         short = install[:_SLUG_INSTALL_CHARS]
@@ -309,7 +332,11 @@ async def ensure_native_agent_identity(
             record["canonical_id"], "memory:shelf", NATIVE_AGENT_SHELF
         )
 
-    if _has_token(data_dir) and _token_near_expiry(data_dir):
+    if (
+        _has_token(data_dir)
+        and _token_subject(data_dir) == record["canonical_id"]
+        and _token_near_expiry(data_dir)
+    ):
         # Agent tokens expire.  Replace the file with a fresh token for the same
         # identity; nothing is retired, so a process still holding the old one
         # keeps working until that one lapses.
