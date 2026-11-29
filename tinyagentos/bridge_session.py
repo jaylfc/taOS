@@ -594,26 +594,63 @@ class BridgeSessionRegistry:
                             "state": "complete",
                         })
                 elif self._chat_messages and self._chat_channels:
-                    # No streaming placeholder — create the message directly.
+                    # No streaming placeholder — create the message directly, or reuse
+                    # an existing message with the same openclaw_msg_id (idempotent retry).
                     _final_hops = session.pending_hops.get(trace_id, 0)
                     session.pending_hops.pop(trace_id, None)
-                    new_msg = await self._chat_messages.send_message(
-                        channel_id=channel_id,
-                        author_id=slug,
-                        author_type="agent",
-                        content=final_content,
-                        state="complete",
-                        content_blocks=validated_blocks,  # passes None or list, which send_message handles
-                        metadata={"trace_id": trace_id, "openclaw_msg_id": msg_id, "hops_since_user": _final_hops},
-                    )
-                    await self._chat_channels.update_last_message_at(channel_id)
-                    if self._chat_hub:
-                        await self._chat_hub.broadcast(channel_id, {
-                            "type": "message",
-                            "seq": self._chat_hub.next_seq(),
-                            **new_msg,
-                        })
-                    persisted = new_msg
+                    existing_msg = None
+                    if reply_id is not None:
+                        existing_msg = await self._chat_messages.get_message_by_openclaw_msg_id(
+                            channel_id, reply_id
+                        )
+                    if existing_msg is not None:
+                        # Reuse existing committed message (idempotent retry).
+                        msg_id = existing_msg["id"]
+                        await self._chat_messages.edit_message(msg_id, final_content)
+                        await self._chat_messages.update_state(msg_id, "complete")
+                        if validated_blocks is not None:
+                            merged = await self._chat_messages.extend_content_blocks(msg_id, validated_blocks)
+                            validated_blocks_for_broadcast = merged
+                        else:
+                            validated_blocks_for_broadcast = None
+                        if self._chat_hub:
+                            broadcast_payload = {
+                                "type": "message_edit",
+                                "seq": self._chat_hub.next_seq(),
+                                "message_id": msg_id,
+                                "content": final_content,
+                                "edited_at": time.time(),
+                            }
+                            if validated_blocks is not None:
+                                broadcast_payload["content_blocks"] = validated_blocks_for_broadcast
+                            await self._chat_hub.broadcast(channel_id, broadcast_payload)
+                            await self._chat_hub.broadcast(channel_id, {
+                                "type": "message_state",
+                                "seq": self._chat_hub.next_seq(),
+                                "message_id": msg_id,
+                                "state": "complete",
+                            })
+                        # Update channel's last_message_at for the retry case
+                        await self._chat_channels.update_last_message_at(channel_id)
+                        persisted = existing_msg
+                    else:
+                        new_msg = await self._chat_messages.send_message(
+                            channel_id=channel_id,
+                            author_id=slug,
+                            author_type="agent",
+                            content=final_content,
+                            state="complete",
+                            content_blocks=validated_blocks,
+                            metadata={"trace_id": trace_id, "openclaw_msg_id": msg_id, "hops_since_user": _final_hops},
+                        )
+                        await self._chat_channels.update_last_message_at(channel_id)
+                        if self._chat_hub:
+                            await self._chat_hub.broadcast(channel_id, {
+                                "type": "message",
+                                "seq": self._chat_hub.next_seq(),
+                                **new_msg,
+                            })
+                        persisted = new_msg
                 if reply_id is not None:
                     session.mark_final_id_seen(reply_id)
 
