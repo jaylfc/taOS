@@ -1109,6 +1109,7 @@ async def refresh_token(request: Request):
 
     from tinyagentos.agent_registry_store import (
         AGENT_TOKEN_REFRESH_GRACE_SECONDS,
+        AGENT_TOKEN_TTL_SECONDS,
         verify_registry_token,
     )
     from tinyagentos.agent_token_auth import _enforce_rotation_cutoff
@@ -1127,8 +1128,13 @@ async def refresh_token(request: Request):
     exp = claims.get("exp")
     now = _time.time()
     if isinstance(exp, bool) or not isinstance(exp, (int, float)):
-        # Tokens from before expiry existed carry none: they may renew into one.
-        exp = now
+        # Tokens from before expiry existed carry none: they count as expiring
+        # a normal lifetime after they were minted, so they may renew into one
+        # that expires, but a no-exp token cannot be renewed forever.
+        iat = claims.get("iat")
+        if isinstance(iat, bool) or not isinstance(iat, (int, float)):
+            raise HTTPException(status_code=401, detail="token has no issue time")
+        exp = iat + AGENT_TOKEN_TTL_SECONDS
     if exp + AGENT_TOKEN_REFRESH_GRACE_SECONDS <= now:
         raise HTTPException(status_code=401, detail="token expired beyond renewal")
     store = _get_store(request)

@@ -65,15 +65,20 @@ class TestRefreshAcrossExpiry:
     async def test_running_agent_renews_after_its_token_lapses(self, feeds_client):
         app = feeds_client._app
         cid = await _agent(app, feeds_client._test_admin_uid)
+        grants = app.state.agent_grants
+        if grants._db is None:
+            await grants.init()
+        await grants.add_grant(cid, "a2a_send")
         priv, pub = _keys(app)
         # a token that lapsed an hour ago, inside the grace period
         iat = int(time.time()) - AGENT_TOKEN_TTL_SECONDS - 3600
         lapsed = mint_registry_token(cid, priv, iat=iat)
         async with await _bare(app) as bare:
-            # the lapsed token is refused on an ordinary route ...
+            # the lapsed token is refused on an ordinary route (the agent holds
+            # the a2a_send grant, so only the expiry can be the reason) ...
             r = await bare.post("/api/a2a/bus/send", json={"thread": "t", "body": "x"},
                                 headers={"Authorization": f"Bearer {lapsed}"})
-            assert r.status_code in (401, 403)
+            assert r.status_code == 401, r.text
             # ... but renews at the refresh route
             r = await bare.post("/api/agents/registry/refresh-token",
                                 headers={"Authorization": f"Bearer {lapsed}"})
@@ -149,3 +154,46 @@ class TestRefreshAcrossExpiry:
         tok = r.json().get("token") or r.json().get("tokens", {}).get("token")
         claims = verify_registry_token(tok, _keys(app)[1])
         assert "exp" in claims
+
+
+def _token_without_exp(cid, priv, iat):
+    """A token like those minted before agent tokens expired: no ``exp`` claim."""
+    import base64
+    import json
+    import uuid
+
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    def b64(b):
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+    header = b64(json.dumps({"alg": "EdDSA", "typ": "JWT"}, separators=(",", ":")).encode())
+    claims = {"sub": cid, "iss": "taos-registry", "iat": int(iat), "jti": uuid.uuid4().hex,
+              "principal_type": "agent", "user_id": "", "framework": "none"}
+    payload = b64(json.dumps(claims, separators=(",", ":")).encode())
+    sig = b64(load_pem_private_key(priv, password=None).sign(f"{header}.{payload}".encode()))
+    return f"{header}.{payload}.{sig}"
+
+
+@pytest.mark.asyncio
+class TestNoExpTokenCannotRenewForever:
+    async def test_an_old_token_with_no_exp_is_refused_at_refresh(self, feeds_client):
+        app = feeds_client._app
+        cid = await _agent(app, feeds_client._test_admin_uid)
+        priv, _pub = _keys(app)
+        iat = int(time.time()) - AGENT_TOKEN_TTL_SECONDS - AGENT_TOKEN_REFRESH_GRACE_SECONDS - 60
+        async with await _bare(app) as bare:
+            r = await bare.post("/api/agents/registry/refresh-token",
+                                headers={"Authorization": f"Bearer {_token_without_exp(cid, priv, iat)}"})
+        assert r.status_code == 401, r.text
+
+    async def test_a_recent_token_with_no_exp_may_renew_once_into_one_with_exp(self, feeds_client):
+        app = feeds_client._app
+        cid = await _agent(app, feeds_client._test_admin_uid)
+        priv, pub = _keys(app)
+        old = _token_without_exp(cid, priv, int(time.time()) - 3600)
+        async with await _bare(app) as bare:
+            r = await bare.post("/api/agents/registry/refresh-token",
+                                headers={"Authorization": f"Bearer {old}"})
+        assert r.status_code == 200, r.text
+        assert "exp" in verify_registry_token(r.json()["token"], pub)
