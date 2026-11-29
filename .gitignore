@@ -154,6 +154,9 @@ data/secrets.db*
 data/*.key
 data/*.token
 data/.litellm_master_key
+data/.secrets/
+data/device_tls.crt
+data/device_tls.key
 
 # Key material and secrets. Added 2026-07-27 after data/hub/identity.json was
 # committed to PR #2043 with signing_private and encryption_private in
@@ -204,6 +207,9 @@ data/*.sqlite3-wal
 data/apps/
 data/.install_id
 data/store_popularity.json
+data/device_event_hwm
+data/mdns_hostname
+data/upstream_versions.json
 
 # Registry signing-key lock sidecar. Added 2026-09-12: `data/*.pem` (above)
 # covers the key itself, but not the 0-byte `*.pem.lock` flock sidecar the
