@@ -26,6 +26,9 @@ const NOBLE_JS: &str = include_str!("../../input/web/vendor/noble.js");
 
 const IDLE_LIMIT: Duration = Duration::from_secs(20);
 const PROTO: u32 = 1;
+/// Signalling is a handful of messages; more than this a second is a flood
+/// (taos-input caps its input stream the same way, at a higher rate).
+const MAX_MSGS_PER_SEC: u32 = 200;
 
 impl App for Engine {
     fn policy(&self) -> &Policy {
@@ -78,6 +81,7 @@ fn run(engine: &Arc<Engine>, ws: &mut Ws, dev: Device, mut chan: Channel) {
     let mut capture_pid = 0u32;
     let mut last_rx = Instant::now();
     let mut last_check = Instant::now();
+    let mut window = (Instant::now(), 0u32);
     while ok {
         if kick.load(Ordering::SeqCst) || engine.stopping() {
             break;
@@ -101,7 +105,7 @@ fn run(engine: &Arc<Engine>, ws: &mut Ws, dev: Device, mut chan: Channel) {
             let fatal = matches!(m, ServerMsg::Error { .. });
             ok = ok && send_json(ws, &mut chan, &m);
             if fatal {
-                stop_media(engine, &mut media, &mut capture_pid);
+                stop_media(engine, &kick, &mut media, &mut capture_pid);
             }
         }
         match ws.read() {
@@ -110,6 +114,13 @@ fn run(engine: &Arc<Engine>, ws: &mut Ws, dev: Device, mut chan: Channel) {
                 // in order, ends the session.
                 let Ok(plain) = chan.open(&b) else { break };
                 last_rx = Instant::now();
+                if window.0.elapsed() > Duration::from_secs(1) {
+                    window = (Instant::now(), 0);
+                }
+                window.1 += 1;
+                if window.1 > MAX_MSGS_PER_SEC {
+                    break;
+                }
                 let Ok(m) = serde_json::from_slice::<ClientMsg>(&plain) else {
                     ok = send_json(
                         ws,
@@ -142,19 +153,13 @@ fn run(engine: &Arc<Engine>, ws: &mut Ws, dev: Device, mut chan: Channel) {
                             choice: s.choice.clone(),
                             audio: s.audio,
                             lan_ip: s.lan_ip,
+                            policy: engine.policy.clone(),
                         };
-                        match Media::start(&p, tx.clone()) {
+                        let track = |pid: u32| engine.track("capture", pid);
+                        match Media::start(&p, tx.clone(), &track) {
                             Ok(m) => {
                                 capture_pid = m.capture_pid();
-                                if capture_pid != 0 {
-                                    if let Err(e) = engine.track("capture", capture_pid) {
-                                        m.stop();
-                                        capture_pid = 0;
-                                        ok = send_json(ws, &mut chan, &ServerMsg::Error { msg: e });
-                                        continue;
-                                    }
-                                }
-                                engine.set_attached(true);
+                                engine.set_attached(&kick, true);
                                 media = Some(m);
                             }
                             Err(e) => {
@@ -176,7 +181,7 @@ fn run(engine: &Arc<Engine>, ws: &mut Ws, dev: Device, mut chan: Channel) {
                             }
                         }
                     }
-                    ClientMsg::Detach => stop_media(engine, &mut media, &mut capture_pid),
+                    ClientMsg::Detach => stop_media(engine, &kick, &mut media, &mut capture_pid),
                 }
             }
             Ok(Message::Close(_)) | Ok(Message::Text(_)) => break,
@@ -190,11 +195,16 @@ fn run(engine: &Arc<Engine>, ws: &mut Ws, dev: Device, mut chan: Channel) {
         }
     }
     // However this ended, nothing this viewer started keeps running.
-    stop_media(engine, &mut media, &mut capture_pid);
+    stop_media(engine, &kick, &mut media, &mut capture_pid);
     engine.release(&kick);
 }
 
-fn stop_media(engine: &Arc<Engine>, media: &mut Option<Media>, capture_pid: &mut u32) {
+fn stop_media(
+    engine: &Arc<Engine>,
+    kick: &Arc<std::sync::atomic::AtomicBool>,
+    media: &mut Option<Media>,
+    capture_pid: &mut u32,
+) {
     if let Some(m) = media.take() {
         m.stop();
     }
@@ -202,5 +212,5 @@ fn stop_media(engine: &Arc<Engine>, media: &mut Option<Media>, capture_pid: &mut
         engine.untrack(*capture_pid);
         *capture_pid = 0;
     }
-    engine.set_attached(false);
+    engine.set_attached(kick, false);
 }

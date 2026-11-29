@@ -30,6 +30,8 @@ pub struct Params {
     pub choice: Choice,
     pub audio: bool,
     pub lan_ip: IpAddr,
+    /// The peer policy: an SDP answer is checked against it.
+    pub policy: taos_input::netpolicy::Policy,
 }
 
 #[cfg(feature = "media")]
@@ -43,7 +45,11 @@ mod stub {
     pub struct Media;
     pub const ENABLED: bool = false;
     impl Media {
-        pub fn start(_p: &Params, _tx: Sender<Event>) -> Result<Media, String> {
+        pub fn start(
+            _p: &Params,
+            _tx: Sender<Event>,
+            _track: &dyn Fn(u32) -> Result<(), String>,
+        ) -> Result<Media, String> {
             Err(
                 "this taos-stream was built without the media path (cargo build --features media)"
                     .into(),
@@ -58,9 +64,13 @@ mod stub {
         pub fn ice(&self, _mline: u32, _cand: &str) {}
         pub fn stop(self) {}
     }
-    pub fn probe_adapter(_a: &crate::encoder::Adapter) -> Vec<crate::encoder::Kind> {
+    pub fn probe_adapter(
+        _a: &crate::encoder::Adapter,
+        _all_nodes: &[String],
+    ) -> Vec<crate::encoder::Kind> {
         vec![]
     }
+    pub fn configure(_allow_reserved: bool) {}
     pub fn software_available() -> bool {
         true // nominal: nothing is encoded without the media feature
     }
@@ -88,12 +98,41 @@ mod real {
 
     pub const ENABLED: bool = true;
 
+    static ALLOW_RESERVED: AtomicBool = AtomicBool::new(false);
+
+    /// Call once before anything else: whether the owner opted in to NVIDIA
+    /// and reserved GPUs. Without it the NVIDIA encoder plugins are removed
+    /// from the registry after GStreamer starts, so `nvh264enc` cannot be
+    /// made by name either. (Starting GStreamer itself may still enumerate
+    /// render nodes while it loads or rescans plugins, see the README.)
+    pub fn configure(allow_reserved: bool) {
+        ALLOW_RESERVED.store(allow_reserved, Ordering::SeqCst);
+    }
+
+    /// Plugins that drive NVIDIA GPUs (and so are never used without the opt-in).
+    pub const RESERVED_PLUGINS: &[&str] = &["nvcodec", "nvcomp", "nvdswrapper"];
+
+    /// Remove plugins from the registry by name; returns how many were there.
+    pub fn remove_plugins(names: &[&str]) -> usize {
+        let reg = gst::Registry::get();
+        let mut n = 0;
+        for name in names {
+            if let Some(pl) = reg.find_plugin(name) {
+                reg.remove_plugin(&pl);
+                n += 1;
+            }
+        }
+        n
+    }
+
     fn init() -> Result<(), String> {
         static ONCE: Once = Once::new();
         let mut err = None;
         ONCE.call_once(|| {
             if let Err(e) = gst::init() {
                 err = Some(e.to_string());
+            } else if !ALLOW_RESERVED.load(Ordering::SeqCst) {
+                remove_plugins(RESERVED_PLUGINS);
             }
         });
         match err {
@@ -124,13 +163,13 @@ mod real {
     /// device are `vah264lpenc`/`vah264enc`; for further devices GStreamer names
     /// them `va<node>h264lpenc`. The element's own `device-path` says which GPU
     /// it is bound to. Only called for adapters the encoder rules allow.
-    pub fn probe_adapter(a: &Adapter) -> Vec<Kind> {
+    pub fn probe_adapter(a: &Adapter, all_nodes: &[String]) -> Vec<Kind> {
         if init().is_err() {
             return vec![];
         }
         let mut out = vec![];
         for (kind, suffix) in [(Kind::VaLowPower, "h264lpenc"), (Kind::Va, "h264enc")] {
-            if va_element_for(&a.render_node, suffix).is_some() {
+            if va_element_for(&a.render_node, all_nodes, suffix).is_some() {
                 out.push(kind);
             }
         }
@@ -142,13 +181,17 @@ mod real {
         out
     }
 
-    fn va_element_for(node: &str, suffix: &str) -> Option<String> {
+    /// The VA-API element for exactly this render node. Only factories that
+    /// can belong to `node` are even instantiated (making one opens its
+    /// device), see `encoder::va_factory_candidates`.
+    fn va_element_for(node: &str, all_nodes: &[String], suffix: &str) -> Option<String> {
         let reg = gst::Registry::get();
-        for f in reg.features_by_plugin("va") {
-            let name = f.name().to_string();
-            if !(name.starts_with("va") && name.ends_with(suffix)) {
-                continue;
-            }
+        let features: Vec<String> = reg
+            .features_by_plugin("va")
+            .iter()
+            .map(|f| f.name().to_string())
+            .collect();
+        for name in crate::encoder::va_factory_candidates(&features, node, all_nodes, suffix) {
             if let Ok(el) = gst::ElementFactory::make(&name).build() {
                 if el.find_property("device-path").is_some()
                     && el.property::<Option<String>>("device-path").as_deref() == Some(node)
@@ -185,36 +228,133 @@ mod real {
     pub struct Media {
         pipeline: gst::Pipeline,
         webrtc: gst::Element,
-        child: Child,
+        child: CaptureChild,
         stop: Arc<AtomicBool>,
         threads: Vec<JoinHandle<()>>,
+        policy: taos_input::netpolicy::Policy,
     }
 
-    impl Media {
-        pub fn capture_pid(&self) -> u32 {
-            self.child.id()
-        }
+    /// The capture child. Dropping it kills and reaps it, so a failure, an
+    /// early return or a panic anywhere after the spawn cannot leave
+    /// `wf-recorder` running.
+    pub struct CaptureChild {
+        child: Child,
+    }
 
-        /// Start the capture child and the pipeline; the offer arrives as an event.
-        pub fn start(p: &Params, tx: Sender<Event>) -> Result<Media, String> {
-            init()?;
-            let mut child = Command::new(&p.capture_bin)
-                .args(capture::args(&p.output, p.fps))
+    impl CaptureChild {
+        pub fn spawn(bin: &str, args: &[String]) -> Result<CaptureChild, String> {
+            let child = Command::new(bin)
+                .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
-                .map_err(|e| format!("start {}: {e}", p.capture_bin))?;
-            let stdout = child.stdout.take().ok_or("capture stdout")?;
-            let built = build(p);
-            let (pipeline, webrtc, appsrc) = match built {
-                Ok(b) => b,
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(e);
-                }
-            };
+                .map_err(|e| format!("start {bin}: {e}"))?;
+            Ok(CaptureChild { child })
+        }
+        pub fn pid(&self) -> u32 {
+            self.child.id()
+        }
+        pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+            self.child.stdout.take()
+        }
+    }
+
+    impl Drop for CaptureChild {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// Sets a pipeline to NULL when dropped, unless forgotten once the
+    /// `Media` that owns it exists.
+    struct PipelineGuard(gst::Pipeline);
+    impl Drop for PipelineGuard {
+        fn drop(&mut self) {
+            let _ = self.0.set_state(gst::State::Null);
+        }
+    }
+
+    impl Media {
+        pub fn capture_pid(&self) -> u32 {
+            self.child.pid()
+        }
+
+        /// Build the pipeline, set it playing, and only then spawn the capture
+        /// child (so nothing fallible happens while a child exists); the offer
+        /// arrives as an event. `track` records the child's pid in the restore
+        /// record the moment it exists; if it fails the child is killed again.
+        pub fn start(
+            p: &Params,
+            tx: Sender<Event>,
+            track: &dyn Fn(u32) -> Result<(), String>,
+        ) -> Result<Media, String> {
+            init()?;
+            let (pipeline, webrtc, appsrc) = build(p)?;
+            let guard = PipelineGuard(pipeline.clone());
+            // Offer and candidates.
+            {
+                let tx2 = tx.clone();
+                // Negotiation is needed once per transceiver as the pads are
+                // added; one offer carries all of them and nothing is
+                // renegotiated later, so only the first need is answered.
+                let offered = Arc::new(AtomicBool::new(false));
+                webrtc.connect("on-negotiation-needed", false, move |values| {
+                    if offered.swap(true, Ordering::SeqCst) {
+                        return None;
+                    }
+                    let wb = values[0].get::<gst::Element>().ok()?;
+                    let tx3 = tx2.clone();
+                    let wb2 = wb.clone();
+                    let promise = gst::Promise::with_change_func(move |reply| {
+                        let offer = reply.ok().flatten().and_then(|s| {
+                            s.get::<gst_webrtc::WebRTCSessionDescription>("offer").ok()
+                        });
+                        let Some(offer) = offer else {
+                            let _ = tx3.send(Event::Error("no offer was created".into()));
+                            return;
+                        };
+                        wb2.emit_by_name::<()>(
+                            "set-local-description",
+                            &[&offer, &None::<gst::Promise>],
+                        );
+                        match offer.sdp().as_text() {
+                            Ok(t) => {
+                                let _ = tx3.send(Event::Offer(t));
+                            }
+                            Err(e) => {
+                                let _ = tx3.send(Event::Error(e.to_string()));
+                            }
+                        }
+                    });
+                    wb.emit_by_name::<()>("create-offer", &[&None::<gst::Structure>, &promise]);
+                    None
+                });
+                let tx2 = tx.clone();
+                let lan = p.lan_ip;
+                webrtc.connect("on-ice-candidate", false, move |values| {
+                    let mline = values[1].get::<u32>().ok()?;
+                    let cand = values[2].get::<String>().ok()?;
+                    // Only a host candidate on the LAN address is ever advertised.
+                    if signal::local_candidate_ok(&cand, lan) {
+                        let _ = tx2.send(Event::Ice { mline, cand });
+                    }
+                    None
+                });
+                let tx2 = tx.clone();
+                webrtc.connect_notify(Some("ice-connection-state"), move |wb, _| {
+                    let s =
+                        wb.property::<gst_webrtc::WebRTCICEConnectionState>("ice-connection-state");
+                    let _ = tx2.send(Event::State(format!("ice:{s:?}").to_lowercase()));
+                });
+            }
+            pipeline
+                .set_state(gst::State::Playing)
+                .map_err(|e| format!("cannot start the pipeline: {e}"))?;
+            let mut child = CaptureChild::spawn(&p.capture_bin, &capture::args(&p.output, p.fps))?;
+            track(child.pid())?; // on error `child` is dropped, which kills it
+            let stdout = child.take_stdout().ok_or("capture stdout")?;
             let stop = Arc::new(AtomicBool::new(false));
             let mut threads = vec![];
 
@@ -280,75 +420,24 @@ mod real {
                     }
                 }));
             }
-            // Offer and candidates.
-            {
-                let tx2 = tx.clone();
-                // Negotiation is needed once per transceiver as the pads are
-                // added; one offer carries all of them and nothing is
-                // renegotiated later, so only the first need is answered.
-                let offered = Arc::new(AtomicBool::new(false));
-                webrtc.connect("on-negotiation-needed", false, move |values| {
-                    if offered.swap(true, Ordering::SeqCst) {
-                        return None;
-                    }
-                    let wb = values[0].get::<gst::Element>().ok()?;
-                    let tx3 = tx2.clone();
-                    let wb2 = wb.clone();
-                    let promise = gst::Promise::with_change_func(move |reply| {
-                        let offer = reply.ok().flatten().and_then(|s| {
-                            s.get::<gst_webrtc::WebRTCSessionDescription>("offer").ok()
-                        });
-                        let Some(offer) = offer else {
-                            let _ = tx3.send(Event::Error("no offer was created".into()));
-                            return;
-                        };
-                        wb2.emit_by_name::<()>(
-                            "set-local-description",
-                            &[&offer, &None::<gst::Promise>],
-                        );
-                        match offer.sdp().as_text() {
-                            Ok(t) => {
-                                let _ = tx3.send(Event::Offer(t));
-                            }
-                            Err(e) => {
-                                let _ = tx3.send(Event::Error(e.to_string()));
-                            }
-                        }
-                    });
-                    wb.emit_by_name::<()>("create-offer", &[&None::<gst::Structure>, &promise]);
-                    None
-                });
-                let tx2 = tx.clone();
-                let lan = p.lan_ip;
-                webrtc.connect("on-ice-candidate", false, move |values| {
-                    let mline = values[1].get::<u32>().ok()?;
-                    let cand = values[2].get::<String>().ok()?;
-                    // Only a host candidate on the LAN address is ever advertised.
-                    if signal::local_candidate_ok(&cand, lan) {
-                        let _ = tx2.send(Event::Ice { mline, cand });
-                    }
-                    None
-                });
-                let tx2 = tx.clone();
-                webrtc.connect_notify(Some("ice-connection-state"), move |wb, _| {
-                    let s =
-                        wb.property::<gst_webrtc::WebRTCICEConnectionState>("ice-connection-state");
-                    let _ = tx2.send(Event::State(format!("ice:{s:?}").to_lowercase()));
-                });
-            }
-            pipeline
-                .set_state(gst::State::Playing)
-                .map_err(|e| format!("cannot start the pipeline: {e}"))?;
+            std::mem::forget(guard);
             Ok(Media {
                 pipeline,
                 webrtc,
                 child,
                 stop,
                 threads,
+                policy: p.policy.clone(),
             })
         }
 
         pub fn answer(&self, sdp: &str) -> Result<(), String> {
+            // Candidates come only through the checked `ice` path; a connection
+            // address outside the policy refuses the answer.
+            let (sdp, dropped) = signal::sanitize_answer(sdp, &self.policy)?;
+            for c in dropped {
+                eprintln!("dropped candidate in the answer: {c}");
+            }
             let msg = gst_sdp::SDPMessage::parse_buffer(sdp.as_bytes())
                 .map_err(|_| "the answer is not valid SDP".to_string())?;
             let desc =
@@ -367,8 +456,7 @@ mod real {
         pub fn stop(mut self) {
             self.stop.store(true, Ordering::SeqCst);
             let _ = self.pipeline.set_state(gst::State::Null);
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            drop(self.child); // kills and reaps it, which also ends the reader thread
             for t in self.threads.drain(..) {
                 let _ = t.join();
             }
@@ -506,7 +594,7 @@ mod real {
     /// UDP 1900), and ICE-TCP is off (nothing here needs it: the browser
     /// connects over UDP). Fails closed: if the pin cannot be applied the
     /// attach is refused rather than starting with every interface open.
-    fn pin_ice(webrtc: &gst::Element, ip: IpAddr) -> Result<(), String> {
+    pub fn pin_ice(webrtc: &gst::Element, ip: IpAddr) -> Result<(), String> {
         let ice = webrtc.property::<gst::glib::Object>("ice-agent");
         ice.set_property("ice-tcp", false);
         let agent = ice.property::<gst::glib::Object>("agent");
@@ -557,7 +645,12 @@ mod real {
                 } else {
                     "h264enc"
                 };
-                let name = va_element_for(node, suffix)
+                let all: Vec<String> =
+                    crate::encoder::list_adapters(&crate::encoder::default_sysfs())
+                        .into_iter()
+                        .map(|a| a.render_node)
+                        .collect();
+                let name = va_element_for(node, &all, suffix)
                     .ok_or_else(|| format!("no {suffix} element for {node}"))?;
                 let e = make(&name, "venc")?;
                 set_if_present(&e, "bitrate", &kb);

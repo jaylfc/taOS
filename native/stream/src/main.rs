@@ -90,6 +90,8 @@ fn supervise_args(a: &StartArgs) -> Vec<String> {
 
 fn do_start(a: StartArgs, j: bool) -> Result<(), String> {
     let d = paths::run_dir()?;
+    // Held until this start has succeeded or failed: two cannot both pass.
+    let _lock = paths::StartLock::acquire(&d)?;
     if let Some(s) = state::read(&state::state_path(&d))? {
         if s.supervisor.as_ref().is_some_and(state::alive) {
             return Err("already streaming; run `taos-stream stop` first".into());

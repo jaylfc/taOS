@@ -41,6 +41,8 @@ impl Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vendor {
+    /// The vendor file could not be read or parsed: treated as reserved.
+    Unknown,
     Intel,
     Amd,
     Nvidia,
@@ -72,6 +74,7 @@ pub struct Adapter {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     /// GPUs reserved for AI work: a render node (`/dev/dri/renderD130`) or a
     /// PCI address (`0000:01:00.0`) each.
@@ -89,6 +92,47 @@ impl Config {
     }
 }
 
+impl Config {
+    /// An explicit `--config` must exist.
+    pub fn load_required(path: &Path) -> Result<Config, String> {
+        match fs::read_to_string(path) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+}
+
+/// Which VA-API element factories may be instantiated for `node`. Making an
+/// element opens its device, so a factory that could belong to another GPU
+/// (a reserved one, say) is never even tried. GStreamer names the first VA
+/// device's elements plainly (`vah264lpenc`) and every further one with the
+/// render node (`varenderD129h264lpenc`); the plain names are therefore only
+/// candidates for the lowest render node on the machine.
+pub fn va_factory_candidates(
+    features: &[String],
+    node: &str,
+    all_nodes: &[String],
+    suffix: &str,
+) -> Vec<String> {
+    let base = |n: &str| n.rsplit('/').next().unwrap_or(n).to_string();
+    let mine = base(node);
+    let lowest = all_nodes.iter().map(|n| base(n)).min();
+    let owns_plain = lowest.as_deref() == Some(mine.as_str());
+    features
+        .iter()
+        .filter(|f| f.starts_with("va") && f.ends_with(suffix))
+        .filter(|f| {
+            let middle = &f[2..f.len() - suffix.len()];
+            if middle.is_empty() {
+                owns_plain
+            } else {
+                middle == mine
+            }
+        })
+        .cloned()
+        .collect()
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
     pub reserved: Vec<String>,
@@ -101,11 +145,14 @@ pub struct Rules {
 
 impl Rules {
     pub fn is_reserved(&self, a: &Adapter) -> bool {
+        let same = |r: &str, x: &str| !x.is_empty() && r.trim().eq_ignore_ascii_case(x);
+        // An adapter whose vendor cannot be read is not trusted to be free.
         a.vendor == Vendor::Nvidia
+            || a.vendor == Vendor::Unknown
             || self
                 .reserved
                 .iter()
-                .any(|r| r == &a.render_node || (!a.pci.is_empty() && r == &a.pci))
+                .any(|r| same(r, &a.render_node) || same(r, &a.pci))
     }
     /// May this adapter be used (or even probed)?
     pub fn eligible(&self, a: &Adapter) -> bool {
@@ -214,7 +261,7 @@ pub fn list_adapters(sysfs_drm: &Path) -> Vec<Adapter> {
         let vendor = read_trim(&dev.join("vendor"))
             .and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok())
             .map(Vendor::from_pci)
-            .unwrap_or(Vendor::Other(0));
+            .unwrap_or(Vendor::Unknown);
         let pci = fs::canonicalize(&dev)
             .ok()
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
@@ -558,5 +605,105 @@ mod tests {
         assert!(Config::load(&p).is_err());
         fs::remove_file(&p).unwrap();
         assert_eq!(Config::load(&p).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn an_explicit_config_that_is_missing_is_an_error_but_the_default_may_be_absent() {
+        let p = std::env::temp_dir().join(format!("taos-stream-nocfg-{}.json", std::process::id()));
+        let _ = fs::remove_file(&p);
+        assert!(Config::load_required(&p).is_err());
+        assert_eq!(Config::load(&p).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn a_misspelled_config_key_is_an_error_not_an_empty_reserved_list() {
+        let p = std::env::temp_dir().join(format!("taos-stream-typo-{}.json", std::process::id()));
+        fs::write(&p, r#"{"reserved_gpu":["0000:01:00.0"]}"#).unwrap();
+        let e = Config::load(&p).unwrap_err();
+        assert!(e.contains("reserved_gpu"), "{e}");
+        fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn pci_addresses_match_whatever_the_case() {
+        let a = Adapter {
+            render_node: "/dev/dri/renderD130".into(),
+            pci: "0000:0a:00.0".into(),
+            vendor: Vendor::Amd,
+            encoders: vec![],
+        };
+        let mut r = rules();
+        for listed in ["0000:0A:00.0", "0000:0a:00.0", "/DEV/dri/renderd130"] {
+            r.reserved = vec![listed.into()];
+            assert!(r.is_reserved(&a), "{listed} should reserve it");
+        }
+    }
+
+    #[test]
+    fn a_gpu_whose_vendor_cannot_be_read_is_treated_as_reserved() {
+        let root =
+            std::env::temp_dir().join(format!("taos-stream-novendor-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let drm = root.join("class/drm");
+        let dev = root.join("devices/0000:03:00.0");
+        fs::create_dir_all(&dev).unwrap();
+        fs::create_dir_all(drm.join("renderD131")).unwrap();
+        std::os::unix::fs::symlink(&dev, drm.join("renderD131/device")).unwrap();
+        // no vendor file, and a garbled one on a second node
+        let dev2 = root.join("devices/0000:04:00.0");
+        fs::create_dir_all(&dev2).unwrap();
+        fs::write(dev2.join("vendor"), "garbage\n").unwrap();
+        fs::create_dir_all(drm.join("renderD132")).unwrap();
+        std::os::unix::fs::symlink(&dev2, drm.join("renderD132/device")).unwrap();
+        let l = list_adapters(&drm);
+        assert_eq!(l.len(), 2);
+        for a in &l {
+            assert!(
+                rules().is_reserved(a),
+                "{} must count as reserved",
+                a.render_node
+            );
+            assert!(!rules().eligible(a));
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_the_chosen_adapters_own_va_elements_may_be_made() {
+        let f: Vec<String> = [
+            "vah264lpenc",
+            "vah264enc",
+            "varenderD129h264lpenc",
+            "varenderD129h264enc",
+            "varenderD130h264lpenc",
+            "vapostproc",
+            "x264enc",
+        ]
+        .map(String::from)
+        .to_vec();
+        let all = vec![
+            "/dev/dri/renderD128".to_string(),
+            "/dev/dri/renderD129".into(),
+            "/dev/dri/renderD130".into(),
+        ];
+        // a secondary: only its own named element, never the plain one or another node's
+        assert_eq!(
+            va_factory_candidates(&f, "/dev/dri/renderD129", &all, "h264lpenc"),
+            vec!["varenderD129h264lpenc"]
+        );
+        assert_eq!(
+            va_factory_candidates(&f, "/dev/dri/renderD130", &all, "h264lpenc"),
+            vec!["varenderD130h264lpenc"]
+        );
+        assert!(va_factory_candidates(&f, "/dev/dri/renderD131", &all, "h264lpenc").is_empty());
+        // the lowest node owns the plain (first device) names
+        assert_eq!(
+            va_factory_candidates(&f, "/dev/dri/renderD128", &all, "h264lpenc"),
+            vec!["vah264lpenc"]
+        );
+        assert_eq!(
+            va_factory_candidates(&f, "/dev/dri/renderD128", &all, "h264enc"),
+            vec!["vah264enc"]
+        );
     }
 }

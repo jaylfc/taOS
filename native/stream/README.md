@@ -43,7 +43,13 @@ served from `input/web/`, unchanged). Nothing about pairing or the handshake is 
 * The page and its scripts are public to the LAN (they hold no power). Nothing else is served without
   authentication: the WebSocket handshake is taos-input's `taos-input.v2` (device key signature, engine
   signature the phone pinned, ECDH, AES-GCM frames with counters). A client that does not pass it gets no
-  reply, no offer and no capture. SDP and ICE travel only inside that channel.
+  reply, no offer and no capture. SDP and ICE travel only inside that channel. The browser's SDP answer is
+  sanitised before `webrtcbin` sees it: every `a=candidate` line is removed and logged (candidates are accepted
+  only as `ice` messages, which are checked against the network policy), and a `c=` or `a=rtcp` address that is
+  not the unspecified address or inside the allowed networks refuses the answer.
+* Signalling is rate limited (200 messages a second per session, then the session ends), and the capture child
+  is spawned only after the pipeline is playing, under a guard that kills it however the start ends. Two
+  `start`s cannot both pass (a lock file held for the whole start).
 * Pairing is taos-input's CPace PAKE with a six digit code that only `taos-stream pair` (a 0600 control socket
   in the person's runtime directory) can mint. Wrong guesses are counted per source address and per code.
 * **Enrolment is per engine.** A browser keeps the device key in the page origin's IndexedDB, and the stream
@@ -73,8 +79,25 @@ used, and its render node is never opened or probed, unless `--allow-reserved-gp
 The primary output is the active physical sway output at the layout origin (virtual outputs never count).
 Its GPU is found from sysfs (`/sys/class/drm/card*-<connector>` and `renderD*` on the same PCI device),
 vendors from sysfs, not by opening `/dev`. Reserved GPUs are listed in `~/.config/taos/stream.json`
-(`{"reserved_gpus": ["0000:01:00.0", "/dev/dri/renderD130"]}`, or `--config`); an unreadable config stops the
-start rather than becoming an empty list.
+(`{"reserved_gpus": ["0000:01:00.0", "/dev/dri/renderD130"]}`, or `--config`). The config fails closed: an
+explicit `--config` that does not exist, a file that cannot be parsed, or one with an unknown key (a typo such
+as `reserved_gpu`) stops the start rather than becoming an empty list. PCI addresses and nodes match whatever
+the case. A GPU whose vendor file cannot be read is treated as reserved.
+
+What "never used" covers, and what it does not:
+* The encoder rule never selects, and the engine never instantiates an element for, a reserved or NVIDIA GPU.
+  VA-API elements are looked up by name for the chosen adapter only (`va<node>h264lpenc`; the plain
+  `vah264lpenc` only for the lowest render node), because making a VA element opens its device.
+* Without `--allow-reserved-gpus` the NVIDIA plugins (`nvcodec` and friends) are removed from the registry as
+  soon as GStreamer starts, so `nvh264enc` cannot be made by name either.
+* **GStreamer's own plugin loading may still enumerate or open render nodes.** Starting GStreamer, or the
+  plugin scanner rebuilding the registry cache (first run, an upgrade), loads every plugin, and plugins such as
+  `va` and `nvcodec` probe devices when they initialise. Removing a plugin from the registry afterwards does not
+  undo a probe that already happened. This engine cannot prevent that from inside the process. If a reserved GPU
+  must not be touched at all, keep the NVIDIA plugin out of the plugin path (do not install `nvcodec`, or point
+  `GST_PLUGIN_SYSTEM_PATH` at a directory without it) or run the engine without access to the reserved node
+  (a device cgroup or a mount namespace). `GST_PLUGIN_FEATURE_RANK` only changes which element wins an
+  autoplug, it does not stop initialisation, so it is not used here.
 
 | Situation | Encoder |
 |---|---|

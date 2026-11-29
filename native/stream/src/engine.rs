@@ -3,7 +3,7 @@
 
 use crate::encoder::Choice;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -36,9 +36,9 @@ pub struct Engine {
     pub dir: PathBuf,
     pub started: Instant,
     active: Mutex<Option<(String, Arc<AtomicBool>)>>,
-    attached: AtomicBool,
+    /// The claim of the session that is attached, if any.
+    attached: Mutex<Option<Arc<AtomicBool>>>,
     stop: AtomicBool,
-    state_lock: Mutex<()>,
 }
 
 impl Engine {
@@ -61,9 +61,8 @@ impl Engine {
             dir,
             started: Instant::now(),
             active: Mutex::new(None),
-            attached: AtomicBool::new(false),
+            attached: Mutex::new(None),
             stop: AtomicBool::new(false),
-            state_lock: Mutex::new(()),
         })
     }
 
@@ -97,12 +96,20 @@ impl Engine {
         }
     }
 
-    pub fn set_attached(&self, v: bool) {
-        self.attached.store(v, Ordering::SeqCst);
+    /// Mark this viewer (identified by its claim) attached or not. A session
+    /// that was displaced and winds down late can only clear its own mark,
+    /// never the new viewer's.
+    pub fn set_attached(&self, owner: &Arc<AtomicBool>, v: bool) {
+        let mut g = self.attached.lock().unwrap();
+        if v {
+            *g = Some(owner.clone());
+        } else if matches!(&*g, Some(o) if Arc::ptr_eq(o, owner)) {
+            *g = None;
+        }
     }
 
     pub fn attached(&self) -> bool {
-        self.attached.load(Ordering::SeqCst)
+        self.attached.lock().unwrap().is_some()
     }
 
     pub fn request_stop(&self) {
@@ -116,21 +123,111 @@ impl Engine {
     /// Record a child process in the restore record the moment it exists, so
     /// a crash of this process never leaves it running.
     pub fn track(&self, role: &str, pid: u32) -> Result<(), String> {
-        let _g = self.state_lock.lock().unwrap();
-        let mut s = state::read(&state::state_path(&self.dir))?.ok_or("state file is gone")?;
-        s.procs.push(Proc {
-            role: role.into(),
-            pid,
-            start: state::proc_start(pid).unwrap_or(0),
-        });
-        state::write(&self.dir, &s)
+        update_state(&self.dir, |s| {
+            s.procs.push(Proc {
+                role: role.into(),
+                pid,
+                start: state::proc_start(pid).unwrap_or(0),
+            })
+        })
     }
 
     pub fn untrack(&self, pid: u32) {
-        let _g = self.state_lock.lock().unwrap();
-        if let Ok(Some(mut s)) = state::read(&state::state_path(&self.dir)) {
-            s.procs.retain(|p| p.pid != pid);
-            let _ = state::write(&self.dir, &s);
+        let _ = update_state(&self.dir, |s| s.procs.retain(|p| p.pid != pid));
+    }
+}
+
+/// Read, change and write the restore record. Every writer in this process
+/// (the supervisor and any session) goes through here, under one lock.
+pub fn update_state(dir: &Path, f: impl FnOnce(&mut state::State)) -> Result<(), String> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = state::read(&state::state_path(dir))?.ok_or("state file is gone")?;
+    f(&mut s);
+    state::write(dir, &s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine(tag: &str) -> (Arc<Engine>, PathBuf) {
+        let d = std::env::temp_dir().join(format!("tstream-eng-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let auth = Auth::open(&d.join("devices.json")).unwrap();
+        let identity = Identity::load_or_create(&d.join("identity.key")).unwrap();
+        let set = Settings {
+            width: 390,
+            height: 844,
+            fps: 30,
+            output: "HEADLESS-9".into(),
+            choice: Choice {
+                kind: crate::encoder::Kind::Software,
+                adapter: None,
+                reason: "t".into(),
+            },
+            audio: false,
+            capture_bin: "x".into(),
+            lan_ip: "127.0.0.1".parse().unwrap(),
+        };
+        let e = Engine::new(
+            auth,
+            identity,
+            vec![],
+            Policy::lan(),
+            "u".into(),
+            set,
+            d.clone(),
+        );
+        (e, d)
+    }
+
+    #[test]
+    fn a_displaced_session_cannot_clear_the_new_sessions_attached_state() {
+        let (e, d) = engine("stale");
+        let a = e.claim("dev-a");
+        e.set_attached(&a, true);
+        assert!(e.attached());
+        let b = e.claim("dev-b"); // displaces a
+        e.set_attached(&b, true);
+        // the old session winds down late and clears "its" state
+        e.set_attached(&a, false);
+        assert!(
+            e.attached(),
+            "a stale session cleared the live session's state"
+        );
+        e.set_attached(&b, false);
+        assert!(!e.attached());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn concurrent_record_updates_are_not_lost() {
+        let (_e, d) = engine("upd");
+        state::write(&d, &state::State::default()).unwrap();
+        let hs: Vec<_> = (0..8u32)
+            .map(|t| {
+                let d = d.clone();
+                std::thread::spawn(move || {
+                    for i in 0..40u32 {
+                        update_state(&d, |s| {
+                            s.procs.push(Proc {
+                                role: format!("t{t}"),
+                                pid: t * 1000 + i,
+                                start: 0,
+                            })
+                        })
+                        .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
         }
+        let s = state::read(&state::state_path(&d)).unwrap().unwrap();
+        assert_eq!(s.procs.len(), 320, "updates were lost");
+        let _ = std::fs::remove_dir_all(d);
     }
 }

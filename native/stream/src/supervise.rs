@@ -22,9 +22,7 @@ use taos_input::netpolicy::{detect_lan_addr, Net, Policy};
 use taos_input::secure::Identity;
 
 fn update(dir: &Path, f: impl FnOnce(&mut State)) -> Result<(), String> {
-    let mut s = state::read(&state::state_path(dir))?.ok_or("state file is gone")?;
-    f(&mut s);
-    state::write(dir, &s)
+    crate::engine::update_state(dir, f)
 }
 
 pub fn end(dir: &Path, status: &str, reason: &str) {
@@ -64,9 +62,11 @@ pub fn choose(a: &StartArgs) -> Result<encoder::Choice, String> {
         .map(std::path::PathBuf::from)
         .or_else(paths::default_config);
     // An unreadable config is an error, never an empty reserved list.
-    let cfg = match &cfg_path {
-        Some(p) => Config::load(p)?,
-        None => Config::default(),
+    // An explicit --config must exist; the default location may be absent.
+    let cfg = match (&a.config, &cfg_path) {
+        (Some(_), Some(p)) => Config::load_required(p)?,
+        (None, Some(p)) => Config::load(p)?,
+        _ => Config::default(),
     };
     let rules = Rules {
         reserved: cfg.reserved_gpus,
@@ -74,9 +74,13 @@ pub fn choose(a: &StartArgs) -> Result<encoder::Choice, String> {
         force_software: a.software,
         software_available: media::software_available(),
     };
+    media::configure(a.allow_reserved_gpus);
     let sysfs = encoder::default_sysfs();
     let mut adapters = encoder::list_adapters(&sysfs);
-    encoder::probe_eligible(&mut adapters, &rules, media::probe_adapter);
+    let all_nodes: Vec<String> = adapters.iter().map(|a| a.render_node.clone()).collect();
+    encoder::probe_eligible(&mut adapters, &rules, |a| {
+        media::probe_adapter(a, &all_nodes)
+    });
     let primary = heads()
         .ok()
         .and_then(|h| encoder::primary_output(&h))

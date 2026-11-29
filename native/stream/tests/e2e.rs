@@ -821,3 +821,155 @@ fn while_attached_every_socket_is_bound_to_the_lan_address_only() {
         assert_ne!(p, "1900", "UPnP discovery socket {local}");
     }
 }
+
+// ------------------------------------------------- review follow-ups
+
+#[test]
+fn two_starts_at_once_cannot_both_pass() {
+    let Some(rig) = Rig::new("race", 1) else {
+        return;
+    };
+    let before = rig.outputs();
+    let results: Vec<Result<Value, String>> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..4).map(|_| s.spawn(|| rig.start(&[]))).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let ok = results.iter().filter(|r| r.is_ok()).count();
+    assert_eq!(ok, 1, "exactly one start may win: {results:?}");
+    assert!(
+        results
+            .iter()
+            .filter_map(|r| r.as_ref().err())
+            .all(|e| e.contains("already") || e.contains("starting")),
+        "the others say why: {results:?}"
+    );
+    assert_eq!(virtual_names(&rig, &before).len(), 1, "one virtual output");
+    assert_eq!(rig.cli(&["stop"])["status"], "stopped");
+    assert_eq!(rig.outputs(), before);
+}
+
+#[test]
+fn a_flood_of_messages_ends_the_session_but_not_the_engine() {
+    let Some(rig) = Rig::new("flood", 1) else {
+        return;
+    };
+    let up = rig.start(&[]).unwrap();
+    let port = port_of(up["url"].as_str().unwrap());
+    let creds = pair(&rig, port, "Phone");
+    let mut c = ws_try(port, &creds).unwrap();
+    assert_eq!(c.recv(3000).unwrap()["t"], "hello");
+    // a normal rate is fine
+    for n in 0..20 {
+        c.send(&json!({"t": "ping", "n": n})).unwrap();
+    }
+    let mut pongs = 0;
+    while c.recv(300).is_some() {
+        pongs += 1;
+    }
+    assert!(pongs >= 20, "a normal rate gets its answers ({pongs})");
+    // a flood is cut off
+    let mut sent_ok = true;
+    for n in 0..3000 {
+        if c.send(&json!({"t": "ping", "n": n})).is_err() {
+            sent_ok = false;
+            break;
+        }
+    }
+    let _ = sent_ok;
+    let mut answers = 0;
+    while c.recv(500).is_some() {
+        answers += 1;
+    }
+    assert!(
+        answers < 1000,
+        "the engine answered {answers} of 3000 flooded messages"
+    );
+    assert!(ws_closed(&mut c), "the flooding session is ended");
+    // the engine is fine, and the same device can come back
+    assert!(accepted(port, &creds));
+}
+
+#[cfg(feature = "media")]
+#[test]
+fn an_answer_with_a_public_address_is_refused_and_candidates_in_it_are_dropped() {
+    let Some(rig) = Rig::new("answer", 1) else {
+        return;
+    };
+    let up = rig.start(&[]).unwrap();
+    let port = port_of(up["url"].as_str().unwrap());
+    let creds = pair(&rig, port, "Phone");
+    let mut c = ws_try(port, &creds).unwrap();
+    assert_eq!(c.recv(3000).unwrap()["t"], "hello");
+    c.send(&json!({"t": "attach"})).unwrap();
+    let mut offer = None;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(10) && offer.is_none() {
+        if let Some(m) = c.recv(300) {
+            if m["t"] == "offer" {
+                offer = m["sdp"].as_str().map(String::from);
+            }
+        }
+    }
+    let offer = offer.expect("an offer");
+    // An answer whose connection address is public is refused outright.
+    let bad = offer.replace("c=IN IP4 0.0.0.0", "c=IN IP4 8.8.8.8");
+    assert_ne!(bad, offer, "the offer has a c= line to rewrite: {offer}");
+    c.send(&json!({"t": "answer", "sdp": bad})).unwrap();
+    let mut refused = false;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(5) && !refused {
+        refused = c.recv(300).is_some_and(|m| m["t"] == "error");
+    }
+    assert!(refused, "an answer with a public c= line is refused");
+    // A candidate smuggled inside an otherwise fine answer is removed and logged.
+    let smuggled = format!(
+        "{}\r\na=candidate:9 1 UDP 2122 8.8.8.8 9000 typ host\r\n",
+        offer.trim_end()
+    );
+    c.send(&json!({"t": "answer", "sdp": smuggled})).unwrap();
+    let log = rig.rt.join("taos-stream/supervisor.log");
+    assert!(
+        wait_until(5, || fs::read_to_string(&log).is_ok_and(|l| l
+            .contains("dropped candidate")
+            && l.contains("8.8.8.8"))),
+        "the dropped candidate is logged"
+    );
+    // no socket of the engine has the public address as a peer
+    let o = Command::new("ss").args(["-tunapH"]).output().unwrap();
+    let pid = rig.supervisor_pid();
+    assert!(
+        !String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .any(|l| l.contains(&format!("pid={pid},")) && l.contains("8.8.8.8")),
+        "traffic to the public address"
+    );
+}
+
+#[test]
+fn a_start_is_refused_while_another_start_holds_the_lock() {
+    let Some(rig) = Rig::new("lock", 1) else {
+        return;
+    };
+    let before = rig.outputs();
+    let dir = rig.rt.join("taos-stream");
+    fs::create_dir_all(&dir).unwrap();
+    // a live process holds the start lock (this test stands in for it)
+    let me = std::process::id();
+    let start = taos_cast::state::proc_start(me).unwrap();
+    fs::write(dir.join("start.lock"), format!("{me} {start}")).unwrap();
+    let e = rig.start(&[]).unwrap_err();
+    assert!(e.contains("already in progress"), "{e}");
+    assert_eq!(
+        rig.outputs(),
+        before,
+        "the refused start touched the desktop"
+    );
+    assert!(!rig.state_exists());
+    // once its holder is gone, a start goes through
+    fs::write(dir.join("start.lock"), "999999 1").unwrap();
+    rig.start(&[]).expect("a dead holder's lock is taken over");
+    assert!(
+        !dir.join("start.lock").exists(),
+        "the lock is released after start"
+    );
+}

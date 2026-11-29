@@ -76,6 +76,54 @@ pub fn remote_candidate_ok(cand: &str, policy: &Policy) -> bool {
     candidate_ip(cand).is_some_and(|ip| policy.allows_peer(ip))
 }
 
+/// The browser's SDP answer may carry candidate lines and connection
+/// addresses of its own. Candidates must come only through the checked `ice`
+/// message path, so every `a=candidate` line is removed (and returned, to be
+/// logged), and a `c=` or `a=rtcp` address that is neither the unspecified
+/// address nor inside the allowed networks refuses the answer.
+pub fn sanitize_answer(sdp: &str, policy: &Policy) -> Result<(String, Vec<String>), String> {
+    let ok_addr = |a: &str| -> bool {
+        match a.trim().parse::<IpAddr>() {
+            Ok(ip) => ip.is_unspecified() || policy.allows_peer(ip),
+            Err(_) => false,
+        }
+    };
+    let mut out = String::with_capacity(sdp.len());
+    let mut dropped = vec![];
+    for line in sdp.split_inclusive('\n') {
+        let l = line.trim_end_matches(['\r', '\n']);
+        if l.starts_with("a=candidate:") {
+            dropped.push(l.to_string());
+            continue;
+        }
+        if let Some(c) = l.strip_prefix("c=") {
+            // c=IN IP4 <address>[/ttl]
+            let addr = c
+                .split_whitespace()
+                .nth(2)
+                .and_then(|a| a.split('/').next());
+            if !addr.is_some_and(ok_addr) {
+                return Err(format!(
+                    "the answer's connection address is not allowed: {l}"
+                ));
+            }
+        }
+        if let Some(r) = l.strip_prefix("a=rtcp:") {
+            // a=rtcp:<port> IN IP4 <address>
+            let mut it = r.split_whitespace();
+            if let (Some(_), Some(_), Some(_), Some(addr)) =
+                (it.next(), it.next(), it.next(), it.next())
+            {
+                if !ok_addr(addr) {
+                    return Err(format!("the answer's rtcp address is not allowed: {l}"));
+                }
+            }
+        }
+        out.push_str(line);
+    }
+    Ok((out, dropped))
+}
+
 /// `(profile-level-id, packetization-mode)` of the first H264 payload in an SDP.
 pub fn h264_params(sdp: &str) -> Option<(String, String)> {
     let mut pt = None;
@@ -155,5 +203,41 @@ mod tests {
             h264_params("m=audio 9 RTP 111\r\na=rtpmap:111 opus/48000/2\r\n"),
             None
         );
+    }
+
+    fn answer(extra: &str, conn: &str) -> String {
+        format!(
+            "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 {conn}\r\na=rtcp:9 IN IP4 {conn}\r\na=mid:0\r\n{extra}a=recvonly\r\n"
+        )
+    }
+
+    #[test]
+    fn an_answer_cannot_smuggle_candidates_past_the_policy() {
+        let p = Policy::lan();
+        let evil = "a=candidate:1 1 UDP 2122 8.8.8.8 9000 typ host\r\na=candidate:2 1 UDP 2122 192.168.1.9 9001 typ host\r\na=end-of-candidates\r\n";
+        let (clean, dropped) = sanitize_answer(&answer(evil, "0.0.0.0"), &p).unwrap();
+        assert!(!clean.contains("a=candidate"), "{clean}");
+        assert_eq!(
+            dropped.len(),
+            2,
+            "both are dropped, even the private one: {dropped:?}"
+        );
+        assert!(dropped[0].contains("8.8.8.8"));
+        assert!(
+            clean.contains("a=mid:0") && clean.contains("a=recvonly"),
+            "the rest is kept"
+        );
+    }
+
+    #[test]
+    fn an_answer_with_a_public_connection_address_is_refused() {
+        let p = Policy::lan();
+        assert!(sanitize_answer(&answer("", "8.8.8.8"), &p).is_err());
+        assert!(sanitize_answer(&answer("", "0.0.0.0"), &p).is_ok());
+        assert!(sanitize_answer(&answer("", "192.168.1.9"), &p).is_ok());
+        let v6 = "v=0\r\nm=video 9 X 96\r\nc=IN IP6 2001:db8::1\r\n";
+        assert!(sanitize_answer(v6, &p).is_err());
+        let rtcp = "v=0\r\nm=video 9 X 96\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 1.2.3.4\r\n";
+        assert!(sanitize_answer(rtcp, &p).is_err());
     }
 }
