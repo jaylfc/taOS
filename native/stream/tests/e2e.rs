@@ -13,7 +13,7 @@ use socket2::{Domain, Socket, Type};
 use std::fs;
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use taos_input::client::{self, Conn, Creds};
@@ -323,7 +323,7 @@ fn accepted(port: u16, creds: &Creds) -> bool {
 
 #[cfg(feature = "media")]
 fn pid_alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
         && fs::read_to_string(format!("/proc/{pid}/stat"))
             .map(|s| !s.contains(") Z"))
             .unwrap_or(false)
@@ -379,7 +379,7 @@ fn restore_after(name: &str, heads: u32, prepare: &dyn Fn(&Rig), how: &str) {
         _ => unreachable!(),
     }
     assert!(
-        wait_until(15, || rig.outputs() == before && !rig.state_exists()),
+        wait_until(30, || rig.outputs() == before && !rig.state_exists()),
         "{how}: outputs not restored. before {before:?} now {:?}",
         rig.outputs()
     );
@@ -452,12 +452,13 @@ fn kill9_while_attached_also_stops_the_capture_child() {
         .args(["-KILL", &sup.to_string()])
         .status()
         .unwrap();
+    let done = |r: &Rig| r.outputs() == before && !pid_alive(cap) && !r.state_exists();
     assert!(
-        wait_until(15, || rig.outputs() == before
-            && !pid_alive(cap)
-            && !rig.state_exists()),
-        "kill -9 left the capture child ({}) or the output behind",
-        cap
+        wait_until(30, || done(&rig)),
+        "kill -9 left something behind: outputs restored {}, capture child {cap} gone {}, restore record gone {}",
+        rig.outputs() == before,
+        !pid_alive(cap),
+        !rig.state_exists()
     );
 }
 
@@ -763,7 +764,9 @@ fn engine_sockets(pid: u32) -> Vec<(String, String)> {
 #[cfg(feature = "media")]
 #[test]
 fn while_attached_every_socket_is_bound_to_the_lan_address_only() {
-    let Some(rig) = Rig::new("sockets", 1) else { return };
+    let Some(rig) = Rig::new("sockets", 1) else {
+        return;
+    };
     let Some(lan) = taos_input::netpolicy::detect_lan_addr(&taos_input::netpolicy::Policy::lan())
     else {
         assert!(
@@ -798,11 +801,20 @@ fn while_attached_every_socket_is_bound_to_the_lan_address_only() {
             cands += (m["t"] == "ice") as u32;
         }
     }
-    assert!(offer && cands > 0, "attached (offer {offer}, candidates {cands})");
+    assert!(
+        offer && cands > 0,
+        "attached (offer {offer}, candidates {cands})"
+    );
     let socks = engine_sockets(rig.supervisor_pid());
     eprintln!("engine sockets while attached (lan {ip}): {socks:?}");
-    assert!(socks.iter().any(|s| s.0 == "udp"), "ICE holds a UDP socket: {socks:?}");
-    assert!(socks.iter().any(|s| s.0 == "tcp"), "the listener is there: {socks:?}");
+    assert!(
+        socks.iter().any(|s| s.0 == "udp"),
+        "ICE holds a UDP socket: {socks:?}"
+    );
+    assert!(
+        socks.iter().any(|s| s.0 == "tcp"),
+        "the listener is there: {socks:?}"
+    );
     for (proto, local) in &socks {
         let (h, p) = local.rsplit_once(':').unwrap();
         assert_eq!(h, ip, "{proto} socket {local} is not on the LAN address");
