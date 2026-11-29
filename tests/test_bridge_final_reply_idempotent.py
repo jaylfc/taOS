@@ -643,3 +643,75 @@ async def test_empty_final_content_does_not_overwrite_committed_on_retry():
     stored = msg_store.messages["seed-1"]
     assert stored["content"] == "committed text", f"Content was overwritten on retry: {stored['content']!r}"
     assert stored.get("state") == "complete"
+
+
+@pytest.mark.asyncio
+async def test_client_preserves_content_when_edit_omits_content_field():
+    """Client-side fake applying events like MessagesApp must preserve visible
+    text when the bridge's message_edit omits the content field (empty-content
+    retry). This tests the end-to-end behavior: bridge omits content -> client
+    ignores missing field -> visible text unchanged."""
+    ch_store = _FakeChannelStore(fail_update_after=0)
+    reg, msg_store, ch_store, hub, tr = _make_registry(ch_store=ch_store)
+
+    # Pre-seed a committed message.
+    msg_store.messages["seed-1"] = {
+        "id": "seed-1",
+        "channel_id": "ch1",
+        "author_id": "bot1",
+        "author_type": "agent",
+        "content": "committed text",
+        "state": "complete",
+        "content_blocks": [],
+        "metadata": {"openclaw_msg_id": "reply-1", "trace_id": "t1"},
+    }
+
+    body = {
+        "kind": "final",
+        "id": "reply-1",
+        "trace_id": "t1",
+        "content": "",
+        "channel_id": "ch1",
+    }
+
+    # First call fails during update_last_message_at (message already committed).
+    await reg.record_reply("bot1", body)
+
+    # Retry recovers and broadcasts.
+    ch_store._fail_update_after = 999
+    await reg.record_reply("bot1", body)
+
+    # Simulate client-side state (like MessagesApp's message list).
+    client_messages = {"seed-1": dict(msg_store.messages["seed-1"])}
+
+    # Apply broadcasts the way MessagesApp does: only update fields that are
+    # present in the event (content !== undefined).
+    for _channel_id, payload in hub.broadcasts:
+        if payload.get("type") == "message_edit":
+            msg_id = payload.get("message_id")
+            if msg_id in client_messages:
+                msg = client_messages[msg_id]
+                if "content" in payload:
+                    msg["content"] = payload["content"]
+                if "edited_at" in payload:
+                    msg["edited_at"] = payload["edited_at"]
+                if "metadata" in payload:
+                    msg["metadata"] = payload["metadata"]
+                if "content_blocks" in payload:
+                    msg["content_blocks"] = payload["content_blocks"]
+
+    # The bridge should have omitted the content field on the retry broadcast,
+    # so the client's visible text must remain the original committed text.
+    assert client_messages["seed-1"]["content"] == "committed text", (
+        f"Client content was overwritten: {client_messages['seed-1']['content']!r}"
+    )
+
+    # Also verify the broadcast payload itself omitted the content field.
+    edit_broadcasts = [
+        b for _, b in hub.broadcasts
+        if b.get("type") == "message_edit" and b.get("message_id") == "seed-1"
+    ]
+    assert len(edit_broadcasts) == 1
+    assert "content" not in edit_broadcasts[0], (
+        f"Bridge incorrectly included content field: {edit_broadcasts[0]}"
+    )
