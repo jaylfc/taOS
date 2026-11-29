@@ -12,3 +12,7 @@
 - A revoked or suspended OS agent stays revoked: the hourly token renewal no longer registers a new identity or rewrites the token file for it.
 - Archiving or deleting an agent now removes its memory shelf grants, and a new agent reusing the same name no longer inherits the old agent's archived chat.
 - An old agent token with no expiry can no longer be renewed forever; it counts as expiring a normal lifetime after it was issued.
+
+### Security
+
+- An agent's own token can no longer open its memory to read through the memory-read opt-in routes.
