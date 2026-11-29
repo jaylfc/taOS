@@ -34,6 +34,10 @@ pub struct State {
     pub url: Option<String>,
     pub code: Option<String>,
     pub input_started_by_us: bool,
+    /// Free-form details a sibling engine (taos-stream) keeps next to the
+    /// restore record; taos-cast itself never sets it.
+    #[serde(default)]
+    pub extra: Option<serde_json::Value>,
 }
 
 pub fn dir() -> Result<PathBuf, String> {

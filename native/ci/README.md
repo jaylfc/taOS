@@ -9,6 +9,7 @@
 | lint | `check_tokens.py` (no new hard-coded colours) and `qmllint.sh` (errors fail, warnings are reported). |
 | rust | `cargo test --workspace` in `native/`. |
 | input-e2e | Installs sway and foot and runs `cargo test -p taos-input -p taos-cast` (including the SIGKILL watchdog tests and the node interop test) with `TAOS_E2E=1` (private headless sway, pixman; a missing tool fails). |
+| stream-e2e | Installs sway and the GStreamer development packages and runs `cargo test -p taos-stream --features media` with `TAOS_E2E=1` (restore after stop, SIGTERM and kill -9, the paired and unpaired offer checks; the capture child is a stub). The browser check (`stream/tests/browser/`) needs Playwright WebKit, PipeWire and `wf-recorder`, so it is run by hand, see `stream/README.md`. |
 | shell | Builds `native/shell`, runs its ctest tests offscreen. |
 | apps | Builds `native/qt`, `native/apps`, `native/apps/activity`, `native/apps/settings`; runs their ctest tests offscreen; renders screenshots of every app (`shots.sh`) and uploads them as the `native-screenshots` artifact. Look at it before you ask for review and attach the relevant images to your PR. |
 

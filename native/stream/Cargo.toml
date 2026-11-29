@@ -1,0 +1,40 @@
+[package]
+name = "taos-stream"
+version = "0.1.0"
+description = "taOS desktop streaming engine: a phone-sized virtual output as H.264 plus Opus over WebRTC, paired with the taos-input device keys, restored on any exit"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# GStreamer (webrtcbin) media path. Off by default so a plain `cargo test
+# --workspace` does not need the GStreamer development packages; the shipped
+# binary is built with `--features media`.
+media = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-sdp", "dep:gstreamer-webrtc"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "taos-stream"
+path = "src/main.rs"
+
+[dependencies]
+taos-cast = { path = "../cast" }
+taos-input = { path = "../input" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+signal-hook = "0.3"
+tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
+gstreamer = { version = "0.23", optional = true }
+gstreamer-app = { version = "0.23", optional = true }
+gstreamer-sdp = { version = "0.23", optional = true }
+gstreamer-webrtc = { version = "0.23", optional = true }
+
+[dev-dependencies]
+socket2 = "0.5"

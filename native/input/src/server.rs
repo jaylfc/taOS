@@ -6,10 +6,11 @@
 //! the WebSocket needs a device token in its handshake, and a handshake
 //! without a valid token never becomes a WebSocket at all.
 
-use crate::auth::PairError;
+use crate::auth::{Auth, Device, PairError};
 use crate::engine::{tokens_css, Engine};
+use crate::netpolicy::Policy;
 use crate::proto::{ClientMsg, ServerMsg, Session};
-use crate::secure::{self, Channel, SUBPROTOCOL, T_AUTH, T_HELLO, T_SERVER};
+use crate::secure::{self, Channel, Identity, SUBPROTOCOL, T_AUTH, T_HELLO, T_SERVER};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,7 +37,26 @@ const MAX_MSGS_PER_SEC: u32 = 4000;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
-pub fn serve(engine: Arc<Engine>, listener: TcpListener) {
+/// What a LAN face needs from the engine behind it. `taos-input` implements it
+/// for its own `Engine`; another engine (taos-stream) implements it to get the
+/// very same front: the peer policy, Host and Origin checks, the pairing
+/// endpoints and the signed handshake, so there is one pairing and one
+/// authentication path rather than a second one.
+pub trait App: Send + Sync + 'static {
+    fn policy(&self) -> &Policy;
+    /// Host header values the engine answers to.
+    fn hosts(&self) -> &[String];
+    fn auth(&self) -> &Auth;
+    fn identity(&self) -> &Identity;
+    fn stopping(&self) -> bool;
+    /// A public static asset for a GET path: its content type and body.
+    fn asset(&self, path: &str) -> Option<(&'static str, Vec<u8>)>;
+    /// Runs once the handshake has authenticated `dev`; returns when the
+    /// session is over. Nothing reaches this before both sides have signed.
+    fn session(self: &Arc<Self>, ws: &mut Ws, dev: Device, chan: Channel);
+}
+
+pub fn serve<A: App>(engine: Arc<A>, listener: TcpListener) {
     for conn in listener.incoming() {
         if engine.stopping() {
             break;
@@ -106,9 +126,9 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8], cache: &st
     let _ = s.flush();
 }
 
-fn handle(engine: &Arc<Engine>, mut s: TcpStream) {
+fn handle<A: App>(engine: &Arc<A>, mut s: TcpStream) {
     let Ok(peer) = s.peer_addr() else { return };
-    if !engine.policy.allows_peer(peer.ip()) {
+    if !engine.policy().allows_peer(peer.ip()) {
         let _ = s.shutdown(Shutdown::Both);
         return;
     }
@@ -158,9 +178,9 @@ fn handle(engine: &Arc<Engine>, mut s: TcpStream) {
 /// Requests are only served for the address the engine listens on (or a name
 /// the owner added): a page in the phone's browser that was rebound to this
 /// address through DNS carries another Host and gets nothing.
-fn host_ok(engine: &Engine, head: &Head) -> bool {
+fn host_ok<A: App>(engine: &A, head: &Head) -> bool {
     head.get("host")
-        .map(|h| engine.hosts.iter().any(|a| a.eq_ignore_ascii_case(h)))
+        .map(|h| engine.hosts().iter().any(|a| a.eq_ignore_ascii_case(h)))
         .unwrap_or(false)
 }
 
@@ -172,7 +192,7 @@ fn origin_ok(head: &Head) -> bool {
     }
 }
 
-fn http(engine: &Arc<Engine>, s: &mut TcpStream, head: Head, src: IpAddr) {
+fn http<A: App>(engine: &Arc<A>, s: &mut TcpStream, head: Head, src: IpAddr) {
     let path = head.path.split('?').next().unwrap_or("/").to_string();
     // Take the body off the socket before any refusal, so the refusal is
     // delivered instead of the connection being reset on unread data.
@@ -193,7 +213,7 @@ fn http(engine: &Arc<Engine>, s: &mut TcpStream, head: Head, src: IpAddr) {
             "no-store",
         );
     }
-    if !host_ok(engine, &head) {
+    if !host_ok(&**engine, &head) {
         return respond(
             s,
             "421 Misdirected Request",
@@ -212,63 +232,10 @@ fn http(engine: &Arc<Engine>, s: &mut TcpStream, head: Head, src: IpAddr) {
         );
     }
     match (head.method.as_str(), path.as_str()) {
-        ("GET", "/") | ("GET", "/index.html") => respond(
-            s,
-            "200 OK",
-            "text/html; charset=utf-8",
-            INDEX_HTML.as_bytes(),
-            "no-cache",
-        ),
-        ("GET", "/app.js") => respond(
-            s,
-            "200 OK",
-            "text/javascript; charset=utf-8",
-            APP_JS.as_bytes(),
-            "no-cache",
-        ),
-        ("GET", "/crypto.js") => respond(
-            s,
-            "200 OK",
-            "text/javascript; charset=utf-8",
-            CRYPTO_JS.as_bytes(),
-            "no-cache",
-        ),
-        ("GET", "/vendor/noble.js") => respond(
-            s,
-            "200 OK",
-            "text/javascript; charset=utf-8",
-            NOBLE_JS.as_bytes(),
-            "no-cache",
-        ),
-        ("GET", "/app.css") => respond(
-            s,
-            "200 OK",
-            "text/css; charset=utf-8",
-            APP_CSS.as_bytes(),
-            "no-cache",
-        ),
-        ("GET", "/tokens.css") => respond(
-            s,
-            "200 OK",
-            "text/css; charset=utf-8",
-            tokens_css(&engine.theme).as_bytes(),
-            "no-cache",
-        ),
-        ("GET", "/manifest.webmanifest") => respond(
-            s,
-            "200 OK",
-            "application/manifest+json",
-            MANIFEST.as_bytes(),
-            "no-cache",
-        ),
-        ("GET", "/icon.svg") => respond(
-            s,
-            "200 OK",
-            "image/svg+xml",
-            ICON_SVG.as_bytes(),
-            "no-cache",
-        ),
-        ("GET", "/icon-180.png") => respond(s, "200 OK", "image/png", ICON_PNG, "no-cache"),
+        ("GET", p) => match engine.asset(p) {
+            Some((ctype, body)) => respond(s, "200 OK", ctype, &body, "no-cache"),
+            None => respond(s, "404 Not Found", "text/plain", b"not found", "no-store"),
+        },
         ("POST", p) if p.starts_with("/api/pair/") => pair(engine, s, &head, &body, p, src),
         _ => respond(s, "404 Not Found", "text/plain", b"not found", "no-store"),
     }
@@ -321,8 +288,8 @@ struct PairReq {
     blob: String,
 }
 
-fn pair(
-    engine: &Arc<Engine>,
+fn pair<A: App>(
+    engine: &Arc<A>,
     s: &mut TcpStream,
     head: &Head,
     body: &[u8],
@@ -348,7 +315,7 @@ fn pair(
         );
     };
     match path {
-        "/api/pair/begin" => match engine.auth.pair_begin(src) {
+        "/api/pair/begin" => match engine.auth().pair_begin(src) {
             Ok((pid, sid)) => json(
                 s,
                 "200 OK",
@@ -360,7 +327,7 @@ fn pair(
             let Some(ya) = unhex(&req.ya).and_then(|v| <[u8; 32]>::try_from(v).ok()) else {
                 return fail(s, PairError::BadRequest);
             };
-            match engine.auth.pair_init(src, &req.pid, &ya) {
+            match engine.auth().pair_init(src, &req.pid, &ya) {
                 Ok((yb, confirm)) => json(
                     s,
                     "200 OK",
@@ -373,10 +340,13 @@ fn pair(
             let (Some(confirm), Some(blob)) = (unhex(&req.confirm), unhex(&req.blob)) else {
                 return fail(s, PairError::BadRequest);
             };
-            match engine
-                .auth
-                .pair_finish(src, &req.pid, &confirm, &blob, &engine.identity.public())
-            {
+            match engine.auth().pair_finish(
+                src,
+                &req.pid,
+                &confirm,
+                &blob,
+                &engine.identity().public(),
+            ) {
                 Ok((id, reply)) => json(
                     s,
                     "200 OK",
@@ -403,9 +373,9 @@ pub fn origin_matches(origin: &str, host: &str) -> bool {
     rest.eq_ignore_ascii_case(host)
 }
 
-type Ws = tungstenite::WebSocket<TcpStream>;
+pub type Ws = tungstenite::WebSocket<TcpStream>;
 
-fn read_binary(ws: &mut Ws, secs: u64) -> Option<Vec<u8>> {
+pub fn read_binary(ws: &mut Ws, secs: u64) -> Option<Vec<u8>> {
     let end = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < end {
         match ws.read() {
@@ -424,7 +394,11 @@ fn read_binary(ws: &mut Ws, secs: u64) -> Option<Vec<u8>> {
 }
 
 /// Run the handshake; on success returns the device and the open channel.
-fn handshake(engine: &Arc<Engine>, ws: &mut Ws) -> Option<(crate::auth::Device, Channel)> {
+pub fn handshake(
+    auth: &Auth,
+    identity: &Identity,
+    ws: &mut Ws,
+) -> Option<(crate::auth::Device, Channel)> {
     let _ = ws
         .get_mut()
         .set_read_timeout(Some(Duration::from_millis(200)));
@@ -435,14 +409,14 @@ fn handshake(engine: &Arc<Engine>, ws: &mut Ws) -> Option<(crate::auth::Device, 
     let id: [u8; 6] = hello[1..7].try_into().ok()?;
     let nc: [u8; 16] = hello[7..23].try_into().ok()?;
     let ec: [u8; 65] = hello[23..88].try_into().ok()?;
-    let dev = engine.auth.device(&crate::auth::hex(&id))?;
+    let dev = auth.device(&crate::auth::hex(&id))?;
     let ec_pub = secure::parse_public(&ec)?;
     let mut ns = [0u8; 16];
     crate::auth::random_bytes(&mut ns).ok()?;
     let es_secret = secure::new_secret();
     let es = secure::public_bytes(&es_secret);
     let t = secure::transcript(&id, &nc, &ns, &ec, &es);
-    let sig = engine.identity.sign(secure::ROLE_SERVER, &t);
+    let sig = identity.sign(secure::ROLE_SERVER, &t);
     let mut reply = vec![T_SERVER];
     reply.extend_from_slice(&ns);
     reply.extend_from_slice(&es);
@@ -460,7 +434,8 @@ fn handshake(engine: &Arc<Engine>, ws: &mut Ws) -> Option<(crate::auth::Device, 
     Some((dev, Channel::new(&shared, &nc, &ns, true)))
 }
 
-fn send_msg(ws: &mut Ws, chan: &mut Channel, m: &ServerMsg) -> bool {
+/// Seal one JSON message on the channel and send it.
+pub fn send_json<T: serde::Serialize>(ws: &mut Ws, chan: &mut Channel, m: &T) -> bool {
     let Ok(t) = serde_json::to_vec(m) else {
         return false;
     };
@@ -470,12 +445,12 @@ fn send_msg(ws: &mut Ws, chan: &mut Channel, m: &ServerMsg) -> bool {
     }
 }
 
-fn ws_session(engine: &Arc<Engine>, stream: TcpStream, _peer: IpAddr) {
+fn ws_session<A: App>(engine: &Arc<A>, stream: TcpStream, _peer: IpAddr) {
     #[allow(clippy::result_large_err)] // the error type is the library's own callback signature
     let verify = |req: &Request, mut resp: Response| -> Result<Response, ErrorResponse> {
         let h = req.headers();
         let host = h.get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
-        if !engine.hosts.iter().any(|a| a.eq_ignore_ascii_case(host)) {
+        if !engine.hosts().iter().any(|a| a.eq_ignore_ascii_case(host)) {
             return Err(deny(StatusCode::MISDIRECTED_REQUEST, "wrong host"));
         }
         if let Some(o) = h.get("origin").and_then(|v| v.to_str().ok()) {
@@ -503,16 +478,21 @@ fn ws_session(engine: &Arc<Engine>, stream: TcpStream, _peer: IpAddr) {
         return;
     };
     // Nothing is read as input until both sides have signed the handshake.
-    let Some((dev, mut chan)) = handshake(engine, &mut ws) else {
+    let Some((dev, chan)) = handshake(engine.auth(), engine.identity(), &mut ws) else {
         let _ = ws.close(None);
         return;
     };
     let _ = ws
         .get_mut()
         .set_read_timeout(Some(Duration::from_millis(20)));
+    engine.session(&mut ws, dev, chan);
+    let _ = ws.close(None);
+}
 
+/// The input engine's session: pointer and keyboard injection for a paired phone.
+fn input_session(engine: &Arc<Engine>, ws: &mut Ws, dev: Device, mut chan: Channel) {
     let kick = engine.claim(&dev.id);
-    engine.auth.touch(&dev.id);
+    engine.auth().touch(&dev.id);
     let mut session = Session::new();
     let mut up = engine.injector.compositor_up();
     let apply = |fx: crate::proto::Effects, ws: &mut Ws, chan: &mut Channel| -> bool {
@@ -523,11 +503,11 @@ fn ws_session(engine: &Arc<Engine>, stream: TcpStream, _peer: IpAddr) {
             let e = engine.clone();
             std::thread::spawn(move || e.workspace(d));
         }
-        fx.replies.iter().all(|m| send_msg(ws, chan, m))
+        fx.replies.iter().all(|m| send_json(ws, chan, m))
     };
 
-    let mut ok = send_msg(
-        &mut ws,
+    let mut ok = send_json(
+        ws,
         &mut chan,
         &ServerMsg::Hello {
             proto: 2,
@@ -544,7 +524,7 @@ fn ws_session(engine: &Arc<Engine>, stream: TcpStream, _peer: IpAddr) {
         }
         if last_check.elapsed() > Duration::from_secs(1) {
             last_check = Instant::now();
-            if !engine.auth.exists(&dev.id) {
+            if !engine.auth().exists(&dev.id) {
                 break; // revoked while connected
             }
         }
@@ -566,7 +546,7 @@ fn ws_session(engine: &Arc<Engine>, stream: TcpStream, _peer: IpAddr) {
                 }
                 if let Ok(m) = serde_json::from_slice::<ClientMsg>(&plain) {
                     let fx = session.on_message(m, engine.now_ms());
-                    ok = apply(fx, &mut ws, &mut chan);
+                    ok = apply(fx, ws, &mut chan);
                 }
             }
             Ok(Message::Close(_)) | Ok(Message::Text(_)) => break,
@@ -580,12 +560,12 @@ fn ws_session(engine: &Arc<Engine>, stream: TcpStream, _peer: IpAddr) {
         }
         let fx = session.tick(engine.now_ms());
         if ok {
-            ok = apply(fx, &mut ws, &mut chan);
+            ok = apply(fx, ws, &mut chan);
         }
         let now_up = engine.injector.compositor_up();
         if now_up != up {
             up = now_up;
-            ok = ok && send_msg(&mut ws, &mut chan, &ServerMsg::State { compositor: up });
+            ok = ok && send_json(ws, &mut chan, &ServerMsg::State { compositor: up });
         }
     }
     // Whatever way this ended, nothing the controller held stays held.
@@ -593,7 +573,47 @@ fn ws_session(engine: &Arc<Engine>, stream: TcpStream, _peer: IpAddr) {
         engine.injector.send(c);
     }
     engine.release(&kick);
-    let _ = ws.close(None);
+}
+
+impl App for Engine {
+    fn policy(&self) -> &Policy {
+        &self.policy
+    }
+    fn hosts(&self) -> &[String] {
+        &self.hosts
+    }
+    fn auth(&self) -> &Auth {
+        &self.auth
+    }
+    fn identity(&self) -> &Identity {
+        &self.identity
+    }
+    fn stopping(&self) -> bool {
+        Engine::stopping(self)
+    }
+    fn asset(&self, path: &str) -> Option<(&'static str, Vec<u8>)> {
+        let (ctype, body): (&'static str, &[u8]) = match path {
+            "/" | "/index.html" => ("text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+            "/app.js" => ("text/javascript; charset=utf-8", APP_JS.as_bytes()),
+            "/crypto.js" => ("text/javascript; charset=utf-8", CRYPTO_JS.as_bytes()),
+            "/vendor/noble.js" => ("text/javascript; charset=utf-8", NOBLE_JS.as_bytes()),
+            "/app.css" => ("text/css; charset=utf-8", APP_CSS.as_bytes()),
+            "/tokens.css" => {
+                return Some((
+                    "text/css; charset=utf-8",
+                    tokens_css(&self.theme).into_bytes(),
+                ))
+            }
+            "/manifest.webmanifest" => ("application/manifest+json", MANIFEST.as_bytes()),
+            "/icon.svg" => ("image/svg+xml", ICON_SVG.as_bytes()),
+            "/icon-180.png" => ("image/png", ICON_PNG),
+            _ => return None,
+        };
+        Some((ctype, body.to_vec()))
+    }
+    fn session(self: &Arc<Self>, ws: &mut Ws, dev: Device, chan: Channel) {
+        input_session(self, ws, dev, chan)
+    }
 }
 
 #[cfg(test)]

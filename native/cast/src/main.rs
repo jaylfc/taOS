@@ -1,20 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! taos-cast: cast the taOS desktop to a TV and always put the monitor back.
 
-mod cli;
-mod codeview;
-mod engine;
-mod restore;
-mod slrw;
-mod state;
-mod supervise;
-mod sway;
-
-use cli::{Cmd, StartArgs};
 use serde_json::{json, Value};
 use std::fs;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use taos_cast::cli::{self, Cmd, StartArgs};
+use taos_cast::{codeview, engine, restore, state, supervise, sway};
 
 fn emit(json_mode: bool, v: Value, human: &str) {
     if json_mode {

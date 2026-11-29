@@ -122,6 +122,26 @@ jobs:
           TAOS_E2E: "1"
         run: cargo test --locked -p taos-input -p taos-cast -- --test-threads=2
 
+  stream-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Headless sway and the GStreamer development packages for the stream engine tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sway xkb-data libxkbcommon0 iproute2 \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-nice
+      - name: Rust stable
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: taos-stream end to end (private headless sway, stub capture, no browser)
+        working-directory: native
+        env:
+          TAOS_E2E: "1"
+        run: cargo test --locked -p taos-stream --features media -- --test-threads=2
+
   shell:
     needs: toolchain
     runs-on: ubuntu-24.04
