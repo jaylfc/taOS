@@ -150,3 +150,30 @@ async def test_startup_upgrades_an_existing_install(tmp_path):
         assert ch["settings"]["owner_user_id"] == owner_id
         # Dev keeps the shared rows in place and lets only the owner read them.
         assert len(await app.state.user_memory.browse(owner_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_backfill_never_hands_an_archived_dm_to_a_slug_reuser(tmp_path):
+    """An archived "helper" chat belongs to its old owner; a new "helper" owned
+    by someone else must not inherit it."""
+    from tinyagentos.migrations.agent_dm_owner import backfill_agent_dm_owners
+
+    registry = AgentRegistryStore(tmp_path / "r.db")
+    await registry.init()
+    channels = ChatChannelStore(tmp_path / "c.db")
+    await channels.init()
+    new_b = await registry.register(framework="none", display_name="Helper", user_id="bob-id")
+    cfg = _Cfg([{"name": "helper", "registry_canonical_id": new_b["canonical_id"]}])
+    old = await channels.create_channel(
+        name="helper", type="dm", created_by="user", members=["user", "helper"],
+        settings={"archived": True, "archived_agent_slug": "helper"},
+    )
+    live = await channels.create_channel(name="helper", type="dm", created_by="user", members=["user", "helper"])
+    try:
+        changed = await backfill_agent_dm_owners(cfg, registry, channels)
+        assert changed == [live["id"]]
+        assert "owner_user_id" not in (await channels.get_channel(old["id"]))["settings"]
+        assert (await channels.get_channel(live["id"]))["settings"]["owner_user_id"] == "bob-id"
+    finally:
+        await registry.close()
+        await channels.close()

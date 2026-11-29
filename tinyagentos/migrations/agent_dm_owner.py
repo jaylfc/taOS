@@ -44,6 +44,10 @@ async def backfill_agent_dm_owners(config, registry, chat_channels) -> list[str]
         settings = channel.get("settings") or {}
         if settings.get("owner_user_id"):
             continue
+        # An archived chat belongs to the agent that was archived; a new agent
+        # reusing the slug must not inherit it.
+        if settings.get("archived") or settings.get("archived_agent_slug") or settings.get("archived_agent_id"):
+            continue
         members = channel.get("members") or []
         others = [m for m in members if m != "user"]
         if "user" not in members or len(others) != 1:
