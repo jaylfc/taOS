@@ -79,11 +79,11 @@ async def _run_taosmd_migrate(argv: list[str], *, touches_store: bool = False) -
     except asyncio.TimeoutError:
         try:
             proc.kill()
-        except (ProcessLookupError, Exception):  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - best-effort cleanup; already dead is fine
             pass
         try:
             await asyncio.wait_for(proc.wait(), timeout=2.0)
-        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - best-effort reap; timeout/error is fine
             pass
         if touches_store:
             # A killed conversion may have stopped mid-write; do not promise the
@@ -144,8 +144,8 @@ async def _taosmd_probe(data_dir: Path) -> dict:
         # build would misread, so startup proceeds exactly as the exit-10 (old)
         # path does. Refusing here would brick every install still on a pre-
         # migrate taosmd, which is the opposite of the guard's intent.
+        # ``error`` is already None past the guard above, like the exit-10 branch.
         result["state"] = "old"
-        result["error"] = None
     elif code == _PROBE_UNKNOWN:
         result["state"] = "unknown"
         result["error"] = (
