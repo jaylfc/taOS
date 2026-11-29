@@ -53,16 +53,15 @@ served from `input/web/`, unchanged). Nothing about pairing or the handshake is 
   proxy, or the S3 device-enrolment work), not a second scheme. `revoke` takes effect on the next handshake
   and drops a connected device within a second.
 * ICE: no STUN, no TURN. Only host candidates on the LAN address are offered; remote candidates outside the
-  allowed networks are dropped. **Known gap (measured):** GStreamer's ICE agent (libnice) offers no way to
-  restrict the interfaces it opens, and nothing turns off its extras. While attached the engine holds UDP and
-  TCP ports on each local interface address (loopback included) and UPnP discovery sockets on UDP 1900
-  (multicast 239.255.255.250), not only the LAN address; the full list is in the output of
-  `tests/browser/run.sh`. The ICE ports answer nothing without the ICE credentials and DTLS fingerprint that
-  are only in the authenticated signalling, but they do exist, and the UPnP probe is traffic to the LAN that the
-  owner did not ask for. The HTTP listener and the control socket are the authenticated and private ones. A
-  host firewall rule scoped to the engine, or replacing `webrtcbin` with an ICE stack that takes a bound
-  socket, closes this; it is the one place the "private LAN address only" rule is not fully met, and it
-  should be decided at review.
+  allowed networks are dropped. The ICE agent is pinned to the LAN address the engine serves on
+  (`add-local-ip-address`), so nothing is gathered or bound on loopback, a tailnet, docker or any other
+  interface; UPnP is off on the nice agent (no SSDP on UDP 1900); ICE-TCP is off (nothing here needs it, the
+  browser connects over UDP). If the pin cannot be applied the attach is refused. The e2e test
+  `while_attached_every_socket_is_bound_to_the_lan_address_only` reads the engine's sockets with `ss` while a
+  client is attached and asserts each one is on that address (a mutation without the pin fails it).
+  Remote candidates outside the allowed networks are dropped by the candidate filter; a browser that
+  offers only mDNS candidates connects through its peer-reflexive address, which is judged by ICE
+  credentials and DTLS, not by the network policy.
 
 ## Encoder selection
 

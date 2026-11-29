@@ -736,3 +736,76 @@ fn the_candidates_offered_are_only_the_lan_address() {
         }
     }
 }
+
+// ------------------------------------------------------- bound addresses
+
+/// Every TCP and UDP socket the engine process holds while a client is
+/// attached is bound to the one LAN address it serves on: nothing on
+/// loopback, other interfaces, or the wildcard, and no UPnP (UDP 1900).
+/// Needs a private LAN address on this machine (TAOS_E2E=1 fails without).
+#[cfg(feature = "media")]
+fn engine_sockets(pid: u32) -> Vec<(String, String)> {
+    let o = Command::new("ss")
+        .args(["-tunapH"])
+        .output()
+        .expect("ss (iproute2) is needed for this test");
+    let tag = format!("pid={pid},");
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter(|l| l.contains(&tag))
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f[0].to_string(), f[4].to_string())
+        })
+        .collect()
+}
+
+#[cfg(feature = "media")]
+#[test]
+fn while_attached_every_socket_is_bound_to_the_lan_address_only() {
+    let Some(rig) = Rig::new("sockets", 1) else { return };
+    let Some(lan) = taos_input::netpolicy::detect_lan_addr(&taos_input::netpolicy::Policy::lan())
+    else {
+        assert!(
+            std::env::var("TAOS_E2E").is_err(),
+            "TAOS_E2E=1 but this machine has no private LAN address"
+        );
+        eprintln!("skipping: no private LAN address");
+        return;
+    };
+    let ip = lan.to_string();
+    let up = rig.start(&["--bind", &ip]).unwrap();
+    let port = port_of(up["url"].as_str().unwrap());
+    let host = format!("{ip}:{port}");
+    let code = rig.cli(&["pair"])["code"].as_str().unwrap().to_string();
+    let creds = client::pair(
+        || TcpStream::connect((ip.as_str(), port)),
+        &host,
+        &code,
+        "Phone",
+    )
+    .expect("pairing");
+    let stream = TcpStream::connect((ip.as_str(), port)).unwrap();
+    let mut c = client::connect(stream, &host, None, &creds).expect("handshake");
+    assert_eq!(c.recv(3000).unwrap()["t"], "hello");
+    c.send(&json!({"t": "attach"})).unwrap();
+    // Wait for the offer and the gathered candidates, so ICE has opened its sockets.
+    let (mut offer, mut cands) = (false, 0);
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(8) && !(offer && cands > 0) {
+        if let Some(m) = c.recv(300) {
+            offer |= m["t"] == "offer";
+            cands += (m["t"] == "ice") as u32;
+        }
+    }
+    assert!(offer && cands > 0, "attached (offer {offer}, candidates {cands})");
+    let socks = engine_sockets(rig.supervisor_pid());
+    eprintln!("engine sockets while attached (lan {ip}): {socks:?}");
+    assert!(socks.iter().any(|s| s.0 == "udp"), "ICE holds a UDP socket: {socks:?}");
+    assert!(socks.iter().any(|s| s.0 == "tcp"), "the listener is there: {socks:?}");
+    for (proto, local) in &socks {
+        let (h, p) = local.rsplit_once(':').unwrap();
+        assert_eq!(h, ip, "{proto} socket {local} is not on the LAN address");
+        assert_ne!(p, "1900", "UPnP discovery socket {local}");
+    }
+}

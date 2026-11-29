@@ -386,6 +386,7 @@ mod real {
         // No STUN, no TURN: the home network needs neither, and nothing is
         // sent to a third party.
         webrtc.set_property("latency", 0u32);
+        pin_ice(&webrtc, p.lan_ip)?;
         pipeline.add(&webrtc).map_err(|e| e.to_string())?;
 
         // ---- video ----
@@ -497,6 +498,24 @@ mod real {
             send_only(&apad);
         }
         Ok((pipeline, webrtc, appsrc))
+    }
+
+    /// Confine the ICE agent to the one LAN address the engine serves on:
+    /// libnice then gathers and binds only there (not on loopback, a tailnet,
+    /// docker or any other interface), no UPnP discovery goes out (SSDP on
+    /// UDP 1900), and ICE-TCP is off (nothing here needs it: the browser
+    /// connects over UDP). Fails closed: if the pin cannot be applied the
+    /// attach is refused rather than starting with every interface open.
+    fn pin_ice(webrtc: &gst::Element, ip: IpAddr) -> Result<(), String> {
+        let ice = webrtc.property::<gst::glib::Object>("ice-agent");
+        ice.set_property("ice-tcp", false);
+        let agent = ice.property::<gst::glib::Object>("agent");
+        agent.set_property("upnp", false);
+        let added = ice.emit_by_name::<bool>("add-local-ip-address", &[&ip.to_string()]);
+        if !added {
+            return Err(format!("could not restrict ICE to {ip}"));
+        }
+        Ok(())
     }
 
     fn send_only(pad: &gst::Pad) {
