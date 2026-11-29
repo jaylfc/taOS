@@ -30,9 +30,9 @@ Item {
         anchors.fill: shadowSource
         source: shadowSource
         autoPaddingEnabled: true
-        shadowEnabled: true
-        shadowColor: "black"
-        shadowOpacity: panel.dark ? 0.45 : 0.28
+        shadowEnabled: Theme.shadowStrength > 0
+        shadowColor: Theme.shadow
+        shadowOpacity: Math.min(1, (panel.dark ? 0.45 : 0.28) * Theme.shadowStrength)
         shadowBlur: 1.0
         shadowVerticalOffset: 8
     }
