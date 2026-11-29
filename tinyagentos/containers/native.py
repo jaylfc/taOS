@@ -309,6 +309,7 @@ class NativeBackend(ContainerBackend):
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
+        devices: list[dict] | None = None,
     ) -> dict:
         """Create a systemd service unit for the agent.
 
