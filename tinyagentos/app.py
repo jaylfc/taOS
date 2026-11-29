@@ -730,6 +730,35 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 "controller service token renewal loop not started (%s)",
                 type(exc).__name__,
             )
+        # Keep the OS agent's token file fresh on disk, well before it expires.
+        try:
+            from tinyagentos import native_agent_identity as _nai
+
+            _create_supervised_task(
+                _nai.run_native_agent_token_renewal(
+                    registry=agent_registry_store,
+                    grants=agent_grants_store,
+                    data_dir=data_dir,
+                    signing_key_pem=agent_registry_keypair[0],
+                    owner_id=lambda: (auth_manager.get_primary_user() or {}).get("id", ""),
+                ),
+                app.state._background_tasks,
+            )
+        except Exception as exc:
+            logger.error("agent token renewal loop not started (%s)", type(exc).__name__)
+        # Memory shelf grants for agents deployed before shelf grants existed:
+        # each active agent gets its own shelf, so its memory keeps working
+        # once the memory service enforces shelf access.  Idempotent, never fatal.
+        try:
+            from tinyagentos.shelf_grants import backfill_agent_shelf_grants
+
+            _added = await backfill_agent_shelf_grants(
+                agent_grants_store, agent_registry_store, list(getattr(config, "agents", None) or [])
+            )
+            if _added:
+                logger.info("memory shelf grants added for %d existing agent(s)", _added)
+        except Exception as exc:
+            logger.error("memory shelf grant backfill failed (%s)", type(exc).__name__)
         await user_shares_store.init()
         app.state.user_shares = user_shares_store
         await sharing_grants_store.init()

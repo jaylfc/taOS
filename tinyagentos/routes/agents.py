@@ -574,6 +574,47 @@ async def update_agent_permissions(request: Request, name: str, body: AgentPermi
     }
 
 
+async def _memory_read_target(request: Request, user: CurrentUser, name: str):
+    """The (agent record, shelf) a person may opt in to reading.
+
+    Only the agent's OWNER may do this, not any admin: the grant lets that
+    person's own token read the agent's shelf, so it is theirs to give or
+    withdraw about their own agent.
+    """
+    config = request.app.state.config
+    agent = find_agent(config, name)
+    if not agent:
+        raise HTTPException(status_code=404, detail=f"Agent '{name}' not found")
+    owner = await resolve_agent_owner(request, agent.get("name") or name)
+    if owner is None or not user.user_id or owner != user.user_id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    return agent
+
+
+@router.put("/api/agents/{name}/memory-read")
+async def opt_in_memory_read(request: Request, name: str, user: CurrentUser = Depends(current_user)):
+    """The owner explicitly lets THEMSELVES read this agent's memory shelf
+    (a ``memory:read`` grant: read only, person tokens only)."""
+    agent = await _memory_read_target(request, user, name)
+    from tinyagentos.shelf_grants import grant_person_read
+
+    try:
+        await grant_person_read(_get_grants_store(request), user.user_id, agent["name"])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="agent has no valid memory shelf name")
+    return {"agent": agent["name"], "shelf": agent["name"], "memory_read": True}
+
+
+@router.delete("/api/agents/{name}/memory-read")
+async def opt_out_memory_read(request: Request, name: str, user: CurrentUser = Depends(current_user)):
+    """Withdraw the owner's ``memory:read`` grant on this agent's shelf."""
+    agent = await _memory_read_target(request, user, name)
+    from tinyagentos.shelf_grants import revoke_person_read
+
+    await revoke_person_read(_get_grants_store(request), user.user_id, agent["name"])
+    return {"agent": agent["name"], "shelf": agent["name"], "memory_read": False}
+
+
 @router.delete("/api/agents/{name}")
 async def delete_agent(request: Request, name: str, user: CurrentUser = Depends(current_user)):
     """Archive an agent instead of hard-deleting it. The agent's
@@ -905,6 +946,12 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                     try:
                         grants_store_for_deploy = _get_grants_store(request)
                         await grants_store_for_deploy.add_grant(canonical_id, "memory_read")
+                        # The agent's own taOSmd shelf: the name it is registered
+                        # with the memory service under, not its canonical_id.
+                        if body.memory_mode != "framework":
+                            await grants_store_for_deploy.add_shelf_grant(
+                                canonical_id, "memory:shelf", unique_slug
+                            )
                         grant_succeeded = True
                     except Exception as e:
                         logger.warning("Failed to add memory_read grant for %s: %s", canonical_id, e)
