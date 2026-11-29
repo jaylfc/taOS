@@ -36,6 +36,10 @@ def _search_namespaces(request: Request, user_id: str) -> list[str]:
 
 def _uid(request: Request) -> str:
     """The signed-in user's id; chunks are per person, never pooled."""
+    # A per-agent token reaches an agent's memory through the agent routes; it
+    # never speaks for a person, so it is refused on every person route.
+    if getattr(request.state, "via", None) == "agent_token":
+        raise HTTPException(status_code=403, detail="forbidden")
     uid = getattr(request.state, "user_id", None)
     if not uid:
         raise HTTPException(status_code=401, detail="authentication required")

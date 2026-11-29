@@ -3324,3 +3324,23 @@ raises a `memory_store_convert` card in Decisions and runs nothing. When the own
 approves the card the conversion starts in the background and its outcome is added
 to the card as a note (`GET /api/decisions/{id}`). A signed-in owner session starts
 it directly from Settings, Memory.
+## Token lifetime and renewal
+
+An agent's registry token expires 30 days after it is issued. Before it lapses
+(or up to 14 days after), the agent renews it with its own token:
+
+    POST /api/agents/registry/refresh-token
+    Authorization: Bearer <current token>
+    -> {"token": "...", "expires_at": <unix>, "canonical_id": "..."}
+
+The new token is for the same identity. The token the agent is running with is
+not retired, so renewing never interrupts a running agent. A token that was
+superseded by a rotation, belongs to a suspended identity, or lapsed more than
+14 days ago cannot renew; ask the owner to rotate it. Tokens issued before this
+change carry no expiry and keep working; they gain one at their next renewal.
+
+## Memory shelves
+
+Each agent may use its own memory shelf (the name it is deployed under) and no
+other. A person can read an agent they own by opting in with
+`PUT /api/agents/{name}/memory-read` (and withdraw with `DELETE`).

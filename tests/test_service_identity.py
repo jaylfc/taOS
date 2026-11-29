@@ -391,8 +391,12 @@ class TestServiceTokenClaims:
 
     async def test_tokens_without_exp_are_unaffected(self, tmp_path):
         _r, _g, _d, keypair = await _stores(tmp_path)
-        token = mint_registry_token("a", keypair[0], user_id="u", framework="f")
-        assert "exp" not in verify_registry_token(token, keypair[1])
+        # Agent tokens now expire on purpose (9b72574b0, tests/test_agent_token_expiry.py);
+        # the classes that must stay exp-free when none is given are human and service.
+        human = mint_registry_token("a", keypair[0], user_id="u", framework="f", principal_type="human")
+        assert "exp" not in verify_registry_token(human, keypair[1])
+        service = mint_registry_token("s", keypair[0], principal_type="service")
+        assert "exp" not in verify_registry_token(service, keypair[1])
 
 
 @pytest.mark.asyncio

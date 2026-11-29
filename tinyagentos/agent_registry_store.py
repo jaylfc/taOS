@@ -485,6 +485,15 @@ TOKEN_STORAGE_GUIDANCE = (
 # no agent-facing path accepts a token naming it (see agent_token_auth).
 CONTROLLER_ORIGIN = "taos-controller"
 
+# Agent tokens expire.  An agent holds its token in its environment, so the
+# lifetime is long (30 days) and a token that has just lapsed can still be
+# presented to the refresh route for 14 days to get a new one: a running agent
+# is never stranded by expiry alone, while one that has been gone longer than
+# that has to be re-issued by its owner.  Human tokens are session assertions
+# (no exp).
+AGENT_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+AGENT_TOKEN_REFRESH_GRACE_SECONDS = 14 * 24 * 3600
+
 
 def mint_registry_token(
     canonical_id: str,
@@ -522,7 +531,9 @@ def mint_registry_token(
                       grants in the registry grants feed.
       exp           - unix expiry, present only when *exp* is given (service
                       tokens); ``verify_registry_token`` rejects a token past it.
-                      Agent and human tokens carry no exp.
+                      Agent tokens also carry one (``iat`` +
+                       ``AGENT_TOKEN_TTL_SECONDS`` unless *exp* is given); human
+                       assertions carry none.
 
     ``iat`` overrides the issuance timestamp (Unix seconds).  Rotation passes
     the identity's new ``token_min_iat`` cutoff here so the replacement token is
@@ -553,6 +564,8 @@ def mint_registry_token(
         claims["project_id"] = project_id
     if principal_type == "service":
         claims["kind"] = "service"
+    if exp is None and principal_type == "agent":
+        exp = claims["iat"] + AGENT_TOKEN_TTL_SECONDS
     if exp is not None:
         claims["exp"] = int(exp)
     payload = _b64url_encode(
@@ -571,7 +584,8 @@ def verify_registry_token(
     Returns the decoded payload dict on success.
     Raises ``ValueError`` on invalid format, bad signature, or (when the token
     carries an ``exp`` claim and *check_exp* is true) an expired token.  Tokens
-    without ``exp`` -- every agent and human token -- are unaffected.
+    without ``exp`` (issued before agent tokens expired, and human assertions)
+    are unaffected.
     """
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
