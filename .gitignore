@@ -154,6 +154,7 @@ data/secrets.db*
 data/*.key
 data/*.token
 data/.litellm_master_key
+data/.taos_agent_token
 data/.secrets/
 data/device_tls.crt
 data/device_tls.key
