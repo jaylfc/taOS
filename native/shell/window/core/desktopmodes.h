@@ -58,6 +58,11 @@ struct PlacementMemory {
 // that already has one open on this workspace) is centred on that window.
 QRect placeNewWindow(const Tree &t, const Window &w, const DesktopModes &modes, const QSize &preferred,
                      const PlacementMemory *memory = nullptr);
+// The default size of a window on `area` (the usable area): 60 % x 70 %, never below 480x320 and never the whole area.
+QSize defaultWindowSize(const QRect &area);
+// Where a window of size `want` goes on `area`: its own size when that is a sensible one that fits, else the default
+// size; centred. This is what "bring here" and "reset size" use.
+QRect centredIn(const QRect &area, const QSize &want);
 QStringList newWindowCommands(const Tree &t, const Window &w, const DesktopModes &modes);
 
 }  // namespace TaosWin
