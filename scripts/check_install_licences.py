@@ -82,6 +82,14 @@ COMMONS_CLAUSE_RE = re.compile(r"\bcommons[\s-]?clause\b", re.IGNORECASE)
 # and is published by jaylfc, the same licensor as taOS itself.
 FIRST_PARTY = {"taosmd", "tinyagentos"}
 
+# Third-party packages with verified licences that PyPI does not expose.
+# Key: canonical package name. Value: licence string that classifies as OK (None).
+# sqlcipher3 has a zlib-like permissive licence (https://github.com/coleifer/sqlcipher3/blob/master/LICENSE)
+# but PyPI returns no license_expression, license, or classifiers.
+VERIFIED_THIRD_PARTY: dict[str, str] = {
+    "sqlcipher3": "Zlib",
+}
+
 # pip flags and non-package arguments to skip when reading the installer.
 _PIP_FLAG = re.compile(r"^-")
 # Everything after one of these on the line belongs to the shell, not to pip.
@@ -297,7 +305,11 @@ def main(argv: list[str] | None = None) -> int:
         for name in sorted(install_set):
             if canonical(name) in FIRST_PARTY:
                 continue
-            licence = pypi_licence(name, install_set[name])
+            canon = canonical(name)
+            if canon in VERIFIED_THIRD_PARTY:
+                licence = VERIFIED_THIRD_PARTY[canon]
+            else:
+                licence = pypi_licence(name, install_set[name])
             finding = classify_licence(licence)
             if finding == "unknown-licence":
                 print(

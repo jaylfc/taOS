@@ -160,6 +160,18 @@ def test_unreadable_licence_is_its_own_failing_finding():
     assert check_install_licences.classify_licence(licence) == "unknown-licence"
 
 
+def test_verified_third_party_bypasses_pypi_unknown():
+    """A package in VERIFIED_THIRD_PARTY uses its known licence instead of PyPI.
+
+    sqlcipher3 has a permissive Zlib licence but PyPI returns no metadata.
+    The verified list lets the gate pass without network lookup for this package.
+    """
+    assert "sqlcipher3" in check_install_licences.VERIFIED_THIRD_PARTY
+    assert check_install_licences.classify_licence(
+        check_install_licences.VERIFIED_THIRD_PARTY["sqlcipher3"]
+    ) is None
+
+
 def test_commons_clause_with_hyphen_is_flagged():
     """"MIT-0 WITH Commons-Clause" (hyphenated) must be flagged as blocked.
 
