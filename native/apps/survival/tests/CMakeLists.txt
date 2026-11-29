@@ -15,12 +15,28 @@ add_test(NAME apps_tst_survival_engine COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PL
          TAOS_SURVIVAL_ALLOW_FILE_URLS=1 $<TARGET_FILE:tst_survival_engine>)
 set_tests_properties(apps_tst_survival_engine PROPERTIES TIMEOUT 300)
 
+add_executable(tst_survival_packs tst_survival_packs.cpp)
+target_link_libraries(tst_survival_packs PRIVATE taos_survival_core Qt6::Test)
+target_include_directories(tst_survival_packs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(tst_survival_packs PRIVATE SURVIVAL_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../catalog" SURVIVAL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+taos_survival_rpath(tst_survival_packs)
+add_test(NAME apps_tst_survival_packs COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen
+         TAOS_SURVIVAL_ALLOW_FILE_URLS=1 $<TARGET_FILE:tst_survival_packs>)
+set_tests_properties(apps_tst_survival_packs PROPERTIES TIMEOUT 300)
+
+add_executable(tst_survival_gear tst_survival_gear.cpp)
+target_link_libraries(tst_survival_gear PRIVATE taos_survival_core Qt6::Test)
+target_compile_definitions(tst_survival_gear PRIVATE SURVIVAL_CLI="$<TARGET_FILE:taos-survival-cli>" SURVIVAL_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../catalog" SURVIVAL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+add_dependencies(tst_survival_gear taos-survival-cli)
+taos_survival_rpath(tst_survival_gear)
+add_test(NAME apps_tst_survival_gear COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_survival_gear>)
+set_tests_properties(apps_tst_survival_gear PROPERTIES TIMEOUT 120)
+
 if(PYTHON3)
   add_executable(tst_survival_ui tst_survival_ui.cpp fakemesh.h)
   target_link_libraries(tst_survival_ui PRIVATE taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml taos_survival_faces)
   target_include_directories(tst_survival_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests)
-  target_compile_definitions(tst_survival_ui PRIVATE FAKE_APPS_PY="${CMAKE_SOURCE_DIR}/tests/fake_apps_controller.py"
-                             MESH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+  target_compile_definitions(tst_survival_ui PRIVATE SURVIVAL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data" MESH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures" FAKE_APPS_PY="${CMAKE_SOURCE_DIR}/tests/fake_apps_controller.py")
   taos_apps_use_common(tst_survival_ui)
   set(_files)
   foreach(f ${TAOS_SURVIVAL_QML})
@@ -35,8 +51,8 @@ if(PYTHON3)
            XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/home_ui/config TMPDIR=${CMAKE_CURRENT_BINARY_DIR}
            TAOS_APPEARANCE_MIRROR_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_ui/mirror
            TAOS_SYSTEM_APPEARANCE=${CMAKE_CURRENT_BINARY_DIR}/home_ui/etc-appearance.json
-           TAOS_SYSTEM_THEME_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_ui/system-themes TAOS_SURVIVAL_NO_SYSTEMCTL=1
-           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_survival_ui>)
+           TAOS_SYSTEM_THEME_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_ui/system-themes
+           TAOS_SURVIVAL_NO_SYSTEMCTL=1 TAOS_SURVIVAL_ALLOW_FILE_URLS=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_survival_ui>)
   set_tests_properties(apps_tst_survival_ui PROPERTIES TIMEOUT 300)
 endif()
 

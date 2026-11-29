@@ -54,6 +54,12 @@ TaosWindow {
             else if (section === "map") mapPage.tab = tab
             else if (section === "taostak") takPage.tab = tab
         }
+        const ptab = argValue(args, "--pack-tab")
+        if (ptab !== "") { section = "library"; libraryPage.mode = "packs"; libraryPage.packTab = ptab }
+        const gk = argValue(args, "--gear-kit")
+        if (gk !== "") { section = "kit"; Qt.callLater(() => { Survival.gear.selectByName(gk)
+            const gc = argValue(args, "--gear-check")
+            if (gc !== "") { Survival.gear.tab = "check"; Survival.gear.runAudit(gc) } }) }
         // taOStak scripting flags (used by the screenshot and test scripts): --tak-view person:!node | thread:id | settings:radio | firmware,
         // and --demo key=value;key=value to open a sub-state (qr, showkey, assign, fwstep, typed)
         const tv = argValue(args, "--tak-view")
