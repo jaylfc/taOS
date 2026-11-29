@@ -6,6 +6,7 @@ crate.
 | Crate | What it is |
 |---|---|
 | `taos-client` | The shared, GUI-toolkit-independent client for the Python controller: REST, SSE, session sign-in. Every native app and the native shell use it. |
+| `taos-stream` | The desktop streaming engine: a phone-sized virtual output as H.264 plus Opus over WebRTC, paired with taos-input's device keys, always restored. See [`stream/README.md`](stream/README.md). Built with `--features media` (needs the GStreamer development packages). |
 | `taos-client-ffi` | A small C ABI over `taos-client` (header `taos-client-ffi/include/taos_client.h`) for the Qt layer. |
 
 The Qt (QML + C++) layer on top is in [`qt/`](qt/README.md); the fake controller

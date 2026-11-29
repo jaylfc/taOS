@@ -25,7 +25,7 @@ private prefix and are not part of this repository.
 
 ## Libraries linked, not copied
 
-Qt 6 and LayerShellQt (LGPL-3.0, dynamically linked), libwayland (MIT), libzim and libxapian (GPL-2.0-or-later, dynamically linked, from the distribution; Survival Studio, see `apps/survival/NOTICE`), `serialport` (MPL-2.0), `zbus` and `nix` (MIT), used by `mesh/` and linked unmodified, and the Rust crates named in
+Qt 6 and LayerShellQt (LGPL-3.0, dynamically linked), libwayland (MIT), GStreamer 1.x and its plugin sets (LGPL-2.1-or-later, loaded at run time by `stream/`, with `x264enc` from gst-plugins-ugly, GPL-2.0-or-later, as the software fallback; the `gstreamer*` Rust bindings are MIT/Apache-2.0), `wf-recorder` (MIT, run as a child process by `stream/`), libzim and libxapian (GPL-2.0-or-later, dynamically linked, from the distribution; Survival Studio, see `apps/survival/NOTICE`), `serialport` (MPL-2.0), `zbus` and `nix` (MIT), used by `mesh/` and linked unmodified, and the Rust crates named in
 `Cargo.lock` (each under its own licence; none is vendored here). No library source is copied
 into the tree.
 
