@@ -17,6 +17,8 @@
 #include "packmanager.h"
 #include "radiodetector.h"
 #include "statestore.h"
+#include "socketmeshbackend.h"
+#include "takengine.h"
 #include "articlehtml.h"
 #include "zimarchive.h"
 
@@ -268,6 +270,9 @@ class SurvivalBackend : public QObject
     Q_PROPERTY(QObject *mapPacks READ mapPacks CONSTANT)
     Q_PROPERTY(QObject *edu READ edu CONSTANT)
     Q_PROPERTY(QObject *models READ models CONSTANT)
+    Q_PROPERTY(QObject *tak READ tak CONSTANT)
+    Q_PROPERTY(QObject *firmware READ firmware CONSTANT)
+    Q_PROPERTY(QObject *switcher READ switcher CONSTANT)
     Q_PROPERTY(QObject *mesh READ mesh NOTIFY meshChanged)
     Q_PROPERTY(bool meshAvailable READ meshAvailable NOTIFY meshChanged)
     Q_PROPERTY(QString meshReason READ meshReason NOTIFY meshChanged)
@@ -284,6 +289,12 @@ public:
     QObject *mapPacks() { return m_mapPacks; }
     QObject *edu() { return m_edu; }
     QObject *models() { return m_models; }
+    QObject *tak() { return &m_tak; }
+    QObject *firmware() { return &m_firmware; }
+    QObject *switcher() { return &m_switch; }
+    SwitchEngine *switchEngine() { return &m_switch; }
+    TakEngine *takEngine() { return &m_tak; }
+    FirmwareEngine *firmwareEngine() { return &m_firmware; }
     QObject *mesh() { return m_mesh; }
     bool meshAvailable() const { return m_mesh && m_mesh->available(); }
     QString meshReason() const { return m_mesh ? m_mesh->unavailableReason() : QString(); }
@@ -307,7 +318,14 @@ private:
     ContainerExec m_exec;
     QObject *m_gear = nullptr, *m_catalog = nullptr, *m_collections = nullptr, *m_mapPacks = nullptr, *m_edu = nullptr, *m_models = nullptr;
     FakeMeshBackend m_fakeMesh;
+    MeshClient m_meshClient;
+    SocketMeshBackend m_socketMesh;
     MeshBackend *m_mesh = &m_fakeMesh;
+    TakEngine m_tak;
+    FirmwareClient m_fwClient;
+    FirmwareEngine m_firmware;
+    SwitchEngine m_switch;
+    QTimer m_meshWatch;
 };
 
 /// Registers the Taos.Survival QML module: the Survival singleton (which also adds the zimimg image provider to the
