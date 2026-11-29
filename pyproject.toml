@@ -217,5 +217,3 @@ filterwarnings = [
     # still surface as test failures.
     "ignore:Exception ignored in:pytest.PytestUnraisableExceptionWarning",
 ]
-
-

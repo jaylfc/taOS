@@ -1611,7 +1611,7 @@ async def apply_update(request: Request):
     if "error" in taosmd_report:
         try:
             await request.app.state.notifications.add(
-                title="Memory store check refused the taOSmd update",
+                title="taOSmd update failed",
                 message=taosmd_report["error"],
                 level="warning",
                 source="system.update",

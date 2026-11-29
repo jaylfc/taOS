@@ -10,12 +10,12 @@ from pathlib import Path
 
 import httpx
 import yaml
-
-logger = logging.getLogger(__name__)
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+
+logger = logging.getLogger(__name__)
 
 
 # Exit codes from the taosmd migrate command-line contract (not invented).
@@ -30,6 +30,9 @@ _PROBE_CURRENT = 0
 _PROBE_OLD = 10
 _PROBE_UNKNOWN = 11
 _PROBE_NEWER = 12
+# argparse's exit code for an invalid subcommand choice: the installed taosmd
+# predates `migrate`. Treated as an old store (proceed), never a refusal.
+_PROBE_MIGRATE_MISSING = 2
 _CONVERT_OK = 0
 _CONVERT_UNEXPECTED = 1
 _CONVERT_REFUSED = 2
@@ -39,12 +42,16 @@ _CONVERT_FAILED_RESTORED = 4
 _TAOSMD_MIGRATE_TIMEOUT = 30.0
 
 
-async def _run_taosmd_migrate(argv: list[str]) -> dict:
+async def _run_taosmd_migrate(argv: list[str], *, touches_store: bool = False) -> dict:
     """Run ``taosmd <argv>`` and return a plain-result dict.
 
     Never raises: a missing or unrunnable taosmd, a timeout, or an unparseable
     payload is reported as an unavailable result so the caller can refuse
     loudly instead of silently falling back.
+
+    ``touches_store`` marks a command that can WRITE the store (the vector
+    conversion). A hard kill on timeout may then leave the store partly
+    written, so the timeout message must not claim the store is untouched.
     """
     cmd = [sys.executable, "-m", "taosmd", *argv]
     try:
@@ -78,13 +85,24 @@ async def _run_taosmd_migrate(argv: list[str]) -> dict:
             await asyncio.wait_for(proc.wait(), timeout=2.0)
         except (asyncio.TimeoutError, Exception):  # noqa: BLE001
             pass
+        if touches_store:
+            # A killed conversion may have stopped mid-write; do not promise the
+            # store is untouched. taosmd keeps a backup and restores on its own
+            # exit-4 path, but a SIGKILL cannot run that path.
+            timeout_error = (
+                f"The taosmd command timed out after {_TAOSMD_MIGRATE_TIMEOUT}s "
+                "while converting the store. The store may be partly written; "
+                "a backup is kept. Check the logs before retrying."
+            )
+        else:
+            timeout_error = (
+                f"The taosmd command timed out after {_TAOSMD_MIGRATE_TIMEOUT}s. "
+                "The store is untouched and your memories are safe. Retry."
+            )
         return {
             "exit_code": -1,
             "state": "unavailable",
-            "error": (
-                f"The taosmd command timed out after {_TAOSMD_MIGRATE_TIMEOUT}s. "
-                "The store is untouched and your memories are safe. Retry."
-            ),
+            "error": timeout_error,
             "stdout": "",
             "stderr": "",
         }
@@ -108,7 +126,7 @@ async def _taosmd_probe(data_dir: Path) -> dict:
     result = await _run_taosmd_migrate(
         ["--data-dir", str(data_dir), "migrate", "--probe", "--json"]
     )
-    if result["exit_code"] == -1:
+    if result["error"] is not None:
         return result
     code = result["exit_code"]
     try:
@@ -119,6 +137,15 @@ async def _taosmd_probe(data_dir: Path) -> dict:
         result["state"] = "current"
     elif code == _PROBE_OLD:
         result["state"] = "old"
+    elif code == _PROBE_MIGRATE_MISSING:
+        # argparse exits 2 with "invalid choice: 'migrate'" when the installed
+        # taosmd predates the migrate subcommand. That is an OLD memory service,
+        # not a corrupt or newer store: it cannot have written a format this
+        # build would misread, so startup proceeds exactly as the exit-10 (old)
+        # path does. Refusing here would brick every install still on a pre-
+        # migrate taosmd, which is the opposite of the guard's intent.
+        result["state"] = "old"
+        result["error"] = None
     elif code == _PROBE_UNKNOWN:
         result["state"] = "unknown"
         result["error"] = (
@@ -152,9 +179,10 @@ async def _taosmd_convert_vectors(data_dir: Path) -> dict:
     while a server holds the store (exit 2) and never converts on open.
     """
     result = await _run_taosmd_migrate(
-        ["--data-dir", str(data_dir), "migrate", "--convert-vectors"]
+        ["--data-dir", str(data_dir), "migrate", "--convert-vectors"],
+        touches_store=True,
     )
-    if result["exit_code"] == -1:
+    if result["error"] is not None:
         return result
     code = result["exit_code"]
     try:

@@ -143,6 +143,14 @@ class TestStartupProbe:
         assert app.state.memory_store_error is None
 
     @pytest.mark.asyncio
+    async def test_startup_pre_migrate_taosmd_proceeds(self, tmp_path):
+        """Exit 2 (argparse invalid choice): a taosmd predating `migrate` is an
+        OLD service, not a corrupt/newer store, so startup proceeds as exit 10."""
+        app = await _run_lifespan_with_subprocess_mock(
+            tmp_path, 2, "usage: taosmd ...\nerror: argument cmd: invalid choice: 'migrate'")
+        assert app.state.memory_store_error is None
+
+    @pytest.mark.asyncio
     async def test_startup_unknown_store_refuses(self, tmp_path):
         """Exit 11 (unknown): refuses startup with a clear message."""
         with pytest.raises(RuntimeError) as exc:
@@ -418,3 +426,39 @@ class TestConvertRoute:
         data = resp.json()
         assert "taosmd command could not be run" in data["error"]
         assert "memories are safe" in data["error"]
+
+    @pytest.mark.asyncio
+    async def test_convert_timeout_does_not_claim_store_untouched(self, client, app):
+        """A conversion timeout must NOT claim the store is untouched: a hard
+        kill can stop a write mid-flight."""
+        app.state.config.memory_url = "http://localhost:7900"
+        app.state.config.taosmd_dir = ""
+        app.state.config.taosmd_restart_cmd = ""
+
+        async def slow_communicate():
+            await asyncio.sleep(100)
+
+        fake_proc = MagicMock()
+        fake_proc.communicate = slow_communicate
+        fake_proc.kill = MagicMock()
+        fake_proc.wait = AsyncMock()
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+            resp = await client.post("/api/settings/memory-store/convert",
+                                     json={"confirm": True})
+        assert resp.status_code == 500
+        data = resp.json()
+        assert "timed out" in data["error"]
+        assert "untouched" not in data["error"]
+        assert "backup is kept" in data["error"]
+
+    @pytest.mark.asyncio
+    async def test_probe_sighup_negative_returncode_refuses(self, tmp_path):
+        """A child killed by SIGHUP reports returncode -1; that is NOT the
+        unavailable sentinel and must reach the refusal branch, not pass."""
+        app = create_app(data_dir=tmp_path)
+        fake_proc = _make_fake_proc(-1, "")
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+            with pytest.raises(RuntimeError) as exc:
+                async with app.router.lifespan_context(app):
+                    pass
+        assert "unexpected exit code -1" in str(exc.value)

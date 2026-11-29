@@ -52,8 +52,23 @@ def _reserve_free_port() -> socket.socket:
 def _is_litellm_argv(argv) -> bool:
     if isinstance(argv, (str, bytes)):
         argv = [argv]
-    text = " ".join(str(a) for a in (argv or []))
-    return "litellm" in text or "[proxy]" in text or "--extra proxy" in text
+    argv = [str(a) for a in (argv or [])]
+    if not argv:
+        return False
+    # A real LiteLLM launch names litellm as the program (console script) or as
+    # the ``-m`` module, or installs the proxy extra. A ``--data-dir`` path that
+    # merely CONTAINS the substring "litellm" (e.g. a pytest tmp dir named after
+    # this test) is NOT a LiteLLM spawn and must not be refused.
+    prog = Path(argv[0]).name
+    if prog == "litellm" or prog.startswith("litellm."):
+        return True
+    for i, arg in enumerate(argv):
+        if arg == "litellm":
+            return True
+        if arg == "-m" and i + 1 < len(argv) and argv[i + 1].split(".")[0] == "litellm":
+            return True
+    text = " ".join(argv)
+    return "[proxy]" in text or "--extra proxy" in text
 
 
 # ---------------------------------------------------------------------------
