@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import posixpath
 import shutil
 import time
 from pathlib import Path
@@ -54,7 +55,18 @@ class ContentCache:
         return self.free_space / total < EVICTION_THRESHOLD
 
     def _content_path(self, path):
-        return self.cache_dir / path.replace("/", "__")
+        if not path:
+            raise ValueError("empty path")
+        if path.startswith("/"):
+            raise ValueError("absolute path not allowed")
+        norm = posixpath.normpath(path)
+        if norm == "." or norm.startswith(".."):
+            raise ValueError("path escapes cache directory")
+        for part in norm.split("/"):
+            if part == "." or part == "..":
+                raise ValueError("path escapes cache directory")
+        digest = hashlib.sha256(norm.encode()).hexdigest()
+        return self.cache_dir / digest
 
     def _write_local(self, path, data):
         local = self._content_path(path)

@@ -360,3 +360,29 @@ class TestContentCache:
         cache.set_locally_modified("m.txt", b"edit", base_version=3)
         assert len(cache.uploadable()) == 1
         assert cache.uploadable()[0].path == "m.txt"
+
+    def test_distinct_paths_a_slash_b_and_a_underscore_underscore_b(self, tmp_path):
+        cache = ContentCache(tmp_path / "cache")
+        cache.set_cached("a/b", b"content-a-slash-b", 16, 1.0, "hash1", 1)
+        cache.set_cached("a__b", b"content-a-underscore-b", 20, 1.0, "hash2", 1)
+        entry1 = cache.get("a/b")
+        entry2 = cache.get("a__b")
+        assert entry1 is not None
+        assert entry2 is not None
+        assert entry1.hash != entry2.hash
+        # Physical files must be distinct
+        local1 = cache._content_path("a/b")
+        local2 = cache._content_path("a__b")
+        assert local1 != local2
+        assert local1.read_bytes() == b"content-a-slash-b"
+        assert local2.read_bytes() == b"content-a-underscore-b"
+
+    def test_invalid_paths_rejected(self, tmp_path):
+        cache = ContentCache(tmp_path / "cache")
+        invalid_paths = ["..", ".", "", "/abs"]
+        for bad in invalid_paths:
+            with pytest.raises(ValueError):
+                cache._content_path(bad)
+            # Ensure nothing was written outside cache_dir
+            for p in (tmp_path / "cache").rglob("*"):
+                assert p.is_relative_to(tmp_path / "cache")
