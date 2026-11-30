@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "formfactor.h"
 
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QInputDevice>
 #include <cmath>
@@ -22,6 +23,12 @@ QSet<FormFactor *> FormFactor::m_instances;
 FormFactor::FormFactor(const QSize &logicalSizeDp, qreal devicePixelRatio, InputFlags inputs,
                        QObject *parent)
     : QObject(parent), m_size(logicalSizeDp), m_devicePixelRatio(devicePixelRatio), m_inputs(inputs) {
+    // TAOS_FORM_FACTOR is read once, at the first instantiation (start-up); it
+    // overrides every property for tests and screenshots until it is cleared.
+    if (m_override.isEmpty()) {
+        const QString env = qEnvironmentVariable("TAOS_FORM_FACTOR");
+        if (!env.isEmpty()) m_override = env;
+    }
     m_instances.insert(this);
     recompute();
 }
