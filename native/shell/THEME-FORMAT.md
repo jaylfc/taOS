@@ -82,6 +82,26 @@ both with different values is an error. The person's own choice (`taos-theme set
 The taskbar keeps its window buttons in the order the windows appeared; focus never reorders them. When they do not
 fit, the active window stays visible and a "+N" button lists the rest.
 
+### Pieces per size class
+
+Each of `layout.compact`, `layout.regular` and `layout.expanded` is a list of the pieces that exist on a surface of that
+size class. Known pieces: `topBar`, `dock`, `taskbar`, `launcher`, `gestureBar`, `tray`. When a size class is absent (the
+default) the shell draws today's layout on every size class, identical on desktop: `topBar` plus the `layout.dock`
+surface.
+
+For example, a phone home screen that swaps the dock for a gesture bar:
+
+    "layout": {
+      "dock": "taskbar",
+      "compact": ["gestureBar"],
+      "regular": ["topBar", "dock"],
+      "expanded": ["topBar", "dock", "taskbar", "launcher"]
+    }
+
+`layout.compact` may list only `gestureBar` so the phone shows a gesture bar instead of a dock; `layout.expanded` lists the
+full desktop set. The pieces a surface actually draws come from the FormFactor sizeClass (the output's logical width in dp:
+compact below 600 dp, regular 600 to 1023 dp, expanded 1024 dp and up), not from the surface's own width.
+
 ### Launcher styles
 
 A launcher style is a renderer of the shared app menu (pinned, recent, every app, search, the system actions): the theme only
