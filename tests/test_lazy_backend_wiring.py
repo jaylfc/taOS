@@ -17,6 +17,8 @@ import time
 import httpx
 import pytest
 
+from tinyagentos.config import AppConfig, auto_register_from_manifest
+from tinyagentos.lazy_backend_proxy import LazyBackendProxy
 from tinyagentos.lazy_backend_wiring import (
     PROJECT_DIR,
     build_lazy_proxies,
@@ -216,3 +218,40 @@ def test_build_skips_invalid_keep_alive_minutes(bad):
     review): the entry's lazy wrapping is skipped with a warning instead
     of taking the whole app down."""
     assert build_lazy_proxies([_lazy_entry(keep_alive_minutes=bad)]) == {}
+
+
+# -- shipped manifests ---------------------------------------------------------
+
+
+_CATALOG_MANIFESTS = (
+    __import__("pathlib").Path(__file__).resolve().parents[1]
+    / "app-catalog"
+    / "services"
+)
+
+
+def test_shipped_whisper_manifest_yields_lazy_proxy_llama_cpp_yields_none():
+    """The whisper manifest opts into the lazy lifecycle wrapper and must
+    register a backend entry and produce a LazyBackendProxy. The llama-cpp
+    manifest runs in router mode and is always-on by design (keep_alive_minutes: 0,
+    no lazy block), so it must not produce a proxy."""
+    # whisper should yield a proxy
+    config = AppConfig()
+    added = auto_register_from_manifest(
+        _CATALOG_MANIFESTS / "whisper" / "manifest.yaml", config
+    )
+    assert added is True
+    proxies = build_lazy_proxies(config.backends)
+    assert len(proxies) == 1
+    proxy = next(iter(proxies.values()))
+    assert isinstance(proxy, LazyBackendProxy)
+    assert proxy._idle_timeout == 300.0  # 5 minutes from whisper manifest
+
+    # llama-cpp should yield NO proxy (no lazy block, keep_alive_minutes: 0)
+    config2 = AppConfig()
+    added2 = auto_register_from_manifest(
+        _CATALOG_MANIFESTS / "llama-cpp" / "manifest.yaml", config2
+    )
+    assert added2 is True
+    proxies2 = build_lazy_proxies(config2.backends)
+    assert proxies2 == {}, "llama-cpp must not produce a LazyBackendProxy"
