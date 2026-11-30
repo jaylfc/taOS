@@ -27,6 +27,7 @@ from tinyagentos.data_snapshot import snapshot_data_dir
 from tinyagentos.hardware import _detect_device_class
 from tinyagentos.launchd_migration import apply_launchd_migration
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
+from tinyagentos.model_routing import ModelRoutingError, VALUES, coerce_routing
 from tinyagentos.restart_orchestrator import write_pending_restart
 from tinyagentos.safe_archive import ArchiveError, extract_tar_safely, open_tar_gz
 from tinyagentos.update_runner import switch_to_branch
@@ -670,6 +671,61 @@ async def set_container_runtime(request: Request):
         from tinyagentos.containers.native import NativeBackend
         set_backend(NativeBackend())
     return {"status": "updated", "runtime": effective}
+
+
+class ModelRoutingUpdate(BaseModel):
+    routing: str
+
+
+class ModelRoutingAgentRequest(BaseModel):
+    routing: str
+    confirm: bool = False
+
+
+@router.get("/api/settings/model-routing")
+async def get_model_routing(request: Request):
+    """Return the current model_routing setting (split | home | phone)."""
+    config = request.app.state.config
+    return {"routing": config.model_routing}
+
+
+@router.put("/api/settings/model-routing")
+async def put_model_routing(request: Request, body: ModelRoutingUpdate):
+    """Persist the model_routing setting."""
+    try:
+        routing = coerce_routing(body.routing)
+    except ModelRoutingError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    config = request.app.state.config
+    config.model_routing = routing
+    await save_config_locked(config, request.app.state.config_path)
+    return {"status": "saved", "routing": routing}
+
+
+@router.post("/api/settings/model-routing/agent-request")
+async def post_model_routing_agent_request(request: Request, body: ModelRoutingAgentRequest):
+    """Agent route to change model_routing: requires the person's confirmation.
+
+    An agent can ask for a new routing, but it only takes effect when the
+    person consents (``confirm: true``). Without consent the request is
+    refused.
+    """
+    try:
+        routing = coerce_routing(body.routing)
+    except ModelRoutingError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if not body.confirm:
+        return JSONResponse(
+            {
+                "error": "Confirmation required: changing where agent work runs needs the "
+                "person's consent.",
+            },
+            status_code=400,
+        )
+    config = request.app.state.config
+    config.model_routing = routing
+    await save_config_locked(config, request.app.state.config_path)
+    return {"status": "saved", "routing": routing}
 
 
 @router.get("/api/settings/update-check")

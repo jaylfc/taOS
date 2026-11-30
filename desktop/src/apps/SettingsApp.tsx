@@ -53,6 +53,7 @@ import { WifiPanel } from "@/apps/SettingsApp/WifiPanel";
 import { BluetoothPanel } from "@/apps/SettingsApp/BluetoothPanel";
 import { OfflineModelPanel } from "@/apps/SettingsApp/OfflineModelPanel";
 import { MemoryStorePanel } from "@/apps/SettingsApp/MemoryStorePanel";
+import { ModelRoutingPanel } from "@/apps/SettingsApp/ModelRoutingPanel";
 import { copyText } from "@/lib/clipboard";
 
 /* ------------------------------------------------------------------ */
@@ -79,7 +80,8 @@ type Section =
   | "wifi"
   | "bluetooth"
   | "offline_model"
-  | "performance";
+  | "performance"
+  | "model_routing";
 
 interface SectionDef {
   id: Section;
@@ -135,11 +137,12 @@ const SECTIONS: SectionDef[] = [
   { id: "demo", label: "Demo mode", icon: Presentation },
   { id: "offline_model", label: "Offline model", icon: Cpu },
   { id: "performance", label: "Performance", icon: Gauge },
+  { id: "model_routing", label: "Model routing", icon: Cpu },
 ];
 
 // Sections that require admin privileges to view (GHSA-47g9: backend already
 // 403s these for non-admins, this hides them from the sidebar/content too).
-const ADMIN_ONLY = new Set(["system", "storage", "memory", "backup", "updates", "advanced", "logs", "demo", "wifi", "bluetooth", "offline_model", "performance"]);
+const ADMIN_ONLY = new Set(["system", "storage", "memory", "backup", "updates", "advanced", "logs", "demo", "wifi", "bluetooth", "offline_model", "performance", "model_routing"]);
 
 const PLACEHOLDER_SYSTEM: SystemInfo = {
   cpu: "Detecting...",
@@ -1200,6 +1203,7 @@ export function SettingsApp({ windowId: _windowId, section: initialSection }: { 
     bluetooth: <BluetoothPanel />,
     offline_model: <OfflineModelPanel />,
     performance: <PerformancePanel />,
+    model_routing: <ModelRoutingPanel />,
   };
 
   const handleSelectSection = (id: Section) => {
