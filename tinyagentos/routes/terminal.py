@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import json
+import logging
 import os
 import pty
 import signal
@@ -12,6 +13,11 @@ import termios
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+# Sentinel the gate returns for an allowed caller with no user to name (the
+# host local token before onboarding, when there is no primary user yet).
+_NO_USER = ""
 
 
 def _ws_session_user_id(websocket: WebSocket) -> str | None:
@@ -29,6 +35,70 @@ def _ws_session_user_id(websocket: WebSocket) -> str | None:
     return auth_mgr.validate_session(
         token, user_agent=websocket.headers.get("user-agent", "")
     )
+
+
+async def _native_agent_owner(websocket: WebSocket, presented: str) -> str | None:
+    """Owner user_id when *presented* is the native taOS agent's live registry
+    token, else None. Same checks the HTTP middleware applies on the paths
+    where it accepts that token (signature, native origin, active status,
+    rotation cutoff)."""
+    from tinyagentos.agent_token_auth import (
+        _enforce_rotation_cutoff,
+        _get_keypair,
+        _get_store,
+        verify_registry_token,
+    )
+    from tinyagentos.native_agent_identity import NATIVE_AGENT_ORIGIN
+
+    _private_pem, public_pem = _get_keypair(websocket)
+    payload = verify_registry_token(presented, public_pem)
+    canonical_id = payload.get("sub", "")
+    if not canonical_id:
+        return None
+    record = await _get_store(websocket).get(canonical_id)
+    if not record or record.get("origin") != NATIVE_AGENT_ORIGIN or record.get("status") != "active":
+        return None
+    _enforce_rotation_cutoff(record, payload)
+    owner = record.get("user_id")
+    return owner or None
+
+
+async def _terminal_caller(websocket: WebSocket) -> str | None:
+    """Who may open a host terminal: the user_id to run it for, or None to refuse.
+
+    The WebSocket scope bypasses ``AuthMiddleware``, so this rebuilds the
+    gate HTTP routes get from ``routes.skill_exec._is_admin_or_local_token``:
+    an ADMIN session, the HOST local token (never a per-agent token), or the
+    native taOS agent's registry token. A plain member session is refused:
+    a terminal is a shell as the controller user. Any lookup error refuses.
+    """
+    try:
+        auth_mgr = websocket.app.state.auth
+        auth_header = websocket.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            presented = auth_header[7:].strip()
+            if presented and auth_mgr.validate_local_token(presented):
+                if auth_mgr.get_local_token_agent(presented):
+                    return None
+                primary = auth_mgr.get_primary_user()
+                return primary["id"] if primary else _NO_USER
+            if presented:
+                try:
+                    owner = await _native_agent_owner(websocket, presented)
+                except Exception:  # noqa: BLE001 - not a native agent token
+                    owner = None
+                if owner:
+                    return owner
+        user_id = _ws_session_user_id(websocket)
+        if not user_id:
+            return None
+        record = auth_mgr.get_user_by_id(user_id)
+        if record and record.get("is_admin") is True:
+            return user_id
+        return None
+    except Exception:  # noqa: BLE001 - fail closed
+        logger.warning("terminal: caller check failed; refusing", exc_info=True)
+        return None
 
 
 def build_command(config: dict) -> list[str]:
@@ -71,7 +141,9 @@ def build_command(config: dict) -> list[str]:
 
 @router.websocket("/ws/terminal")
 async def terminal_ws(ws: WebSocket):
-    user_id = _ws_session_user_id(ws)
+    # Only an admin session, the host local token or the native taOS agent;
+    # refused before accept so nothing is spawned for anyone else.
+    user_id = await _terminal_caller(ws)
     if user_id is None:
         await ws.close(code=1008)
         return
@@ -128,7 +200,8 @@ async def terminal_ws(ws: WebSocket):
         env = os.environ.copy()
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
-        env["TAOS_USER_ID"] = user_id  # authenticated user for this PTY session
+        if user_id:
+            env["TAOS_USER_ID"] = user_id  # authenticated user for this PTY session
         try:
             os.execvpe(cmd[0], cmd, env)
         except FileNotFoundError:
