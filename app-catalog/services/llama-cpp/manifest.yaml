@@ -13,7 +13,7 @@ license: MIT
 requires:
   ram_mb: 512
   disk_mb: 500
-  ports: [7835]
+  ports: [7835, 7839]
 
 install:
   method: script
@@ -28,8 +28,12 @@ lifecycle:
   backend_type: openai-compatible
   default_url: http://localhost:7835
   auto_manage: false
-  keep_alive_minutes: 0  # always-on — router mode itself manages per-model load/unload
+  keep_alive_minutes: 10  # lazy: keep warm longer than short-lived ASR backends
   startup_timeout_seconds: 60
+  lazy:
+    backend_url: http://127.0.0.1:7839
+    health_url: http://127.0.0.1:7839/health
+    start_cmd: "env TAOS_LLAMACPP_PORT=7839 TAOS_LLAMACPP_HOST=127.0.0.1 llama-server --models-dir /var/lib/taos/llama-cpp/models --host 127.0.0.1 --port 7839"
 
 # Ladder-matched by tinyagentos.cluster.capabilities.tier_compatible (used
 # by config.py's auto-register gate): one minimum VRAM/RAM entry per

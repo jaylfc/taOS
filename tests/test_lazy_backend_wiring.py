@@ -17,6 +17,8 @@ import time
 import httpx
 import pytest
 
+from tinyagentos.config import AppConfig, auto_register_from_manifest
+from tinyagentos.lazy_backend_proxy import LazyBackendProxy
 from tinyagentos.lazy_backend_wiring import (
     PROJECT_DIR,
     build_lazy_proxies,
@@ -216,3 +218,35 @@ def test_build_skips_invalid_keep_alive_minutes(bad):
     review): the entry's lazy wrapping is skipped with a warning instead
     of taking the whole app down."""
     assert build_lazy_proxies([_lazy_entry(keep_alive_minutes=bad)]) == {}
+
+
+# -- shipped manifests ---------------------------------------------------------
+
+
+_CATALOG_MANIFESTS = (
+    __import__("pathlib").Path(__file__).resolve().parents[1]
+    / "app-catalog"
+    / "services"
+)
+
+
+def test_shipped_llama_cpp_and_whisper_manifests_yield_lazy_proxy():
+    """The two manifests that opt into the lazy lifecycle wrapper must
+    register a backend entry and produce a LazyBackendProxy each."""
+    proxies_by_service = {}
+    for service in ("llama-cpp", "whisper"):
+        config = AppConfig()
+        added = auto_register_from_manifest(
+            _CATALOG_MANIFESTS / service / "manifest.yaml", config
+        )
+        assert added is True, service
+        proxies = build_lazy_proxies(config.backends)
+        assert len(proxies) == 1, service
+        proxy = next(iter(proxies.values()))
+        assert isinstance(proxy, LazyBackendProxy), service
+        proxies_by_service[service] = proxy
+    # llama-cpp keeps warm longer than whisper
+    assert (
+        proxies_by_service["llama-cpp"]._idle_timeout
+        > proxies_by_service["whisper"]._idle_timeout
+    )
