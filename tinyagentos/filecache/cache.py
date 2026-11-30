@@ -60,11 +60,8 @@ class ContentCache:
         if path.startswith("/"):
             raise ValueError("absolute path not allowed")
         norm = posixpath.normpath(path)
-        if norm == "." or norm.startswith(".."):
+        if norm == "." or norm == ".." or norm.startswith("../"):
             raise ValueError("path escapes cache directory")
-        for part in norm.split("/"):
-            if part == "." or part == "..":
-                raise ValueError("path escapes cache directory")
         digest = hashlib.sha256(norm.encode()).hexdigest()
         return self.cache_dir / digest
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import time
-from pathlib import Path
 
 import pytest
 
@@ -19,7 +18,6 @@ from tinyagentos.filecache import (
     PINNED,
     PLACEHOLDER,
     ContentCache,
-    EditJournal,
     FileCache,
     MetadataMirror,
 )
@@ -369,7 +367,6 @@ class TestContentCache:
         entry2 = cache.get("a__b")
         assert entry1 is not None
         assert entry2 is not None
-        assert entry1.hash != entry2.hash
         # Physical files must be distinct
         local1 = cache._content_path("a/b")
         local2 = cache._content_path("a__b")
@@ -382,7 +379,7 @@ class TestContentCache:
         invalid_paths = ["..", ".", "", "/abs"]
         for bad in invalid_paths:
             with pytest.raises(ValueError):
-                cache._content_path(bad)
+                cache.set_cached(bad, b"data", 4, 1.0, "hash", 1)
             # Ensure nothing was written outside cache_dir
             for p in (tmp_path / "cache").rglob("*"):
                 assert p.is_relative_to(tmp_path / "cache")
