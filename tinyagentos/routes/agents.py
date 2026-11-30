@@ -550,6 +550,11 @@ async def _memory_read_target(request: Request, user: CurrentUser, name: str):
     person's own token read the agent's shelf, so it is theirs to give or
     withdraw about their own agent.
     """
+    # An agent's own credential (its bound local token or a registry token)
+    # acts for its owner elsewhere; here it must never, or an agent could open
+    # its own memory to read.
+    if getattr(request.state, "via", None) == "agent_token" or getattr(request.state, "agent_name", None):
+        raise HTTPException(status_code=403, detail="forbidden")
     config = request.app.state.config
     agent = find_agent(config, name)
     if not agent:
@@ -564,6 +569,7 @@ async def _memory_read_target(request: Request, user: CurrentUser, name: str):
 async def opt_in_memory_read(request: Request, name: str, user: CurrentUser = Depends(current_user)):
     """The owner explicitly lets THEMSELVES read this agent's memory shelf
     (a ``memory:read`` grant: read only, person tokens only)."""
+    await require_agent_owner_or_admin(request, user, name)
     agent = await _memory_read_target(request, user, name)
     from tinyagentos.shelf_grants import grant_person_read
 
@@ -577,6 +583,7 @@ async def opt_in_memory_read(request: Request, name: str, user: CurrentUser = De
 @router.delete("/api/agents/{name}/memory-read")
 async def opt_out_memory_read(request: Request, name: str, user: CurrentUser = Depends(current_user)):
     """Withdraw the owner's ``memory:read`` grant on this agent's shelf."""
+    await require_agent_owner_or_admin(request, user, name)
     agent = await _memory_read_target(request, user, name)
     from tinyagentos.shelf_grants import revoke_person_read
 
