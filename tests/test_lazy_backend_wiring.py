@@ -230,23 +230,28 @@ _CATALOG_MANIFESTS = (
 )
 
 
-def test_shipped_llama_cpp_and_whisper_manifests_yield_lazy_proxy():
-    """The two manifests that opt into the lazy lifecycle wrapper must
-    register a backend entry and produce a LazyBackendProxy each."""
-    proxies_by_service = {}
-    for service in ("llama-cpp", "whisper"):
-        config = AppConfig()
-        added = auto_register_from_manifest(
-            _CATALOG_MANIFESTS / service / "manifest.yaml", config
-        )
-        assert added is True, service
-        proxies = build_lazy_proxies(config.backends)
-        assert len(proxies) == 1, service
-        proxy = next(iter(proxies.values()))
-        assert isinstance(proxy, LazyBackendProxy), service
-        proxies_by_service[service] = proxy
-    # llama-cpp keeps warm longer than whisper
-    assert (
-        proxies_by_service["llama-cpp"]._idle_timeout
-        > proxies_by_service["whisper"]._idle_timeout
+def test_shipped_whisper_manifest_yields_lazy_proxy_llama_cpp_yields_none():
+    """The whisper manifest opts into the lazy lifecycle wrapper and must
+    register a backend entry and produce a LazyBackendProxy. The llama-cpp
+    manifest runs in router mode and is always-on by design (keep_alive_minutes: 0,
+    no lazy block), so it must not produce a proxy."""
+    # whisper should yield a proxy
+    config = AppConfig()
+    added = auto_register_from_manifest(
+        _CATALOG_MANIFESTS / "whisper" / "manifest.yaml", config
     )
+    assert added is True
+    proxies = build_lazy_proxies(config.backends)
+    assert len(proxies) == 1
+    proxy = next(iter(proxies.values()))
+    assert isinstance(proxy, LazyBackendProxy)
+    assert proxy._idle_timeout == 300.0  # 5 minutes from whisper manifest
+
+    # llama-cpp should yield NO proxy (no lazy block, keep_alive_minutes: 0)
+    config2 = AppConfig()
+    added2 = auto_register_from_manifest(
+        _CATALOG_MANIFESTS / "llama-cpp" / "manifest.yaml", config2
+    )
+    assert added2 is True
+    proxies2 = build_lazy_proxies(config2.backends)
+    assert proxies2 == {}, "llama-cpp must not produce a LazyBackendProxy"
