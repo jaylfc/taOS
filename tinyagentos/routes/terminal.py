@@ -36,6 +36,47 @@ def _ws_session_user_id(websocket: WebSocket) -> str | None:
     )
 
 
+_DEFAULT_PORTS = {"http": "80", "https": "443", "ws": "80", "wss": "443"}
+
+
+def _authority(value: str, scheme: str = "") -> str:
+    """``host[:port]`` lower-cased, with the scheme's default port dropped."""
+    value = value.strip().lower().rstrip("/")
+    if value.endswith(":" + _DEFAULT_PORTS.get(scheme, "-")):
+        value = value[: value.rfind(":")]
+    return value
+
+
+def _desktop_origin_ok(websocket: WebSocket) -> bool:
+    """True only when the browser says this socket was opened by the desktop.
+
+    The desktop is served by this controller from the host the browser
+    addressed, so its origin is that host: the ``Host`` header, or the public
+    host a reverse proxy in front of the controller forwards
+    (``X-Forwarded-Host``; a page cannot set request headers on a WebSocket).
+    This is the same same-origin rule the console unlock uses
+    (``routes.auth._same_origin_or_absent``), except that a missing Origin is
+    refused: every browser sends one on a WebSocket handshake. A page served
+    from another port of this host is same-site, so the browser still sends
+    the session cookie, but its Origin differs and it is refused here.
+    """
+    origin = websocket.headers.get("origin", "")
+    if not origin or "://" not in origin:
+        return False
+    scheme, _, rest = origin.partition("://")
+    got = _authority(rest, scheme.lower())
+    if not got:
+        return False
+    allowed = set()
+    host = websocket.headers.get("host", "")
+    if host:
+        allowed.add(_authority(host, scheme.lower()))
+    forwarded = websocket.headers.get("x-forwarded-host", "")
+    if forwarded:
+        allowed.add(_authority(forwarded.split(",", 1)[0], scheme.lower()))
+    return got in allowed
+
+
 async def _native_agent_owner(websocket: WebSocket, presented: str) -> str | None:
     """Owner user_id when *presented* is the native taOS agent's live registry
     token, else None. Same checks the HTTP middleware applies on the paths
@@ -67,8 +108,9 @@ async def _terminal_caller(websocket: WebSocket) -> str | None:
 
     The WebSocket scope bypasses ``AuthMiddleware``, so this rebuilds the
     gate HTTP routes get from ``routes.skill_exec._is_admin_or_local_token``:
-    an ADMIN session, the HOST local token (never a per-agent token), or the
-    native taOS agent's registry token. A plain member session is refused:
+    an ADMIN session opened from the desktop's own origin, the HOST local
+    token (never a per-agent token), or the native taOS agent's registry
+    token. A plain member session is refused:
     a terminal is a shell as the controller user. Any lookup error refuses.
     """
     try:
@@ -88,6 +130,15 @@ async def _terminal_caller(websocket: WebSocket) -> str | None:
                     owner = None
                 if owner:
                     return owner
+        # The session cookie is the only credential a browser attaches on its
+        # own, so it is the only path a foreign page could ride: it must come
+        # from the desktop's own origin. The two Bearer paths above need no
+        # Origin check because a browser page cannot set an Authorization
+        # header on a WebSocket, and neither path reads the cookie.
+        if not websocket.cookies.get("taos_session"):
+            return None
+        if not _desktop_origin_ok(websocket):
+            return None
         user_id = _ws_session_user_id(websocket)
         if not user_id:
             return None

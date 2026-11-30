@@ -98,10 +98,18 @@ def gated_client(gated_app):
         yield client
 
 
-def _session_cookie(app, username: str) -> dict:
+# The TestClient targets host "testserver"; the desktop is served from there.
+_DESKTOP_ORIGIN = "http://testserver"
+
+
+def _session_cookie(app, username: str, origin: str | None = _DESKTOP_ORIGIN) -> dict:
+    """Cookie headers as the desktop sends them (its own Origin by default)."""
     user = app.state.auth.find_user(username)
     token = app.state.auth.create_session(user_id=user["id"], long_lived=True)
-    return {"cookie": f"taos_session={token}"}
+    headers = {"cookie": f"taos_session={token}"}
+    if origin is not None:
+        headers["origin"] = origin
+    return headers
 
 
 def _open_terminal(client, headers: dict) -> int | None:
@@ -200,6 +208,35 @@ class TestTerminalAccess:
         )
         assert _open_terminal(gated_client, {"authorization": f"Bearer {token}"}) == 1008
         assert pty_spy == []
+
+    def test_admin_cookie_from_foreign_origin_refused(self, gated_app, gated_client, pty_spy):
+        headers = _session_cookie(gated_app, "admin", origin="http://evil.example")
+        assert _open_terminal(gated_client, headers) == 1008
+        assert pty_spy == []
+
+    def test_admin_cookie_from_other_port_on_same_host_refused(self, gated_app, gated_client, pty_spy):
+        # An app served from another port of this host is same-site, so the
+        # browser sends the session cookie; its Origin still differs.
+        headers = _session_cookie(gated_app, "admin", origin="http://testserver:8080")
+        assert _open_terminal(gated_client, headers) == 1008
+        assert pty_spy == []
+
+    def test_admin_cookie_without_origin_refused(self, gated_app, gated_client, pty_spy):
+        headers = _session_cookie(gated_app, "admin", origin=None)
+        assert _open_terminal(gated_client, headers) == 1008
+        assert pty_spy == []
+
+    def test_admin_cookie_from_desktop_origin_reaches_spawn(self, gated_app, gated_client, pty_spy):
+        headers = _session_cookie(gated_app, "admin", origin=_DESKTOP_ORIGIN)
+        assert _open_terminal(gated_client, headers) != 1008
+        assert len(pty_spy) == 1
+
+    def test_admin_cookie_behind_forwarding_proxy_reaches_spawn(self, gated_app, gated_client, pty_spy):
+        # A reverse proxy in front of the controller forwards the public host.
+        headers = _session_cookie(gated_app, "admin", origin="https://taos.example")
+        headers["x-forwarded-host"] = "taos.example"
+        assert _open_terminal(gated_client, headers) != 1008
+        assert len(pty_spy) == 1
 
     def test_lookup_error_refuses(self, gated_app, gated_client, pty_spy, monkeypatch):
         def _boom(*a, **k):
