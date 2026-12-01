@@ -438,12 +438,31 @@ async def create_container(
     if remote and mounts:
         logger.info("create_container: skipping %d bind mount(s) for remote %s", len(mounts), remote)
     elif not remote:
-        for idx, (host_path, container_path) in enumerate(mounts or []):
+        for idx, mount in enumerate(mounts or []):
+            if isinstance(mount, dict):
+                host_path = mount.get("source", mount.get("host_path", ""))
+                container_path = mount.get("path", mount.get("container_path", ""))
+                readonly = bool(mount.get("readonly", False))
+                shift = mount.get("shift")
+            else:
+                host_path, container_path = mount
+                readonly = False
+                shift = None
             device_name = f"taos-mount-{idx}"
-            mcode, mout = await _run([
+            cmd = [
                 "incus", "config", "device", "add", target, device_name, "disk",
                 f"source={host_path}", f"path={container_path}",
-            ])
+            ]
+            if readonly:
+                cmd.append("readonly=true")
+            # Honour uid mapping: raw.idmap is set on the container when host_uid
+            # is provided; shift=true on the disk device is also accepted by Incus
+            # for idmapped mounts and satisfies per-device idmap/shift requirements.
+            if shift is True or (shift is None and host_uid is not None):
+                cmd.append("shift=true")
+            elif isinstance(shift, str) and shift:
+                cmd.append(f"shift={shift}")
+            mcode, mout = await _run(cmd)
             if mcode != 0:
                 logger.error(f"incus mount {host_path}->{container_path} failed: {mout}")
     for key, value in (env or {}).items():

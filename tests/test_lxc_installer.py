@@ -109,6 +109,7 @@ class TestLXCInstallerHappyPath:
             memory_limit="512MiB",
             cpu_limit=1,
             devices=[],
+            host_uid=None,
         )
 
     @pytest.mark.asyncio

@@ -155,6 +155,8 @@ class LXCInstaller(AppInstaller):
         taos_email: str = "",
         restore_tarball: str | None = None,
         target_remote: str | None = None,
+        host_mounts: dict[str, str] | None = None,
+        host_uid: int | None = None,
         **kwargs,
     ) -> dict:
         """Install app_id into a new LXC container.
@@ -177,6 +179,7 @@ class LXCInstaller(AppInstaller):
             - ui_port: container port for UI (used for proxy)
             - ui_path: UI path for proxy
             - state_paths: list of container paths to create for state
+            - mounts: list of mount declarations with name, path, readonly
         admin_password:
             Password for the initial service admin account. Required for Gitea
             installs unless restore_tarball is set.
@@ -192,6 +195,12 @@ class LXCInstaller(AppInstaller):
         target_remote:
             incus remote name. When set, all container operations target
             ``<target_remote>:<container_name>`` instead of the local daemon.
+        host_mounts:
+            Per-install mapping of mount name to host path. Required when the
+            manifest declares mounts.
+        host_uid:
+            Host UID for id mapping so non-root container services can read
+            host-owned files.
         """
         is_gitea = self._is_gitea_install(install_config)
 
@@ -233,6 +242,30 @@ class LXCInstaller(AppInstaller):
         ui_path = install_config.get("ui_path", "/")
         state_paths = install_config.get("state_paths", [])
 
+        mount_specs = install_config.get("mounts", [])
+        resolved_mounts: list[dict] = []
+        if mount_specs:
+            host_mounts = host_mounts or {}
+            for spec in mount_specs:
+                if not isinstance(spec, dict):
+                    return {"success": False, "error": f"Invalid mount spec: {spec!r}"}
+                mount_name = spec.get("name")
+                container_path = spec.get("path") or spec.get("container_path")
+                if not mount_name or not container_path:
+                    return {"success": False, "error": f"Mount spec missing name/path: {spec!r}"}
+                host_path = host_mounts.get(mount_name)
+                if not host_path:
+                    return {
+                        "success": False,
+                        "error": f"Missing per-install host path for mount '{mount_name}'",
+                    }
+                resolved_mounts.append({
+                    "name": mount_name,
+                    "source": host_path,
+                    "path": container_path,
+                    "readonly": bool(spec.get("readonly", False)),
+                })
+
         # If GPU is requested, validate nvidia-container-toolkit and driver
         if gpu_pci_addresses:
             toolkit_ok, toolkit_err = await _check_nvidia_toolkit()
@@ -253,6 +286,7 @@ class LXCInstaller(AppInstaller):
             memory_limit=memory_limit,
             cpu_limit=cpu_limit,
             devices=gpu_devices,
+            host_uid=host_uid,
         )
         if not result.get("success"):
             raise RuntimeError(f"Container creation failed: {result.get('error', '')}")
@@ -269,6 +303,28 @@ class LXCInstaller(AppInstaller):
                 await containers._run([
                     "incus", "config", "set", incus_name, "limits.memory.swap", swap_val
                 ])
+
+            # Attach declared mounts as disk devices. Host paths come from the
+            # per-install host_mounts mapping; manifest carries name+container path only.
+            for idx, mount in enumerate(resolved_mounts):
+                device_name = f"taos-mount-{mount['name']}-{idx}"
+                cmd = [
+                    "incus", "config", "device", "add", incus_name, device_name, "disk",
+                    f"source={mount['source']}",
+                    f"path={mount['path']}",
+                ]
+                if mount.get("readonly"):
+                    cmd.append("readonly=true")
+                # Honour uid mapping for host-owned files. raw.idmap is applied on the
+                # container by create_container when host_uid is set; shift=true on the
+                # disk device makes the mount readable by the mapped non-root service.
+                if host_uid is not None:
+                    cmd.append("shift=true")
+                mcode, mout = await containers._run(cmd)
+                if mcode != 0:
+                    raise RuntimeError(
+                        f"Failed to add mount '{mount['name']}' ({mount['source']} -> {mount['path']}): {mout}"
+                    )
 
             # Step 2: Wait for network readiness.
             import asyncio
