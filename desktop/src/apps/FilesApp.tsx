@@ -112,6 +112,23 @@ interface WorkspaceStats {
   total_size: number;
 }
 
+interface StorageHome {
+  device_name: string;
+  capacity_bytes: number;
+  free_bytes: number;
+  reachable: boolean;
+  as_of: number;
+}
+
+interface StorageSummary {
+  primary_home: StorageHome | null;
+  local: {
+    cache_used_bytes: number;
+    cache_limit_bytes: number;
+    device_free_bytes: number;
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
@@ -619,6 +636,7 @@ export function FilesApp({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<WorkspaceStats | null>(null);
+  const [storage, setStorage] = useState<StorageSummary | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [sharedExpanded, setSharedExpanded] = useState(true);
@@ -823,6 +841,15 @@ export function FilesApp({
       .then(setStats)
       .catch(() => setStats(null));
   }, [location]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/storage/summary", { headers: { Accept: "application/json" } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => { if (active) setStorage(data as StorageSummary | null); })
+      .catch(() => { if (active) setStorage(null); });
+    return () => { active = false; };
+  }, []);
 
   // Refresh doc-review badges whenever we switch project locations.
   useEffect(() => {
@@ -1856,6 +1883,24 @@ export function FilesApp({
             })}
           </nav>
           <div className="flex items-center gap-1 shrink-0">{toolbarActions}</div>
+        </div>
+      )}
+
+      {/* ---- Storage summary header (primary home + this device's cache) ---- */}
+      {storage?.primary_home && (
+        <div className="mx-3 mt-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-shell-surface border border-white/[0.06] text-xs">
+          <HardDrive size={13} className="shrink-0 text-accent" aria-hidden="true" />
+          <div className="flex-1 min-w-0">
+            <span className="text-sm font-medium text-shell-text block truncate">
+              {formatSize(storage.primary_home.free_bytes)} free on {storage.primary_home.device_name}
+            </span>
+            {!storage.primary_home.reachable && (
+              <span className="text-[10px] text-shell-text-tertiary">unreachable</span>
+            )}
+          </div>
+          <span className="text-shell-text-tertiary shrink-0">
+            {formatSize(storage.local.cache_used_bytes)} of {formatSize(storage.local.cache_limit_bytes)} cached
+          </span>
         </div>
       )}
 
