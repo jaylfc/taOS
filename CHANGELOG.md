@@ -7,6 +7,17 @@ Versions follow semver beta: `1.0.0-beta.N`, bumped on each dev->master promotio
 
 ## [Unreleased]
 
+## [1.0.0-beta.61] - 2026-12-01
+
+Security release cut from beta.60.
+
+### Security
+
+- The Terminal app's connection to this machine now needs an admin session, the host's local token or the built-in taOS agent. Other signed-in members are refused before any shell starts. Update soon on installs with more than one person.
+- The Terminal app's connection is accepted only from the taOS desktop's own address, so a page served from another site or another port of this machine cannot open it with a signed-in admin's browser.
+- The GitHub browser now needs an admin: its requests use this install's own GitHub account, so other members are refused instead of acting as it.
+- Opting in to or out of reading an agent's memory shelf now needs the agent's owner, and an agent's own credential is refused, so an agent cannot open its own memory to reading.
+
 ## [1.0.0-beta.60] - 2026-11-26
 
 Security release cut from beta.59.
