@@ -326,8 +326,9 @@ async def create_container(
     host_uid: int | None = None,
     root_size_gib: int | None = None,
     remote: str | None = None,
+    devices: list[dict] | None = None,
 ) -> dict:
-    """Create and start a new LXC container with mounts and env injected.
+    """Create and start a new LXC container with mounts, env, and devices injected.
 
     ``mounts`` is a list of ``(host_path, container_path)`` bind mounts
     attached as incus disk devices. ``env`` is a dict of environment
@@ -346,6 +347,11 @@ async def create_container(
     ref and the instance name are qualified with ``<remote>:``. Bind mounts are
     skipped for a remote create — the host paths do not exist on the worker;
     the agent reaches the controller over the network (Tailscale) instead.
+
+    ``devices``: list of device configurations to attach to the container.
+    Each device is a dict with keys like ``type``, ``pci``, ``gputype``,
+    ``nvidia.runtime``, etc. GPU devices with ``type: "gpu"`` are added
+    via ``incus config device add``.
     """
     import asyncio as _asyncio
     # Refuse to create a local container if the name already exists in ANY project.
@@ -403,6 +409,30 @@ async def create_container(
         await _run(["incus", "config", "set", target, "limits.memory", memory_limit])
     if cpu_limit is not None:
         await _run(["incus", "config", "set", target, "limits.cpu", str(cpu_limit)])
+
+    # Devices (e.g., GPU devices) are added via incus config device add.
+    # They only make sense for a local create.
+    if remote and devices:
+        logger.info("create_container: skipping %d device(s) for remote %s", len(devices), remote)
+    elif not remote:
+        for idx, device in enumerate(devices or []):
+            device_name = f"taos-device-{idx}"
+            # Build the incus config device add command from the device dict.
+            # Expected keys: type, and type-specific keys (e.g., pci, gputype, nvidia.runtime for GPU).
+            cmd = ["incus", "config", "device", "add", target, device_name]
+            device_type = device.get("type", "disk")
+            cmd.append(device_type)
+            for key, value in device.items():
+                if key == "type":
+                    continue
+                # Convert boolean values to lowercase strings for incus.
+                if isinstance(value, bool):
+                    value = "true" if value else "false"
+                cmd.append(f"{key}={value}")
+            dcode, dout = await _run(cmd)
+            if dcode != 0:
+                logger.error(f"incus device add {device_name} failed: {dout}")
+
     # Bind mounts map host paths into the container; they only make sense for a
     # local create. A remote worker has no access to the controller's filesystem.
     if remote and mounts:
