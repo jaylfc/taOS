@@ -1,5 +1,6 @@
 import pytest
 import pytest_asyncio
+from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
@@ -115,6 +116,57 @@ async def models_client(models_app):
     await store.close()
     await models_app.state.qmd_client.close()
     await models_app.state.http_client.aclose()
+
+
+@pytest.fixture
+def models_app_with_install_tree(tmp_data_dir, catalog_with_models, tmp_path, monkeypatch):
+    """App with a separate fake install tree containing models under <tree>/models."""
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    shared_root = tmp_path / "models-shared"
+    monkeypatch.setenv("TAOS_MODELS_ROOT", str(shared_root))
+    app = create_app(data_dir=tmp_data_dir, catalog_dir=catalog_with_models)
+    app.state.models_dir = models_dir
+    app.state.models_root = shared_root
+    # Create a fake old models directory and patch the helper to return it
+    fake_old_models = tmp_path / "fake-old-models"
+    fake_old_models.mkdir()
+    (fake_old_models / "legacy-model.gguf").write_bytes(b"x" * 1024)
+    import tinyagentos.installers.model_paths as mp_module
+    monkeypatch.setattr(mp_module, "old_install_tree_models_dir", lambda: fake_old_models)
+    return app
+
+
+@pytest_asyncio.fixture
+async def models_client_install_tree(models_app_with_install_tree):
+    store = models_app_with_install_tree.state.metrics
+    if store._db is not None:
+        await store.close()
+    await store.init()
+    await models_app_with_install_tree.state.qmd_client.init()
+    models_app_with_install_tree.state.auth.setup_user("admin", "Test Admin", "", "testpass")
+    _rec = models_app_with_install_tree.state.auth.find_user("admin")
+    _token = models_app_with_install_tree.state.auth.create_session(user_id=_rec["id"] if _rec else "", long_lived=True)
+    transport = ASGITransport(app=models_app_with_install_tree)
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"taos_session": _token}, event_hooks=csrf_event_hooks()) as c:
+        yield c
+    await store.close()
+    await models_app_with_install_tree.state.qmd_client.close()
+    await models_app_with_install_tree.state.http_client.aclose()
+
+
+@pytest.mark.asyncio
+class TestInstallTreeModelsDiscovery:
+    async def test_old_install_tree_models_are_discovered(self, models_client_install_tree):
+        """Models placed in the old install-tree location (<tree>/models) should be
+        discovered by the controller after the models root moves to data_dir/models.
+        """
+        resp = await models_client_install_tree.get("/api/models")
+        assert resp.status_code == 200
+        data = resp.json()
+        # The legacy model file should appear in downloaded_files
+        filenames = {f["filename"] for f in data["downloaded_files"]}
+        assert "legacy-model.gguf" in filenames, f"Expected legacy-model.gguf in {filenames}"
 
 
 @pytest.mark.asyncio

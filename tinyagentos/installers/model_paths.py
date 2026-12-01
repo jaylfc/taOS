@@ -53,6 +53,16 @@ def models_root(data_dir: Path | None = None) -> Path:
     return Path.home() / "models"
 
 
+def old_install_tree_models_dir() -> Path:
+    """Return the legacy models directory under the install tree.
+
+    This is the old default location (parents[2] of this file / "models")
+    used before models_root() was changed to prefer data_dir/models.
+    Kept as a read-only extra scan location for upgrade compatibility (#4605).
+    """
+    return Path(__file__).resolve().parents[2] / "models"
+
+
 _FAMILY_FALLBACK = "uncategorised"
 
 
