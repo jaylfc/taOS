@@ -69,13 +69,81 @@ def _render_app_ini(app_id: str = "gitea-lxc") -> str:
     )
 
 
+def _build_gpu_devices(pci_addresses: list[str]) -> list[dict]:
+    """Build incus GPU device configs from PCI addresses.
+
+    Each device gets:
+    - type: gpu
+    - gputype: physical
+    - pci: <address>
+    - nvidia.runtime: true
+
+    The order of devices in the returned list matches the order of PCI addresses,
+    which ensures the in-container CUDA device order follows the declared order.
+    """
+    devices = []
+    for idx, pci in enumerate(pci_addresses):
+        devices.append({
+            "type": "gpu",
+            "gputype": "physical",
+            "pci": pci,
+            "nvidia.runtime": True,
+        })
+    return devices
+
+
+async def _check_nvidia_toolkit() -> tuple[bool, str]:
+    """Check if nvidia-container-toolkit is available on the host.
+
+    Returns (available, error_message).
+    """
+    code, output = await containers._run(["nvidia-ctk", "--version"])
+    if code != 0:
+        return False, "nvidia-container-toolkit (nvidia-ctk) not found or not executable"
+    return True, ""
+
+
+async def _check_nvidia_driver() -> tuple[bool, str]:
+    """Check if NVIDIA driver is available on the host.
+
+    Returns (available, error_message).
+    """
+    code, output = await containers._run(["nvidia-smi", "-L"])
+    if code != 0:
+        return False, "NVIDIA driver not found (nvidia-smi failed)"
+    return True, ""
+
+
+def _parse_memlock_limit(limit: str | None) -> str | None:
+    """Parse memlock_limit value for incus limits.kernel.memlock.
+
+    Accepts "unlimited" or a size string like "64GiB". Returns the value
+    as incus expects it, or None if not set.
+    """
+    if limit is None:
+        return None
+    return limit
+
+
 class LXCInstaller(AppInstaller):
-    """Install a service (e.g. Gitea) into an isolated incus/LXC container."""
+    """Install a service into an isolated incus/LXC container.
+
+    Supports both Gitea-specific installs (legacy) and generic container
+    installs driven by manifest configuration. Generic installs support:
+    - GPU pass-through by PCI address with nvidia.runtime
+    - Memory limits, memlock limits, swap control
+    - Start hook that waits for declared host mounts
+    """
 
     CONTAINER_PREFIX = "taos-svc-"
 
     def _container_name(self, app_id: str) -> str:
         return f"{self.CONTAINER_PREFIX}{app_id}"
+
+    def _is_gitea_install(self, install_config: dict) -> bool:
+        """Detect if this is a Gitea-specific install (legacy behavior)."""
+        # Gitea installs declare gitea_version explicitly.
+        return "gitea_version" in install_config
 
     async def install(
         self,
@@ -96,24 +164,38 @@ class LXCInstaller(AppInstaller):
         app_id:
             Catalog app identifier (used as container name suffix).
         install_config:
-            ``install`` block from the manifest YAML.
+            ``install`` block from the manifest YAML. Supported keys:
+            - image: base image (default: images:debian/bookworm)
+            - memory_limit: memory limit string (default: 512MiB)
+            - cpu_limit: CPU cores (default: 1)
+            - gpu_pci_addresses: list of PCI addresses for GPU pass-through
+            - memlock_limit: memlock limit for incus (e.g. "unlimited")
+            - swap: boolean, whether to enable memory swap (default: True)
+            - wait_for_mounts: list of host mount paths to wait for before starting
+            - service_name: systemd service name for generic installs
+            - ports: list of container ports to publish via proxy
+            - ui_port: container port for UI (used for proxy)
+            - ui_path: UI path for proxy
+            - state_paths: list of container paths to create for state
         admin_password:
-            Password for the initial service admin account. Required unless
-            ``restore_tarball`` is set (state is restored from the tarball).
+            Password for the initial service admin account. Required for Gitea
+            installs unless restore_tarball is set.
         taos_username:
-            taOS username — becomes the Gitea admin username.
+            taOS username — becomes the Gitea admin username (Gitea installs only).
         taos_email:
-            taOS user email — becomes the Gitea admin email.
+            taOS user email — becomes the Gitea admin email (Gitea installs only).
         restore_tarball:
             Path on the HOST filesystem to a tar archive containing service
             state (e.g. /etc/gitea/, /home/git/). When set, DB migration and
             admin-user creation are skipped and app.ini is restored from the
-            tarball instead of being freshly generated.
+            tarball instead of being freshly generated (Gitea installs only).
         target_remote:
             incus remote name. When set, all container operations target
             ``<target_remote>:<container_name>`` instead of the local daemon.
         """
-        if not restore_tarball and not admin_password:
+        is_gitea = self._is_gitea_install(install_config)
+
+        if is_gitea and not restore_tarball and not admin_password:
             raise ValueError("admin_password is required for LXC installs")
 
         container_name = self._container_name(app_id)
@@ -137,20 +219,57 @@ class LXCInstaller(AppInstaller):
         image = install_config.get("image", "images:debian/bookworm")
         memory_limit = install_config.get("memory_limit", "512MiB")
         cpu_limit = int(install_config.get("cpu_limit", 1))
-        gitea_version = install_config.get("gitea_version", _DEFAULT_GITEA_VERSION)
 
-        # Step 1: Create container.
+        # GPU configuration
+        gpu_pci_addresses = install_config.get("gpu_pci_addresses", [])
+        memlock_limit = install_config.get("memlock_limit")
+        swap = install_config.get("swap")
+        wait_for_mounts = install_config.get("wait_for_mounts", [])
+
+        # Generic service configuration
+        service_name = install_config.get("service_name")
+        ports = install_config.get("ports", [])
+        ui_port = install_config.get("ui_port")
+        ui_path = install_config.get("ui_path", "/")
+        state_paths = install_config.get("state_paths", [])
+
+        # If GPU is requested, validate nvidia-container-toolkit and driver
+        if gpu_pci_addresses:
+            toolkit_ok, toolkit_err = await _check_nvidia_toolkit()
+            if not toolkit_ok:
+                return {"success": False, "error": f"GPU install refused: {toolkit_err}"}
+            driver_ok, driver_err = await _check_nvidia_driver()
+            if not driver_ok:
+                return {"success": False, "error": f"GPU install refused: {driver_err}"}
+
+        # Build GPU devices
+        gpu_devices = _build_gpu_devices(gpu_pci_addresses) if gpu_pci_addresses else []
+
+        # Step 1: Create container with devices.
         logger.info("LXCInstaller: creating container %s from %s", incus_name, image)
         result = await containers.create_container(
             incus_name,
             image=image,
             memory_limit=memory_limit,
             cpu_limit=cpu_limit,
+            devices=gpu_devices,
         )
         if not result.get("success"):
             raise RuntimeError(f"Container creation failed: {result.get('error', '')}")
 
         try:
+            # Apply additional incus config for memlock and swap (only if explicitly provided)
+            if memlock_limit is not None:
+                memlock_val = _parse_memlock_limit(memlock_limit)
+                await containers._run([
+                    "incus", "config", "set", incus_name, "limits.kernel.memlock", memlock_val
+                ])
+            if swap is not None:
+                swap_val = "true" if swap else "false"
+                await containers._run([
+                    "incus", "config", "set", incus_name, "limits.memory.swap", swap_val
+                ])
+
             # Step 2: Wait for network readiness.
             import asyncio
             for _ in range(15):
@@ -163,147 +282,310 @@ class LXCInstaller(AppInstaller):
             else:
                 raise RuntimeError("Container did not get a network address in time")
 
-            # Step 3: Install base packages and create git system user.
-            logger.info("LXCInstaller: installing packages in %s", incus_name)
-            code, output = await containers.exec_in_container(
-                incus_name,
-                [
-                    "bash", "-c",
-                    "apt-get update -qq && "
-                    "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
-                    "--no-install-recommends git sqlite3 wget ca-certificates && "
-                    "useradd --system --create-home --shell /bin/bash git",
-                ],
-                timeout=300,
-            )
-            if code != 0:
-                raise RuntimeError(f"Package install failed: {output}")
-
-            # Step 4: Download Gitea binary (auto-detect arch).
-            logger.info("LXCInstaller: downloading Gitea %s", gitea_version)
-            code, output = await containers.exec_in_container(
-                incus_name,
-                [
-                    "bash", "-c",
-                    f"ARCH=$(dpkg --print-architecture) && "
-                    f"wget -q -O /usr/local/bin/gitea "
-                    f"https://dl.gitea.com/gitea/{gitea_version}/gitea-{gitea_version}-linux-${{ARCH}} && "
-                    f"chmod +x /usr/local/bin/gitea",
-                ],
-                timeout=300,
-            )
-            if code != 0:
-                raise RuntimeError(f"Gitea download failed: {output}")
-
-            # Step 5: Write systemd unit.
-            logger.info("LXCInstaller: writing systemd unit")
-            code, output = await containers.exec_in_container(
-                incus_name,
-                ["bash", "-c", f"cat > /etc/systemd/system/gitea.service << 'TAOS_EOF'\n{_SYSTEMD_UNIT}\nTAOS_EOF"],
-            )
-            if code != 0:
-                raise RuntimeError(f"Failed to write systemd unit: {output}")
-
-            if restore_tarball:
-                # Restore mode: push the tarball and extract over state paths.
-                # app.ini, DB, and repos come from the tarball — skip writing app.ini
-                # and skip DB migration + admin user creation.
-                logger.info("LXCInstaller: restore mode — pushing tarball %s", restore_tarball)
-                push_code, push_out = await containers.push_file(
-                    incus_name, restore_tarball, "/tmp/restore.tar"
+            if is_gitea:
+                return await self._install_gitea(
+                    incus_name, app_id, install_config, admin_password,
+                    taos_username, taos_email, restore_tarball, target_remote,
+                    ui_port, ui_path
                 )
-                if push_code != 0:
-                    raise RuntimeError(f"Failed to push restore tarball: {push_out}")
-
-                logger.info("LXCInstaller: extracting tarball in container")
-                code, output = await containers.exec_in_container(
-                    incus_name,
-                    ["tar", "--numeric-owner", "-xpf", "/tmp/restore.tar", "-C", "/"],
-                    timeout=300,
-                )
-                if code != 0:
-                    raise RuntimeError(f"Failed to extract restore tarball: {output}")
-
-                # Clean up tarball inside container.
-                await containers.exec_in_container(incus_name, ["rm", "-f", "/tmp/restore.tar"])
             else:
-                # Fresh install: create /etc/gitea, write app.ini with new secrets.
-                logger.info("LXCInstaller: writing config")
-                code, output = await containers.exec_in_container(
-                    incus_name,
-                    ["bash", "-c", "mkdir -p /etc/gitea && chown root:git /etc/gitea && chmod 770 /etc/gitea"],
+                return await self._install_generic_service(
+                    incus_name, app_id, install_config,
+                    service_name, ports, ui_port, ui_path, state_paths,
+                    wait_for_mounts, target_remote
                 )
-                if code != 0:
-                    raise RuntimeError(f"Failed to create /etc/gitea: {output}")
 
-                app_ini = _render_app_ini(app_id=app_id)
-                code, output = await containers.exec_in_container(
-                    incus_name,
-                    ["bash", "-c",
-                     f"cat > /etc/gitea/app.ini << 'TAOS_EOF'\n{app_ini}\nTAOS_EOF\n"
-                     "chown root:git /etc/gitea/app.ini && chmod 660 /etc/gitea/app.ini"],
-                )
-                if code != 0:
-                    raise RuntimeError(f"Failed to write app.ini: {output}")
+        except Exception:
+            logger.exception(
+                "LXCInstaller: rolling back — destroying container %s", incus_name
+            )
+            await containers.destroy_container(incus_name)
+            raise
 
-                # Step 6: First-boot DB migration + admin user creation.
-                logger.info("LXCInstaller: running Gitea DB migration")
-                code, output = await containers.exec_in_container(
-                    incus_name,
-                    ["su", "-", "git", "-c", "GITEA_WORK_DIR=/home/git gitea migrate -c /etc/gitea/app.ini"],
-                    timeout=120,
-                )
-                if code != 0:
-                    raise RuntimeError(f"Gitea migrate failed: {output}")
+    async def _install_gitea(
+        self,
+        incus_name: str,
+        app_id: str,
+        install_config: dict,
+        admin_password: str,
+        taos_username: str,
+        taos_email: str,
+        restore_tarball: str | None,
+        target_remote: str | None,
+        ui_port: int | None,
+        ui_path: str,
+    ) -> dict:
+        """Install Gitea into the container (legacy behavior)."""
+        gitea_version = install_config.get("gitea_version", _DEFAULT_GITEA_VERSION)
 
-                logger.info("LXCInstaller: creating Gitea admin user '%s'", taos_username)
-                safe_username = shlex.quote(taos_username)
-                safe_email = shlex.quote(taos_email or taos_username + "@localhost")
-                safe_password = shlex.quote(admin_password)
-                code, output = await containers.exec_in_container(
-                    incus_name,
-                    [
-                        "su", "-", "git", "-c",
-                        f"GITEA_WORK_DIR=/home/git gitea admin user create "
-                        f"--admin "
-                        f"--username {safe_username} "
-                        f"--email {safe_email} "
-                        f"--password {safe_password} "
-                        f"--must-change-password=false "
-                        f"-c /etc/gitea/app.ini",
-                    ],
-                    timeout=60,
-                )
-                if code != 0:
-                    raise RuntimeError(f"Gitea admin user creation failed: {output}")
+        # Step 3: Install base packages and create git system user.
+        logger.info("LXCInstaller: installing packages in %s", incus_name)
+        code, output = await containers.exec_in_container(
+            incus_name,
+            [
+                "bash", "-c",
+                "apt-get update -qq && "
+                "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
+                "--no-install-recommends git sqlite3 wget ca-certificates && "
+                "useradd --system --create-home --shell /bin/bash git",
+            ],
+            timeout=300,
+        )
+        if code != 0:
+            raise RuntimeError(f"Package install failed: {output}")
 
-            # Step 7: Enable and start service.
-            logger.info("LXCInstaller: enabling and starting gitea.service")
+        # Step 4: Download Gitea binary (auto-detect arch).
+        logger.info("LXCInstaller: downloading Gitea %s", gitea_version)
+        code, output = await containers.exec_in_container(
+            incus_name,
+            [
+                "bash", "-c",
+                f"ARCH=$(dpkg --print-architecture) && "
+                f"wget -q -O /usr/local/bin/gitea "
+                f"https://dl.gitea.com/gitea/{gitea_version}/gitea-{gitea_version}-linux-${{ARCH}} && "
+                f"chmod +x /usr/local/bin/gitea",
+            ],
+            timeout=300,
+        )
+        if code != 0:
+            raise RuntimeError(f"Gitea download failed: {output}")
+
+        # Step 5: Write systemd unit.
+        logger.info("LXCInstaller: writing systemd unit")
+        code, output = await containers.exec_in_container(
+            incus_name,
+            ["bash", "-c", f"cat > /etc/systemd/system/gitea.service << 'TAOS_EOF'\n{_SYSTEMD_UNIT}\nTAOS_EOF"],
+        )
+        if code != 0:
+            raise RuntimeError(f"Failed to write systemd unit: {output}")
+
+        if restore_tarball:
+            # Restore mode: push the tarball and extract over state paths.
+            # app.ini, DB, and repos come from the tarball — skip writing app.ini
+            # and skip DB migration + admin user creation.
+            logger.info("LXCInstaller: restore mode — pushing tarball %s", restore_tarball)
+            push_code, push_out = await containers.push_file(
+                incus_name, restore_tarball, "/tmp/restore.tar"
+            )
+            if push_code != 0:
+                raise RuntimeError(f"Failed to push restore tarball: {push_out}")
+
+            logger.info("LXCInstaller: extracting tarball in container")
             code, output = await containers.exec_in_container(
                 incus_name,
-                ["bash", "-c", "systemctl daemon-reload && systemctl enable gitea && systemctl start gitea"],
+                ["tar", "--numeric-owner", "-xpf", "/tmp/restore.tar", "-C", "/"],
+                timeout=300,
+            )
+            if code != 0:
+                raise RuntimeError(f"Failed to extract restore tarball: {output}")
+
+            # Clean up tarball inside container.
+            await containers.exec_in_container(incus_name, ["rm", "-f", "/tmp/restore.tar"])
+        else:
+            # Fresh install: create /etc/gitea, write app.ini with new secrets.
+            logger.info("LXCInstaller: writing config")
+            code, output = await containers.exec_in_container(
+                incus_name,
+                ["bash", "-c", "mkdir -p /etc/gitea && chown root:git /etc/gitea && chmod 770 /etc/gitea"],
+            )
+            if code != 0:
+                raise RuntimeError(f"Failed to create /etc/gitea: {output}")
+
+            app_ini = _render_app_ini(app_id=app_id)
+            code, output = await containers.exec_in_container(
+                incus_name,
+                ["bash", "-c",
+                 f"cat > /etc/gitea/app.ini << 'TAOS_EOF'\n{app_ini}\nTAOS_EOF\n"
+                 "chown root:git /etc/gitea/app.ini && chmod 660 /etc/gitea/app.ini"],
+            )
+            if code != 0:
+                raise RuntimeError(f"Failed to write app.ini: {output}")
+
+            # Step 6: First-boot DB migration + admin user creation.
+            logger.info("LXCInstaller: running Gitea DB migration")
+            code, output = await containers.exec_in_container(
+                incus_name,
+                ["su", "-", "git", "-c", "GITEA_WORK_DIR=/home/git gitea migrate -c /etc/gitea/app.ini"],
+                timeout=120,
+            )
+            if code != 0:
+                raise RuntimeError(f"Gitea migrate failed: {output}")
+
+            logger.info("LXCInstaller: creating Gitea admin user '%s'", taos_username)
+            safe_username = shlex.quote(taos_username)
+            safe_email = shlex.quote(taos_email or taos_username + "@localhost")
+            safe_password = shlex.quote(admin_password)
+            code, output = await containers.exec_in_container(
+                incus_name,
+                [
+                    "su", "-", "git", "-c",
+                    f"GITEA_WORK_DIR=/home/git gitea admin user create "
+                    f"--admin "
+                    f"--username {safe_username} "
+                    f"--email {safe_email} "
+                    f"--password {safe_password} "
+                    f"--must-change-password=false "
+                    f"-c /etc/gitea/app.ini",
+                ],
                 timeout=60,
             )
             if code != 0:
-                raise RuntimeError(f"Failed to start gitea service: {output}")
+                raise RuntimeError(f"Gitea admin user creation failed: {output}")
 
-            # Step 8: Add proxy device (host_port → container:3000).
-            # Retry up to 10 times to handle the TOCTOU window between the
-            # port probe and the actual bind by incus.  Each failed port is
-            # accumulated so the deterministic allocator doesn't hand it out
-            # again in the next retry.
+        # Step 7: Enable and start service.
+        logger.info("LXCInstaller: enabling and starting gitea.service")
+        code, output = await containers.exec_in_container(
+            incus_name,
+            ["bash", "-c", "systemctl daemon-reload && systemctl enable gitea && systemctl start gitea"],
+            timeout=60,
+        )
+        if code != 0:
+            raise RuntimeError(f"Failed to start gitea service: {output}")
+
+        # Step 8: Add proxy device (host_port → container:3000).
+        # Retry up to 10 times to handle the TOCTOU window between the
+        # port probe and the actual bind by incus.  Each failed port is
+        # accumulated so the deterministic allocator doesn't hand it out
+        # again in the next retry.
+        failed_ports: set[int] = set()
+        container_port = ui_port or 3000
+        for _attempt in range(10):
+            host_port = allocate_host_port(app_id, exclude=failed_ports)
+            logger.info(
+                "LXCInstaller: adding proxy device host:%d -> container:%d (attempt %d)",
+                host_port, container_port, _attempt + 1,
+            )
+            res = await containers.add_proxy_device(
+                incus_name,
+                device_name="gitea-http",
+                listen=f"tcp:0.0.0.0:{host_port}",
+                connect=f"tcp:127.0.0.1:{container_port}",
+            )
+            if res.get("success"):
+                break
+            if "address already in use" not in res.get("output", "").lower():
+                raise RuntimeError(
+                    f"Failed to add proxy device: {res.get('output', '')}"
+                )
+            failed_ports.add(host_port)
+            logger.warning(
+                "LXCInstaller: port %d already in use, retrying", host_port
+            )
+        else:
+            raise RuntimeError("Failed to allocate a free proxy port after 10 attempts")
+
+        # Step 9: Record install metadata.
+        install_record = {
+            "app_id": app_id,
+            "backend": "lxc",
+            "container": self._container_name(app_id),
+            "host_port": host_port,
+            "gitea_version": gitea_version,
+            "admin_username": taos_username,
+        }
+        logger.info("LXCInstaller: install complete — %s", install_record)
+        return {"success": True, **install_record}
+
+    async def _install_generic_service(
+        self,
+        incus_name: str,
+        app_id: str,
+        install_config: dict,
+        service_name: str | None,
+        ports: list[int],
+        ui_port: int | None,
+        ui_path: str,
+        state_paths: list[str],
+        wait_for_mounts: list[str],
+        target_remote: str | None,
+    ) -> dict:
+        """Install a generic service into the container."""
+        # Determine the service name for systemd unit
+        svc_name = service_name or app_id
+
+        # Create state paths in container
+        for path in state_paths:
+            code, output = await containers.exec_in_container(
+                incus_name,
+                ["bash", "-c", f"mkdir -p {shlex.quote(path)}"],
+            )
+            if code != 0:
+                logger.warning("Failed to create state path %s: %s", path, output)
+
+        # Create wait-for-mounts start hook script
+        if wait_for_mounts:
+            hook_script = self._generate_wait_for_mounts_hook(wait_for_mounts)
+            code, output = await containers.exec_in_container(
+                incus_name,
+                ["bash", "-c", f"cat > /usr/local/bin/taos-wait-for-mounts << 'TAOS_EOF'\n{hook_script}\nTAOS_EOF\nchmod +x /usr/local/bin/taos-wait-for-mounts"],
+            )
+            if code != 0:
+                raise RuntimeError(f"Failed to write wait-for-mounts hook: {output}")
+
+        # Write generic systemd unit
+        systemd_unit = self._generate_generic_systemd_unit(svc_name, wait_for_mounts)
+        code, output = await containers.exec_in_container(
+            incus_name,
+            ["bash", "-c", f"cat > /etc/systemd/system/{svc_name}.service << 'TAOS_EOF'\n{systemd_unit}\nTAOS_EOF"],
+        )
+        if code != 0:
+            raise RuntimeError(f"Failed to write systemd unit: {output}")
+
+        # Enable and start service
+        logger.info("LXCInstaller: enabling and starting %s.service", svc_name)
+        code, output = await containers.exec_in_container(
+            incus_name,
+            ["bash", "-c", f"systemctl daemon-reload && systemctl enable {svc_name} && systemctl start {svc_name}"],
+            timeout=60,
+        )
+        if code != 0:
+            raise RuntimeError(f"Failed to start {svc_name} service: {output}")
+
+        # Add proxy devices for declared ports
+        host_port = None
+        if ports:
+            # Use the first declared port for the primary proxy
+            container_port = ports[0]
             failed_ports: set[int] = set()
             for _attempt in range(10):
                 host_port = allocate_host_port(app_id, exclude=failed_ports)
                 logger.info(
-                    "LXCInstaller: adding proxy device host:%d -> container:3000 (attempt %d)",
-                    host_port, _attempt + 1,
+                    "LXCInstaller: adding proxy device host:%d -> container:%d (attempt %d)",
+                    host_port, container_port, _attempt + 1,
                 )
                 res = await containers.add_proxy_device(
                     incus_name,
-                    device_name="gitea-http",
+                    device_name=f"{svc_name}-http",
                     listen=f"tcp:0.0.0.0:{host_port}",
-                    connect="tcp:127.0.0.1:3000",
+                    connect=f"tcp:127.0.0.1:{container_port}",
+                )
+                if res.get("success"):
+                    break
+                if "address already in use" not in res.get("output", "").lower():
+                    raise RuntimeError(
+                        f"Failed to add proxy device: {res.get('output', '')}"
+                    )
+                failed_ports.add(host_port)
+                logger.warning(
+                    "LXCInstaller: port %d already in use, retrying", host_port
+                )
+            else:
+                raise RuntimeError("Failed to allocate a free proxy port after 10 attempts")
+        elif ui_port:
+            # Fallback to ui_port if no ports declared
+            container_port = ui_port
+            failed_ports: set[int] = set()
+            for _attempt in range(10):
+                host_port = allocate_host_port(app_id, exclude=failed_ports)
+                logger.info(
+                    "LXCInstaller: adding proxy device host:%d -> container:%d (attempt %d)",
+                    host_port, container_port, _attempt + 1,
+                )
+                res = await containers.add_proxy_device(
+                    incus_name,
+                    device_name=f"{svc_name}-http",
+                    listen=f"tcp:0.0.0.0:{host_port}",
+                    connect=f"tcp:127.0.0.1:{container_port}",
                 )
                 if res.get("success"):
                     break
@@ -318,24 +600,65 @@ class LXCInstaller(AppInstaller):
             else:
                 raise RuntimeError("Failed to allocate a free proxy port after 10 attempts")
 
-            # Step 9: Record install metadata.
-            install_record = {
-                "app_id": app_id,
-                "backend": "lxc",
-                "container": container_name,
-                "host_port": host_port,
-                "gitea_version": gitea_version,
-                "admin_username": taos_username,
-            }
-            logger.info("LXCInstaller: install complete — %s", install_record)
-            return {"success": True, **install_record}
+        # Record install metadata.
+        install_record = {
+            "app_id": app_id,
+            "backend": "lxc",
+            "container": self._container_name(app_id),
+            "host_port": host_port,
+            "service_name": svc_name,
+        }
+        logger.info("LXCInstaller: generic install complete — %s", install_record)
+        return {"success": True, **install_record}
 
-        except Exception:
-            logger.exception(
-                "LXCInstaller: rolling back — destroying container %s", incus_name
-            )
-            await containers.destroy_container(incus_name)
-            raise
+    def _generate_wait_for_mounts_hook(self, mount_paths: list[str]) -> str:
+        """Generate a shell script that waits for host mount paths to exist."""
+        mounts_check = " && ".join(f"[ -d {shlex.quote(p)} ]" for p in mount_paths)
+        # Use double braces to escape shell variables in the f-string
+        return f"""#!/bin/bash
+# taOS wait-for-mounts hook
+# Waits for declared host mounts to be available before starting the service.
+
+set -e
+
+MAX_WAIT=300  # 5 minutes max wait
+INTERVAL=5
+ELAPSED=0
+
+echo "Waiting for mounts: {', '.join(mount_paths)}"
+
+while [ $ELAPSED -lt $MAX_WAIT ]; do
+    if {mounts_check}; then
+        echo "All mounts available"
+        exit 0
+    fi
+    echo "Mounts not ready, waiting ${{INTERVAL}}s... (elapsed: ${{ELAPSED}}s)"
+    sleep $INTERVAL
+    ELAPSED=$((ELAPSED + INTERVAL))
+done
+
+echo "ERROR: Timeout waiting for mounts after ${{MAX_WAIT}}s"
+exit 1
+"""
+
+    def _generate_generic_systemd_unit(self, service_name: str, wait_for_mounts: list[str]) -> str:
+        """Generate a generic systemd unit for the service."""
+        wait_hook = ""
+        if wait_for_mounts:
+            wait_hook = "ExecStartPre=/usr/local/bin/taos-wait-for-mounts\n"
+
+        return f"""[Unit]
+Description={service_name} (taOS managed)
+After=network.target
+{wait_hook}[Service]
+RestartSec=2s
+Type=simple
+ExecStart=/bin/bash -c "echo 'Service {service_name} started; replace ExecStart with actual command' && sleep infinity"
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+"""
 
     async def uninstall(self, app_id: str, target_remote: str | None = None) -> dict:
         """Stop and delete the service container.

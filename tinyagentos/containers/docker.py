@@ -134,6 +134,7 @@ class DockerBackend(ContainerBackend):
         host_uid: int | None = None,
         root_size_gib: int | None = None,
         ports: list[tuple[int, int]] | None = None,
+        devices: list[dict] | None = None,
     ) -> dict:
         """Create and start a new container.
 
@@ -148,6 +149,9 @@ class DockerBackend(ContainerBackend):
         bound to 127.0.0.1 ONLY -- never 0.0.0.0 -- so a published port is
         reachable from this host alone (the controller proxies to it); it
         must never be reachable off-host.
+
+        devices: list of device configurations (not used by Docker backend;
+        GPU device pass-through is handled via docker run --gpus).
         """
         args = [
             self.binary, "run", "-d",

@@ -58,9 +58,72 @@
       "type": "object"
     },
     "install": {
-      "additionalProperties": true,
+      "type": "object",
       "title": "Install",
-      "type": "object"
+      "description": "Installation configuration for the app.",
+      "properties": {
+        "method": {
+          "type": "string",
+          "description": "Install method (lxc, docker, pip, script, download, etc.)"
+        },
+        "image": {
+          "type": "string",
+          "description": "Base container image for LXC/Docker installs"
+        },
+        "memory_limit": {
+          "type": "string",
+          "description": "Memory limit for the container (e.g., 512MiB, 4GiB)"
+        },
+        "cpu_limit": {
+          "type": "integer",
+          "description": "CPU core limit for the container"
+        },
+        "gpu_pci_addresses": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "List of GPU PCI addresses for CUDA pass-through (e.g., [\"0000:01:00.0\", \"0000:02:00.0\"]). Each GPU gets a physical gpu device with nvidia.runtime=true."
+        },
+        "memlock_limit": {
+          "type": "string",
+          "description": "Memlock limit for the container (e.g., \"unlimited\" or \"64GiB\"). Maps to incus limits.kernel.memlock."
+        },
+        "swap": {
+          "type": "boolean",
+          "description": "Whether to enable memory swap for the container. Maps to incus limits.memory.swap."
+        },
+        "wait_for_mounts": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "List of host mount paths that must exist before the container service starts. A start hook waits for these paths."
+        },
+        "service_name": {
+          "type": "string",
+          "description": "Systemd service name for generic LXC installs (non-Gitea)."
+        },
+        "ports": {
+          "type": "array",
+          "items": {"type": "integer"},
+          "description": "Container ports to publish via incus proxy devices."
+        },
+        "ui_port": {
+          "type": "integer",
+          "description": "Container port for UI access (used for proxy if ports not specified)."
+        },
+        "ui_path": {
+          "type": "string",
+          "description": "UI path for proxy routing."
+        },
+        "state_paths": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Container paths to create for persistent state storage."
+        },
+        "gitea_version": {
+          "type": "string",
+          "description": "Gitea version for Gitea-specific LXC installs."
+        }
+      },
+      "additionalProperties": true
     },
     "hardware_tiers": {
       "additionalProperties": true,
