@@ -36,38 +36,53 @@ test.describe("projects mobile shell @iphone-14", () => {
 
     // Attempt to open a project for the workspace / tab / board sub-flow.
     // This requires at least one project to exist (needs a live backend).
-    const projectButtons = projectList.getByRole("button");
+    // Real project buttons have aria-pressed; the empty-state "Create your first project" button does not.
+    const projectButtons = projectList.getByRole("button", { pressed: true });
     const projectCount = await projectButtons.count().catch(() => 0);
 
     if (projectCount === 0) {
-      // No projects (no backend or empty dataset).
-      // Try to create one; if the API is unavailable, cancel and skip the workspace sub-flow.
-      await page.getByRole("button", { name: /create project/i }).click();
-      await expect(page.getByRole("dialog")).toBeVisible({ timeout: 3000 });
+      // Also check if the empty state is visible (no projects at all).
+      const emptyState = projectList.getByText(/no projects yet/i);
+      const hasEmptyState = await emptyState.isVisible().catch(() => false);
+      if (hasEmptyState) {
+        // Try to create one; if the API is unavailable, cancel and skip the workspace sub-flow.
+        await page.getByRole("button", { name: /create project/i }).click();
+        await expect(page.getByRole("dialog")).toBeVisible({ timeout: 3000 });
 
-      const nameInput = page.getByRole("dialog").locator("input").first();
-      await nameInput.fill("e2e Mobile Test Project");
-      await page.getByRole("dialog").getByRole("button", { name: /^create$/i }).click();
+        const nameInput = page.getByRole("dialog").locator("input").first();
+        await nameInput.fill("e2e Mobile Test Project");
+        await page.getByRole("dialog").getByRole("button", { name: /^create$/i }).click();
 
-      // Give the API 3 s to succeed; if it doesn't, cancel and skip workspace tests.
-      const dialogGone = await page
-        .getByRole("dialog")
-        .waitFor({ state: "hidden", timeout: 3000 })
-        .then(() => true)
-        .catch(() => false);
+        // Give the API 3 s to succeed; if it doesn't, cancel and skip workspace tests.
+        const dialogGone = await page
+          .getByRole("dialog")
+          .waitFor({ state: "hidden", timeout: 3000 })
+          .then(() => true)
+          .catch(() => false);
 
-      if (!dialogGone) {
-        // Dismiss the still-open dialog before skipping (Playwright will fail on an open dialog otherwise).
-        await page.getByRole("dialog").getByRole("button", { name: /cancel/i }).click();
-        test.skip(true, "Workspace sub-flow requires a backend for project creation; backend not available in this run.");
+        if (!dialogGone) {
+          // Dismiss the still-open dialog before skipping (Playwright will fail on an open dialog otherwise).
+          await page.getByRole("dialog").getByRole("button", { name: /cancel/i }).click();
+          test.skip(true, "Workspace sub-flow requires a backend for project creation; backend not available in this run.");
+        }
+      } else {
+        // List exists but no project is selected — select the first one.
+        await projectList.getByRole("button").first().click();
       }
     }
 
     // At least one project exists — tap it to open the workspace.
-    await projectList.getByRole("button").first().click();
+    // Use the first button with aria-pressed (real project button).
+    await projectList.getByRole("button", { pressed: true }).first().click();
 
     // Detail pane slid in — back button visible (aria-label="Back to Projects").
     await expect(page.getByRole("button", { name: /back to/i })).toBeVisible({ timeout: 3000 });
+
+    // Wait for the WorkspaceTabPills to be fully visible in the detail pane.
+    // The MobileSplitView slide transition (320ms) brings the detail pane into view,
+    // but the tabs are lower in the pane and may not be actionable until the
+    // transform settles. The tab strip has data-testid="workspace-tab-pills-scroller".
+    await expect(page.getByTestId("workspace-tab-pills-scroller")).toBeVisible({ timeout: 5000 });
 
     // Switch through workspace tabs via WorkspaceTabPills.
     // On mobile, ProjectWorkspace renders WorkspaceTabPills (role=tablist, role=tab buttons).
