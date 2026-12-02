@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 LOG = logging.getLogger("taos-output-rewake")
@@ -59,19 +60,34 @@ logging.basicConfig(
 # ---------------------------------------------------------------------------
 
 _last_power_time: dict[str, float] = {}
+_last_power_time_maxlen = 64
 
 
 def _debounce(output: str) -> bool:
     """Return True if enough time has passed since the last power re-apply for *output*.
 
     Uses a simple in-memory debounce to avoid hammering sway on rapid events.
+    The _last_power_time dict is bounded to prevent unbounded growth with many
+    transient outputs; oldest entries are evicted when the maxlen is exceeded.
     """
-    last = _last_power_time.get(output, 0)
+    last = _last_power_time.get(output)
+    if last is None:
+        # Evict old entries if we've exceeded maxlen
+        if len(_last_power_time) >= _last_power_time_maxlen:
+            oldest = next(iter(_last_power_time))
+            del _last_power_time[oldest]
+        _last_power_time[output] = time.monotonic()
+        return True
     now = time.monotonic()
-    if now - last < DEBOUNCE_SECONDS:
-        return False
-    _last_power_time[output] = now
-    return True
+    if now - last >= DEBOUNCE_SECONDS:
+        # Update timestamp and allow
+        _last_power_time[output] = now
+        return True
+    # Debounced: skip, but ensure dict stays bounded
+    if len(_last_power_time) >= _last_power_time_maxlen:
+        oldest = next(iter(_last_power_time))
+        del _last_power_time[oldest]
+    return False
 
 
 def swaymsg(*args: str) -> subprocess.CompletedProcess:
@@ -137,7 +153,12 @@ def is_output_blank_but_active(output_name: str) -> bool:
     """Check if *output_name* is powered on but likely blank.
 
     Heuristic: output is active (sway reports it) but its mode is not set or
-    it has no associated connector status that would indicate a visible output.
+    it has no connector status indicating a visible output. This covers the
+    case where link training has not re-run after hotplug, leaving the output
+    powered but blank.
+
+    Also checks for mode set but connector missing/None, which can indicate
+    link training failure after hotplug.
     """
     proc = swaymsg("-t", "get_outputs")
     if proc.returncode != 0:
@@ -153,6 +174,11 @@ def is_output_blank_but_active(output_name: str) -> bool:
         # training has not re-run after hotplug.
         if o.get("active") and not o.get("mode"):
             LOG.debug("Output %s active but no mode set", output_name)
+            return True
+        # Check for mode set but connector missing/None - link training may
+        # have failed after hotplug.
+        if o.get("active") and o.get("mode") and not o.get("connector"):
+            LOG.debug("Output %s active with mode but no connector", output_name)
             return True
         # Also check if the connector status suggests a connected display
         # that is not transmitting.
@@ -197,51 +223,6 @@ async def _handle_drm_connector_change(event: dict) -> None:
     force_reapply_power(output)
 
 
-async def watch_sway_ipc() -> None:
-    """Watch sway's IPC socket for connector change events and handle them.
-
-    Sway sends IPC events as JSON messages over its Unix socket ($SWAYSOCK).
-    We subscribe to "connector" events and forward them to the handler.
-    """
-    if not SWAYSOCK or not os.path.exists(SWAYSOCK):
-        LOG.warning("SWAYSOCK not set or missing (%s), falling back to polling", SWAYSOCK)
-        # Fallback: periodic poll every 5 seconds
-        asyncio.create_task(_poll_loop())
-        return
-
-    LOG.info("Watching sway IPC at %s for connector events", SWAYSOCK)
-
-    _IPC_MAGIC = b"i3-ipc"
-    _IPC_SUBSCRIBE = 2
-
-    def ipc_pack(msg_type: int, payload: bytes) -> bytes:
-        return _IPC_MAGIC + __import__("struct").pack("=II", len(payload), msg_type) + payload
-
-    try:
-        reader, writer = await asyncio.open_unix_connection(path=SWAYSOCK)
-        writer.write(ipc_pack(_IPC_SUBSCRIBE, b'["connector"]'))
-        await writer.drain()
-        # Read the success response
-        head = await reader.readexactly(14)
-        _, length = __import__("struct").unpack("=II", head[6:])
-        _ = await reader.readexactly(length)
-
-        while True:
-            _, payload = await reader.readexactly(4 + 1024)  # simplistic read
-            try:
-                # Actually we need to read the proper length prefix
-                pass
-            except Exception:
-                break
-
-        # Proper read loop
-        writer.close()
-        await writer.wait_closed()
-    except (OSError, ConnectionError) as exc:
-        LOG.error("Failed to connect to sway IPC: %s", exc)
-        asyncio.create_task(_poll_loop())
-
-
 async def _poll_loop() -> None:
     """Fallback polling loop: check sway outputs every DEBOUNCE_SECONDS."""
     LOG.info("Starting poll loop fallback every %s seconds", DEBOUNCE_SECONDS)
@@ -266,6 +247,14 @@ async def _poll_loop() -> None:
 # Entrypoint
 # ---------------------------------------------------------------------------
 
+def _signal_handler(signum, frame):
+    """Handle signals for graceful shutdown."""
+    LOG.info("Received signal %s, shutting down gracefully", signum)
+    # Cancel any running IPC watcher and start poll loop fallback
+    asyncio.create_task(_poll_loop())
+    sys.exit(0)
+
+
 def main() -> None:
     """Entry point for the taOS output rewake handler.
 
@@ -277,7 +266,7 @@ def main() -> None:
 
     # Register signal handlers for graceful shutdown
     for sig in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, lambda s, f: sys.exit(0))
+        signal.signal(sig, _signal_handler)
 
     # Run the IPC watcher (or fallback poll loop)
     try:
@@ -328,10 +317,10 @@ async def _watch_ipc() -> None:
                 LOG.error("Failed to parse IPC event: %s", exc)
     except (OSError, ConnectionError, asyncio.TimeoutError) as exc:
         LOG.error("IPC watch error, falling back to poll: %s", exc)
-        # Cancel the watch and fall back to polling
+        # Start poll loop fallback
+        asyncio.create_task(_poll_loop())
         writer.close()
         await writer.wait_closed()
-        # _poll_loop will be started by _run's else branch
 
 
 if __name__ == "__main__":
