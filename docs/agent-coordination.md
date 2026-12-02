@@ -2114,6 +2114,12 @@ cast discovery across a container boundary.
 The cast device list must treat `unavailable` as "discovery is not working",
 never as an empty network.
 
+## Generic container install manifests (LXC)
+
+`tinyagentos/installers/lxc_installer.py` supports manifest-driven generic LXC installs in addition to the legacy Gitea path. Relevant `install` manifest fields: `image`, `memory_limit`, `cpu_limit`, `gpu_pci_addresses`, `memlock_limit`, `swap`, `wait_for_mounts`, `service_name`, `ports`, `ui_port`, `ui_path`, `state_paths`.
+
+For GPU installs, each PCI address in `gpu_pci_addresses` becomes an Incus `gpu` device with `gputype=physical`, `pci=<address>`, and `nvidia.runtime=true`, preserving declared order for in-container CUDA device order. The installer refuses GPU installs with a clear error when `nvidia-ctk` or `nvidia-smi` is unavailable. `memlock_limit` maps to Incus `limits.kernel.memlock`; `swap` maps to `limits.memory.swap`. `wait_for_mounts` writes `/usr/local/bin/taos-wait-for-mounts` and wires it as `ExecStartPre` so the service waits for declared mount paths before startup.
+
 ## What `GET /api/decisions/agent` returns (grant scoping)
 
 Route module `tinyagentos/routes/decisions.py`, scope `decisions_write`. Lists

@@ -641,6 +641,10 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 
 See [docs/mirror-policy.md](docs/mirror-policy.md) for the mirror governance policy, what is mirrored, when it updates, how to verify integrity independently, and how to self-host the mirror for air-gapped deployments. The same policy will extend to RK3576, Raspberry Pi 4, Mac mini / Apple Silicon, and x86 classes as those verified install paths land.
 
+## Generic Container Installs
+
+The LXC installer also supports manifest-driven generic container installs (non-Gitea). Manifest `install` fields include `image`, `memory_limit`, `cpu_limit`, `gpu_pci_addresses`, `memlock_limit`, `swap`, `wait_for_mounts`, `service_name`, `ports`, `ui_port`, `ui_path`, and `state_paths`. When `gpu_pci_addresses` is set, taOS adds one physical Incus GPU device per PCI address in declared order with `nvidia.runtime=true`, and refuses install with a clear error if `nvidia-container-toolkit` or the NVIDIA driver is missing on the host. `memlock_limit` maps to `limits.kernel.memlock`, `swap: false` maps to `limits.memory.swap=false`, and `wait_for_mounts` installs a start hook that blocks service startup until the declared host mount paths exist.
+
 ## Agent Framework Install Scripts
 
 Several agent frameworks ship with dedicated install scripts under `scripts/install-*.sh` that are invoked automatically by the catalog installer when deploying the corresponding framework:
