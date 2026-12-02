@@ -178,6 +178,7 @@ private:
     QString m_sendError;
     QHash<QString, QString> m_drafts;
     QPointer<Taos::EventStream> m_stream;
+    bool m_streamConnected = false; // true once the stream has connected at least once
     int m_openSeq = 0;
     int m_localSeq = 0;
     qint64 m_lastTypingSent = 0;

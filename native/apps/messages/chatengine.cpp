@@ -95,6 +95,7 @@ void ChatEngine::stop()
     m_poll.stop();
     delete m_stream.data();
     m_stream.clear();
+    m_streamConnected = false;
     if (m_live) {
         m_live = false;
         Q_EMIT liveChanged();
@@ -210,11 +211,18 @@ void ChatEngine::openStream()
                     onFrame(data.toObject());
             });
     connect(m_stream, &Taos::EventStream::connected, this, [this] {
-        // Frames sent while the socket was down are gone: ask again.
+        // Frames sent while the socket was down are gone: ask again, but only
+        // on a reconnect. On the initial connect openChannel() has already
+        // loaded the conversation, and re-fetching here races with an in-flight
+        // loadOlder(): it bumps m_openSeq (discarding the older-page response)
+        // and resets the model to the first page, so the older pages never land
+        // and waitFor(count == 100) times out.
+        const bool reconnect = m_streamConnected;
+        m_streamConnected = true;
         joinSelected();
         fetchChannels();
         fetchUnread();
-        if (!m_selected.isEmpty() && m_messageModel.count() > 0)
+        if (reconnect && !m_selected.isEmpty() && m_messageModel.count() > 0)
             reloadMessages();
     });
     connect(m_stream, &Taos::EventStream::stateChanged, this, [this] {
