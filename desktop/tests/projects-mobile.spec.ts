@@ -36,14 +36,16 @@ test.describe("projects mobile shell @iphone-14", () => {
 
     // Attempt to open a project for the workspace / tab / board sub-flow.
     // This requires at least one project to exist (needs a live backend).
-    // Real project buttons have aria-pressed; the empty-state "Create your first project" button does not.
-    const projectButtons = projectList.getByRole("button", { pressed: true });
+    // Real project buttons have aria-pressed (true when selected, false otherwise);
+    // the empty-state "Create your first project" button has no aria-pressed attribute.
+    const projectButtons = projectList.locator("button[aria-pressed]");
     const projectCount = await projectButtons.count().catch(() => 0);
 
     if (projectCount === 0) {
       // Also check if the empty state is visible (no projects at all).
-      const emptyState = projectList.getByText(/no projects yet/i);
-      const hasEmptyState = await emptyState.isVisible().catch(() => false);
+      // The empty state shows "No projects yet" and a "Create your first project" button.
+      const createButton = projectList.getByRole("button", { name: /create your first project/i });
+      const hasEmptyState = await createButton.isVisible().catch(() => false);
       if (hasEmptyState) {
         // Try to create one; if the API is unavailable, cancel and skip the workspace sub-flow.
         await page.getByRole("button", { name: /create project/i }).click();
@@ -65,15 +67,19 @@ test.describe("projects mobile shell @iphone-14", () => {
           await page.getByRole("dialog").getByRole("button", { name: /cancel/i }).click();
           test.skip(true, "Workspace sub-flow requires a backend for project creation; backend not available in this run.");
         }
+
+        // Wait for the new project to appear in the list (refresh triggered by onCreated).
+        await expect(projectButtons.first()).toBeVisible({ timeout: 5000 });
       } else {
         // List exists but no project is selected — select the first one.
-        await projectList.getByRole("button").first().click();
+        await projectButtons.first().click();
       }
     }
 
     // At least one project exists — tap it to open the workspace.
-    // Use the first button with aria-pressed (real project button).
-    await projectList.getByRole("button", { pressed: true }).first().click();
+    // Use the first project button (has aria-pressed attribute). On mobile,
+    // no project is pre-selected, so we click the first one to select it.
+    await projectButtons.first().click();
 
     // Detail pane slid in — back button visible (aria-label="Back to Projects").
     await expect(page.getByRole("button", { name: /back to/i })).toBeVisible({ timeout: 3000 });
