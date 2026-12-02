@@ -541,6 +541,9 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
         taos_username = body.get("taos_username") or (user or {}).get("username") or "owner"
         taos_email = body.get("taos_email") or (user or {}).get("email") or ""
         installer = LXCInstaller()
+        # Pass lifecycle config and AppConfig for LLM backend registration
+        lifecycle_config = getattr(manifest, "lifecycle", None) if manifest is not None else None
+        config = getattr(request.app.state, "config", None)
         try:
             result = await installer.install(
                 app_id, install_config,
@@ -548,6 +551,8 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
                 taos_username=taos_username,
                 taos_email=taos_email,
                 target_remote=_target_remote,
+                lifecycle=lifecycle_config,
+                config=config,
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -1264,7 +1269,8 @@ async def uninstall_app(request: Request):
                 target_remote = _runtime_host
         try:
             installer = LXCInstaller()
-            uninstall_result = await installer.uninstall(app_id, target_remote=target_remote)
+            config = getattr(request.app.state, "config", None)
+            uninstall_result = await installer.uninstall(app_id, target_remote=target_remote, config=config)
             if not uninstall_result.get("success", False):
                 container_error = (
                     uninstall_result.get("error")
