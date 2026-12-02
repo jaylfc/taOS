@@ -147,7 +147,7 @@ def _is_gpu_pci_address(addr: str) -> tuple[bool, str]:
 
     Returns (is_gpu, error_message).
     """
-    class_path = Path(f"/sys/bus/pci/devices/{addr}/class")
+    class_path = Path(f"/sys/bus/pci/devices/{addr.lower()}/class")
     try:
         class_hex = class_path.read_text().strip()
     except FileNotFoundError:
