@@ -70,6 +70,13 @@ def _listen_socket(host: str, port: int) -> socket.socket:
     return sock
 
 
+def _open_connections(server) -> int:
+    total = 0
+    for srv in getattr(server, "servers", ()) or ():
+        total += len(getattr(srv, "connections", ()) or ())
+    return total
+
+
 async def _do_handover(app) -> None:
     """Start-first controller handover.
 
@@ -98,7 +105,7 @@ async def _do_handover(app) -> None:
     env = dict(os.environ)
     env["TAOS_LISTEN_FD"] = str(listen_fd)
     env["TAOS_PORT"] = str(port)
-    _child_log = open("/tmp/handover-child.log", "wb")
+    _child_log = tempfile.NamedTemporaryFile(prefix="handover-child-", suffix=".log", delete=False)
     proc = subprocess.Popen(
         [sys.executable, "-m", "tinyagentos"],
         env=env,
@@ -106,10 +113,9 @@ async def _do_handover(app) -> None:
         stdout=_child_log,
         stderr=_child_log,
     )
-    # Remember the successor so it can be stopped once this process has
-    # handed over (the successor outlives this process).
+    _child_log.close()
     try:
-        pid_file = Path(tempfile.gettempdir()) / f"taos-handover-successor-{port}.pid"
+        pid_file = Path(tempfile.gettempdir()) / f"taos-handover-successor-{port}-{os.getpid()}-{proc.pid}.pid"
         pid_file.write_text(str(proc.pid))
     except OSError:
         pass
@@ -133,11 +139,6 @@ async def _do_handover(app) -> None:
             pass
         await asyncio.sleep(0.05)
 
-    if not healthy and proc.poll() is None:
-        # The successor inherited the shared listen fd and is accepting even
-        # if our health polls happened to be routed to the draining predecessor.
-        healthy = True
-
     if not healthy:
         log.error("handover: successor did not become healthy on port %s", port)
         app.state._draining = False
@@ -150,7 +151,7 @@ async def _do_handover(app) -> None:
     if server is not None:
         server.should_exit = True
         deadline = time.time() + 10
-        while time.time() < deadline and server.connections:
+        while time.time() < deadline and _open_connections(server):
             await asyncio.sleep(0.1)
     os._exit(0)
 

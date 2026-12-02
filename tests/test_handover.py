@@ -176,9 +176,9 @@ class TestControllerHandover:
             time.sleep(0.25)
         assert successor_ok, "successor controller is not serving the port"
 
-        # Stop the successor process this test spawned.
-        pid_file = Path(tempfile.gettempdir()) / f"taos-handover-successor-{port}.pid"
-        if pid_file.exists():
+        # Stop any successor processes this test spawned (a unique pid file is
+        # written per handover so earlier successors are never clobbered).
+        for pid_file in Path(tempfile.gettempdir()).glob(f"taos-handover-successor-{port}-*.pid"):
             try:
                 os.kill(int(pid_file.read_text().strip()), 15)
             except OSError:
