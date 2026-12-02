@@ -78,10 +78,23 @@
           "type": "integer",
           "description": "CPU core limit for the container"
         },
-        "gpu_pci_addresses": {
-          "type": "array",
-          "items": {"type": "string"},
-          "description": "List of GPU PCI addresses for CUDA pass-through (e.g., [\"0000:01:00.0\", \"0000:02:00.0\"]). Each GPU gets a physical gpu device with nvidia.runtime=true."
+        "gpu": {
+          "type": "object",
+          "description": "GPU requirement declaration. Manifests declare need only; PCI addresses are granted at install time by the owner.",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["cuda"],
+              "description": "GPU kind (currently only 'cuda' supported)"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of GPUs required"
+            }
+          },
+          "required": ["kind", "count"],
+          "additionalProperties": false
         },
         "memlock_limit": {
           "type": "string",
