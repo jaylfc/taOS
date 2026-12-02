@@ -1,0 +1,114 @@
+{
+ "apps/activity/qml/ClusterCard.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/activity/qml/CpuCard.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/activity/qml/Dashboard.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/activity/qml/Main.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/activity/qml/SchedulerCard.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/activity/qml/ThermalCard.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/agents/AgentIcon.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/agents/Main.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/agents/Tone.qml": {
+  "hits": 2,
+  "note": ""
+ },
+ "apps/messages/Conversation.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/messages/Main.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/settings/qml/DesktopPage.qml": {
+  "hits": 2,
+  "note": ""
+ },
+ "apps/store/qml/CompactGrid.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/store/qml/DiscoverPage.qml": {
+  "hits": 2,
+  "note": ""
+ },
+ "apps/store/qml/ListPage.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/store/qml/Main.qml": {
+  "hits": 3,
+  "note": ""
+ },
+ "apps/survival/qml/DevicesView.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/survival/qml/Main.qml": {
+  "hits": 3,
+  "note": ""
+ },
+ "shell/bar/qml/Tray.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "shell/dock/qml/Dock.qml": {
+  "hits": 0,
+  "note": "migrate"
+ },
+ "shell/dock/qml/TaskbarButton.qml": {
+  "hits": 2,
+  "note": ""
+ },
+ "shell/greeter/qml/GlassPanel.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "shell/launcher/qml/Launcher.qml": {
+  "hits": 4,
+  "note": "migrate"
+ },
+ "shell/launcher/qml/MenuPhone.qml": {
+  "hits": 2,
+  "note": ""
+ },
+ "shell/overview/qml/Glass.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "shell/overview/qml/HelpView.qml": {
+  "hits": 1,
+  "note": "migrate"
+ },
+ "shell/overview/qml/OverviewView.qml": {
+  "hits": 6,
+  "note": "migrate"
+ },
+ "shell/overview/qml/Switcher.qml": {
+  "hits": 1,
+  "note": ""
+ }
+}
