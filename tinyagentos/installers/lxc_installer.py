@@ -155,6 +155,8 @@ class LXCInstaller(AppInstaller):
         taos_email: str = "",
         restore_tarball: str | None = None,
         target_remote: str | None = None,
+        lifecycle: dict | None = None,
+        config: "AppConfig | None" = None,
         **kwargs,
     ) -> dict:
         """Install app_id into a new LXC container.
@@ -192,6 +194,14 @@ class LXCInstaller(AppInstaller):
         target_remote:
             incus remote name. When set, all container operations target
             ``<target_remote>:<container_name>`` instead of the local daemon.
+        lifecycle:
+            ``lifecycle`` block from the manifest YAML. Used to determine if
+            the service should be registered as an LLM backend (backend_type:
+            "openai-compatible") and for health check configuration.
+        config:
+            Optional AppConfig instance. When provided and the service has
+            lifecycle.backend_type == "openai-compatible", the backend is
+            registered in config.backends with the real allocated URL.
         """
         is_gitea = self._is_gitea_install(install_config)
 
@@ -292,7 +302,7 @@ class LXCInstaller(AppInstaller):
                 return await self._install_generic_service(
                     incus_name, app_id, install_config,
                     service_name, ports, ui_port, ui_path, state_paths,
-                    wait_for_mounts, target_remote
+                    wait_for_mounts, target_remote, lifecycle, config
                 )
 
         except Exception:
@@ -449,6 +459,7 @@ class LXCInstaller(AppInstaller):
         # again in the next retry.
         failed_ports: set[int] = set()
         container_port = ui_port or 3000
+        proxy_bind_address = install_config.get("proxy_bind_address", "0.0.0.0")
         for _attempt in range(10):
             host_port = allocate_host_port(app_id, exclude=failed_ports)
             logger.info(
@@ -458,7 +469,7 @@ class LXCInstaller(AppInstaller):
             res = await containers.add_proxy_device(
                 incus_name,
                 device_name="gitea-http",
-                listen=f"tcp:0.0.0.0:{host_port}",
+                listen=f"tcp:{proxy_bind_address}:{host_port}",
                 connect=f"tcp:127.0.0.1:{container_port}",
             )
             if res.get("success"):
@@ -498,6 +509,8 @@ class LXCInstaller(AppInstaller):
         state_paths: list[str],
         wait_for_mounts: list[str],
         target_remote: str | None,
+        lifecycle: dict | None = None,
+        config: "AppConfig | None" = None,
     ) -> dict:
         """Install a generic service into the container."""
         # Determine the service name for systemd unit
@@ -543,6 +556,8 @@ class LXCInstaller(AppInstaller):
 
         # Add proxy devices for declared ports
         host_port = None
+        # Get proxy bind address from install config (default: 0.0.0.0 for backward compatibility)
+        proxy_bind_address = install_config.get("proxy_bind_address", "0.0.0.0")
         if ports:
             # Use the first declared port for the primary proxy
             container_port = ports[0]
@@ -556,7 +571,7 @@ class LXCInstaller(AppInstaller):
                 res = await containers.add_proxy_device(
                     incus_name,
                     device_name=f"{svc_name}-http",
-                    listen=f"tcp:0.0.0.0:{host_port}",
+                    listen=f"tcp:{proxy_bind_address}:{host_port}",
                     connect=f"tcp:127.0.0.1:{container_port}",
                 )
                 if res.get("success"):
@@ -584,7 +599,7 @@ class LXCInstaller(AppInstaller):
                 res = await containers.add_proxy_device(
                     incus_name,
                     device_name=f"{svc_name}-http",
-                    listen=f"tcp:0.0.0.0:{host_port}",
+                    listen=f"tcp:{proxy_bind_address}:{host_port}",
                     connect=f"tcp:127.0.0.1:{container_port}",
                 )
                 if res.get("success"):
@@ -600,6 +615,17 @@ class LXCInstaller(AppInstaller):
             else:
                 raise RuntimeError("Failed to allocate a free proxy port after 10 attempts")
 
+        # If this is an openai-compatible LLM service, perform health check
+        if lifecycle and lifecycle.get("backend_type") == "openai-compatible" and host_port:
+            health_ok = await self._wait_for_health(
+                proxy_bind_address, host_port, lifecycle
+            )
+            if not health_ok:
+                raise RuntimeError(
+                    f"Health check failed for {app_id} after "
+                    f"{lifecycle.get('startup_timeout_seconds', 300)}s"
+                )
+
         # Record install metadata.
         install_record = {
             "app_id": app_id,
@@ -607,9 +633,65 @@ class LXCInstaller(AppInstaller):
             "container": self._container_name(app_id),
             "host_port": host_port,
             "service_name": svc_name,
+            "proxy_bind_address": proxy_bind_address,
         }
+
+        # If this is an openai-compatible LLM service, register the backend
+        backend_info = None
+        if lifecycle and lifecycle.get("backend_type") == "openai-compatible" and host_port:
+            gpu_pci_addresses = install_config.get("gpu_pci_addresses", [])
+            backend_info = await self._register_llm_backend(
+                app_id, host_port, proxy_bind_address, lifecycle, config, gpu_pci_addresses
+            )
+            if backend_info:
+                install_record["backend_info"] = backend_info
+
         logger.info("LXCInstaller: generic install complete — %s", install_record)
         return {"success": True, **install_record}
+
+    async def _wait_for_health(
+        self,
+        proxy_bind_address: str,
+        host_port: int,
+        lifecycle: dict,
+    ) -> bool:
+        """Wait for the service to become healthy by polling the health endpoint.
+
+        Uses the lifecycle.health_path (default: /v1/models) and
+        lifecycle.startup_timeout_seconds (default: 300s for cold starts).
+
+        Returns True if healthy, False if timeout.
+        """
+        import httpx
+        import asyncio
+
+        health_path = lifecycle.get("health_path", "/v1/models")
+        startup_timeout = lifecycle.get("startup_timeout_seconds", 300)
+
+        # Determine the host to check
+        if proxy_bind_address == "0.0.0.0":
+            check_host = "127.0.0.1"
+        else:
+            check_host = proxy_bind_address
+
+        url = f"http://{check_host}:{host_port}{health_path}"
+        logger.info("Waiting for health check at %s (timeout: %ds)", url, startup_timeout)
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            start_time = asyncio.get_event_loop().time()
+            while asyncio.get_event_loop().time() - start_time < startup_timeout:
+                try:
+                    resp = await client.get(url)
+                    if resp.status_code == 200:
+                        logger.info("Health check passed for %s", url)
+                        return True
+                except Exception as exc:
+                    logger.debug("Health check attempt failed: %s", exc)
+
+                await asyncio.sleep(5)
+
+        logger.error("Health check timeout after %ds for %s", startup_timeout, url)
+        return False
 
     def _generate_wait_for_mounts_hook(self, mount_paths: list[str]) -> str:
         """Generate a shell script that waits for host mount paths to exist."""
@@ -660,18 +742,119 @@ Restart=always
 WantedBy=multi-user.target
 """
 
-    async def uninstall(self, app_id: str, target_remote: str | None = None) -> dict:
+    async def _register_llm_backend(
+        self,
+        app_id: str,
+        host_port: int,
+        proxy_bind_address: str,
+        lifecycle: dict,
+        config: "AppConfig | None",
+        gpu_pci_addresses: list[str] | None = None,
+    ) -> dict | None:
+        """Register an openai-compatible LLM backend in config.backends.
+
+        Returns the backend entry that was added, or None if config is not provided.
+        """
+        if config is None:
+            return None
+
+        # Determine the bind host for the URL
+        # If proxy_bind_address is 0.0.0.0, use 127.0.0.1 for local access
+        # Otherwise use the specific bind address
+        if proxy_bind_address == "0.0.0.0":
+            bind_host = "127.0.0.1"
+        else:
+            bind_host = proxy_bind_address
+
+        # Build the real URL with the allocated proxy port
+        # The service inside the container listens on the declared port (e.g., 8080)
+        # The proxy forwards from host:host_port to container:container_port
+        # The gateway should connect to host:host_port
+        real_url = f"http://{bind_host}:{host_port}/v1"
+
+        backend_name = f"local-{app_id}"
+        backend_type = "openai-compatible"
+
+        # Check if backend already exists
+        if any(b.get("name") == backend_name for b in config.backends):
+            logger.info("LLM backend %s already registered, skipping", backend_name)
+            return None
+
+        # Get health check configuration
+        health_path = lifecycle.get("health_path", "/v1/models")
+        startup_timeout = lifecycle.get("startup_timeout_seconds", 300)
+
+        # Get GPU resource classes from install config
+        # The resource classes are gpu-cuda-<n> per GPU card
+        gpu_count = len(gpu_pci_addresses or [])
+        resource_classes = [f"gpu-cuda-{i}" for i in range(gpu_count)]
+
+        entry = {
+            "name": backend_name,
+            "type": backend_type,
+            "url": real_url,
+            "priority": 10,  # High priority for local services
+            "enabled": True,
+            "auto_manage": lifecycle.get("auto_manage", False),
+            "keep_alive_minutes": lifecycle.get("keep_alive_minutes", 0),
+            "startup_timeout_seconds": startup_timeout,
+            "health_path": health_path,
+            "resource_classes": resource_classes,
+        }
+
+        if lifecycle.get("start_cmd"):
+            entry["start_cmd"] = lifecycle["start_cmd"]
+        if lifecycle.get("stop_cmd"):
+            entry["stop_cmd"] = lifecycle["stop_cmd"]
+
+        config.backends.append(entry)
+        logger.info("Registered LLM backend: %s at %s", backend_name, real_url)
+
+        return entry
+
+    async def _unregister_llm_backend(self, app_id: str, config: "AppConfig | None") -> bool:
+        """Unregister an openai-compatible LLM backend from config.backends.
+
+        Returns True if a backend was removed, False otherwise.
+        """
+        if config is None:
+            return False
+
+        backend_name = f"local-{app_id}"
+        initial_len = len(config.backends)
+        config.backends = [b for b in config.backends if b.get("name") != backend_name]
+        removed = len(config.backends) < initial_len
+        if removed:
+            logger.info("Unregistered LLM backend: %s", backend_name)
+        return removed
+
+    async def uninstall(
+        self,
+        app_id: str,
+        target_remote: str | None = None,
+        config: "AppConfig | None" = None,
+    ) -> dict:
         """Stop and delete the service container.
 
         Parameters
         ----------
+        app_id:
+            Catalog app identifier.
         target_remote:
             incus remote name. When set, the container is destroyed on the
             remote host rather than locally.
+        config:
+            Optional AppConfig instance. When provided, any LLM backend
+            registered for this app_id is removed from config.backends.
         """
         container_name = self._container_name(app_id)
         incus_name = f"{target_remote}:{container_name}" if target_remote else container_name
         result = await containers.destroy_container(incus_name)
+
+        # Unregister LLM backend if config provided
+        if config is not None:
+            await self._unregister_llm_backend(app_id, config)
+
         return {"success": result["success"], "app_id": app_id}
 
     async def start(self, app_id: str) -> dict:
