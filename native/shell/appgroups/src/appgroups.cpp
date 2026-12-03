@@ -1980,13 +1980,6 @@ Result Engine::buttonLayoutSync()
             continue;
         }
         const QString home = kHomeBase + u"/"_s + it.key();
-        // A first version of this ran as root and left root-owned folders in the app's config: hand those back to the app user
-        // (only the three folders this writes, and never through a link).
-        d->exec(ct, {u"sh"_s, u"-c"_s,
-                     u"for p in \"$1/.config/gtk-3.0\" \"$1/.config/gtk-4.0\" \"$1/.config/glib-2.0\" \"$1/.config/glib-2.0/settings\" "
-                     "\"$1/.config/gtk-3.0/settings.ini\" \"$1/.config/gtk-4.0/settings.ini\" \"$1/.config/glib-2.0/settings/keyfile\"; do "
-                     "[ -e \"$p\" ] && [ ! -L \"$p\" ] && [ \"$(stat -c %u \"$p\")\" = 0 ] && chown 1000:1000 \"$p\"; done; true"_s,
-                     u"sh"_s, home});
         // the app user, not root; one app failing leaves the others written
         const Proc w = d->incusRun({u"exec"_s, ct, u"--user"_s, u"1000"_s, u"--group"_s, u"1000"_s, u"--"_s, u"sh"_s, u"-c"_s,
                                     gtkLayoutSettingScript(), u"sh"_s, home, layout});

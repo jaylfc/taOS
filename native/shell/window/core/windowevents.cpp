@@ -62,9 +62,12 @@ bool followWindows(const QString &socketPath, const std::function<void(const Win
             if (ty != Ipc::EventWindow || !pl.contains("_request")) return;
             const QJsonObject o = QJsonDocument::fromJson(pl).object();
             const QString change = o.value(QLatin1String("change")).toString();
-            if (change == QLatin1String("maximize_request") || change == QLatin1String("unmaximize_request"))
-                asked.append({change == QLatin1String("maximize_request") ? QStringLiteral("maximise-request") : QStringLiteral("restore-request"),
-                              o.value(QLatin1String("container")).toObject().value(QLatin1String("id")).toInt()});
+            if (change == QLatin1String("maximize_request") || change == QLatin1String("unmaximize_request")) {
+                const int id = o.value(QLatin1String("container")).toObject().value(QLatin1String("id")).toInt();
+                // A client that alternates the two quickly (a held button, a loop): only its last request counts, once.
+                for (int i = asked.size() - 1; i >= 0; --i) if (asked.at(i).second == id) asked.removeAt(i);
+                asked.append({change == QLatin1String("maximize_request") ? QStringLiteral("maximise-request") : QStringLiteral("restore-request"), id});
+            }
         };
         noteRequest(type, payload);
         // Take everything that is already waiting, then look once.

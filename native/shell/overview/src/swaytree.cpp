@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QUrl>
 #include <algorithm>
 
@@ -161,8 +162,11 @@ bool SwayTree::parse(const QByteArray &json, Snapshot *out, QString *error) {
         w.minimised = true;
         for (const QJsonValue &m : n.value(QLatin1String("marks")).toArray()) {
             const QString ms = m.toString();
-            if (ms.startsWith(QLatin1String("taos_ws_"))) w.workspace = QUrl::fromPercentEncoding(ms.mid(8).toUtf8());
-            else if (ms == QLatin1String("taos_mfl")) w.floating = true;
+            // marks carry the id of their window (taos_ws_<id>_<name>, taos_mfl_<id>); older ones (no id) still read
+            const QString idPrefix = QStringLiteral("taos_ws_%1_").arg(w.conId);
+            if (ms.startsWith(idPrefix)) w.workspace = QUrl::fromPercentEncoding(ms.mid(idPrefix.size()).toUtf8());
+            else if (ms.startsWith(QLatin1String("taos_ws_")) && !ms.mid(8).contains(QRegularExpression(QStringLiteral("^\\d+_")))) w.workspace = QUrl::fromPercentEncoding(ms.mid(8).toUtf8());
+            else if (ms == QLatin1String("taos_mfl") || ms == QStringLiteral("taos_mfl_%1").arg(w.conId)) w.floating = true;
         }
         if (n.value(QLatin1String("type")).toString() == QLatin1String("floating_con") && !w.floating) w.floating = false;
         for (const WsInfo &ws : std::as_const(s.workspaces))

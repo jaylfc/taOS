@@ -11,6 +11,7 @@
 //   toggle=MS           ask to toggle maximised every MS (repeated presses); toggles=N stops after N presses
 //   resize=MS:W:H       resize the window to W x H MS after it is shown (an app that restores its own size late)
 //   twice=MS            hide the window and show it again MS after the first show (a window that maps twice)
+//   fight=W:H           an app that insists: after every resize it asks for W x H again (a restored saved size)
 //   log=FILE            append "state=<maximised|normal|...> size=WxH" whenever either changes (what the client knows)
 #include <QFile>
 #include <QGuiApplication>
@@ -41,8 +42,18 @@ protected:
         p.fillRect(QRect(0, 0, width(), height()), windowStates().testFlag(Qt::WindowMaximized) ? QColor(90, 100, 60) : QColor(60, 90, 100));
         note();
     }
-    void resizeEvent(QResizeEvent *e) override { QRasterWindow::resizeEvent(e); note(); }
+    void resizeEvent(QResizeEvent *e) override {
+        QRasterWindow::resizeEvent(e);
+        note();
+        if (fight.isValid() && size() != fight && !again) {
+            again = true;
+            QTimer::singleShot(15, this, [this] { again = false; if (size() != fight) resize(fight); });
+        }
+    }
+public:
+    QSize fight;
 private:
+    bool again = false;
     QString last;
 };
 }  // namespace
@@ -81,6 +92,10 @@ int main(int argc, char *argv[]) {
     if (opt.contains(QStringLiteral("resize"))) {
         const QStringList r = opt.value(QStringLiteral("resize")).split(QLatin1Char(':'));
         if (r.size() == 3) QTimer::singleShot(r.at(0).toInt(), &w, [&w, r] { w.resize(r.at(1).toInt(), r.at(2).toInt()); });
+    }
+    if (opt.contains(QStringLiteral("fight"))) {
+        const QStringList f = opt.value(QStringLiteral("fight")).split(QLatin1Char(':'));
+        if (f.size() == 2) w.fight = QSize(f.at(0).toInt(), f.at(1).toInt());
     }
     if (opt.contains(QStringLiteral("twice")))
         QTimer::singleShot(opt.value(QStringLiteral("twice")).toInt(), &w, [&w] { w.hide(); QTimer::singleShot(150, &w, [&w] { w.show(); }); });

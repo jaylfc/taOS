@@ -748,6 +748,30 @@ private slots:
         stopDaemon(daemon);
     }
 
+    void anAppThatAsksForItsSavedSizeAfterEveryResizeSettlesAndNeverLoops() {
+        // An Electron app that restores its saved (larger) size after every configure: the helper cutting it down and the app
+        // growing it again must end, not go on moving the window for as long as it is open (it was seen "jumping around").
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        startClient(QStringLiteral("taos.fight"), QStringLiteral("fight"), QStringLiteral("fight=%1:%2").arg(usable.width() + 200).arg(usable.height() + 100), QSize(500, 300));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.fight")).isEmpty(); }));
+        const int id = winByApp(QStringLiteral("taos.fight")).value(QLatin1String("id")).toInt();
+        QElapsedTimer since; since.start();
+        QRect last = rawTree().find(id)->rect;
+        qint64 lastChange = 0;
+        int changes = 0;
+        while (since.elapsed() < 5000) {
+            QTest::qWait(40);
+            const Window *w = rawTree().find(id);
+            if (w && w->rect != last) { last = w->rect; lastChange = since.elapsed(); ++changes; }
+        }
+        QVERIFY2(lastChange <= 1800, qPrintable(QStringLiteral("still moving at %1 ms (%2 changes)").arg(lastChange).arg(changes)));
+        QVERIFY2(changes <= 12, qPrintable(QStringLiteral("%1 changes").arg(changes)));
+        closeAll({QStringLiteral("taos.fight")});
+        stopDaemon(daemon);
+    }
+
     void aWindowThatMapsTwiceIsPlacedAgain() {
         QProcess *daemon = startDaemon();
         QVERIFY(daemon);
