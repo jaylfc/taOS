@@ -973,6 +973,14 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                                 user_id=user_id,
                                 framework=body.framework,
                             )
+                            try:
+                                from tinyagentos.agent_token_renewal import token_expiry
+
+                                _exp = token_expiry(agent_jwt)
+                                if _exp:
+                                    await ar.record_token_issue(canonical_id, _exp, "deploy")
+                            except Exception as e:
+                                logger.warning("Could not record token expiry for %s: %s", canonical_id, e)
                         except Exception as e:
                             logger.warning("Failed to mint registry token for %s: %s", canonical_id, e)
                             agent_jwt = ""

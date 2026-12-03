@@ -1,0 +1,3 @@
+### Fixed
+- Deployed agents no longer stop working 30 to 44 days after an upgrade. Each agent container now runs a small renewer that refreshes the registry token at half life and swaps `/root/.taos/agent_token` atomically (0600) with no restart. At controller start and then daily, taOS re-issues the token (and installs the renewer on agents deployed earlier) for active, owner-deployed, running agents whose token is near expiry, lapsed or unknown. Revoked, suspended and archived agents are never touched.
+- `GET /api/agents/registry/token-health`, `taosctl agents token-health`, and the registry list now report each agent's token expiry and state; Settings has an Agents page listing tokens lapsing within 7 days, on desktop and phone.

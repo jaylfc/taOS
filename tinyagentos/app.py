@@ -746,6 +746,22 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             )
         except Exception as exc:
             logger.error("agent token renewal loop not started (%s)", type(exc).__name__)
+        # Backstop for deployed agents' registry tokens: a pass shortly after
+        # start, then daily.  Re-issues only for agents that are active in the
+        # registry and whose token is near expiry, lapsed or of unknown age.
+        try:
+            from tinyagentos import agent_token_renewal as _atr
+
+            _create_supervised_task(
+                _atr.run_reissue_loop(
+                    registry=agent_registry_store,
+                    get_agents=lambda: list(getattr(app.state.config, "agents", None) or []),
+                    signing_key_pem=agent_registry_keypair[0],
+                ),
+                app.state._background_tasks,
+            )
+        except Exception as exc:
+            logger.error("agent token re-issue loop not started (%s)", type(exc).__name__)
         # Memory shelf grants for agents deployed before shelf grants existed:
         # each active agent gets its own shelf, so its memory keeps working
         # once the memory service enforces shelf access.  Idempotent, never fatal.

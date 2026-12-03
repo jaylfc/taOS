@@ -40,6 +40,12 @@ def register(subparsers) -> None:
                     help="Optional project id to bind the token/grants to")
     mp.set_defaults(func=_mint)
 
+    tp = verbs.add_parser(
+        "token-health",
+        help="Show when each deployed agent's registry token lapses (lapsing = within 7 days)",
+    )
+    tp.set_defaults(func=_token_health)
+
     sp = verbs.add_parser(
         "seed-internal",
         help="Idempotently mint the four internal driver agents + tokens (admin)",
@@ -69,3 +75,7 @@ def _mint(args, client):
 
 def _seed_internal(args, client):
     return client.post("/api/agents/registry/seed-internal")
+
+
+def _token_health(args, client):
+    return client.get("/api/agents/registry/token-health")

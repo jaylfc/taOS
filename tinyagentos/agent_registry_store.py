@@ -63,6 +63,19 @@ CREATE TABLE IF NOT EXISTS agent_sponsorship (
     created_at          REAL    NOT NULL,
     PRIMARY KEY (canonical_id, project_id)
 );
+
+-- The newest token expiry the controller knows it issued (or saw renewed) for
+-- an agent identity.  The controller never keeps the token itself; this is what
+-- lets it say "this agent's token lapses in 3 days" without asking the agent.
+-- A row-less identity reports "unknown", never "ok".
+CREATE TABLE IF NOT EXISTS agent_token_state (
+    canonical_id   TEXT    PRIMARY KEY,
+    expires_at     INTEGER NOT NULL,
+    issued_at      INTEGER NOT NULL,
+    issued_by      TEXT    NOT NULL DEFAULT '',
+    last_error     TEXT    NOT NULL DEFAULT '',
+    last_error_at  INTEGER
+);
 """
 
 # Partial unique index: at most ONE active agent may own any given non-empty
@@ -1091,6 +1104,51 @@ class AgentRegistryStore(BaseStore):
                 "DELETE FROM agent_registry WHERE canonical_id = ?", (canonical_id,)
             )
             await self._db.commit()
+
+    async def record_token_issue(
+        self, canonical_id: str, expires_at: int, issued_by: str, *, issued_at: Optional[int] = None
+    ) -> None:
+        """Remember the newest token expiry issued for *canonical_id*.
+
+        Keeps the LATER expiry: a deploy-time record arriving after an agent
+        renewal must not make the identity look closer to lapsing than it is.
+        Clears any earlier hand-over error.
+        """
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        now = int(time.time()) if issued_at is None else int(issued_at)
+        async with self._write_lock:
+            await self._db.execute(
+                "INSERT INTO agent_token_state (canonical_id, expires_at, issued_at, issued_by) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(canonical_id) DO UPDATE SET "
+                "expires_at = MAX(expires_at, excluded.expires_at), "
+                "issued_at = excluded.issued_at, issued_by = excluded.issued_by, "
+                "last_error = '', last_error_at = NULL",
+                (canonical_id, int(expires_at), now, issued_by),
+            )
+            await self._db.commit()
+
+    async def record_token_error(self, canonical_id: str, error: str) -> None:
+        """Note that handing a fresh token to *canonical_id* failed (kept for display)."""
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        async with self._write_lock:
+            await self._db.execute(
+                "INSERT INTO agent_token_state (canonical_id, expires_at, issued_at, last_error, last_error_at) "
+                "VALUES (?, 0, 0, ?, ?) "
+                "ON CONFLICT(canonical_id) DO UPDATE SET last_error = excluded.last_error, "
+                "last_error_at = excluded.last_error_at",
+                (canonical_id, error[:300], int(time.time())),
+            )
+            await self._db.commit()
+
+    async def list_token_state(self) -> dict[str, dict]:
+        """Token state rows keyed by canonical_id.  ``expires_at`` 0 means unknown."""
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        cur = await self._db.execute("SELECT * FROM agent_token_state")
+        return {r["canonical_id"]: {k: r[k] for k in r.keys()} for r in await cur.fetchall()}
 
     async def get(self, canonical_id: str) -> Optional[dict]:
         """Return the record for *canonical_id*, or ``None``."""

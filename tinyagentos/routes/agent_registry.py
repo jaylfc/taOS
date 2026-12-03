@@ -677,8 +677,18 @@ async def list_registry(
     """
     store = _get_store(request)
     if user.is_admin:
-        return await store.list_all(status=status)
-    return await store.list_for_user(user.user_id, status=status)
+        records = await store.list_all(status=status)
+    else:
+        records = await store.list_for_user(user.user_id, status=status)
+    from tinyagentos import agent_token_renewal as atr
+
+    state = await store.list_token_state()
+    now = time.time()
+    for rec in records:
+        exp = int((state.get(rec["canonical_id"]) or {}).get("expires_at") or 0) or None
+        rec["token_expires_at"] = exp
+        rec["token_state"] = atr.token_state_label(exp, now)
+    return records
 
 
 # Preference namespace the Assistant Studio syncs its PA selection into
@@ -893,6 +903,34 @@ async def set_own_bio(request: Request, canonical_id: str, body: BioUpdateReques
     if record is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     return {"canonical_id": canonical_id, "bio": record["bio"]}
+
+
+@router.get("/api/agents/registry/token-health")
+async def token_health(
+    request: Request,
+    user: CurrentUser = Depends(current_user),
+):
+    """When each active deployed agent's registry token lapses.
+
+    ``lapsing`` is the subset lapsing within 7 days (or already lapsed, or of
+    unknown age): what Settings > Agents shows and ``taosctl agents
+    token-health`` prints.  ``token_state`` is ok | lapsing | lapsed | unknown;
+    unknown is never reported as ok.  Admins see every agent, members their own.
+    """
+    from tinyagentos import agent_token_renewal as atr
+
+    store = _get_store(request)
+    records = (
+        await store.list_all(status="active")
+        if user.is_admin
+        else await store.list_for_user(user.user_id, status="active")
+    )
+    rows = await atr.token_health(store, records)
+    return {
+        "lapsing_within_days": atr.LAPSING_WITHIN_SECONDS // 86400,
+        "agents": rows,
+        "lapsing": [r for r in rows if r["token_state"] != "ok"],
+    }
 
 
 @router.get("/api/agents/registry/{canonical_id}")
@@ -1154,6 +1192,10 @@ async def refresh_token(request: Request):
         **kwargs,
     )
     new_exp = verify_registry_token(token, public_pem)["exp"]
+    try:
+        await store.record_token_issue(cid, new_exp, "agent")
+    except Exception:  # noqa: BLE001 - the renewal itself succeeded; this is only the display record
+        logger.warning("could not record token expiry for %s", cid)
     return {"token": token, "expires_at": new_exp, "canonical_id": cid}
 
 

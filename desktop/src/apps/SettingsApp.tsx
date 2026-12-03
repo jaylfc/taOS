@@ -24,6 +24,7 @@ import {
   Bluetooth,
   Cpu,
   Gauge,
+  Bot,
 } from "lucide-react";
 import {
   Button,
@@ -53,6 +54,7 @@ import { WifiPanel } from "@/apps/SettingsApp/WifiPanel";
 import { BluetoothPanel } from "@/apps/SettingsApp/BluetoothPanel";
 import { OfflineModelPanel } from "@/apps/SettingsApp/OfflineModelPanel";
 import { MemoryStorePanel } from "@/apps/SettingsApp/MemoryStorePanel";
+import { AgentTokensPanel } from "@/apps/SettingsApp/AgentTokensPanel";
 import { copyText } from "@/lib/clipboard";
 
 /* ------------------------------------------------------------------ */
@@ -61,6 +63,7 @@ import { copyText } from "@/lib/clipboard";
 
 type Section =
   | "account"
+  | "agents"
   | "system"
   | "storage"
   | "memory"
@@ -116,6 +119,7 @@ interface StorageApiItem {
 
 const SECTIONS: SectionDef[] = [
   { id: "account", label: "Account", icon: UserCircle },
+  { id: "agents", label: "Agents", icon: Bot },
   { id: "system", label: "System Info", icon: Info },
   { id: "wifi", label: "Wi-Fi", icon: Wifi },
   { id: "bluetooth", label: "Bluetooth", icon: Bluetooth },
@@ -1181,6 +1185,7 @@ export function SettingsApp({ windowId: _windowId, section: initialSection }: { 
 
   const content: Record<Section, ReactNode> = {
     account: <AccountSection />,
+    agents: <AgentTokensPanel />,
     system: <SystemInfoSection />,
     storage: <StorageSection />,
     memory: <MemorySection />,

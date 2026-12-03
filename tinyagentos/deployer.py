@@ -936,6 +936,25 @@ WantedBy=multi-user.target
                 versioning_error = str(exc)
                 steps.append("committer_failed")
 
+        # Token renewal: the registry token expires, so it also goes into a 0600
+        # file next to a small renewer that refreshes it at half life and swaps
+        # the file atomically (no restart).  Not fatal: the controller's daily
+        # pass hands the same thing over to any agent that lacks it.
+        if req.agent_token:
+            try:
+                from tinyagentos.agent_token_renewal import hand_over_to_container
+
+                await hand_over_to_container(
+                    container_name,
+                    ["--project", incus_project] if incus_project else [],
+                    req.agent_token,
+                    f"http://{req.taos_host}:{req.taos_port}",
+                )
+                steps.append("token_renewer_installed")
+            except Exception as exc:
+                logger.warning("Deploy %s: token renewer install failed: %s", req.name, exc)
+                steps.append("token_renewer_failed")
+
         # Step 5: Get container IP
         code, output = await exec_in_container(container_name, ["hostname", "-I"])
         container_ip = output.strip().split()[0] if code == 0 and output.strip() else None

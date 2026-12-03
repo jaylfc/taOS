@@ -3341,6 +3341,27 @@ superseded by a rotation, belongs to a suspended identity, or lapsed more than
 14 days ago cannot renew; ask the owner to rotate it. Tokens issued before this
 change carry no expiry and keep working; they gain one at their next renewal.
 
+Nobody has to call the route by hand. A deployed agent's container runs a small
+renewer (`/root/.taos/agent_token_renewer.py`, a systemd unit
+`taos-agent-token-renewer`) that refreshes at half life and replaces
+`/root/.taos/agent_token` (mode 0600) by an atomic rename, so the agent never
+restarts. Anything using the token must read that file when it needs the token:
+`TAOS_AGENT_TOKEN` in the environment is only the first-start seed and goes
+stale, and a process that reads the environment once cannot see a renewal. The
+renewer writes `/root/.taos/agent_token.status` (JSON: `expires_at`,
+`renewed_at`, `checked_at`, `last_error`). As a backstop, at controller start and
+then daily, taOS re-issues a token (and installs the renewer on agents deployed
+before it existed) for every agent that is `active` in the registry, owner
+deployed and running, whose token lapses within 10 days, has lapsed, is of unknown
+age, or has no renewer. Revoked, suspended, pending and archived identities are
+never touched, and the identity's cutoff is never moved.
+
+`GET /api/agents/registry/token-health` (also `taosctl agents token-health`)
+returns each active deployed agent's `token_expires_at`, `token_state` (`ok`,
+`lapsing` within 7 days, `lapsed` or `unknown`, never reported as ok when
+unknown), and the `lapsing` subset; `GET /api/agents/registry` rows carry the
+same two fields. Settings, Agents shows the lapsing list on desktop and phone.
+
 ## Memory shelves
 
 Each agent may use its own memory shelf (the name it is deployed under) and no
