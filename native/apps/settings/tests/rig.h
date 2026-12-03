@@ -63,6 +63,13 @@ struct Rig {
         o.watch = true;
         o.watchOutputs = false;
         o.audioBackend = &audio;
+        // The real taOS sound theme, on temporary folders for everything else.
+        QDir().mkpath(path("sound-root/sounds"));
+        QFile::link(QStringLiteral(TAOS_SOUND_THEME_DIR), path("sound-root/sounds/taos"));
+        o.soundRoots = {path("sound-root")};
+        o.soundSettingsPath = path("config/taos/sounds.json");
+        o.soundDataHome = path("data");
+        o.soundCacheHome = path("cache");
         o.dbusAddress = QStringLiteral("unix:path=/nonexistent/taos-test-bus");
         o.useDbus = false;
         o.osRoot = path("root");

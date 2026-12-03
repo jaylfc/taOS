@@ -38,13 +38,17 @@ struct AudioDevice {
     int volume = 0;  // percent of the 100% mark, the loudest channel
     bool mute = false;
     bool monitor = false;  // a source that is just the monitor of a sink
+    bool suspended = false;  // a sink that is asleep: Bluetooth and HDMI sinks can lose the start of the first sound
     QList<AudioPort> ports;
 };
 
 struct AudioStream {
     quint32 index = kNoIndex;
-    quint32 device = kNoIndex;  // sink index
+    quint32 device = kNoIndex;  // sink index (or source index for a recording stream)
     QString name;
+    QString role;       // media.role: music, video, phone, event, ...
+    quint32 pid = 0;    // application.process.id, 0 unknown
+    bool corked = false;  // paused
 };
 
 struct AudioState {
@@ -52,7 +56,8 @@ struct AudioState {
     QString defaultSink, defaultSource;
     QList<AudioDevice> sinks, sources;
     QList<AudioCard> cards;
-    QList<AudioStream> streams;
+    QList<AudioStream> streams;         // playing (sink inputs)
+    QList<AudioStream> recordings;      // recording (source outputs), not counting level meters
 
     const AudioDevice *defaultSinkDevice() const {
         for (const AudioDevice &d : sinks) if (d.name == defaultSink) return &d;

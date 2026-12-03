@@ -138,6 +138,7 @@ Item {
             accessibleName: Audio.description
             accessibleHint: qsTr("Opens the sound menu")
             onActivated: MenuHost.openAudio(root.outputName, audioItem.mapToItem(null, audioItem.width, 0).x)
+            VolumeWheel {}
             VolumeIcon { level: Audio.level; anchors.verticalCenter: parent.verticalCenter }
             Text {
                 visible: Audio.hasOutput

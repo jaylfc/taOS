@@ -29,8 +29,15 @@ set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.h ${TAOS_SHELL_DIR}/display/src/swayrunner.h
   ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp
-  ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h)
+  ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h
+  ${TAOS_SHELL_DIR}/bar/src/wavfile.cpp ${TAOS_SHELL_DIR}/bar/src/soundstore.cpp ${TAOS_SHELL_DIR}/bar/src/sounddecode.cpp
+  ${TAOS_SHELL_DIR}/bar/src/soundengine.cpp)
 add_library(settings_engines STATIC ${ENGINE_SOURCES})
+# The sound engine is shared with the bar, which does not forbid implicit ASCII conversions; Settings does.
+set_source_files_properties(
+  ${TAOS_SHELL_DIR}/bar/src/wavfile.cpp ${TAOS_SHELL_DIR}/bar/src/soundstore.cpp ${TAOS_SHELL_DIR}/bar/src/sounddecode.cpp
+  ${TAOS_SHELL_DIR}/bar/src/soundengine.cpp
+  PROPERTIES COMPILE_OPTIONS "-UQT_NO_CAST_FROM_ASCII;-UQT_NO_CAST_TO_ASCII")
 target_include_directories(settings_engines PUBLIC ${TAOS_SHELL_DIR}/display/src ${TAOS_SHELL_DIR}/bar/src)
 target_link_libraries(settings_engines PUBLIC Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE taos_common taos_window_core)
 set_target_properties(settings_engines PROPERTIES POSITION_INDEPENDENT_CODE ON)

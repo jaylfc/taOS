@@ -78,6 +78,7 @@ struct PulseCallbacks {
         d.description = s(i->description);
         d.card = i->card;
         d.mute = i->mute;
+        d.suspended = int(i->state) == (sink ? int(PA_SINK_SUSPENDED) : int(PA_SOURCE_SUSPENDED));
         d.volume = percentOf(i->volume);
         d.bus = s(pa_proplist_gets(i->proplist, PA_PROP_DEVICE_BUS));
         d.formFactor = s(pa_proplist_gets(i->proplist, PA_PROP_DEVICE_FORM_FACTOR));
@@ -116,7 +117,24 @@ struct PulseCallbacks {
         auto *g = static_cast<PulseBackend::Gather *>(u);
         if (eol > 0) { done(g); return; }
         if (!i) return;
-        g->st.streams << AudioStream{i->index, i->sink, s(i->name)};
+        AudioStream st;
+        st.index = i->index; st.device = i->sink; st.name = s(i->name);
+        st.role = s(pa_proplist_gets(i->proplist, PA_PROP_MEDIA_ROLE));
+        st.pid = QString::fromUtf8(pa_proplist_gets(i->proplist, PA_PROP_APPLICATION_PROCESS_ID) ? pa_proplist_gets(i->proplist, PA_PROP_APPLICATION_PROCESS_ID) : "0").toUInt();
+        st.corked = i->corked;
+        g->st.streams << st;
+    }
+    static void sourceOutput(pa_context *, const pa_source_output_info *i, int eol, void *u) {
+        auto *g = static_cast<PulseBackend::Gather *>(u);
+        if (eol > 0) { done(g); return; }
+        if (!i) return;
+        AudioStream st;
+        st.index = i->index; st.device = i->source; st.name = s(i->name);
+        st.role = s(pa_proplist_gets(i->proplist, PA_PROP_MEDIA_ROLE));
+        const char *pid = pa_proplist_gets(i->proplist, PA_PROP_APPLICATION_PROCESS_ID);
+        st.pid = pid ? QString::fromUtf8(pid).toUInt() : 0;
+        st.corked = i->corked;
+        g->st.recordings << st;
     }
 };
 
@@ -154,6 +172,8 @@ PulseBackend::~PulseBackend() {
 void PulseBackend::connectToServer() {
     Lock l(m_loop);
     if (m_ctx) { pa_context_unref(m_ctx); m_ctx = nullptr; }
+    m_uploaded.clear();  // a new connection has an empty sample cache
+    m_lastPlayed = kNoIndex;
     pa_proplist *pl = pa_proplist_new();
     pa_proplist_sets(pl, PA_PROP_APPLICATION_NAME, "taos-bar");
     pa_proplist_sets(pl, PA_PROP_APPLICATION_ID, "my.taos.bar");
@@ -169,7 +189,7 @@ void PulseBackend::connectToServer() {
                 QMetaObject::invokeMethod(me, [me] { me->scheduleRefresh(); }, Qt::QueuedConnection);
             }, self);
             pa_operation *o = pa_context_subscribe(c, pa_subscription_mask_t(PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SOURCE | PA_SUBSCRIPTION_MASK_CARD
-                                                                              | PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SERVER), nullptr, nullptr);
+                                                                              | PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT | PA_SUBSCRIPTION_MASK_SERVER), nullptr, nullptr);
             if (o) pa_operation_unref(o);
             QMetaObject::invokeMethod(self, [self] { self->scheduleRefresh(); }, Qt::QueuedConnection);
         } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
@@ -200,7 +220,7 @@ void PulseBackend::doRefresh() {
     ++m_queries;
     auto *g = new Gather;
     g->self = this;
-    g->pending = 5;
+    g->pending = 6;
     g->st.connected = true;
     auto drop = [](pa_operation *o) { if (o) pa_operation_unref(o); };
     drop(pa_context_get_server_info(m_ctx, &PulseCallbacks::server, g));
@@ -208,6 +228,7 @@ void PulseBackend::doRefresh() {
     drop(pa_context_get_sink_info_list(m_ctx, &PulseCallbacks::sink, g));
     drop(pa_context_get_source_info_list(m_ctx, &PulseCallbacks::source, g));
     drop(pa_context_get_sink_input_info_list(m_ctx, &PulseCallbacks::sinkInput, g));
+    drop(pa_context_get_source_output_info_list(m_ctx, &PulseCallbacks::sourceOutput, g));
 }
 
 void PulseBackend::applyGathered(Gather *g) {
@@ -352,4 +373,60 @@ void PulseBackend::stopMeter() {
     pa_stream_disconnect(m_meter);
     pa_stream_unref(m_meter);
     m_meter = nullptr;
+}
+
+bool PulseBackend::uploadLocked(const QString &key, const QVector<qint16> &pcm) {
+    if (m_uploaded.value(key)) return true;
+    // Upload once: the server then starts the sound by itself, with no audio data on the way.
+    pa_sample_spec ss;
+    ss.format = PA_SAMPLE_S16LE;
+    ss.rate = 48000;
+    ss.channels = 1;
+    const size_t bytes = size_t(pcm.size()) * sizeof(qint16);
+    const QByteArray cname = (QStringLiteral("taos-sound-") + key).toUtf8();
+    pa_proplist *pl = pa_proplist_new();
+    pa_proplist_sets(pl, PA_PROP_MEDIA_ROLE, "event");
+    pa_stream *up = pa_stream_new_with_proplist(m_ctx, cname.constData(), &ss, nullptr, pl);
+    pa_proplist_free(pl);
+    if (!up) return false;
+    if (pa_stream_connect_upload(up, bytes) < 0) { pa_stream_unref(up); return false; }
+    if (pa_stream_write(up, pcm.constData(), bytes, nullptr, 0, PA_SEEK_RELATIVE) < 0 || pa_stream_finish_upload(up) < 0) {
+        pa_stream_unref(up);
+        return false;
+    }
+    pa_stream_unref(up);  // the server keeps the sample
+    m_uploaded.insert(key, true);
+    return true;
+}
+
+void PulseBackend::prepareSample(const QString &key, const QVector<qint16> &pcm) {
+    if (!m_loop || pcm.isEmpty()) return;
+    Lock l(m_loop);
+    if (m_ctx && pa_context_get_state(m_ctx) == PA_CONTEXT_READY) uploadLocked(key, pcm);
+}
+
+bool PulseBackend::playSample(const QString &key, const QVector<qint16> &pcm, quint32 sinkIndex, int percent, bool cutPrevious) {
+    if (!m_loop || pcm.isEmpty()) return false;
+    Lock l(m_loop);
+    if (!m_ctx || pa_context_get_state(m_ctx) != PA_CONTEXT_READY) return false;
+    if (!uploadLocked(key, pcm)) return false;
+    const QByteArray cname = (QStringLiteral("taos-sound-") + key).toUtf8();
+    if (cutPrevious && m_lastPlayed != kNoIndex) {
+        pa_operation *k = pa_context_kill_sink_input(m_ctx, m_lastPlayed, nullptr, nullptr);
+        if (k) pa_operation_unref(k);
+        m_lastPlayed = kNoIndex;
+    }
+    QByteArray sink;
+    for (const AudioDevice &d : m_state.sinks)
+        if (d.index == sinkIndex) sink = d.name.toUtf8();
+    pa_proplist *pl = pa_proplist_new();
+    pa_proplist_sets(pl, PA_PROP_MEDIA_ROLE, "event");
+    pa_proplist_sets(pl, PA_PROP_EVENT_ID, cname.constData());
+    const pa_volume_t vol = pa_volume_t(double(std::max(0, std::min(100, percent))) * double(PA_VOLUME_NORM) / 100.0);
+    pa_operation *o = pa_context_play_sample_with_proplist(m_ctx, cname.constData(), sink.isEmpty() ? nullptr : sink.constData(), vol, pl,
+        [](pa_context *, uint32_t idx, void *u) { if (idx != PA_INVALID_INDEX) static_cast<PulseBackend *>(u)->m_lastPlayed = idx; }, this);
+    pa_proplist_free(pl);
+    if (!o) return false;
+    pa_operation_unref(o);
+    return true;
 }

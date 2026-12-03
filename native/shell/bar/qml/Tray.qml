@@ -56,6 +56,7 @@ Item {
             accessibleName: Audio.description
             accessibleHint: qsTr("Opens the sound menu")
             onActivated: MenuHost.openAudio(root.outputName, root.menuX(audioItem))
+            VolumeWheel {}
             VolumeIcon { level: Audio.level; anchors.verticalCenter: parent.verticalCenter }
         }
         BarItem {

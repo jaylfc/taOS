@@ -175,6 +175,14 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"sound.input", u"sound", tr("Input"), tr("Which microphone is used."), {tr("microphone"), tr("mic")});
     set(u"sound.inputVolume", u"sound", tr("Input volume"), tr("How sensitive the microphone is."), {tr("microphone"), tr("gain")});
     set(u"sound.inputMute", u"sound", tr("Mute microphone"), tr("Stop the microphone from listening."), {tr("mic")});
+    set(u"sound.feedback", u"sound", tr("Play feedback when volume changes"), tr("A short sound at the new level when you change the volume with the keys, the wheel or a slider."),
+        {tr("click"), tr("beep"), tr("volume sound"), tr("feedback")});
+    set(u"sound.alertVolume", u"sound", tr("Alert volume"), tr("How loud alerts and system sounds are, compared with the output volume."), {tr("alerts"), tr("notification")});
+    set(u"sound.theme", u"sound", tr("Sound theme"), tr("The set of system sounds in use."), {tr("sounds"), tr("freedesktop"), tr("effects")});
+    set(u"sound.alert", u"sound", tr("Alert sound"), tr("The sound for notifications. Select one to hear it."), {tr("notification"), tr("beep"), tr("chime"), tr("import")});
+    set(u"sound.events", u"sound", tr("Play sounds for"), tr("Choose which events make a sound."),
+        {tr("screenshot"), tr("trash"), tr("error"), tr("login"), tr("device"), tr("notification")});
+    set(u"sound.quiet", u"sound", tr("Stay quiet"), tr("Do Not Disturb and the lock screen."), {tr("dnd"), tr("do not disturb"), tr("lock")});
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});

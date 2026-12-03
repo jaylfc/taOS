@@ -95,8 +95,10 @@ public:
 
     // Keyboard keys (taos-bar volume ...): 5 point steps, never above 100.
     static constexpr int kStep = 5;
-    void stepVolume(int delta);
-    void toggleMute();
+    Q_PROPERTY(int step READ step CONSTANT)
+    int step() const { return kStep; }
+    Q_INVOKABLE void stepVolume(int delta);
+    Q_INVOKABLE void toggleMute();
     void toggleMicMute();
 
 signals:
@@ -107,6 +109,9 @@ signals:
     void announcement(const QString &text);
     // On-screen flash for the keys: kind is "volume" or "mic"; percent -1 = no device.
     void flash(const QString &kind, int percent, bool muted);
+    // The PERSON changed the output volume (key, wheel, slider, mute button), never a program or the server: the
+    // sound feedback listens to this. `immediate`: keys and wheel; false: a slider that is still moving.
+    void personChangedVolume(int percent, bool muted, bool immediate);
 
 private:
     void onState();
