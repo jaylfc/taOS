@@ -72,7 +72,7 @@ never told it is maximised (no restore icon). The patch (a) emits a `window` IPC
 `unmaximize_request` when a mapped client asks, and once at map time when it asked before mapping (sway drops that request),
 and (b) sends `set_maximized` to the client while its floating window carries the `taos_full_<id>` mark (the id of its own
 container: sway marks are unique across windows), which `taos-window maximise` sets and `restore` removes, also when the window
-becomes floating again, (c) advertises `wm_capabilities` (maximise, full screen, and minimise when `scratchpad_minimize` is on)
+becomes floating again, (c) advertises `wm_capabilities` at the initial commit (maximise and full screen, and minimise when `scratchpad_minimize` is on)
 and (d) passes a repeated identical request on once per 150 ms. Nothing else changes: without `taos-window mode-daemon` listening, the
 compositor behaves as before. `taos-window mode-daemon` answers the events (see `../shell/window/README.md`). X11 windows
 are not covered. Needs the carried compositor to be rebuilt and installed, and the session restarted to run it: a compositor
