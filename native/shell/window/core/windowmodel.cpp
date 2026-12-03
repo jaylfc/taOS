@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "windowmodel.h"
 
+#include <QRegularExpression>
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <algorithm>
@@ -134,6 +136,7 @@ static Window windowFrom(const QJsonObject &n) {
     w.appId = app;
     w.title = n.value(QLatin1String("name")).toString();
     w.pid = n.value(QLatin1String("pid")).toInt();
+    w.xwayland = n.value(QLatin1String("shell")).toString() == QLatin1String("xwayland");
     w.focused = n.value(QLatin1String("focused")).toBool();
     const QString fl = n.value(QLatin1String("floating")).toString();
     w.floating = fl == QLatin1String("user_on") || fl == QLatin1String("auto_on")
@@ -151,20 +154,28 @@ static Window windowFrom(const QJsonObject &n) {
     return w;
 }
 
+// "taos_full" (older: no id) or "taos_full_<id>" for this window.
+static bool isTag(const QString &m, const char *base, int id) {
+    return m == QLatin1String(base) || m == QStringLiteral("%1_%2").arg(QLatin1String(base)).arg(id);
+}
+
 static void applyMarks(Window *w) {
     const QString minMark = QStringLiteral("taos_min_%1").arg(w->id);
     for (const QString &m : std::as_const(w->marks)) {
         if (m == minMark) w->taosMinimised = true;
-        else if (m == QLatin1String("taos_full")) w->fullSize = true;
-        else if (m == QLatin1String("taos_ftiled")) w->fullWasTiled = true;
-        else if (m == QLatin1String("taos_mfl")) w->minWasFloating = true;
-        else if (m == QLatin1String("taos_mfs")) w->minWasFullscreen = true;
-        else if (m.startsWith(QLatin1String("taos_at_"))) w->minimisedAt = m.mid(8).toLongLong();
-        else if (m.startsWith(QLatin1String("taos_ws_"))) w->workspace = Marks::decodeName(m.mid(8));
+        // each mark carries its window's id (sway marks are unique across windows); the older names without it still read
+        else if (isTag(m, "taos_full", w->id)) w->fullSize = true;
+        else if (isTag(m, "taos_ftiled", w->id)) w->fullWasTiled = true;
+        else if (isTag(m, "taos_mfl", w->id)) w->minWasFloating = true;
+        else if (isTag(m, "taos_mfs", w->id)) w->minWasFullscreen = true;
+        else if (m.startsWith(QStringLiteral("taos_at_%1_").arg(w->id))) w->minimisedAt = m.mid(QStringLiteral("taos_at_%1_").arg(w->id).size()).toLongLong();
+        else if (m.startsWith(QLatin1String("taos_at_")) && !m.mid(8).contains(QLatin1Char('_'))) w->minimisedAt = m.mid(8).toLongLong();
+        else if (m.startsWith(QStringLiteral("taos_ws_%1_").arg(w->id))) w->workspace = Marks::decodeName(m.mid(QStringLiteral("taos_ws_%1_").arg(w->id).size()));
+        else if (m.startsWith(QLatin1String("taos_ws_")) && !m.mid(8).contains(QRegularExpression(QStringLiteral("^\\d+_")))) w->workspace = Marks::decodeName(m.mid(8));
         else {
             QRect r;
-            if (Marks::parseGeometry(m, QStringLiteral("taos_geo_"), &r)) w->savedGeometry = r;
-            else if (Marks::parseGeometry(m, QStringLiteral("taos_fgeo_"), &r)) w->fullSavedGeometry = r;
+            if (Marks::parseGeometry(m, QStringLiteral("taos_geo_%1_").arg(w->id), &r) || Marks::parseGeometry(m, QStringLiteral("taos_geo_"), &r)) w->savedGeometry = r;
+            else if (Marks::parseGeometry(m, QStringLiteral("taos_fgeo_%1_").arg(w->id), &r) || Marks::parseGeometry(m, QStringLiteral("taos_fgeo_"), &r)) w->fullSavedGeometry = r;
         }
     }
 }
@@ -226,7 +237,9 @@ bool parseTree(const QByteArray &json, Tree *out, QString *error) {
                 wi.output = oname;
                 wi.rect = rectOf(ws.value(QLatin1String("rect")));
                 wi.focused = ws.value(QLatin1String("focused")).toBool();
-                wi.visible = ws.value(QLatin1String("visible")).toBool();
+                // get_tree has no "visible" on a workspace; the output names the workspace it shows
+                wi.visible = ws.value(QLatin1String("visible")).toBool()
+                             || (o.contains(QLatin1String("current_workspace")) && o.value(QLatin1String("current_workspace")).toString() == wname);
                 out->workspaces.push_back(wi);
             }
             w.node(ws, scratch ? QString() : oname, scratch ? QString() : wname, scratch);

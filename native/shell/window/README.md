@@ -24,10 +24,10 @@ and restores from a fresh process):
 | mark | meaning |
 | --- | --- |
 | `taos_min_<conid>` | minimised |
-| `taos_at_<ms>` | when (orders "restore the last one") |
-| `taos_ws_<name>` | the workspace it came from (percent-encoded) |
-| `taos_mfl`, `taos_geo_<x>_<y>_<w>_<h>` | it was floating, and where |
-| `taos_mfs` | it was fullscreen |
+| `taos_at_<id>_<ms>` | when (orders "restore the last one") |
+| `taos_ws_<id>_<name>` | the workspace it came from (percent-encoded) |
+| `taos_mfl_<id>`, `taos_geo_<id>_<x>_<y>_<w>_<h>` | it was floating, and where |
+| `taos_mfs_<id>` | it was fullscreen |
 
 Two mechanisms were tried on a headless sway 1.10.1 with one tiled and one floating window:
 
@@ -188,12 +188,25 @@ installed app with `--app-id`, or Window Controls Overlay), or a layer-shell con
 Toolkits (Chromium, Electron, GTK, Qt) restore their own size a moment after the first map. The compositor keeps a
 floating window's top left where it is, so a window placed for its first size grew off the bottom and right of the screen
 (measured on a 3840x1200 output: a window placed for 4034x974 that became 3824x1066 sat at x=-97, y=94, exactly half of the
-size difference off in each direction). `taos-window mode-daemon` therefore watches every window it placed for a few seconds:
-when the window resizes itself it is cut to 90 % of the usable area and moved back inside, around where it was
-(`refitSelfResized`). A size the app chose that fits is kept, and a window that was dragged or resized by the person is not
-touched. A window in full size (`taos_full`) follows its workspace's usable area: when the bar or the dock changes size, or
-the app pushes it off the area, it is fitted again (three tries, then it is left). Only one `mode-daemon` runs per
-compositor: a second one exits at once (a lock under `$XDG_RUNTIME_DIR`, gone with the process).
+size difference off in each direction). `taos-window mode-daemon` therefore watches the main window of an app it placed for
+3 seconds: when that window resizes itself it is cut to 90 % of the usable area and moved back inside, around where it was
+(`refitSelfResized`; at most twice). A size the app chose that fits is kept. The watch ends at once when the window is moved
+(a person, the keyboard or a tool), becomes tiled, minimised, full screen or maximised, or closes. It is not applied to a
+dialog (another window of the same process is open), to X11 windows, or to a window on a workspace that is not shown (its
+watch waits, up to two minutes, until the workspace is). Limits: sway reports no event for a resize, so a resize by a person
+or a tool inside those 3 seconds that makes the window larger than 90 % is treated like the app's own and cut; a fixed-size
+window cannot be told apart from outside, it just refuses and stays as it is.
+
+A window in full size (`taos_full_<id>`) follows its workspace's usable area: when the bar or the dock changes size it is
+fitted again (sway moves a floating window along first, so only its size decides). When it no longer fills the area and the
+area did not change, somebody moved or resized it on purpose (or the app did): that is the end of maximised, its full-size
+marks are dropped, and it stays where it is: it is never snapped back. The look runs only while a maximised window exists
+(armed by the `state` event). Every mark carries its window's id (`taos_full_<id>`, `taos_ftiled_<id>`, `taos_fgeo_<id>_x_y_w_h`,
+`taos_min_<id>`, `taos_at_<id>_<ms>`, `taos_ws_<id>_<name>`, `taos_mfl_<id>`, `taos_mfs_<id>`, `taos_geo_<id>_x_y_w_h`): sway marks
+are unique across windows, so with plain names maximising a second window took the mark and the restore size of the first.
+Marks written by an older version (no id) are still read and are replaced when the window is next touched. Only one
+`mode-daemon` runs per compositor: a second one exits at once (a lock under `$XDG_RUNTIME_DIR`, gone with the process, also
+after a SIGKILL).
 
 ### The app's own maximise button
 

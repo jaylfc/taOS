@@ -1272,19 +1272,34 @@ QString gtkDarkSettingScript()
 
 QString gtkLayoutSettingScript()
 {
-    // settings.ini for GTK and Firefox; and the GSettings keyfile (GSETTINGS_BACKEND=keyfile, set at launch) for Chromium and
-    // Electron, which read org.gnome.desktop.wm.preferences button-layout, not settings.ini (measured on Chromium: with only
+    // settings.ini for GTK and Firefox; and the GSettings keyfile (GSETTINGS_BACKEND=keyfile, set at every launch) for Chromium
+    // and Electron, which read org.gnome.desktop.wm.preferences button-layout, not settings.ini (measured on Chromium: with only
     // settings.ini it draws the close button alone). The keyfile is watched, so a running app follows a change.
-    return u"# gtk-layout\nfor v in 3.0 4.0; do f=\"$1/.config/gtk-$v/settings.ini\"; mkdir -p \"$(dirname \"$f\")\"; "
-           "if [ -f \"$f\" ] && grep -q '^gtk-decoration-layout' \"$f\"; then sed -i \"s|^gtk-decoration-layout.*|gtk-decoration-layout=$2|\" \"$f\"; "
-           "elif [ -f \"$f\" ] && grep -q '^\\[Settings\\]' \"$f\"; then sed -i \"/^\\[Settings\\]/a gtk-decoration-layout=$2\" \"$f\"; "
-           "else printf '[Settings]\\ngtk-decoration-layout=%s\\n' \"$2\" >> \"$f\"; fi; done; "
-           "k=\"$1/.config/glib-2.0/settings/keyfile\"; mkdir -p \"$(dirname \"$k\")\"; g='[org/gnome/desktop/wm/preferences]'; "
-           "if [ -f \"$k\" ] && grep -qxF \"$g\" \"$k\"; then "
-           "if sed -n \"/^\\[org\\/gnome\\/desktop\\/wm\\/preferences\\]/,/^\\[/p\" \"$k\" | grep -q '^button-layout='; then "
-           "sed -i \"/^\\[org\\/gnome\\/desktop\\/wm\\/preferences\\]/,/^\\[/ s|^button-layout=.*|button-layout='$2'|\" \"$k\"; "
-           "else sed -i \"/^\\[org\\/gnome\\/desktop\\/wm\\/preferences\\]/a button-layout='$2'\" \"$k\"; fi; "
-           "else printf '%s\\nbutton-layout=%s\\n' \"$g\" \"'$2'\" >> \"$k\"; fi"_s;
+    // Runs as the app user, never root. The app controls its own home, so nothing here follows a symlink: a link on any
+    // path we write is refused (exit 3), not written through. The keyfile is written under a lock the app's own GSettings does
+    // not use, and a key an app wrote with spaces around the "=" is replaced, not duplicated.
+    return QString::fromLatin1(R"SH(# gtk-layout
+h="$1"; l="$2"; k="$h/.config/glib-2.0/settings/keyfile"; g='[org/gnome/desktop/wm/preferences]'
+for p in "$h/.config" "$h/.config/gtk-3.0" "$h/.config/gtk-4.0" "$h/.config/glib-2.0" "$h/.config/glib-2.0/settings" \
+         "$h/.config/gtk-3.0/settings.ini" "$h/.config/gtk-4.0/settings.ini" "$k" "$k.lock"; do
+  if [ -L "$p" ]; then echo "refusing the link $p" >&2; exit 3; fi
+done
+for v in 3.0 4.0; do
+  f="$h/.config/gtk-$v/settings.ini"; mkdir -p "$h/.config/gtk-$v" || exit 1
+  if [ -f "$f" ] && grep -q '^gtk-decoration-layout' "$f"; then sed -i "s|^gtk-decoration-layout.*|gtk-decoration-layout=$l|" "$f"
+  elif [ -f "$f" ] && grep -q '^\[Settings\]' "$f"; then sed -i "/^\[Settings\]/a gtk-decoration-layout=$l" "$f"
+  else printf '[Settings]\ngtk-decoration-layout=%s\n' "$l" >> "$f"; fi
+done
+mkdir -p "$h/.config/glib-2.0/settings" || exit 1
+write_keyfile() {
+  if [ -f "$k" ] && grep -qxF "$g" "$k"; then
+    if sed -n '/^\[org\/gnome\/desktop\/wm\/preferences\]/,/^\[/p' "$k" | grep -q '^button-layout[ ]*='; then
+      sed -i "/^\[org\/gnome\/desktop\/wm\/preferences\]/,/^\[/ s|^button-layout[ ]*=.*|button-layout='$l'|" "$k"
+    else sed -i "/^\[org\/gnome\/desktop\/wm\/preferences\]/a button-layout='$l'" "$k"; fi
+  else printf '%s\nbutton-layout=%s\n' "$g" "'$l'" >> "$k"; fi
+}
+if command -v flock >/dev/null 2>&1; then ( flock -x 9; write_keyfile ) 9>"$k.lock"; else write_keyfile; fi
+)SH");
 }
 
 namespace {
@@ -1912,9 +1927,11 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     // gtk-decoration-layout at start, and the container has no settings portal to ask. Written on every launch, so a new
     // app and an app after a theme change both get it; `buttonLayoutSync` does the same for apps already running.
     {
+        // The same backend on every launch of every app (one that sometimes read dconf and sometimes the keyfile would lose
+        // its settings between launches); the container has no dconf database, so nothing is lost by it.
+        a << u"--env"_s << u"GSETTINGS_BACKEND=keyfile"_s;
         const QString layout = themeButtonLayout(nullptr);
         if (!layout.isEmpty()) {
-            a << u"--env"_s << u"GSETTINGS_BACKEND=keyfile"_s;   // Chromium/Electron read the button layout from GSettings; no dconf here
             d->incusRun({u"exec"_s, ct, u"--user"_s, u"1000"_s, u"--group"_s, u"1000"_s, u"--"_s, u"sh"_s, u"-c"_s, gtkLayoutSettingScript(), u"sh"_s,
                          home, layout});
         }
@@ -1948,19 +1965,35 @@ Result Engine::buttonLayoutSync()
     if (layout.isEmpty())
         return Result::fail(ExitFailed, why);
     Result r;
-    QJsonArray applied, restart, later;
+    QJsonArray applied, restart, later, failed;
     const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
     for (auto it = apps.begin(); it != apps.end(); ++it) {
         const QString ct = containerFor(it.value().toObject().value(u"group"_s).toString());
         bool ok = false, exists = false;
         const QJsonObject c = d->containerInfo(ct, &exists, &ok);
-        if (!ok || !exists || c.value(u"status"_s).toString() != u"Running"_s) {
+        if (!ok || !exists || !ownedGroup(c)) {   // someone else's container, or none: not ours to write into
+            later.append(it.key());
+            continue;
+        }
+        if (c.value(u"status"_s).toString() != u"Running"_s) {
             later.append(it.key());   // its group is stopped: it is written when the app starts
             continue;
         }
-        const Proc w = d->exec(ct, {u"sh"_s, u"-c"_s, gtkLayoutSettingScript(), u"sh"_s, kHomeBase + u"/"_s + it.key(), layout});
-        if (!w.ok())
-            return Result::fail(ExitFailed, u"cannot write the window buttons into %1: %2"_s.arg(it.key(), w.out.trimmed()));
+        const QString home = kHomeBase + u"/"_s + it.key();
+        // A first version of this ran as root and left root-owned folders in the app's config: hand those back to the app user
+        // (only the three folders this writes, and never through a link).
+        d->exec(ct, {u"sh"_s, u"-c"_s,
+                     u"for p in \"$1/.config/gtk-3.0\" \"$1/.config/gtk-4.0\" \"$1/.config/glib-2.0\" \"$1/.config/glib-2.0/settings\" "
+                     "\"$1/.config/gtk-3.0/settings.ini\" \"$1/.config/gtk-4.0/settings.ini\" \"$1/.config/glib-2.0/settings/keyfile\"; do "
+                     "[ -e \"$p\" ] && [ ! -L \"$p\" ] && [ \"$(stat -c %u \"$p\")\" = 0 ] && chown 1000:1000 \"$p\"; done; true"_s,
+                     u"sh"_s, home});
+        // the app user, not root; one app failing leaves the others written
+        const Proc w = d->incusRun({u"exec"_s, ct, u"--user"_s, u"1000"_s, u"--group"_s, u"1000"_s, u"--"_s, u"sh"_s, u"-c"_s,
+                                    gtkLayoutSettingScript(), u"sh"_s, home, layout});
+        if (!w.ok()) {
+            failed.append(QJsonObject{{u"id"_s, it.key()}, {u"error"_s, (w.err + w.out).trimmed()}});
+            continue;
+        }
         applied.append(it.key());
         bool known = false;
         if (appRunning(d, ct, it.key(), &known) || !known)   // not knowing is not "not running"
@@ -1970,6 +2003,12 @@ Result Engine::buttonLayoutSync()
     r.data[u"applied"_s] = applied;
     r.data[u"restart"_s] = restart;
     r.data[u"at_next_start"_s] = later;
+    r.data[u"failed"_s] = failed;
+    if (!failed.isEmpty()) {
+        r.ok = false;
+        r.exit = ExitFailed;
+        r.error = u"could not write the window buttons for %1 of %2 apps (the others were written)"_s.arg(failed.size()).arg(failed.size() + applied.size());
+    }
     return r;
 }
 

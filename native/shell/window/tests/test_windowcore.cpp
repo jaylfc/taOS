@@ -163,14 +163,14 @@ private slots:
         const Plan tiled = Plans::minimise(*t.find(5), 1234);
         QVERIFY(tiled.ok());
         QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_min_5\"")));
-        QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_at_1234\"")));
-        QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_ws_1\"")));
+        QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_at_5_1234\"")));
+        QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_ws_5_1\"")));
         QVERIFY(!tiled.commands.join(QLatin1Char('\n')).contains(QLatin1String("taos_mfl")));
         QCOMPARE(tiled.commands.last(), QStringLiteral("[con_id=5] move scratchpad"));
         const Plan fl = Plans::minimise(*t.find(6), 99);
         const QString all = fl.commands.join(QLatin1Char('\n'));
         QVERIFY(all.contains(QLatin1String("taos_mfl")));
-        QVERIFY(all.contains(QLatin1String("taos_geo_200_150_400_300")));
+        QVERIFY(all.contains(QLatin1String("taos_geo_6_200_150_400_300")));
         // Marks come before the move: if the move fails nothing is half done in the other direction.
         QVERIFY(fl.commands.indexOf(QStringLiteral("[con_id=6] move scratchpad")) == fl.commands.size() - 1);
         // Already minimised: no commands.
@@ -186,7 +186,7 @@ private slots:
         const QString all = p.commands.join(QLatin1Char('\n'));
         QVERIFY(all.contains(QLatin1String("fullscreen disable")));
         QVERIFY(all.contains(QLatin1String("taos_mfs")));
-        QVERIFY(all.contains(QLatin1String("taos_ws_2%3a%20%22web%22")));
+        QVERIFY(all.contains(QLatin1String("taos_ws_9_2%3a%20%22web%22")));
         QCOMPARE(Plans::quoted(QStringLiteral("a\"b\\c")), QStringLiteral("\"a\\\"b\\\\c\""));
     }
 
@@ -219,12 +219,12 @@ private slots:
         QVERIFY(parseTree(fixture("tree-plain.json"), &t));
         const Plan tiled = Plans::full(*t.find(5), t);
         QVERIFY(tiled.ok());
-        QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_ftiled\"")));
+        QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_ftiled_5\"")));
         QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] floating enable")));
         QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] resize set 1280 720")));
         QVERIFY(tiled.commands.contains(QStringLiteral("[con_id=5] move absolute position 0 0")));
         const Plan fl = Plans::full(*t.find(6), t);
-        QVERIFY(fl.commands.contains(QStringLiteral("[con_id=6] mark --add \"taos_fgeo_200_150_400_300\"")));
+        QVERIFY(fl.commands.contains(QStringLiteral("[con_id=6] mark --add \"taos_fgeo_6_200_150_400_300\"")));
         QVERIFY(!fl.commands.contains(QStringLiteral("[con_id=6] floating enable")));
         // Reverting.
         Window f = *t.find(6);
@@ -281,7 +281,7 @@ private slots:
         QVERIFY(parseTree(treeJson({{5, "1", true, QRect(100, 100, 400, 300)}, {6, "1", false, QRect(0, 23, 960, 1057)}}), &t));
         const Plan fl = Plans::maximise(*t.find(5), t);
         QVERIFY(fl.ok());
-        QVERIFY(fl.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_fgeo_100_100_400_300\"")));
+        QVERIFY(fl.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_fgeo_5_100_100_400_300\"")));
         QVERIFY(fl.commands.contains(QStringLiteral("[con_id=5] resize set 1920 1057")));
         QVERIFY(fl.commands.contains(QStringLiteral("[con_id=5] move absolute position 0 23")));
         for (const QString &c : fl.commands) QVERIFY2(!c.contains(QLatin1String("fullscreen")), qPrintable(c));
@@ -444,7 +444,7 @@ private slots:
         const Plan m = Plans::moveToSpace(*t.find(7), t, QStringLiteral("2"));
         QVERIFY2(m.ok(), qPrintable(m.error));
         QVERIFY(m.commands.contains(QStringLiteral("[con_id=7] unmark \"taos_ws_1\"")));
-        QVERIFY(m.commands.contains(QStringLiteral("[con_id=7] mark --add \"taos_ws_2\"")));
+        QVERIFY(m.commands.contains(QStringLiteral("[con_id=7] mark --add \"taos_ws_7_2\"")));
         for (const QString &c : m.commands) QVERIFY2(!c.contains(QLatin1String("move container")) && !c.contains(QLatin1String("scratchpad")), qPrintable(c));
         // an empty name is the focused workspace
         Tree two;
@@ -775,6 +775,34 @@ private slots:
         QByteArray j;
         QVERIFY(!tx.getTree(&j, &err));
         QVERIFY(err.contains(QLatin1String("cannot connect")));
+    }
+
+    void marksAreOwnedByTheirWindowAndOlderOnesStillRead() {
+        // two windows maximised one after the other: each plan names its own marks, so neither takes the other's
+        Tree t;
+        QVERIFY(parseTree(treeJson({{5, "1", true, QRect(100, 100, 400, 300), {}}, {6, "1", true, QRect(200, 150, 500, 300), {}}}), &t));
+        const Plan a = Plans::maximise(*t.find(5), t), b = Plans::maximise(*t.find(6), t);
+        QVERIFY(a.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_full_5\"")));
+        QVERIFY(b.commands.contains(QStringLiteral("[con_id=6] mark --add \"taos_full_6\"")));
+        QVERIFY(a.commands.contains(QStringLiteral("[con_id=5] mark --add \"taos_fgeo_5_100_100_400_300\"")));
+        QVERIFY(b.commands.contains(QStringLiteral("[con_id=6] mark --add \"taos_fgeo_6_200_150_500_300\"")));
+        // both read back; another window's mark is not mine
+        Tree both;
+        QVERIFY(parseTree(treeJson({{5, "1", true, QRect(0, 24, 1920, 1057), {"taos_full_5", "taos_fgeo_5_100_100_400_300"}},
+                                    {6, "1", true, QRect(0, 24, 1920, 1057), {"taos_full_6", "taos_fgeo_6_200_150_500_300"}}}), &both));
+        QVERIFY(both.find(5)->fullSize && both.find(6)->fullSize);
+        QCOMPARE(both.find(5)->fullSavedGeometry, QRect(100, 100, 400, 300));
+        QCOMPARE(both.find(6)->fullSavedGeometry, QRect(200, 150, 500, 300));
+        Tree other;
+        QVERIFY(parseTree(treeJson({{5, "1", true, QRect(100, 100, 400, 300), {"taos_full_6"}}}), &other));
+        QVERIFY(!other.find(5)->fullSize);
+        // an older version's marks (no id) still read, and are replaced when the window is maximised again
+        Tree legacy;
+        QVERIFY(parseTree(treeJson({{5, "1", true, QRect(0, 24, 1920, 1057), {"taos_full", "taos_fgeo_100_100_400_300"}}}), &legacy));
+        QVERIFY(legacy.find(5)->fullSize);
+        QCOMPARE(legacy.find(5)->fullSavedGeometry, QRect(100, 100, 400, 300));
+        const Plan back = Plans::unmaximise(*legacy.find(5), legacy);
+        QVERIFY(back.commands.contains(QStringLiteral("[con_id=5] unmark \"taos_full\"")));
     }
 
     void refitAfterASelfResize() {

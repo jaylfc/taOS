@@ -73,7 +73,7 @@ QStringList modeSwitchCommands(const Tree &t, const QString &workspace, const QS
             }
         } else if (mode == QLatin1String("tiling") && w.floating) {
             for (const QString &m : w.marks)
-                if (m == QLatin1String("taos_full") || m == QLatin1String("taos_ftiled") || m.startsWith(QLatin1String("taos_fgeo_")))
+                if (m.startsWith(QLatin1String("taos_full")) || m.startsWith(QLatin1String("taos_ftiled")) || m.startsWith(QLatin1String("taos_fgeo_")))
                     c << at(w.id) + QStringLiteral("unmark ") + Plans::quoted(m);
             c << at(w.id) + QStringLiteral("floating disable");
         }

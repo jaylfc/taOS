@@ -1130,6 +1130,35 @@ private slots:
         QVERIFY2(callsLog().contains(u"gtk-layout"_s) && callsLog().contains(u"close,minimize,maximize:"_s) && callsLog().contains(u"/home/taos/apps/chromium"_s), qPrintable(callsLog()));
         QVERIFY2(callsLog().contains(u"--env GSETTINGS_BACKEND=keyfile"_s), qPrintable(callsLog()));   // Chromium and Electron read GSettings
     }
+    void theButtonWriteIsAsTheAppUserNeverRootAndRefusesLinks()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"buttons"_s, u"sync"_s}, {{u"TAOS_THEME_BIN"_s, fakeTheme(u"close:"_s)}}).code, 0);
+        bool wrote = false, asRoot = false;
+        for (const QString &l : callsLog().split(u'\n'))
+            if (l.contains(u"gtk-layout"_s)) { wrote = true; if (!l.contains(u"--user 1000 --group 1000"_s)) asRoot = true; }
+        QVERIFY2(wrote && !asRoot, qPrintable(callsLog()));
+        // the real script never writes through a link the app planted
+        QTemporaryDir t;
+        QDir().mkpath(t.path() + u"/.config/gtk-3.0"_s);
+        QFile::link(u"/etc/hostname"_s, t.path() + u"/.config/gtk-3.0/settings.ini"_s);
+        QProcess p;
+        p.start(u"sh"_s, {u"-c"_s, gtkLayoutSettingScript(), u"sh"_s, t.path(), u"close:"_s});
+        QVERIFY(p.waitForFinished(20000));
+        QCOMPARE(p.exitCode(), 3);
+        QVERIFY(QString::fromUtf8(p.readAllStandardError()).contains(u"refusing the link"_s));
+    }
+    void oneAppsFailureLeavesTheOthersWrittenAndIsReported()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        QCOMPARE(cli({u"install"_s, u"firefox"_s, u"--test-owner-ok"_s, u"firefox"_s}).code, 0);
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run r = cli({u"buttons"_s, u"sync"_s, u"--json"_s}, {{u"TAOS_THEME_BIN"_s, fakeTheme(u"close:"_s)}, {u"FAKE_FAIL_LAYOUT"_s, u"chromium"_s}});
+        QVERIFY2(r.code != 0, qPrintable(r.raw));                              // the failure is reported, not hidden
+        QCOMPARE(r.last.value(u"failed"_s).toArray().size(), 1);
+        QVERIFY2(r.last.value(u"applied"_s).toArray().contains(u"firefox"_s), qPrintable(r.raw));   // and firefox was still written
+    }
     void buttonsSyncSaysWhichAppsNeedARestart()
     {
         QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
