@@ -98,6 +98,15 @@ try {
   rec("webcodecs", "WebCodecs H.264 decode", out.length ? out.join(", ") : "none", out.length ? "ok" : "mid");
 })();
 
+// Per-frame encryption support. The API is probed on the page only; nothing is sent or paired.
+const scriptTransform = "RTCRtpScriptTransform" in window;
+const receiverTransform = "RTCRtpReceiver" in window && "transform" in RTCRtpReceiver.prototype;
+rec("rtc_script_transform", "RTCRtpScriptTransform (frame encryption)",
+    scriptTransform && receiverTransform ? "yes" : "constructor " + scriptTransform + ", receiver.transform " + receiverTransform,
+    scriptTransform && receiverTransform ? "ok" : "mid");
+rec("webcodecs_api", "WebCodecs API (video / audio decoder)",
+    ("VideoDecoder" in window) + " / " + ("AudioDecoder" in window), "VideoDecoder" in window ? "ok" : "mid");
+
 rec("audioworklet", "AudioWorklet", typeof AudioWorkletNode !== "undefined", typeof AudioWorkletNode !== "undefined" ? "ok" : "mid");
 rec("touch", "Touch points", navigator.maxTouchPoints, navigator.maxTouchPoints > 0 ? "ok" : "mid");
 rec("websocket", "WebSocket", "WebSocket" in window, "ok");
