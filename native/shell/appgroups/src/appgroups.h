@@ -42,6 +42,14 @@ constexpr const char *kDefaultContainer = "user-apps";
 constexpr const char *kProfile = "user-apps";
 constexpr const char *kDefaultDisplayName = "My apps";
 
+// What the person's confirmation looks like for a change of default app. `trusted` is for the person's own UI process
+// (Settings, the picker): it links this library and acts on a press, so no nonce is minted for itself. The CLI never
+// sets it; an agent on the command line needs a nonce (action default.set, subject <kind>=<value>[@<group>]).
+struct DefaultsOptions {
+    QString ownerNonce;
+    bool trusted = false;
+};
+
 struct InstallOptions {
     // The single-use nonce the Store minted when the person pressed "I agree" for this app's licence (action
     // licence.accept, subject = the app id). Empty: the install is refused with ExitLicence. Who accepted is taken from
@@ -77,10 +85,29 @@ public:
     // the schemes that an installed app registers (sign-in callbacks, back to that app). A localhost sign-in callback
     // (redirect_uri=http://127.0.0.1:PORT) is forwarded from the browser's group to the app's group for that port only,
     // and closed again after the callback or a timeout.
-    Result openUrl(const QString &url, const QString &fromGroup);
+    Result openUrl(const QString &url, const QString &fromGroup, const QString &forceChoice = {});
     Result browserGet();
-    Result browserSet(const QString &appOrHost, const QString &group);   // group empty: for everything
-    Result browserClear(const QString &group);
+    Result browserSet(const QString &appOrHost, const QString &group, const DefaultsOptions &opt = {});   // group empty: for everything
+    Result browserClear(const QString &group, const DefaultsOptions &opt = {});
+    // The rest of the URL broker is the default apps engine: kinds (web browser, email, files, terminal, images, video,
+    // music, PDF, text) and per-scheme handlers. Only installed apps that declare the type are offered. A value is an
+    // app id, "host:<desktop-id>" for an app on this computer, or "ask" (asked every time). Unset means asked once.
+    Result defaultsList();
+    Result defaultsGet(const QString &kind);
+    Result defaultSet(const QString &kind, const QString &value, const QString &group, const DefaultsOptions &opt = {});
+    Result defaultReset(const QString &kind, const QString &group, const DefaultsOptions &opt = {});   // kind empty: every default
+    Result schemeSet(const QString &scheme, const QString &value, const DefaultsOptions &opt = {});
+    // Where a link would go, without opening it (the link service uses this to answer the app at once).
+    Result planUrl(const QString &url, const QString &fromGroup);
+    // Asks the person (the picker program), keeps the answer (unless "ask every time"), then opens the link.
+    Result pickAndOpen(const QString &url, const QString &fromGroup);
+    // The link shim inside the groups (see shim.h): install/repair writes it (idempotent), status only looks.
+    Result shimInstall(const QString &group, bool apply);
+    // The link service's own helpers.
+    static QString openurlDir();
+    static QString openurlSocket(const QString &group);   // group empty: the host's own socket
+    static void notifyPerson(const QString &text);
+    static QString pickerCommand();   // empty when there is none
     Result backups();
     Result backupDelete(const QString &appId, const QString &stamp);
     // Looks for (checkOnly) or installs a newer version: from the app's apt source, or from the publisher's feed.
@@ -109,6 +136,7 @@ public:
 
     struct Impl;  // public so the implementation's helpers can name it; not API
 private:
+    void addShim(Result &r, const QString &group);   // puts the link shim into a group after install/move/update; a failure is reported in the result, not hidden
     Result runRecipe(const Manifest &m, const QString &group, bool *created);
     Impl *d;
 };

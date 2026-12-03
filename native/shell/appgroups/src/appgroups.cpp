@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "appgroups.h"
 #include "callbackbroker.h"
+#include "shim.h"
+#include "broker.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -14,6 +16,7 @@
 #include <QLockFile>
 #include <QProcess>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -702,6 +705,7 @@ Result Engine::ensureDefault(const Progress &p)
     Result r = ensureGroupImpl(d, QString::fromLatin1(kDefaultGroup), &created);
     if (!r.ok)
         return r;
+    addShim(r, QString::fromLatin1(kDefaultGroup));
     r.data[u"group"_s] = QString::fromLatin1(kDefaultGroup);
     r.data[u"display_name"_s] = QString::fromLatin1(kDefaultDisplayName);
     r.data[u"container"_s] = QString::fromLatin1(kDefaultContainer);
@@ -711,8 +715,8 @@ Result Engine::ensureDefault(const Progress &p)
 
 Result Engine::groupCreate(const QString &name, const Progress &p, const QString &displayName)
 {
-    if (!validGroupName(name) || name == QLatin1String(kDefaultGroup))
-        return Result::fail(ExitUsage, u"group names are lower case letters, digits and dashes, starting with a letter (and not \"default\")"_s);
+    if (!validGroupName(name) || name == QLatin1String(kDefaultGroup) || name == u"host"_s)
+        return Result::fail(ExitUsage, u"group names are lower case letters, digits and dashes, starting with a letter (and not \"default\" or \"host\")"_s);
     if (displayName != oneLine(displayName) || displayName.size() > 40)
         return Result::fail(ExitUsage, u"the display name must be one line of at most 40 characters"_s);
     d->prog = p;
@@ -726,6 +730,7 @@ Result Engine::groupCreate(const QString &name, const Progress &p, const QString
         return Result::fail(ExitConflict, u"the group %1 already exists"_s.arg(name));
     if (!displayName.isEmpty() && !d->incusRun({u"config"_s, u"set"_s, containerFor(name), u"user.taos.display_name="_s + displayName}).ok())
         return Result::fail(ExitIncus, u"the group was created but its display name could not be saved"_s);
+    addShim(r, name);
     r.data[u"group"_s] = name;
     r.data[u"display_name"_s] = displayName.isEmpty() ? name : displayName;
     r.data[u"container"_s] = containerFor(name);
@@ -1193,6 +1198,7 @@ Result Engine::install(const QString &appId, const QString &group, const Progres
     if (Result r = applyGrants(d, ct, unionGrants(group), false); !r.ok)
         return r;
     Result r;
+    addShim(r, group);
     r.data[u"id"_s] = appId;
     r.data[u"group"_s] = group;
     r.data[u"container"_s] = ct;
@@ -1464,6 +1470,7 @@ Result Engine::move(const QString &appId, const QString &toGroup, const Progress
         return r;
     }
     applyGrants(d, srcCt, unionGrants(from), false);
+    addShim(r, toGroup);
     return r;
 }
 
@@ -1757,6 +1764,7 @@ Result Engine::update(const QString &appId, bool checkOnly, const Progress &p, c
         return Result::fail(ExitFailed, err);
     r.data[u"installed_version"_s] = ver;
     r.data[u"updated"_s] = true;
+    addShim(r, rec.value(u"group"_s).toString());
     return r;
 }
 
@@ -1849,6 +1857,7 @@ Result Engine::run(const QString &appId, const QStringList &extra)
                      u"--env"_s, u"HOME="_s + home, u"--env"_s, u"XDG_RUNTIME_DIR=/run/user/1000"_s,
                      u"--env"_s, u"WAYLAND_DISPLAY="_s + kSessionDir + u"/"_s + wl, u"--env"_s, u"XDG_SESSION_TYPE=wayland"_s,
                      u"--env"_s, u"LANG=C.UTF-8"_s, u"--env"_s, u"XDG_CURRENT_DESKTOP=taOS"_s,
+                     u"--env"_s, u"BROWSER=/usr/local/bin/taos-open-url"_s,
                      u"--env"_s, u"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"_s};
     if (audio)
         a << u"--env"_s << u"PULSE_SERVER=unix:"_s + kSessionDir + u"/"_s + pa;
@@ -1918,7 +1927,7 @@ Result Engine::syncLaunchers()
 }
 
 
-// ------------------------------------------------------------------ links: the URL broker
+// ------------------------------------------------------------------ default apps and the URL broker
 
 namespace {
 
@@ -1971,7 +1980,395 @@ QString forwardSocketPath(int port, const QString &token)
     return u"%1/fwd-%2-%3.sock"_s.arg(dir).arg(port).arg(token);
 }
 
+// ---- the apps that could be a default: installed container apps (by what their manifest declares) and apps on this computer
+
+struct Cand {
+    QString id, name, group, groupName, icon, exec;
+    QStringList mimes, cats;
+    bool host = false;
+};
+
+QString groupLabel(const QString &g) { return g == QLatin1String(kDefaultGroup) ? QString::fromLatin1(kDefaultDisplayName) : g; }
+
+// Splits a desktop entry Exec line into words (quotes and backslashes as the spec has them).
+QStringList execWords(const QString &exec)
+{
+    QStringList out;
+    QString cur;
+    bool inq = false, any = false;
+    for (int i = 0; i < exec.size(); ++i) {
+        const QChar c = exec[i];
+        if (inq) {
+            if (c == u'\\' && i + 1 < exec.size()) cur += exec[++i];
+            else if (c == u'"') inq = false;
+            else cur += c;
+        } else if (c == u'"') { inq = true; any = true; }
+        else if (c == u' ' || c == u'\t') { if (any || !cur.isEmpty()) { out << cur; cur.clear(); any = false; } }
+        else cur += c;
+    }
+    if (any || !cur.isEmpty()) out << cur;
+    return out;
+}
+
+// The command line for opening one link with a host app: %u %U %f %F take the link, other field codes vanish, and a
+// line with no field code gets the link last.
+QStringList hostArgv(const QString &exec, const QString &url)
+{
+    QStringList out;
+    bool used = false;
+    for (QString w : execWords(exec)) {
+        if (w == u"%u"_s || w == u"%U"_s || w == u"%f"_s || w == u"%F"_s) { out << url; used = true; continue; }
+        if (w.size() == 2 && w[0] == u'%') continue;
+        w.replace(u"%%"_s, u"%"_s);
+        out << w;
+    }
+    if (!used)
+        out << url;
+    return out;
+}
+
+QVector<Cand> hostApps()
+{
+    QVector<Cand> out;
+    QSet<QString> seen;
+    for (const QString &dirPath : QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)) {
+        const QDir dir(dirPath);
+        QStringList files = dir.entryList({u"*.desktop"_s}, QDir::Files, QDir::Name);
+        for (const QString &fn : files) {
+            const QString id = fn.left(fn.size() - 8);
+            if (seen.contains(id))
+                continue;
+            seen.insert(id);
+            QFile f(dir.absoluteFilePath(fn));
+            if (!f.open(QIODevice::ReadOnly))
+                continue;
+            QMap<QString, QString> kv;
+            bool inEntry = false;
+            for (const QByteArray &raw : f.readAll().split('\n')) {
+                const QString l = QString::fromUtf8(raw).trimmed();
+                if (l.startsWith(u'[')) { inEntry = l == u"[Desktop Entry]"_s; continue; }
+                const int eq = l.indexOf(u'=');
+                if (inEntry && eq > 0 && !l.startsWith(u'#') && !kv.contains(l.left(eq)))
+                    kv.insert(l.left(eq), l.mid(eq + 1));
+            }
+            if (kv.value(u"Type"_s) != u"Application"_s || kv.value(u"Hidden"_s) == u"true"_s || kv.contains(u"X-taOS-ContainerApp"_s)
+                || kv.contains(u"X-taOS-Shim"_s) || id == u"taos-open-url"_s || kv.value(u"Exec"_s).isEmpty())
+                continue;
+            Cand c;
+            c.host = true;
+            c.id = u"host:"_s + id;
+            c.name = kv.value(u"Name"_s, id);
+            c.group = u"host"_s;
+            c.groupName = u"This computer"_s;
+            c.exec = kv.value(u"Exec"_s);
+            c.mimes = kv.value(u"MimeType"_s).split(u';', Qt::SkipEmptyParts);
+            c.cats = kv.value(u"Categories"_s).split(u';', Qt::SkipEmptyParts);
+            out << c;
+        }
+    }
+    return out;
+}
+
+QVector<Cand> allCandidates()
+{
+    QVector<Cand> out;
+    const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
+    for (auto it = apps.begin(); it != apps.end(); ++it) {
+        const QJsonObject rec = it.value().toObject(), m = rec.value(u"manifest"_s).toObject();
+        Cand c;
+        c.id = it.key();
+        c.name = m.value(u"name"_s).toString(it.key());
+        c.group = rec.value(u"group"_s).toString();
+        c.groupName = groupLabel(c.group);
+        c.icon = resolveIcon(it.key());
+        for (const QJsonValue &v : m.value(u"mime_types"_s).toArray())
+            c.mimes << v.toString();
+        for (const QJsonValue &v : m.value(u"categories"_s).toArray())
+            c.cats << v.toString();
+        out << c;
+    }
+    out += hostApps();
+    return out;
+}
+
+struct KindSpec {
+    QString kind, label, exact, prefix, category;
+};
+
+const QVector<KindSpec> &kindSpecs()
+{
+    static const QVector<KindSpec> k = {
+        {u"browser"_s, u"Web browser"_s, u"x-scheme-handler/https"_s, {}, {}},
+        {u"email"_s, u"Email"_s, u"x-scheme-handler/mailto"_s, {}, {}},
+        {u"files"_s, u"Files"_s, u"inode/directory"_s, {}, {}},
+        {u"terminal"_s, u"Terminal"_s, {}, {}, u"TerminalEmulator"_s},
+        {u"images"_s, u"Images"_s, {}, u"image/"_s, {}},
+        {u"video"_s, u"Video"_s, {}, u"video/"_s, {}},
+        {u"music"_s, u"Music"_s, {}, u"audio/"_s, {}},
+        {u"pdf"_s, u"PDF documents"_s, u"application/pdf"_s, {}, {}},
+        {u"text"_s, u"Text files"_s, u"text/plain"_s, {}, {}},
+    };
+    return k;
+}
+
+const KindSpec *findKind(const QString &kind)
+{
+    for (const KindSpec &s : kindSpecs())
+        if (s.kind == kind)
+            return &s;
+    return nullptr;
+}
+
+bool declares(const KindSpec &s, const Cand &c)
+{
+    if (!s.exact.isEmpty() && c.mimes.contains(s.exact))
+        return true;
+    if (!s.prefix.isEmpty())
+        for (const QString &m : c.mimes)
+            if (m.startsWith(s.prefix))
+                return true;
+    return !s.category.isEmpty() && c.cats.contains(s.category);
+}
+
+bool declaresScheme(const QString &scheme, const Cand &c) { return c.mimes.contains(u"x-scheme-handler/"_s + scheme); }
+
+QJsonObject candJson(const Cand &c)
+{
+    QJsonObject o{{u"id"_s, c.id}, {u"name"_s, c.name}, {u"group"_s, c.group}, {u"group_name"_s, c.groupName}, {u"host"_s, c.host}};
+    if (!c.icon.isEmpty())
+        o[u"icon"_s] = c.icon;
+    return o;
+}
+
+QJsonArray candArray(const QVector<Cand> &l)
+{
+    QJsonArray a;
+    for (const Cand &c : l)
+        a.append(candJson(c));
+    return a;
+}
+
+QVector<Cand> candidatesFor(const KindSpec &s)
+{
+    QVector<Cand> out;
+    for (const Cand &c : allCandidates())
+        if (declares(s, c))
+            out << c;
+    return out;
+}
+
+QVector<Cand> candidatesForScheme(const QString &scheme)
+{
+    QVector<Cand> out;
+    for (const Cand &c : allCandidates())
+        if (declaresScheme(scheme, c))
+            out << c;
+    return out;
+}
+
+QString storedKind(const QJsonObject &s, const QString &kind)
+{
+    return kind == u"browser"_s ? s.value(u"browser"_s).toString() : s.value(u"defaults"_s).toObject().value(kind).toString();
+}
+
+QString modeOf(const QString &stored, const QVector<Cand> &cands)
+{
+    if (stored.isEmpty())
+        return u"unset"_s;
+    if (stored == u"ask"_s)
+        return u"ask"_s;
+    for (const Cand &c : cands)
+        if (c.id == stored)
+            return u"app"_s;
+    return u"missing"_s;   // chosen once, no longer installed: said so, not quietly reset
+}
+
+QJsonObject kindJson(const KindSpec &s, const QJsonObject &set, const QVector<Cand> &cands)
+{
+    const QString stored = storedKind(set, s.kind);
+    QJsonObject o{{u"kind"_s, s.kind}, {u"label"_s, s.label}, {u"mode"_s, modeOf(stored, cands)}, {u"current"_s, stored},
+                  {u"candidates"_s, candArray(cands)}};
+    for (const Cand &c : cands)
+        if (c.id == stored) {
+            o[u"current_name"_s] = c.name;
+            o[u"current_group"_s] = c.group;
+        }
+    if (s.kind == u"browser"_s) {
+        QJsonObject g;
+        const QJsonObject gs = set.value(u"groups"_s).toObject();
+        for (auto it = gs.begin(); it != gs.end(); ++it)
+            if (!it.value().toObject().value(u"browser"_s).toString().isEmpty())
+                g[it.key()] = it.value().toObject().value(u"browser"_s).toString();
+        o[u"groups"_s] = g;
+    }
+    return o;
+}
+
+// Which app opens a link, decided without opening anything.
+struct Route {
+    QString kind;                // browser | scheme:<name>
+    QString target, targetGroup; // a container app
+    QStringList hostCmd;         // or an app on this computer
+    QString hostId;
+    LocalCallback cb;
+};
+
+Result askResult(const QString &kind, const QString &mode, const QVector<Cand> &cands, const QString &url, const QString &why)
+{
+    Result r = Result::fail(ExitUnavailable, why);
+    r.data[u"ask"_s] = mode;
+    r.data[u"kind"_s] = kind;
+    r.data[u"url"_s] = url;
+    r.data[u"candidates"_s] = candArray(cands);
+    return r;
+}
+
+Result routeUrl(const QString &url, const QString &fromGroup, Route *rt, const QString &force = {})
+{
+    for (const QChar c : url)
+        if (c.unicode() < 0x20 || c.unicode() == 0x7f)
+            return Result::fail(ExitRefused, u"that link has a control character in it"_s);
+    const QUrl u(url, QUrl::StrictMode);
+    const QString scheme = u.scheme().toLower();
+    if (url.size() > 8192 || !u.isValid() || scheme.isEmpty())
+        return Result::fail(ExitRefused, u"that is not a link taOS will open"_s);
+    const QJsonObject set = readSettings();
+    QString choice;
+    QVector<Cand> cands;
+    if (isWebScheme(scheme)) {
+        if (u.host().isEmpty())
+            return Result::fail(ExitRefused, u"that web link has no address"_s);
+        rt->kind = u"browser"_s;
+        cands = candidatesFor(*findKind(u"browser"_s));
+        choice = set.value(u"groups"_s).toObject().value(fromGroup).toObject().value(u"browser"_s).toString();
+        if (choice.isEmpty())
+            choice = set.value(u"browser"_s).toString();
+        if (!force.isEmpty())
+            choice = force;   // this one link, by the person's answer to "ask every time"
+        if (choice == u"host"_s) {   // an old choice that named no app: the first browser on this computer, never xdg-open (taOS is its handler)
+            choice.clear();
+            for (const Cand &c : cands)
+                if (c.host) { choice = c.id; break; }
+        }
+        if (choice.isEmpty())
+            return askResult(rt->kind, u"once"_s, cands, url, u"no browser is chosen for links yet (taos-appgroups defaults set browser <app-id>)"_s);
+        if (choice == u"ask"_s)
+            return askResult(rt->kind, u"always"_s, cands, url, u"links are set to ask which browser to use every time"_s);
+        rt->cb = localhostCallback(u);
+    } else {
+        // only the schemes an installed app has registered, and the link goes back to that app
+        rt->kind = u"scheme:"_s + scheme;
+        cands = candidatesForScheme(scheme);
+        if (cands.isEmpty())
+            return Result::fail(ExitRefused, u"no installed app registers the \"%1\" scheme"_s.arg(scheme));
+        choice = set.value(u"schemes"_s).toObject().value(scheme).toString();
+        if (!force.isEmpty())
+            choice = force;
+        if (choice.isEmpty() && cands.size() == 1)
+            choice = cands.first().id;
+        if (choice.isEmpty())
+            return askResult(rt->kind, u"once"_s, cands, url, u"more than one app opens \"%1\" links: choose which one"_s.arg(scheme));
+        if (choice == u"ask"_s)
+            return askResult(rt->kind, u"always"_s, cands, url, u"\"%1\" links are set to ask every time"_s.arg(scheme));
+    }
+    const Cand *pick = nullptr;
+    for (const Cand &c : cands)
+        if (c.id == choice)
+            pick = &c;
+    if (!pick)
+        return Result::fail(ExitNotFound, u"the app chosen for these links (%1) is not installed"_s.arg(choice));
+    if (pick->host) {
+        rt->hostId = pick->id;
+        rt->hostCmd = hostArgv(pick->exec, url);
+        if (rt->hostCmd.isEmpty())
+            return Result::fail(ExitFailed, u"%1 has no command to run"_s.arg(pick->name));
+    } else {
+        rt->target = pick->id;
+        rt->targetGroup = pick->group;
+    }
+    return {};
+}
+
+Result confirmChange(const DefaultsOptions &opt, const QString &subject, const QString &what)
+{
+    if (opt.trusted)
+        return {};
+    Result need = Result::fail(ExitLicence, u"Changing %1 needs your confirmation. Make the change in Settings, Default apps: nothing on the command line can stand in for you."_s.arg(what));
+    need.data[u"confirm"_s] = QJsonObject{{u"action"_s, QString::fromLatin1(kActionDefault)}, {u"subject"_s, subject}};
+    if (opt.ownerNonce.isEmpty())
+        return need;
+    const OwnerProof proof = consumeOwnerNonce(opt.ownerNonce, QLatin1String(kActionDefault), subject);
+    if (!proof.ok) {
+        need.error += u" ("_s + proof.error + u")"_s;
+        return need;
+    }
+    return {};
+}
+
 } // namespace
+
+QString Engine::openurlDir()
+{
+    const QString e = qEnvironmentVariable("TAOS_APPGROUPS_OPENURL_DIR");
+    if (!e.isEmpty())
+        return e;
+    const QString o = ownerDir();
+    return (o.isEmpty() ? dataRoot() + u"/run"_s : o) + u"/openurl"_s;
+}
+
+QString Engine::openurlSocket(const QString &group) { return openurlDir() + u"/"_s + (group.isEmpty() ? u"host"_s : group) + u".sock"_s; }
+
+void Engine::notifyPerson(const QString &text)
+{
+    const QString cmd = envOr("TAOS_APPGROUPS_NOTIFY", u"notify-send"_s);
+    const QString exe = cmd.startsWith(u'/') ? cmd : QStandardPaths::findExecutable(cmd);
+    if (exe.isEmpty() || !QProcess::startDetached(exe, {u"taOS"_s, text}))
+        QTextStream(stderr) << "taos-appgroups: " << text << '\n';
+}
+
+QString Engine::pickerCommand()
+{
+    const QString c = envOr("TAOS_APPGROUPS_PICKER", u"taos-default-apps-picker"_s);
+    if (c.startsWith(u'/'))
+        return QFileInfo(c).isExecutable() ? c : QString();
+    return QStandardPaths::findExecutable(c);
+}
+
+Result Engine::defaultsList()
+{
+    Result r;
+    const QJsonObject set = readSettings();
+    QJsonArray kinds, schemes;
+    for (const KindSpec &s : kindSpecs())
+        kinds.append(kindJson(s, set, candidatesFor(s)));
+    // every custom scheme an installed app (or an app on this computer) registers, except the web's own
+    QMap<QString, int> seen;
+    for (const Cand &c : allCandidates())
+        for (const QString &m : c.mimes)
+            if (m.startsWith(u"x-scheme-handler/"_s)) {
+                const QString sc = m.mid(17);
+                if (!isWebScheme(sc) && sc != u"mailto"_s)
+                    seen[sc] = 1;
+            }
+    for (auto it = seen.begin(); it != seen.end(); ++it) {
+        const QVector<Cand> cands = candidatesForScheme(it.key());
+        const QString stored = set.value(u"schemes"_s).toObject().value(it.key()).toString();
+        schemes.append(QJsonObject{{u"scheme"_s, it.key()}, {u"mode"_s, modeOf(stored, cands)}, {u"current"_s, stored}, {u"candidates"_s, candArray(cands)}});
+    }
+    r.data[u"kinds"_s] = kinds;
+    r.data[u"schemes"_s] = schemes;
+    return r;
+}
+
+Result Engine::defaultsGet(const QString &kind)
+{
+    const KindSpec *s = findKind(kind);
+    if (!s)
+        return Result::fail(ExitUsage, u"there is no default app kind called %1 (kinds: %2)"_s.arg(kind, [] { QStringList l; for (const KindSpec &k : kindSpecs()) l << k.kind; return l.join(u", "_s); }()));
+    Result r;
+    r.data = kindJson(*s, readSettings(), candidatesFor(*s));
+    return r;
+}
 
 Result Engine::browserGet()
 {
@@ -1982,95 +2379,167 @@ Result Engine::browserGet()
     return r;
 }
 
-Result Engine::browserSet(const QString &appOrHost, const QString &group)
+Result Engine::defaultSet(const QString &kind, const QString &value, const QString &group, const DefaultsOptions &opt)
 {
-    if (!group.isEmpty() && !validGroupName(group))
-        return Result::fail(ExitUsage, u"bad group name"_s);
-    if (appOrHost != u"host"_s) {
-        const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appOrHost).toObject();
-        if (rec.isEmpty())
-            return Result::fail(ExitNotFound, u"%1 is not installed"_s.arg(appOrHost));
-        Manifest m;
-        QString err;
-        if (!parseManifest(QJsonDocument(rec.value(u"manifest"_s).toObject()).toJson(), &m, &err))
-            return Result::fail(ExitRefused, err);
-        if (!m.mimeTypes.contains(u"x-scheme-handler/https"_s))
-            return Result::fail(ExitUsage, u"%1 is not a web browser (it does not open web links)"_s.arg(m.name));
-    }
-    QJsonObject s = readSettings();
-    if (group.isEmpty()) {
-        s[u"browser"_s] = appOrHost;
-    } else {
-        QJsonObject gs = s.value(u"groups"_s).toObject();
-        QJsonObject g = gs.value(group).toObject();
-        g[u"browser"_s] = appOrHost;
-        gs[group] = g;
-        s[u"groups"_s] = gs;
-    }
-    QString err;
-    if (!writeSettings(s, &err))
-        return Result::fail(ExitFailed, err);
-    return browserGet();
-}
-
-Result Engine::browserClear(const QString &group)
-{
-    QJsonObject s = readSettings();
-    if (group.isEmpty()) {
-        s.remove(u"browser"_s);
-    } else {
-        QJsonObject gs = s.value(u"groups"_s).toObject();
-        gs.remove(group);
-        s[u"groups"_s] = gs;
-    }
-    QString err;
-    if (!writeSettings(s, &err))
-        return Result::fail(ExitFailed, err);
-    return browserGet();
-}
-
-Result Engine::openUrl(const QString &url, const QString &fromGroup)
-{
-    for (const QChar c : url)
-        if (c.unicode() < 0x20 || c.unicode() == 0x7f)
-            return Result::fail(ExitRefused, u"that link has a control character in it"_s);
-    const QUrl u(url, QUrl::StrictMode);
-    const QString scheme = u.scheme().toLower();
-    if (url.size() > 8192 || !u.isValid() || scheme.isEmpty())
-        return Result::fail(ExitRefused, u"that is not a link taOS will open"_s);
-    const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
-    QString target;           // the app that gets the link
-    LocalCallback cb;
-    
-    if (isWebScheme(scheme)) {
-        if (u.host().isEmpty())
-            return Result::fail(ExitRefused, u"that web link has no address"_s);
-        const QJsonObject s = readSettings();
-        QString choice = s.value(u"groups"_s).toObject().value(fromGroup).toObject().value(u"browser"_s).toString();
-        if (choice.isEmpty())
-            choice = s.value(u"browser"_s).toString();
-        if (choice.isEmpty())
-            return Result::fail(ExitUnavailable, u"no browser is chosen for links yet (taos-appgroups browser set <app-id>|host)"_s);
-        if (choice == u"host"_s) {
-            QProcess::startDetached(u"xdg-open"_s, {url});
-            Result r;
-            r.data[u"routed"_s] = u"host"_s;
-            return r;
+    const KindSpec *s = findKind(kind);
+    if (!s)
+        return Result::fail(ExitUsage, u"there is no default app kind called %1"_s.arg(kind));
+    if (!group.isEmpty() && (kind != u"browser"_s || !validGroupName(group)))
+        return Result::fail(ExitUsage, kind == u"browser"_s ? u"bad group name"_s : u"only the web browser can differ per group"_s);
+    if (value != u"ask"_s) {
+        const QVector<Cand> cands = candidatesFor(*s);
+        bool found = false;
+        for (const Cand &c : cands)
+            found = found || c.id == value;
+        if (!found) {
+            bool known = false;
+            for (const Cand &c : allCandidates())
+                known = known || c.id == value;
+            return Result::fail(known ? ExitUsage : ExitNotFound,
+                                known ? u"%1 does not open %2"_s.arg(value, s->label.toLower()) : u"%1 is not installed"_s.arg(value));
         }
-        if (!apps.contains(choice))
-            return Result::fail(ExitNotFound, u"the browser chosen for links (%1) is not installed"_s.arg(choice));
-        target = choice;
-        cb = localhostCallback(u);
-    } else {
-        // only the schemes an installed app has registered, and the link goes back to that app
-        for (auto it = apps.begin(); it != apps.end() && target.isEmpty(); ++it)
-            for (const QJsonValue &mt : it.value().toObject().value(u"manifest"_s).toObject().value(u"mime_types"_s).toArray())
-                if (mt.toString() == u"x-scheme-handler/"_s + scheme)
-                    target = it.key();
-        if (target.isEmpty())
-            return Result::fail(ExitRefused, u"no installed app registers the \"%1\" scheme"_s.arg(scheme));
     }
-    const QString targetGroup = apps.value(target).toObject().value(u"group"_s).toString();
+    if (Result g = confirmChange(opt, u"%1=%2%3"_s.arg(kind, value, group.isEmpty() ? QString() : u"@"_s + group), u"the default %1"_s.arg(s->label.toLower())); !g.ok)
+        return g;
+    QJsonObject set = readSettings();
+    if (kind == u"browser"_s && group.isEmpty()) {
+        set[u"browser"_s] = value;
+    } else if (kind == u"browser"_s) {
+        QJsonObject gs = set.value(u"groups"_s).toObject();
+        QJsonObject g = gs.value(group).toObject();
+        g[u"browser"_s] = value;
+        gs[group] = g;
+        set[u"groups"_s] = gs;
+    } else {
+        QJsonObject ds = set.value(u"defaults"_s).toObject();
+        ds[kind] = value;
+        set[u"defaults"_s] = ds;
+    }
+    QString err;
+    if (!writeSettings(set, &err))
+        return Result::fail(ExitFailed, err);
+    return defaultsGet(kind);
+}
+
+Result Engine::schemeSet(const QString &scheme, const QString &value, const DefaultsOptions &opt)
+{
+    if (!QRegularExpression(u"^[a-z][a-z0-9+.-]{0,40}$"_s).match(scheme).hasMatch() || isWebScheme(scheme))
+        return Result::fail(ExitUsage, u"%1 is not a scheme an app can register here"_s.arg(scheme));
+    const QVector<Cand> cands = candidatesForScheme(scheme);
+    if (value != u"ask"_s) {
+        bool found = false;
+        for (const Cand &c : cands)
+            found = found || c.id == value;
+        if (!found)
+            return Result::fail(ExitNotFound, u"%1 does not open %2:// links"_s.arg(value, scheme));
+    }
+    if (Result g = confirmChange(opt, u"scheme:%1=%2"_s.arg(scheme, value), u"the app for %1:// links"_s.arg(scheme)); !g.ok)
+        return g;
+    QJsonObject set = readSettings();
+    QJsonObject ss = set.value(u"schemes"_s).toObject();
+    ss[scheme] = value;
+    set[u"schemes"_s] = ss;
+    QString err;
+    if (!writeSettings(set, &err))
+        return Result::fail(ExitFailed, err);
+    Result r;
+    r.data = QJsonObject{{u"scheme"_s, scheme}, {u"current"_s, value}};
+    return r;
+}
+
+Result Engine::defaultReset(const QString &kind, const QString &group, const DefaultsOptions &opt)
+{
+    if (!kind.isEmpty() && !findKind(kind))
+        return Result::fail(ExitUsage, u"there is no default app kind called %1"_s.arg(kind));
+    if (!group.isEmpty() && (kind != u"browser"_s || !validGroupName(group)))
+        return Result::fail(ExitUsage, u"a group can only reset its own web browser"_s);
+    if (Result g = confirmChange(opt, u"%1=reset%2"_s.arg(kind.isEmpty() ? u"all"_s : kind, group.isEmpty() ? QString() : u"@"_s + group),
+                                 kind.isEmpty() ? u"every default app"_s : u"the default %1"_s.arg(kind)); !g.ok)
+        return g;
+    QJsonObject set = readSettings();
+    auto dropGroupBrowsers = [&] {
+        QJsonObject gs = set.value(u"groups"_s).toObject();
+        for (auto it = gs.begin(); it != gs.end(); ++it) {
+            QJsonObject g = it.value().toObject();
+            g.remove(u"browser"_s);
+            it.value() = g;
+        }
+        set[u"groups"_s] = gs;
+    };
+    if (kind.isEmpty()) {
+        set.remove(u"browser"_s);
+        dropGroupBrowsers();
+        set.remove(u"defaults"_s);
+        set.remove(u"schemes"_s);
+    } else if (kind == u"browser"_s && !group.isEmpty()) {
+        QJsonObject gs = set.value(u"groups"_s).toObject();
+        QJsonObject g = gs.value(group).toObject();
+        g.remove(u"browser"_s);
+        gs[group] = g;
+        set[u"groups"_s] = gs;
+    } else if (kind == u"browser"_s) {
+        set.remove(u"browser"_s);
+        dropGroupBrowsers();
+    } else {
+        QJsonObject ds = set.value(u"defaults"_s).toObject();
+        ds.remove(kind);
+        set[u"defaults"_s] = ds;
+    }
+    QString err;
+    if (!writeSettings(set, &err))
+        return Result::fail(ExitFailed, err);
+    return defaultsList();
+}
+
+Result Engine::browserSet(const QString &appOrHost, const QString &group, const DefaultsOptions &opt)
+{
+    // "host" (the old spelling) means a browser on this computer; it is stored as the first one found, never as xdg-open
+    QString v = appOrHost;
+    if (v == u"host"_s) {
+        for (const Cand &c : candidatesFor(*findKind(u"browser"_s)))
+            if (c.host) { v = c.id; break; }
+        if (v == u"host"_s)
+            return Result::fail(ExitNotFound, u"there is no web browser on this computer to choose"_s);
+    }
+    Result r = defaultSet(u"browser"_s, v, group, opt);
+    return r.ok ? browserGet() : r;
+}
+
+Result Engine::browserClear(const QString &group, const DefaultsOptions &opt)
+{
+    Result r = defaultReset(u"browser"_s, group, opt);
+    return r.ok ? browserGet() : r;
+}
+
+Result Engine::planUrl(const QString &url, const QString &fromGroup)
+{
+    Route rt;
+    Result r = routeUrl(url, fromGroup, &rt);
+    if (!r.ok)
+        return r;
+    r.data[u"kind"_s] = rt.kind;
+    r.data[u"routed"_s] = rt.hostCmd.isEmpty() ? u"app"_s : u"host"_s;
+    r.data[u"app"_s] = rt.hostCmd.isEmpty() ? rt.target : rt.hostId;
+    r.data[u"group"_s] = rt.hostCmd.isEmpty() ? rt.targetGroup : u"host"_s;
+    return r;
+}
+
+Result Engine::openUrl(const QString &url, const QString &fromGroup, const QString &forceChoice)
+{
+    Route rt;
+    if (Result pr = routeUrl(url, fromGroup, &rt, forceChoice); !pr.ok)
+        return pr;
+    const QUrl u(url, QUrl::StrictMode);
+    if (!rt.hostCmd.isEmpty()) {
+        if (!QProcess::startDetached(rt.hostCmd.first(), rt.hostCmd.mid(1)))
+            return Result::fail(ExitFailed, u"could not start %1"_s.arg(rt.hostId));
+        Result r;
+        r.data[u"routed"_s] = u"host"_s;
+        r.data[u"app"_s] = rt.hostId;
+        return r;
+    }
+    const QString target = rt.target, targetGroup = rt.targetGroup;
+    const LocalCallback cb = rt.cb;
     Result r;
     r.data[u"routed"_s] = u"app"_s;
     r.data[u"app"_s] = target;
@@ -2124,6 +2593,181 @@ Result Engine::openUrl(const QString &url, const QString &fromGroup)
         r.data[u"forward_closed"_s] = seen ? u"after the callback"_s : u"after the timeout"_s;
     }
     return r;
+}
+
+Result Engine::pickAndOpen(const QString &url, const QString &fromGroup)
+{
+    Route rt;
+    Result pr = routeUrl(url, fromGroup, &rt);
+    if (pr.ok)
+        return openUrl(url, fromGroup);   // already decided (someone chose in the meantime)
+    if (pr.exit != ExitUnavailable || !pr.data.contains(u"ask"_s))
+        return pr;
+    const QString kind = pr.data.value(u"kind"_s).toString(), mode = pr.data.value(u"ask"_s).toString();
+    const QJsonArray cands = pr.data.value(u"candidates"_s).toArray();
+    const QString what = kind == u"browser"_s ? u"browser"_s : u"app"_s;
+    if (cands.isEmpty()) {
+        notifyPerson(u"No web browser is installed, so a link was not opened. Add one in the Store."_s);
+        return Result::fail(ExitUnavailable, u"no web browser is installed"_s);
+    }
+    const QString picker = pickerCommand();
+    if (picker.isEmpty()) {
+        notifyPerson(u"A link needs a %1 but none is chosen. Choose one in Settings, Default apps."_s.arg(what));
+        return Result::fail(ExitUnavailable, u"no %1 is chosen and the picker is not available"_s.arg(what));
+    }
+    QProcess p;
+    p.start(picker, {u"--kind"_s, kind, u"--url"_s, url, u"--from"_s, fromGroup, u"--mode"_s, mode,
+                     u"--candidates"_s, QString::fromUtf8(QJsonDocument(cands).toJson(QJsonDocument::Compact))});
+    if (!p.waitForStarted(5000) || !p.waitForFinished(600000)) {
+        notifyPerson(u"The link was not opened: the %1 picker did not answer."_s.arg(what));
+        return Result::fail(ExitFailed, u"the picker did not answer"_s);
+    }
+    const QString chosen = QString::fromUtf8(p.readAllStandardOutput()).split(u'\n').value(0).trimmed();
+    bool valid = false;
+    for (const QJsonValue &c : cands)
+        valid = valid || c.toObject().value(u"id"_s).toString() == chosen;
+    if (p.exitCode() != 0 || !valid) {
+        notifyPerson(u"No %1 was chosen, so the link was not opened."_s.arg(what));
+        return Result::fail(ExitUnavailable, u"no %1 was chosen"_s.arg(what));
+    }
+    if (mode == u"once"_s) {   // an answer given in the person's own picker; "ask every time" keeps nothing
+        DefaultsOptions ui;
+        ui.trusted = true;
+        const Result sv = kind == u"browser"_s ? defaultSet(kind, chosen, QString(), ui) : schemeSet(kind.mid(7), chosen, ui);
+        if (!sv.ok) {
+            notifyPerson(u"Your choice could not be saved: %1"_s.arg(sv.error));
+            return sv;
+        }
+    }
+    // "ask every time" keeps nothing: the answer is for this one link only
+    return openUrl(url, fromGroup, mode == u"always"_s ? chosen : QString());
+}
+
+// ------------------------------------------------------------------ the link shim inside the groups
+
+namespace {
+
+struct ShimFile { QString path; QByteArray data; QString mode; };
+
+QVector<ShimFile> shimFiles()
+{
+    QVector<ShimFile> f;
+    for (const QString &n : shimNames())
+        f << ShimFile{u"/usr/local/bin/"_s + n, shimScript(), u"0755"_s};
+    f << ShimFile{u"/usr/share/applications/taos-open-url.desktop"_s, shimDesktopEntry(), u"0644"_s};
+    f << ShimFile{u"/etc/xdg/mimeapps.list"_s, shimMimeapps(), u"0644"_s};
+    f << ShimFile{u"/etc/profile.d/taos-browser.sh"_s, shimProfile(), u"0644"_s};
+    return f;
+}
+
+// Replaces a file atomically (the new one is written beside it, then renamed over it), and first keeps a file that is
+// not ours as <name>.pre-taos (once).
+const QString kPushScript = u"mkdir -p \"$(dirname \"$1\")\" && { if [ -f \"$1\" ] && ! grep -q taos-shim \"$1\" && [ ! -e \"$1.pre-taos\" ]; then cp -p \"$1\" \"$1.pre-taos\"; fi; "
+                            u"cat > \"$1.new\" && chmod \"$2\" \"$1.new\" && mv -f \"$1.new\" \"$1\"; }"_s;
+
+struct ShimOutcome {
+    bool ok = true, changed = false, skipped = false, replacedInterim = false;
+    QString error;
+    QStringList wrote;
+};
+
+ShimOutcome installShimIn(const Engine::Impl *d, const QString &group, bool apply)
+{
+    ShimOutcome o;
+    const QString ct = Engine::containerFor(group);
+    bool ok = false, exists = false;
+    const QJsonObject c = d->containerInfo(ct, &exists, &ok);
+    if (!ok) { o.ok = false; o.error = u"cannot talk to incus"_s; return o; }
+    if (!exists) { o.ok = false; o.error = u"there is no app group called %1"_s.arg(group); return o; }
+    if (c.value(u"status"_s).toString() != u"Running"_s) { o.skipped = true; return o; }
+    const QString sock = Engine::openurlSocket(group);
+    QDir().mkpath(Engine::openurlDir());
+    QFile::setPermissions(Engine::openurlDir(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    // 1. the door: the container's loopback port, whose far end is this group's own socket on the host
+    const QString want = u"unix:"_s + sock;
+    const QJsonObject dev = c.value(u"devices"_s).toObject().value(QLatin1String(kShimDevice)).toObject();
+    const bool devOk = dev.value(u"connect"_s).toString() == want && dev.value(u"listen"_s).toString() == u"tcp:127.0.0.1:%1"_s.arg(kShimPort);
+    DeviceLock lock(ct);
+    QString err;
+    if (!devOk) {
+        o.changed = true;
+        if (apply) {
+            if (hasDevice(c, QLatin1String(kShimDevice)) && !removeDevice(d, ct, QLatin1String(kShimDevice), &err)) {
+                o.ok = false; o.error = u"cannot replace the link device: %1"_s.arg(err); return o;
+            }
+            if (!addDevice(d, ct, QLatin1String(kShimDevice), {u"proxy"_s, u"listen=tcp:127.0.0.1:%1"_s.arg(kShimPort), u"connect="_s + want, u"bind=container"_s}, &err)) {
+                o.ok = false; o.error = u"cannot give the group the link device: %1"_s.arg(err); return o;
+            }
+        }
+    }
+    // 2. the files
+    for (const ShimFile &f : shimFiles()) {
+        const Proc cur = d->incusRun({u"exec"_s, ct, u"--"_s, u"cat"_s, f.path});
+        const QString have = cur.ok() ? cur.out : QString();
+        if (have == QString::fromUtf8(f.data))
+            continue;
+        if (!have.isEmpty() && !have.contains(QLatin1String(kShimMarker)) && f.path.startsWith(u"/usr/local/bin/"_s) && have.contains(u"openurl"_s))
+            o.replacedInterim = true;
+        o.changed = true;
+        if (!apply)
+            continue;
+        const Proc w = d->incusRun({u"exec"_s, ct, u"--"_s, u"sh"_s, u"-c"_s, kPushScript, u"sh"_s, f.path, f.mode}, f.data);
+        if (!w.ok()) { o.ok = false; o.error = u"cannot write %1: %2"_s.arg(f.path, w.err.trimmed()); return o; }
+        o.wrote << f.path;
+    }
+    // 3. the hand-made relay's device goes only now that the new one is in place
+    if (hasDevice(c, QLatin1String(kInterimDevice))) {
+        o.replacedInterim = true;
+        o.changed = true;
+        if (apply && !removeDevice(d, ct, QLatin1String(kInterimDevice), &err)) {
+            o.ok = false; o.error = u"cannot remove the interim relay's device: %1"_s.arg(err); return o;
+        }
+    }
+    return o;
+}
+
+} // namespace
+
+Result Engine::shimInstall(const QString &group, bool apply)
+{
+    QStringList names;
+    if (!group.isEmpty()) {
+        if (!validGroupName(group))
+            return Result::fail(ExitUsage, u"bad group name"_s);
+        names << group;
+    } else {
+        const Result g = groups();
+        if (!g.ok)
+            return g;
+        for (const QJsonValue &v : g.data.value(u"groups"_s).toArray())
+            names << v.toObject().value(u"name"_s).toString();
+    }
+    Result r;
+    QJsonArray out, interim;
+    QStringList failed;
+    for (const QString &gname : names) {
+        const ShimOutcome o = installShimIn(d, gname, apply);
+        QJsonObject j{{u"group"_s, gname}, {u"ok"_s, o.ok}, {u"current"_s, o.ok && !o.skipped && !o.changed}, {u"changed"_s, o.changed},
+                      {u"skipped"_s, o.skipped}, {u"replaced_interim"_s, o.replacedInterim}, {u"wrote"_s, QJsonArray::fromStringList(o.wrote)}};
+        if (!o.ok) { j[u"error"_s] = o.error; failed << gname + u": "_s + o.error; }
+        if (o.replacedInterim) interim.append(gname);
+        out.append(j);
+    }
+    r.data[u"groups"_s] = out;
+    r.data[u"replaced_interim"_s] = interim;
+    if (!failed.isEmpty())
+        return [&] { Result f = Result::fail(ExitStep, u"the link shim could not be put in: %1"_s.arg(failed.join(u"; "_s))); f.data = r.data; return f; }();
+    return r;
+}
+
+void Engine::addShim(Result &r, const QString &group)
+{
+    const Result s = shimInstall(group, true);
+    r.data[u"shim"_s] = s.data.value(u"groups"_s);
+    if (!s.ok)
+        r.data[u"shim_warning"_s] = s.error;   // the app is installed; links from this group will not open until `taos-appgroups shim repair`
+    else
+        brokerGroupAdded(group);
 }
 
 // ------------------------------------------------------------------ status
