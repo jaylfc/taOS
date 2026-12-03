@@ -27,6 +27,11 @@ struct TAOSQT_EXPORT AppInfo
 };
 
 namespace App {
+/// Call BEFORE constructing the QGuiApplication / QApplication of an app. A shell component (bar, dock, launcher...)
+/// exports QT_WAYLAND_SHELL_INTEGRATION=layer-shell for its own windows, and every process it starts inherits it:
+/// an app built with it gets layer surfaces instead of xdg toplevels (no minimise, nothing can stack above it).
+/// Apps are never layer surfaces, so the variable is removed whatever launched them.
+TAOSQT_EXPORT void dropInheritedShellIntegration();
 /// Call right after constructing the QGuiApplication / QApplication: sets the
 /// application name, display name, version, organisation and, most important,
 /// the desktop file name (the Wayland app_id).
