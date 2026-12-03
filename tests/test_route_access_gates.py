@@ -350,3 +350,24 @@ async def test_health_check_spawn_is_admin_only(client, app):
     async with _session_client(app, "chatmember") as m:
         assert (await m.get("/api/health-check")).status_code == 403
     assert (await client.get("/api/health-check")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_pending_mine_member_sees_own_agent_token_refused(client, app):
+    store = app.state.project_invites
+    if store._db is None:
+        await store.init()
+    a = _member(app, "chatmember")
+    b = _member(app, "othermember")
+    kw = dict(scopes=[], approval_mode="manual", check_interval_secs=1800)
+    mine = await store.mint(created_by=a["id"], **kw)
+    theirs = await store.mint(created_by=b["id"], **kw)
+    async with _session_client(app, "chatmember") as m:
+        r = await m.get("/api/agents/invites/pending/mine")
+    assert r.status_code == 200, r.text
+    ids = [i["invite_id"] for i in r.json()]
+    assert mine["record"]["invite_id"] in ids and theirs["record"]["invite_id"] not in ids
+    async with await _agent_client(app, "chatmember", "invbot") as agent:
+        r = await agent.get("/api/agents/invites/pending/mine")
+    assert r.status_code == 403, r.text
+    assert mine["record"]["invite_id"] not in r.text

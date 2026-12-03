@@ -14,7 +14,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from tinyagentos.agent_registry_store import _slugify, agent_slug_or_fallback
-from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
+from tinyagentos.auth_context import (
+    CurrentUser,
+    current_user,
+    is_agent_token,
+    require_owner_or_admin,
+)
 from tinyagentos.auth_middleware import rate_limit_ok, rate_limit_retry_after
 from tinyagentos.notification_labels import admin_user_ids, project_label
 from tinyagentos.projects.invite_store import (
@@ -1082,14 +1087,18 @@ async def list_pending_agent_invites_mine(
     request: Request,
     user: CurrentUser = Depends(current_user),
 ):
-    """Per-owner pending agent invites for the Agents app.
+    """Pending agent invites the caller created, for the Agents app.
 
-    The caller's own pending agent-kind invites (the ones they minted), newest
-    first. Not admin-gated: a project owner who is not an admin sees their own
-    agents' pending invites here, while admins keep the cross-project aggregate
-    at GET /api/agents/invites/pending. Same exclusions as the aggregate: pin
-    hashes and expired invites are never returned, collab invites excluded.
+    The pending agent-kind invites the caller minted themselves (an invite has
+    no agent yet, so "yours" means you created it), newest first. Not
+    admin-gated: a non-admin sees only their own here, while admins keep the
+    cross-project aggregate at GET /api/agents/invites/pending. Same exclusions
+    as the aggregate: pin hashes and expired invites are never returned, collab
+    invites excluded. The rows carry the redeem code, so a per-agent token (which
+    acts for its owner) is refused: only a person's own session may read them.
     """
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
     store = request.app.state.project_invites
     project_store = request.app.state.project_store
     items = await store.list_pending_agent_invites_for_owner(user.user_id)
