@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from tinyagentos.auth import get_current_user
+from tinyagentos.auth_context import current_user as stamped_user, require_agent_owner_or_admin
 from tinyagentos.cluster.worker_registry import get_local_worker
 from tinyagentos.shortcuts.capabilities import user_has_capability
 from tinyagentos.shortcuts.tickets import mint_ticket
@@ -94,6 +95,15 @@ async def launch_shortcut(
             status_code=403,
             detail=f"Capability '{cap}' required",
         )
+
+    # The capability says what a person may do on agents; it does not make every
+    # agent theirs. The ticket is the only gate in front of the container PTY,
+    # so it is minted for the agent's owner or an admin only.
+    await require_agent_owner_or_admin(
+        request,
+        stamped_user(request),
+        agent.get("name") or agent_id,
+    )
 
     worker = get_local_worker()
     worker_url: str = worker["worker_url"]
