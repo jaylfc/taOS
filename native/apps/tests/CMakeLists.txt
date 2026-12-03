@@ -29,3 +29,6 @@ endforeach()
 
 add_executable(taos-apps-seed-session seed_session.cpp)
 target_link_libraries(taos-apps-seed-session PRIVATE taosqt)
+
+# install-apps.sh --runpath: an installed binary must not point into a build directory.
+add_test(NAME install-apps-runpath COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-install-runpath.sh ${CMAKE_CURRENT_SOURCE_DIR}/../install-apps.sh)

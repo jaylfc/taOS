@@ -114,6 +114,103 @@ for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-age
     [ "$ok" -eq 1 ] || die "$a not found under:$apps_builds"
 done
 
+
+# ---------------------------------------------------------------- stage: the runtime the binaries need
+# No installed binary may point into a build directory or the person's home. The build trees link the Qt runtime
+# (and LayerShellQt, and the foundation library libtaosqt) by absolute build paths; here every such library is
+# copied under the system tree and every installed binary gets a RUNPATH relative to itself:
+#   /opt/taos/qt/{lib,plugins,qml}   Qt, LayerShellQt, icu and the plugins and QML modules the shell and apps load
+#   /opt/taos/apps/lib               libtaosqt (and libzim, libxapian through --apps-lib)
+# shell pieces: $ORIGIN/../../qt/lib; apps: $ORIGIN/../lib:$ORIGIN/../../qt/lib.
+shell_runpath='$ORIGIN/../../qt/lib'
+apps_runpath='$ORIGIN/../lib:$ORIGIN/../../qt/lib'
+app_names="taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-store taos-survival taos-webapp taos-survival-cli taos-session"
+is_elf() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' ')" = 7f454c46 ]; }
+setrp() { cmake "-DFILE=$1" "-DRPATH=$2" -P "$here/set-runpath.cmake" >/dev/null || die "could not set the runpath of $1"; }
+rt=$stage/runtime
+mkdir -p "$rt/qt/lib" "$rt/qt/plugins" "$rt/qt/qml" "$rt/apps-lib"
+: >"$rt/elves"
+for f in "$stage"/bin/*; do is_elf "$f" && echo "$f" >>"$rt/elves"; done
+for a in $app_names; do
+    for d in $apps_builds; do
+        f=$(find_exe "$d" "$a"); [ -n "$f" ] && { echo "$f" >>"$rt/elves"; break; }
+    done
+done
+# libraries as the build trees resolve them (the build RUNPATH is still in the files at this point)
+: >"$rt/libs"
+while read -r f; do env -u LD_LIBRARY_PATH ldd "$f" 2>/dev/null | awk '/=>/ {print $3}' >>"$rt/libs"; done <"$rt/elves"
+sort -u "$rt/libs" -o "$rt/libs"
+qt_prefix=""
+while read -r l; do
+    case $(basename "$l") in libQt6Core.so.6) qt_prefix=$(dirname "$(dirname "$l")") ;; esac
+done <"$rt/libs"
+if [ -n "$qt_prefix" ]; then
+    ls_prefix=""
+    while read -r l; do
+        case $(basename "$l") in libLayerShellQtInterface.so.6) ls_prefix=$(dirname "$(dirname "$(dirname "$l")")") ;; esac
+    done <"$rt/libs"
+    # build-tree libraries are the ones that are not in the system: libtaosqt goes with the apps, the rest with Qt
+    while read -r l; do
+        case $(basename "$l") in
+            libtaosqt.so*) cp -aL "$l" "$rt/apps-lib/" ;;
+            libzim.so*|libxapian.so*) ;;
+            *) case $l in
+                   "$qt_prefix"/lib/*|"${ls_prefix:-/nonexistent}"/*) cp -aL "$l" "$rt/qt/lib/" ;;
+                   /usr/*|/lib/*|/lib64/*) ;;
+                   *) die "$l is a build-only library with no place in the installed runtime" ;;
+               esac ;;
+        esac
+    done <"$rt/libs"
+    # plugins and QML the shell and apps load (the greeter's set plus Controls, Shapes, Positioning, Test-free)
+    for pd in "$qt_prefix" ${ls_prefix:+"$ls_prefix/lib/x86_64-linux-gnu"} ${ls_prefix:+"$ls_prefix"}; do
+        for p in platforms/libqwayland.so wayland-graphics-integration-client/*.so wayland-shell-integration/*.so \
+                 wayland-decoration-client/*.so imageformats/libqjpeg.so imageformats/libqpng.so imageformats/libqsvg.so \
+                 imageformats/libqgif.so platforminputcontexts/libcomposeplatforminputcontextplugin.so tls/*.so \
+                 iconengines/*.so position/*.so; do
+            for f in $(cd "$pd/plugins" 2>/dev/null && ls $p 2>/dev/null); do
+                mkdir -p "$rt/qt/plugins/$(dirname "$f")"; cp -aL "$pd/plugins/$f" "$rt/qt/plugins/$f"
+            done
+        done
+        for m in QtQml QtCore QtQuick QtPositioning; do
+            [ -d "$pd/qml/$m" ] && { mkdir -p "$rt/qt/qml"; cp -a "$pd/qml/$m" "$rt/qt/qml/"; }
+        done
+    done
+    rm -rf "$rt/qt/qml/QtQml/XmlListModel"
+    rm -rf "$rt/qt/qml/QtQuick"/{Pdf,Scene2D,Scene3D,Designer,tooling,Studio*,VirtualKeyboard} 2>/dev/null || true
+    # libraries the plugins and QML plug-ins need beyond the binaries' own
+    for f in $(find "$rt/qt/plugins" "$rt/qt/qml" -name '*.so'); do
+        env -u LD_LIBRARY_PATH LD_LIBRARY_PATH="$qt_prefix/lib${ls_prefix:+:$ls_prefix/lib/x86_64-linux-gnu}" ldd "$f" 2>/dev/null | awk '/=>/ {print $3}' | while read -r l; do
+            case $l in "$qt_prefix"/lib/*|"${ls_prefix:-/nonexistent}"/*) cp -aLn "$l" "$rt/qt/lib/" ;; esac
+        done
+    done
+    # nothing under the runtime may point anywhere but at itself
+    for f in $(find "$rt/qt" "$rt/apps-lib" -type f -name '*.so*'); do
+        is_elf "$f" || continue
+        case $f in "$rt"/apps-lib/*) setrp "$f" '$ORIGIN/../../qt/lib' ;; "$rt"/qt/lib/*) setrp "$f" '$ORIGIN' ;; *) setrp "$f" '$ORIGIN/../../lib' ;; esac
+    done
+    # plugins sit two or three levels below qt/lib: use the path from their own directory
+    for f in $(find "$rt/qt/plugins" "$rt/qt/qml" -type f -name '*.so'); do
+        rel=$(dirname "${f#"$rt"/qt/}"); up=$(printf '%s' "$rel" | sed 's#[^/]*#..#g')
+        setrp "$f" "\$ORIGIN/$up/lib"
+    done
+    for f in "$stage"/bin/*; do setrp "$f" "$shell_runpath"; done
+    apps_libs="$apps_libs $rt/apps-lib"
+    runtime_staged=1
+else
+    runtime_staged=0
+    echo "note: the binaries do not link a Qt under a build prefix; no runtime is copied and no RUNPATH is rewritten"
+fi
+
+if [ "$runtime_staged" -eq 1 ]; then
+    # --check-only proves this too: nothing staged may point into a build directory or a home
+    for f in "$stage"/bin/* $(find "$rt/qt" "$rt/apps-lib" -type f -name '*.so*'); do
+        is_elf "$f" || continue
+        rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
+        case "$rp" in *"/home/"*|*"/tmp/"*) die "staged $f has a RUNPATH into a build directory or a home: $rp" ;; esac
+    done
+    echo "ok: the staged shell binaries and the Qt runtime have no RUNPATH into a build directory or a home"
+fi
+
 # ---------------------------------------------------------------- stage: sway snippets
 mkdir -p "$stage/sway.d"
 snip() { # <source> <installed name>
@@ -210,6 +307,8 @@ backup() { # <path>: copy a dir or file to <path>.bak-<stamp>; records it for th
 mkdir -p "$R/etc/taos" "$R/opt/taos"
 backup "$shell_bin"
 backup "$apps_dir/bin"
+backup "$apps_dir/lib"
+backup "$R/opt/taos/qt"
 backup "$sway_d"
 backup "$sway_conf"
 backup "$shell_env"
@@ -236,10 +335,21 @@ echo "installed shell binaries to $shell_bin, wrappers to $local_bin"
 
 ( cd "$apps_dir/bin" 2>/dev/null && md5sum -- * 2>/dev/null ) >"$stage/apps-before" || true
 args=""
-for d in $apps_builds; do args="$args --bin-dir $d"; done
-for d in $apps_libs; do args="$args --lib-dir $d"; done
-# shellcheck disable=SC2086
-sh "$here/apps/install-apps.sh" "$R/usr/local" --app-dir "$apps_dir" --runtime-app-dir /opt/taos/apps --no-icon-cache $args
+if [ "$runtime_staged" -eq 1 ]; then
+    # the Qt runtime, file by file (copy beside, rename over: a running process keeps the copy it has mapped)
+    ( cd "$rt/qt" && find . -type f -o -type l ) | while IFS= read -r f; do
+        mkdir -p "$R/opt/taos/qt/$(dirname "$f")"
+        if [ ! -e "$R/opt/taos/qt/$f" ]; then echo "new $R/opt/taos/qt/$f" >>"$changes"
+        elif ! cmp -s "$rt/qt/$f" "$R/opt/taos/qt/$f"; then echo "changed $R/opt/taos/qt/$f" >>"$changes"; fi
+        cp -a "$rt/qt/$f" "$R/opt/taos/qt/$f.new" && mv -f "$R/opt/taos/qt/$f.new" "$R/opt/taos/qt/$f"
+    done
+    echo "installed the Qt runtime to $R/opt/taos/qt"
+    args="$args --runpath '$apps_runpath'"
+fi
+for d in $apps_builds; do args="$args --bin-dir '$d'"; done
+for d in $apps_libs; do args="$args --lib-dir '$d'"; done
+eval "set -- $args"
+sh "$here/apps/install-apps.sh" "$R/usr/local" --app-dir "$apps_dir" --runtime-app-dir /opt/taos/apps --no-icon-cache "$@"
 
 ( cd "$apps_dir/bin" 2>/dev/null && md5sum -- * 2>/dev/null ) >"$stage/apps-after" || true
 mkdir -p "$themes_dir"
@@ -299,7 +409,39 @@ if grep -Eq '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_COMPONENTS=' "$shell_e
 else
     { cat "$shell_env"; echo "TAOS_SHELL_COMPONENTS=\"$components\""; } >"$stage/shell.env"
 fi
+# A shell.env that sources an environment file under a home (the interim Qt of the build machine) must not survive: the
+# runtime is in /opt/taos/qt now and every binary finds it through its own RUNPATH. The GPU variables that file set stay
+# (written out here); LD_LIBRARY_PATH is NOT set, because it would be searched before RUNPATH.
+if [ "${runtime_staged:-0}" -eq 1 ] && grep -Eq '^[[:space:]]*\.[[:space:]]+/home/' "$stage/shell.env"; then
+    homesrc=$(sed -n 's|^[[:space:]]*\.[[:space:]]*\(/home/[^[:space:]]*\).*|\1|p' "$stage/shell.env" | head -n 1)
+    {
+        echo "# taOS runtime: Qt, LayerShellQt and the taOS libraries are installed under /opt/taos (binaries find them by RUNPATH)."
+        echo "QT_PLUGIN_PATH=/opt/taos/qt/plugins"
+        echo "QML_IMPORT_PATH=/opt/taos/qt/qml"
+        echo "export QT_PLUGIN_PATH QML_IMPORT_PATH"
+        echo "unset LD_LIBRARY_PATH"
+        # the GPU session variables the old environment file set (the Intel session needs them), kept as they were
+        if [ -r "$homesrc" ]; then grep -E '^[[:space:]]*export[[:space:]]+(__EGL_VENDOR_LIBRARY_FILENAMES|MESA_LOADER_DRIVER_OVERRIDE|LIBVA_DRIVER_NAME)=' "$homesrc" || true; fi
+    } >"$stage/runtime.env"
+    awk -v f="$stage/runtime.env" '/^[[:space:]]*\.[[:space:]]+\/home\// { while ((getline l < f) > 0) print l; close(f); next } { print }' "$stage/shell.env" >"$stage/shell.env.new"
+    mv "$stage/shell.env.new" "$stage/shell.env"
+    echo "shell.env no longer sources $homesrc: Qt comes from /opt/taos/qt"
+fi
 put "$stage/shell.env" "$shell_env" 0644
+# The interim sign-in of 2026-12-03 (a copy of libtaosqt in apps/lib/sso-20261203 and a transient user unit that ran
+# taos-session with it) is replaced by the installed taos-session: stop the unit, remove the directory. Only for the real
+# root (a --root dry run neither stops units nor needs to).
+if [ -d "$apps_dir/lib/sso-20261203" ]; then
+    if [ -z "$root" ]; then
+        u=${SUDO_USER:-}
+        if [ -n "$u" ] && [ "$u" != root ] && [ -d "/run/user/$(id -u "$u")" ]; then
+            runuser -u "$u" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$u")" systemctl --user stop taos-session-interim.service 2>/dev/null \
+                && echo "stopped taos-session-interim.service" || echo "taos-session-interim.service was not running"
+        fi
+    fi
+    rm -rf "$apps_dir/lib/sso-20261203"
+    echo "removed $apps_dir/lib/sso-20261203 (the interim sign-in copy)"
+fi
 
 # The install owner's Linux account is linked to their taOS person automatically (the controller reads this
 # root-owned file; see the desktop sign-in socket). Written once, never overwritten, so an update on an
@@ -316,6 +458,23 @@ if [ ! -e "$owner_file" ]; then
     fi
 fi
 echo "TAOS_SHELL_COMPONENTS=\"$components\" in $shell_env"
+
+
+# ---------------------------------------------------------------- 3a. nothing installed may point at a build tree or a home
+bad_rp=""
+for f in "$shell_bin"/* "$apps_dir"/bin/* "$apps_dir"/lib/* ; do
+    [ -f "$f" ] && is_elf "$f" || continue
+    case $f in *.prev*|*.bak*|*.rolledback*) continue ;; esac   # old copies kept beside, never run by name
+    rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
+    case "$rp" in *"/home/"*|*"/tmp/"*) bad_rp="$bad_rp\n  $f: $rp" ;; esac
+done
+if [ "$runtime_staged" -eq 1 ]; then
+    for f in $(find "$R/opt/taos/qt" -type f -name '*.so*'); do
+        rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
+        case "$rp" in *"/home/"*|*"/tmp/"*) bad_rp="$bad_rp\n  $f: $rp" ;; esac
+    done
+fi
+[ -z "$bad_rp" ] || { printf 'install-desktop: installed files whose RUNPATH points into a build directory or a home:%b\n' "$bad_rp" >&2; exit 1; }
 
 # ---------------------------------------------------------------- 3b. what applies how
 apps_changed=$(diff "$stage/apps-before" "$stage/apps-after" 2>/dev/null | sed -n 's/^> [0-9a-f]*  *//p' | tr '\n' ' ')
