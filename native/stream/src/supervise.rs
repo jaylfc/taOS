@@ -196,6 +196,41 @@ fn run(dir: &Path, a: &StartArgs, term: &AtomicBool) -> Result<String, String> {
         ));
     }
 
+    // Blank the physical monitors now that the virtual output is confirmed
+    // active. The restore record (prior_outputs) was written in do_start,
+    // before any change to the desktop; we only disable after the virtual
+    // output works, so the stream always has a way back.
+    if a.blank {
+        let prior = state::read(&state::state_path(dir))?
+            .map(|s| s.prior_outputs)
+            .unwrap_or_default();
+        let layout = sway::get_tree()?;
+        let live = sway::outputs()?;
+        let mut disabled = vec![];
+        for name in &prior {
+            // Never our own virtual output, never another engine's output
+            // (anything not in the record), and never an output that is
+            // already inactive.
+            if name == &out {
+                continue;
+            }
+            if !live.iter().any(|o| &o.name == name && o.active) {
+                continue;
+            }
+            match sway::disable(name) {
+                Ok(()) => disabled.push(name.clone()),
+                Err(e) => {
+                    let _ = restore::restore(dir);
+                    return Err(format!("blank {name}: {e}"));
+                }
+            }
+        }
+        update(dir, |s| {
+            s.blanked = disabled;
+            s.layout = Some(layout);
+        })?;
+    }
+
     let audio = !a.no_audio && media::audio_available();
     let set = Settings {
         width: w.parse().unwrap_or(0),

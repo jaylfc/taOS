@@ -3,6 +3,7 @@
 
 use crate::state::{self, Proc, State};
 use crate::sway;
+use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -89,6 +90,14 @@ pub fn restore(dir: &Path) -> Result<bool, String> {
     for name in &missing {
         eprintln!("taos-cast: output {name} is no longer present; nothing to restore for it");
     }
+    // Put the blanked outputs (and the windows on them) back exactly where they
+    // were: output positions and the output each window was on. taos-cast never
+    // records a layout, so this is a no-op for it.
+    if let Some(layout) = &st.layout {
+        if let Err(e) = apply_layout(layout, st.virtual_output.as_deref()) {
+            errors.push(format!("restore layout: {e}"));
+        }
+    }
     if let Some(v) = &st.virtual_output {
         // Already gone is fine; it is only an error if it is still listed.
         let _ = sway::unplug(v);
@@ -122,5 +131,63 @@ pub fn restore(dir: &Path) -> Result<bool, String> {
         ))
     } else {
         Err(errors.join("; "))
+    }
+}
+
+/// Re-apply a layout snapshot taken before blanking: put each output back at
+/// its recorded position and move each window back to the output it was on.
+fn apply_layout(tree: &Value, virtual_output: Option<&str>) -> Result<(), String> {
+    let mut ops: Vec<(String, i64, i64)> = vec![];
+    let mut wins: Vec<(String, String)> = vec![];
+    collect_layout(tree, None, virtual_output, &mut ops, &mut wins);
+    for (name, x, y) in &ops {
+        sway::command(&format!("output {name} position {x} {y}"))
+            .map_err(|e| format!("position {name}: {e}"))?;
+    }
+    for (app_id, output) in &wins {
+        let safe = app_id.replace('\\', "\\\\").replace('"', "\\\"");
+        sway::command(&format!("[app_id=\"{safe}\"] move output {output}"))
+            .map_err(|e| format!("move {safe} -> {output}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn collect_layout(
+    node: &Value,
+    output: Option<&str>,
+    virtual_output: Option<&str>,
+    ops: &mut Vec<(String, i64, i64)>,
+    wins: &mut Vec<(String, String)>,
+) {
+    let rtype = node.get("type").and_then(Value::as_str);
+    let output = if rtype == Some("output") {
+        let name = node.get("name").and_then(Value::as_str).unwrap_or("");
+        if virtual_output == Some(name) || name.starts_with("__") {
+            // The virtual output is about to be unplugged; __i3 is managed by
+            // sway. Leave both alone.
+            return;
+        }
+        let rect = node.get("rect");
+        let x = rect.and_then(|r| r.pointer("/x")).and_then(Value::as_i64).unwrap_or(0);
+        let y = rect.and_then(|r| r.pointer("/y")).and_then(Value::as_i64).unwrap_or(0);
+        ops.push((name.to_string(), x, y));
+        Some(name)
+    } else {
+        output
+    };
+    if rtype == Some("con") {
+        if let (Some(app), Some(out)) = (node.get("app_id").and_then(Value::as_str), output) {
+            wins.push((app.to_string(), out.to_string()));
+        }
+    }
+    if let Some(nodes) = node.get("nodes").and_then(Value::as_array) {
+        for c in nodes {
+            collect_layout(c, output, virtual_output, ops, wins);
+        }
+    }
+    if let Some(floating) = node.get("floating_nodes").and_then(Value::as_array) {
+        for c in floating {
+            collect_layout(c, output, virtual_output, ops, wins);
+        }
     }
 }

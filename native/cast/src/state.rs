@@ -34,6 +34,14 @@ pub struct State {
     pub url: Option<String>,
     pub code: Option<String>,
     pub input_started_by_us: bool,
+    /// Outputs we blanked while streaming, so status can report them and
+    /// restore can put them back. taos-cast itself never sets it.
+    #[serde(default)]
+    pub blanked: Vec<String>,
+    /// Snapshot of the sway tree taken before blanking, so restore can put
+    /// outputs and windows back exactly. taos-cast never sets it.
+    #[serde(default)]
+    pub layout: Option<serde_json::Value>,
     /// Free-form details a sibling engine (taos-stream) keeps next to the
     /// restore record; taos-cast itself never sets it.
     #[serde(default)]
