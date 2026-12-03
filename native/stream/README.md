@@ -111,11 +111,18 @@ What "never used" covers, and what it does not:
 | No GPU (headless), or `--software` | software `x264enc` |
 | No hardware and no `x264enc` | error: nothing is started |
 
-Every case: constrained baseline, level 3.1, `packetization-mode=1`, no B-frames, keyframe every second,
+Every case: constrained baseline, `packetization-mode=1`, no B-frames, keyframe every second,
 `h264parse`/`rtph264pay` repeat SPS/PPS. Low power VA-API gets constant QP (the spike found CBR needs HuC
-firmware the Intel iGPU in the spike did not report). The hardware paths were NOT exercised (no GPU in the test
-environment): the element names, the `device-path` match for non-default VA devices and the property names
-are from the GStreamer documentation and must be measured on the real machine (M3).
+firmware the Intel iGPU in the spike did not report). VA-API low power was run once on real hardware
+(below). Full VA-API, NVENC and the `device-path` match for non-default VA devices were NOT exercised: their
+element and property names are from the GStreamer documentation.
+
+The H.264 level is whatever the encoder negotiates for the size and rate (never pinned), and an offer that
+states another level is refused. Recorded manual check (2026-12-03, Intel RKL GT1, iHD, `vah264lpenc`, constant QP,
+30 fps): 390x844 negotiates level 3 and 1170x2532 level 5; asking for any other level fails with "Failed to push one
+frame". With the level unpinned, this engine
+streamed a captured screen over WebRTC to a GStreamer receiver on the same machine, 20 s each: 613 frames decoded,
+all non-blank, at 390x844 (`42c01e`) and at 1170x2532 (`42c032`). CI has no GPU, so repeat this by hand when the VA-API path changes.
 
 ## Audio
 
