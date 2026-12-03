@@ -11,8 +11,11 @@ namespace TaosWin {
 // new, close, focus, title, minimise, restore. It diffs the tree after every event, so a minimise (marks and a
 // move to the scratchpad) is one `minimise`, not a burst of raw events.
 // Blocks until `stop` returns true or sway goes away. Returns false when sway could not be reached.
+// `tick`, when given, runs after every wait (an event or the `pollMs` timeout): sway reports no event when a client
+// resizes its own window, so the things that watch for that poll from here.
 bool followWindows(const QString &socketPath, const std::function<void(const WindowEvent &)> &sink,
-                   const std::function<bool()> &stop, QString *error, int pollMs = 500);
+                   const std::function<bool()> &stop, QString *error, int pollMs = 500,
+                   const std::function<void()> &tick = {});
 
 // The always-on helper behind desktop mode: a window that appears on a workspace in desktop mode is floated at a
 // sensible size and cascaded (see newWindowCommands). Runs until `stop` or sway goes away.

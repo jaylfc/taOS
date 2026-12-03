@@ -183,6 +183,30 @@ testing of the three buttons in `sway/input/cursor.c` (`cursor_handle_button`, u
 `scratchpad` hide for minimise, and a test. The cheaper route for web apps is Chromium's own web-app frame (an
 installed app with `--app-id`, or Window Controls Overlay), or a layer-shell controls strip. The strip is built: `taos-frame` (native/shell/frame) gives them a sway title bar with taOS buttons over it.
 
+## What a window does after it opens
+
+Toolkits (Chromium, Electron, GTK, Qt) restore their own size a moment after the first map. The compositor keeps a
+floating window's top left where it is, so a window placed for its first size grew off the bottom and right of the screen
+(measured on a 3840x1200 output: a window placed for 4034x974 that became 3824x1066 sat at x=-97, y=94, exactly half of the
+size difference off in each direction). `taos-window mode-daemon` therefore watches every window it placed for a few seconds:
+when the window resizes itself it is cut to 90 % of the usable area and moved back inside, around where it was
+(`refitSelfResized`). A size the app chose that fits is kept, and a window that was dragged or resized by the person is not
+touched. A window in full size (`taos_full`) follows its workspace's usable area: when the bar or the dock changes size, or
+the app pushes it off the area, it is fitted again (three tries, then it is left). Only one `mode-daemon` runs per
+compositor: a second one exits at once (a lock under `$XDG_RUNTIME_DIR`, gone with the process).
+
+### The app's own maximise button
+
+`xdg_toplevel.set_maximized` / `unset_maximized` of a floating window are ignored by sway, with or without taOS. With the
+carried compositor patch `swayfx-0.6.1-xdg-maximize-request.patch` (see `../../compositor/README.md`) the compositor reports
+them as `window` events (`maximize_request`, `unmaximize_request`, also once at map time for an app that restored
+"maximised") and `mode-daemon` answers: a floating, on-screen window is maximised (`taos-window maximise`, previous
+rectangle kept in `taos_fgeo_`) or restored to exactly that rectangle. The compositor also tells the client it is maximised
+while the window is `taos_full`, so it draws its restore icon. Window buttons of an app that draws none stay with
+`taos-frame`. Minimise from a client needs `scratchpad_minimize yes` (`../../compositor/sway/46-taos-window-minimize.conf`),
+which is safe only on the patched compositor build. Without the compositor patch a client's own maximise button does
+nothing; the dock, the frame buttons and the keyboard (`taos-window maximise`/`full`) work as before.
+
 ## Install
 
 * `taos-window` on PATH (`bin/`), `46-taos-window.conf` to `/usr/share/taos/sway/` and an `include` of it in the sway

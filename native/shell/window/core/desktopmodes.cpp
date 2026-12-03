@@ -204,6 +204,17 @@ QRect placeNewWindow(const Tree &t, const Window &w, const DesktopModes &modes, 
     return inside(r);
 }
 
+QRect refitSelfResized(const QRect &area, const QRect &have, const QRect &applied) {
+    if (!area.isValid() || !have.isValid()) return have;
+    const int maxW = std::max(1, area.width() * 9 / 10), maxH = std::max(1, area.height() * 9 / 10);
+    QRect r(0, 0, std::min(have.width(), maxW), std::min(have.height(), maxH));
+    if (r.size() == have.size() && area.contains(have)) return have;
+    r.moveCenter(applied.isValid() ? applied.center() : have.center());
+    r.moveLeft(std::clamp(r.x(), area.x(), std::max(area.x(), area.x() + area.width() - r.width())));
+    r.moveTop(std::clamp(r.y(), area.y(), std::max(area.y(), area.y() + area.height() - r.height())));
+    return r;
+}
+
 QSize defaultWindowSize(const QRect &a) {
     return QSize(std::clamp(a.width() * 6 / 10, std::min(480, a.width()), std::max(a.width() - 40, 1)),
                  std::clamp(a.height() * 7 / 10, std::min(320, a.height()), std::max(a.height() - 40, 1)));

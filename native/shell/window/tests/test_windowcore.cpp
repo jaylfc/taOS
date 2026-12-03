@@ -776,6 +776,27 @@ private slots:
         QVERIFY(!tx.getTree(&j, &err));
         QVERIFY(err.contains(QLatin1String("cannot connect")));
     }
+
+    void refitAfterASelfResize() {
+        // The usable area of Jay's output: 3824x1066 at (8,48). A window placed centred for 1600x800 that then grows to the full width.
+        const QRect area(8, 48, 3824, 1066);
+        const QRect placed(1120, 181, 1600, 800);
+        // bigger than 90 %: cut to 90 %, kept around the middle of where it was, fully inside
+        const QRect grown(1120, 181, 3824, 1078);
+        const QRect fix = refitSelfResized(area, grown, placed);
+        QCOMPARE(fix.size(), QSize(3441, 959));
+        QVERIFY(area.contains(fix));
+        // a size the app chose that fits is kept; a window that is inside is left alone
+        QCOMPARE(refitSelfResized(area, QRect(500, 150, 1800, 900), placed), QRect(500, 150, 1800, 900));
+        // a sensible size whose top left was for the old size: moved back inside
+        const QRect out = refitSelfResized(area, QRect(2600, 600, 2400, 900), QRect(2600, 600, 600, 400));
+        QVERIFY(area.contains(out));
+        QCOMPARE(out.size(), QSize(2400, 900));
+        // the offset that was measured on the live desktop (x=-97 y=94 3824x1066 on that area) is inside afterwards
+        const QRect live = refitSelfResized(area, QRect(-97, 94, 3824, 1066), QRect(-97, 94, 4034, 974));
+        QVERIFY(area.contains(live));
+        QVERIFY(live.width() <= area.width() * 9 / 10 && live.height() <= area.height() * 9 / 10);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestWindowCore)

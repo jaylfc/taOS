@@ -51,6 +51,8 @@ QString usage()
   remove <app-id> [--purge-data] remove an app; its data is kept unless --purge-data
   run <app-id> [args...]         show the app in the current desktop session
   launchers sync                 rewrite the launcher entries of installed apps
+  buttons sync                   write the desktop theme's window buttons (which ones, which side) into every installed app
+                                 of a running group; says which apps must be restarted to show them
   status                         containers, grants and devices
 exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 incus unavailable, 5 refused, 6 install step failed,
             7 conflict, 8 no desktop session, 9 target not available yet, 10 needs the person's confirmation)"_s;
@@ -240,6 +242,14 @@ int main(int argc, char *argv[])
         return finish(e.run(pos[1], rest), json, [](const QJsonObject &) { return QString(); });
     if (cmd == u"launchers"_s && pos.value(1) == u"sync"_s)
         return finish(e.syncLaunchers(), json, [](const QJsonObject &d) { return u"wrote %1 launcher entries"_s.arg(d.value(u"launchers"_s).toArray().size()); });
+    if (cmd == u"buttons"_s && pos.value(1) == u"sync"_s)
+        return finish(e.buttonLayoutSync(), json, [](const QJsonObject &d) {
+            const QJsonArray rs = d.value(u"restart"_s).toArray();
+            QStringList names;
+            for (const QJsonValue &v : rs) names << v.toString();
+            return u"window buttons \"%1\" written for %2 apps%3"_s.arg(d.value(u"layout"_s).toString()).arg(d.value(u"applied"_s).toArray().size())
+                .arg(names.isEmpty() ? QString() : u"; restart to see them: "_s + names.join(u", "_s));
+        });
     if (cmd == u"status"_s)
         return finish(e.status(), json, [](const QJsonObject &d) {
             QStringList l = {u"incus path: %1; isolation between people: %2"_s.arg(d.value(u"incus_path"_s).toString(), d.value(u"isolation_between_people"_s).toString())};

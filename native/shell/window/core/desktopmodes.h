@@ -58,6 +58,11 @@ struct PlacementMemory {
 // that already has one open on this workspace) is centred on that window.
 QRect placeNewWindow(const Tree &t, const Window &w, const DesktopModes &modes, const QSize &preferred,
                      const PlacementMemory *memory = nullptr);
+// A window that was placed and then resized itself (Chromium, Electron and GTK apps restore their own size a moment after
+// the first map; the compositor keeps the top left where it was put): where it should be now. `have` is what it is now,
+// `applied` what we placed. Never more than 90 % of `area`, kept around the middle of where it was, fully inside `area`.
+// Equal to `have` when nothing needs to change.
+QRect refitSelfResized(const QRect &area, const QRect &have, const QRect &applied);
 // The default size of a window on `area` (the usable area): 60 % x 70 %, never below 480x320 and never the whole area.
 QSize defaultWindowSize(const QRect &area);
 // Where a window of size `want` goes on `area`: its own size when that is a sensible one that fits, else the default

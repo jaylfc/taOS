@@ -1078,6 +1078,77 @@ private slots:
         QCOMPARE(cli({u"move"_s, u"antigravity"_s, u"--to"_s, u"group:dev-apps"_s}).code, 0);
     }
 
+
+    // ---------------------------------------------------------------- window buttons
+
+    QString fakeTheme(const QString &layout)
+    {
+        const QString f = m_tmp.path() + u"/bin/taos-theme"_s;
+        writeFile(f, ("#!/bin/sh\n[ \"$1 $2\" = \"export button-layout\" ] && echo '" + layout + "'\n").toUtf8());
+        QFile::setPermissions(f, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        return f;
+    }
+    void theInterimDecorationLayoutLineIsTakenOverAndOtherKeysStay()
+    {
+        QTemporaryDir t;
+        const QString f3 = t.path() + u"/.config/gtk-3.0/settings.ini"_s;
+        writeFile(f3, "[Settings]\ngtk-decoration-layout=:close\ngtk-font-name=Sans 10\n");   // the interim fix
+        QProcess p;
+        p.start(u"sh"_s, {u"-c"_s, gtkLayoutSettingScript(), u"sh"_s, t.path(), u"close,minimize,maximize:"_s});
+        QVERIFY(p.waitForFinished(20000) && p.exitCode() == 0);
+        QCOMPARE(QString::fromUtf8(readAll(f3)), u"[Settings]\ngtk-decoration-layout=close,minimize,maximize:\ngtk-font-name=Sans 10\n"_s);
+        QCOMPARE(QString::fromUtf8(readAll(t.path() + u"/.config/gtk-4.0/settings.ini"_s)), u"[Settings]\ngtk-decoration-layout=close,minimize,maximize:\n"_s);
+        // the GSettings keyfile Chromium and Electron read: made, then kept in step with other groups and keys untouched
+        const QString kf = t.path() + u"/.config/glib-2.0/settings/keyfile"_s;
+        QCOMPARE(QString::fromUtf8(readAll(kf)), u"[org/gnome/desktop/wm/preferences]\nbutton-layout='close,minimize,maximize:'\n"_s);
+        writeFile(kf, "[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n\n[org/gnome/desktop/wm/preferences]\nbutton-layout=':close'\ntitlebar-font='Sans 11'\n");
+        p.start(u"sh"_s, {u"-c"_s, gtkLayoutSettingScript(), u"sh"_s, t.path(), u":minimize,maximize,close"_s});
+        QVERIFY(p.waitForFinished(20000) && p.exitCode() == 0);
+        QCOMPARE(QString::fromUtf8(readAll(kf)), u"[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n\n[org/gnome/desktop/wm/preferences]\nbutton-layout=':minimize,maximize,close'\ntitlebar-font='Sans 11'\n"_s);
+        writeFile(kf, "[org/gnome/desktop/wm/preferences]\ntitlebar-font='Sans 11'\n");   // the group without the key
+        p.start(u"sh"_s, {u"-c"_s, gtkLayoutSettingScript(), u"sh"_s, t.path(), u"close:"_s});
+        QVERIFY(p.waitForFinished(20000) && p.exitCode() == 0);
+        QCOMPARE(QString::fromUtf8(readAll(kf)), u"[org/gnome/desktop/wm/preferences]\nbutton-layout='close:'\ntitlebar-font='Sans 11'\n"_s);
+        // a file with a section and no such key gets it; running again changes nothing
+        writeFile(f3, "[Settings]\ngtk-font-name=Sans 10\n");
+        for (int i = 0; i < 2; ++i) {
+            p.start(u"sh"_s, {u"-c"_s, gtkLayoutSettingScript(), u"sh"_s, t.path(), u":minimize,maximize,close"_s});
+            QVERIFY(p.waitForFinished(20000) && p.exitCode() == 0);
+        }
+        QCOMPARE(QString::fromUtf8(readAll(f3)), u"[Settings]\ngtk-decoration-layout=:minimize,maximize,close\ngtk-font-name=Sans 10\n"_s);
+    }
+    void everyLaunchWritesTheThemesWindowButtons()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        QMap<QString, QString> env = sessionEnv();
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, env).code, 0);               // no taos-theme: nothing is written, nothing breaks
+        QVERIFY2(!callsLog().contains(u"gtk-layout"_s), qPrintable(callsLog()));
+        env.insert(u"TAOS_THEME_BIN"_s, fakeTheme(u"close,minimize,maximize:"_s));
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, env).code, 0);
+        QVERIFY2(callsLog().contains(u"gtk-layout"_s) && callsLog().contains(u"close,minimize,maximize:"_s) && callsLog().contains(u"/home/taos/apps/chromium"_s), qPrintable(callsLog()));
+        QVERIFY2(callsLog().contains(u"--env GSETTINGS_BACKEND=keyfile"_s), qPrintable(callsLog()));   // Chromium and Electron read GSettings
+    }
+    void buttonsSyncSaysWhichAppsNeedARestart()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        Run none = cli({u"buttons"_s, u"sync"_s, u"--json"_s});
+        QCOMPARE(none.code, 1);                                               // no taos-theme: said, not pretended
+        QVERIFY2(none.last.value(u"error"_s).toString().contains(u"taos-theme"_s), qPrintable(none.raw));
+        const QMap<QString, QString> env = {{u"TAOS_THEME_BIN"_s, fakeTheme(u":minimize,maximize,close"_s)}, {u"FAKE_RUNNING"_s, u"1"_s}};
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run r = cli({u"buttons"_s, u"sync"_s, u"--json"_s}, env);
+        QCOMPARE(r.code, 0);
+        QCOMPARE(r.last.value(u"layout"_s).toString(), u":minimize,maximize,close"_s);
+        QVERIFY2(r.last.value(u"applied"_s).toArray().contains(u"chromium"_s), qPrintable(r.raw));
+        QVERIFY2(r.last.value(u"restart"_s).toArray().contains(u"chromium"_s), qPrintable(r.raw));   // it is running: restart to see them
+        QVERIFY(callsLog().contains(u"gtk-layout"_s));
+        const Run idle = cli({u"buttons"_s, u"sync"_s, u"--json"_s}, {{u"TAOS_THEME_BIN"_s, fakeTheme(u"close:"_s)}});
+        QCOMPARE(idle.code, 0);
+        QVERIFY2(idle.last.value(u"restart"_s).toArray().isEmpty(), qPrintable(idle.raw));            // not running: nothing to restart
+    }
+
     // ---------------------------------------------------------------- appearance
 
     void anAppStartsInTheModeTheDesktopIsIn()
