@@ -50,6 +50,7 @@ WINDOW=300
 HEALTHY_AFTER=60
 GIVEUP_RETRY=${TAOS_SHELL_GIVEUP_RETRY:-300}   # seconds to wait after giving up, then start again
 NOTIFY_CMD=${TAOS_SHELL_NOTIFY_CMD:-notify-send}
+SYSTEMCTL_CMD=${TAOS_SHELL_SYSTEMCTL:-systemctl}
 
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
     STATE_DIR=$XDG_RUNTIME_DIR/taos-shell
@@ -235,6 +236,12 @@ cmd_start() {
             kill "$sp" 2>/dev/null
             n=0
             while kill -0 "$sp" 2>/dev/null && [ "$n" -lt 30 ]; do $SLEEP_REAL 0.1; n=$((n + 1)); done
+        fi
+        # The interim sign-in (a transient user unit, 2026-12-03) runs the same service: never a second one beside it.
+        # native/retire-interim-signin.sh hands over; until then the installed one waits.
+        if [ "$c" = taos-session ] && ${SYSTEMCTL_CMD} --user is-active --quiet taos-session-interim.service 2>/dev/null; then
+            log "$c: the interim sign-in is running; not starting a second one beside it"
+            continue
         fi
         "$SELF" _supervise "$c" &
         log "started $c supervisor (pid $!)"

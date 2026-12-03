@@ -100,6 +100,17 @@ check "a second give-up in the same outage does not notify again" sh -c 'n=$(wc 
     && check "still one notice after two cycles" sh -c 'test "$(wc -l <"$0" | tr -d " ")" = 1' "$T/notified"
 "$SESSION" stop 2>/dev/null
 
+# 1c. no second sign-in service beside the interim one
+mkdir -p "$T/bin2"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "--user is-active --quiet" ] && [ -e "%s/interim-active" ] && exit 0\nexit 3\n' "$T" >"$T/fakesystemctl"; chmod +x "$T/fakesystemctl"
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/taos-session"; chmod +x "$T/bin/taos-session"
+: >"$T/interim-active"
+TAOS_SHELL_COMPONENTS="stubc" TAOS_SHELL_SYSTEMCTL="$T/fakesystemctl" PATH="$T/bin:$PATH" "$SESSION" start 2>"$T/err1c"
+check "taos-session is not started beside the interim unit" grep -q "not starting a second one" "$T/err1c"
+check "no supervisor for taos-session exists" sh -c '! ls "$0"/supervisor-taos-session.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/interim-active"
+
 # 2. crash twice, then run: restarts counted, then stop by pidfile
 echo failtwice >"$T/mode"; reset
 "$SESSION" start 2>"$T/err2"

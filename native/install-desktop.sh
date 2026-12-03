@@ -34,8 +34,8 @@
 #   /etc/taos/sway/config               ONLY the line `$mod+space floating toggle` moves to `$mod+Shift+space`
 #   /etc/taos/shell.env                 TAOS_SHELL_COMPONENTS="taos-bar taos-overview taos-dock taos-launcher taos-frame"
 #                                       (add taos-notifyd with --with-notifyd; off by default until a popup exists)
-# Backups, timestamped, next to what they back up: <dir>.bak-<stamp> for /opt/taos/shell/bin,
-# /opt/taos/apps/bin and /etc/taos/sway.d, and <file>.bak-<stamp> for the two edited files. The last lines
+# Backups, timestamped, in one tree of their own (<root>/opt/taos/backups/<stamp>/<path>): shell/bin, apps/bin and lib, the Qt
+# runtime, sway.d and the edited files, the wrappers, desktop files, icons, the fontconfig drop-in and the shipped themes. The last lines
 # printed are the rollback command.
 set -eu
 umask 022   # the pre-login greeter and every other user read what is installed here
@@ -133,6 +133,12 @@ is_elf() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' ')" = 7f454c4
 setrp() { # <elf> <runpath> [require]: a library or plugin that has no RUNPATH to rewrite is an error (require), never skipped
     cmake "-DFILE=$1" "-DRPATH=$2" ${3:+-DREQUIRE=1} -P "$here/set-runpath.cmake" >/dev/null || die "could not set the runpath of $1 (a file with no RUNPATH cannot be given one)"
 }
+greeter_smoke() { # <greeter binary> <qt dir> <log>: run the demo offscreen with an empty environment
+    env -i HOME="$stage/gh" XDG_RUNTIME_DIR="$stage/gr" QT_QPA_PLATFORM=offscreen QT_PLUGIN_PATH="$2/plugins" \
+        QML_IMPORT_PATH="$2/qml" QT_FORCE_STDERR_LOGGING=1 timeout 5 "$1" --demo >"$3" 2>&1 && return 1   # exiting is a failure
+    [ "$?" -eq 124 ] || return 1
+    ! grep -q -i -E 'is not installed|qml.*error|module .* not|cannot (assign|load)|failed to load|could not (load|find) the Qt platform plugin|ReferenceError|TypeError|plugin .* cannot' "$3"
+}
 rt=$stage/runtime
 mkdir -p "$rt/qt/lib" "$rt/qt/plugins" "$rt/qt/qml" "$rt/apps-lib"
 : >"$rt/elves"
@@ -159,6 +165,9 @@ while read -r l; do
     case $(basename "$l") in libQt6Core.so.6) qt_prefix=$(dirname "$(dirname "$l")") ;; esac
 done <"$rt/libs"
 if [ -n "$qt_prefix" ]; then
+    case $qt_prefix in
+        /usr|/usr/*|/lib|/lib/*|/) die "the binaries link the system Qt ($qt_prefix): the runtime is copied from the Qt prefix they were built against (Qt 6.12), never from the distribution's" ;;
+    esac
     ls_prefix=""
     while read -r l; do
         case $(basename "$l") in libLayerShellQtInterface.so.6) ls_prefix=$(dirname "$(dirname "$(dirname "$l")")") ;; esac
@@ -177,7 +186,7 @@ if [ -n "$qt_prefix" ]; then
     done <"$rt/libs"
     # plugins and QML the shell and apps load (the greeter's set plus Controls, Shapes, Positioning, Test-free)
     for pd in "$qt_prefix" ${ls_prefix:+"$ls_prefix/lib/x86_64-linux-gnu"} ${ls_prefix:+"$ls_prefix"}; do
-        for p in platforms/libqwayland.so wayland-graphics-integration-client/*.so wayland-shell-integration/*.so \
+        for p in platforms/libqwayland.so platforms/libqoffscreen.so wayland-graphics-integration-client/*.so wayland-shell-integration/*.so \
                  wayland-decoration-client/*.so imageformats/libqjpeg.so imageformats/libqpng.so imageformats/libqsvg.so \
                  imageformats/libqgif.so platforminputcontexts/libcomposeplatforminputcontextplugin.so tls/*.so \
                  iconengines/*.so position/*.so; do
@@ -227,6 +236,10 @@ if [ "$runtime_staged" -eq 1 ]; then
     # --check-only proves all of this too. The final layout is built in the stage and loaded the way the desktop will load
     # it: with an EMPTY environment (RUNPATH is not transitive and LD_LIBRARY_PATH may not help), no file may resolve a
     # library outside the layout and the system, and none may be missing.
+    # the layout is a second copy of everything staged: the stage must have room for it (it can be a RAM disk)
+    used_kb=$(du -sk "$rt" "$stage/bin" "$stage/appsbin" | awk '{s += $1} END {print s}')
+    free_kb=$(df -Pk "$stage" | awk 'NR==2 {print $4}')
+    [ "${free_kb:-0}" -ge $((used_kb + 131072)) ] || die "the staging directory has $((free_kb / 1024)) MB free and the layout needs $((used_kb / 1024 + 128)) MB more; set TMPDIR to a disk"
     lay=$stage/layout/opt/taos
     mkdir -p "$lay/shell/bin" "$lay/apps/bin" "$lay/apps/lib" "$lay/qt"
     cp "$stage"/bin/* "$lay/shell/bin/"
@@ -251,19 +264,19 @@ if [ "$runtime_staged" -eq 1 ]; then
     done
     [ -z "$gate_fail" ] || { printf 'install-desktop: the staged runtime does not load with an empty environment; nothing was installed:%b\n' "$gate_fail" >&2; exit 1; }
     echo "ok: every staged binary, library and plugin loads from the final layout with an empty environment"
-    # and the greeter (it loads this runtime before anyone logs in) starts from it
+    # and the greeter (it loads this runtime before anyone logs in) RUNS from it: --version exits before Qt starts, so
+    # it proves nothing. The built-in demo is started offscreen for a few seconds: it must still be running at the end
+    # and must have logged no QML or plugin error.
     gb=$(find_exe "$shell_build" taos-greeter)
     if [ -n "$gb" ]; then
         mkdir -p "$stage/greeter-check/bin" "$stage/gh" "$stage/gr"; chmod 700 "$stage/gr"
         cp "$gb" "$stage/greeter-check/bin/taos-greeter"
         ln -sfn "$lay/qt" "$stage/greeter-check/qt"
         setrp "$stage/greeter-check/bin/taos-greeter" '$ORIGIN/../qt/lib'
-        env -i HOME="$stage/gh" XDG_RUNTIME_DIR="$stage/gr" QT_QPA_PLATFORM=offscreen QT_PLUGIN_PATH="$lay/qt/plugins" \
-            QML_IMPORT_PATH="$lay/qt/qml" "$stage/greeter-check/bin/taos-greeter" --version >"$stage/greeter-version" 2>&1 \
-            || { cat "$stage/greeter-version" >&2; die "the greeter does not start from the staged runtime"; }
-        echo "ok: the greeter starts from the staged runtime ($(head -n 1 "$stage/greeter-version"))"
+        greeter_smoke "$stage/greeter-check/bin/taos-greeter" "$lay/qt" "$stage/greeter-log" || { cat "$stage/greeter-log" >&2; die "the greeter does not run from the staged runtime"; }
+        echo "ok: the greeter ran its demo from the staged runtime for 5 s with no QML or plugin error"
     else
-        echo "note: no taos-greeter in the shell build: the greeter was not started from the staged runtime"
+        echo "note: no taos-greeter in the shell build: the greeter was not run from the staged runtime"
     fi
 fi
 
@@ -363,30 +376,16 @@ else
     { cat "$shell_env_src"; echo "TAOS_SHELL_COMPONENTS=\"$components\""; } >"$stage/shell.env"
 fi
 # A shell.env that sources an environment file under a home (the interim Qt of the build machine) must not survive: the
-# runtime is in /opt/taos/qt now and every binary finds it through its own RUNPATH. The GPU variables that file set stay
-# (written out here); LD_LIBRARY_PATH is NOT set, because it would be searched before RUNPATH.
-if [ "${runtime_staged:-0}" -eq 1 ] && grep -Eq '^[[:space:]]*(\.|source)[[:space:]]+/home/' "$stage/shell.env"; then
-    homesrc=$(sed -n 's#^[[:space:]]*\(\.\|source\)[[:space:]]*\(/home/[^[:space:]]*\).*#\2#p' "$stage/shell.env" | head -n 1)
-    # every variable the old file sets must be one we know how to carry over (a path to the old Qt, or a GPU variable);
-    # anything else would be silently dropped, so refuse and say which
-    [ -r "$homesrc" ] || die "$shell_env sources $homesrc, which cannot be read here, so its variables cannot be carried over (the GPU session variables would be lost). Run the installer on the machine that has it; nothing was installed."
-    if [ -r "$homesrc" ]; then
-        unknown=$(sed -e 's/#.*//' "$homesrc" | grep -E '[A-Za-z_]+=' | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z_0-9]*)=.*/\2/' \
-                  | grep -v -x -E 'Q|P|LD_LIBRARY_PATH|QT_PLUGIN_PATH|QML_IMPORT_PATH|QML2_IMPORT_PATH|__EGL_VENDOR_LIBRARY_FILENAMES|MESA_LOADER_DRIVER_OVERRIDE|LIBVA_DRIVER_NAME' | sort -u | tr '\n' ' ')
-        [ -z "$unknown" ] || die "$homesrc sets variables this installer does not know how to carry over: $unknown. Move them into $shell_env by hand, then run again; nothing was installed."
+# runtime is in /opt/taos/qt now and every binary finds it through its own RUNPATH. native/shell-env-rewrite.sh parses the
+# file with a small fixed grammar and REFUSES whatever it does not understand (quoted or $HOME sourcing, conditional or
+# nested sourcing, several statements, unknown variables, any LD_LIBRARY_PATH): nothing is guessed, nothing is dropped.
+if [ "${runtime_staged:-0}" -eq 1 ]; then
+    sh "$here/shell-env-rewrite.sh" "$stage/shell.env" "$stage/shell.env.rw" || die "$shell_env cannot be carried over to the installed runtime safely (see above); fix it and run again. Nothing was installed."
+    if ! cmp -s "$stage/shell.env" "$stage/shell.env.rw"; then
+        echo "shell.env changes (- old / + new):"
+        diff "$stage/shell.env" "$stage/shell.env.rw" | sed -n 's/^\([<>]\) /  \1 /p' || true
     fi
-    {
-        echo "# taOS runtime: Qt, LayerShellQt and the taOS libraries are installed under /opt/taos (binaries find them by RUNPATH)."
-        echo "QT_PLUGIN_PATH=/opt/taos/qt/plugins"
-        echo "QML_IMPORT_PATH=/opt/taos/qt/qml"
-        echo "export QT_PLUGIN_PATH QML_IMPORT_PATH"
-        echo "unset LD_LIBRARY_PATH"
-        if [ -r "$homesrc" ]; then grep -E '^[[:space:]]*export[[:space:]]+(__EGL_VENDOR_LIBRARY_FILENAMES|MESA_LOADER_DRIVER_OVERRIDE|LIBVA_DRIVER_NAME)=' "$homesrc" || true; fi
-    } >"$stage/runtime.env"
-    awk -v f="$stage/runtime.env" '/^[[:space:]]*(\.|source)[[:space:]]+\/home\// { while ((getline l < f) > 0) print l; close(f); next } { print }' "$stage/shell.env" >"$stage/shell.env.new"
-    mv "$stage/shell.env.new" "$stage/shell.env"
-    echo "shell.env: the line that sources $homesrc is replaced (diff, - old / + new):"
-    diff "$shell_env_src" "$stage/shell.env" | sed -n 's/^\([<>]\) /  \1 /p' || true
+    mv "$stage/shell.env.rw" "$stage/shell.env"
 fi
 # LD_LIBRARY_PATH is searched BEFORE RUNPATH: no file the desktop reads at login may set it, in any form
 ldp=""
@@ -408,8 +407,19 @@ for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme ta
 done
 for d in "$R"/usr/local/share/applications/my.taos.*.desktop; do [ -e "$d" ] && backup_paths="$backup_paths $d"; done
 for n in $themes_shipped; do backup_paths="$backup_paths $themes_dir/$n"; done
+# icons the apps install are named in the rollback too
+for ic in "$here"/apps/icons/hicolor/scalable/apps/*.svg; do [ -e "$ic" ] && backup_paths="$backup_paths $R/usr/local/share/icons/hicolor/scalable/apps/$(basename "$ic")"; done
+for ic in "$here"/apps/icons/hicolor/*/apps/*.png; do
+    [ -e "$ic" ] || continue
+    backup_paths="$backup_paths $R/usr/local/share/icons/hicolor/$(basename "$(dirname "$(dirname "$ic")")")/apps/$(basename "$ic")"
+done
+# Every backup lives in ONE tree of its own (<root>/opt/taos/backups/<stamp>/<path>), never beside what it backs up: a
+# backup next to a theme or a library directory would be scanned as if it were one, and a half-written copy must never
+# look like a complete one. A backup is copied to <name>.part and renamed only when whole.
+bk_root=$R/opt/taos/backups/$stamp
+bk_of() { printf '%s' "$bk_root${1#"$R"}"; }
 rb=$R/opt/taos/desktop-rollback-$stamp.sh
-mkdir -p "$R/etc/taos" "$R/opt/taos"
+mkdir -p "$R/etc/taos" "$R/opt/taos" "$bk_root"
 : >"$stage/backups"
 for pth in $backup_paths; do
     if [ -e "$pth" ]; then echo "saved $pth" >>"$stage/backups"; else echo "absent $pth" >>"$stage/backups"; fi
@@ -417,17 +427,20 @@ done
 {
     echo '#!/bin/sh'
     echo "# Undo install-desktop.sh ($stamp): put the backed-up directories and files back."
-    echo "# Each is copied to a temporary name beside it and swapped in; what is replaced is kept as <name>.rolledback-$stamp."
+    echo "# Only COMPLETE backups are used (an interrupted one is left as <name>.part and ignored). Each is copied to a temporary"
+    echo "# name beside its target and swapped in; what is replaced is kept as <name>.rolledback-<time>. Safe to run twice."
     echo "# Nothing is restarted."
     echo 'set -eu'
+    echo 'rbs=$(date -u +%Y%m%d-%H%M%S)-$$'
     while read -r kind path; do
+        bk=$(bk_of "$path")
         if [ "$kind" = saved ]; then
-            echo "if [ -e '$path.bak-$stamp' ]; then"
-            echo "    rm -rf '$path.rb-$stamp'; cp -a '$path.bak-$stamp' '$path.rb-$stamp'"
-            echo "    if [ -d '$path.rb-$stamp' ] && [ ! -L '$path.rb-$stamp' ]; then [ ! -e '$path' ] || mv '$path' '$path.rolledback-$stamp'; mv '$path.rb-$stamp' '$path'; else mv -f '$path.rb-$stamp' '$path'; fi"
-            echo "else echo 'no backup of $path (the install stopped before it): left as it is'; fi"
+            echo "if [ -e '$bk' ]; then"
+            echo "    rm -rf '$path.rb-'\"\$rbs\"; cp -a '$bk' '$path.rb-'\"\$rbs\""
+            echo "    if [ -d '$path.rb-'\"\$rbs\" ]; then [ ! -e '$path' ] || mv '$path' '$path.rolledback-'\"\$rbs\"; mv '$path.rb-'\"\$rbs\" '$path'; else mv -f '$path.rb-'\"\$rbs\" '$path'; fi"
+            echo "else echo 'no complete backup of $path (the install stopped before it): left as it is'; fi"
         else
-            echo "[ ! -e '$path' ] || mv '$path' '$path.rolledback-$stamp'"
+            echo "[ ! -e '$path' ] || mv '$path' '$path.rolledback-'\"\$rbs\""
         fi
     done <"$stage/backups"
     echo "echo 'rolled back. Run restart-desktop-pieces.sh to start the old pieces.'"
@@ -443,9 +456,13 @@ for tgt in "$R/opt/taos" "$R/usr/local" "$R/etc/taos"; do
 done
 while read -r kind path; do
     [ "$kind" = saved ] || continue
-    cp -a "$path" "$path.bak-$stamp"
+    bk=$(bk_of "$path")
+    mkdir -p "$(dirname "$bk")"
+    rm -rf "$bk.part" "$bk"
+    cp -a "$path" "$bk.part"
+    mv "$bk.part" "$bk"
 done <"$stage/backups"
-echo "backups made; rollback script: $rb"
+echo "backups made in $bk_root; rollback script: $rb"
 
 # ---------------------------------------------------------------- 3. install
 changes="$stage/changes"
@@ -562,7 +579,7 @@ echo "TAOS_SHELL_COMPONENTS=\"$components\" in $shell_env"
 
 # modes and owners: what the pre-login greeter and every other user read must be readable by them, owned by root
 for d in "$R/opt/taos/qt" "$apps_dir" "$shell_bin" "$themes_dir" "$sway_d"; do
-    [ -e "$d" ] || continue
+    [ -e "$d" ] && [ ! -L "$d" ] || continue   # never chmod through a symlink
     chmod -R u=rwX,go=rX "$d"
     if [ "$(id -u)" -eq 0 ]; then chown -R root:root "$d"; fi
 done
