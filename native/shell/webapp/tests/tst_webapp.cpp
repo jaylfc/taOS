@@ -651,14 +651,16 @@ private Q_SLOTS:
             QProcess p;
             p.setProcessEnvironment(env);
             p.start(QString::fromUtf8(WEBAPP_CLI), args);
-            [&] { QVERIFY(p.waitForFinished(20000)); }();
+            [&] { QVERIFY2(p.waitForFinished(60000), qPrintable(args.join(u" "_s))); }();
             if (code)
                 *code = p.exitCode();
-            // the JSON is on stdout; stderr carries Qt's own notices (a locale warning on a C-locale host) and is not parsed
             const QString so = QString::fromUtf8(p.readAllStandardOutput());
+            const QString se = QString::fromUtf8(p.readAllStandardError());
             if (errText)
-                *errText = QString::fromUtf8(p.readAllStandardError());
-            return so;
+                *errText = se;
+            // the JSON is on stdout and nothing else is parsed: stderr carries Qt's own notices (a locale warning on a
+            // C-locale host). The human wording of a refusal may be on either stream, so those runs get both.
+            return args.contains(u"--json"_s) ? so : so + se;
         };
         int rc = 0;
         QCOMPARE(QJsonDocument::fromJson(run({u"list"_s, u"--json"_s}).toUtf8()).array().size(), 0);

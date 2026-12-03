@@ -369,6 +369,7 @@ if [ "${runtime_staged:-0}" -eq 1 ] && grep -Eq '^[[:space:]]*(\.|source)[[:spac
     homesrc=$(sed -n 's#^[[:space:]]*\(\.\|source\)[[:space:]]*\(/home/[^[:space:]]*\).*#\2#p' "$stage/shell.env" | head -n 1)
     # every variable the old file sets must be one we know how to carry over (a path to the old Qt, or a GPU variable);
     # anything else would be silently dropped, so refuse and say which
+    [ -r "$homesrc" ] || die "$shell_env sources $homesrc, which cannot be read here, so its variables cannot be carried over (the GPU session variables would be lost). Run the installer on the machine that has it; nothing was installed."
     if [ -r "$homesrc" ]; then
         unknown=$(sed -e 's/#.*//' "$homesrc" | grep -E '[A-Za-z_]+=' | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z_0-9]*)=.*/\2/' \
                   | grep -v -x -E 'Q|P|LD_LIBRARY_PATH|QT_PLUGIN_PATH|QML_IMPORT_PATH|QML2_IMPORT_PATH|__EGL_VENDOR_LIBRARY_FILENAMES|MESA_LOADER_DRIVER_OVERRIDE|LIBVA_DRIVER_NAME' | sort -u | tr '\n' ' ')
