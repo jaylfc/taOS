@@ -75,7 +75,7 @@ Item {
                 TaosCombo {
                     id: variantBox
                     objectName: "variantBox"
-                    Layout.preferredWidth: 360
+                    Layout.fillWidth: true; Layout.maximumWidth: 360   // never wider than the page (a phone-width window)
                     model: page.e.modelVariants ? [{ id: "", label: qsTr("Best for this device (automatic)") }].concat(page.e.modelVariants.map(v => ({ id: v.id, label: v.name + (v.sizeText ? "  " + v.sizeText : "") + (v.fitText ? "  ·  " + v.fitText : "") }))) : []
                     textRole: "label"
                     onActivated: (i) => page.variant = model[i].id

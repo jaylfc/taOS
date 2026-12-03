@@ -7,6 +7,8 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QProcess>
+
+#include "applaunch.h"
 #include <QProcessEnvironment>
 
 using namespace Qt::StringLiterals;
@@ -209,7 +211,7 @@ void ContainerAppsService::remove(const QString &id, bool purgeData)
 
 bool ContainerAppsService::open(const QString &id, const QStringList &args)
 {
-    return QProcess::startDetached(program(), QStringList{u"run"_s, id} + args);
+    return taos::launchApp(program(), QStringList{u"run"_s, id} + args);   // the shared launch helper: never a layer surface
 }
 
 } // namespace Taos::Store

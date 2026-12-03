@@ -19,7 +19,10 @@ C.ItemDelegate {
     property Component trailing: null
     signal open()
 
-    implicitHeight: 292
+    // The card is as tall as what is in it: the banner (which grows with the card, up to a limit), then the body. A fixed
+    // height let a wide card's taller banner push the body out of the card and over the shelf below.
+    readonly property real bannerHeight: Math.min(Math.round(width * 0.40), 168)
+    implicitHeight: bannerHeight + 2 + body.implicitHeight + Look.space3 * 2
     padding: 0
     topPadding: 0; bottomPadding: 0
     hoverEnabled: true
@@ -43,7 +46,7 @@ C.ItemDelegate {
         spacing: 0
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(root.width * 0.40)
+            Layout.preferredHeight: root.bannerHeight
             Layout.margins: 1
             CoverArt {
                 anchors.fill: parent
@@ -76,6 +79,7 @@ C.ItemDelegate {
             }
         }
         ColumnLayout {
+            id: body
             Layout.fillWidth: true; Layout.fillHeight: true
             Layout.leftMargin: Look.space4; Layout.rightMargin: Look.space4; Layout.topMargin: Look.space3; Layout.bottomMargin: Look.space3
             spacing: Look.space2
@@ -91,8 +95,10 @@ C.ItemDelegate {
                                font.pixelSize: Look.small; color: Look.textSecondary }
                 }
             }
+            FontMetrics { id: descMetrics; font.family: Look.family; font.pixelSize: Look.body }
             TaosText {
-                Layout.fillWidth: true; Layout.fillHeight: true
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.ceil(descMetrics.height * 1.2) * 3   // three lines are always reserved, whatever the text
                 text: root.description
                 wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; lineHeight: 1.2
                 font.pixelSize: Look.body; color: Look.textSecondary

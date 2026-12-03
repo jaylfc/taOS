@@ -47,6 +47,70 @@ void writeFile(const QString &p, const QByteArray &d)
     f.open(QIODevice::WriteOnly);
     f.write(d);
 }
+
+// ---- layout geometry: the item tree of a page must hold no two overlapping texts or cards and nothing outside its card
+bool isText(QQuickItem *i) { return i->inherits("QQuickText") && i->isVisible() && !i->property("text").toString().isEmpty() && i->width() > 0 && i->height() > 0; }
+bool isCard(QQuickItem *i)
+{
+    const QString n = i->objectName();
+    return i->isVisible() && i->width() > 0 && (n.startsWith(u"disc-"_s) || n.startsWith(u"row-"_s)) && i->inherits("QQuickItem") && QString::fromLatin1(i->metaObject()->className()).contains(u"ItemDelegate"_s);
+}
+bool isInside(QQuickItem *i, QQuickItem *anc)
+{
+    for (QQuickItem *p = i; p; p = p->parentItem())
+        if (p == anc)
+            return true;
+    return false;
+}
+// inside a row that scrolls sideways on purpose (the section pills of a narrow window)
+bool inSidewaysScroller(QQuickItem *i)
+{
+    for (QQuickItem *p = i->parentItem(); p; p = p->parentItem())
+        if (p->inherits("QQuickFlickable") && p->property("contentWidth").toReal() > p->width() + 1)
+            return true;
+    return false;
+}
+// the painted box of a text: the item's width, the height its lines take
+QRectF textBox(QQuickItem *t, QQuickItem *root)
+{
+    const QRectF r = t->mapRectToItem(root, QRectF(0, 0, t->width(), qMin(t->height(), t->property("contentHeight").toReal())));
+    return r;
+}
+QString layoutProblems(QQuickWindow *w)
+{
+    QQuickItem *root = w->contentItem();
+    QStringList bad;
+    const auto texts = findItems(root, isText);
+    const auto cards = findItems(root, isCard);
+    const auto nameOf = [](QQuickItem *i) { return i->objectName().isEmpty() ? i->property("text").toString().left(24) : i->objectName(); };
+    for (int a = 0; a < texts.size(); ++a) {
+        const QRectF ra = textBox(texts[a], root);
+        if ((ra.right() > w->width() + 1 || ra.left() < -1) && !inSidewaysScroller(texts[a]))
+            bad << u"text '%1' leaves the window"_s.arg(nameOf(texts[a]));
+        for (int b = a + 1; b < texts.size(); ++b) {
+            const QRectF i = ra.intersected(textBox(texts[b], root));
+            if (i.width() > 1 && i.height() > 1)
+                bad << u"texts '%1' and '%2' overlap by %3x%4"_s.arg(texts[a]->property("text").toString().left(24), texts[b]->property("text").toString().left(24)).arg(i.width()).arg(i.height());
+        }
+        for (QQuickItem *c : cards) {
+            const QRectF rc = c->mapRectToItem(root, QRectF(0, 0, c->width(), c->height()));
+            const QRectF i = ra.intersected(rc);
+            const bool mine = isInside(texts[a], c);
+            if (mine && (ra.bottom() > rc.bottom() + 1 || ra.right() > rc.right() + 1))
+                bad << u"text '%1' is clipped by its card '%2' (text bottom %3, card bottom %4)"_s.arg(texts[a]->property("text").toString().left(24), c->objectName()).arg(ra.bottom()).arg(rc.bottom());
+            if (!mine && i.width() > 1 && i.height() > 1)
+                bad << u"text '%1' sits over card '%2'"_s.arg(texts[a]->property("text").toString().left(24), c->objectName());
+        }
+    }
+    for (int a = 0; a < cards.size(); ++a)
+        for (int b = a + 1; b < cards.size(); ++b) {
+            const QRectF i = cards[a]->mapRectToItem(root, QRectF(0, 0, cards[a]->width(), cards[a]->height()))
+                                 .intersected(cards[b]->mapRectToItem(root, QRectF(0, 0, cards[b]->width(), cards[b]->height())));
+            if (i.width() > 1 && i.height() > 1)
+                bad << u"cards '%1' and '%2' overlap"_s.arg(cards[a]->objectName(), cards[b]->objectName());
+        }
+    return bad.mid(0, 12).join(u"; "_s);
+}
 } // namespace
 
 class TstStoreUi : public QObject
@@ -441,6 +505,39 @@ private Q_SLOTS:
         search->setProperty("text", u"youtube"_s);
         QVERIFY(waitFor([this] { return byName(m_win, u"row-youtube"_s) != nullptr && byName(m_win, u"row-youtube-music"_s) != nullptr; }));
         QVERIFY(!byName(m_win, u"row-searxng"_s) || !byName(m_win, u"row-searxng"_s)->isVisible());
+    }
+
+    // The same class of fault the owner saw between two shelves: fixed heights against content that grows with the window.
+    // Every page, at phone to ultra-wide sizes: no two texts or cards overlap, nothing leaves its card.
+    void no_text_or_card_overlaps_or_is_clipped_at_any_size()
+    {
+        open(true);
+        QVERIFY(waitFor([this] { return m_win->property("engine").value<QObject *>()->property("loaded").toBool(); }));
+        QVERIFY(waitFor([this] { return byName(m_win, u"disc-youtube"_s) != nullptr; }));
+        const QList<QSize> sizes = {{360, 700}, {430, 900}, {720, 600}, {1120, 740}, {1500, 950}, {1920, 1080}, {2560, 1440}, {3840, 1200}};
+        struct Page { QString section, detail, query; };
+        const QList<Page> pages = {{u"discover"_s, {}, {}}, {u"apps"_s, {}, {}}, {u"models"_s, {}, {}}, {u"webapps"_s, {}, {}}, {u"themes"_s, {}, {}},
+                                   {u"installed"_s, {}, {}}, {u"updates"_s, {}, {}}, {u"discover"_s, {}, u"search"_s}, {u"discover"_s, u"youtube"_s, {}},
+                                   {u"apps"_s, u"searxng"_s, {}}, {u"models"_s, u"qwen3-8b"_s, {}}};
+        QStringList failures;
+        for (const QSize &sz : sizes)
+            for (const Page &p : pages) {
+                m_win->resize(sz);
+                m_win->setProperty("query", QString());
+                m_win->setProperty("section", p.section);
+                m_win->setProperty("detailId", p.detail);
+                if (!p.query.isEmpty())
+                    m_win->setProperty("query", p.query);
+                QTest::qWait(250);
+                const QString bad = layoutProblems(m_win);
+                if (!bad.isEmpty())
+                    failures << u"%1x%2 %3/%4/%5: %6"_s.arg(sz.width()).arg(sz.height()).arg(p.section, p.detail, p.query, bad);
+                if (const QString dir = qEnvironmentVariable("TAOS_TEST_SHOTS"); !dir.isEmpty() && p.detail.isEmpty() && p.query.isEmpty() && (p.section == u"discover"_s || p.section == u"apps"_s)) {
+                    QDir().mkpath(dir);
+                    m_win->grabWindow().save(u"%1/%2-%3x%4.png"_s.arg(dir, p.section).arg(sz.width()).arg(sz.height()));
+                }
+            }
+        QVERIFY2(failures.isEmpty(), qPrintable(u"\n"_s + failures.mid(0, 40).join(u"\n"_s) + u"\n(%1 failing pages)"_s.arg(failures.size())));
     }
 };
 

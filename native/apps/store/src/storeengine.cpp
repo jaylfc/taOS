@@ -10,6 +10,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+
+#include "applaunch.h"
 #include <QUrl>
 #include <QtQml/qqml.h>
 
@@ -1015,7 +1017,7 @@ bool StoreEngine::open(const QString &id)
         return false;
     }
     if (e.value(u"kind"_s).toString() == u"agent"_s) {
-        if (QProcess::startDetached(u"taos-agents"_s, {}))
+        if (taos::launchApp(u"taos-agents"_s, {}))
             return true;
         Q_EMIT toast(tr("The Agents app is not installed."));
         return false;

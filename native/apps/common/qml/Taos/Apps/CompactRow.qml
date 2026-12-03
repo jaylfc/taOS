@@ -15,7 +15,7 @@ C.ItemDelegate {
     property Component trailing: null
     signal open()
 
-    implicitHeight: 64
+    implicitHeight: Math.max(64, row.implicitHeight + Look.space3)   // never shorter than its content (large type)
     padding: 0
     topPadding: 0; bottomPadding: 0
     hoverEnabled: true
@@ -35,6 +35,7 @@ C.ItemDelegate {
         Behavior on color { ColorAnimation { duration: Look.fast; easing.type: Look.ease } }
     }
     contentItem: RowLayout {
+        id: row
         spacing: Look.space3
         AppTile { Layout.leftMargin: Look.space3; name: root.name; letter: root.letter; iconUrl: root.iconUrl; size: 46 }
         ColumnLayout {
