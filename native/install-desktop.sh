@@ -176,12 +176,19 @@ if [ -n "$qt_prefix" ]; then
         done
     done
     rm -rf "$rt/qt/qml/QtQml/XmlListModel"
-    rm -rf "$rt/qt/qml/QtQuick"/{Pdf,Scene2D,Scene3D,Designer,tooling,Studio*,VirtualKeyboard} 2>/dev/null || true
+    for x in Pdf Scene2D Scene3D Designer tooling VirtualKeyboard; do rm -rf "$rt/qt/qml/QtQuick/$x"; done
+    rm -rf "$rt"/qt/qml/QtQuick/Studio*
     # libraries the plugins and QML plug-ins need beyond the binaries' own
     for f in $(find "$rt/qt/plugins" "$rt/qt/qml" -name '*.so'); do
         env -u LD_LIBRARY_PATH LD_LIBRARY_PATH="$qt_prefix/lib${ls_prefix:+:$ls_prefix/lib/x86_64-linux-gnu}" ldd "$f" 2>/dev/null | awk '/=>/ {print $3}' | while read -r l; do
             case $l in "$qt_prefix"/lib/*|"${ls_prefix:-/nonexistent}"/*) cp -aLn "$l" "$rt/qt/lib/" ;; esac
         done
+    done
+    # a plugin whose own libraries are not part of this runtime is not part of it either (it could never load)
+    for f in $(find "$rt/qt/plugins" "$rt/qt/qml" -name '*.so'); do
+        if env -u LD_LIBRARY_PATH LD_LIBRARY_PATH="$rt/qt/lib" ldd "$f" 2>/dev/null | grep -q 'not found'; then
+            rm -f "$f"; echo "note: left out $(basename "$f"): it needs a library that is not in the runtime"
+        fi
     done
     # nothing under the runtime may point anywhere but at itself
     for f in $(find "$rt/qt" "$rt/apps-lib" -type f -name '*.so*'); do
