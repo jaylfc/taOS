@@ -541,6 +541,12 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
         taos_username = body.get("taos_username") or (user or {}).get("username") or "owner"
         taos_email = body.get("taos_email") or (user or {}).get("email") or ""
         installer = LXCInstaller()
+        # Extract GPU PCI addresses from request body (owner's choice at install time)
+        gpu_pci_addresses = body.get("gpu_pci_addresses")
+        if gpu_pci_addresses is not None and not isinstance(gpu_pci_addresses, list):
+            return JSONResponse(
+                {"error": "gpu_pci_addresses must be a list of strings"}, status_code=400
+            )
         try:
             result = await installer.install(
                 app_id, install_config,
@@ -548,6 +554,7 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
                 taos_username=taos_username,
                 taos_email=taos_email,
                 target_remote=_target_remote,
+                gpu_pci_addresses=gpu_pci_addresses,
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)

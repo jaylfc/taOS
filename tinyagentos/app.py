@@ -2094,20 +2094,18 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await agent_registry_store.close()
         await github_identities_store.close()
         await github_app_installations.close()
-        # Backstop: close any aiosqlite-backed store still open on app.state.
-        # An unclosed BaseStore leaves a NON-daemon connection worker thread
-        # alive, which blocks Python's threading._shutdown() until systemd
-        # SIGKILLs at the 45s stop timeout (this was the real restart-hang;
-        # github_identities was the omission). close() is idempotent, so this
-        # never double-closes and catches any future store we forget to list.
-        from tinyagentos.base_store import BaseStore as _BaseStore
+        # Backstop: close every aiosqlite-backed store opened during this
+        # lifespan. Stores register themselves in BaseStore.init, so this
+        # covers stores wired to app.state as well as any store opened outside
+        # it -- no idle connection worker thread outlives the app. close() is
+        # idempotent, so explicit closes above are harmless no-ops here.
+        from tinyagentos.base_store import open_stores as _open_stores
 
-        for _name, _obj in list(vars(app.state).items()):
-            if isinstance(_obj, _BaseStore):
-                try:
-                    await _obj.close()
-                except Exception:
-                    logger.debug("shutdown: close failed for app.state.%s", _name, exc_info=True)
+        for _store in list(_open_stores()):
+            try:
+                await _store.close()
+            except Exception:
+                logger.debug("shutdown: close failed for %s", type(_store).__name__, exc_info=True)
 
     @asynccontextmanager
     async def _lifespan_releasing_archive(app: FastAPI):

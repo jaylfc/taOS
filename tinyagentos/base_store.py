@@ -1,8 +1,22 @@
 from __future__ import annotations
 
 import sqlite3
+import weakref
 from enum import Enum
 from pathlib import Path
+
+# Every BaseStore that successfully opens a connection registers itself here so
+# the controller shutdown backstop can close them all, including stores that
+# were never attached to app.state. WeakSet lets short-lived stores drop out
+# once they are garbage collected; close() is idempotent so a store that was
+# already closed is a harmless no-op here.
+_REGISTERED_STORES: "weakref.WeakSet[BaseStore]" = weakref.WeakSet()
+
+
+def open_stores() -> list["BaseStore"]:
+    """Snapshot of every BaseStore that opened a connection and has not been
+    garbage collected. Used by the lifespan shutdown backstop."""
+    return list(_REGISTERED_STORES)
 
 
 class Engine(Enum):
@@ -88,6 +102,7 @@ class BaseStore:
 
         connect_kwargs = {"isolation_level": None} if self.AUTOCOMMIT else {}
         self._db = await aiosqlite.connect(str(self.db_path), **connect_kwargs)
+        _REGISTERED_STORES.add(self)
         await apply_wal_pragmas_async(self._db)
         if self.SCHEMA:
             await self._db.executescript(self.SCHEMA)
