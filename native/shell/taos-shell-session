@@ -20,7 +20,8 @@
 #
 # A component that exits non-zero is restarted after 1 s, 2 s, 5 s, then every
 # 30 s. After 10 failures within 5 minutes the supervisor gives up, says so on
-# stderr and leaves a `<name>.gaveup` marker. A component that exits 0 is not
+# stderr, tells the person with a notification, leaves a `<name>.gaveup` marker
+# and tries again after 5 minutes (TAOS_SHELL_GIVEUP_RETRY). A component that exits 0 is not
 # restarted.
 
 set -u
@@ -47,6 +48,8 @@ BACKOFF_STEPS="1 2 5 30"
 MAX_FAILS=10
 WINDOW=300
 HEALTHY_AFTER=60
+GIVEUP_RETRY=${TAOS_SHELL_GIVEUP_RETRY:-300}   # seconds to wait after giving up, then start again
+NOTIFY_CMD=${TAOS_SHELL_NOTIFY_CMD:-notify-send}
 
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
     STATE_DIR=$XDG_RUNTIME_DIR/taos-shell
@@ -170,7 +173,20 @@ supervise() {
         if [ "$count" -ge "$MAX_FAILS" ]; then
             log "$name failed $count times within $WINDOW s (last exit $rc); giving up"
             : >"$STATE_DIR/$name.gaveup"
-            break
+            # Tell the person (best effort: no notification service must never stop the supervisor), then wait and try
+            # again: a component that crashed in a bad moment (a library being updated, the GPU busy) comes back by itself.
+            # shellcheck disable=SC2086
+            ${NOTIFY_CMD} -a taOS "A part of the desktop stopped" "$name kept failing, so it was stopped. taOS will try it again in $((GIVEUP_RETRY / 60 > 0 ? GIVEUP_RETRY / 60 : 1)) minute(s)." >/dev/null 2>&1 || true
+            "$SLEEP_REAL" "$GIVEUP_RETRY" &
+            child=$!
+            wait "$child" 2>/dev/null
+            while kill -0 "$child" 2>/dev/null; do wait "$child" 2>/dev/null; done
+            child=""
+            [ "$stopping" -eq 0 ] || break
+            rm -f "$STATE_DIR/$name.gaveup"
+            fails=""; idx=0
+            log "$name: retrying after giving up"
+            continue
         fi
         i=0
         delay=30
