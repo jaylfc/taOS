@@ -29,6 +29,7 @@ class Ticket:
     exp: int          # unix seconds
     jti: str          # uuid4 hex, 32 chars
     worker_url: str
+    user_id: str = ""  # the person who launched it; "" on a legacy single-password install
 
 
 def _sign(payload: bytes, key: bytes) -> bytes:
@@ -42,6 +43,7 @@ def mint_ticket(
     signing_key: bytes,
     worker_url: str,
     ttl: int = 30,
+    user_id: str = "",
 ) -> tuple[Ticket, str]:
     """Mint a signed ticket. Returns (Ticket, base64url-encoded token string)."""
     if len(signing_key) < 32:
@@ -55,6 +57,7 @@ def mint_ticket(
         exp=exp,
         jti=jti,
         worker_url=worker_url,
+        user_id=user_id,
     )
     payload = json.dumps(
         {
@@ -64,6 +67,7 @@ def mint_ticket(
             "exp": ticket.exp,
             "jti": ticket.jti,
             "worker_url": ticket.worker_url,
+            "uid": ticket.user_id,
         },
         separators=(",", ":"),
     ).encode()
@@ -121,6 +125,7 @@ def validate_ticket(
         exp=data["exp"],
         jti=jti,
         worker_url=data["worker_url"],
+        user_id=data.get("uid", ""),
     )
 
 

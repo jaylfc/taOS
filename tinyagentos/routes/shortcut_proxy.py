@@ -309,6 +309,7 @@ def _json_error(message: str, status_code: int):
 
 @router.get("/redeem")
 async def redeem_ticket(
+    request: Request,
     t: str = Query(..., description="Base64url-encoded HMAC ticket"),
 ) -> RedirectResponse:
     """Validate ticket, set session cookie, redirect to the shortcut endpoint."""
@@ -332,6 +333,14 @@ async def redeem_ticket(
         else:
             detail = "invalid ticket"
         raise HTTPException(status_code=401, detail=detail) from exc
+
+    # The ticket was minted for one person: only their signed-in session may
+    # turn it into a PTY/dashboard session, so a leaked link is not enough.
+    if ticket.user_id:
+        auth = getattr(request.app.state, "auth", None)
+        uid = auth.validate_session_for_request(request) if auth is not None else None
+        if uid != ticket.user_id:
+            raise HTTPException(status_code=403, detail="ticket belongs to another user")
 
     session_id = _new_session(
         agent_id=ticket.agent_id,
