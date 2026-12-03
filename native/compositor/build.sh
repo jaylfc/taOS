@@ -49,6 +49,7 @@ COMPONENTS=(
 # Each is applied with `patch -p1` right after the tarball is unpacked; a checksum mismatch stops the build.
 PATCHES=(
 "swayfx|patches/swayfx-0.6.1-minimize-registration.patch|bb4eeb5cb6cd6f95956a816c9669a3fed0909d4b9b44ff7585036d5f748c267c"
+"swayfx|patches/swayfx-0.6.1-xdg-maximize-request.patch|5b11872f847e3ced4752aad246eaa82577754e0737c8b0be5d30b9f0bf41d53e"
 )
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

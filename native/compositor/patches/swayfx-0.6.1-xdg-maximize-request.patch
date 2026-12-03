@@ -1,0 +1,91 @@
+--- a/sway/desktop/xdg_shell.c
++++ b/sway/desktop/xdg_shell.c
+@@ -12,6 +12,7 @@
+ #include "sway/input/cursor.h"
+ #include "sway/input/input-manager.h"
+ #include "sway/input/seat.h"
++#include "sway/ipc-server.h"
+ #include "sway/output.h"
+ #include "sway/tree/arrange.h"
+ #include "sway/tree/container.h"
+@@ -390,6 +391,14 @@
+ 		return;
+ 	}
+ 	wlr_xdg_surface_schedule_configure(toplevel->base);
++	// taOS: sway leaves the size of a floating window alone, so the maximise button of a client, a double click on its
++	// title bar and its restored state did nothing. Say what it asked for on the IPC (a `window` event with change
++	// maximize_request or unmaximize_request); `taos-window mode-daemon` answers by maximising or restoring the window.
++	struct sway_container *con = xdg_shell_view->view.container;
++	if (con) {
++		ipc_event_window(con, toplevel->requested.maximized ?
++				"maximize_request" : "unmaximize_request");
++	}
+ }
+ 
+ static void handle_request_minimize(struct wl_listener *listener, void *data) {
+@@ -536,6 +545,11 @@
+ 	wl_signal_add(&toplevel->events.request_minimize,
+ 			&xdg_shell_view->request_minimize);
+ 
++	// taOS: a client that was maximised when it closed asks again before it maps, when sway ignores the request.
++	if (toplevel->requested.maximized && view->container) {
++		ipc_event_window(view->container, "maximize_request");
++	}
++
+ 	xdg_shell_view->request_fullscreen.notify = handle_request_fullscreen;
+ 	wl_signal_add(&toplevel->events.request_fullscreen,
+ 			&xdg_shell_view->request_fullscreen);
+--- a/sway/tree/view.c
++++ b/sway/tree/view.c
+@@ -1368,3 +1368,12 @@
+ 		wlr_scene_node_for_each_buffer(node, send_frame_done_iterator, &when);
+ 	}
+ }
++
++void view_sync_taos_maximized(struct sway_container *con) {
++	if (!con || !con->view || con->view->type != SWAY_VIEW_XDG_SHELL ||
++			!con->view->wlr_xdg_toplevel || !container_is_floating(con)) {
++		return;
++	}
++	bool full = container_has_mark(con, "taos_full");
++	wlr_xdg_toplevel_set_maximized(con->view->wlr_xdg_toplevel, full);
++}
+--- a/sway/tree/container.c
++++ b/sway/tree/container.c
+@@ -1719,6 +1719,7 @@
+ 			list_del(con->marks, i);
+ 			container_update_marks(con);
+ 			ipc_event_window(con, "mark");
++			view_sync_taos_maximized(con);
+ 			return true;
+ 		}
+ 	}
+@@ -1731,6 +1732,7 @@
+ 	}
+ 	con->marks->length = 0;
+ 	ipc_event_window(con, "mark");
++	view_sync_taos_maximized(con);
+ }
+ 
+ bool container_has_mark(struct sway_container *con, char *mark) {
+@@ -1746,6 +1748,7 @@
+ void container_add_mark(struct sway_container *con, char *mark) {
+ 	list_add(con->marks, strdup(mark));
+ 	ipc_event_window(con, "mark");
++	view_sync_taos_maximized(con);
+ }
+ 
+ void container_raise_floating(struct sway_container *con) {
+--- a/include/sway/tree/view.h
++++ b/include/sway/tree/view.h
+@@ -294,6 +294,10 @@
+ 
+ void view_set_tiled(struct sway_view *view, bool tiled);
+ 
++// taOS: tell an xdg-shell client whether its floating window is maximised: it is while it carries the taos_full mark
++// (set by `taos-window maximise`). Lets the client draw its restore icon and drop its shadow and round corners.
++void view_sync_taos_maximized(struct sway_container *con);
++
+ void view_close(struct sway_view *view);
+ 
+ void view_close_popups(struct sway_view *view);

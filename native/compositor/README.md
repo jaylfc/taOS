@@ -65,6 +65,18 @@ option when the request arrives, and guards the removal with `.notify`. With the
 under any reload. `sway/46-taos-window-minimize.conf` turns the option on; install it only after the patched
 compositor is running. Needs the `patch` tool at build time.
 
+`patches/swayfx-0.6.1-xdg-maximize-request.patch` (applied second) makes a client's own maximise work. Sway answers
+`xdg_toplevel.set_maximized` and `unset_maximized` of a floating window with a bare configure, so the maximise button of a
+client drawn title bar, a double click on it and an app that restores "I was maximised" did nothing, and the client was
+never told it is maximised (no restore icon). The patch (a) emits a `window` IPC event with change `maximize_request` or
+`unmaximize_request` when a mapped client asks, and once at map time when it asked before mapping (sway drops that request),
+and (b) sends `set_maximized` to the client while its floating window carries the `taos_full` mark, which
+`taos-window maximise` sets and `restore` removes. Nothing else changes: without `taos-window mode-daemon` listening, the
+compositor behaves as before. `taos-window mode-daemon` answers the events (see `../shell/window/README.md`). X11 windows
+are not covered. Needs the carried compositor to be rebuilt and installed, and the session restarted to run it: a compositor
+cannot be replaced under a running session. The window helper side (settling late resizes, keeping maximised windows on the
+usable area) needs no compositor change.
+
 ## Install
 
 As root, on the target machine:
