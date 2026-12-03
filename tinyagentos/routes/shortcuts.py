@@ -52,6 +52,13 @@ async def list_shortcuts(
     requires_capability is not exposed to the frontend.
     """
     agent = _get_agent_by_name_or_id(request, agent_id)
+    # Only the agent's owner (or an admin) is offered its shortcuts.
+    try:
+        await require_agent_owner_or_admin(
+            request, stamped_user(request), agent.get("name") or agent_id
+        )
+    except HTTPException:
+        return []
     all_shortcuts = _get_framework_shortcuts(agent)
 
     result = []
@@ -117,6 +124,7 @@ async def launch_shortcut(
         signing_key=signing_key,
         worker_url=worker_url,
         ttl=30,
+        user_id=stamped_user(request).user_id,
     )
 
     # The browser must reach /redeem (and the follow-up PTY/dashboard WebSocket,

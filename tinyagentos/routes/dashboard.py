@@ -7,9 +7,10 @@ import time
 import tinyagentos
 
 import psutil
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from tinyagentos.auth_context import require_admin
 from tinyagentos.agent_db import get_agent_summaries
 from tinyagentos.backend_adapters import check_backend_health
 from tinyagentos.first_boot import mark_setup_complete
@@ -309,7 +310,7 @@ async def _check_docker_compose() -> dict:
         return {"status": "error", "detail": str(e)}
 
 
-@router.get("/api/health-check")
+@router.get("/api/health-check", dependencies=[Depends(require_admin)])
 async def api_health_check(request: Request):
     """Run all health checks and return results."""
     config = request.app.state.config

@@ -317,3 +317,36 @@ async def test_shortcut_launch_unowned_agent_is_admin_only(client, app, shell_ag
     async with _session_client(app, "shellmember", caps) as m:
         assert (await m.post(f"/api/agents/{shell_agent['id']}/shortcuts/0/launch")).status_code == 403
     assert (await client.post(f"/api/agents/{shell_agent['id']}/shortcuts/0/launch")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_shortcut_list_only_for_owner_or_admin(client, app, shell_agent):
+    caps = ("chat", "agent.shell", "agent.terminal")
+    _member(app, "shellmember", caps)
+    await _own_agent(app, "shellmember", shell_agent)
+    async with _session_client(app, "shellmember", caps) as mine, _session_client(app, "shellother", caps) as other:
+        assert len((await mine.get(f"/api/agents/{shell_agent['id']}/shortcuts")).json()) == 1
+        assert (await other.get(f"/api/agents/{shell_agent['id']}/shortcuts")).json() == []
+    assert len((await client.get(f"/api/agents/{shell_agent['id']}/shortcuts")).json()) == 1
+
+
+@pytest.mark.asyncio
+async def test_shortcut_ticket_redeems_only_for_the_launching_user(client, app, shell_agent):
+    caps = ("chat", "agent.shell", "agent.terminal")
+    _member(app, "shellmember", caps)
+    await _own_agent(app, "shellmember", shell_agent)
+    async with _session_client(app, "shellmember", caps) as mine, _session_client(app, "shellother", caps) as other:
+        def fresh():
+            return mine.post(f"/api/agents/{shell_agent['id']}/shortcuts/0/launch")
+        url = lambda r: "/redeem?t=" + r.json()["redirect_url"].split("t=")[1]
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as anon:
+            assert (await anon.get(url(await fresh()), follow_redirects=False)).status_code == 403
+        assert (await other.get(url(await fresh()), follow_redirects=False)).status_code == 403
+        assert (await mine.get(url(await fresh()), follow_redirects=False)).status_code == 302
+
+
+@pytest.mark.asyncio
+async def test_health_check_spawn_is_admin_only(client, app):
+    async with _session_client(app, "chatmember") as m:
+        assert (await m.get("/api/health-check")).status_code == 403
+    assert (await client.get("/api/health-check")).status_code == 200
