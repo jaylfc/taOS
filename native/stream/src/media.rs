@@ -296,6 +296,7 @@ mod real {
             // Offer and candidates.
             {
                 let tx2 = tx.clone();
+                let venc = pipeline.by_name("venc").ok_or("no video encoder")?;
                 // Negotiation is needed once per transceiver as the pads are
                 // added; one offer carries all of them and nothing is
                 // renegotiated later, so only the first need is answered.
@@ -306,6 +307,7 @@ mod real {
                     }
                     let wb = values[0].get::<gst::Element>().ok()?;
                     let tx3 = tx2.clone();
+                    let enc = venc.clone();
                     let wb2 = wb.clone();
                     let promise = gst::Promise::with_change_func(move |reply| {
                         let offer = reply.ok().flatten().and_then(|s| {
@@ -321,7 +323,12 @@ mod real {
                         );
                         match offer.sdp().as_text() {
                             Ok(t) => {
-                                let _ = tx3.send(Event::Offer(t));
+                                let checked = encoder_level(&enc)
+                                    .and_then(|l| signal::check_offer_level(&t, &l));
+                                let _ = tx3.send(match checked {
+                                    Ok(()) => Event::Offer(t),
+                                    Err(e) => Event::Error(e),
+                                });
                             }
                             Err(e) => {
                                 let _ = tx3.send(Event::Error(e.to_string()));
@@ -606,6 +613,15 @@ mod real {
         Ok(())
     }
 
+    /// The H.264 level the encoder negotiated. It follows from the picture size
+    /// and rate; pinning one makes VA-API refuse every size that needs another.
+    fn encoder_level(enc: &gst::Element) -> Result<String, String> {
+        enc.static_pad("src")
+            .and_then(|p| p.current_caps())
+            .and_then(|c| c.structure(0)?.get::<String>("level").ok())
+            .ok_or_else(|| "the encoder has not reported its H.264 level".to_string())
+    }
+
     fn send_only(pad: &gst::Pad) {
         let tr = pad.property::<gst_webrtc::WebRTCRTPTransceiver>("transceiver");
         tr.set_property(
@@ -631,7 +647,7 @@ mod real {
                 chain.push(e);
                 chain.push(caps_filter(
                     "venccaps",
-                    "video/x-h264,profile=constrained-baseline,level=(string)3.1,stream-format=byte-stream",
+                    "video/x-h264,profile=constrained-baseline,stream-format=byte-stream",
                 )?);
             }
             Kind::VaLowPower | Kind::Va => {
@@ -668,7 +684,7 @@ mod real {
                 chain.push(e);
                 chain.push(caps_filter(
                     "venccaps",
-                    "video/x-h264,profile=constrained-baseline,level=(string)3.1,stream-format=byte-stream",
+                    "video/x-h264,profile=constrained-baseline,stream-format=byte-stream",
                 )?);
             }
             Kind::Nvenc => {

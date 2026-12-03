@@ -194,3 +194,37 @@ fn pin_ice_sets_the_address_and_turns_upnp_and_ice_tcp_off() {
     assert!(!agent.property::<bool>("upnp"), "UPnP is off");
     assert!(!ice.property::<bool>("ice-tcp"), "ICE-TCP is off");
 }
+
+/// The `level_idc` in the offer for a picture of this size, from real frames.
+fn offered_level(name: &str, width: u32, height: u32) -> u8 {
+    use taos_stream::media::Event;
+    let (bin, _) = stub(name);
+    // Endless (black) frames instead of the idle stub.
+    fs::write(&bin, "#!/bin/bash\nexec cat /dev/zero\n").unwrap();
+    let mut p = params(&bin, software(), false);
+    (p.width, p.height) = (width, height);
+    let (tx, rx) = mpsc::channel();
+    let m = Media::start(&p, tx, &|_| Ok(())).unwrap();
+    let t0 = Instant::now();
+    let mut out = None;
+    while out.is_none() && t0.elapsed() < Duration::from_secs(20) {
+        match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(Event::Offer(sdp)) => out = Some(sdp),
+            Ok(Event::Error(e)) => panic!("{name}: {e}"),
+            _ => {}
+        }
+    }
+    m.stop();
+    let sdp = out.expect("an offer");
+    let (id, _) = taos_stream::signal::h264_params(&sdp).expect("an H264 payload");
+    u8::from_str_radix(&id[4..6], 16).unwrap()
+}
+
+#[test]
+fn the_offer_states_a_level_that_fits_the_picture() {
+    // 1170x2532 is 74 x 159 = 11766 macroblocks: level 5 is the first that
+    // allows them (22080 a frame, 589824 a second; 5.0 is enough at 30 fps).
+    assert!(offered_level("level-big", 1170, 2532) >= 50);
+    // 390x844 fits level 3 (25 x 53 = 1325 macroblocks, limit 1620).
+    assert_eq!(offered_level("level-small", 390, 844), 30);
+}
