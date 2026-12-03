@@ -646,14 +646,19 @@ private Q_SLOTS:
         env.insert(u"TAOS_WEBAPP_BROWSER"_s, QString::fromUtf8(FAKE_BROWSER));
         env.insert(u"FAKE_BROWSER_STOP"_s, m_stop);
         env.insert(u"FAKE_BROWSER_LOG"_s, m_log);
-        auto run = [&](const QStringList &args, int *code = nullptr) {
+        env.insert(u"LC_ALL"_s, u"C.UTF-8"_s);   // one locale, whatever the host has (Qt prints a warning on a C locale)
+        auto run = [&](const QStringList &args, int *code = nullptr, QString *errText = nullptr) {
             QProcess p;
             p.setProcessEnvironment(env);
             p.start(QString::fromUtf8(WEBAPP_CLI), args);
             [&] { QVERIFY(p.waitForFinished(20000)); }();
             if (code)
                 *code = p.exitCode();
-            return QString::fromUtf8(p.readAllStandardOutput()) + QString::fromUtf8(p.readAllStandardError());
+            // the JSON is on stdout; stderr carries Qt's own notices (a locale warning on a C-locale host) and is not parsed
+            const QString so = QString::fromUtf8(p.readAllStandardOutput());
+            if (errText)
+                *errText = QString::fromUtf8(p.readAllStandardError());
+            return so;
         };
         int rc = 0;
         QCOMPARE(QJsonDocument::fromJson(run({u"list"_s, u"--json"_s}).toUtf8()).array().size(), 0);
@@ -664,9 +669,10 @@ private Q_SLOTS:
         QVERIFY(Engine::validId(id));
         QCOMPARE(added[u"source"_s].toString(), u"youtube"_s);
         QVERIFY(QFileInfo::exists(data + u"/applications/taos-webapp-"_s + id + u".desktop"_s));
-        out = run({u"add"_s, u"--url"_s, u"javascript:alert(1)"_s}, &rc);
+        QString errText;
+        out = run({u"add"_s, u"--url"_s, u"javascript:alert(1)"_s}, &rc, &errText);
         QCOMPARE(rc, 1);
-        QVERIFY(out.contains(u"https"_s));
+        QVERIFY2((out + errText).contains(u"https"_s), qPrintable(out + errText));   // the refusal is worded on stdout or stderr
         QJsonArray list = QJsonDocument::fromJson(run({u"list"_s, u"--json"_s}).toUtf8()).array();
         QCOMPARE(list.size(), 1);
         QCOMPARE(list[0].toObject()[u"name"_s].toString(), u"YouTube"_s);

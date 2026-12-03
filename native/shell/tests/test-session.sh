@@ -95,6 +95,9 @@ TAOS_TEST_NOTIFIED="$T/notified" TAOS_SHELL_NOTIFY_CMD="$T/notify" TAOS_SHELL_GI
 check "gives up, then retries after the wait (runs again beyond 10)" wait_for 20 sh -c 'test "$(wc -l <"$0" | tr -d " ")" -gt 10' "$T/runs"
 check "the person is told it gave up" sh -c 'grep -q "stubc" "$0" && grep -qi "gave up\|stopped" "$0"' "$T/notified"
 check "the retry is logged" grep -q "retrying" "$T/err1b"
+check "a second give-up in the same outage does not notify again" sh -c 'n=$(wc -l <"$0" | tr -d " "); [ "$n" = 1 ]' "$T/notified" \
+    && check "(after a second cycle)" wait_for 25 sh -c 'test "$(wc -l <"$0" | tr -d " ")" -gt 20' "$T/runs" \
+    && check "still one notice after two cycles" sh -c 'test "$(wc -l <"$0" | tr -d " ")" = 1' "$T/notified"
 "$SESSION" stop 2>/dev/null
 
 # 2. crash twice, then run: restarts counted, then stop by pidfile

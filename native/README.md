@@ -191,3 +191,19 @@ Deliberately outside the typed API: the many other routes in the surface doc,
 the notification source-to-app routing table (app logic), the project and
 agent-workspace trash routes beyond what delete needs (they are included
 because delete lands there), and WebSocket chat.
+
+## Installing an update on a running desktop (order, and what to do if the screen goes black)
+
+Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):
+
+1. `native/install-update.sh ... --check-only`. It stages everything, loads the final layout with an EMPTY environment (every binary, library and plugin must resolve inside the layout; the greeter must start from it), validates the complete sway config with the real compositor, and installs nothing. Fix whatever it reports first.
+2. `native/install-update.sh ...` (the same options, without `--check-only`). The rollback script is written before anything changes and its path is the last line printed. Nothing is restarted.
+3. As the logged-in person: `native/restart-desktop-pieces.sh --reload` (restarts the shell pieces; no window is closed).
+4. Only after the installed `taos-session` works: `native/retire-interim-signin.sh --user NAME` (it runs `taos-session acquire` and `status` from the installed copy first).
+
+If the screen goes black or a piece does not come back after an update:
+
+* From another machine over ssh, or from a text console (Ctrl+Alt+F3): `sh /opt/taos/desktop-rollback-<stamp>.sh`, then, as the logged-in person, `native/restart-desktop-pieces.sh --reload`. The rollback copies each backup beside its target and swaps it in; the replaced files stay as `<name>.rolledback-<stamp>`.
+* Ctrl+Alt+Super+G wakes a blanked monitor (`~/.config/taos/sway.d/90-display-wake.conf`); it is not touched by the installer.
+* The greeter loads the runtime in `/opt/taos/qt` before anyone logs in: if that directory is broken the login screen is black. Restore it with the rollback script (it restores `/opt/taos/qt` too).
+* The installer never edits files under a person's home.

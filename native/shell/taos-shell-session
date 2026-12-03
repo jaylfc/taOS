@@ -131,6 +131,7 @@ supervise() {
     SESSION_PID=$(session_pid)
     printf '%s\n' "$SESSION_PID" >"$STATE_DIR/supervisor-$name.session"
 
+    notified=0      # 1 once the person has been told about this outage
     fails=""        # epoch seconds of recent failures
     idx=0           # position in the backoff schedule
     n_restarts=0
@@ -162,7 +163,7 @@ supervise() {
             break
         fi
         now=$(date +%s)
-        [ $((now - started)) -ge "$HEALTHY_AFTER" ] && { idx=0; fails=""; }
+        [ $((now - started)) -ge "$HEALTHY_AFTER" ] && { idx=0; fails=""; notified=0; }
         keep=""
         for t in $fails; do
             [ $((now - t)) -lt "$WINDOW" ] && keep="$keep $t"
@@ -173,10 +174,14 @@ supervise() {
         if [ "$count" -ge "$MAX_FAILS" ]; then
             log "$name failed $count times within $WINDOW s (last exit $rc); giving up"
             : >"$STATE_DIR/$name.gaveup"
-            # Tell the person (best effort: no notification service must never stop the supervisor), then wait and try
-            # again: a component that crashed in a bad moment (a library being updated, the GPU busy) comes back by itself.
-            # shellcheck disable=SC2086
-            ${NOTIFY_CMD} -a taOS "A part of the desktop stopped" "$name kept failing, so it was stopped. taOS will try it again in $((GIVEUP_RETRY / 60 > 0 ? GIVEUP_RETRY / 60 : 1)) minute(s)." >/dev/null 2>&1 || true
+            # Tell the person ONCE per outage (the notice is not repeated at every retry; a healthy run ends the outage).
+            # Best effort and bounded: a notification service that hangs must never stall the supervisor.
+            if [ "$notified" -eq 0 ]; then
+                notified=1
+                # shellcheck disable=SC2086
+                timeout 3 ${NOTIFY_CMD} -a taOS "A part of the desktop stopped" "$name kept failing, so it was stopped. taOS will keep trying again every $((GIVEUP_RETRY / 60 > 0 ? GIVEUP_RETRY / 60 : 1)) minute(s)." >/dev/null 2>&1 || true
+            fi
+            [ "$stopping" -eq 0 ] || break   # a stop that arrived while the notice was sent must not be slept through
             "$SLEEP_REAL" "$GIVEUP_RETRY" &
             child=$!
             wait "$child" 2>/dev/null
@@ -203,7 +208,10 @@ supervise() {
         while kill -0 "$child" 2>/dev/null; do wait "$child" 2>/dev/null; done
         child=""
     done
-    rm -f "$STATE_DIR/supervisor-$name.pid" "$STATE_DIR/$name.pid" "$STATE_DIR/supervisor-$name.session"
+    # remove the state files only when they are still ours (a newer supervisor of the same piece owns its own)
+    if [ "$(cat "$STATE_DIR/supervisor-$name.pid" 2>/dev/null)" = "$$" ]; then
+        rm -f "$STATE_DIR/supervisor-$name.pid" "$STATE_DIR/$name.pid" "$STATE_DIR/supervisor-$name.session"
+    fi
     exit 0
 }
 

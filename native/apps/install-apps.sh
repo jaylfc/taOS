@@ -101,7 +101,8 @@ for d in $lib_dirs; do
     mkdir -p "$app_dir/lib"
     for so in "$d"/lib*.so*; do
         [ -e "$so" ] || continue
-        cp -a "$so" "$app_dir/lib/$(basename "$so").new" && mv -f "$app_dir/lib/$(basename "$so").new" "$app_dir/lib/$(basename "$so")"
+        cp -a --no-preserve=ownership "$so" "$app_dir/lib/$(basename "$so").new"
+        mv -f "$app_dir/lib/$(basename "$so").new" "$app_dir/lib/$(basename "$so")"
         echo "installed library $(basename "$so") -> $app_dir/lib"
     done
 done
