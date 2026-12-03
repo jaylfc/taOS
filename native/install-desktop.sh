@@ -561,8 +561,11 @@ echo "TAOS_SHELL_COMPONENTS=\"$components\" in $shell_env"
 
 
 # modes and owners: what the pre-login greeter and every other user read must be readable by them, owned by root
-chmod -R u=rwX,go=rX "$R/opt/taos/qt" "$apps_dir" "$shell_bin" "$themes_dir" "$sway_d"
-if [ "$(id -u)" -eq 0 ]; then chown -R root:root "$R/opt/taos/qt" "$apps_dir" "$shell_bin" "$themes_dir" "$sway_d"; fi
+for d in "$R/opt/taos/qt" "$apps_dir" "$shell_bin" "$themes_dir" "$sway_d"; do
+    [ -e "$d" ] || continue
+    chmod -R u=rwX,go=rX "$d"
+    if [ "$(id -u)" -eq 0 ]; then chown -R root:root "$d"; fi
+done
 
 # ---------------------------------------------------------------- 3a. nothing installed may point at a build tree or a home
 bad_rp=""
