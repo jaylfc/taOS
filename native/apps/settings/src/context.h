@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "bluezclient.h"
 #include "catalog.h"
+#include "defaultapps.h"
 #include "displaypage.h"
 #include "filesettings.h"
 #include "glass.h"
@@ -50,6 +51,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *wifi READ wifiObject CONSTANT)
     Q_PROPERTY(QObject *bluetooth READ bluetoothObject CONSTANT)
     Q_PROPERTY(QObject *about READ aboutObject CONSTANT)
+    Q_PROPERTY(QObject *defaults READ defaultsObject CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts CONSTANT)
 public:
     explicit SettingsContext(const Options &o, QObject *parent = nullptr);
@@ -79,6 +81,8 @@ public:
     QObject *wifiObject() { return m_nm.get(); }
     QObject *bluetoothObject() { return m_bluez.get(); }
     QObject *aboutObject() { return &m_about; }
+    DefaultApps *defaultApps() { return &m_defaults; }
+    QObject *defaultsObject() { return &m_defaults; }
 
     // The page that is showing asks for the engines it needs, and lets go when it is hidden.
     Q_INVOKABLE void setNetworkActive(bool on);
@@ -103,6 +107,7 @@ private:
     std::unique_ptr<NmClient> m_nm;
     std::unique_ptr<BluezClient> m_bluez;
     AboutInfo m_about;
+    DefaultApps m_defaults;
     bool m_dbus;
 };
 

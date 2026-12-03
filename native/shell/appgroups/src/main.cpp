@@ -45,7 +45,7 @@ QString usage()
   defaults get <kind>            one kind: unset (asked once), ask (asked every time) or the app chosen
   defaults set <kind> <app-id>|host:<id>|ask [--group G]   change a default (--group: the web browser of one group)
   defaults scheme <scheme> <app-id>|ask   the app for one custom scheme (claude://, antigravity://, ...)
-  defaults reset [<kind>] [--group G]     back to unset (asked once)
+  defaults reset [<kind>|scheme:<name>] [--group G]   back to unset (asked once; a scheme with one app is automatic)
                                  Changing a default needs the person's own confirmation (Settings, Default apps), which hands
                                  the command a single-use confirmation (environment TAOS_OWNER_NONCE). Exit 10 without one.
   shim status|install|repair [--group G]  the link shim inside each group (xdg-open, $BROWSER, gio open); repair is idempotent
@@ -230,6 +230,8 @@ int main(int argc, char *argv[])
                       [](const QJsonObject &d) { return u"%1: %2"_s.arg(d.value(u"kind"_s).toString(), d.value(u"current"_s).toString()); });
     if (cmd == u"defaults"_s && pos.value(1) == u"scheme"_s && pos.size() == 4)
         return finish(e.schemeSet(pos[2], pos[3], DefaultsOptions{ownerNonce, false}), json, [](const QJsonObject &d) { return u"%1: %2"_s.arg(d.value(u"scheme"_s).toString(), d.value(u"current"_s).toString()); });
+    if (cmd == u"defaults"_s && pos.value(1) == u"reset"_s && pos.size() == 3 && pos[2].startsWith(u"scheme:"_s))
+        return finish(e.schemeReset(pos[2].mid(7), DefaultsOptions{ownerNonce, false}), json, [](const QJsonObject &) { return u"reset"_s; });
     if (cmd == u"defaults"_s && pos.value(1) == u"reset"_s && pos.size() <= 3)
         return finish(e.defaultReset(pos.value(2), group == QLatin1String(kDefaultGroup) && !groupGiven ? QString() : group, DefaultsOptions{ownerNonce, false}), json, [](const QJsonObject &) { return u"reset"_s; });
     if (cmd == u"shim"_s && (pos.value(1) == u"status"_s || pos.value(1) == u"install"_s || pos.value(1) == u"repair"_s) && pos.size() == 2)

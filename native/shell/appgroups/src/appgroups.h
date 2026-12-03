@@ -97,6 +97,7 @@ public:
     Result defaultSet(const QString &kind, const QString &value, const QString &group, const DefaultsOptions &opt = {});
     Result defaultReset(const QString &kind, const QString &group, const DefaultsOptions &opt = {});   // kind empty: every default
     Result schemeSet(const QString &scheme, const QString &value, const DefaultsOptions &opt = {});
+    Result schemeReset(const QString &scheme, const DefaultsOptions &opt = {});
     // Where a link would go, without opening it (the link service uses this to answer the app at once).
     Result planUrl(const QString &url, const QString &fromGroup);
     // Asks the person (the picker program), keeps the answer (unless "ask every time"), then opens the link.

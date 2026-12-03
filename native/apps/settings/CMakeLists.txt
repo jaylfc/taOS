@@ -41,10 +41,15 @@ add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_AS
 # Settings > Apps shows the web apps engine and the Store's overview of installed apps.
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
 
+# Default apps drives the app groups engine in this process (the person's own UI). owner.cpp is already compiled into
+# taos_store_core; the catalogue resources are not needed to read and write choices.
+set(AG_DIR ${TAOS_SHELL_DIR}/appgroups/src)
 add_library(settings_core STATIC
+  ${AG_DIR}/appgroups.cpp ${AG_DIR}/manifest.cpp ${AG_DIR}/callbackbroker.cpp ${AG_DIR}/shim.cpp ${AG_DIR}/broker.cpp ${AG_DIR}/service.cpp
+  src/defaultapps.cpp src/defaultapps.h
   src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/displaypage.cpp
   src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp)
-target_include_directories(settings_core PUBLIC src)
+target_include_directories(settings_core PUBLIC src ${AG_DIR})
 target_link_libraries(settings_core PUBLIC settings_engines taos_store_core taosqt Qt6::Core Qt6::Qml Qt6::Network)
 set_target_properties(settings_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -62,5 +67,12 @@ taos_add_native_app(
 qt_add_resources(taos-settings "settings_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/icons/my.taos.settings.svg
         DESTINATION share/icons/hicolor/scalable/apps)
+
+# The picker the link service shows when a link has no app chosen yet (`taos-appgroups` runs it and reads the answer).
+add_executable(taos-default-apps-picker src/pickermain.cpp)
+target_link_libraries(taos-default-apps-picker PRIVATE settings_core taosqt Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes)
+target_compile_definitions(taos-default-apps-picker PRIVATE TAOS_APP_ID="my.taos.defaultpicker" TAOS_APP_NAME="Choose an app")
+qt_add_resources(taos-default-apps-picker "picker_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
+install(TARGETS taos-default-apps-picker RUNTIME DESTINATION bin)
 
 add_subdirectory(tests)

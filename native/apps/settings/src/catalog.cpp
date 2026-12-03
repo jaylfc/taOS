@@ -136,6 +136,9 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("audio"), tr("volume"), tr("speaker"), tr("microphone"), tr("headphones"), tr("mute")});
     sec(u"network", tr("Network and Bluetooth"), u"network", u"NetworkPage.qml",
         {tr("wifi"), tr("wi-fi"), tr("internet"), tr("wireless"), tr("bluetooth"), tr("ethernet")});
+    sec(u"defaults", tr("Default apps"), u"defaults", u"DefaultAppsPage.qml",
+        {tr("browser"), tr("web"), tr("default browser"), tr("email"), tr("mail"), tr("files"), tr("terminal"), tr("images"), tr("video"), tr("music"),
+         tr("pdf"), tr("text"), tr("open with"), tr("links"), tr("sign in"), tr("handler"), tr("scheme"), tr("chromium"), tr("firefox")});
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
     sec(u"about", tr("About"), u"about", u"AboutPage.qml",
@@ -178,6 +181,20 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});
+    set(u"defaults.browser", u"defaults", tr("Web browser"), tr("Opens web links, including the sign in pages apps ask for."),
+        {tr("chromium"), tr("firefox"), tr("default browser"), tr("links"), tr("sign in"), tr("google")});
+    set(u"defaults.email", u"defaults", tr("Email"), tr("Opens mail links."), {tr("mail"), tr("mailto")});
+    set(u"defaults.files", u"defaults", tr("Files"), tr("Opens folders."), {tr("folder"), tr("file manager")});
+    set(u"defaults.terminal", u"defaults", tr("Terminal"), tr("The terminal other apps start."), {tr("shell"), tr("console"), tr("command line")});
+    set(u"defaults.images", u"defaults", tr("Images"), tr("Opens pictures."), {tr("photos"), tr("png"), tr("jpeg"), tr("viewer")});
+    set(u"defaults.video", u"defaults", tr("Video"), tr("Opens videos."), {tr("movies"), tr("player"), tr("mp4")});
+    set(u"defaults.music", u"defaults", tr("Music"), tr("Opens sound files."), {tr("audio"), tr("player"), tr("mp3")});
+    set(u"defaults.pdf", u"defaults", tr("PDF documents"), tr("Opens PDF files."), {tr("reader"), tr("documents")});
+    set(u"defaults.text", u"defaults", tr("Text files"), tr("Opens plain text."), {tr("editor"), tr("notes")});
+    set(u"defaults.schemes", u"defaults", tr("Sign-in and other links"), tr("Which app a link such as claude:// or antigravity:// goes back to."),
+        {tr("sign in"), tr("callback"), tr("oauth"), tr("scheme")});
+    set(u"defaults.groups", u"defaults", tr("Browser for each app group"), tr("A work group can open links in its own browser."),
+        {tr("work"), tr("separate"), tr("profile")});
     set(u"apps.web", u"apps", tr("Web apps"), tr("Open, rename, clone, clear the data of or remove a web app."),
         {tr("youtube"), tr("website"), tr("clone"), tr("account"), tr("sign out"), tr("clear data")});
     set(u"apps.containers", u"apps", tr("Container apps"), tr("Apps installed on the controller."), {tr("docker"), tr("service"), tr("remove")});

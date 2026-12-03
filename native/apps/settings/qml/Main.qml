@@ -12,8 +12,11 @@ TaosWindow {
     id: win
     width: 900
     height: 640
-    minimumWidth: 640
-    minimumHeight: 440
+    minimumWidth: 320
+    minimumHeight: 360
+    // A phone (or a narrow window): the section list and the page take turns, with a back button on the page.
+    readonly property bool narrow: width < 640
+    property bool showList: true
     title: qsTr("Settings")
     objectName: "settingsWindow"
     palette.window: TaosStyle.ground
@@ -22,11 +25,15 @@ TaosWindow {
     palette.base: TaosStyle.surface
 
     readonly property bool searching: Settings.nav.query.trim().length > 0
+    Connections {
+        target: Settings.nav
+        function onChanged() { if (!win.searching) win.showList = false }
+    }
 
     Shortcut { sequences: [StandardKey.Find]; onActivated: { search.forceActiveFocus(); search.selectAll() } }
 
     function focusContent() {
-        const it = searching ? results : (pageLoader.item ? pageLoader.item : null)
+        const it = searching ? (narrow ? resultsNarrow : results) : (pageLoader.item ? pageLoader.item : null)
         if (!it) return
         it.forceActiveFocus()
         const n = it.nextItemInFocusChain(true)
@@ -40,7 +47,8 @@ TaosWindow {
         // ---- sidebar -------------------------------------------------------------------------
         Rectangle {
             Layout.fillHeight: true
-            Layout.preferredWidth: 244
+            Layout.preferredWidth: win.narrow ? win.width : 244
+            visible: !win.narrow || win.showList || win.searching
             color: TaosStyle.surface
             Rectangle { anchors { right: parent.right; top: parent.top; bottom: parent.bottom } width: 1; color: TaosStyle.hairline }
 
@@ -73,12 +81,20 @@ TaosWindow {
                     }
                     Connections { target: Settings.nav; function onQueryChanged() { if (search.text !== Settings.nav.query) search.text = Settings.nav.query } }
                     Keys.onEscapePressed: { text = ""; list.forceActiveFocus() }
-                    Keys.onDownPressed: if (win.searching) results.forceActiveFocus(); else list.forceActiveFocus()
-                    Keys.onReturnPressed: if (win.searching) { results.openCurrent(); list.forceActiveFocus() }
+                    Keys.onDownPressed: if (win.searching) (win.narrow ? resultsNarrow : results).forceActiveFocus(); else list.forceActiveFocus()
+                    Keys.onReturnPressed: if (win.searching) { (win.narrow ? resultsNarrow : results).openCurrent(); list.forceActiveFocus() }
                 }
 
+                SearchResults {
+                    id: resultsNarrow
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: win.narrow && win.searching
+                    query: Settings.nav.query.trim()
+                }
                 ListView {
                     id: list
+                    visible: !(win.narrow && win.searching)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     model: Settings.catalog.sections
@@ -126,10 +142,45 @@ TaosWindow {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !win.narrow || (!win.showList && !win.searching)
+
+            // phone: the way back to the list of sections
+            Rectangle {
+                id: backBar
+                visible: win.narrow
+                width: parent.width
+                height: visible ? 44 : 0
+                color: TaosStyle.surface
+                z: 2
+                Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: TaosStyle.hairline }
+                Rectangle {
+                    id: backBtn
+                    anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                    width: backRow.implicitWidth + 16; height: 32; radius: 8
+                    color: backTap.pressed ? TaosStyle.selection : "transparent"
+                    border.width: backBtn.activeFocus ? 2 : 0
+                    border.color: TaosStyle.focusRing
+                    activeFocusOnTab: true
+                    objectName: "backToSections"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Back to all settings")
+                    Accessible.onPressAction: win.showList = true
+                    Keys.onReturnPressed: win.showList = true
+                    Keys.onSpacePressed: win.showList = true
+                    Row {
+                        id: backRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Icon { name: "back"; size: 16; color: TaosStyle.accent }
+                        Txt { text: qsTr("Settings"); color: TaosStyle.accent; wrapMode: Text.NoWrap; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    TapHandler { id: backTap; onTapped: win.showList = true }
+                }
+            }
 
             Loader {
                 id: pageLoader
-                anchors.fill: parent
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: backBar.bottom }
                 visible: !win.searching
                 active: !win.searching
                 source: Settings.catalog.component(Settings.nav.section)
@@ -139,7 +190,7 @@ TaosWindow {
             SearchResults {
                 id: results
                 anchors.fill: parent
-                visible: win.searching
+                visible: win.searching && !win.narrow
                 query: Settings.nav.query.trim()
             }
         }

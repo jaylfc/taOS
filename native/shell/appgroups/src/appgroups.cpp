@@ -2447,6 +2447,20 @@ Result Engine::schemeSet(const QString &scheme, const QString &value, const Defa
     return r;
 }
 
+Result Engine::schemeReset(const QString &scheme, const DefaultsOptions &opt)
+{
+    if (Result g = confirmChange(opt, u"scheme:%1=reset"_s.arg(scheme), u"the app for %1:// links"_s.arg(scheme)); !g.ok)
+        return g;
+    QJsonObject set = readSettings();
+    QJsonObject ss = set.value(u"schemes"_s).toObject();
+    ss.remove(scheme);
+    set[u"schemes"_s] = ss;
+    QString err;
+    if (!writeSettings(set, &err))
+        return Result::fail(ExitFailed, err);
+    return defaultsList();
+}
+
 Result Engine::defaultReset(const QString &kind, const QString &group, const DefaultsOptions &opt)
 {
     if (!kind.isEmpty() && !findKind(kind))
