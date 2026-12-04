@@ -170,10 +170,16 @@ MenuFrame {
             required property bool connected
             required property bool busy
             required property int battery
+            required property var uuids
+            required property string modalias
             required property string description
             // Audio.revision: evaluated again whenever the sound server changes.
             readonly property bool isOutput: Audio.revision >= 0 && bd.connected && Audio.bluetoothOutputActive(bd.address)
-            readonly property bool hasDetails: bd.connected && bd.isOutput && Audio.outputProfileCount > 0
+            // Plugins that know this kind of device (their declared matcher takes it) add their section here.
+            readonly property var pluginFaces: Plugins.revision >= 0 && bd.connected ? Plugins.deviceFaces(bd.uuids || [], bd.modalias) : []
+            readonly property var mainFace: pluginFaces.length > 0 ? pluginFaces[0] : null
+            readonly property string pluginSummary: mainFace && mainFace.revision >= 0 ? mainFace.deviceSummary : ""
+            readonly property bool hasDetails: bd.connected && (pluginFaces.length > 0 || (bd.isOutput && Audio.outputProfileCount > 0))
             // The device you are listening to opens with its details; the others on request.
             property bool expanded: bd.isOutput
             width: parent.width
@@ -183,7 +189,8 @@ MenuFrame {
                 title: bd.name
                 subtitle: (bd.busy ? qsTr("Working…") : !bd.connected ? qsTr("Not connected")
                            : bd.isOutput ? qsTr("Playing sound") : qsTr("Connected"))
-                          + (bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
+                          + (bd.pluginSummary.length > 0 ? "  ·  " + bd.pluginSummary
+                             : bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
                 emphasized: bd.isOutput
                 accessibleName: bd.isOutput ? qsTr("%1, sound output").arg(bd.description) : bd.description
                 accessibleHint: !bd.connected ? qsTr("Press Enter to connect")
@@ -198,7 +205,7 @@ MenuFrame {
                 onActionTriggered: if (!bd.busy) Bluetooth.disconnectDevice(bd.path)
                 DeviceGlyph {
                     anchors.centerIn: parent
-                    kind: bd.icon === "audio-card" ? "speaker" : "headphones"
+                    kind: bd.mainFace && bd.mainFace.deviceGlyph.length > 0 ? bd.mainFace.deviceGlyph : bd.icon === "audio-card" ? "speaker" : "headphones"
                     color: bd.connected ? Theme.accent : Theme.textSecondary
                 }
                 trailing: [
@@ -228,6 +235,10 @@ MenuFrame {
                     const l = Audio.outputProfileList
                     if (l.length) Audio.selectProfile(l[0].card, v, true)
                 }
+            }
+            Repeater {
+                model: bd.expanded ? bd.pluginFaces : []
+                delegate: PluginSection { required property var modelData; face: modelData; width: parent.width }
             }
         }
     }
@@ -447,4 +458,5 @@ MenuFrame {
     Item { id: live; width: 1; height: 1; Accessible.role: Accessible.StaticText; Accessible.name: "" }
     Connections { target: Audio; function onAnnouncement(t) { MenuHost.announce(live, t) } }
     Connections { target: Bluetooth; function onAnnouncement(t) { MenuHost.announce(live, t) } }
+    Connections { target: Plugins; function onAnnouncement(t) { MenuHost.announce(live, t) } }
 }

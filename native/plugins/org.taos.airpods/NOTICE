@@ -1,0 +1,19 @@
+AirPods plugin for taOS (org.taos.airpods)
+
+The AirPods accessory protocol code in this plugin (src/aap.h, src/aap.cpp, src/aapsession.h,
+src/aapsession.cpp) is derived from LibrePods <https://github.com/librepods-org/librepods>
+(linux/airpods_packets.h, linux/BasicControlCommand.hpp, linux/battery.hpp, linux/eardetection.hpp,
+linux/enums.h, linux/main.cpp and docs/AAP Definitions.md).
+Copyright (C) 2025 LibrePods contributors. Changes for taOS: Copyright (C) 2026 the taOS authors.
+
+Those files are free software under the GNU General Public License version 3 or (at your option) any
+later version (GPL-3.0-or-later). The rest of this plugin is under the GNU Affero General Public
+License version 3 or later (AGPL-3.0-or-later); the plugin as a whole is distributed under
+AGPL-3.0-or-later, as GPL-3.0 section 13 permits. Each derived file carries its own notice.
+
+The test packets in tests/test_aap.cpp and tests/fakeaap.h are the examples from LibrePods'
+docs/AAP Definitions.md and the packet constants of its Linux code; the metadata packet is made up
+(the documented one carries real serial numbers and is not copied).
+
+This program is distributed WITHOUT ANY WARRANTY. Full licence texts: the LICENSE file at the root of
+the taOS repository (AGPL-3.0) and <https://www.gnu.org/licenses/gpl-3.0.html> (GPL-3.0).
