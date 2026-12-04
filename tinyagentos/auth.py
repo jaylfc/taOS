@@ -1356,7 +1356,20 @@ class AuthManager:
                 stored_ua, hashlib.sha256(user_agent.encode()).hexdigest()
             ):
                 return None
-        return entry.get("user_id", "") or ""
+        uid = entry.get("user_id", "") or ""
+        if not uid and self._accounts_exist():
+            # An empty-id session belongs to the legacy single-password mode.
+            # Once accounts exist it names nobody, and must never be read as
+            # the first (admin) user.
+            return None
+        return uid
+
+    def _accounts_exist(self) -> bool:
+        """True when any account exists; an unreadable store counts as yes."""
+        try:
+            return bool(self._read_users().get("users"))
+        except Exception:
+            return True
 
     def revoke_session(self, token: str) -> None:
         self._sessions.pop(token, None)
@@ -1398,7 +1411,10 @@ class AuthManager:
             record = self._find_user_by_id(user_id)
             if record:
                 return self._public_user(record)
-        # Legacy or no user_id — return first user
+        # Legacy single-password session (no user_id): only valid while no
+        # account exists; with accounts it names nobody.
+        if self._accounts_exist():
+            return None
         return self.get_user()
 
     def session_user_for_request(self, request: Request) -> dict | None:

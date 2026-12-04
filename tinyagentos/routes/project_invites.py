@@ -905,6 +905,9 @@ async def list_invites(
     if project is None:
         return JSONResponse({"error": "project not found"}, status_code=404)
     require_owner_or_admin(user, project["user_id"])
+    # The rows carry redeemable invite ids: a person's session only.
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
     items = await store.list_for_project(project_id)
     return [
         {
