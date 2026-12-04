@@ -210,6 +210,10 @@ public:
     QString dockEdge() const { return m_layout.dockEdge; }
     QString launcherPlace() const { return m_layout.launcher; }
     QString startLabel() const { return m_layout.startLabel; }
+    // The pieces that exist on a surface of `sizeClass` (compact / regular /
+    // expanded), per layout.<sizeClass> in the theme. Empty list = today's shell
+    // (topBar + dock per layout.dock), identical on every size class including desktop.
+    QStringList layoutPieces(const QString &sizeClass) const { return m_layout.pieces.value(sizeClass); }
 
 signals:
     void changed();
