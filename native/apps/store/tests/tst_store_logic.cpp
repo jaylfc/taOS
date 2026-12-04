@@ -974,16 +974,19 @@ private Q_SLOTS:
         QVERIFY(!e[u"installed"_s].toBool());
         QCOMPARE(e[u"grants"_s].toList().first().toMap()[u"why"_s].toString(), u"talk to the buds"_s);
         QVERIFY(e[u"extensionPoints"_s].toList().first().toMap()[u"label"_s].toString().contains(u"sound menu"_s));
-        QVERIFY(e[u"signatureText"_s].toString().startsWith(u"Not signed"_s));
+        QVERIFY(!e[u"signatureText"_s].toString().contains(u"Signed by"_s));
         m_e->install(u"org.example.buds"_s);
         QCOMPARE(stateOf(u"org.example.buds"_s), u"consent"_s);   // nothing copied before consent
         QVERIFY(m_e->installState(u"org.example.buds"_s)[u"consentText"_s].toString().contains(u"talk to the buds"_s));
         const QString installed = m_tmp.path() + u"/xdg-data/taos/plugins/org.example.buds"_s;
         QVERIFY(!QFileInfo::exists(installed));
         m_e->acceptConsent(u"org.example.buds"_s);
+        QCOMPARE(stateOf(u"org.example.buds"_s), u"installing"_s);   // the copy runs off the interface thread
         QVERIFY(waitFor([this] { return m_e->app(u"org.example.buds"_s)[u"installed"_s].toBool(); }));
+        QVERIFY(m_e->app(u"org.example.buds"_s)[u"signatureText"_s].toString().startsWith(u"Comes with taOS. Not signed"_s));
         QVERIFY(QFileInfo::exists(installed + u"/manifest.json"_s));
         m_e->remove(u"org.example.buds"_s);
+        QCOMPARE(stateOf(u"org.example.buds"_s), u"removing"_s);
         QVERIFY(waitFor([this] { return !m_e->app(u"org.example.buds"_s)[u"installed"_s].toBool(); }));
         QVERIFY(!QFileInfo::exists(installed));
         qunsetenv("TAOS_PLUGIN_PACKAGES");

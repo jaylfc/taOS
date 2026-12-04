@@ -125,6 +125,15 @@ int main(int argc, char *argv[])
             };
             QQuickItem *panel = find(w->contentItem());
             if (!panel) { qWarning("the plugin panel is not on the network page"); ++failures; }
+            // Plugin-supplied strings are text, never markup: every Text in the panel is PlainText.
+            std::function<void(QQuickItem *)> plain = [&](QQuickItem *i) {
+                if (i->inherits("QQuickText") && !i->property("text").toString().isEmpty() && i->property("textFormat").toInt() != 0) {  // (a control's empty placeholder is not plugin text)
+                    qWarning("not plain text in the plugin panel: %s", qPrintable(i->property("text").toString()));
+                    ++failures;
+                }
+                for (QQuickItem *c : i->childItems()) plain(c);
+            };
+            if (panel) plain(panel);
             for (QQuickItem *p = panel; p; p = p->parentItem())
                 if (p->inherits("QQuickFlickable")) { p->setProperty("contentY", panel->mapToItem(p->childItems().value(0), QPointF(0, 0)).y() - 24); break; }
             shot(QStringLiteral("plugin-panel-") + mode);

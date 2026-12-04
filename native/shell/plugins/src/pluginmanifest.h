@@ -26,6 +26,12 @@ inline QString engineInterface() { return QStringLiteral("org.taos.Plugin1"); }
 QString engineBusName(const QString &pluginId);  // org.taos.plugin.<id>
 // Reverse-DNS ids only: letters, digits, dots and dashes, at least one dot, no "..", no slash.
 bool validId(const QString &id);
+// Where the packages that come with taOS live ($TAOS_PLUGIN_PACKAGES, colon separated, else share/taos/
+// plugin-packages next to the program, in /usr/local and in /usr).
+QStringList systemPackageDirs();
+// A package that comes with taOS: it sits in one of those folders. Until plugin signing, sandboxed
+// grants and a filtered bus exist, only these may be installed (by the Store or by taos-plugins).
+bool isFirstParty(const QString &packageDir);
 }  // namespace PluginApi
 
 // Is this BlueZ device the plugin's kind of device: any of the listed service UUIDs, or a modalias

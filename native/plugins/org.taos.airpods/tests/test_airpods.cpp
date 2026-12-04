@@ -386,6 +386,7 @@ private slots:
             env.insert("XDG_DATA_HOME", h.path() + "/data");
             env.insert("XDG_CONFIG_HOME", h.path() + "/config");
             env.insert("HOME", h.path());
+            env.insert("TAOS_PLUGIN_PACKAGES", QFileInfo(QStringLiteral(TAOS_AIRPODS_PKG)).absolutePath());  // the built packages count as "comes with taOS"
             q->setProcessEnvironment(env);
             q->start(QStringLiteral(TAOS_PLUGINS_BIN), args);
             return q;

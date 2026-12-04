@@ -106,6 +106,34 @@ private slots:
         QVERIFY(!reg.remove("org.example.link", &err));
         QVERIFY(QFileInfo::exists(home.path() + "/data/taos/precious"));
     }
+    // The folder decides who a plugin is: one that names another plugin in its manifest never stands in for it.
+    void folderNameIsTheId() {
+        PluginRegistry reg(paths());
+        QVERIFY(reg.install(Fixture::writePackage(pkgs(), Fixture::demoManifest())));
+        // a folder planted beside it, claiming to be org.example.demo
+        Fixture::writePackage(paths().root, Fixture::demoManifest(), "org.example.impostor");
+        reg.reload();
+        QCOMPARE(reg.entries().size(), 2);
+        const PluginRegistry::Entry *imp = reg.find("org.example.impostor");
+        QVERIFY(imp && !imp->enabled);
+        QVERIFY(imp->notice.contains("damaged"));
+        QCOMPARE(reg.find("org.example.demo")->dir, paths().root + "/org.example.demo");
+        QVERIFY(reg.remove("org.example.impostor"));  // removing the impostor leaves the real one alone
+        QVERIFY(QFileInfo::exists(paths().root + "/org.example.demo/manifest.json"));
+        QVERIFY(reg.find("org.example.demo") && reg.find("org.example.demo")->enabled);
+    }
+    // A plugin with a broken id in its manifest can still be removed (by its folder's name).
+    void invalidManifestIdIsRemovable() {
+        QJsonObject m = Fixture::demoManifest();
+        m["id"] = "Not A Valid Id!";
+        Fixture::writePackage(paths().root, m, "org.example.broken");
+        PluginRegistry reg(paths());
+        QVERIFY(reg.find("org.example.broken"));
+        QVERIFY(!reg.find("org.example.broken")->enabled);
+        QString err;
+        QVERIFY2(reg.remove("org.example.broken", &err), qPrintable(err));
+        QVERIFY(!QFileInfo::exists(paths().root + "/org.example.broken"));
+    }
     void packagesWithLinksAreRefused() {
         const QString pkg = Fixture::writePackage(pkgs(), Fixture::demoManifest());
         QFile::link("/etc/passwd", pkg + "/passwd");

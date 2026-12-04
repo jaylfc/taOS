@@ -41,7 +41,7 @@ remove, notices); Settings pages draw `settings.panel` sections.
 | `engine` | `{ "exec": "bin/x", "args": [...] }`: a program **inside** the folder (relative, no `..`, not a link, executable) |
 | `actions` | `{ "name": type }` with type `""` (none), `"s"` text, `"b"` on/off, `"i"` number: the only things faces and agents may ask the engine to do |
 | `grants` | `[{ "id", "why" }]` with id `bluetooth.device`, `media.control`, `audio.state`, `notifications`. **Asked for and shown before install; not yet enforced by a sandbox** |
-| `signature` | `"local"` for now (shown as "not signed"); store signing comes later |
+| `signature` | must be `"local"`: signing does not exist yet, so anything else is refused and nothing is ever shown as signed |
 | `audio.device` | `match` (`uuids` and/or `modalias` prefixes of a BlueZ device), optional `glyph` (`earbuds`, `headphones`, `speaker`), optional `summary` (`"{key}"` text added to the device row) with `summaryIf`, and `section` (widgets) |
 | `settings.panel` | `title`, `page` (`network` or `sound`), optional `visibleIf`, `section` (widgets) |
 
@@ -75,6 +75,15 @@ It also gets `$TAOS_PLUGIN_ID`, `$TAOS_PLUGIN_DIR` (its folder, to read its own 
 
 No sandbox (grants are shown, not enforced); no store signing; only the two extension points AirPods
 needs (`bar.item`, `agent.tool`, `files.handler` and the rest come later); no process-backed custom UI.
+
+Because of that, only plugins that come with taOS can be installed: packages in `$TAOS_PLUGIN_PACKAGES`,
+or `share/taos/plugin-packages` beside the program, in `/usr/local` or in `/usr`. The Store and
+`taos-plugins install` refuse anything else until all of these exist: package signing, sandboxed grants,
+a filtered session bus for engines, a check that an engine owns only its own bus name, a caller check on
+the host's `Remove` and `SetEnabled`, and package size caps.
+
+A plugin is always known by its folder's name. A folder whose manifest names another id is shown as
+damaged, switched off, and can only be removed (which removes that folder, never the plugin it names).
 
 ## Tests
 

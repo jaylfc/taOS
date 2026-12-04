@@ -45,10 +45,13 @@ private:
         QList<qint64> fails;
         int starts = 0;
         bool stopping = false;
+        bool restartAfterStop = false;
+        QString build;          // the version and manifest time it was started from: a change means "updated in place"
     };
     void start(const QString &id);
     void onFinished(const QString &id, int code, QProcess::ExitStatus st);
     void reconcile();
+    QString buildOf(const QString &id) const;
 
     PluginRegistry *m_reg;
     Options m_o;

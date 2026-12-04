@@ -18,8 +18,8 @@ Item {
         anchors.left: parent.left; anchors.right: sw.left; anchors.rightMargin: 10
         anchors.verticalCenter: parent.verticalCenter
         spacing: 1
-        Text { width: parent.width; text: r.title; elide: Text.ElideRight; color: Theme.text; font.family: r.fontFamily; font.pixelSize: 13; font.weight: Font.Medium }
-        Text { width: parent.width; visible: r.note.length > 0; text: r.note; wrapMode: Text.WordWrap; color: Theme.textSecondary; font.family: r.fontFamily; font.pixelSize: 11 }
+        Text { width: parent.width; text: r.title; textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.text; font.family: r.fontFamily; font.pixelSize: 13; font.weight: Font.Medium }
+        Text { width: parent.width; visible: r.note.length > 0; text: r.note; textFormat: Text.PlainText; wrapMode: Text.WordWrap; color: Theme.textSecondary; font.family: r.fontFamily; font.pixelSize: 11 }
     }
     MenuSwitch {
         id: sw

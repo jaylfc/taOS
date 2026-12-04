@@ -17,6 +17,9 @@
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include "pluginsupervisor.h"
+#include <QDBusPendingCallWatcher>
+#include <QThread>
+#include <memory>
 #include <QUrl>
 #include <QtQml/qqml.h>
 
@@ -353,6 +356,7 @@ void StoreEngine::refreshDesktopPlugins()
             o[u"installed"_s] = inst != nullptr;
             o[u"notice"_s] = inst ? inst->notice : (m.apiSupported() ? QString() : tr("Made for another taOS: it would be switched off."));
             o[u"package"_s] = fi.absoluteFilePath();
+            o[u"firstParty"_s] = PluginApi::isFirstParty(fi.absoluteFilePath());
             out.append(o);
         }
     }
@@ -363,53 +367,99 @@ void StoreEngine::refreshDesktopPlugins()
 void StoreEngine::installDesktopPlugin(const QString &id)
 {
     const QVariantMap e = m_cat.entry(id);
+    const QString pkg = e.value(u"package"_s).toString();
     Inst &s = m_inst[id];
+    // Until plugin signing, sandboxed grants and a filtered bus exist, only plugins that come with taOS install.
+    if (!PluginApi::isFirstParty(pkg)) {
+        s = Inst();
+        s.state = u"failed"_s;
+        s.error = tr("Only plugins that come with taOS can be installed for now.");
+        bump();
+        return;
+    }
+    s = Inst();
     s.state = u"installing"_s;
     s.text = tr("Installing");
     bump();
-    QString err;
-    const bool ok = m_plugins->install(e.value(u"package"_s).toString(), &err);
-    s = Inst();
-    if (!ok) {
-        s.state = u"failed"_s;
-        s.error = err;
-        bump();
-        Q_EMIT installFinished(id, false, err);
-        return;
-    }
-    m_inst.remove(id);
-    refreshDesktopPlugins();
-    Q_EMIT installFinished(id, true, tr("Installed."));
-    Q_EMIT toast(tr("%1 is installed for you. It shows up in the sound menu and Settings.").arg(e.value(u"name"_s).toString()));
+    // The copy runs off the interface thread: a big package never freezes the Store.
+    auto result = std::make_shared<QString>();
+    auto ok = std::make_shared<bool>(false);
+    const PluginRegistry::Paths paths = m_plugins->paths();
+    QThread *t = QThread::create([pkg, paths, result, ok] {
+        PluginRegistry r(paths);
+        *ok = r.install(pkg, result.get());
+    });
+    connect(t, &QThread::finished, this, [this, t, id, result, ok, e] {
+        t->deleteLater();
+        m_plugins->reload();
+        if (!*ok) {
+            Inst &f = m_inst[id];
+            f = Inst();
+            f.state = u"failed"_s;
+            f.error = *result;
+            bump();
+            Q_EMIT installFinished(id, false, *result);
+            return;
+        }
+        m_inst.remove(id);
+        refreshDesktopPlugins();
+        Q_EMIT installFinished(id, true, tr("Installed."));
+        Q_EMIT toast(tr("%1 is installed for you. It shows up in the sound menu and Settings.").arg(e.value(u"name"_s).toString()));
+    });
+    t->start();
 }
 
 void StoreEngine::removeDesktopPlugin(const QString &id)
 {
-    // Through the plugin host when it runs (it stops the plugin's engine first), else straight on the files.
-    QString err;
-    bool ok = false;
+    Inst &s = m_inst[id];
+    if (s.state == u"removing"_s)
+        return;
+    s = Inst();
+    s.state = u"removing"_s;
+    s.text = tr("Removing");
+    bump();
+    const QString name = m_cat.entry(id).value(u"name"_s).toString();
+    auto done = [this, id, name](bool ok, const QString &err) {
+        m_plugins->reload();
+        if (!ok) {
+            Inst &f = m_inst[id];
+            f = Inst();
+            f.state = u"failed"_s;
+            f.error = err;
+            bump();
+            return;
+        }
+        m_inst.remove(id);
+        refreshDesktopPlugins();
+        Q_EMIT installFinished(id, true, tr("Removed."));
+        Q_EMIT toast(tr("%1 is removed, with its data.").arg(name));
+    };
+    // Through the plugin host when it runs (it stops the plugin's engine first), else straight on the files;
+    // either way off the interface thread.
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (bus.isConnected() && bus.interface() && bus.interface()->isServiceRegistered(PluginHostService::service())) {
         QDBusMessage m = QDBusMessage::createMethodCall(PluginHostService::service(), PluginHostService::path(), PluginHostService::iface(), u"Remove"_s);
         m.setArguments({id});
-        const QDBusMessage r = bus.call(m, QDBus::Block, 15000);
-        ok = r.type() != QDBusMessage::ErrorMessage;
-        err = r.errorMessage();
-        m_plugins->reload();
-    } else {
-        ok = m_plugins->remove(id, &err);
-    }
-    if (!ok) {
-        Inst &s = m_inst[id];
-        s.state = u"failed"_s;
-        s.error = err;
-        bump();
+        auto *w = new QDBusPendingCallWatcher(bus.asyncCall(m, 15000), this);
+        connect(w, &QDBusPendingCallWatcher::finished, this, [w, done] {
+            const QDBusMessage r = w->reply();
+            w->deleteLater();
+            done(r.type() != QDBusMessage::ErrorMessage, r.errorMessage());
+        });
         return;
     }
-    m_inst.remove(id);
-    refreshDesktopPlugins();
-    Q_EMIT installFinished(id, true, tr("Removed."));
-    Q_EMIT toast(tr("%1 is removed, with its data.").arg(m_cat.entry(id).value(u"name"_s).toString()));
+    auto err = std::make_shared<QString>();
+    auto ok = std::make_shared<bool>(false);
+    const PluginRegistry::Paths paths = m_plugins->paths();
+    QThread *t = QThread::create([id, paths, err, ok] {
+        PluginRegistry r(paths);
+        *ok = r.remove(id, err.get());
+    });
+    connect(t, &QThread::finished, this, [t, done, err, ok] {
+        t->deleteLater();
+        done(*ok, *err);
+    });
+    t->start();
 }
 
 void StoreEngine::refresh()

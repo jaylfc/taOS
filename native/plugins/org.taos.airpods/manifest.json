@@ -20,10 +20,9 @@
   "audio.device": {
     "match": { "uuids": ["74ec2172-0bad-4d01-8f77-997b2be0722a"] },
     "glyph": "earbuds",
-    "summary": "L {left}%  R {right}%",
+    "summary": "{modelName}  ·  L {left}%  R {right}%",
     "summaryIf": "ready",
     "section": [
-      { "type": "status", "text": "{modelName}", "visibleIf": "ready" },
       { "type": "status", "text": "{modelName}, connecting…", "visibleIf": "connecting" },
       { "type": "status", "text": "Sound still works. Battery and noise control need the AirPods close by and awake.", "visibleIf": "failed" },
       { "type": "button", "label": "Try again", "action": "retry", "visibleIf": "failed" },
@@ -35,9 +34,9 @@
         "visibleIf": "ready",
         "labels": { "off": { "label": "Off" }, "anc": { "label": "Noise", "name": "Noise cancellation" },
                     "transparency": { "label": "Transparency" }, "adaptive": { "label": "Adaptive" } } },
-      { "type": "toggle", "title": "Conversation awareness", "note": "Lowers media and lets voices in when you speak",
+      { "type": "toggle", "title": "Conversation awareness", "note": "Lowers media when you speak",
         "bind": "conversation", "action": "setConversation", "visibleIf": "conversationSupported" },
-      { "type": "toggle", "title": "Pause when taken out", "note": "While the AirPods play the sound, taking one out pauses it",
+      { "type": "toggle", "title": "Pause when taken out", "note": "Pauses media when a pod comes out",
         "bind": "autoPause", "action": "setAutoPause", "visibleIf": "ready" },
       { "type": "rename", "label": "Name", "bind": "name", "action": "rename", "visibleIf": "ready" }
     ]
@@ -59,9 +58,9 @@
         "visibleIf": "ready",
         "labels": { "off": { "label": "Off" }, "anc": { "label": "Noise cancellation" },
                     "transparency": { "label": "Transparency" }, "adaptive": { "label": "Adaptive" } } },
-      { "type": "toggle", "title": "Conversation awareness", "note": "Lowers media and lets voices in when you start speaking.",
+      { "type": "toggle", "title": "Conversation awareness", "note": "Lowers media and lets voices in when you speak.",
         "bind": "conversation", "action": "setConversation", "visibleIf": "conversationSupported" },
-      { "type": "toggle", "title": "Pause when taken out", "note": "While the AirPods play the sound, taking a pod out pauses it; putting it back plays again.",
+      { "type": "toggle", "title": "Pause when taken out", "note": "Pauses media when a pod comes out of your ear.",
         "bind": "autoPause", "action": "setAutoPause", "visibleIf": "ready" },
       { "type": "rename", "label": "Name", "bind": "name", "action": "rename", "visibleIf": "ready" }
     ]

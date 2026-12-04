@@ -78,8 +78,20 @@ Group {
                                          : charging ? qsTr("%1 battery, %2 percent, charging").arg(modelData.label).arg(level)
                                          : qsTr("%1 battery, %2 percent").arg(modelData.label).arg(level)
                         Txt { text: modelData.label; font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary; Accessible.ignored: true }
+                        Row {
+                            spacing: 6
+                            // the same battery glyph as the sound menu: outline, fill to the level, a nub
+                            Item {
+                                visible: level >= 0
+                                width: 22; height: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                readonly property color tone: charging ? TaosStyle.accent : level <= 10 ? TaosStyle.danger : TaosStyle.text
+                                Rectangle { x: 0; y: 1; width: 19; height: 10; radius: 2.5; color: "transparent"; border.width: 1.5; border.color: parent.tone
+                                            Rectangle { x: 2.5; y: 2.5; height: parent.height - 5; radius: 1; color: parent.parent.tone
+                                                        width: Math.max(1, (parent.width - 5) * Math.max(0, Math.min(100, level)) / 100) } }
+                                Rectangle { x: 19.5; y: 4; width: 2; height: 4; radius: 1; color: parent.tone }
+                            }
                         Txt {
-                            width: parent.width
                             elide: Text.ElideRight
                             wrapMode: Text.NoWrap
                             text: level < 0 ? qsTr("Not available") : level + "%"
@@ -87,6 +99,7 @@ Group {
                             font.weight: level < 0 ? Font.Normal : Font.DemiBold
                             color: level < 0 ? TaosStyle.textSecondary : level <= 10 ? TaosStyle.danger : TaosStyle.text
                             Accessible.ignored: true
+                        }
                         }
                         Txt {
                             visible: level >= 0 && charging
@@ -177,6 +190,7 @@ Group {
                 }
                 Btn {
                     text: qsTr("Rename")
+                    kind: enabled ? "accent" : "normal"
                     enabled: nameField.text.trim().length > 0 && g.rev >= 0 && nameField.text.trim() !== g.face.str(rr.spec.bind)
                     onClicked: g.face.invoke(rr.spec.action, nameField.text.trim())
                 }

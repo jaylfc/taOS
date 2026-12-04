@@ -188,7 +188,7 @@ void PluginFaces::rebuild() {
     for (const PluginRegistry::Entry &e : m_reg.entries()) {
         if (!e.enabled) continue;
         bool have = false;
-        for (const QPointer<PluginFace> &f : keep) have |= f->pluginId() == e.manifest.id;
+        for (const QPointer<PluginFace> &f : keep) have |= f->pluginId() == e.id;
         if (!have) keep << QPointer<PluginFace>(new PluginFace(e.manifest, m_bus, this));
     }
     m_faces = keep;
@@ -212,7 +212,7 @@ PluginFace *PluginFaces::face(const QString &id) const {
 QVariantList PluginFaces::installed() const {
     QVariantList out;
     for (const PluginRegistry::Entry &e : m_reg.entries())
-        out << QVariantMap{{QStringLiteral("id"), e.manifest.id}, {QStringLiteral("name"), e.manifest.name.isEmpty() ? e.manifest.id : e.manifest.name},
+        out << QVariantMap{{QStringLiteral("id"), e.id}, {QStringLiteral("name"), e.manifest.name.isEmpty() ? e.id : e.manifest.name},
                            {QStringLiteral("version"), e.manifest.version}, {QStringLiteral("enabled"), e.enabled},
                            {QStringLiteral("switchedOn"), e.switchedOn}, {QStringLiteral("notice"), e.notice},
                            {QStringLiteral("signature"), e.manifest.signature}};

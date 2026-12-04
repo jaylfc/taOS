@@ -243,7 +243,7 @@ QVariantMap normalizeDesktopPluginEntry(const QJsonObject &o)
     s[u"version"_s] = o.value(u"version"_s);
     s[u"description"_s] = o.value(u"description"_s);
     s[u"license"_s] = o.value(u"license"_s);
-    s[u"category"_s] = u"devices"_s;
+    s[u"category"_s] = u"Devices"_s;
     if (!o.value(u"icon"_s).toString().isEmpty() && !o.value(u"package"_s).toString().isEmpty())
         s[u"icon"_s] = QUrl::fromLocalFile(o.value(u"package"_s).toString() + u'/' + o.value(u"icon"_s).toString()).toString();
     s[u"installed"_s] = o.value(u"installed"_s);
@@ -253,7 +253,7 @@ QVariantMap normalizeDesktopPluginEntry(const QJsonObject &o)
     e[u"source"_s] = u"builtin"_s;
     e[u"publisher"_s] = o.value(u"author"_s).toString();
     e[u"tagline"_s] = QObject::tr("A taOS plugin, installed for you only");
-    e[u"runtimeText"_s] = QObject::tr("Installed for you only, beside taOS (never inside it); switch it off or remove it in Settings > Apps");
+    e[u"runtimeText"_s] = QObject::tr("Installed for you only, beside taOS (never inside it). Switch it off or remove it in Settings > Apps.");
     e[u"package"_s] = o.value(u"package"_s).toString();
     e[u"notice"_s] = o.value(u"notice"_s).toString();
     // What it adds to, in words, and what it asks for (shown before Get and on the page).
@@ -275,8 +275,9 @@ QVariantMap normalizeDesktopPluginEntry(const QJsonObject &o)
         grants << QVariantMap{{u"id"_s, id}, {u"label"_s, label}, {u"why"_s, go.value(u"why"_s).toString()}};
     }
     e[u"grants"_s] = grants;
-    const QString sig = o.value(u"signature"_s).isString() ? o.value(u"signature"_s).toString() : u"store"_s;
-    e[u"signatureText"_s] = sig == u"local"_s ? QObject::tr("Not signed: a package that ships with taOS (store signing comes later)") : QObject::tr("Signed by the taOS store");
+    // Nothing is verified yet: never "signed". A package from the system folder is one that comes with taOS.
+    e[u"signatureText"_s] = o.value(u"firstParty"_s).toBool() ? QObject::tr("Comes with taOS. Not signed: plugin signing comes later.")
+                                                              : QObject::tr("Not signed. Only plugins that come with taOS can be installed for now.");
     return e;
 }
 

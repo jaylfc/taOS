@@ -54,6 +54,7 @@ Item {
                 letter: page.e.letter ? page.e.letter : ""
                 iconUrl: page.e.iconUrl ? page.e.iconUrl : ""
                 coverUrl: page.e.coverUrl ? page.e.coverUrl : ""
+                showArt: page.e.kind !== "desktopplugin" || !!page.e.coverUrl
                 subtitle: [page.e.kind === "webapp" ? qsTr("Web app") : page.e.kind === "model" ? qsTr("Model") : page.e.kind === "agent" ? qsTr("Agent framework")
                            : page.e.kind === "plugin" ? qsTr("Controller plugin") : page.e.kind === "desktopplugin" ? qsTr("taOS plugin")
                            : page.e.kind === "mcp" ? qsTr("Tool server") : qsTr("App"),
@@ -180,7 +181,9 @@ Item {
                     }
                 }
                 TaosText { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.textSecondary; topPadding: 6
-                           text: [page.e.runtimeText, page.e.signatureText].filter(x => x).join("  ·  ") }
+                           text: page.e.runtimeText ? page.e.runtimeText : "" }
+                TaosText { objectName: "pluginSignature"; Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.textSecondary
+                           text: page.e.signatureText ? page.e.signatureText : "" }
             }
 
             // ---- container app: where it lives, move, licence, updates

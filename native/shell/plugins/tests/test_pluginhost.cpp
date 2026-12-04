@@ -59,6 +59,7 @@ class TestPluginHost : public QObject {
         env.insert("DBUS_SESSION_BUS_ADDRESS", bus.address());
         env.insert("XDG_DATA_HOME", home.path() + "/data");
         env.insert("XDG_CONFIG_HOME", home.path() + "/config");
+        env.insert("TAOS_PLUGIN_PACKAGES", home.path() + "/pkg");  // what counts as "comes with taOS" here
         p->setProcessEnvironment(env);
         p->start(QStringLiteral(TAOS_PLUGINS_BIN), args);
         return p;
@@ -160,6 +161,33 @@ private slots:
         QVERIFY(!QFileInfo::exists(reg->dataDir("org.example.demo")));  // the engine did not write it back
         QVERIFY(sup->runningIds().isEmpty());
     }
+    // An engine that ignores the polite stop is killed before its files are deleted.
+    void stubbornEngineIsKilledBeforeFilesGo() {
+        PluginSupervisor::Options o;
+        o.stopGraceMs = 300;
+        startHost(o);
+        install(QStringLiteral("stubborn"));
+        QVERIFY(sup->ensure("org.example.demo"));
+        QTRY_VERIFY(engineOnBus(hostBus));
+        const qint64 pid = sup->pid("org.example.demo");
+        QVERIFY(reg->remove("org.example.demo"));
+        QVERIFY(::kill(pid_t(pid), 0) != 0);  // gone (killed and reaped) by the time remove returned
+        QVERIFY(!QFileInfo::exists(paths().root + "/org.example.demo"));
+    }
+    // A new copy installed over a running plugin: its engine is restarted from the new copy.
+    void updateInPlaceRestartsTheEngine() {
+        startHost();
+        install();
+        QVERIFY(sup->ensure("org.example.demo"));
+        QTRY_VERIFY(engineOnBus(hostBus));
+        const qint64 before = sup->pid("org.example.demo");
+        QJsonObject m = Fixture::demoManifest();
+        m["version"] = "1.1.0";
+        PluginRegistry other(paths());
+        QVERIFY(other.install(Fixture::writePackage(home.path() + "/pkg2", m)));
+        QTRY_VERIFY_WITH_TIMEOUT(sup->pid("org.example.demo") != before && sup->running("org.example.demo"), 10000);
+        QCOMPARE(sup->starts("org.example.demo"), 2);
+    }
     // The faces' client over the fixed contract: state arrives typed, actions reach the engine.
     void facesTalkToTheEngine() {
         startHost();
@@ -177,7 +205,7 @@ private slots:
         QCOMPARE(f->num("case"), -1);
         QVERIFY(f->flag("rightCharging"));
         QCOMPARE(f->list("modes"), (QStringList{"off", "on"}));
-        QCOMPARE(f->fill("{model}, ready"), QStringLiteral("Demo Model, ready"));
+        QCOMPARE(f->fill("{model}, ready"), QStringLiteral("<b>Demo</b> Model, ready"));  // as text, never markup
         QVERIFY(f->test("ready") && !f->test("!ready") && f->test("mode==off") && f->test("mode!=on"));
         QCOMPARE(f->deviceSummary(), QStringLiteral("L 80%  R 75%"));
         f->invoke("setMode", "on");
@@ -221,12 +249,21 @@ private slots:
     }
 
     // ---- the command, run as a program -------------------------------
+    // Until signing and sandboxing exist, only packages that come with taOS install.
+    void cliRefusesPackagesFromElsewhere() {
+        const QString pkg = Fixture::writePackage(home.path() + "/downloads", Fixture::demoManifest());
+        QByteArray out, err;
+        QVERIFY(finish(run({"install", pkg, "--yes"}), &out, &err) != 0);
+        QVERIFY2(err.contains("only plugins that come with taOS"), err.constData());
+        QVERIFY(!QFileInfo::exists(paths().root + "/org.example.demo"));
+    }
     void cliInstallNeedsConsent() {
         const QString pkg = Fixture::writePackage(home.path() + "/pkg", Fixture::demoManifest());
         QByteArray out, err;
         QCOMPARE(finish(run({"install", pkg}), &out, &err), 1);  // no terminal, no --yes: not installed
         QVERIFY2(out.contains("Asks for") && out.contains("bluetooth.device: talk to the buds"), out.constData());
         QVERIFY2(out.contains("Signed: no"), out.constData());
+        QVERIFY2(!out.contains("Signed: yes") && !out.contains("Signed by"), out.constData());
         QVERIFY(!QFileInfo::exists(paths().root + "/org.example.demo"));
         QCOMPARE(finish(run({"install", pkg, "--yes"}), &out, &err), 0);
         QVERIFY(QFileInfo::exists(paths().root + "/org.example.demo/manifest.json"));

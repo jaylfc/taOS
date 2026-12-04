@@ -72,20 +72,25 @@ void PluginRegistry::reload() {
     const QDir root(m_paths.root);
     for (const QFileInfo &fi : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
         if (fi.isSymLink() || fi.fileName().startsWith(QLatin1Char('.'))) continue;  // a half-done install, or a link
+        if (!PluginApi::validId(fi.fileName())) continue;  // not something this registry made
         Entry e;
+        e.id = fi.fileName();
         e.dir = fi.absoluteFilePath();
         e.manifest = PluginManifest::load(e.dir);
-        if (e.manifest.valid() && e.manifest.id != fi.fileName())
+        // The folder decides who it is: a folder whose manifest names another plugin is damaged, and is
+        // never listed, matched or removed as that other plugin.
+        if (e.manifest.id != e.id) {
             e.manifest.errors << tr("the folder is not named after the plugin id");
-        if (e.manifest.id.isEmpty()) e.manifest.id = fi.fileName();
-        e.switchedOn = !off.contains(e.manifest.id);
+            e.manifest.name = e.id;
+        }
+        e.switchedOn = !off.contains(e.id);
         if (!e.manifest.valid())
-            e.notice = tr("%1 is damaged and was switched off: %2").arg(fi.fileName(), e.manifest.errors.first());
+            e.notice = tr("%1 is damaged and was switched off: %2").arg(e.id, e.manifest.errors.first());
         else if (!e.manifest.apiSupported())
             e.notice = tr("%1 needs an update: it was made for a newer or older taOS (plugin API %2, this taOS has %3.%4). It is switched off and its data is kept.")
                            .arg(e.manifest.name, e.manifest.taosApi).arg(PluginApi::kMajor).arg(PluginApi::kMinor);
         else if (!e.switchedOn)
-            e.notice = notices.value(e.manifest.id).toString();
+            e.notice = notices.value(e.id).toString();
         e.enabled = e.manifest.valid() && e.manifest.apiSupported() && e.switchedOn;
         out << e;
     }
@@ -95,7 +100,7 @@ void PluginRegistry::reload() {
 
 const PluginRegistry::Entry *PluginRegistry::find(const QString &id) const {
     for (const Entry &e : m_entries)
-        if (e.manifest.id == id) return &e;
+        if (e.id == id) return &e;
     return nullptr;
 }
 

@@ -123,7 +123,15 @@ private slots:
     }
     void everyWidgetIsDrawn() {
         QTRY_VERIFY(visible("plugin_status"));
-        QCOMPARE(visible("plugin_status")->property("text").toString(), QStringLiteral("Demo Model, ready"));
+        QCOMPARE(visible("plugin_status")->property("text").toString(), QStringLiteral("<b>Demo</b> Model, ready"));
+        // Plugin-supplied strings are text, never markup: every Text in the section is PlainText.
+        QQuickItem *section = visible("pluginSection");
+        QList<QQuickItem *> inside;
+        walk(section, inside);
+        int texts = 0;
+        for (QQuickItem *i : inside)
+            if (i->inherits("QQuickText")) { ++texts; QVERIFY2(i->property("textFormat").toInt() == 0, qPrintable(i->property("text").toString())); }
+        QVERIFY(texts > 8);
         QCOMPARE(visible("cell_left")->property("level").toInt(), 80);
         QCOMPARE(visible("cell_right")->property("charging").toBool(), true);
         QCOMPARE(visible("cell_case")->property("level").toInt(), -1);  // not 0

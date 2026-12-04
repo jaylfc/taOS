@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QPointer>
 #include <QDir>
+#include <QFileInfo>
 
 #include "pluginregistry.h"
 
@@ -11,10 +12,18 @@ PluginSupervisor::PluginSupervisor(PluginRegistry *registry, const Options &o, Q
     : QObject(parent), m_reg(registry), m_o(o) {
     connect(m_reg, &PluginRegistry::changed, this, &PluginSupervisor::reconcile);
     connect(m_reg, &PluginRegistry::aboutToRemove, this, [this](const QString &id) {
+        // The engine is gone (asked, then killed after the grace time) before any of its files are deleted.
         Proc *p = m_procs.value(id);
         if (!p) return;
-        stop(id);
-        if (p->proc) p->proc->waitForFinished(m_o.stopGraceMs + 1000);  // nothing writes into its data after this
+        p->retry.stop();
+        p->stopping = true;
+        p->restartAfterStop = false;
+        if (!p->proc || p->proc->state() == QProcess::NotRunning) return;
+        p->proc->terminate();
+        if (!p->proc->waitForFinished(m_o.stopGraceMs)) {
+            p->proc->kill();
+            p->proc->waitForFinished(2000);
+        }
     });
 }
 
@@ -93,6 +102,7 @@ void PluginSupervisor::start(const QString &id) {
         if (err == QProcess::FailedToStart) onFinished(id, 127, QProcess::CrashExit);
     });
     ++p->starts;
+    p->build = buildOf(id);
     p->proc->start(e->dir + QLatin1Char('/') + e->manifest.engineExec, e->manifest.engineArgs);
     emit engineChanged(id, true);
 }
@@ -101,7 +111,13 @@ void PluginSupervisor::onFinished(const QString &id, int code, QProcess::ExitSta
     Proc *p = m_procs.value(id);
     if (!p) return;
     emit engineChanged(id, false);
-    if (p->stopping) return;
+    if (p->stopping) {
+        if (p->restartAfterStop) {  // updated in place: start the new copy
+            p->restartAfterStop = false;
+            start(id);
+        }
+        return;
+    }
     if (st == QProcess::NormalExit && code == 0) return;  // it ended by itself: started again on the next Ensure
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     p->fails << now;
@@ -130,10 +146,21 @@ void PluginSupervisor::stop(const QString &id) {
     });
 }
 
+QString PluginSupervisor::buildOf(const QString &id) const {
+    const PluginRegistry::Entry *e = m_reg->find(id);
+    if (!e) return {};
+    return e->manifest.version + QLatin1Char('@') + QString::number(QFileInfo(e->dir + QStringLiteral("/manifest.json")).lastModified().toMSecsSinceEpoch());
+}
+
 void PluginSupervisor::reconcile() {
     for (const QString &id : m_procs.keys()) {
         const PluginRegistry::Entry *e = m_reg->find(id);
-        if (!e || !e->enabled) stop(id);
+        if (!e || !e->enabled) {
+            stop(id);
+        } else if (running(id) && buildOf(id) != m_procs.value(id)->build) {
+            m_procs.value(id)->restartAfterStop = true;  // a new copy was installed over the running one
+            stop(id);
+        }
     }
 }
 

@@ -91,6 +91,56 @@ private slots:
         o["audio.device"] = dev;
         refused(o, "match");
     }
+    // Nothing is verified yet, so nothing may claim a signature.
+    void onlyLocalSignaturesUntilSigningExists() {
+        QJsonObject o = Fixture::demoManifest();
+        o["signature"] = QJsonObject{{"by", "taos-store"}, {"sig", "AAAA"}};
+        refused(o, "signing does not exist yet");
+        o["signature"] = "store";
+        refused(o, "signing does not exist yet");
+        o.remove("signature");
+        refused(o, "signature");
+    }
+    // Every plugin-supplied text has a ceiling.
+    void textsAreCapped() {
+        auto withWidget = [](const QJsonObject &w) {
+            QJsonObject o = Fixture::demoManifest();
+            QJsonObject dev = o["audio.device"].toObject();
+            dev["section"] = QJsonArray{w};
+            o["audio.device"] = dev;
+            return o;
+        };
+        const QString longText(300, 'x');
+        refused(withWidget(QJsonObject{{"type", "button"}, {"label", longText}, {"action", "find"}}), "1 to 20");
+        refused(withWidget(QJsonObject{{"type", "toggle"}, {"title", "On"}, {"note", longText}, {"bind", "on"}, {"action", "setOn"}}), "1 to 60");
+        refused(withWidget(QJsonObject{{"type", "status"}, {"text", longText}}), "1 to 160");
+        refused(withWidget(QJsonObject{{"type", "segmented"}, {"label", "Mode"}, {"options", "modes"}, {"current", "mode"}, {"action", "setMode"},
+                                       {"labels", QJsonObject{{"on", QJsonObject{{"label", longText}}}}}}), "label \"on\"");
+        refused(withWidget(QJsonObject{{"type", "segmented"}, {"label", "Mode"}, {"options", "modes"}, {"current", "mode"}, {"action", "setMode"},
+                                       {"labels", QJsonObject{{"on", "On"}}}}), "label \"on\"");
+        refused(withWidget(QJsonObject{{"type", "segmented"}, {"label", "Mode"}, {"current", "mode"}, {"action", "setMode"},
+                                       {"options", QJsonArray{"a", "b", "c", "d", "e", "f", "g"}}}), "1 to 6");
+        refused(withWidget(QJsonObject{{"type", "battery"}, {"cells", QJsonArray{QJsonObject{{"label", longText}, {"level", "left"}}}}}), "label and a level");
+        QJsonObject o = Fixture::demoManifest();
+        o["grants"] = QJsonArray{QJsonObject{{"id", "bluetooth.device"}, {"why", longText}}};
+        refused(o, "why");
+        o = Fixture::demoManifest();
+        o["author"] = longText;
+        refused(o, "author");
+        o = Fixture::demoManifest();
+        o["description"] = QString(600, 'd');
+        refused(o, "description");
+        o = Fixture::demoManifest();
+        QJsonObject panel = o["settings.panel"].toObject();
+        panel["title"] = longText;
+        o["settings.panel"] = panel;
+        refused(o, "title");
+        o = Fixture::demoManifest();
+        QJsonObject dev = o["audio.device"].toObject();
+        dev["summary"] = longText;
+        o["audio.device"] = dev;
+        refused(o, "summary");
+    }
     void grantsNeedAReason() {
         QJsonObject o = Fixture::demoManifest();
         o["grants"] = QJsonArray{QJsonObject{{"id", "bluetooth.device"}}};

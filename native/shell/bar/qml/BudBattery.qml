@@ -18,18 +18,19 @@ Item {
     Accessible.name: !known ? qsTr("%1 battery, not available").arg(label)
                      : charging ? qsTr("%1 battery, %2 percent, charging").arg(label).arg(level) : qsTr("%1 battery, %2 percent").arg(label).arg(level)
 
+    // Left-aligned, like every other row of the menu.
     Column {
-        anchors.centerIn: parent
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
         spacing: 4
         Text {
-            anchors.horizontalCenter: parent.horizontalCenter
             text: cell.label
+            textFormat: Text.PlainText
             color: Theme.textSecondary
             font.family: cell.fontFamily; font.pixelSize: 11; font.weight: Font.Medium
             Accessible.ignored: true
         }
         Row {
-            anchors.horizontalCenter: parent.horizontalCenter
             spacing: 6
             BatteryIcon {
                 visible: cell.known
@@ -40,6 +41,7 @@ Item {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: cell.known ? cell.level + "%" : qsTr("Not available")
+                textFormat: Text.PlainText
                 color: cell.known ? Theme.text : Theme.textSecondary  // tertiary measured 4.46:1 on the light panel
                 font.family: cell.fontFamily
                 font.pixelSize: cell.known ? 13 : 11

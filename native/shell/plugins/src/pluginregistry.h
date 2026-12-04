@@ -21,6 +21,7 @@ public:
         static Paths defaults();
     };
     struct Entry {
+        QString id;             // always the folder's name: what find(), remove() and the faces go by
         PluginManifest manifest;
         QString dir;
         bool enabled = false;   // switched on by the person (and supported, and valid)

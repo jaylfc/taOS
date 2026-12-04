@@ -103,12 +103,12 @@ int main(int argc, char **argv) {
         for (const PluginRegistry::Entry &e : reg.entries()) {
             const PluginManifest &m = e.manifest;
             if (json) {
-                arr.append(QJsonObject{{QStringLiteral("id"), m.id}, {QStringLiteral("name"), m.name}, {QStringLiteral("version"), m.version},
+                arr.append(QJsonObject{{QStringLiteral("id"), e.id}, {QStringLiteral("name"), m.name}, {QStringLiteral("version"), m.version},
                                        {QStringLiteral("taos_api"), m.taosApi}, {QStringLiteral("enabled"), e.enabled},
                                        {QStringLiteral("extends"), QJsonArray::fromStringList(m.extends)}, {QStringLiteral("notice"), e.notice},
                                        {QStringLiteral("signature"), m.signature}});
             } else {
-                out(QStringLiteral("%1  %2 %3  %4%5").arg(m.id, m.name, m.version, e.enabled ? QStringLiteral("on") : QStringLiteral("off"),
+                out(QStringLiteral("%1  %2 %3  %4%5").arg(e.id, m.name, m.version, e.enabled ? QStringLiteral("on") : QStringLiteral("off"),
                                                           e.notice.isEmpty() ? QString() : QStringLiteral("  (") + e.notice + QLatin1Char(')')));
             }
         }
@@ -120,12 +120,19 @@ int main(int argc, char **argv) {
     if (target.isEmpty()) { fputs(kUsage, stderr); return 64; }
 
     if (cmd == QLatin1String("install") && a.size() == 2) {
+        // Until plugin signing, sandboxed grants, a filtered bus, bus-name ownership checks and caller
+        // checks exist, only plugins that come with taOS can be installed.
+        if (!PluginApi::isFirstParty(target)) {
+            err(QStringLiteral("not installed: only plugins that come with taOS (in %1) can be installed for now; plugins from elsewhere wait for plugin signing and sandboxing")
+                    .arg(PluginApi::systemPackageDirs().join(QStringLiteral(", "))));
+            return 1;
+        }
         const PluginManifest m = PluginManifest::load(target);
         if (!m.valid()) { err(QStringLiteral("not installed: ") + m.errors.join(QStringLiteral("; "))); return 1; }
         out(QStringLiteral("%1 %2 (%3), for you only").arg(m.name, m.version, m.id));
         out(QStringLiteral("Adds to: %1").arg(m.extends.join(QStringLiteral(", "))));
         out(QStringLiteral("Asks for (not yet enforced by a sandbox):\n%1").arg(grantText(m)));
-        out(QStringLiteral("Signed: %1").arg(m.signature == QLatin1String("local") ? QStringLiteral("no (a local package)") : m.signature));
+        out(QStringLiteral("Signed: no (plugin signing does not exist yet)"));
         bool ok = yes;
         if (!ok && isatty(0)) {
             fputs("Install it? [y/N] ", stdout);

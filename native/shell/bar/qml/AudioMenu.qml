@@ -187,10 +187,10 @@ MenuFrame {
             MenuRow {
                 objectName: "btDevice"
                 title: bd.name
-                subtitle: (bd.busy ? qsTr("Working…") : !bd.connected ? qsTr("Not connected")
-                           : bd.isOutput ? qsTr("Playing sound") : qsTr("Connected"))
-                          + (bd.pluginSummary.length > 0 ? "  ·  " + bd.pluginSummary
-                             : bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
+                // A plugin's summary (the model and the battery) makes the row's second line.
+                subtitle: bd.busy ? qsTr("Working…") : !bd.connected ? qsTr("Not connected") + (bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
+                          : bd.pluginSummary.length > 0 ? (bd.isOutput ? qsTr("Playing") + "  ·  " : "") + bd.pluginSummary
+                          : (bd.isOutput ? qsTr("Playing sound") : qsTr("Connected")) + (bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
                 emphasized: bd.isOutput
                 accessibleName: bd.isOutput ? qsTr("%1, sound output").arg(bd.description) : bd.description
                 accessibleHint: !bd.connected ? qsTr("Press Enter to connect")
@@ -222,24 +222,41 @@ MenuFrame {
                     }
                 ]
             }
-            // Music or calls, for the device that is playing.
-            MenuSegmented {
-                visible: bd.expanded && bd.isOutput && Audio.outputProfileCount > 0
-                x: 10
-                width: parent.width - 20
-                label: qsTr("Use %1 for").arg(bd.name)
-                namePrefix: "profile_"
-                options: Audio.outputProfileList.map(function (p) { return { value: p.name, label: p.label } })
-                current: { const a = Audio.outputProfileList.filter(function (p) { return p.active }); return a.length ? a[0].name : "" }
-                onPicked: function (v) {
-                    const l = Audio.outputProfileList
-                    if (l.length) Audio.selectProfile(l[0].card, v, true)
+            // The device's details, grouped under its row as one card that ends before the next device.
+            Rectangle {
+                objectName: "btDetails"
+                visible: bd.expanded && bd.hasDetails
+                x: 6
+                width: parent.width - 12
+                height: visible ? details.implicitHeight + 16 : 0
+                radius: 10
+                color: Theme.hover
+                Column {
+                    id: details
+                    y: 8
+                    width: parent.width
+                    spacing: 10
+                // Music or calls, for the device that is playing.
+                MenuSegmented {
+                    visible: bd.isOutput && Audio.outputProfileCount > 0
+                    x: 10
+                    width: parent.width - 20
+                    label: qsTr("Use %1 for").arg(bd.name)
+                    namePrefix: "profile_"
+                    options: Audio.outputProfileList.map(function (p) { return { value: p.name, label: p.label } })
+                    current: { const a = Audio.outputProfileList.filter(function (p) { return p.active }); return a.length ? a[0].name : "" }
+                    onPicked: function (v) {
+                        const l = Audio.outputProfileList
+                        if (l.length) Audio.selectProfile(l[0].card, v, true)
+                    }
+                }
+                    Repeater {
+                        model: bd.expanded ? bd.pluginFaces : []
+                        delegate: PluginSection { required property var modelData; face: modelData; width: details.width }
+                    }
                 }
             }
-            Repeater {
-                model: bd.expanded ? bd.pluginFaces : []
-                delegate: PluginSection { required property var modelData; face: modelData; width: parent.width }
-            }
+            Item { width: 1; height: bd.expanded && bd.hasDetails ? 4 : 0 }
         }
     }
     Text {
