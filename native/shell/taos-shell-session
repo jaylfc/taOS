@@ -20,7 +20,8 @@
 #
 # A component that exits non-zero is restarted after 1 s, 2 s, 5 s, then every
 # 30 s. After 10 failures within 5 minutes the supervisor gives up, says so on
-# stderr and leaves a `<name>.gaveup` marker. A component that exits 0 is not
+# stderr, tells the person with a notification, leaves a `<name>.gaveup` marker
+# and tries again after 5 minutes (TAOS_SHELL_GIVEUP_RETRY). A component that exits 0 is not
 # restarted.
 
 set -u
@@ -47,6 +48,9 @@ BACKOFF_STEPS="1 2 5 30"
 MAX_FAILS=10
 WINDOW=300
 HEALTHY_AFTER=60
+GIVEUP_RETRY=${TAOS_SHELL_GIVEUP_RETRY:-300}   # seconds to wait after giving up, then start again
+NOTIFY_CMD=${TAOS_SHELL_NOTIFY_CMD:-notify-send}
+SYSTEMCTL_CMD=${TAOS_SHELL_SYSTEMCTL:-systemctl}
 
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
     STATE_DIR=$XDG_RUNTIME_DIR/taos-shell
@@ -128,6 +132,7 @@ supervise() {
     SESSION_PID=$(session_pid)
     printf '%s\n' "$SESSION_PID" >"$STATE_DIR/supervisor-$name.session"
 
+    notified=0      # 1 once the person has been told about this outage
     fails=""        # epoch seconds of recent failures
     idx=0           # position in the backoff schedule
     n_restarts=0
@@ -159,7 +164,7 @@ supervise() {
             break
         fi
         now=$(date +%s)
-        [ $((now - started)) -ge "$HEALTHY_AFTER" ] && { idx=0; fails=""; }
+        [ $((now - started)) -ge "$HEALTHY_AFTER" ] && { idx=0; fails=""; notified=0; }
         keep=""
         for t in $fails; do
             [ $((now - t)) -lt "$WINDOW" ] && keep="$keep $t"
@@ -170,7 +175,24 @@ supervise() {
         if [ "$count" -ge "$MAX_FAILS" ]; then
             log "$name failed $count times within $WINDOW s (last exit $rc); giving up"
             : >"$STATE_DIR/$name.gaveup"
-            break
+            # Tell the person ONCE per outage (the notice is not repeated at every retry; a healthy run ends the outage).
+            # Best effort and bounded: a notification service that hangs must never stall the supervisor.
+            if [ "$notified" -eq 0 ]; then
+                notified=1
+                # shellcheck disable=SC2086
+                timeout 3 ${NOTIFY_CMD} -a taOS "A part of the desktop stopped" "$name kept failing, so it was stopped. taOS will keep trying again every $((GIVEUP_RETRY / 60 > 0 ? GIVEUP_RETRY / 60 : 1)) minute(s)." >/dev/null 2>&1 || true
+            fi
+            [ "$stopping" -eq 0 ] || break   # a stop that arrived while the notice was sent must not be slept through
+            "$SLEEP_REAL" "$GIVEUP_RETRY" &
+            child=$!
+            wait "$child" 2>/dev/null
+            while kill -0 "$child" 2>/dev/null; do wait "$child" 2>/dev/null; done
+            child=""
+            [ "$stopping" -eq 0 ] || break
+            rm -f "$STATE_DIR/$name.gaveup"
+            fails=""; idx=0
+            log "$name: retrying after giving up"
+            continue
         fi
         i=0
         delay=30
@@ -187,7 +209,10 @@ supervise() {
         while kill -0 "$child" 2>/dev/null; do wait "$child" 2>/dev/null; done
         child=""
     done
-    rm -f "$STATE_DIR/supervisor-$name.pid" "$STATE_DIR/$name.pid" "$STATE_DIR/supervisor-$name.session"
+    # remove the state files only when they are still ours (a newer supervisor of the same piece owns its own)
+    if [ "$(cat "$STATE_DIR/supervisor-$name.pid" 2>/dev/null)" = "$$" ]; then
+        rm -f "$STATE_DIR/supervisor-$name.pid" "$STATE_DIR/$name.pid" "$STATE_DIR/supervisor-$name.session"
+    fi
     exit 0
 }
 
@@ -211,6 +236,12 @@ cmd_start() {
             kill "$sp" 2>/dev/null
             n=0
             while kill -0 "$sp" 2>/dev/null && [ "$n" -lt 30 ]; do $SLEEP_REAL 0.1; n=$((n + 1)); done
+        fi
+        # The interim sign-in (a transient user unit, 2026-12-03) runs the same service: never a second one beside it.
+        # native/retire-interim-signin.sh hands over; until then the installed one waits.
+        if [ "$c" = taos-session ] && ${SYSTEMCTL_CMD} --user is-active --quiet taos-session-interim.service 2>/dev/null; then
+            log "$c: the interim sign-in is running; not starting a second one beside it"
+            continue
         fi
         "$SELF" _supervise "$c" &
         log "started $c supervisor (pid $!)"

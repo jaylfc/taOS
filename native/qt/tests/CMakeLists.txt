@@ -11,7 +11,7 @@ function(taos_qt_test name)
   set_tests_properties(${name} PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endfunction()
 
-foreach(t tst_client tst_stream tst_session tst_jsonmodel tst_livequery tst_app tst_real)
+foreach(t tst_client tst_stream tst_session tst_jsonmodel tst_livequery tst_app tst_shellenv tst_real)
   taos_qt_test(${t})
 endforeach()
 
@@ -49,3 +49,9 @@ if(Qt6Quick_FOUND AND Qt6QuickControls2_FOUND AND TARGET taos_common)
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_titlebar.cmake)
   set_tests_properties(titlebar-renders PROPERTIES TIMEOUT 120)
 endif()
+
+# ---- no app entry point may keep the shell's layer-shell integration ----------
+add_test(NAME apps-drop-shell-env
+         COMMAND ${CMAKE_COMMAND}
+                 "-DFILES=${CMAKE_CURRENT_SOURCE_DIR}/../taosqt/qmlapp.cpp;${CMAKE_CURRENT_SOURCE_DIR}/../../apps/settings/src/main.cpp"
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_apps_drop_shell_env.cmake)

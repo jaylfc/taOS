@@ -32,6 +32,11 @@ add_test(NAME session-script
             ${CMAKE_CURRENT_SOURCE_DIR}/taos-shell-session)
 set_tests_properties(session-script PROPERTIES TIMEOUT 120)
 
+# shell.env is carried over by a parser that refuses what it does not understand.
+add_test(NAME shell-env-rewrite
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-shell-env-rewrite.sh ${CMAKE_CURRENT_SOURCE_DIR}/../shell-env-rewrite.sh)
+set_tests_properties(shell-env-rewrite PROPERTIES TIMEOUT 120)
+
 install(PROGRAMS taos-shell-session DESTINATION bin)
 
 # Themes that ship as plain folders (not inside the binaries): found through the theme directories like any other

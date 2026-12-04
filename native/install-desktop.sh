@@ -34,10 +34,11 @@
 #   /etc/taos/sway/config               ONLY the line `$mod+space floating toggle` moves to `$mod+Shift+space`
 #   /etc/taos/shell.env                 TAOS_SHELL_COMPONENTS="taos-bar taos-overview taos-dock taos-launcher taos-frame"
 #                                       (add taos-notifyd with --with-notifyd; off by default until a popup exists)
-# Backups, timestamped, next to what they back up: <dir>.bak-<stamp> for /opt/taos/shell/bin,
-# /opt/taos/apps/bin and /etc/taos/sway.d, and <file>.bak-<stamp> for the two edited files. The last lines
+# Backups, timestamped, in one tree of their own (<root>/opt/taos/backups/<stamp>/<path>): shell/bin, apps/bin and lib, the Qt
+# runtime, sway.d and the edited files, the wrappers, desktop files, icons, the fontconfig drop-in and the shipped themes. The last lines
 # printed are the rollback command.
 set -eu
+umask 022   # the pre-login greeter and every other user read what is installed here
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=""
@@ -94,6 +95,9 @@ pieces="taos-bar taos-overview taos-dock taos-window taos-display taos-theme tao
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
+# the stage can be a RAM disk: it must hold the staged copy (binaries, the Qt runtime, a layout to check) with room to spare
+stage_free_kb=$(df -Pk "$stage" | awk 'NR==2 {print $4}')
+[ "${stage_free_kb:-0}" -ge 524288 ] || die "the staging directory ($stage) has only $((stage_free_kb / 1024)) MB free; set TMPDIR to a disk with 512 MB free"
 
 # ---------------------------------------------------------------- stage: binaries
 find_exe() { # <dir> <name>: an executable file called <name> anywhere under <dir>, not in CMakeFiles
@@ -113,6 +117,168 @@ for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-age
     for d in $apps_builds; do [ -n "$(find_exe "$d" "$a")" ] && ok=1; done
     [ "$ok" -eq 1 ] || die "$a not found under:$apps_builds"
 done
+
+
+# ---------------------------------------------------------------- stage: the runtime the binaries need
+# No installed binary may point into a build directory or the person's home. The build trees link the Qt runtime
+# (and LayerShellQt, and the foundation library libtaosqt) by absolute build paths; here every such library is
+# copied under the system tree and every installed binary gets a RUNPATH relative to itself:
+#   /opt/taos/qt/{lib,plugins,qml}   Qt, LayerShellQt, icu and the plugins and QML modules the shell and apps load
+#   /opt/taos/apps/lib               libtaosqt (and libzim, libxapian through --apps-lib)
+# shell pieces: $ORIGIN/../../qt/lib; apps: $ORIGIN/../lib:$ORIGIN/../../qt/lib.
+shell_runpath='$ORIGIN/../../qt/lib'
+apps_runpath='$ORIGIN/../lib:$ORIGIN/../../qt/lib'
+app_names="taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-store taos-survival taos-webapp taos-survival-cli taos-session"
+is_elf() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' ')" = 7f454c46 ]; }
+setrp() { # <elf> <runpath> [require]: a library or plugin that has no RUNPATH to rewrite is an error (require), never skipped
+    cmake "-DFILE=$1" "-DRPATH=$2" ${3:+-DREQUIRE=1} -P "$here/set-runpath.cmake" >/dev/null || die "could not set the runpath of $1 (a file with no RUNPATH cannot be given one)"
+}
+greeter_smoke() { # <greeter binary> <qt dir> <log>: run the demo offscreen with an empty environment
+    env -i HOME="$stage/gh" XDG_RUNTIME_DIR="$stage/gr" QT_QPA_PLATFORM=offscreen QT_PLUGIN_PATH="$2/plugins" \
+        QML_IMPORT_PATH="$2/qml" QT_FORCE_STDERR_LOGGING=1 timeout 5 "$1" --demo >"$3" 2>&1 && return 1   # exiting is a failure
+    [ "$?" -eq 124 ] || return 1
+    ! grep -q -i -E 'is not installed|qml.*error|module .* not|cannot (assign|load)|failed to load|could not (load|find) the Qt platform plugin|ReferenceError|TypeError|plugin .* cannot' "$3"
+}
+rt=$stage/runtime
+mkdir -p "$rt/qt/lib" "$rt/qt/plugins" "$rt/qt/qml" "$rt/apps-lib"
+: >"$rt/elves"
+for f in "$stage"/bin/*; do is_elf "$f" && echo "$f" >>"$rt/elves"; done
+for a in $app_names; do
+    for d in $apps_builds; do
+        f=$(find_exe "$d" "$a"); [ -n "$f" ] && { echo "$f" >>"$rt/elves"; break; }
+    done
+done
+# the app binaries, staged with their final RUNPATH (the installer copies these, not the build tree's)
+mkdir -p "$stage/appsbin"
+for a in $app_names; do
+    for d in $apps_builds; do
+        f=$(find_exe "$d" "$a"); [ -n "$f" ] || continue
+        cp "$f" "$stage/appsbin/$a"; break
+    done
+done
+# libraries as the build trees resolve them (the build RUNPATH is still in the files at this point)
+: >"$rt/libs"
+while read -r f; do env -u LD_LIBRARY_PATH ldd "$f" 2>/dev/null | awk '/=>/ {print $3}' >>"$rt/libs"; done <"$rt/elves"
+sort -u "$rt/libs" -o "$rt/libs"
+qt_prefix=""
+while read -r l; do
+    case $(basename "$l") in libQt6Core.so.6) qt_prefix=$(dirname "$(dirname "$l")") ;; esac
+done <"$rt/libs"
+if [ -n "$qt_prefix" ]; then
+    case $qt_prefix in
+        /usr|/usr/*|/lib|/lib/*|/) die "the binaries link the system Qt ($qt_prefix): the runtime is copied from the Qt prefix they were built against (Qt 6.12), never from the distribution's" ;;
+    esac
+    ls_prefix=""
+    while read -r l; do
+        case $(basename "$l") in libLayerShellQtInterface.so.6) ls_prefix=$(dirname "$(dirname "$(dirname "$l")")") ;; esac
+    done <"$rt/libs"
+    # build-tree libraries are the ones that are not in the system: libtaosqt goes with the apps, the rest with Qt
+    while read -r l; do
+        case $(basename "$l") in
+            libtaosqt.so*) cp -aL "$l" "$rt/apps-lib/" ;;
+            libzim.so*|libxapian.so*) ;;
+            *) case $l in
+                   "$qt_prefix"/lib/*|"${ls_prefix:-/nonexistent}"/*) cp -aL "$l" "$rt/qt/lib/" ;;
+                   /usr/*|/lib/*|/lib64/*) ;;
+                   *) die "$l is a build-only library with no place in the installed runtime" ;;
+               esac ;;
+        esac
+    done <"$rt/libs"
+    # plugins and QML the shell and apps load (the greeter's set plus Controls, Shapes, Positioning, Test-free)
+    for pd in "$qt_prefix" ${ls_prefix:+"$ls_prefix/lib/x86_64-linux-gnu"} ${ls_prefix:+"$ls_prefix"}; do
+        for p in platforms/libqwayland.so platforms/libqoffscreen.so wayland-graphics-integration-client/*.so wayland-shell-integration/*.so \
+                 wayland-decoration-client/*.so imageformats/libqjpeg.so imageformats/libqpng.so imageformats/libqsvg.so \
+                 imageformats/libqgif.so platforminputcontexts/libcomposeplatforminputcontextplugin.so tls/*.so \
+                 iconengines/*.so position/*.so; do
+            for f in $(cd "$pd/plugins" 2>/dev/null && ls $p 2>/dev/null); do
+                mkdir -p "$rt/qt/plugins/$(dirname "$f")"; cp -aL "$pd/plugins/$f" "$rt/qt/plugins/$f"
+            done
+        done
+        for m in QtQml QtCore QtQuick QtPositioning; do
+            [ -d "$pd/qml/$m" ] && { mkdir -p "$rt/qt/qml"; cp -a "$pd/qml/$m" "$rt/qt/qml/"; }
+        done
+    done
+    rm -rf "$rt/qt/qml/QtQml/XmlListModel"
+    for x in Pdf Scene2D Scene3D Designer tooling VirtualKeyboard; do rm -rf "$rt/qt/qml/QtQuick/$x"; done
+    rm -rf "$rt"/qt/qml/QtQuick/Studio*
+    # libraries the plugins and QML plug-ins need beyond the binaries' own
+    for f in $(find "$rt/qt/plugins" "$rt/qt/qml" -name '*.so'); do
+        env -u LD_LIBRARY_PATH LD_LIBRARY_PATH="$qt_prefix/lib${ls_prefix:+:$ls_prefix/lib/x86_64-linux-gnu}" ldd "$f" 2>/dev/null | awk '/=>/ {print $3}' | while read -r l; do
+            case $l in "$qt_prefix"/lib/*|"${ls_prefix:-/nonexistent}"/*) cp -aLn "$l" "$rt/qt/lib/" ;; esac
+        done
+    done
+    # a plugin whose own libraries are not part of this runtime is not part of it either (it could never load)
+    for f in $(find "$rt/qt/plugins" "$rt/qt/qml" -name '*.so'); do
+        if env -u LD_LIBRARY_PATH LD_LIBRARY_PATH="$rt/qt/lib" ldd "$f" 2>/dev/null | grep -q 'not found'; then
+            rm -f "$f"; echo "note: left out $(basename "$f"): it needs a library that is not in the runtime"
+        fi
+    done
+    # nothing under the runtime may point anywhere but at itself
+    for f in $(find "$rt/qt" "$rt/apps-lib" -type f -name '*.so*'); do
+        is_elf "$f" || continue
+        case $f in "$rt"/apps-lib/*) setrp "$f" '$ORIGIN/../../qt/lib' require ;; "$rt"/qt/lib/*) setrp "$f" '$ORIGIN' require ;; *) setrp "$f" '$ORIGIN/../../lib' require ;; esac
+    done
+    # plugins sit two or three levels below qt/lib: use the path from their own directory
+    for f in $(find "$rt/qt/plugins" "$rt/qt/qml" -type f -name '*.so'); do
+        rel=$(dirname "${f#"$rt"/qt/}"); up=$(printf '%s' "$rel" | sed 's#[^/]*#..#g')
+        setrp "$f" "\$ORIGIN/$up/lib" require
+    done
+    for f in "$stage"/bin/*; do setrp "$f" "$shell_runpath"; done
+    for f in "$stage"/appsbin/*; do setrp "$f" "$apps_runpath"; done
+    apps_libs="$apps_libs $rt/apps-lib"
+    runtime_staged=1
+else
+    runtime_staged=0
+    echo "note: the binaries do not link a Qt under a build prefix; no runtime is copied and no RUNPATH is rewritten"
+fi
+
+if [ "$runtime_staged" -eq 1 ]; then
+    # --check-only proves all of this too. The final layout is built in the stage and loaded the way the desktop will load
+    # it: with an EMPTY environment (RUNPATH is not transitive and LD_LIBRARY_PATH may not help), no file may resolve a
+    # library outside the layout and the system, and none may be missing.
+    # the layout is a second copy of everything staged: the stage must have room for it (it can be a RAM disk)
+    used_kb=$(du -sk "$rt" "$stage/bin" "$stage/appsbin" | awk '{s += $1} END {print s}')
+    free_kb=$(df -Pk "$stage" | awk 'NR==2 {print $4}')
+    [ "${free_kb:-0}" -ge $((used_kb + 131072)) ] || die "the staging directory has $((free_kb / 1024)) MB free and the layout needs $((used_kb / 1024 + 128)) MB more; set TMPDIR to a disk"
+    lay=$stage/layout/opt/taos
+    mkdir -p "$lay/shell/bin" "$lay/apps/bin" "$lay/apps/lib" "$lay/qt"
+    cp "$stage"/bin/* "$lay/shell/bin/"
+    cp "$stage"/appsbin/* "$lay/apps/bin/"
+    cp -a "$rt/apps-lib"/. "$lay/apps/lib/"
+    for d in $apps_libs; do cp -a "$d"/lib*.so* "$lay/apps/lib/" 2>/dev/null || true; done
+    cp -a "$rt/qt"/. "$lay/qt/"
+    for need in qt/plugins/platforms/libqwayland.so qt/plugins/wayland-shell-integration/liblayer-shell.so \
+                qt/lib/libLayerShellQtInterface.so.6 qt/qml/QtQml qt/qml/QtQuick/Controls qt/qml/QtQuick/Layouts \
+                qt/qml/QtQuick/Window qt/qml/QtQuick/Shapes apps/lib/libtaosqt.so.0; do
+        [ -e "$lay/$need" ] || die "the runtime lacks $need (the shell and the apps need it)"
+    done
+    gate_fail=""
+    for f in "$lay"/shell/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/libtaosqt* $(find "$lay/qt" -type f -name '*.so*'); do
+        is_elf "$f" || continue
+        rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
+        case "$rp" in *"/home/"*|*"/tmp/"*|*"$stage"*) gate_fail="$gate_fail\n  $f: RUNPATH $rp" ;; esac
+        out=$(env -i ldd "$f" 2>&1 || true)
+        if printf '%s\n' "$out" | grep -q 'not found'; then gate_fail="$gate_fail\n  $f: $(printf '%s\n' "$out" | grep 'not found' | head -n 2 | tr -s ' \t' ' ' | tr '\n' ';')"; fi
+        stray=$(printf '%s\n' "$out" | awk '/=>/ {print $3}' | grep -v -e "^$lay/" -e '^/lib' -e '^/usr/lib' | head -n 2 | tr '\n' ' ')
+        [ -z "$stray" ] || gate_fail="$gate_fail\n  $f: resolves outside the layout: $stray"
+    done
+    [ -z "$gate_fail" ] || { printf 'install-desktop: the staged runtime does not load with an empty environment; nothing was installed:%b\n' "$gate_fail" >&2; exit 1; }
+    echo "ok: every staged binary, library and plugin loads from the final layout with an empty environment"
+    # and the greeter (it loads this runtime before anyone logs in) RUNS from it: --version exits before Qt starts, so
+    # it proves nothing. The built-in demo is started offscreen for a few seconds: it must still be running at the end
+    # and must have logged no QML or plugin error.
+    gb=$(find_exe "$shell_build" taos-greeter)
+    if [ -n "$gb" ]; then
+        mkdir -p "$stage/greeter-check/bin" "$stage/gh" "$stage/gr"; chmod 700 "$stage/gr"
+        cp "$gb" "$stage/greeter-check/bin/taos-greeter"
+        ln -sfn "$lay/qt" "$stage/greeter-check/qt"
+        setrp "$stage/greeter-check/bin/taos-greeter" '$ORIGIN/../qt/lib'
+        greeter_smoke "$stage/greeter-check/bin/taos-greeter" "$lay/qt" "$stage/greeter-log" || { cat "$stage/greeter-log" >&2; die "the greeter does not run from the staged runtime"; }
+        echo "ok: the greeter ran its demo from the staged runtime for 5 s with no QML or plugin error"
+    else
+        echo "note: no taos-greeter in the shell build: the greeter was not run from the staged runtime"
+    fi
+fi
 
 # ---------------------------------------------------------------- stage: sway snippets
 mkdir -p "$stage/sway.d"
@@ -200,19 +366,103 @@ fi
 echo "ok: the complete sway config validates with $used (no errors, no duplicate bindings)"
 if [ "$check_only" -eq 1 ]; then echo "check only: nothing installed"; exit 0; fi
 
-# ---------------------------------------------------------------- 2. backups
-backup() { # <path>: copy a dir or file to <path>.bak-<stamp>; records it for the rollback
-    [ -e "$1" ] || { echo "absent $1" >>"$stage/backups"; return 0; }
-    cp -a "$1" "$1.bak-$stamp"
-    echo "saved $1" >>"$stage/backups"
-}
+# ---------------------------------------------------------------- stage: shell.env (checked before anything changes)
+: >"$stage/empty"
+shell_env_src=$shell_env
+[ -e "$shell_env" ] || shell_env_src=$stage/empty
+if grep -Eq '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_COMPONENTS=' "$shell_env_src"; then
+    sed -E "s|^([[:space:]]*(export[[:space:]]+)?)TAOS_SHELL_COMPONENTS=.*\$|\\1TAOS_SHELL_COMPONENTS=\"$components\"|" "$shell_env_src" >"$stage/shell.env"
+else
+    { cat "$shell_env_src"; echo "TAOS_SHELL_COMPONENTS=\"$components\""; } >"$stage/shell.env"
+fi
+# A shell.env that sources an environment file under a home (the interim Qt of the build machine) must not survive: the
+# runtime is in /opt/taos/qt now and every binary finds it through its own RUNPATH. native/shell-env-rewrite.sh parses the
+# file with a small fixed grammar and REFUSES whatever it does not understand (quoted or $HOME sourcing, conditional or
+# nested sourcing, several statements, unknown variables, any LD_LIBRARY_PATH): nothing is guessed, nothing is dropped.
+if [ "${runtime_staged:-0}" -eq 1 ]; then
+    sh "$here/shell-env-rewrite.sh" "$stage/shell.env" "$stage/shell.env.rw" || die "$shell_env cannot be carried over to the installed runtime safely (see above); fix it and run again. Nothing was installed."
+    if ! cmp -s "$stage/shell.env" "$stage/shell.env.rw"; then
+        echo "shell.env changes (- old / + new):"
+        diff "$stage/shell.env" "$stage/shell.env.rw" | sed -n 's/^\([<>]\) /  \1 /p' || true
+    fi
+    mv "$stage/shell.env.rw" "$stage/shell.env"
+fi
+# LD_LIBRARY_PATH is searched BEFORE RUNPATH: no file the desktop reads at login may set it, in any form
+ldp=""
+for f in "$stage/shell.env" "$R"/etc/taos/session.env.d/*; do
+    [ -r "$f" ] || continue
+    if sed -e 's/#.*//' "$f" | grep -v -E '^[[:space:]]*unset[[:space:]]+LD_LIBRARY_PATH[[:space:]]*$' | grep -q 'LD_LIBRARY_PATH'; then ldp="$ldp $f"; fi
+done
+[ -z "$ldp" ] || die "these files still set LD_LIBRARY_PATH, which would override the RUNPATH of every installed binary:$ldp. Remove the setting and run again; nothing was installed."
+
+# ---------------------------------------------------------------- 2. rollback script, then backups
+# The rollback script is written FIRST, before anything on the system changes, from what exists now. It restores a
+# saved path by copying the backup to a temporary name beside it and swapping that in (a directory is never moved
+# away before its replacement is complete); a path that did not exist is moved aside.
+themes_shipped=""
+for t in "$here"/shell/common/resources/themes/*/ "$here"/shell/themes/*/; do [ -d "$t" ] && themes_shipped="$themes_shipped $(basename "$t")"; done
+backup_paths="$shell_bin $apps_dir/bin $apps_dir/lib $R/opt/taos/qt $sway_d $sway_conf $shell_env $R/etc/fonts/conf.d/60-taos-theme-fonts.conf $R/etc/taos/owner-linux-user"
+for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-shell-session taos-window-session-hook $app_names; do
+    backup_paths="$backup_paths $local_bin/$n"
+done
+for d in "$R"/usr/local/share/applications/my.taos.*.desktop; do [ -e "$d" ] && backup_paths="$backup_paths $d"; done
+for n in $themes_shipped; do backup_paths="$backup_paths $themes_dir/$n"; done
+# icons the apps install are named in the rollback too
+for ic in "$here"/apps/icons/hicolor/scalable/apps/*.svg; do [ -e "$ic" ] && backup_paths="$backup_paths $R/usr/local/share/icons/hicolor/scalable/apps/$(basename "$ic")"; done
+for ic in "$here"/apps/icons/hicolor/*/apps/*.png; do
+    [ -e "$ic" ] || continue
+    backup_paths="$backup_paths $R/usr/local/share/icons/hicolor/$(basename "$(dirname "$(dirname "$ic")")")/apps/$(basename "$ic")"
+done
+# Every backup lives in ONE tree of its own (<root>/opt/taos/backups/<stamp>/<path>), never beside what it backs up: a
+# backup next to a theme or a library directory would be scanned as if it were one, and a half-written copy must never
+# look like a complete one. A backup is copied to <name>.part and renamed only when whole.
+bk_root=$R/opt/taos/backups/$stamp
+bk_of() { printf '%s' "$bk_root${1#"$R"}"; }
+rb=$R/opt/taos/desktop-rollback-$stamp.sh
+mkdir -p "$R/etc/taos" "$R/opt/taos" "$bk_root"
 : >"$stage/backups"
-mkdir -p "$R/etc/taos" "$R/opt/taos"
-backup "$shell_bin"
-backup "$apps_dir/bin"
-backup "$sway_d"
-backup "$sway_conf"
-backup "$shell_env"
+for pth in $backup_paths; do
+    if [ -e "$pth" ]; then echo "saved $pth" >>"$stage/backups"; else echo "absent $pth" >>"$stage/backups"; fi
+done
+{
+    echo '#!/bin/sh'
+    echo "# Undo install-desktop.sh ($stamp): put the backed-up directories and files back."
+    echo "# Only COMPLETE backups are used (an interrupted one is left as <name>.part and ignored). Each is copied to a temporary"
+    echo "# name beside its target and swapped in; what is replaced is kept as <name>.rolledback-<time>. Safe to run twice."
+    echo "# Nothing is restarted."
+    echo 'set -eu'
+    echo 'rbs=$(date -u +%Y%m%d-%H%M%S)-$$'
+    while read -r kind path; do
+        bk=$(bk_of "$path")
+        if [ "$kind" = saved ]; then
+            echo "if [ -e '$bk' ]; then"
+            echo "    rm -rf '$path.rb-'\"\$rbs\"; cp -a '$bk' '$path.rb-'\"\$rbs\""
+            echo "    if [ -d '$path.rb-'\"\$rbs\" ]; then [ ! -e '$path' ] || mv '$path' '$path.rolledback-'\"\$rbs\"; mv '$path.rb-'\"\$rbs\" '$path'; else mv -f '$path.rb-'\"\$rbs\" '$path'; fi"
+            echo "else echo 'no complete backup of $path (the install stopped before it): left as it is'; fi"
+        else
+            echo "[ ! -e '$path' ] || mv '$path' '$path.rolledback-'\"\$rbs\""
+        fi
+    done <"$stage/backups"
+    echo "echo 'rolled back. Run restart-desktop-pieces.sh to start the old pieces.'"
+} >"$rb"
+chmod 0755 "$rb"
+# room for the backups and the new files on the target (the stage was checked when it was made)
+need_kb=262144
+for pth in $backup_paths; do [ -e "$pth" ] && need_kb=$((need_kb + $(du -sk "$pth" | awk '{print $1}') * 2)); done
+for tgt in "$R/opt/taos" "$R/usr/local" "$R/etc/taos"; do
+    mkdir -p "$tgt"
+    free_kb=$(df -Pk "$tgt" | awk 'NR==2 {print $4}')
+    [ "${free_kb:-0}" -ge "$need_kb" ] || die "$tgt has $((free_kb / 1024)) MB free and the install needs about $((need_kb / 1024)) MB (backups included); nothing was changed"
+done
+while read -r kind path; do
+    [ "$kind" = saved ] || continue
+    bk=$(bk_of "$path")
+    mkdir -p "$(dirname "$bk")"
+    rm -rf "$bk.part" "$bk"
+    cp -a "$path" "$bk.part"
+    mv "$bk.part" "$bk"
+done <"$stage/backups"
+echo "backups made in $bk_root; rollback script: $rb"
 
 # ---------------------------------------------------------------- 3. install
 changes="$stage/changes"
@@ -220,7 +470,7 @@ changes="$stage/changes"
 put() { # <src> <dest> <mode>: copy beside, then rename, so a running copy keeps working
     mkdir -p "$(dirname "$2")"
     if [ ! -e "$2" ]; then echo "new $2" >>"$changes"; elif ! cmp -s "$1" "$2"; then echo "changed $2" >>"$changes"; fi
-    cp "$1" "$2.new"
+    cp --no-preserve=ownership "$1" "$2.new"
     chmod "$3" "$2.new"
     mv -f "$2.new" "$2"
 }
@@ -236,10 +486,22 @@ echo "installed shell binaries to $shell_bin, wrappers to $local_bin"
 
 ( cd "$apps_dir/bin" 2>/dev/null && md5sum -- * 2>/dev/null ) >"$stage/apps-before" || true
 args=""
-for d in $apps_builds; do args="$args --bin-dir $d"; done
-for d in $apps_libs; do args="$args --lib-dir $d"; done
-# shellcheck disable=SC2086
-sh "$here/apps/install-apps.sh" "$R/usr/local" --app-dir "$apps_dir" --runtime-app-dir /opt/taos/apps --no-icon-cache $args
+if [ "$runtime_staged" -eq 1 ]; then
+    # the Qt runtime, file by file (copy beside, rename over: a running process keeps the copy it has mapped)
+    ( cd "$rt/qt" && find . \( -type f -o -type l \) ) >"$stage/rtlist"
+    while IFS= read -r f; do
+        mkdir -p "$R/opt/taos/qt/$(dirname "$f")"
+        if [ ! -e "$R/opt/taos/qt/$f" ]; then echo "new $R/opt/taos/qt/$f" >>"$changes"
+        elif ! cmp -s "$rt/qt/$f" "$R/opt/taos/qt/$f"; then echo "changed $R/opt/taos/qt/$f" >>"$changes"; fi
+        cp -a --no-preserve=ownership "$rt/qt/$f" "$R/opt/taos/qt/$f.new"
+        mv -f "$R/opt/taos/qt/$f.new" "$R/opt/taos/qt/$f"
+    done <"$stage/rtlist"
+    echo "installed the Qt runtime to $R/opt/taos/qt"
+fi
+if [ "$runtime_staged" -eq 1 ]; then args="$args --bin-dir '$stage/appsbin'"; else for d in $apps_builds; do args="$args --bin-dir '$d'"; done; fi
+for d in $apps_libs; do args="$args --lib-dir '$d'"; done
+eval "set -- $args"
+sh "$here/apps/install-apps.sh" "$R/usr/local" --app-dir "$apps_dir" --runtime-app-dir /opt/taos/apps --no-icon-cache "$@"
 
 ( cd "$apps_dir/bin" 2>/dev/null && md5sum -- * 2>/dev/null ) >"$stage/apps-after" || true
 mkdir -p "$themes_dir"
@@ -293,13 +555,10 @@ else
 fi
 
 mkdir -p "$(dirname "$shell_env")"
-touch "$shell_env"
-if grep -Eq '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_COMPONENTS=' "$shell_env"; then
-    sed -E "s|^([[:space:]]*(export[[:space:]]+)?)TAOS_SHELL_COMPONENTS=.*\$|\\1TAOS_SHELL_COMPONENTS=\"$components\"|" "$shell_env" >"$stage/shell.env"
-else
-    { cat "$shell_env"; echo "TAOS_SHELL_COMPONENTS=\"$components\""; } >"$stage/shell.env"
-fi
 put "$stage/shell.env" "$shell_env" 0644
+# The interim sign-in of 2026-12-03 (a copy of libtaosqt in apps/lib/sso-20261203 and a transient user unit) is NOT removed
+# here: it is retired by native/retire-interim-signin.sh, a separate step that runs only after the installed taos-session
+# has been seen to acquire and report a session.
 
 # The install owner's Linux account is linked to their taOS person automatically (the controller reads this
 # root-owned file; see the desktop sign-in socket). Written once, never overwritten, so an update on an
@@ -316,6 +575,30 @@ if [ ! -e "$owner_file" ]; then
     fi
 fi
 echo "TAOS_SHELL_COMPONENTS=\"$components\" in $shell_env"
+
+
+# modes and owners: what the pre-login greeter and every other user read must be readable by them, owned by root
+for d in "$R/opt/taos/qt" "$apps_dir" "$shell_bin" "$themes_dir" "$sway_d"; do
+    [ -e "$d" ] && [ ! -L "$d" ] || continue   # never chmod through a symlink
+    chmod -R u=rwX,go=rX "$d"
+    if [ "$(id -u)" -eq 0 ]; then chown -R root:root "$d"; fi
+done
+
+# ---------------------------------------------------------------- 3a. nothing installed may point at a build tree or a home
+bad_rp=""
+for f in "$shell_bin"/* "$apps_dir"/bin/* "$apps_dir"/lib/* ; do
+    [ -f "$f" ] && is_elf "$f" || continue
+    case $f in *.prev*|*.bak*|*.rolledback*) continue ;; esac   # old copies kept beside, never run by name
+    rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
+    case "$rp" in *"/home/"*|*"/tmp/"*) bad_rp="$bad_rp\n  $f: $rp" ;; esac
+done
+if [ "$runtime_staged" -eq 1 ]; then
+    for f in $(find "$R/opt/taos/qt" -type f -name '*.so*'); do
+        rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
+        case "$rp" in *"/home/"*|*"/tmp/"*) bad_rp="$bad_rp\n  $f: $rp" ;; esac
+    done
+fi
+[ -z "$bad_rp" ] || { printf 'install-desktop: installed files whose RUNPATH points into a build directory or a home:%b\n' "$bad_rp" >&2; exit 1; }
 
 # ---------------------------------------------------------------- 3b. what applies how
 apps_changed=$(diff "$stage/apps-before" "$stage/apps-after" 2>/dev/null | sed -n 's/^> [0-9a-f]*  *//p' | tr '\n' ' ')
@@ -355,24 +638,7 @@ if [ "$data_changed" -gt 0 ]; then
 fi
 echo "============================================="
 
-# ---------------------------------------------------------------- 4. rollback
-rb=$R/opt/taos/desktop-rollback-$stamp.sh
-{
-    echo '#!/bin/sh'
-    echo "# Undo install-desktop.sh ($stamp): put the backed-up directories and files back."
-    echo "# The current ones are kept as <name>.rolledback-$stamp. Nothing is restarted."
-    echo 'set -eu'
-    while read -r kind path; do
-        if [ "$kind" = saved ]; then
-            echo "[ ! -e '$path' ] || mv '$path' '$path.rolledback-$stamp'"
-            echo "cp -a '$path.bak-$stamp' '$path'"
-        else
-            echo "[ ! -e '$path' ] || mv '$path' '$path.rolledback-$stamp'"
-        fi
-    done <"$stage/backups"
-    echo "echo 'rolled back. Run restart-desktop-pieces.sh to start the old pieces.'"
-} >"$rb"
-chmod 0755 "$rb"
+# ---------------------------------------------------------------- 4. done
 echo
 echo "Nothing was restarted or reloaded. To use the new pieces, as the logged-in user:"
 echo "  sh $here/restart-desktop-pieces.sh [--reload]"

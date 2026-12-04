@@ -30,6 +30,15 @@ SESSION=$(command -v taos-shell-session) || die "taos-shell-session is not insta
 
 # True when this user has a process whose whole command line is exactly "$1" (words separated by spaces),
 # with or without a directory on the first word. Compares whole lines: no pattern can match this script.
+# Start through the compositor, never from this shell: a terminal over ssh or a su has no WAYLAND_DISPLAY and no session
+# D-Bus address, and a piece started from it would have neither. `swaymsg exec` runs it in sway's own environment (the
+# one native/shell/window/sway/05-session-env.conf completes). Absolute paths: sway's PATH is not this shell's.
+start_in_session() { # <command> [args...]
+    first=$(command -v "$1") || return 1
+    shift
+    swaymsg -q exec -- "$first" "$@"
+}
+
 running() {
     want=$1
     me=$(id -u)
@@ -51,11 +60,7 @@ echo "stopping the shell components"
 "$SESSION" stop
 echo "starting them"
 # a new session of its own: the supervisors must outlive this terminal
-if command -v setsid >/dev/null 2>&1; then
-    setsid -f "$SESSION" start >/dev/null 2>&1 </dev/null
-else
-    nohup "$SESSION" start >/dev/null 2>&1 </dev/null &
-fi
+start_in_session "$SESSION" start || die "could not ask the compositor to start the pieces"
 sleep 2
 "$SESSION" status || true
 
@@ -63,11 +68,7 @@ if running "taos-window mode-daemon"; then
     echo "taos-window mode-daemon: already running (left alone)"
 else
     if command -v taos-window >/dev/null 2>&1; then
-        if command -v setsid >/dev/null 2>&1; then
-            setsid -f taos-window mode-daemon >/dev/null 2>&1 </dev/null
-        else
-            nohup taos-window mode-daemon >/dev/null 2>&1 </dev/null &
-        fi
+        start_in_session taos-window mode-daemon
         echo "taos-window mode-daemon: started"
     else
         echo "taos-window is not installed: mode-daemon not started" >&2
@@ -79,11 +80,7 @@ fi
 if running "taos-window-session-hook watch"; then
     echo "taos-window-session-hook: already running (left alone)"
 elif command -v taos-window-session-hook >/dev/null 2>&1; then
-    if command -v setsid >/dev/null 2>&1; then
-        setsid -f taos-window-session-hook watch >/dev/null 2>&1 </dev/null
-    else
-        nohup taos-window-session-hook watch >/dev/null 2>&1 </dev/null &
-    fi
+    start_in_session taos-window-session-hook watch
     echo "taos-window-session-hook: started"
 else
     echo "taos-window-session-hook is not installed: not started" >&2

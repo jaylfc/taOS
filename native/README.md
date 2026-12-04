@@ -191,3 +191,19 @@ Deliberately outside the typed API: the many other routes in the surface doc,
 the notification source-to-app routing table (app logic), the project and
 agent-workspace trash routes beyond what delete needs (they are included
 because delete lands there), and WebSocket chat.
+
+## Installing an update on a running desktop (order, and what to do if the screen goes black)
+
+Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):
+
+1. `native/install-update.sh ... --check-only`. It stages everything, loads the final layout with an EMPTY environment (every binary, library and plugin must resolve inside the layout; the greeter must start from it), validates the complete sway config with the real compositor, and installs nothing. Fix whatever it reports first.
+2. `native/install-update.sh ...` (the same options, without `--check-only`). The rollback script is written before anything changes and its path is the last line printed. Nothing is restarted.
+3. As the logged-in person: `native/restart-desktop-pieces.sh --reload` (from a terminal inside the desktop, or over ssh with `SWAYSOCK` set). It stops the pieces and starts them through the compositor (`swaymsg exec`), so they get the session's `WAYLAND_DISPLAY` and D-Bus address and not the ssh shell's. No window is closed.
+4. Only after step 3: `native/retire-interim-signin.sh --user NAME`. While the interim unit holds the sign-in the installed one is not started beside it (the session says so). The script records the unit's command, stops it, starts the installed service, and waits up to 30 s for `taos-session status` to report a session; if it does not, it stops the new service and starts the interim unit again from the recorded command. The interim copy is removed only after that check passes.
+
+If the screen goes black or a piece does not come back after an update:
+
+* From another machine over ssh, or from a text console (Ctrl+Alt+F3): `sh /opt/taos/desktop-rollback-<stamp>.sh`, then, as the logged-in person, `native/restart-desktop-pieces.sh --reload`. The backups are in `/opt/taos/backups/<stamp>/` (a tree of their own, never beside the thing they back up; a backup that was interrupted stays `<name>.part` and is ignored). The rollback copies each complete backup beside its target and swaps it in; the replaced files stay as `<name>.rolledback-<time>`. It is safe to run twice.
+* Ctrl+Alt+Super+G wakes a blanked monitor (`~/.config/taos/sway.d/90-display-wake.conf`); it is not touched by the installer.
+* The greeter loads the runtime in `/opt/taos/qt` before anyone logs in: if that directory is broken the login screen is black. Restore it with the rollback script (it restores `/opt/taos/qt` too).
+* The installer never edits files under a person's home.
