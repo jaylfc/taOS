@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useId } from "react";
+import { answerProvenance } from "@/lib/decision-answer-provenance";
 import {
   MessageCircle,
   Hash,
@@ -473,7 +474,7 @@ interface DecisionData {
   context?: string | null;
   priority?: string;
   status: DecisionBlockStatus;
-  answer?: { value: unknown; answered_by?: string; answered_at?: number } | null;
+  answer?: { value: unknown; answered_by?: string; answered_at?: number; source?: string; reported_by?: string } | null;
   created_at: number | string;
   // Grant-bearing metadata for a server-raised gate decision (tsk-mul5pa).
   metadata?: Record<string, unknown> | null;
@@ -804,9 +805,7 @@ export function DecisionBlock({ block }: { block: DecisionContentBlock }): React
           <span className="inline-flex items-center gap-1">
             <Clock size={10} />
             <span>
-              {decision.answer.answered_by
-                ? `answered by ${decision.answer.answered_by}`
-                : "answered"}
+              {answerProvenance(decision.answer)}
             </span>
           </span>
         )}

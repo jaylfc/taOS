@@ -982,6 +982,27 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   agent mirror and device bearers are refused. The rules live behind the
   session routes `GET /api/taos-agent/shell-profile` and
   `PUT|DELETE /api/taos-agent/shell-profile/{rule}`.
+  **One question in two places.** `POST /api/decisions` takes an optional
+  `idempotency_key`: the same key from the same asker returns the same
+  Decision (no second card, no second notification), and another agent's key
+  never reaches your Decision. A question with no project goes to the person
+  the asking agent is registered to, never the first admin; if that person was
+  deleted the create fails (409), and an agent that never had an owner reaches
+  the one person on the install, or fails (409) when there are several. The first answer wins,
+  in the app or by mirror. `POST /api/decisions/{id}/answer/agent` records the
+  owner as the answerer with `answer.reported_by` set to the asking agent and
+  `source=mirrored_from_chat`; repeating the same answer returns the stored
+  record (200); a different one returns 409 with the stored Decision. Faces show
+  a mirrored answer as "reported by <agent> from chat", not as the owner's answer. A later
+  answer from either place is kept as a note (place, time, text) and, when it
+  differs, posted back to the asker; ask the owner once more. Answering,
+  mirroring or withdrawing archives the Decision's notification on every
+  device and sends a live `notification.archived` event to the owner. The
+  answer is posted to the asker's registered handle on the bus as the
+  controller's own service identity (signed token); with no valid controller
+  token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
+  An already delivered phone push or desktop toast cannot be withdrawn (no
+  recall path exists yet).
 - **observatory_control**: the Observatory fleet dials.
   `GET|POST /api/observatory/pause`, `GET|POST /api/observatory/throttle`,
   `GET|POST /api/observatory/approval-mode`, `GET /api/observatory/fleet`,
