@@ -18,7 +18,7 @@ void AirPodsClient::start() {
     if (!m_bus.isConnected()) return;
     m_bus.connect(AirPodsBus::service(), AirPodsBus::path(), AirPodsBus::iface(), QStringLiteral("StateChanged"), this,
                   SLOT(onStateChanged(QVariantMap)));
-    fetch();  // also starts the engine when it is installed for D-Bus activation
+    fetch();
 }
 
 void AirPodsClient::fetch() {

@@ -303,13 +303,6 @@ const AudioProfile *bestProfile(const AudioCard &c, bool music) {
 }
 }  // namespace
 
-bool Audio::bluetoothOutputPresent(const QString &address) const {
-    const AudioState &s = m_b->state();
-    if (btSink(s, address)) return true;
-    const AudioCard *c = btCard(s, address);
-    return c && (bestProfile(*c, true) || bestProfile(*c, false));
-}
-
 bool Audio::bluetoothOutputActive(const QString &address) const {
     const AudioState &s = m_b->state();
     const AudioDevice *d = btSink(s, address);
@@ -334,19 +327,4 @@ void Audio::useBluetoothOutput(const QString &address) {
     // The card is off (or on a profile without an output): switch it, then make its output the default.
     m_pending = {true, true, c->index, p->name};
     m_b->setCardProfile(c->index, p->name);
-}
-
-QVariantList Audio::bluetoothProfiles(const QString &address) const {
-    QVariantList out;
-    const AudioCard *c = btCard(m_b->state(), address);
-    if (!c) return out;
-    const AudioProfile *music = bestProfile(*c, true), *headset = bestProfile(*c, false);
-    if (!music || !headset) return out;
-    auto row = [c](const AudioProfile *p, const char *label, bool active) {
-        return QVariantMap{{QStringLiteral("card"), c->index}, {QStringLiteral("name"), p->name},
-                           {QStringLiteral("label"), QCoreApplication::translate("AudioNames", label)}, {QStringLiteral("active"), active}};
-    };
-    out << row(music, "High quality music", c->activeProfile.startsWith(QLatin1String("a2dp")))
-        << row(headset, "Headset with microphone", isHeadsetProfile(c->activeProfile));
-    return out;
 }

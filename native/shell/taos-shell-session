@@ -109,6 +109,15 @@ args_for() {
     eval "printf '%s' \"\${$_v:-}\""
 }
 
+# The AirPods engine (battery and noise control for the sound menu and Settings) runs with the session when it
+# is installed. It exits 0 at once when another copy already runs, and is then not restarted. Found by name, so
+# an install without it is unchanged.
+if [ -z "${TAOS_SHELL_NO_AIRPODS:-}" ] && [ -n "$(find_bin taos-airpods)" ]; then
+    case " $COMPONENTS " in *" taos-airpods "*) ;; *) COMPONENTS="$COMPONENTS taos-airpods" ;; esac
+fi
+TAOS_SHELL_ARGS_TAOS_AIRPODS=${TAOS_SHELL_ARGS_TAOS_AIRPODS:-daemon}
+export TAOS_SHELL_ARGS_TAOS_AIRPODS
+
 # --- supervisor: runs one component, restarts it on failure -----------------
 
 supervise() {

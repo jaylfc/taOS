@@ -17,9 +17,7 @@ target_link_libraries(taos-airpods PRIVATE taosbt_core)
 add_executable(taos-bluetooth src/main_bluetooth.cpp)
 target_link_libraries(taos-bluetooth PRIVATE taosbt_core)
 install(TARGETS taos-airpods taos-bluetooth RUNTIME DESTINATION bin)
-# Started on first use by the bar or Settings (D-Bus activation), so no session script change is needed.
-configure_file(org.taos.AirPods.service.in ${CMAKE_CURRENT_BINARY_DIR}/org.taos.AirPods.service @ONLY)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.taos.AirPods.service DESTINATION share/dbus-1/services)
+# taos-shell-session starts `taos-airpods daemon` with the desktop session (see ../taos-shell-session).
 
 find_program(TAOS_DBUS_DAEMON dbus-daemon)
 set(BAR_TESTS ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)

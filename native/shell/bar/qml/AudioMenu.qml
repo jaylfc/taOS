@@ -152,6 +152,9 @@ MenuFrame {
         Accessible.role: Accessible.StaticText
         Accessible.name: text
     }
+    // A pairing question (from "Pair new device" or from a device that asks by itself): shown whenever
+    // there is one, so it is never hidden in a closed part of the menu.
+    BtRequestCard { objectName: "btRequest"; width: parent.width }
     Repeater {
         model: Bluetooth.switchVisible && Bluetooth.powered ? Bluetooth.pairedAudio : null
         delegate: Column {
@@ -224,7 +227,6 @@ MenuFrame {
         visible: root.pairing && Bluetooth.powered
         width: parent.width
         spacing: 4
-        BtRequestCard { width: parent.width }
         Text {
             width: parent.width
             leftPadding: 10; rightPadding: 10; bottomPadding: 4

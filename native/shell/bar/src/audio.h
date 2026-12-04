@@ -98,12 +98,9 @@ public:
 
     // A Bluetooth device in the sound server, found by its address ("AA:BB:CC:DD:EE:FF").
     int revision() const { return m_revision; }
-    Q_INVOKABLE bool bluetoothOutputPresent(const QString &address) const;  // it can play sound now
     Q_INVOKABLE bool bluetoothOutputActive(const QString &address) const;   // it is the sound output
     // Make it the sound output (turning its music profile on first when the card is off).
     Q_INVOKABLE void useBluetoothOutput(const QString &address);
-    // Its music and headset profiles: [{card, name, label, active}], empty unless both exist.
-    Q_INVOKABLE QVariantList bluetoothProfiles(const QString &address) const;
 
     // Keyboard keys (taos-bar volume ...): 5 point steps, never above 100.
     static constexpr int kStep = 5;

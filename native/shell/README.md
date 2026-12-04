@@ -469,8 +469,9 @@ same as an "AirPods" group.
 All of it comes from one engine, `taos-airpods daemon`, which owns the AirPods
 link (AAP over L2CAP, PSM 0x1001), watches BlueZ for connected AirPods and
 offers `org.taos.AirPods` (`/org/taos/AirPods`, interface `org.taos.AirPods1`)
-on the session bus. It is started by D-Bus activation the first time the bar
-or Settings asks. The protocol code is derived from LibrePods (GPL-3.0-or-later,
+on the session bus. `taos-shell-session` starts it with the desktop session
+when it is installed (`TAOS_SHELL_NO_AIRPODS=1` leaves it out); a second copy
+exits 0 at once. The protocol code is derived from LibrePods (GPL-3.0-or-later,
 see `../THIRD-PARTY.md`). Agents and scripts use the same paths:
 
     taos-airpods status [--json]

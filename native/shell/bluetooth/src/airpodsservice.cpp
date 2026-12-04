@@ -112,6 +112,7 @@ void AirPodsService::startSession(const QString &path, const QString &address) {
 
 void AirPodsService::endSession() {
     m_retry.stop();
+    m_media->forget();  // what was paused stays paused: the AirPods are gone
     if (m_session) {
         m_session->disconnect(this);
         m_session->stop();
@@ -125,6 +126,11 @@ void AirPodsService::endSession() {
 
 void AirPodsService::onEar(EarState before, EarState now) {
     if (!m_autoPause) return;
+    // A pod put away in the case: nothing is resumed later (the next time they are worn may be tomorrow).
+    if (now.primary == Ear::InCase || now.secondary == Ear::InCase) {
+        m_media->forget();
+        return;
+    }
     const bool wasIn = before.primary == Ear::InEar && before.secondary == Ear::InEar;
     const bool isIn = now.primary == Ear::InEar && now.secondary == Ear::InEar;
     // Like the AirPods do with Apple devices: a pod taken out pauses, both back in resumes what

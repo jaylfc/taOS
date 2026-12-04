@@ -32,7 +32,7 @@
 #   /etc/taos/sway.d/NN-*.conf          the sway snippets (swayfx layer_effects lines enabled; 05-session-env.conf
 #                                       gives D-Bus activated services the Wayland session variables)
 #   /etc/taos/sway/config               ONLY the line `$mod+space floating toggle` moves to `$mod+Shift+space`
-#   /etc/taos/shell.env                 TAOS_SHELL_COMPONENTS="taos-bar taos-overview taos-dock taos-launcher taos-frame"
+#   /etc/taos/shell.env                 TAOS_SHELL_COMPONENTS="taos-bar taos-overview taos-dock taos-launcher taos-frame taos-airpods"
 #                                       (add taos-notifyd with --with-notifyd; off by default until a popup exists)
 # Backups, timestamped, next to what they back up: <dir>.bak-<stamp> for /opt/taos/shell/bin,
 # /opt/taos/apps/bin and /etc/taos/sway.d, and <file>.bak-<stamp> for the two edited files. The last lines
@@ -83,14 +83,14 @@ shell_bin=$R/opt/taos/shell/bin
 apps_dir=$R/opt/taos/apps
 themes_dir=$R/usr/share/taos/themes
 local_bin=$R/usr/local/bin
-components="taos-bar taos-overview taos-dock taos-launcher taos-frame"
+components="taos-bar taos-overview taos-dock taos-launcher taos-frame taos-airpods"
 # an update must never undo a person's choice: taos-notifyd stays in the line when it is already there
 if [ "$with_notifyd" -eq 0 ] && [ -r "$shell_env" ] &&
     grep -E '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_COMPONENTS=' "$shell_env" | tail -n 1 | grep -Eq '[" ]taos-notifyd([" ]|$)'; then
     with_notifyd=1
 fi
 [ "$with_notifyd" -ne 1 ] || components="$components taos-notifyd"
-pieces="taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups"
+pieces="taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-airpods taos-bluetooth"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT

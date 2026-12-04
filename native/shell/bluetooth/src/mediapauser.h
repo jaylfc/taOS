@@ -12,6 +12,8 @@ public:
     explicit MediaPauser(const QDBusConnection &bus, QObject *parent = nullptr);
     void pausePlaying();
     void resumePaused();
+    // Never resume them: the AirPods went back in the case, or away.
+    void forget() { m_paused.clear(); }
     QStringList paused() const { return m_paused; }
 private:
     QDBusConnection m_bus;

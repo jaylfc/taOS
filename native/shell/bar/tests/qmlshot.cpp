@@ -199,8 +199,9 @@ int main(int argc, char **argv) {
         host.setOpen(true, "audio");
         QTimer::singleShot(300, [&] { emit ab.meterLevel(0.55); });
         if (a.contains("--pairing")) v.rootObject()->setProperty("pairing", true);
-        if (a.contains("--ask")) QTimer::singleShot(200, [&] { emit bzc.agent()->requested(BluezAgent::Confirm, HCI + "/dev_04", QStringLiteral("482913")); });
     }
+    if ((what == "audio" || what == "net") && a.contains("--ask"))
+        QTimer::singleShot(200, [&] { emit bzc.agent()->requested(BluezAgent::Confirm, HCI + "/dev_04", QStringLiteral("482913")); });
     if (what == "net") host.setOpen(true, "network");
     if (what == "display") host.setOpen(true, "display");
     if (live) v.showFullScreen(); else v.show();

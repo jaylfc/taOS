@@ -204,6 +204,24 @@ private slots:
         pc.unregisterService(QStringLiteral("org.mpris.MediaPlayer2.fake%1").arg(n));
         pc2.unregisterService(QStringLiteral("org.mpris.MediaPlayer2.idle%1").arg(n));
     }
+    // Pods put back in the case: what was paused is never started again later.
+    void podsToCaseNeverResume() {
+        makeBluez();
+        addPods();
+        auto pc = bus.connect(QStringLiteral("player%1").arg(n));
+        FakePlayer player(pc, true);
+        QVERIFY(pc.registerService(QStringLiteral("org.mpris.MediaPlayer2.case%1").arg(n)));
+        startService();
+        QTRY_COMPARE(client->earLeft(), QStringLiteral("in-ear"));
+        pods_->inject(hx("04 00 04 00 06 00 01 00"));
+        QTRY_VERIFY(player.called("org.mpris.MediaPlayer2.Player.Pause"));
+        pods_->inject(hx("04 00 04 00 06 00 02 02"));  // both in the case
+        QTRY_COMPARE(client->earLeft(), QStringLiteral("case"));
+        pods_->inject(hx("04 00 04 00 06 00 00 00"));  // worn again
+        QTest::qWait(300);
+        QVERIFY(!player.called("org.mpris.MediaPlayer2.Player.Play"));
+        pc.unregisterService(QStringLiteral("org.mpris.MediaPlayer2.case%1").arg(n));
+    }
     void autoPauseIsRemembered() {
         makeBluez();
         startService();
@@ -276,6 +294,30 @@ private slots:
         QTRY_VERIFY(client->available());
         QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"status"}), &out, &err), 3);
         QVERIFY2(out.contains("No AirPods"), out.constData());
+    }
+    // The engine as the session starts it: the real program, on the private bus, with no AirPods
+    // connected (so it never opens a Bluetooth socket).
+    void daemonProgram() {
+        makeBluez();
+        bz->addDevice("02", "Headphones", true, true);
+        bz->setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+        QProcess *d = run(QStringLiteral(TAOS_AIRPODS_BIN), {"daemon"});
+        QVERIFY(d->waitForStarted(5000));
+        QByteArray out, err;
+        int rc = -1;
+        QElapsedTimer t; t.start();
+        while (t.elapsed() < 10000) {  // until the engine is on the bus
+            rc = finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"status"}), &out, &err);
+            if (rc != 2) break;
+            QTest::qWait(100);
+        }
+        QCOMPARE(rc, 3);
+        QVERIFY2(out.contains("No AirPods"), out.constData());
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"daemon"}), &out, &err), 0);  // a second copy
+        QVERIFY2(out.contains("already running"), out.constData());
+        QCOMPARE(d->state(), QProcess::Running);
+        d->terminate();  // our own child, by its handle
+        QVERIFY(d->waitForFinished(5000));
     }
     void bluetoothCliListConnectDisconnect() {
         makeBluez();

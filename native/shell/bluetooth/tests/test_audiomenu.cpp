@@ -30,6 +30,7 @@ class TestAudioMenu : public QObject {
     std::unique_ptr<MenuHost> host;
     std::unique_ptr<QQuickView> view;
     QPointer<FakeAapTransport> pods_;
+    QString clientService;  // the bus name the menu's BlueZ client (and its pairing agent) has
 
     // Walks the visual tree: Repeater rows have no QObject parent, so findChildren misses them.
     static void walk(QQuickItem *i, QList<QQuickItem *> &all) {
@@ -83,6 +84,7 @@ private slots:
         QVERIFY(svc->start());
 
         auto cl = bus.connect("client");
+        clientService = cl.baseService();
         bt.reset(new BluezClient(cl));
         bt->start();
         pods.reset(new AirPodsClient(bus.connect("podsclient")));
@@ -140,6 +142,19 @@ private slots:
         click(item("btPairNew"));  // Done
         QTRY_VERIFY(!bt->discovering());
     }
+    // A device that asks by itself while "Pair new device" is closed: the question is shown, not lost.
+    void requestWhilePairingClosedIsShown() {
+        QVERIFY(!bt->discovering());
+        QQuickItem *card = item("btRequest");
+        QVERIFY(card);
+        QVERIFY(!card->isVisible());
+        QDBusMessage ask = QDBusMessage::createMethodCall(clientService, "/org/taos/bar/Agent", "org.bluez.Agent1", "RequestAuthorization");
+        ask.setArguments({opath(HCI + "/dev_04")});
+        bz->bus().asyncCall(ask, 5000);
+        QTRY_VERIFY(card->isVisible());
+        bt->respond(false);
+        QTRY_VERIFY(!card->isVisible());
+    }
     void connectsADevice() {
         QQuickItem *row = nullptr;
         for (QQuickItem *i : items("btDevice")) if (i->property("title").toString() == "Studio Headphones") row = i;
@@ -174,6 +189,7 @@ private slots:
         QTRY_VERIFY(!sw->property("checked").toBool());
     }
     void panelGoesWhenAirPodsDisconnect() {
+        QVERIFY(item("airpodsPanel"));
         bz->setProp(HCI + "/dev_03", DV, "Connected", false);
         QTRY_VERIFY(!item("airpodsPanel")->isVisible());
     }

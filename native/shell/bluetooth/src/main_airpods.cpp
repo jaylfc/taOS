@@ -3,6 +3,7 @@
 // and the command that people and agents use to read and change the AirPods' settings.
 #include <QCoreApplication>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusInterface>
 #include <QDBusReply>
 #include <QElapsedTimer>
@@ -92,6 +93,12 @@ int main(int argc, char **argv) {
         AirPodsService::Options o;
         o.system = QDBusConnection::systemBus();
         o.session = QDBusConnection::sessionBus();
+        if (!o.session.isConnected()) { err(QStringLiteral("no session bus")); return 1; }
+        // One engine per session: a second copy has nothing to do (exit 0, so the session does not restart it).
+        if (o.session.interface()->isServiceRegistered(AirPodsBus::service())) {
+            out(QStringLiteral("The AirPods engine is already running."));
+            return 0;
+        }
         AirPodsService svc(o);
         QString e;
         if (!svc.start(&e)) { err(e); return 1; }
