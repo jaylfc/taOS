@@ -51,6 +51,10 @@ QStringList PluginSupervisor::runningIds() const {
 
 bool PluginSupervisor::ensure(const QString &id, QString *error) {
     const PluginRegistry::Entry *e = m_reg->find(id);
+    if (!e || !e->enabled) {  // installed or switched on a moment ago by another process: read the files now
+        m_reg->reload();
+        e = m_reg->find(id);
+    }
     auto fail = [&](const QString &w) { if (error) *error = w; return false; };
     if (!e) return fail(tr("%1 is not installed.").arg(id));
     if (!e->enabled) return fail(e->notice.isEmpty() ? tr("%1 is switched off.").arg(e->manifest.name) : e->notice);

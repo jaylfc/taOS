@@ -6,7 +6,12 @@ with a `manifest.json`, installed **per person** in `~/.local/share/taos/plugins
 `~/.local/share/taos/plugin-data/<id>/`; removing the plugin deletes both. Which plugins are switched
 off (and why) is kept in `~/.config/taos/plugins.json`.
 
-The first plugin is AirPods (`native/plugins/org.taos.airpods`).
+The first plugin is AirPods (`native/plugins/org.taos.airpods`). Its agent path is the generic one:
+`taos-plugins state org.taos.airpods` and `taos-plugins call org.taos.airpods setMode anc` (its own
+`taos-airpods` command lives inside the plugin folder and is not on PATH).
+
+`install-update.sh --restart-pieces` (or `restart-desktop-pieces.sh`) restarts the session components,
+so the plugin host starts after an update without a new login.
 
 ## Pieces
 

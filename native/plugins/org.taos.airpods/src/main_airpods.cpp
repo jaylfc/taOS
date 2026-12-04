@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // taos-airpods: the AirPods plugin's engine (`taos-airpods daemon`, started on demand by the plugin host) and
-// the command that people and agents use to read and change the AirPods' settings. The same actions are
-// open to any agent through `taos-plugins call org.taos.airpods <action> [value]`.
+// a command for its settings. Installed inside the plugin folder (~/.local/share/taos/plugins/org.taos.airpods/
+// bin/taos-airpods), not on PATH: agents use `taos-plugins state org.taos.airpods` and
+// `taos-plugins call org.taos.airpods <action> [value]`.
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>

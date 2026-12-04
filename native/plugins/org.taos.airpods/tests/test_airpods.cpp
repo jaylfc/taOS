@@ -3,6 +3,7 @@
 // bus, an in-memory pair of AirPods, the real engine, the plugin host's face client (what the sound menu
 // and Settings use, over the plugin engine contract) built from the plugin's own manifest, and the real
 // taos-airpods command run as a program against the same bus.
+#include <QDBusConnectionInterface>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -367,6 +368,53 @@ private slots:
     }
     // The engine as the session starts it: the real program, on the private bus, with no AirPods
     // connected (so it never opens a Bluetooth socket).
+    // The whole real path: the real plugin host, the built package installed with the real command into a
+    // temporary home, the engine started by the host from the installed folder on demand, read and removed.
+    // BlueZ (scripted) has no AirPods, so no Bluetooth socket is ever opened; the sound server is unreachable.
+    void packagedEngineThroughTheRealHost() {
+        makeBluez();
+        bz->addDevice("02", "Headphones", true, true);
+        bz->setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+        QTemporaryDir h;
+        auto prog = [&](const QStringList &args) {
+            auto *p = run(QStringLiteral(TAOS_PLUGINS_BIN), args);
+            QProcessEnvironment env = p->processEnvironment();
+            p->kill();
+            p->waitForFinished();
+            p->deleteLater();
+            auto *q = new QProcess(this);
+            env.insert("XDG_DATA_HOME", h.path() + "/data");
+            env.insert("XDG_CONFIG_HOME", h.path() + "/config");
+            env.insert("HOME", h.path());
+            q->setProcessEnvironment(env);
+            q->start(QStringLiteral(TAOS_PLUGINS_BIN), args);
+            return q;
+        };
+        QProcess *host = prog({"host"});
+        QVERIFY(host->waitForStarted(5000));
+        QDBusConnection watch = bus.connect(QStringLiteral("watch%1").arg(n));
+        QTRY_VERIFY(watch.interface()->isServiceRegistered("org.taos.Plugins"));
+        QByteArray out, err;
+        QCOMPARE(finish(prog({"install", QStringLiteral(TAOS_AIRPODS_PKG), "--yes"}), &out, &err), 0);
+        QVERIFY2(out.contains("Asks for") && out.contains("bluetooth.device"), out.constData());
+        const QString installed = h.path() + "/data/taos/plugins/org.taos.airpods";
+        QVERIFY(QFileInfo(installed + "/bin/taos-airpods").isExecutable());
+        QVERIFY(!watch.interface()->isServiceRegistered("org.taos.plugin.org.taos.airpods"));  // nothing until asked
+        QCOMPARE(finish(prog({"state", "org.taos.airpods", "--json"}), &out, &err), 0);  // the host starts the engine
+        const QJsonObject s = QJsonDocument::fromJson(out).object();
+        QVERIFY2(s.contains("present") && !s.value("present").toBool(), (out + err).constData());
+        QVERIFY(watch.interface()->isServiceRegistered("org.taos.plugin.org.taos.airpods"));
+        const uint pid = watch.interface()->servicePid("org.taos.plugin.org.taos.airpods");
+        QVERIFY(pid > 0);
+        QVERIFY(QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget().startsWith(installed));  // run from the installed folder
+        QCOMPARE(finish(prog({"remove", "org.taos.airpods"}), &out, &err), 0);
+        QTRY_VERIFY(!watch.interface()->isServiceRegistered("org.taos.plugin.org.taos.airpods"));
+        QTRY_VERIFY(!QFileInfo::exists(QStringLiteral("/proc/%1").arg(pid)));
+        QVERIFY(!QFileInfo::exists(installed));
+        QVERIFY(!QFileInfo::exists(h.path() + "/data/taos/plugin-data/org.taos.airpods"));
+        host->terminate();  // our own child, by its handle
+        QVERIFY(host->waitForFinished(5000));
+    }
     void daemonProgram() {
         makeBluez();
         bz->addDevice("02", "Headphones", true, true);

@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "taOS",
   "description": "Battery of each pod and the case, noise control, conversation awareness, pause when taken out, and rename, for AirPods paired with this computer. Shown in the sound menu and in Settings.",
-  "license": "GPL-3.0-or-later",
+  "license": "AGPL-3.0-or-later",
   "icon": "icon.svg",
   "taos_api": "1.0",
   "extends": ["audio.device", "settings.panel"],

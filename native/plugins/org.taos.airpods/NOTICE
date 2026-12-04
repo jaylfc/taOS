@@ -6,6 +6,8 @@ src/aapsession.cpp) is derived from LibrePods <https://github.com/librepods-org/
 linux/enums.h, linux/main.cpp and docs/AAP Definitions.md).
 Copyright (C) 2025 LibrePods contributors. Changes for taOS: Copyright (C) 2026 the taOS authors.
 
+The manifest's licence field says AGPL-3.0-or-later: the licence of the plugin as a whole.
+
 Those files are free software under the GNU General Public License version 3 or (at your option) any
 later version (GPL-3.0-or-later). The rest of this plugin is under the GNU Affero General Public
 License version 3 or later (AGPL-3.0-or-later); the plugin as a whole is distributed under

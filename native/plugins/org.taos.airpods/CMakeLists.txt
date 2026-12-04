@@ -17,14 +17,14 @@ target_link_libraries(taos-airpods PRIVATE airpods_core)
 # The package: what the Store copies into ~/.local/share/taos/plugins/org.taos.airpods/.
 set(TAOS_AIRPODS_PKG ${CMAKE_BINARY_DIR}/plugin-packages/org.taos.airpods)
 set(_pkg_files ${CMAKE_CURRENT_SOURCE_DIR}/manifest.json ${CMAKE_CURRENT_SOURCE_DIR}/NOTICE ${CMAKE_CURRENT_SOURCE_DIR}/icon.svg)
-add_custom_command(OUTPUT ${TAOS_AIRPODS_PKG}/.built
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/airpods_package.stamp
     COMMAND ${CMAKE_COMMAND} -E make_directory ${TAOS_AIRPODS_PKG}/bin
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:taos-airpods> ${TAOS_AIRPODS_PKG}/bin/taos-airpods
     COMMAND ${CMAKE_COMMAND} -E copy ${_pkg_files} ${TAOS_AIRPODS_PKG}/
-    COMMAND ${CMAKE_COMMAND} -E touch ${TAOS_AIRPODS_PKG}/.built
+    COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_CURRENT_BINARY_DIR}/airpods_package.stamp
     DEPENDS taos-airpods ${_pkg_files}
     COMMENT "AirPods plugin package")
-add_custom_target(airpods_package ALL DEPENDS ${TAOS_AIRPODS_PKG}/.built)
+add_custom_target(airpods_package ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/airpods_package.stamp)
 # Offered (not installed) on the system: the Store lists packages from share/taos/plugin-packages.
 install(DIRECTORY ${TAOS_AIRPODS_PKG} DESTINATION share/taos/plugin-packages USE_SOURCE_PERMISSIONS)
 
