@@ -24,6 +24,20 @@ int main(int argc, char *argv[])
     QDir().mkpath(out);
 
     Rig rig(QStringLiteral("two.json"));
+    // Default apps: two browsers in two groups, a pdf reader on this computer, and the sign-in links of two apps.
+    {
+        QDir().mkpath(rig.path("appgroups"));
+        QFile f(rig.path("appgroups/installed.json"));
+        f.open(QIODevice::WriteOnly);
+        f.write(R"({"apps":{
+          "chromium":{"group":"default","manifest":{"name":"Chromium","mime_types":["text/html","x-scheme-handler/http","x-scheme-handler/https"],"categories":["Network"]}},
+          "firefox":{"group":"work","manifest":{"name":"Firefox","mime_types":["x-scheme-handler/http","x-scheme-handler/https"],"categories":["Network"]}},
+          "claude-desktop":{"group":"default","manifest":{"name":"Claude","mime_types":["x-scheme-handler/claude"],"categories":["Utility"]}},
+          "antigravity":{"group":"work","manifest":{"name":"Antigravity","mime_types":["x-scheme-handler/antigravity"],"categories":["Development"]}}}})");
+        QFile s(rig.path("appgroups/settings.json"));
+        s.open(QIODevice::WriteOnly);
+        s.write(R"({"browser":"chromium"})");
+    }
     // Something to look at on the pages that depend on live state.
     {
         QFile f(rig.path("config/taos/dock.json"));
@@ -59,7 +73,7 @@ int main(int argc, char *argv[])
         if (img.isNull() || !img.save(out + QLatin1Char('/') + name + QStringLiteral(".png"))) { qWarning("cannot save %s", qPrintable(name)); ++failures; }
     };
     const QStringList sections = {QStringLiteral("appearance"), QStringLiteral("display"), QStringLiteral("dock"), QStringLiteral("desktop"),
-                                  QStringLiteral("sound"), QStringLiteral("network"), QStringLiteral("apps"), QStringLiteral("about")};
+                                  QStringLiteral("sound"), QStringLiteral("network"), QStringLiteral("defaults"), QStringLiteral("apps"), QStringLiteral("about")};
     for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
         rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
         for (const QString &s : sections) {
@@ -81,6 +95,19 @@ int main(int argc, char *argv[])
             if (!v.toMap().value(QStringLiteral("current")).toBool()) { c->setRefresh(o.value(QStringLiteral("name")).toString(), v.toMap().value(QStringLiteral("mHz")).toInt()); break; }
         shot(QStringLiteral("display-keep-") + mode);
         c->revert();
+    }
+    // a phone: the list of sections, then a page with its back button
+    for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
+        rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
+        w->resize(390, 780);
+        rig.ctx->nav()->setQuery(QString());
+        rig.ctx->nav()->navigate(QStringLiteral("about"));
+        w->setProperty("showList", true);   // the list of sections, as a phone first shows it
+        QTest::qWait(300);
+        shot(QStringLiteral("phone-list-") + mode);
+        rig.ctx->nav()->navigate(QStringLiteral("defaults"));
+        shot(QStringLiteral("phone-defaults-") + mode);
+        w->resize(900, 640);
     }
     rig.ctx->themes()->choose(QStringLiteral("graphite-ice"), QStringLiteral("dark"));
     rig.ctx->nav()->navigate(QStringLiteral("appearance"));

@@ -11,6 +11,7 @@
 #include <QTextStream>
 
 #include "appgroups.h"
+#include "broker.h"
 
 using namespace Qt::StringLiterals;
 using namespace TaosAppGroups;
@@ -37,8 +38,19 @@ QString usage()
                                  the old data is kept as a dated backup until you delete it
   open-url [--from <group>] <url> open a link the way the desktop would: web links in the chosen browser, sign-in
                                  callbacks back to the app that registered their scheme; nothing else
-  browser get | set <app-id>|host [--group G] | clear [--group G]
-                                 the browser links open in (for everything, or for one group)
+  browser get | set <app-id>|host:<id> [--group G] | clear [--group G]
+                                 the browser links open in (for everything, or for one group); the old spelling of defaults
+  defaults list                  every kind (web browser, email, files, terminal, images, video, music, PDF, text) and
+                                 every custom scheme, with the installed apps that declare it and the group each lives in
+  defaults get <kind>            one kind: unset (asked once), ask (asked every time) or the app chosen
+  defaults set <kind> <app-id>|host:<id>|ask [--group G]   change a default (--group: the web browser of one group)
+  defaults scheme <scheme> <app-id>|ask   the app for one custom scheme (claude://, antigravity://, ...)
+  defaults reset [<kind>|scheme:<name>] [--group G]   back to unset (asked once; a scheme with one app is automatic)
+                                 Changing a default needs the person's own confirmation (Settings, Default apps), which hands
+                                 the command a single-use confirmation (environment TAOS_OWNER_NONCE). Exit 10 without one.
+  shim status|install|repair [--group G]  the link shim inside each group (xdg-open, $BROWSER, gio open); repair is idempotent
+  broker install|uninstall|status the per-user link service, this computer's web handler, and the interim relay's replacement
+  link <url>                      open a link through the service (the web handler of this computer's own apps)
   licence accept <app-id>        record the person's acceptance for an app installed before licences were recorded
                                  (needs the Store's single-use confirmation, like install)
   icon set <app-id> <file>       use your own icon for an app (PNG or SVG); it is never replaced
@@ -202,12 +214,57 @@ int main(int argc, char *argv[])
     }
     if (cmd == u"open-url"_s && pos.size() == 2)
         return finish(e.openUrl(pos[1], fromGroup), json, [](const QJsonObject &d) { return u"opened in %1"_s.arg(d.value(u"app"_s).toString(d.value(u"routed"_s).toString())); });
+    if (cmd == u"defaults"_s && pos.value(1) == u"list"_s)
+        return finish(e.defaultsList(), json, [](const QJsonObject &d) {
+            QStringList l;
+            for (const QJsonValue &v : d.value(u"kinds"_s).toArray()) {
+                const QJsonObject k = v.toObject();
+                l << u"%1\t%2\t%3\t%4 apps"_s.arg(k.value(u"kind"_s).toString(), k.value(u"mode"_s).toString(), k.value(u"current"_s).toString(u"-"_s)).arg(k.value(u"candidates"_s).toArray().size());
+            }
+            return l.join(u'\n');
+        });
+    if (cmd == u"defaults"_s && pos.value(1) == u"get"_s && pos.size() == 3)
+        return finish(e.defaultsGet(pos[2]), json, [](const QJsonObject &d) { return u"%1\t%2"_s.arg(d.value(u"mode"_s).toString(), d.value(u"current"_s).toString()); });
+    if (cmd == u"defaults"_s && pos.value(1) == u"set"_s && pos.size() == 4)
+        return finish(e.defaultSet(pos[2], pos[3], group == QLatin1String(kDefaultGroup) && !groupGiven ? QString() : group, DefaultsOptions{ownerNonce, false}), json,
+                      [](const QJsonObject &d) { return u"%1: %2"_s.arg(d.value(u"kind"_s).toString(), d.value(u"current"_s).toString()); });
+    if (cmd == u"defaults"_s && pos.value(1) == u"scheme"_s && pos.size() == 4)
+        return finish(e.schemeSet(pos[2], pos[3], DefaultsOptions{ownerNonce, false}), json, [](const QJsonObject &d) { return u"%1: %2"_s.arg(d.value(u"scheme"_s).toString(), d.value(u"current"_s).toString()); });
+    if (cmd == u"defaults"_s && pos.value(1) == u"reset"_s && pos.size() == 3 && pos[2].startsWith(u"scheme:"_s))
+        return finish(e.schemeReset(pos[2].mid(7), DefaultsOptions{ownerNonce, false}), json, [](const QJsonObject &) { return u"reset"_s; });
+    if (cmd == u"defaults"_s && pos.value(1) == u"reset"_s && pos.size() <= 3)
+        return finish(e.defaultReset(pos.value(2), group == QLatin1String(kDefaultGroup) && !groupGiven ? QString() : group, DefaultsOptions{ownerNonce, false}), json, [](const QJsonObject &) { return u"reset"_s; });
+    if (cmd == u"shim"_s && (pos.value(1) == u"status"_s || pos.value(1) == u"install"_s || pos.value(1) == u"repair"_s) && pos.size() == 2)
+        return finish(e.shimInstall(groupGiven ? group : QString(), pos[1] != u"status"_s), json, [](const QJsonObject &d) {
+            QStringList l;
+            for (const QJsonValue &v : d.value(u"groups"_s).toArray()) {
+                const QJsonObject g = v.toObject();
+                l << u"%1\t%2"_s.arg(g.value(u"group"_s).toString(), g.value(u"skipped"_s).toBool() ? u"not running"_s : g.value(u"current"_s).toBool() ? u"current"_s : u"needs repair"_s);
+            }
+            return l.join(u'\n');
+        });
+    if (cmd == u"broker"_s && pos.value(1) == u"install"_s)
+        return finish(brokerInstall(e), json, [](const QJsonObject &) { return u"the link service is installed and answering"_s; });
+    if (cmd == u"broker"_s && pos.value(1) == u"uninstall"_s)
+        return finish(brokerUninstall(e), json, [](const QJsonObject &) { return u"the link service was removed"_s; });
+    if (cmd == u"broker"_s && pos.value(1) == u"status"_s)
+        return finish(brokerStatus(e), json, [](const QJsonObject &d) { return u"answering: %1, units: %2, this computer's handler is taOS: %3"_s.arg(d.value(u"answering"_s).toBool()).arg(d.value(u"units_installed"_s).toBool()).arg(d.value(u"host_handler_is_taos"_s).toBool()); });
+    if (cmd == u"openurl-serve"_s)
+        return serveLinks(e);
+    if (cmd == u"link"_s && pos.size() == 2) {
+        const Result lr = linkClient(pos[1]);
+        if (!lr.ok)
+            Engine::notifyPerson(u"A link was not opened: %1"_s.arg(lr.error));
+        return finish(lr, json, [](const QJsonObject &) { return QString(); });
+    }
+    if (cmd == u"pick-and-open"_s && pos.size() == 2)
+        return finish(e.pickAndOpen(pos[1], fromGroup), json, [](const QJsonObject &d) { return u"opened in %1"_s.arg(d.value(u"app"_s).toString()); });
     if (cmd == u"browser"_s && pos.value(1) == u"get"_s)
         return finish(e.browserGet(), json, [](const QJsonObject &d) { return d.value(u"browser"_s).toString(u"(none chosen)"_s); });
     if (cmd == u"browser"_s && pos.value(1) == u"set"_s && pos.size() == 3)
-        return finish(e.browserSet(pos[2], group == QLatin1String(kDefaultGroup) && !groupGiven ? QString() : group), json, [](const QJsonObject &d) { return d.value(u"browser"_s).toString(); });
+        return finish(e.browserSet(pos[2], group == QLatin1String(kDefaultGroup) && !groupGiven ? QString() : group, DefaultsOptions{ownerNonce, false}), json, [](const QJsonObject &d) { return d.value(u"browser"_s).toString(); });
     if (cmd == u"browser"_s && pos.value(1) == u"clear"_s)
-        return finish(e.browserClear(group == QLatin1String(kDefaultGroup) && !groupGiven ? QString() : group), json, [](const QJsonObject &) { return QString(); });
+        return finish(e.browserClear(group == QLatin1String(kDefaultGroup) && !groupGiven ? QString() : group, DefaultsOptions{ownerNonce, false}), json, [](const QJsonObject &) { return QString(); });
     if (cmd == u"licence"_s && pos.value(1) == u"accept"_s && pos.size() == 3)
         return finish(e.acceptLicence(pos[2], ownerNonce), json, [](const QJsonObject &d) { return u"recorded your acceptance for %1"_s.arg(d.value(u"id"_s).toString()); });
     if (cmd == u"icon"_s && pos.value(1) == u"set"_s && pos.size() == 4)

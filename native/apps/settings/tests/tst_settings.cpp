@@ -254,6 +254,81 @@ private slots:
         QCOMPARE(a->outputs()->rows().at(r.ctx->activeRow(a->outputs())).title, QStringLiteral("Headphones"));
     }
 
+
+    // ---- default apps ------------------------------------------------------------------------
+    static void writeIndex(const Rig &r, const QByteArray &json) { writeText(r.path("appgroups/installed.json"), json); }
+    static QByteArray twoBrowsers()
+    {
+        return R"({"apps":{
+          "chromium":{"group":"default","manifest":{"name":"Chromium","mime_types":["text/html","x-scheme-handler/http","x-scheme-handler/https"],"categories":["Network"]}},
+          "firefox":{"group":"work","manifest":{"name":"Firefox","mime_types":["x-scheme-handler/http","x-scheme-handler/https"],"categories":["Network"]}},
+          "claude-desktop":{"group":"default","manifest":{"name":"Claude","mime_types":["x-scheme-handler/claude"],"categories":["Utility"]}}}})";
+    }
+    static QVariantMap kindOf(DefaultApps *d, const QString &kind)
+    {
+        for (const QVariant &v : d->kinds())
+            if (v.toMap().value("kind").toString() == kind) return v.toMap();
+        return {};
+    }
+    void defaultAppsIsFoundBySearch() {
+        std::unique_ptr<Catalog> c(Catalog::withBuiltins());
+        QCOMPARE(c->search(QStringLiteral("default browser")).first().toMap()["section"].toString(), QStringLiteral("defaults"));
+        QCOMPARE(c->search(QStringLiteral("chromium")).first().toMap()["id"].toString(), QStringLiteral("defaults.browser"));
+        QVERIFY(c->hasSection(QStringLiteral("defaults")));
+        QCOMPARE(c->sectionOf(QStringLiteral("defaults.pdf")), QStringLiteral("defaults"));
+    }
+    void defaultAppsListsOnlyWhatDeclaresTheTypeWithItsGroup() {
+        Rig r;
+        writeIndex(r, twoBrowsers());
+        DefaultApps *d = r.ctx->defaultApps();
+        d->refresh();
+        QVERIFY2(d->error().isEmpty(), qPrintable(d->error()));
+        const QVariantMap b = kindOf(d, "browser");
+        QCOMPARE(b.value("candidates").toList().size(), 2);
+        QCOMPARE(b.value("candidates").toList().at(1).toMap().value("group").toString(), QStringLiteral("work"));
+        QCOMPARE(b.value("mode").toString(), QStringLiteral("unset"));
+        QVERIFY(kindOf(d, "pdf").value("candidates").toList().isEmpty());   // the row is there, empty
+        QCOMPARE(d->kinds().size(), 9);
+        QCOMPARE(d->groupBrowsers().size(), 2);                               // one row per group that holds apps
+        QCOMPARE(d->schemes().size(), 1);
+        QCOMPARE(d->schemes().first().toMap().value("scheme").toString(), QStringLiteral("claude"));
+    }
+    void defaultAppsWritesThroughTheEngineAndResets() {
+        Rig r;
+        writeIndex(r, twoBrowsers());
+        DefaultApps *d = r.ctx->defaultApps();
+        d->refresh();
+        QVERIFY(d->set("browser", "chromium"));
+        QCOMPARE(kindOf(d, "browser").value("mode").toString(), QStringLiteral("app"));
+        QCOMPARE(readJson(r.path("appgroups/settings.json")).value("browser").toString(), QStringLiteral("chromium"));
+        QVERIFY(d->set("browser", "firefox", "work"));
+        QCOMPARE(d->groupBrowsers().last().toMap().value("current").toString(), QStringLiteral("firefox"));
+        QVERIFY(!d->set("pdf", "chromium"));                                   // does not declare the type
+        QVERIFY(!d->error().isEmpty());
+        QVERIFY(d->set("browser", "ask"));
+        QCOMPARE(kindOf(d, "browser").value("mode").toString(), QStringLiteral("ask"));
+        QVERIFY(d->setScheme("claude", "claude-desktop"));
+        QVERIFY(d->anyChosen());
+        QVERIFY(d->resetAll());
+        QVERIFY(!d->anyChosen());
+        QCOMPARE(kindOf(d, "browser").value("mode").toString(), QStringLiteral("unset"));
+        // an app chosen once and removed since is said to be missing, not quietly forgotten
+        QVERIFY(d->set("browser", "firefox"));
+        writeIndex(r, R"({"apps":{"chromium":{"group":"default","manifest":{"name":"Chromium","mime_types":["x-scheme-handler/https"]}}}})");
+        d->refresh();
+        QCOMPARE(kindOf(d, "browser").value("mode").toString(), QStringLiteral("missing"));
+        QCOMPARE(kindOf(d, "browser").value("current").toString(), QStringLiteral("firefox"));
+    }
+    void anOldSettingsFileIsReadByThePage() {
+        Rig r;
+        writeIndex(r, twoBrowsers());
+        writeText(r.path("appgroups/settings.json"), R"({"browser":"chromium","groups":{"work":{"browser":"firefox"}}})");
+        DefaultApps *d = r.ctx->defaultApps();
+        d->refresh();
+        QCOMPARE(kindOf(d, "browser").value("current").toString(), QStringLiteral("chromium"));
+        QCOMPARE(d->groupBrowsers().last().toMap().value("current").toString(), QStringLiteral("firefox"));
+    }
+
     // ---- about -------------------------------------------------------------------------------
     void aboutReadsTheSystem() {
         Rig r;

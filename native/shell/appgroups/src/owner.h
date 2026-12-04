@@ -15,6 +15,7 @@ namespace TaosAppGroups {
 
 constexpr const char *kActionLicence = "licence.accept";     // subject: the app id
 constexpr const char *kActionUpdate = "update.unverified";   // subject: <app id>@<version>#<sha256>
+constexpr const char *kActionDefault = "default.set";        // subject: <kind>=<app id>[@<group>]  (kind: browser, email, ..., scheme:<name>)
 
 struct OwnerProof {
     bool ok = false;

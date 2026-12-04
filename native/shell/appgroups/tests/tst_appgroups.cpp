@@ -18,6 +18,8 @@
 
 #include <memory>
 #include <thread>
+#include <atomic>
+#include <cstring>
 #include <pwd.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -43,6 +45,61 @@ void writeFile(const QString &p, const QByteArray &d)
 }
 } // namespace
 
+// a stand-in for the container runtime's proxy device: 127.0.0.1:port in, the group's unix socket out
+struct Bridge {
+    int lfd = -1, port = 0;
+    QString sock;
+    std::thread th;
+    std::atomic<bool> stop{false};
+    void start(const QString &unixPath)
+    {
+        sock = unixPath;
+        lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::bind(lfd, reinterpret_cast<sockaddr *>(&a), sizeof a);
+        socklen_t l = sizeof a;
+        ::getsockname(lfd, reinterpret_cast<sockaddr *>(&a), &l);
+        port = ntohs(a.sin_port);
+        ::listen(lfd, 16);
+        th = std::thread([this] {
+            while (!stop) {
+                pollfd p{lfd, POLLIN, 0};
+                if (::poll(&p, 1, 100) <= 0) continue;
+                const int c = ::accept(lfd, nullptr, nullptr);
+                if (c < 0) continue;
+                std::thread([c, this] {
+                    const int u = ::socket(AF_UNIX, SOCK_STREAM, 0);
+                    sockaddr_un ua{};
+                    ua.sun_family = AF_UNIX;
+                    std::strncpy(ua.sun_path, sock.toUtf8().constData(), sizeof ua.sun_path - 1);
+                    if (::connect(u, reinterpret_cast<sockaddr *>(&ua), sizeof ua) != 0) { ::close(c); ::close(u); return; }
+                    for (;;) {
+                        pollfd ps[2] = {{c, POLLIN, 0}, {u, POLLIN, 0}};
+                        if (::poll(ps, 2, 15000) <= 0) break;
+                        char buf[4096];
+                        bool done = false;
+                        for (int i = 0; i < 2 && !done; ++i)
+                            if (ps[i].revents & (POLLIN | POLLHUP)) {
+                                const ssize_t n = ::read(ps[i].fd, buf, sizeof buf);
+                                if (n <= 0) { done = true; break; }
+                                if (::write(ps[1 - i].fd, buf, size_t(n)) < 0) done = true;
+                            }
+                        if (done) break;
+                    }
+                    ::close(c); ::close(u);
+                }).detach();
+            }
+        });
+    }
+    ~Bridge() { stop = true; if (th.joinable()) th.join(); if (lfd >= 0) ::close(lfd); }
+};
+struct Rig {
+    QProcess svc;
+    Bridge def, dev;
+};
+
 class TstAppGroups : public QObject
 {
     Q_OBJECT
@@ -55,6 +112,31 @@ class TstAppGroups : public QObject
     // The marker "--test-owner-ok <app-id>" in the arguments means "the person pressed the Store's accept button for
     // that app": a real nonce is minted by the gate and handed to the CLI the way the Store does. Without the marker the
     // CLI gets nothing, exactly like an agent with only a command line.
+    QProcessEnvironment baseEnv(const QMap<QString, QString> &env = {})
+    {
+        QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
+        e.insert(u"TAOS_APPGROUPS_OWNER_DIR"_s, runDir);
+        e.remove(u"TAOS_OWNER_NONCE"_s);
+        e.insert(u"TAOS_APPGROUPS_INCUS"_s, QStringLiteral(FAKE_INCUS));
+        e.insert(u"FAKE_DIR"_s, fakeDir);
+        e.insert(u"FAKE_OWNER"_s, QString::number(::getuid()));
+        e.insert(u"TAOS_APPGROUPS_DATA"_s, dataDir);
+        e.insert(u"XDG_DATA_HOME"_s, xdgData);
+        e.insert(u"XDG_CONFIG_HOME"_s, m_tmp.path() + u"/xdgcfg"_s);
+        e.insert(u"XDG_DATA_DIRS"_s, m_tmp.path() + u"/hostshare"_s);
+        e.insert(u"TAOS_APPGROUPS_OPENURL_DIR"_s, m_tmp.path() + u"/openurl"_s);
+        e.insert(u"TAOS_APPGROUPS_SYSTEMCTL"_s, m_tmp.path() + u"/systemctl.sh"_s);
+        e.insert(u"TAOS_APPGROUPS_PICKER"_s, m_tmp.path() + u"/picker.sh"_s);
+        e.insert(u"HOME"_s, m_tmp.path() + u"/home"_s);
+        e.insert(u"TAOS_APPGROUPS_EXEC"_s, u"/stable/bin/taos-appgroups"_s);
+        e.insert(u"INCUS_SOCKET"_s, u"/nonexistent"_s);
+        e.insert(u"TAOS_APPGROUPS_DRI_DIR"_s, m_tmp.path() + u"/dri"_s);
+        e.insert(u"FAKE_SHA"_s, u"7baa36baab285cb46101af958b8f7be6305458db9a44d8b3d0938d61f38597d7"_s);
+        e.insert(u"FAKE_FPR"_s, u"35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3"_s);
+        for (auto it = env.begin(); it != env.end(); ++it)
+            e.insert(it.key(), it.value());
+        return e;
+    }
     Run cli(QStringList args, QMap<QString, QString> env = {})
     {
         const int mk = int(args.indexOf(u"--test-owner-ok"_s));
@@ -67,23 +149,13 @@ class TstAppGroups : public QObject
             env.insert(u"TAOS_OWNER_NONCE"_s, gate->mint(QLatin1String(kActionUpdate), args[mu + 1]));
             args.remove(mu, 2);
         }
+        const int md = int(args.indexOf(u"--test-owner-default"_s));
+        if (md >= 0 && md + 1 < args.size()) {
+            env.insert(u"TAOS_OWNER_NONCE"_s, gate->mint(QLatin1String(kActionDefault), args[md + 1]));
+            args.remove(md, 2);
+        }
         QProcess p;
-        QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
-        e.insert(u"TAOS_APPGROUPS_OWNER_DIR"_s, runDir);
-        e.remove(u"TAOS_OWNER_NONCE"_s);
-        e.insert(u"TAOS_APPGROUPS_INCUS"_s, QStringLiteral(FAKE_INCUS));
-        e.insert(u"FAKE_DIR"_s, fakeDir);
-        e.insert(u"FAKE_OWNER"_s, QString::number(::getuid()));
-        e.insert(u"TAOS_APPGROUPS_DATA"_s, dataDir);
-        e.insert(u"XDG_DATA_HOME"_s, xdgData);
-        e.insert(u"HOME"_s, m_tmp.path() + u"/home"_s);
-        e.insert(u"TAOS_APPGROUPS_EXEC"_s, u"/stable/bin/taos-appgroups"_s);
-        e.insert(u"INCUS_SOCKET"_s, u"/nonexistent"_s);
-        e.insert(u"TAOS_APPGROUPS_DRI_DIR"_s, m_tmp.path() + u"/dri"_s);
-        e.insert(u"FAKE_SHA"_s, u"7baa36baab285cb46101af958b8f7be6305458db9a44d8b3d0938d61f38597d7"_s);
-        e.insert(u"FAKE_FPR"_s, u"35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3"_s);
-        for (auto it = env.begin(); it != env.end(); ++it)
-            e.insert(it.key(), it.value());
+        const QProcessEnvironment e = baseEnv(env);
         p.setProcessEnvironment(e);
         p.start(QStringLiteral(APPGROUPS_CLI), args);
         p.waitForFinished(30000);
@@ -742,6 +814,11 @@ private slots:
         e.insert(u"FAKE_DIR"_s, fakeDir);
         e.insert(u"TAOS_APPGROUPS_DATA"_s, dataDir);
         e.insert(u"XDG_DATA_HOME"_s, xdgData);
+        e.insert(u"XDG_CONFIG_HOME"_s, m_tmp.path() + u"/xdgcfg"_s);
+        e.insert(u"XDG_DATA_DIRS"_s, m_tmp.path() + u"/hostshare"_s);
+        e.insert(u"TAOS_APPGROUPS_OPENURL_DIR"_s, m_tmp.path() + u"/openurl"_s);
+        e.insert(u"TAOS_APPGROUPS_SYSTEMCTL"_s, m_tmp.path() + u"/systemctl.sh"_s);
+        e.insert(u"TAOS_APPGROUPS_PICKER"_s, m_tmp.path() + u"/picker.sh"_s);
         e.insert(u"HOME"_s, m_tmp.path() + u"/home"_s);
         e.insert(u"INCUS_SOCKET"_s, u"/nonexistent"_s);
         e.insert(u"TAOS_APPGROUPS_DRI_DIR"_s, m_tmp.path() + u"/dri"_s);
@@ -1124,9 +1201,9 @@ private slots:
         setUpBrokerApps();
         const QMap<QString, QString> env = launcherEnv();
         QCOMPARE(cli({u"open-url"_s, u"https://example.org/a"_s}, env).code, 9);   // no browser chosen yet: said so, nothing guessed
-        QCOMPARE(cli({u"browser"_s, u"set"_s, u"nosuchapp"_s}).code, 3);
-        QCOMPARE(cli({u"browser"_s, u"set"_s, u"antigravity"_s}).code, 2);          // not a browser (no web handler)
-        QCOMPARE(cli({u"browser"_s, u"set"_s, u"chromium"_s}).code, 0);
+        QCOMPARE(cli({u"browser"_s, u"set"_s, u"nosuchapp"_s, u"--test-owner-default"_s, u"browser=nosuchapp"_s}).code, 3);
+        QCOMPARE(cli({u"browser"_s, u"set"_s, u"antigravity"_s, u"--test-owner-default"_s, u"browser=antigravity"_s}).code, 2);          // not a browser (no web handler)
+        QCOMPARE(cli({u"browser"_s, u"set"_s, u"chromium"_s, u"--test-owner-default"_s, u"browser=chromium"_s}).code, 0);
         QCOMPARE(cli({u"browser"_s, u"get"_s, u"--json"_s}).last.value(u"browser"_s).toString(), u"chromium"_s);
         const Run r = cli({u"open-url"_s, u"--from"_s, u"default"_s, u"https://example.org/a?b=1"_s, u"--json"_s}, env);
         QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
@@ -1152,12 +1229,12 @@ private slots:
         setUpBrokerApps();
         const QMap<QString, QString> env = launcherEnv();
         QCOMPARE(cli({u"install"_s, u"firefox"_s, u"--target"_s, u"group:dev-apps"_s}).code, 0);
-        QCOMPARE(cli({u"browser"_s, u"set"_s, u"chromium"_s}).code, 0);
-        QCOMPARE(cli({u"browser"_s, u"set"_s, u"firefox"_s, u"--group"_s, u"dev-apps"_s}).code, 0);
+        QCOMPARE(cli({u"browser"_s, u"set"_s, u"chromium"_s, u"--test-owner-default"_s, u"browser=chromium"_s}).code, 0);
+        QCOMPARE(cli({u"browser"_s, u"set"_s, u"firefox"_s, u"--group"_s, u"dev-apps"_s, u"--test-owner-default"_s, u"browser=firefox@dev-apps"_s}).code, 0);
         QCOMPARE(cli({u"open-url"_s, u"--from"_s, u"dev-apps"_s, u"https://work.example/"_s}, env).code, 0);
         QCOMPARE(cli({u"open-url"_s, u"--from"_s, u"default"_s, u"https://home.example/"_s}, env).code, 0);
         QTRY_VERIFY(launchLog().contains(u"run firefox https://work.example/"_s) && launchLog().contains(u"run chromium https://home.example/"_s));
-        QCOMPARE(cli({u"browser"_s, u"clear"_s, u"--group"_s, u"dev-apps"_s}).code, 0);
+        QCOMPARE(cli({u"browser"_s, u"clear"_s, u"--group"_s, u"dev-apps"_s, u"--test-owner-default"_s, u"browser=reset@dev-apps"_s}).code, 0);
         QFile::remove(fakeDir + u"/launch.log"_s);
         QCOMPARE(cli({u"open-url"_s, u"--from"_s, u"dev-apps"_s, u"https://work.example/"_s}, env).code, 0);
         QTRY_VERIFY(launchLog().contains(u"run chromium https://work.example/"_s));
@@ -1166,7 +1243,7 @@ private slots:
     {
         setUpBrokerApps();   // chromium is in default; antigravity is moved to dev-apps and asks for a localhost redirect
         QCOMPARE(cli({u"move"_s, u"antigravity"_s, u"--to"_s, u"group:dev-apps"_s}).code, 0);
-        QCOMPARE(cli({u"browser"_s, u"set"_s, u"chromium"_s}).code, 0);
+        QCOMPARE(cli({u"browser"_s, u"set"_s, u"chromium"_s, u"--test-owner-default"_s, u"browser=chromium"_s}).code, 0);
         QFile::remove(fakeDir + u"/calls.log"_s);
         QMap<QString, QString> env = launcherEnv();
         env.insert(u"TAOS_APPGROUPS_FORWARD_SECONDS"_s, u"1"_s);
@@ -1183,6 +1260,451 @@ private slots:
         QVERIFY(!c.contains(u"fwd-80"_s) && !c.contains(u"0.0.0.0"_s));
         // closed again after the timeout
         QTRY_VERIFY2(callsLog().contains(u"config device remove appgroup-dev-apps fwd-51234"_s) && callsLog().contains(u"config device remove user-apps fwd-51234"_s), qPrintable(callsLog()));
+    }
+    // ---------------------------------------------------------------- default apps, the shim, the link service
+
+    QString pushed(const QString &ct, const QString &path) { return QString::fromUtf8(readAll(fakeDir + u"/files/"_s + ct + path)); }
+    void hostApp(const QString &id, const QString &name, const QString &mimes, const QString &exec, const QString &extra = {})
+    {
+        writeFile(m_tmp.path() + u"/hostshare/applications/"_s + id + u".desktop"_s,
+                  u"[Desktop Entry]\nType=Application\nName=%1\nExec=%2\nMimeType=%3\n%4\n"_s.arg(name, exec, mimes, extra).toUtf8());
+    }
+    static QJsonObject kindOf(const Run &r, const QString &kind)
+    {
+        for (const QJsonValue &v : r.last.value(u"kinds"_s).toArray())
+            if (v.toObject().value(u"kind"_s).toString() == kind)
+                return v.toObject();
+        return {};
+    }
+    static QStringList candidateIds(const QJsonObject &k)
+    {
+        QStringList l;
+        for (const QJsonValue &v : k.value(u"candidates"_s).toArray())
+            l << v.toObject().value(u"id"_s).toString();
+        return l;
+    }
+    void defaultsSetup(bool keepCalls = false)
+    {
+        QDir(m_tmp.path() + u"/hostshare"_s).removeRecursively();
+        QDir(m_tmp.path() + u"/xdgcfg"_s).removeRecursively();
+        QDir(fakeDir + u"/files"_s).removeRecursively();
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        QCOMPARE(cli({u"install"_s, u"firefox"_s, u"--target"_s, u"group:dev-apps"_s}).code, 0);
+        QCOMPARE(cli({u"install"_s, u"antigravity"_s, u"--test-owner-ok"_s, u"antigravity"_s}).code, 0);
+        QFile::remove(fakeDir + u"/launch.log"_s);
+        if (!keepCalls)
+            QFile::remove(fakeDir + u"/calls.log"_s);
+    }
+
+    void defaultsListOnlyInstalledAppsThatDeclareTheType()
+    {
+        defaultsSetup();
+        const Run r = cli({u"defaults"_s, u"list"_s, u"--json"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        const QJsonObject b = kindOf(r, u"browser"_s);
+        QCOMPARE(candidateIds(b), (QStringList{u"chromium"_s, u"firefox"_s}));
+        QCOMPARE(b.value(u"mode"_s).toString(), u"unset"_s);
+        // each candidate says which group it lives in
+        QCOMPARE(b.value(u"candidates"_s).toArray().at(1).toObject().value(u"group"_s).toString(), u"dev-apps"_s);
+        for (const QString &k : {u"email"_s, u"files"_s, u"terminal"_s, u"images"_s, u"video"_s, u"music"_s, u"pdf"_s, u"text"_s})
+            QVERIFY2(kindOf(r, k).value(u"candidates"_s).toArray().isEmpty(), qPrintable(k));   // nothing installed declares them
+        QVERIFY(!kindOf(r, u"pdf"_s).isEmpty());   // the row exists, empty
+        // per-scheme handlers: the apps that register a scheme
+        bool sawAntigravity = false;
+        for (const QJsonValue &v : r.last.value(u"schemes"_s).toArray())
+            if (v.toObject().value(u"scheme"_s).toString() == u"antigravity"_s)
+                sawAntigravity = candidateIds(v.toObject()) == QStringList{u"antigravity"_s};
+        QVERIFY(sawAntigravity);
+    }
+    void changingADefaultNeedsThePersonsConfirmation()
+    {
+        defaultsSetup();
+        // an agent with only a command line: refused, and told what the person must do
+        const Run no = cli({u"defaults"_s, u"set"_s, u"browser"_s, u"chromium"_s, u"--json"_s});
+        QCOMPARE(no.code, 10);
+        QVERIFY(no.last.value(u"error"_s).toString().contains(u"Settings"_s));
+        QCOMPARE(cli({u"browser"_s, u"set"_s, u"chromium"_s}).code, 10);   // the old spelling is gated too
+        QCOMPARE(cli({u"defaults"_s, u"reset"_s, u"browser"_s}).code, 10);
+        QCOMPARE(cli({u"defaults"_s, u"get"_s, u"browser"_s, u"--json"_s}).last.value(u"mode"_s).toString(), u"unset"_s);
+        // a confirmation for another subject does not count
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"chromium"_s, u"--test-owner-default"_s, u"browser=firefox"_s}).code, 10);
+        // the person's own press
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"chromium"_s, u"--test-owner-default"_s, u"browser=chromium"_s}).code, 0);
+        const Run g = cli({u"defaults"_s, u"get"_s, u"browser"_s, u"--json"_s});
+        QCOMPARE(g.last.value(u"mode"_s).toString(), u"app"_s);
+        QCOMPARE(g.last.value(u"current"_s).toString(), u"chromium"_s);
+        // an app that does not declare the type, an unknown app, an unknown kind
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"pdf"_s, u"chromium"_s, u"--test-owner-default"_s, u"pdf=chromium"_s}).code, 2);
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"nope"_s, u"--test-owner-default"_s, u"browser=nope"_s}).code, 3);
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"wallpaper"_s, u"x"_s, u"--test-owner-default"_s, u"wallpaper=x"_s}).code, 2);
+        // a per-group override and reset
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"firefox"_s, u"--group"_s, u"dev-apps"_s, u"--test-owner-default"_s, u"browser=firefox@dev-apps"_s}).code, 0);
+        QCOMPARE(cli({u"defaults"_s, u"get"_s, u"browser"_s, u"--json"_s}).last.value(u"groups"_s).toObject().value(u"dev-apps"_s).toString(), u"firefox"_s);
+        QCOMPARE(cli({u"defaults"_s, u"reset"_s, u"browser"_s, u"--test-owner-default"_s, u"browser=reset"_s}).code, 0);
+        QCOMPARE(cli({u"defaults"_s, u"get"_s, u"browser"_s, u"--json"_s}).last.value(u"mode"_s).toString(), u"unset"_s);
+    }
+    void askEveryTimeIsDifferentFromNeverAsked()
+    {
+        defaultsSetup();
+        const QMap<QString, QString> env = launcherEnv();
+        Run r = cli({u"open-url"_s, u"https://example.org/"_s, u"--json"_s}, env);
+        QCOMPARE(r.code, 9);
+        QCOMPARE(r.last.value(u"ask"_s).toString(), u"once"_s);
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"ask"_s, u"--test-owner-default"_s, u"browser=ask"_s}).code, 0);
+        r = cli({u"open-url"_s, u"https://example.org/"_s, u"--json"_s}, env);
+        QCOMPARE(r.code, 9);
+        QCOMPARE(r.last.value(u"ask"_s).toString(), u"always"_s);
+        QCOMPARE(r.last.value(u"candidates"_s).toArray().size(), 2);
+    }
+    void anOldSettingsFileStillWorks()
+    {
+        defaultsSetup();
+        // the shape written before default apps existed
+        writeFile(dataDir + u"/settings.json"_s, R"({"browser":"chromium","groups":{"dev-apps":{"browser":"firefox"}}})");
+        const Run g = cli({u"defaults"_s, u"get"_s, u"browser"_s, u"--json"_s});
+        QCOMPARE(g.last.value(u"current"_s).toString(), u"chromium"_s);
+        QCOMPARE(g.last.value(u"groups"_s).toObject().value(u"dev-apps"_s).toString(), u"firefox"_s);
+        const QMap<QString, QString> env = launcherEnv();
+        QCOMPARE(cli({u"open-url"_s, u"--from"_s, u"dev-apps"_s, u"https://w.example/"_s}, env).code, 0);
+        QTRY_VERIFY2(launchLog().contains(u"run firefox https://w.example/"_s), qPrintable(launchLog()));
+        // a write keeps what was there
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"ask"_s, u"--test-owner-default"_s, u"browser=ask"_s}).code, 0);
+        QCOMPARE(QJsonDocument::fromJson(readAll(dataDir + u"/settings.json"_s)).object().value(u"groups"_s).toObject().value(u"dev-apps"_s).toObject().value(u"browser"_s).toString(), u"firefox"_s);
+    }
+    void hostAppsAreListedWithTheirGroupAndOurOwnHandlerIsNot()
+    {
+        defaultsSetup();
+        hostApp(u"zathura"_s, u"Zathura"_s, u"application/pdf;"_s, u"/bin/true %f"_s);
+        hostApp(u"hostfox"_s, u"Host Fox"_s, u"x-scheme-handler/http;x-scheme-handler/https;"_s, u"/bin/true %u"_s);
+        hostApp(u"taos-open-url"_s, u"taOS links"_s, u"x-scheme-handler/http;x-scheme-handler/https;"_s, u"/bin/true %u"_s);
+        hostApp(u"taos-appgroups-chromium"_s, u"Chromium (launcher)"_s, u"x-scheme-handler/https;"_s, u"/bin/true %u"_s, u"X-taOS-ContainerApp=chromium\n"_s);
+        hostApp(u"term"_s, u"Terminal"_s, u"x-scheme-handler/foo;"_s, u"/bin/true"_s, u"Categories=System;TerminalEmulator;\n"_s);
+        const Run r = cli({u"defaults"_s, u"list"_s, u"--json"_s});
+        const QJsonObject b = kindOf(r, u"browser"_s);
+        QVERIFY2(candidateIds(b).contains(u"host:hostfox"_s), qPrintable(r.raw));
+        QVERIFY(!candidateIds(b).contains(u"host:taos-open-url"_s));            // taOS never offers itself: that is a loop
+        QVERIFY(!candidateIds(b).contains(u"host:taos-appgroups-chromium"_s));  // the group app is listed once, as itself
+        QCOMPARE(candidateIds(kindOf(r, u"pdf"_s)), QStringList{u"host:zathura"_s});
+        QCOMPARE(kindOf(r, u"pdf"_s).value(u"candidates"_s).toArray().at(0).toObject().value(u"group"_s).toString(), u"host"_s);
+        QCOMPARE(candidateIds(kindOf(r, u"terminal"_s)), QStringList{u"host:term"_s});
+    }
+    void twoAppsForOneSchemeNeedAChoice()
+    {
+        defaultsSetup();
+        hostApp(u"otherag"_s, u"Other"_s, u"x-scheme-handler/antigravity;"_s, u"/bin/true %u"_s);
+        const QMap<QString, QString> env = launcherEnv();
+        Run r = cli({u"open-url"_s, u"antigravity://auth/cb?code=1"_s, u"--json"_s}, env);
+        QCOMPARE(r.code, 9);
+        QCOMPARE(candidateIds(QJsonObject{{u"candidates"_s, r.last.value(u"candidates"_s)}}), (QStringList{u"antigravity"_s, u"host:otherag"_s}));
+        QCOMPARE(cli({u"defaults"_s, u"scheme"_s, u"antigravity"_s, u"antigravity"_s, u"--test-owner-default"_s, u"scheme:antigravity=antigravity"_s}).code, 0);
+        QCOMPARE(cli({u"open-url"_s, u"antigravity://auth/cb?code=1"_s}, env).code, 0);
+        QTRY_VERIFY2(launchLog().contains(u"run antigravity antigravity://auth/cb?code=1"_s), qPrintable(launchLog()));
+    }
+    void aHostBrowserChoiceRunsThatAppNotXdgOpen()
+    {
+        defaultsSetup();
+        const QString rec = m_tmp.path() + u"/hostrec.sh"_s;
+        writeFile(rec, "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/host.log\"\n");
+        QFile::setPermissions(rec, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        hostApp(u"hostfox"_s, u"Host Fox"_s, u"x-scheme-handler/https;"_s, rec + u" --new-tab %u"_s);
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"host:hostfox"_s, u"--test-owner-default"_s, u"browser=host:hostfox"_s}).code, 0);
+        QCOMPARE(cli({u"open-url"_s, u"https://example.org/x"_s}, launcherEnv()).code, 0);
+        QTRY_VERIFY2(QString::fromUtf8(readAll(fakeDir + u"/host.log"_s)).contains(u"--new-tab https://example.org/x"_s), qPrintable(readAll(fakeDir + u"/host.log"_s)));
+        // an old "host" choice (no app named) must not run xdg-open: taOS is the handler, that would loop
+        writeFile(dataDir + u"/settings.json"_s, R"({"browser":"host"})");
+        QFile::remove(fakeDir + u"/host.log"_s);
+        QCOMPARE(cli({u"open-url"_s, u"https://example.org/y"_s}, launcherEnv()).code, 0);
+        QTRY_VERIFY(QFile::exists(fakeDir + u"/host.log"_s));
+    }
+
+    void theShimIsInstalledByInstallAndMoveAndRepairIsIdempotent()
+    {
+        defaultsSetup(true);
+        const QString sock = m_tmp.path() + u"/openurl"_s;
+        const QString sh = pushed(u"user-apps"_s, u"/usr/local/bin/xdg-open"_s);
+        QVERIFY2(sh.startsWith(u"#!/bin/bash"_s) && sh.contains(u"taos-shim"_s), qPrintable(sh.left(200)));
+        for (const QString &n : {u"sensible-browser"_s, u"x-www-browser"_s, u"www-browser"_s, u"gio"_s, u"taos-open-url"_s})
+            QCOMPARE(pushed(u"user-apps"_s, u"/usr/local/bin/"_s + n), sh);
+        QVERIFY(pushed(u"user-apps"_s, u"/usr/share/applications/taos-open-url.desktop"_s).contains(u"x-scheme-handler/https"_s));
+        QVERIFY(pushed(u"user-apps"_s, u"/etc/xdg/mimeapps.list"_s).contains(u"x-scheme-handler/https=taos-open-url.desktop"_s));
+        QVERIFY(pushed(u"user-apps"_s, u"/etc/profile.d/taos-browser.sh"_s).contains(u"BROWSER=/usr/local/bin/taos-open-url"_s));
+        QVERIFY(pushed(u"appgroup-dev-apps"_s, u"/usr/local/bin/xdg-open"_s).contains(u"taos-shim"_s));
+        // the host knows the group by the socket the container's end is connected to
+        const QString c = callsLog();
+        QVERIFY2(c.contains(u"config device add user-apps taos-openurl proxy listen=tcp:127.0.0.1:17690 connect=unix:%1/default.sock bind=container"_s.arg(sock)), qPrintable(c));
+        QVERIFY2(c.contains(u"config device add appgroup-dev-apps taos-openurl proxy listen=tcp:127.0.0.1:17690 connect=unix:%1/dev-apps.sock bind=container"_s.arg(sock)), qPrintable(c));
+        // a move puts the shim in the destination too, a repair of a good group changes nothing
+        QCOMPARE(cli({u"install"_s, u"kilo-desktop"_s, u"--test-owner-ok"_s, u"kilo-desktop"_s}, kiloEnv()).code, 0);
+        QFile::remove(fakeDir + u"/files/appgroup-dev-apps/usr/local/bin/xdg-open"_s);
+        QCOMPARE(cli({u"move"_s, u"kilo-desktop"_s, u"--to"_s, u"group:dev-apps"_s}, kiloEnv()).code, 0);
+        QVERIFY(pushed(u"appgroup-dev-apps"_s, u"/usr/local/bin/xdg-open"_s).contains(u"taos-shim"_s));
+        const QString dev = u"{\"taos-openurl\":{\"type\":\"proxy\",\"listen\":\"tcp:127.0.0.1:17690\",\"connect\":\"unix:%1/%2.sock\",\"bind\":\"container\"}}"_s;
+        writeFile(fakeDir + u"/list.json"_s, (u"[{\"name\":\"user-apps\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"default\",\"user.taos.owner\":\"%1\"},\"devices\":"_s.arg(::getuid())
+            + dev.arg(sock, u"default"_s) + u"},{\"name\":\"appgroup-dev-apps\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"dev-apps\",\"user.taos.owner\":\"%1\"},\"devices\":"_s.arg(::getuid())
+            + dev.arg(sock, u"dev-apps"_s) + u"}]"_s).toUtf8());
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run r = cli({u"shim"_s, u"repair"_s, u"--json"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        QVERIFY2(!callsLog().contains(u"config device add"_s) && !callsLog().contains(u"cat > \"$1"_s), qPrintable(callsLog()));
+        // a stale or missing file is put right, and a hand-made xdg-open is kept next to the new one
+        writeFile(fakeDir + u"/files/user-apps/usr/local/bin/gio"_s, "#!/bin/sh\nold\n");
+        writeFile(fakeDir + u"/files/user-apps/usr/local/bin/xdg-open"_s, "#!/bin/sh\n# someone's own\n");
+        QCOMPARE(cli({u"shim"_s, u"repair"_s}).code, 0);
+        QCOMPARE(pushed(u"user-apps"_s, u"/usr/local/bin/gio"_s), sh);
+        QCOMPARE(pushed(u"user-apps"_s, u"/usr/local/bin/xdg-open"_s), sh);
+        QVERIFY(pushed(u"user-apps"_s, u"/usr/local/bin/xdg-open.pre-taos"_s).contains(u"someone's own"_s));
+        QCOMPARE(cli({u"shim"_s, u"status"_s, u"--json"_s}).code, 0);
+    }
+    void theInterimRelayInAGroupIsReplacedAndItsDeviceRemoved()
+    {
+        defaultsSetup();
+        writeFile(fakeDir + u"/list.json"_s, (u"[{\"name\":\"user-apps\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"default\",\"user.taos.owner\":\"%1\"},"
+            u"\"devices\":{\"openurl\":{\"type\":\"proxy\",\"listen\":\"unix:/run/openurl.sock\",\"connect\":\"unix:/x/openurl.sock\"}}}]"_s.arg(::getuid())).toUtf8());
+        writeFile(fakeDir + u"/files/user-apps/usr/local/bin/xdg-open"_s, "#!/bin/sh\n# interim relay\nexec /usr/bin/nc -U /run/openurl.sock\n");
+        const Run r = cli({u"shim"_s, u"repair"_s, u"--json"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        QVERIFY(callsLog().contains(u"config device remove user-apps openurl"_s));
+        QVERIFY(pushed(u"user-apps"_s, u"/usr/local/bin/xdg-open"_s).contains(u"taos-shim"_s));
+        QVERIFY(pushed(u"user-apps"_s, u"/usr/local/bin/xdg-open.pre-taos"_s).contains(u"interim relay"_s));
+        QCOMPARE(r.last.value(u"replaced_interim"_s).toArray().size(), 1);
+    }
+    QString sysctlLog() { return QString::fromUtf8(readAll(m_tmp.path() + u"/systemctl.log"_s)); }
+    void writeSystemctl()
+    {
+        // a stand-in for systemctl --user: logs, and says the interim unit is active while its marker file exists
+        const QString p = m_tmp.path() + u"/systemctl.sh"_s;
+        writeFile(p, ("#!/bin/sh\necho \"$*\" >> " + m_tmp.path() + "/systemctl.log\n"
+                      "case \"$*\" in *is-active*interim*) [ -f " + m_tmp.path() + "/interim-active ] && echo active || echo inactive ;; esac\nexit 0\n").toUtf8());
+        QFile::setPermissions(p, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+    void brokerInstallRegistersTheHostHandlerAndReplacesTheInterimRelay()
+    {
+        defaultsSetup();
+        writeSystemctl();
+        QFile::remove(m_tmp.path() + u"/systemctl.log"_s);
+        const QString home = m_tmp.path() + u"/home"_s;
+        writeFile(m_tmp.path() + u"/xdgcfg/mimeapps.list"_s, "[Default Applications]\ntext/plain=gedit.desktop\nx-scheme-handler/https=oldbrowser.desktop\n\n[Added Associations]\nfoo/bar=baz.desktop\n");
+        writeFile(home + u"/.config/taos/default-browser"_s, "chromium\n");
+        writeFile(home + u"/.config/systemd/user/taos-openurl-interim.service"_s, "[Service]\nExecStart=/bin/true\n");
+        writeFile(m_tmp.path() + u"/interim-active"_s, "1");
+        // the new relay is not answering: the interim is left alone, and it says so
+        Run bad = cli({u"broker"_s, u"install"_s, u"--json"_s});
+        QVERIFY2(bad.code != 0, qPrintable(bad.raw));
+        QVERIFY(QFile::exists(home + u"/.config/taos/default-browser"_s));
+        QVERIFY(!sysctlLog().contains(u"disable --now taos-openurl-interim.service"_s));
+        // with the relay answering
+        QProcess svc;
+        startService(&svc, {});
+        const Run r = cli({u"broker"_s, u"install"_s, u"--json"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        const QString units = m_tmp.path() + u"/xdgcfg/systemd/user"_s;
+        const QString oldUnits = home + u"/.config/systemd/user"_s;
+        QVERIFY(QFile::exists(units + u"/taos-openurl.service"_s));
+        QVERIFY(readAll(units + u"/taos-openurl-default.socket"_s).contains(m_tmp.path().toUtf8() + "/openurl/default.sock"));
+        QVERIFY(readAll(units + u"/taos-openurl-default.socket"_s).contains("FileDescriptorName=default"));
+        QVERIFY(readAll(units + u"/taos-openurl-default.socket"_s).contains("SocketMode=0600"));
+        QVERIFY(sysctlLog().contains(u"enable --now taos-openurl-host.socket"_s));
+        QVERIFY(sysctlLog().contains(u"disable --now taos-openurl-interim.service"_s));
+        QVERIFY2(!QFile::exists(oldUnits + u"/taos-openurl-interim.service"_s) && QFile::exists(oldUnits + u"/taos-openurl-interim.service.replaced"_s), "the interim unit is kept, renamed");
+        // the owner's old choice was imported, the file kept under a new name
+        QCOMPARE(cli({u"defaults"_s, u"get"_s, u"browser"_s, u"--json"_s}).last.value(u"current"_s).toString(), u"chromium"_s);
+        QVERIFY(QFile::exists(home + u"/.config/taos/default-browser.imported"_s) && !QFile::exists(home + u"/.config/taos/default-browser"_s));
+        // taOS is the host's web handler; the old value is remembered and every other line is untouched
+        const QString ma = QString::fromUtf8(readAll(m_tmp.path() + u"/xdgcfg/mimeapps.list"_s));
+        QVERIFY2(ma.contains(u"x-scheme-handler/https=taos-open-url.desktop"_s) && ma.contains(u"x-scheme-handler/http=taos-open-url.desktop"_s)
+                 && ma.contains(u"text/plain=gedit.desktop"_s) && ma.contains(u"foo/bar=baz.desktop"_s), qPrintable(ma));
+        QVERIFY(QFile::exists(xdgData + u"/applications/taos-open-url.desktop"_s));
+        QVERIFY(readAll(xdgData + u"/applications/taos-open-url.desktop"_s).contains("link %u"));
+        QCOMPARE(QJsonDocument::fromJson(readAll(dataDir + u"/settings.json"_s)).object().value(u"host_handler_previous"_s).toObject().value(u"x-scheme-handler/https"_s).toString(), u"oldbrowser.desktop"_s);
+        // asking again changes nothing (idempotent), and a choice file that names no installed browser is kept and reported
+        QCOMPARE(cli({u"broker"_s, u"install"_s}).code, 0);
+        QCOMPARE(readAll(m_tmp.path() + u"/xdgcfg/mimeapps.list"_s).count("taos-open-url.desktop"), 2);
+        writeFile(home + u"/.config/taos/default-browser"_s, "netscape\n");
+        const Run k = cli({u"broker"_s, u"install"_s, u"--json"_s});
+        QVERIFY(QFile::exists(home + u"/.config/taos/default-browser"_s));
+        QVERIFY(k.last.value(u"interim_choice_kept"_s).toBool());
+        svc.kill();
+        svc.waitForFinished(3000);
+        cli({u"broker"_s, u"uninstall"_s});
+        QVERIFY(readAll(m_tmp.path() + u"/xdgcfg/mimeapps.list"_s).contains("x-scheme-handler/https=oldbrowser.desktop"));
+    }
+
+    void startService(QProcess *svc, const QMap<QString, QString> &env)
+    {
+        QProcessEnvironment e = baseEnv(env);
+        const QMap<QString, QString> rec = launcherEnv();
+        for (auto it = rec.begin(); it != rec.end(); ++it)
+            e.insert(it.key(), it.value());
+        svc->setProcessEnvironment(e);
+        svc->setProcessChannelMode(QProcess::ForwardedChannels);
+        svc->start(QStringLiteral(APPGROUPS_CLI), {u"openurl-serve"_s});
+        QVERIFY(svc->waitForStarted(5000));
+        const QString dir = m_tmp.path() + u"/openurl"_s;
+        QTRY_VERIFY2(QFile::exists(dir + u"/host.sock"_s) && QFile::exists(dir + u"/default.sock"_s) && QFile::exists(dir + u"/dev-apps.sock"_s), "the link service did not come up");
+    }
+    // runs one of the pushed shim files the way an app in the group would, against the bridge
+    Run shim(const QString &ct, const QString &name, const QStringList &args, int port, const QMap<QString, QString> &extra = {})
+    {
+        QProcess p;
+        QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
+        e.insert(u"TAOS_OPENURL_PORT"_s, QString::number(port));
+        for (auto it = extra.begin(); it != extra.end(); ++it)
+            e.insert(it.key(), it.value());
+        p.setProcessEnvironment(e);
+        p.start(u"/bin/bash"_s, QStringList{fakeDir + u"/files/"_s + ct + u"/usr/local/bin/"_s + name} + args);
+        p.waitForFinished(20000);
+        Run r;
+        r.code = p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
+        r.raw = QString::fromUtf8(p.readAllStandardOutput());
+        r.err = QString::fromUtf8(p.readAllStandardError());
+        return r;
+    }
+    static QString rawExchange(int port, const QByteArray &line)
+    {
+        const int s = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_port = htons(uint16_t(port));
+        if (::connect(s, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) { ::close(s); return u"connect failed"_s; }
+        ::write(s, line.constData(), size_t(line.size()));
+        pollfd p{s, POLLIN, 0};
+        QByteArray out;
+        if (::poll(&p, 1, 8000) > 0) { char b[2048]; const ssize_t n = ::read(s, b, sizeof b); if (n > 0) out = QByteArray(b, int(n)); }
+        ::close(s);
+        return QString::fromUtf8(out).trimmed();
+    }
+    void linkRig(Rig &rig, const QMap<QString, QString> &env = {})
+    {
+        defaultsSetup();
+        QCOMPARE(cli({u"install"_s, u"claude-desktop"_s, u"--test-owner-ok"_s, u"claude-desktop"_s}, claudeEnv()).code, 0);
+        QCOMPARE(cli({u"move"_s, u"antigravity"_s, u"--to"_s, u"group:dev-apps"_s}).code, 0);
+        QCOMPARE(cli({u"install"_s, u"kilo-desktop"_s, u"--target"_s, u"group:dev-apps"_s, u"--test-owner-ok"_s, u"kilo-desktop"_s}, kiloEnv()).code, 0);
+        QFile::remove(fakeDir + u"/launch.log"_s);
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        startService(&rig.svc, env);
+        rig.def.start(m_tmp.path() + u"/openurl/default.sock"_s);
+        rig.dev.start(m_tmp.path() + u"/openurl/dev-apps.sock"_s);
+    }
+    void stopRig(Rig &rig) { rig.svc.kill(); rig.svc.waitForFinished(3000); }
+
+    void theServiceKnowsTheGroupByTheSocketAndRefusesWhatItShould()
+    {
+        Rig rig;
+        linkRig(rig, {{u"TAOS_APPGROUPS_OPENURL_RATE"_s, u"6,0"_s}});
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"chromium"_s, u"--test-owner-default"_s, u"browser=chromium"_s}).code, 0);
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"firefox"_s, u"--group"_s, u"dev-apps"_s, u"--test-owner-default"_s, u"browser=firefox@dev-apps"_s}).code, 0);
+        // every way an app asks for a link ends at the broker, and the group is the socket's, not the payload's
+        Run r = shim(u"user-apps"_s, u"xdg-open"_s, {u"https://home.example/a"_s}, rig.def.port);
+        QVERIFY2(r.code == 0, qPrintable(r.err));
+        r = shim(u"appgroup-dev-apps"_s, u"xdg-open"_s, {u"https://work.example/a"_s}, rig.dev.port);
+        QVERIFY2(r.code == 0, qPrintable(r.err));
+        QTRY_VERIFY2(launchLog().contains(u"run chromium https://home.example/a"_s) && launchLog().contains(u"run firefox https://work.example/a"_s), qPrintable(launchLog()));
+        QCOMPARE(shim(u"user-apps"_s, u"sensible-browser"_s, {u"https://home.example/b"_s}, rig.def.port).code, 0);
+        QCOMPARE(shim(u"user-apps"_s, u"x-www-browser"_s, {u"https://home.example/c"_s}, rig.def.port).code, 0);
+        QCOMPARE(shim(u"user-apps"_s, u"gio"_s, {u"open"_s, u"https://home.example/d"_s}, rig.def.port).code, 0);
+        QCOMPARE(shim(u"user-apps"_s, u"taos-open-url"_s, {u"https://home.example/e"_s}, rig.def.port, {{u"BROWSER"_s, u"x"_s}}).code, 0);
+        QTRY_VERIFY2(launchLog().contains(u"https://home.example/e"_s) && launchLog().contains(u"https://home.example/d"_s), qPrintable(launchLog()));
+        // a request that claims another group is not understood; nothing is opened for it
+        QFile::remove(fakeDir + u"/launch.log"_s);
+        QVERIFY2(rawExchange(rig.dev.port, "OPEN https://x.example/ FROM default\n").startsWith(u"ERR"_s), "claim in the payload");
+        QVERIFY2(rawExchange(rig.dev.port, "FROM default\nOPEN https://x.example/\n").startsWith(u"ERR"_s), "claim as a command");
+        QCOMPARE(rawExchange(rig.dev.port, "PING\n"), u"OK pong dev-apps"_s);
+        QCOMPARE(rawExchange(rig.def.port, "PING\n"), u"OK pong default"_s);
+        // refused outright, with a reason the app can print
+        for (const QString &bad : {u"file:///etc/passwd"_s, u"javascript:alert(1)"_s, u"data:text/html,x"_s, u"/etc/passwd"_s, u"ssh://h/"_s}) {
+            r = shim(u"user-apps"_s, u"xdg-open"_s, {bad}, rig.def.port);
+            QVERIFY2(r.code != 0 && !r.err.isEmpty(), qPrintable(bad));
+        }
+        QVERIFY(rawExchange(rig.def.port, QByteArray("OPEN https://x.example/\x01y\n")).startsWith(u"ERR"_s));
+        QVERIFY(rawExchange(rig.def.port, "OPEN " + QByteArray(9000, 'a') + "\n").startsWith(u"ERR"_s));
+        QTest::qWait(300);
+        QVERIFY2(launchLog().isEmpty(), qPrintable(launchLog()));
+        // nothing but a closed door when the service is not there
+        // rate limit: 6 in a burst per group, no refill in this test; the other group is not affected
+        int ok = 0, limited = 0;
+        for (int i = 0; i < 10; ++i) {
+            const QString a = rawExchange(rig.def.port, QByteArray("OPEN https://burst.example/") + QByteArray::number(i) + "\n");
+            a.startsWith(u"OK"_s) ? ++ok : (a.contains(u"429"_s) ? ++limited : 0);
+        }
+        QVERIFY2(ok <= 6 && limited >= 4, qPrintable(u"%1 ok, %2 limited"_s.arg(ok).arg(limited)));
+        QVERIFY(rawExchange(rig.dev.port, "OPEN https://other.example/\n").startsWith(u"OK"_s));
+        stopRig(rig);
+    }
+    void theFirstLinkWithNoBrowserAsksThenRemembersAndStillOpensTheLink()
+    {
+        Rig rig;
+        linkRig(rig);
+        const QString picker = m_tmp.path() + u"/picker.sh"_s;
+        auto writePicker = [&](const QString &answer) {
+            writeFile(picker, ("#!/bin/sh\necho \"$*\" >> " + fakeDir + "/picker.log\n" + (answer.isEmpty() ? "exit 1\n" : "echo " + answer + "\n")).toUtf8());
+            QFile::setPermissions(picker, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        };
+        const QString notify = m_tmp.path() + u"/notify.sh"_s;
+        writeFile(notify, ("#!/bin/sh\necho \"$*\" >> " + fakeDir + "/notify.log\n").toUtf8());
+        QFile::setPermissions(notify, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QFile::remove(fakeDir + u"/picker.log"_s);
+        const QMap<QString, QString> pe = {{u"TAOS_APPGROUPS_NOTIFY"_s, notify}};
+        // restart the service with the notify command in its environment
+        stopRig(rig);
+        QProcess svc2;
+        QFile::remove(m_tmp.path() + u"/openurl/host.sock"_s);
+        QFile::remove(m_tmp.path() + u"/openurl/default.sock"_s);
+        QFile::remove(m_tmp.path() + u"/openurl/dev-apps.sock"_s);
+        startService(&svc2, pe);
+        // first link: nothing chosen. The person is asked, the link still opens, the answer is kept
+        writePicker(u"chromium"_s);
+        Run r = shim(u"appgroup-dev-apps"_s, u"xdg-open"_s, {u"https://first.example/"_s}, rig.dev.port, pe);
+        QVERIFY2(r.code == 0, qPrintable(r.err));
+        QVERIFY2(r.err.contains(u"asking"_s, Qt::CaseInsensitive), qPrintable(r.err));
+        QTRY_VERIFY2(launchLog().contains(u"run chromium https://first.example/"_s), qPrintable(launchLog()));
+        QVERIFY2(QString::fromUtf8(readAll(fakeDir + u"/picker.log"_s)).contains(u"--kind browser"_s), "the picker was not asked");
+        QCOMPARE(cli({u"defaults"_s, u"get"_s, u"browser"_s, u"--json"_s}).last.value(u"current"_s).toString(), u"chromium"_s);
+        QFile::remove(fakeDir + u"/picker.log"_s);
+        QCOMPARE(shim(u"user-apps"_s, u"xdg-open"_s, {u"https://second.example/"_s}, rig.def.port).code, 0);
+        QTRY_VERIFY(launchLog().contains(u"https://second.example/"_s));
+        QVERIFY2(!QFile::exists(fakeDir + u"/picker.log"_s), "asked again after the choice was made");
+        // ask every time: asked again, and the answer is not kept
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"ask"_s, u"--test-owner-default"_s, u"browser=ask"_s}).code, 0);
+        QCOMPARE(shim(u"user-apps"_s, u"xdg-open"_s, {u"https://third.example/"_s}, rig.def.port).code, 0);
+        QTRY_VERIFY(launchLog().contains(u"https://third.example/"_s));
+        QCOMPARE(cli({u"defaults"_s, u"get"_s, u"browser"_s, u"--json"_s}).last.value(u"mode"_s).toString(), u"ask"_s);
+        // the person cancels: nothing opens, nothing is kept, and the person is told (not silent)
+        writePicker({});
+        QFile::remove(fakeDir + u"/launch.log"_s);
+        QCOMPARE(shim(u"user-apps"_s, u"xdg-open"_s, {u"https://fourth.example/"_s}, rig.def.port).code, 0);
+        QTRY_VERIFY2(QFile::exists(fakeDir + u"/notify.log"_s), "the person was not told that the link was not opened");
+        QVERIFY(!launchLog().contains(u"fourth.example"_s));
+        // no picker program at all: the app that asked is told, in words
+        QFile::remove(picker);
+        r = shim(u"user-apps"_s, u"xdg-open"_s, {u"https://fifth.example/"_s}, rig.def.port, pe);
+        QVERIFY2(r.code != 0 && r.err.contains(u"browser"_s), qPrintable(r.err));
+        svc2.kill();
+        svc2.waitForFinished(3000);
+    }
+    void signInReturnsAcrossGroupsAndTheLocalhostRedirectIsForwarded()
+    {
+        Rig rig;
+        linkRig(rig, {{u"TAOS_APPGROUPS_FORWARD_SECONDS"_s, u"1"_s}});
+        QCOMPARE(cli({u"defaults"_s, u"set"_s, u"browser"_s, u"chromium"_s, u"--test-owner-default"_s, u"browser=chromium"_s}).code, 0);
+        // a link opened by a browser in one group reaches the app in another: claude (default) from a link in dev-apps,
+        // antigravity and kilo (dev-apps) from the default group's browser
+        QCOMPARE(shim(u"appgroup-dev-apps"_s, u"xdg-open"_s, {u"claude://claude.ai/magic-link?token=abc"_s}, rig.dev.port).code, 0);
+        QCOMPARE(shim(u"user-apps"_s, u"xdg-open"_s, {u"antigravity://auth/callback?code=1&state=2"_s}, rig.def.port).code, 0);
+        QCOMPARE(shim(u"user-apps"_s, u"xdg-open"_s, {u"kilo-desktop://oauth/done?code=9"_s}, rig.def.port).code, 0);
+        QTRY_VERIFY2(launchLog().contains(u"run claude-desktop claude://claude.ai/magic-link?token=abc"_s)
+                     && launchLog().contains(u"run antigravity antigravity://auth/callback?code=1&state=2"_s)
+                     && launchLog().contains(u"run kilo-desktop kilo-desktop://oauth/done?code=9"_s), qPrintable(launchLog()));
+        // a scheme nothing registers is refused to the app, not dropped
+        const Run bad = shim(u"user-apps"_s, u"xdg-open"_s, {u"zoommtg://x"_s}, rig.def.port);
+        QVERIFY(bad.code != 0 && !bad.err.isEmpty());
+        // antigravity (dev-apps) opens a Google sign-in whose redirect is http://127.0.0.1:PORT: that one port is forwarded
+        const QString url = u"https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2Foauth-callback&scope=a"_s;
+        QCOMPARE(shim(u"appgroup-dev-apps"_s, u"xdg-open"_s, {url}, rig.dev.port).code, 0);
+        QTRY_VERIFY2(callsLog().contains(u"config device add user-apps fwd-51234 proxy listen=tcp:127.0.0.1:51234"_s), qPrintable(callsLog()));
+        QVERIFY(callsLog().contains(u"config device add appgroup-dev-apps fwd-51234 proxy listen=unix:"_s));
+        QTRY_VERIFY2(callsLog().contains(u"config device remove user-apps fwd-51234"_s), "the forward was not closed");
+        stopRig(rig);
     }
     void usageAndRunWithoutSession()
     {

@@ -26,6 +26,8 @@ struct Rig {
         qputenv("XDG_CONFIG_HOME", (root + "/config").toUtf8());
         qputenv("XDG_DATA_HOME", (root + "/data").toUtf8());
         qputenv("XDG_RUNTIME_DIR", (root + "/run").toUtf8());
+        qputenv("TAOS_APPGROUPS_DATA", (root + "/appgroups").toUtf8());
+        qputenv("TAOS_APPGROUPS_OPENURL_DIR", (root + "/openurl").toUtf8());
         qputenv("TAOS_APPEARANCE_MIRROR_DIR", (root + "/mirror").toUtf8());
         qputenv("TAOS_SYSTEM_APPEARANCE", (root + "/etc-appearance.json").toUtf8());
         qputenv("TAOS_SYSTEM_THEME_DIR", (root + "/system-themes").toUtf8());

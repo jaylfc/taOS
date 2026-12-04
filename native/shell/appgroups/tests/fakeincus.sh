@@ -30,6 +30,10 @@ case "$1" in
   exec)
     ct="$2"
     case "$*" in
+      # the engine pushes a file with: sh -c <script using cat > "$1.new"> sh <dest> <mode>  (content on stdin); the real script
+      # runs here against a directory standing in for the container's root
+      *'cat > "$1'*) mkdir -p "$FAKE_DIR/files/$ct$(dirname "$8")"; sh -c "$6" sh "$FAKE_DIR/files/$ct$8" "$9" ;;
+      *" -- cat "*) for a; do last=$a; done; [ -f "$FAKE_DIR/files/$ct$last" ] && cat "$FAKE_DIR/files/$ct$last" ;;
       *content-sum*) h=aaaa; [ -n "$FAKE_CONTENT_MISMATCH" ] && [ "$ct" != "user-apps" ] && h=bbbb
                      if [ -n "$FAKE_COUNT_MISMATCH" ] && [ "$ct" != "user-apps" ]; then echo "2 50 $h"; else echo "3 100 $h"; fi ;;
       *sha256sum*) echo "$FAKE_SHA  /var/tmp/x" ;;

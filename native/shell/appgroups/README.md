@@ -130,5 +130,51 @@ browser-side connection comes from the container runtime's proxy under another u
 local user: what a local user could do there is limited to that one path, once, with the app's own state/PKCE check still
 to pass. Everything is removed after the callback was relayed or after `TAOS_APPGROUPS_FORWARD_SECONDS` (default 180).
 A move also compares the copy by content (file count, bytes and a SHA-256 over every file's path and content) and holds a
-per-app lock from before its running check until the switch, so a launch cannot slip in between. Not built yet: the shim inside each group that sends `xdg-open`,
-`$BROWSER` and the portal's OpenURI to `open-url`, and the Store/Settings screens for the choices.
+per-app lock from before its running check until the switch, so a launch cannot slip in between. 
+
+## Default apps, the link shim and the link service
+
+**Default apps.** `defaults list|get|set|reset|scheme` over nine kinds (web browser, email, files, terminal, images, video, music, PDF,
+text) and per custom scheme. A value is an app id, `host:<desktop-id>` (an app on this computer, found through the XDG applications
+directories; taOS's own handler entry and the launchers of group apps are never offered), or `ask`. Unset means "ask once": the first
+link asks the person in the picker and keeps the answer; `ask` asks every time and keeps nothing. Only installed apps that declare
+the type in their manifest `mime_types`/`categories` are candidates, each with its group. Stored in `settings.json`: `browser` and
+`groups.<g>.browser` as before (an old file reads unchanged), plus `defaults.<kind>` and `schemes.<scheme>`. A choice whose app was
+removed reads as `missing`, never as unset. The old `host` choice no longer runs `xdg-open` (taOS is the host's handler, that would
+loop): it means the first browser found on this computer.
+
+**Consent.** `defaults set|reset|scheme` and `browser set|clear` from the command line need the person's confirmation: action
+`default.set`, subject `<kind>=<value>[@<group>]` (`<kind>=reset`, `scheme:<name>=<value>`), handed in `TAOS_OWNER_NONCE` exactly like a
+licence; exit 10 says to use Settings. A process that links this library as the person's own UI (Settings, the picker) sets
+`DefaultsOptions::trusted`. Limit: a UI for the person to approve an agent's pending request is not built; today the person makes the
+change in Settings.
+
+**Shim.** `shim status|install|repair [--group G]`; install, move, update and group creation run it, and repair is idempotent (it only
+writes what differs and says what it wrote). Per group: a proxy device `taos-openurl` (container `127.0.0.1:17690`, host end the
+group's own unix socket `<runtime>/taos/openurl/<group>.sock`), and these files: `/usr/local/bin/{taos-open-url,xdg-open,sensible-browser,x-www-browser,www-browser,gnome-open,gio}`
+(one bash script: bash opens the TCP connection itself, so the group needs no extra package; `gio` passes everything but `open` to the
+real one), `/usr/share/applications/taos-open-url.desktop`, `/etc/xdg/mimeapps.list` (http/https go to it, for GLib and Chromium apps) and
+`/etc/profile.d/taos-browser.sh`; `run` also sets `BROWSER`. A file that is not ours is kept as `<name>.pre-taos` before it is replaced.
+The hand-made interim relay (device `openurl`, a foreign `xdg-open` that names it) is detected, its device removed only after the new
+door is in place, and reported as `replaced_interim`. Not built: the portal (`org.freedesktop.portal.OpenURI`) for apps that call the
+portal directly; those still get no browser.
+
+**Service.** `openurl-serve` (socket activated by `taos-openurl-<group>.socket` units, or binding the sockets itself without
+systemd). One line in, one line out (`OPEN <url>` / `PING`), always answered at once: opening and asking happen in child processes.
+The group is the socket the connection came in on; nothing in the request can name another. Per-group token bucket (burst 10, one
+more per second; `TAOS_APPGROUPS_OPENURL_RATE=burst,perSecond`), `file:`/`javascript:`/`data:`/unregistered schemes/control
+characters/over-long lines refused with a reason the app prints. The peer uid is not a check on these sockets (the container
+runtime's proxy connects under another uid, as with the sign-in forward); the 0700 directory and 0600 sockets are. With no browser
+chosen the service runs `taos-default-apps-picker` (Settings app: `--kind --url --from --mode --candidates`, prints the app id; exit 1
+cancels); if that is missing or the person cancels, the person gets a desktop notification and the app gets an error, never silence.
+
+**Host.** `broker install|uninstall|status` writes the user units, checks the service answers a `PING`, replaces nothing of the
+interim relay until it does, puts taOS in as this computer's http/https handler in `mimeapps.list` (the old handler is remembered in
+`settings.json` and put back by `uninstall`; every other line is untouched), and replaces the interim relay: imports
+`~/.config/taos/default-browser` (a browser id or desktop id; anything it cannot match is kept and reported, never guessed), runs
+`systemctl --user disable --now taos-openurl-interim.service`, and keeps its unit as `.replaced`. `link <url>` is what host apps run
+through that handler. A group may not be called `host`.
+
+**What is and is not proven.** The tests drive the real CLI, the real service and the pushed shim script (bash) over loopback through a
+stand-in for the container runtime's proxy, against a fake `incus`. No real container, real `incus` proxy device or real app
+(Claude, Antigravity, Kilo) was involved: single-instance delivery of a sign-in link into a running app is routing proven only.
