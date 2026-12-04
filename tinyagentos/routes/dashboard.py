@@ -8,7 +8,7 @@ import tinyagentos
 
 import psutil
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from tinyagentos.auth_context import require_admin
 from tinyagentos.agent_db import get_agent_summaries
@@ -26,16 +26,20 @@ async def root_redirect(request: Request):
 
 @router.post("/setup/complete")
 async def setup_complete(request: Request):
+    auth_mgr = request.app.state.auth
+    # First-boot only. Once any account (or the legacy password) exists this
+    # route is unauthenticated and CSRF-exempt, so it must do nothing at all:
+    # no password, no marker, and above all no session.
+    if auth_mgr.is_configured():
+        return JSONResponse({"error": "already configured"}, status_code=409)
     data_dir = request.app.state.config_path.parent
     form = await request.form()
     password = form.get("password", "")
     if password:
-        auth_mgr = request.app.state.auth
-        if not auth_mgr.is_configured():
-            auth_mgr.set_password(password)
+        auth_mgr.set_password(password)
     mark_setup_complete(data_dir)
     response = RedirectResponse(url="/", status_code=303)
-    # If password was just set, create a session so user is logged in
+    # Only the password this very request set gets a session.
     if password:
         token = auth_mgr.create_session()
         response.set_cookie("taos_session", token, httponly=True, samesite="lax", max_age=auth_mgr.session_ttl)
