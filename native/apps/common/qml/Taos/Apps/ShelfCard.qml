@@ -21,7 +21,7 @@ C.ItemDelegate {
 
     // The card is as tall as what is in it: the banner (which grows with the card, up to a limit), then the body. A fixed
     // height let a wide card's taller banner push the body out of the card and over the shelf below.
-    readonly property real bannerHeight: Math.min(Math.round(width * 0.40), 168)
+    readonly property real bannerHeight: Math.max(120, Math.min(Math.round(width * 0.40), 168))
     implicitHeight: bannerHeight + 2 + body.implicitHeight + Look.space3 * 2
     padding: 0
     topPadding: 0; bottomPadding: 0
@@ -58,6 +58,7 @@ C.ItemDelegate {
             AppTile {   // no banner art for this app: its icon, large, on the quiet cover
                 visible: root.coverUrl.toString() === ""
                 anchors.centerIn: parent
+                anchors.verticalCenterOffset: Look.space3   // clear of the category chip at the top left
                 name: root.name; letter: root.letter; iconUrl: root.iconUrl
                 size: 64
                 opacity: 0.9

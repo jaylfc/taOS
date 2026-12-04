@@ -50,10 +50,12 @@ void writeFile(const QString &p, const QByteArray &d)
 
 // ---- layout geometry: the item tree of a page must hold no two overlapping texts or cards and nothing outside its card
 bool isText(QQuickItem *i) { return i->inherits("QQuickText") && i->isVisible() && !i->property("text").toString().isEmpty() && i->width() > 0 && i->height() > 0; }
+bool isShelfCard(QQuickItem *i) { return i->metaObject()->indexOfProperty("category") >= 0; }   // the large card
+bool isRow(QQuickItem *i) { return i->metaObject()->indexOfProperty("tagline") >= 0; }          // the compact row
 bool isCard(QQuickItem *i)
 {
     const QString n = i->objectName();
-    return i->isVisible() && i->width() > 0 && (n.startsWith(u"disc-"_s) || n.startsWith(u"row-"_s)) && i->inherits("QQuickItem") && QString::fromLatin1(i->metaObject()->className()).contains(u"ItemDelegate"_s);
+    return i->isVisible() && i->width() > 0 && (n.startsWith(u"disc-"_s) || n.startsWith(u"row-"_s)) && (isShelfCard(i) || isRow(i) || n.startsWith(u"disc-theme-"_s));
 }
 bool isInside(QQuickItem *i, QQuickItem *anc)
 {
@@ -109,6 +111,35 @@ QString layoutProblems(QQuickWindow *w)
             if (i.width() > 1 && i.height() > 1)
                 bad << u"cards '%1' and '%2' overlap"_s.arg(cards[a]->objectName(), cards[b]->objectName());
         }
+    // cards of a shelf flow left to right with exactly the grid's gutter between neighbours (no card stranded in a wide cell),
+    // rows stay compact (the action is never far from the name), and the content column is capped
+    qreal minLeft = 1e9, maxRight = -1e9;
+    for (QQuickItem *c : cards) {
+        const QRectF rc = c->mapRectToItem(root, QRectF(0, 0, c->width(), c->height()));
+        const qreal gutter = isRow(c) ? 24 : 16;
+        if (isRow(c) && rc.width() > 720)
+            bad << u"row '%1' is %2 px wide: its action sits far from its name"_s.arg(c->objectName()).arg(rc.width());
+        if (c->parentItem() == nullptr || c->parentItem()->parentItem() == nullptr)
+            continue;
+        QQuickItem *next = nullptr;
+        qreal best = 1e9;
+        for (QQuickItem *d : cards) {
+            const QRectF rd = d->mapRectToItem(root, QRectF(0, 0, d->width(), d->height()));
+            if (d != c && d->parentItem() == c->parentItem() && qAbs(rd.top() - rc.top()) < 1 && rd.left() > rc.left() && rd.left() - rc.left() < best) {
+                best = rd.left() - rc.left();
+                next = d;
+            }
+        }
+        if (next) {
+            const qreal gap = best - rc.width();
+            if (qAbs(gap - gutter) > 1)
+                bad << u"gap between '%1' and '%2' is %3, the gutter is %4"_s.arg(c->objectName(), next->objectName()).arg(gap).arg(gutter);
+        }
+        minLeft = qMin(minLeft, rc.left());
+        maxRight = qMax(maxRight, rc.right());
+    }
+    if (maxRight - minLeft > 2401)
+        bad << u"content is %1 px wide: the column is not capped"_s.arg(maxRight - minLeft);
     return bad.mid(0, 12).join(u"; "_s);
 }
 } // namespace
@@ -162,6 +193,8 @@ private Q_SLOTS:
         qunsetenv("TAOS_THEME_DIR");
         qunsetenv("TAOS_THEME");
         qunsetenv("TAOS_THEME_VARIANT");
+        if (const QByteArray v = qgetenv("TAOS_TEST_VARIANT"); !v.isEmpty())
+            qputenv("TAOS_THEME_VARIANT", v);   // look at the same pages in the light variant
         QDir().mkpath(r + u"/mirror"_s);
         qputenv("TAOS_WEBAPP_BROWSER", QByteArray(FAKE_BROWSER));
         qputenv("TAOS_WEBAPP_NO_NETWORK", "1");
