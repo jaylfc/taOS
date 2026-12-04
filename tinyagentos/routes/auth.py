@@ -13568,6 +13568,10 @@ async def auth_setup(request: Request):
         return resp
 
     # Form-encoded path — used by the no-JS HTML setup page.
+    from tinyagentos.auth_context import is_cross_site_post
+
+    if is_cross_site_post(request):
+        return JSONResponse({"error": "cross-site request refused"}, status_code=403)
     if auth_mgr.is_configured():
         return RedirectResponse("/auth/login", status_code=303)
     form = await request.form()

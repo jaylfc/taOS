@@ -1,4 +1,3 @@
-### Fixed
+### Security
 
-- The first-boot setup form no longer does anything once the install has an account or password, and a sign-in with no user id no longer counts as the first user once accounts exist.
-- A per-agent token can no longer list a project's redeemable invite ids.
+- Tightened first-run setup handling so it cannot affect an install that is already set up. Sign-in sessions are now checked more strictly against the accounts on the install. Project invite actions are now limited to signed-in people. Some long-idle sessions may need to sign in again.

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import tinyagentos
-from tinyagentos.auth_context import require_admin
+from tinyagentos.auth_context import is_cross_site_post, require_admin
 from tinyagentos.backend_adapters import check_backend_health
 from tinyagentos.first_boot import mark_setup_complete
 
@@ -28,11 +28,18 @@ async def setup_complete(request: Request):
     # First-boot only. Once any account (or the legacy password) exists this
     # route is unauthenticated and CSRF-exempt, so it must do nothing at all:
     # no password, no marker, and above all no session.
+    if is_cross_site_post(request):
+        return JSONResponse({"error": "cross-site request refused"}, status_code=403)
     if auth_mgr.is_configured():
         return JSONResponse({"error": "already configured"}, status_code=409)
     data_dir = request.app.state.config_path.parent
     form = await request.form()
+    # Look again: an account may have been created while the body was read.
+    if auth_mgr.is_configured():
+        return JSONResponse({"error": "already configured"}, status_code=409)
     password = form.get("password", "")
+    if password and len(password) < 8:
+        return JSONResponse({"error": "password must be at least 8 characters"}, status_code=400)
     if password:
         auth_mgr.set_password(password)
     mark_setup_complete(data_dir)

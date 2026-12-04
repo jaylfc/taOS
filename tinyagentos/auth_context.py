@@ -62,6 +62,25 @@ def require_admin(request: Request) -> None:
     raise HTTPException(status_code=403, detail="forbidden")
 
 
+def is_cross_site_post(request: Request) -> bool:
+    """True when a browser says this request came from another site.
+
+    Looks at ``Sec-Fetch-Site: cross-site`` and at an ``Origin`` whose host is
+    not the host the request was sent to. Requests with neither header (curl,
+    scripts, the kiosk) are not judged here.
+    """
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        return True
+    origin = request.headers.get("origin")
+    if origin:
+        from urllib.parse import urlparse
+
+        host = request.headers.get("host", "")
+        if origin == "null" or urlparse(origin).netloc.lower() != host.lower():
+            return True
+    return False
+
+
 def is_agent_token(request: Request) -> bool:
     """True for a per-agent local token (``via == "agent_token"``).
 

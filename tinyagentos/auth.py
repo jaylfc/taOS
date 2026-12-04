@@ -541,6 +541,25 @@ class AuthManager:
         self.max_sessions_per_user = 50
         self._prune_sessions_on_startup()
 
+    def _drop_empty_id_sessions_once(self) -> None:
+        """First start of a release that stopped honouring empty-id sessions:
+        end every stored one, once (a marker file records it). Anyone on a
+        legacy single-password install signs in again; sessions minted after
+        this point are left alone."""
+        marker = self.data_dir / ".sessions_emptyid_dropped"
+        if marker.exists():
+            return
+        if self._sessions_file.exists():
+            data = self._sessions._load()
+            keep = {
+                t: e for t, e in data.items()
+                if isinstance(e, dict) and e.get("user_id")
+            }
+            if len(keep) != len(data):
+                self._sessions._save(keep)
+                logger.info("Ended %s legacy sessions with no user id", len(data) - len(keep))
+        atomic_write_text(marker, "1\n", mode=0o600)
+
     def _prune_sessions_on_startup(self) -> None:
         """Prune expired sessions at startup AND persist the shrunk file.
 
@@ -548,6 +567,7 @@ class AuthManager:
         write, so correctness never depends on this -- but without a write-back
         here, a grown sessions file only shrinks on the next session mint.
         Load (which prunes) then save once, so startup leaves the file small."""
+        self._drop_empty_id_sessions_once()
         if not self._sessions_file.exists():
             return
         try:
