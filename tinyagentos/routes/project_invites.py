@@ -822,6 +822,9 @@ async def mint_invite(
     if project is None:
         return JSONResponse({"error": "project not found"}, status_code=404)
     require_owner_or_admin(user, project["user_id"])
+    # Invites are made by a signed-in person, never by an agent's own token.
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
     # Reject unknown scopes at mint so an owner can never create an auto-invite
     # whose scopes can never redeem successfully (issue #1993).
     unknown = sorted(set(payload.scopes) - VALID_SCOPES)
@@ -1070,6 +1073,8 @@ async def mint_collab_invite(
     if project is None:
         return JSONResponse({"error": "project not found"}, status_code=404)
     require_owner_or_admin(user, project["user_id"])
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
 
     # ---- validate contact exists and is active ----
     if contacts_store is None:

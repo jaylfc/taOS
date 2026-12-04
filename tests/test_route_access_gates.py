@@ -370,3 +370,22 @@ async def test_project_invite_list_refuses_agent_tokens(client, app):
         r = await agent.get(f"/api/projects/{pid}/invites")
     assert r.status_code == 403, r.text
     assert inv["record"]["invite_id"] not in r.text
+
+
+@pytest.mark.asyncio
+async def test_agent_tokens_cannot_mint_invites(client, app):
+    owner = _member(app, "chatmember")
+    project = await app.state.project_store.create_project(
+        name="P2", slug="p2", created_by=owner["id"], user_id=owner["id"])
+    pid = project["id"]
+    store = app.state.project_invites
+    if store._db is None:
+        await store.init()
+    async with _session_client(app, "chatmember") as m:
+        r = await m.post(f"/api/projects/{pid}/invites", json={"scopes": []})
+        assert r.status_code == 200, r.text
+    async with await _agent_client(app, "chatmember", "mintbot") as agent:
+        r = await agent.post(f"/api/projects/{pid}/invites", json={"scopes": []})
+        assert r.status_code == 403, r.text
+        r = await agent.post(f"/api/projects/{pid}/invites/collab", json={"contact_id": "hub:someone"})
+        assert r.status_code == 403, r.text
