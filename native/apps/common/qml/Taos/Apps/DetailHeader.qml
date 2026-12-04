@@ -13,11 +13,14 @@ Item {
     property url iconUrl: ""
     property url coverUrl: ""
     property Component actions: null
+    // false: no wide artwork band (an item with no cover art, like a plugin): the icon tile leads the page.
+    property bool showArt: true
     default property alias marks: markFlow.data
-    implicitHeight: 152 + body.implicitHeight + Look.space3
+    implicitHeight: (showArt ? 152 : Look.space3) + body.implicitHeight + Look.space3
 
     CoverArt {
         id: art
+        visible: root.showArt
         width: parent.width; height: 200
         source: root.coverUrl; name: root.name
         radius: Look.radiusCard + 2
@@ -25,6 +28,7 @@ Item {
         roundBottom: true
     }
     Rectangle {   // fades the art into the page
+        visible: root.showArt
         anchors { left: art.left; right: art.right; bottom: art.bottom }
         height: art.height * 0.9
         gradient: Gradient {
@@ -34,7 +38,7 @@ Item {
     }
     RowLayout {
         id: body
-        anchors { left: parent.left; right: parent.right; top: art.top; topMargin: 152 }
+        anchors { left: parent.left; right: parent.right; top: art.top; topMargin: root.showArt ? 152 : Look.space3 }
         anchors.leftMargin: Look.space5; anchors.rightMargin: Look.space5
         spacing: Look.space4
         AppTile { name: root.name; letter: root.letter; iconUrl: root.iconUrl; size: 96; Layout.alignment: Qt.AlignTop }

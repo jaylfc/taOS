@@ -139,6 +139,29 @@ check "says why it stopped" wait_for 5 grep -q "desktop session (compositor pid 
 kill "$fakecomp1" 2>/dev/null
 "$SESSION" stop 2>/dev/null
 
+# 7. the plugin host starts with the session when it is installed, as `taos-plugins host`
+cat >"$T/bin/taos-plugins" <<EOS
+#!/bin/sh
+echo "\$*" >"$T/plugins-args"
+trap 'kill \$p 2>/dev/null; exit 0' TERM
+sleep 1000 >/dev/null 2>&1 &
+p=\$!
+wait \$p
+EOS
+chmod +x "$T/bin/taos-plugins"
+echo run >"$T/mode"; reset
+"$SESSION" start 2>"$T/err7"
+check "plugin host started with the session" wait_for 10 test -e "$T/plugins-args"
+check "plugin host runs as the host" test "$(cat "$T/plugins-args")" = host
+"$SESSION" stop 2>/dev/null
+rm -f "$T/plugins-args"
+TAOS_SHELL_NO_PLUGINS=1 "$SESSION" start 2>"$T/err7b"
+check "component still runs with the plugin host left out" wait_for 10 test -e "$STATE/stubc.pid"
+sleep 0.5
+check "TAOS_SHELL_NO_PLUGINS leaves it out" test ! -e "$T/plugins-args"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/bin/taos-plugins"
+
 # 5. the script never signals by name
 check "no pkill or killall in the script" sh -c '! grep -E "(^|[^A-Za-z_-])(pkill|killall)([^A-Za-z_-]|$)" "$0"' "$SESSION"
 check "script is POSIX sh" sh -c 'head -n 1 "$0" | grep -q "^#!/bin/sh"' "$SESSION"

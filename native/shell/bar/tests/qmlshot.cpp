@@ -5,7 +5,9 @@
 // screenshots without any hardware.
 //   qmlshot <net|audio|display|bar|osd> out.png [--light] [--size 1920x1080] [--reduce-motion]
 //   display only: [--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]
-//   audio only: [--bt-output] [--pairing] [--ask]
+//   audio only: [--bt-output] [--pairing] [--ask] [--pkg <plugin package folder> --pkg-state <state.json>]
+//     --pkg (not --plugin, which Qt takes for itself) installs the package into a temporary plugins folder and feeds its section the state from
+//     the JSON file (no engine runs); the BlueZ device "05" then lists the plugin's first matcher UUID.
 #include <QDBusConnection>
 #include <QGuiApplication>
 #include <QImage>
@@ -16,6 +18,8 @@
 #include <QtQml>
 
 #include "audio.h"
+#include <QJsonDocument>
+#include "pluginfaces.h"
 #include "battery.h"
 #include "bluezclient.h"
 #include "clock.h"
@@ -120,9 +124,21 @@ int main(int argc, char **argv) {
     bz.addDevice("04", "JBL Flip 6", false, false, -66);
     bz.setKind("02", "audio-headphones", {UUID_A2DP_SINK, UUID_HFP});
     bz.setKind("04", "audio-card", {UUID_A2DP_SINK});
+    // A plugin, installed into a temporary folder (never the person's), with a hand-fed engine state.
+    QTemporaryDir pluginDir;
+    PluginRegistry::Paths pluginPaths{pluginDir.path() + "/plugins", pluginDir.path() + "/plugin-data", pluginDir.path() + "/plugins.json"};
+    QString pluginUuid;
+    if (const int pi = a.indexOf("--pkg"); pi > 0 && pi + 1 < a.size()) {
+        PluginRegistry reg(pluginPaths);
+        QString e;
+        if (!reg.install(a.at(pi + 1), &e)) { fprintf(stderr, "plugin: %s\n", qPrintable(e)); return 1; }
+        pluginUuid = reg.entries().value(0).manifest.match.uuids.value(0);
+    }
     if (a.contains("--bt-output")) {  // a pair of earbuds, connected and playing (the card and sink are in fillAudio)
         bz.addDevice("05", "AirPods Pro", true, true, -40);
-        bz.setKind("05", "audio-headset", {UUID_A2DP_SINK, UUID_HFP}, QStringLiteral("bluetooth:v004Cp2014d0B21"));
+        QStringList uuids{UUID_A2DP_SINK, UUID_HFP};
+        if (!pluginUuid.isEmpty()) uuids << pluginUuid;
+        bz.setKind("05", "audio-headset", uuids, QStringLiteral("bluetooth:v004Cp2014d0B21"));
     }
     fakeBzConn.registerService("org.bluez");
     NmClient nmc(clientConn);
@@ -141,6 +157,13 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", &nmc);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bzc);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &host);
+    PluginFaces plugins(pluginPaths, QDBusConnection(QStringLiteral("none")));
+    if (const int si = a.indexOf("--pkg-state"); si > 0 && si + 1 < a.size() && !plugins.faces().isEmpty()) {
+        QFile f(a.at(si + 1));
+        if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "no state file %s\n", qPrintable(a.at(si + 1))); return 1; }
+        plugins.faces().first()->applyState(QJsonDocument::fromJson(f.readAll()).object().toVariantMap());
+    }
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Launcher", &launcher);

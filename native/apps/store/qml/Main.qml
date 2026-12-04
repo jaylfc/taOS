@@ -293,7 +293,7 @@ TaosWindow {
                        visible: win.shown === "mcp" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
             ThemesPage { anchors.fill: parent; engine: engine; query: win.query; visible: win.shown === "themes" && win.detailId === "" }
             ListPage { anchors.fill: parent; engine: engine; section: "plugins"; title: qsTr("Plugins"); query: win.query
-                       blurb: qsTr("Tools and tool servers your agents can use.")
+                       blurb: qsTr("taOS plugins that add to your desktop, and tools and tool servers your agents can use.")
                        visible: win.shown === "plugins" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
             InstalledPage { anchors.fill: parent; engine: engine; query: win.query; visible: win.shown === "installed" && win.detailId === ""
                             onOpenDetail: (id) => win.openApp(id); onGotoSection: (s) => win.go(s) }

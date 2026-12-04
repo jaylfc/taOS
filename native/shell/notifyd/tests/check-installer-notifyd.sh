@@ -57,5 +57,14 @@ printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/taos-bluetooth"; chmod 755 "$tmp/shell
 install
 test -x "$tmp/root/opt/taos/shell/bin/taos-bluetooth" && ok "taos-bluetooth is installed when built" || bad "taos-bluetooth not installed"
 
+# Plugin packages are offered on the system (for the Store), never installed into anyone's home.
+mkdir -p "$tmp/shell/plugin-packages/org.example.demo/bin"
+printf '{"schemaVersion":1}\n' >"$tmp/shell/plugin-packages/org.example.demo/manifest.json"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/plugin-packages/org.example.demo/bin/engine"; chmod 755 "$tmp/shell/plugin-packages/org.example.demo/bin/engine"
+install
+test -f "$tmp/root/usr/share/taos/plugin-packages/org.example.demo/manifest.json" && ok "plugin packages are offered in usr/share/taos/plugin-packages" || bad "plugin package not offered"
+test -x "$tmp/root/usr/share/taos/plugin-packages/org.example.demo/bin/engine" && ok "a package keeps its engine executable" || bad "package engine not executable"
+find "$tmp/root" -path '*/.local/share/taos/plugins*' | grep -q . && bad "a plugin was installed into a home folder" || ok "no plugin is installed for anyone"
+
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all installer notifyd checks passed"

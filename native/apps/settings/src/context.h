@@ -13,6 +13,7 @@
 #include "glass.h"
 #include "navigator.h"
 #include "nmclient.h"
+#include "pluginfaces.h"
 #include "pulsebackend.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -34,6 +35,8 @@ struct Options {
     AudioBackend *audioBackend = nullptr;  // borrowed; null: PulseBackend on the user's server
     QString pulseServer;
     QString dbusAddress;                   // empty: the system bus
+    QString sessionBusAddress;             // empty: the session bus (plugin engines and the plugin host)
+    PluginRegistry::Paths plugins = PluginRegistry::Paths::defaults();  // the person's plugins
     QString osRoot, storagePath;
     bool useDbus = true;                   // false: no BlueZ and no NetworkManager
 };
@@ -49,6 +52,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *audio READ audioObject CONSTANT)
     Q_PROPERTY(QObject *wifi READ wifiObject CONSTANT)
     Q_PROPERTY(QObject *bluetooth READ bluetoothObject CONSTANT)
+    Q_PROPERTY(QObject *plugins READ pluginsObject CONSTANT)
     Q_PROPERTY(QObject *about READ aboutObject CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts CONSTANT)
 public:
@@ -64,6 +68,7 @@ public:
     Audio *audio() { return m_audio.get(); }
     NmClient *wifi() { return m_nm.get(); }
     BluezClient *bluetooth() { return m_bluez.get(); }
+    PluginFaces *plugins() { return m_plugins.get(); }
     AboutInfo *about() { return &m_about; }
     Theme *theme() { return &m_theme; }
     Style *style() { return &m_style; }
@@ -78,6 +83,7 @@ public:
     QObject *audioObject() { return m_audio.get(); }
     QObject *wifiObject() { return m_nm.get(); }
     QObject *bluetoothObject() { return m_bluez.get(); }
+    QObject *pluginsObject() { return m_plugins.get(); }
     QObject *aboutObject() { return &m_about; }
 
     // The page that is showing asks for the engines it needs, and lets go when it is hidden.
@@ -102,6 +108,7 @@ private:
     QDBusConnection m_bus;
     std::unique_ptr<NmClient> m_nm;
     std::unique_ptr<BluezClient> m_bluez;
+    std::unique_ptr<PluginFaces> m_plugins;
     AboutInfo m_about;
     bool m_dbus;
 };

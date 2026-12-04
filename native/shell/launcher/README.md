@@ -36,8 +36,9 @@ struct Action { id, label, verb, args, data, confirm, stub; };
 
 `query()` must be thread safe and poll the token in long loops. Ids are stable (`app:<desktop id>`,
 `window:<id>`, `cmd:<id>`) so frecency and selection survive re-ranking. The engine applies a per-kind weight,
-picks the Top hit and groups the rest. Third party providers will arrive through the plugin system; nothing
-loads plugins yet.
+picks the Top hit and groups the rest. Third party providers will arrive through the plugin system
+(`../plugins/README.md`); its first slice draws only `audio.device` and `settings.panel`, so the
+launcher does not load plugins yet.
 
 ## CLI contracts used
 

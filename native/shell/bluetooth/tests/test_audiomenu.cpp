@@ -11,6 +11,7 @@
 #include "fakeaudio.h"
 #include "fakebluez.h"
 #include "menuhost.h"
+#include "pluginfaces.h"
 #include "theme.h"
 
 class TestAudioMenu : public QObject {
@@ -23,6 +24,7 @@ class TestAudioMenu : public QObject {
     FakeAudioBackend audioBackend;
     std::unique_ptr<Audio> audio;
     std::unique_ptr<MenuHost> host;
+    std::unique_ptr<PluginFaces> plugins;  // none installed (a temporary, empty plugins folder)
     std::unique_ptr<QQuickView> view;
     QString clientService;  // the bus name the menu's BlueZ client (and its pairing agent) has
 
@@ -88,6 +90,9 @@ private slots:
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", bt.get());
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", audio.get());
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", host.get());
+        plugins.reset(new PluginFaces({dir.path() + "/plugins", dir.path() + "/plugin-data", dir.path() + "/plugins.json"},
+                                      QDBusConnection(QStringLiteral("none"))));
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", plugins.get());
         QTRY_COMPARE(bt->pairedAudioCount(), 2);
 
         view.reset(new QQuickView);
@@ -124,6 +129,15 @@ private slots:
         QCOMPARE(rows, 1);
         QVERIFY(item("profile_a2dp-sink") && item("profile_a2dp-sink")->isVisible());
         QVERIFY(item("profile_a2dp-sink")->property("checked").toBool());
+        // At the menu's own width, no segment label is cut short: each fits inside its segment.
+        QList<QQuickItem *> labels;
+        for (QQuickItem *seg : all())
+            if (seg->objectName().startsWith(QStringLiteral("profile_")) && seg->isVisible())
+                for (QQuickItem *c : seg->childItems()) if (c->inherits("QQuickText")) labels << c;
+        QCOMPARE(labels.size(), 2);
+        for (QQuickItem *l : labels)
+            QVERIFY2(l->implicitWidth() <= l->width() + 0.5,
+                     qPrintable(QStringLiteral("%1 needs %2, has %3").arg(l->property("text").toString()).arg(l->implicitWidth()).arg(l->width())));
         for (QQuickItem *i : all())
             if (i->isVisible()) QVERIFY2(!i->property("text").toString().startsWith("Mode for"), "a separate Mode list is shown");
     }

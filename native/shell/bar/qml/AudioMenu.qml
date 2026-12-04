@@ -170,10 +170,16 @@ MenuFrame {
             required property bool connected
             required property bool busy
             required property int battery
+            required property var uuids
+            required property string modalias
             required property string description
             // Audio.revision: evaluated again whenever the sound server changes.
             readonly property bool isOutput: Audio.revision >= 0 && bd.connected && Audio.bluetoothOutputActive(bd.address)
-            readonly property bool hasDetails: bd.connected && bd.isOutput && Audio.outputProfileCount > 0
+            // Plugins that know this kind of device (their declared matcher takes it) add their section here.
+            readonly property var pluginFaces: Plugins.revision >= 0 && bd.connected ? Plugins.deviceFaces(bd.uuids || [], bd.modalias) : []
+            readonly property var mainFace: pluginFaces.length > 0 ? pluginFaces[0] : null
+            readonly property string pluginSummary: mainFace && mainFace.revision >= 0 ? mainFace.deviceSummary : ""
+            readonly property bool hasDetails: bd.connected && (pluginFaces.length > 0 || (bd.isOutput && Audio.outputProfileCount > 0))
             // The device you are listening to opens with its details; the others on request.
             property bool expanded: bd.isOutput
             width: parent.width
@@ -181,9 +187,10 @@ MenuFrame {
             MenuRow {
                 objectName: "btDevice"
                 title: bd.name
-                subtitle: (bd.busy ? qsTr("Working…") : !bd.connected ? qsTr("Not connected")
-                           : bd.isOutput ? qsTr("Playing sound") : qsTr("Connected"))
-                          + (bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
+                // A plugin's summary (the model and the battery) makes the row's second line.
+                subtitle: bd.busy ? qsTr("Working…") : !bd.connected ? qsTr("Not connected") + (bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
+                          : bd.pluginSummary.length > 0 ? (bd.isOutput ? qsTr("Playing") + "  ·  " : "") + bd.pluginSummary
+                          : (bd.isOutput ? qsTr("Playing sound") : qsTr("Connected")) + (bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
                 emphasized: bd.isOutput
                 accessibleName: bd.isOutput ? qsTr("%1, sound output").arg(bd.description) : bd.description
                 accessibleHint: !bd.connected ? qsTr("Press Enter to connect")
@@ -198,7 +205,7 @@ MenuFrame {
                 onActionTriggered: if (!bd.busy) Bluetooth.disconnectDevice(bd.path)
                 DeviceGlyph {
                     anchors.centerIn: parent
-                    kind: bd.icon === "audio-card" ? "speaker" : "headphones"
+                    kind: bd.mainFace && bd.mainFace.deviceGlyph.length > 0 ? bd.mainFace.deviceGlyph : bd.icon === "audio-card" ? "speaker" : "headphones"
                     color: bd.connected ? Theme.accent : Theme.textSecondary
                 }
                 trailing: [
@@ -215,20 +222,47 @@ MenuFrame {
                     }
                 ]
             }
-            // Music or calls, for the device that is playing.
-            MenuSegmented {
-                visible: bd.expanded && bd.isOutput && Audio.outputProfileCount > 0
-                x: 10
-                width: parent.width - 20
-                label: qsTr("Use %1 for").arg(bd.name)
-                namePrefix: "profile_"
-                options: Audio.outputProfileList.map(function (p) { return { value: p.name, label: p.label } })
-                current: { const a = Audio.outputProfileList.filter(function (p) { return p.active }); return a.length ? a[0].name : "" }
-                onPicked: function (v) {
-                    const l = Audio.outputProfileList
-                    if (l.length) Audio.selectProfile(l[0].card, v, true)
+            // The device's details, grouped under its row as one card that ends before the next device.
+            Rectangle {
+                objectName: "btDetails"
+                visible: bd.expanded && bd.hasDetails
+                x: 6
+                width: parent.width - 12
+                height: visible ? details.implicitHeight + 16 : 0
+                radius: 10
+                color: Theme.hover
+                Column {
+                    id: details
+                    y: 8
+                    width: parent.width
+                    spacing: 10
+                // Music or calls, for the device that is playing.
+                MenuSegmented {
+                    visible: bd.isOutput && Audio.outputProfileCount > 0
+                    x: 10
+                    width: parent.width - 20
+                    label: qsTr("Use %1 for").arg(bd.name)
+                    namePrefix: "profile_"
+                    // "Music" and "Calls" when the full names do not fit the menu; the full name is spoken and on hover.
+                    options: Audio.outputProfileList.map(function (p) {
+                        const n = p.name.toLowerCase()
+                        const short = n.indexOf("a2dp") >= 0 ? qsTr("Music")
+                                    : (n.indexOf("headset") >= 0 || n.indexOf("handsfree") >= 0 || n.indexOf("hfp") >= 0 || n.indexOf("hsp") >= 0) ? qsTr("Calls") : ""
+                        return { value: p.name, label: p.label, short: short, name: p.label }
+                    })
+                    current: { const a = Audio.outputProfileList.filter(function (p) { return p.active }); return a.length ? a[0].name : "" }
+                    onPicked: function (v) {
+                        const l = Audio.outputProfileList
+                        if (l.length) Audio.selectProfile(l[0].card, v, true)
+                    }
+                }
+                    Repeater {
+                        model: bd.expanded ? bd.pluginFaces : []
+                        delegate: PluginSection { required property var modelData; face: modelData; width: details.width }
+                    }
                 }
             }
+            Item { width: 1; height: bd.expanded && bd.hasDetails ? 4 : 0 }
         }
     }
     Text {
@@ -447,4 +481,5 @@ MenuFrame {
     Item { id: live; width: 1; height: 1; Accessible.role: Accessible.StaticText; Accessible.name: "" }
     Connections { target: Audio; function onAnnouncement(t) { MenuHost.announce(live, t) } }
     Connections { target: Bluetooth; function onAnnouncement(t) { MenuHost.announce(live, t) } }
+    Connections { target: Plugins; function onAnnouncement(t) { MenuHost.announce(live, t) } }
 }

@@ -61,9 +61,18 @@ qt_add_resources(taos-bar bar_resources
         qml/PillButton.qml
         qml/ErrorNote.qml
         qml/Disclosure.qml
+        qml/SwitchRow.qml
+        qml/BudBattery.qml
+        qml/PluginSection.qml
+        qml/PluginStatus.qml
+        qml/PluginBattery.qml
+        qml/PluginSegmented.qml
+        qml/PluginToggle.qml
+        qml/PluginRename.qml
+        qml/PluginButton.qml
         qml/MuteButton.qml
         qml/Osd.qml)
-target_link_libraries(taos-bar PRIVATE taosbar_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
+target_link_libraries(taos-bar PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
 install(TARGETS taos-bar RUNTIME DESTINATION bin)
 
 function(taos_bar_test name)
@@ -91,6 +100,6 @@ target_compile_definitions(test_theme PRIVATE TAOS_BAR_SOURCE_DIR="${CMAKE_CURRE
 
 # Dev tool: renders the bar and its menus with fake data to a PNG (see tests/qmlshot.cpp).
 qt_add_executable(qmlshot tests/qmlshot.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)
-target_link_libraries(qmlshot PRIVATE taosbar_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
+target_link_libraries(qmlshot PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
 target_include_directories(qmlshot PRIVATE tests ${CMAKE_CURRENT_SOURCE_DIR}/../display/tests)
 target_compile_definitions(qmlshot PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_COMMON_DIR="${TAOS_COMMON_DIR}" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")

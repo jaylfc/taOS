@@ -91,8 +91,8 @@ if [ "$with_notifyd" -eq 0 ] && [ -r "$shell_env" ] &&
 fi
 [ "$with_notifyd" -ne 1 ] || components="$components taos-notifyd"
 pieces="taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups"
-# Installed when the shell build has them (older builds do not): the Bluetooth command.
-optional_pieces="taos-bluetooth"
+# Installed when the shell build has them (older builds do not): the Bluetooth command and the plugin host.
+optional_pieces="taos-bluetooth taos-plugins"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -273,6 +273,21 @@ for t in "$here"/shell/themes/*/; do
     done
 done
 echo "installed themes to $themes_dir"
+# Plugin packages the Store offers (never installed for everyone: a person installs one for themselves).
+plugin_pkgs=$R/usr/share/taos/plugin-packages
+built_pkgs=$(find "$shell_build" -maxdepth 2 -type d -name plugin-packages -not -path '*/CMakeFiles/*' 2>/dev/null | head -n 1)
+if [ -n "$built_pkgs" ]; then
+    mkdir -p "$plugin_pkgs"
+    for p in "$built_pkgs"/*/; do
+        [ -f "$p"manifest.json ] || continue
+        n=$(basename "$p")
+        rm -rf "$plugin_pkgs/$n.new"
+        cp -Rp "$p" "$plugin_pkgs/$n.new"
+        rm -rf "$plugin_pkgs/$n"
+        mv "$plugin_pkgs/$n.new" "$plugin_pkgs/$n"
+        echo "offered plugin package $n in $plugin_pkgs"
+    done
+fi
 # Fonts a theme bundles (themes/<id>/fonts/*.ttf): fontconfig must know them so the compositor's title bars (pango) can use
 # them too. One drop-in names the theme folder; no font is copied anywhere else.
 fc_dir=$R/etc/fonts/conf.d
