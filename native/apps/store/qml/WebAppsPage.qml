@@ -28,7 +28,8 @@ Item {
         contentWidth: availableWidth
         clip: true
         ColumnLayout {
-            width: parent.width
+            width: Math.min(parent.width, Look.contentMax)
+            x: (parent.width - width) / 2
             spacing: 0
 
             RowLayout {
