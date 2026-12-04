@@ -454,18 +454,22 @@ async def _resolve_decision_actor(
                 raise HTTPException(status_code=409, detail="project has no owner to decide")
         else:
             # The person the asking agent is registered to; never "the first
-            # admin". An agent registered with no (or a vanished) owner falls
-            # back to the install's primary user, its owner by definition.
+            # admin" and never a user chosen by position. A registered owner
+            # who no longer exists fails closed. An agent that never had an
+            # owner is addressed to the one person on the install, if there
+            # is exactly one; otherwise it fails closed too.
             auth = request.app.state.auth
             registry = getattr(request.app.state, "agent_registry", None)
             record = await registry.get(cid) if registry is not None else None
             decider = (record or {}).get("user_id") or ""
-            if decider and auth.get_user_by_id(decider) is None:
-                decider = ""
-            if not decider:
-                decider = (auth.get_primary_user() or {}).get("id") or ""
-            if not decider:
-                raise HTTPException(status_code=409, detail="no owner to receive an OS-level decision")
+            if decider:
+                if auth.get_user_by_id(decider) is None:
+                    raise HTTPException(status_code=409, detail="the agent's owner no longer exists")
+            else:
+                people = [u for u in auth.list_users() if not u.get("pending")]
+                if len(people) != 1:
+                    raise HTTPException(status_code=409, detail="agent has no owner to receive an OS-level decision")
+                decider = people[0]["id"]
         return _DecisionActor(kind="agent", from_agent=cid, decider_user_id=decider, is_admin=False)
 
     uid = getattr(request.state, "user_id", None)

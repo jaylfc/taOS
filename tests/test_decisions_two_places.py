@@ -339,3 +339,38 @@ async def test_no_unauthenticated_bus_post_without_controller_token(client, monk
 @pytest.mark.asyncio
 async def test_bus_enforced_accepts_controller_post_back():
     raise AssertionError("depends on T09")
+
+
+# -- ownerless and orphaned askers fail closed --------------------------------
+
+@pytest.mark.asyncio
+async def test_agent_whose_owner_was_deleted_fails_closed(client):
+    app = client._transport.app
+    bob = _member(app)
+    _cid, token = await _mint_agent(app, owner=bob)
+    app.state.auth.delete_user("bob", "admin")
+    async with _agent_client(app, token) as ac:
+        r = await ac.post("/api/decisions", json=_body())
+    assert r.status_code == 409, r.text
+    assert await app.state.decision_store.list() == []
+
+
+@pytest.mark.asyncio
+async def test_ownerless_agent_with_several_people_fails_closed(client):
+    app = client._transport.app
+    _member(app)
+    _cid, token = await _mint_agent(app, owner="")
+    async with _agent_client(app, token) as ac:
+        r = await ac.post("/api/decisions", json=_body())
+    assert r.status_code == 409, r.text
+
+
+@pytest.mark.asyncio
+async def test_ownerless_agent_with_one_person_goes_to_that_person(client):
+    app = client._transport.app
+    only = app.state.auth.find_user("admin")["id"]
+    _cid, token = await _mint_agent(app, owner="")
+    async with _agent_client(app, token) as ac:
+        r = await ac.post("/api/decisions", json=_body())
+    assert r.status_code == 200, r.text
+    assert r.json()["user_id"] == only

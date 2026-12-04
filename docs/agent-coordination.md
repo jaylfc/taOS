@@ -986,12 +986,14 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   `idempotency_key`: the same key from the same asker returns the same
   Decision (no second card, no second notification), and another agent's key
   never reaches your Decision. A question with no project goes to the person
-  the asking agent is registered to (the install's primary user when the
-  registration has no owner), not to the first admin. The first answer wins,
+  the asking agent is registered to, never the first admin; if that person was
+  deleted the create fails (409), and an agent that never had an owner reaches
+  the one person on the install, or fails (409) when there are several. The first answer wins,
   in the app or by mirror. `POST /api/decisions/{id}/answer/agent` records the
   owner as the answerer with `answer.reported_by` set to the asking agent and
   `source=mirrored_from_chat`; repeating the same answer returns the stored
-  record (200); a different one returns 409 with the stored Decision. A later
+  record (200); a different one returns 409 with the stored Decision. Faces show
+  a mirrored answer as "reported by <agent> from chat", not as the owner's answer. A later
   answer from either place is kept as a note (place, time, text) and, when it
   differs, posted back to the asker; ask the owner once more. Answering,
   mirroring or withdrawing archives the Decision's notification on every
