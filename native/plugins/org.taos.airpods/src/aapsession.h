@@ -12,7 +12,7 @@
 // GNU General Public License as published by the Free Software Foundation, either version 3 of
 // the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY.
 // taOS as a whole is distributed under the GNU Affero General Public License version 3 or later,
-// as GPL-3.0 section 13 permits. See native/THIRD-PARTY.md.
+// as GPL-3.0 section 13 permits. See this plugin's NOTICE and native/THIRD-PARTY.md.
 #pragma once
 #include <QObject>
 #include <QTimer>

@@ -55,7 +55,8 @@ Item {
                 iconUrl: page.e.iconUrl ? page.e.iconUrl : ""
                 coverUrl: page.e.coverUrl ? page.e.coverUrl : ""
                 subtitle: [page.e.kind === "webapp" ? qsTr("Web app") : page.e.kind === "model" ? qsTr("Model") : page.e.kind === "agent" ? qsTr("Agent framework")
-                           : page.e.kind === "plugin" ? qsTr("Plugin") : page.e.kind === "mcp" ? qsTr("Tool server") : qsTr("App"),
+                           : page.e.kind === "plugin" ? qsTr("Controller plugin") : page.e.kind === "desktopplugin" ? qsTr("taOS plugin")
+                           : page.e.kind === "mcp" ? qsTr("Tool server") : qsTr("App"),
                            page.e.categoryLabel, (page.e.kind === "containerapp" && page.e.installedVersion) ? "v" + page.e.installedVersion : page.e.version ? "v" + page.e.version : "", page.e.sizeText].filter(s => s).join("  ·  ")
                 actions: Component { GetButton { engine: page.engine; entry: page.e; compact: false; showRemove: true; pick: page.variant; hideReview: true; onReview: {} } }
                 Chip { visible: page.e.needsDocker === true; text: qsTr("Needs Docker"); tone: "warning"; glyph: "alert" }
@@ -97,10 +98,10 @@ Item {
                     anchors { fill: parent; margins: 14 }
                     spacing: 10
                     Accessible.role: Accessible.Dialog
-                    Accessible.name: page.st.consent === "containerapp" ? qsTr("Install %1").arg(page.e.name ? page.e.name : "")
+                    Accessible.name: page.st.consent === "containerapp" || page.st.consent === "desktopplugin" ? qsTr("Install %1").arg(page.e.name ? page.e.name : "")
                                      : page.st.consent === "license" ? qsTr("Licence to accept") : qsTr("Docker is needed")
                     TaosText {
-                        text: page.st.consent === "containerapp" ? qsTr("Install %1").arg(page.e.name ? page.e.name : "")
+                        text: page.st.consent === "containerapp" || page.st.consent === "desktopplugin" ? qsTr("Install %1").arg(page.e.name ? page.e.name : "")
                               : page.st.consent === "license" ? qsTr("Licence to accept") : qsTr("Needs Docker")
                         font.weight: Font.DemiBold
                         Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
@@ -137,7 +138,8 @@ Item {
                             objectName: "consentAccept"
                             // not while a group is still being made: the install would go to the wrong place
                             enabled: page.st.consent !== "containerapp" || page.engine.groupWork.state !== "creating"
-                            text: page.st.consent === "containerapp" ? (page.e.licenceRequired === true ? qsTr("I agree and install") : qsTr("Install"))
+                            text: page.st.consent === "desktopplugin" ? qsTr("Install for me")
+                                  : page.st.consent === "containerapp" ? (page.e.licenceRequired === true ? qsTr("I agree and install") : qsTr("Install"))
                                   : page.st.consent === "license" ? qsTr("I agree and install") : qsTr("Install with Docker")
                             variant: "primary"
                             onClicked: page.engine.acceptConsent(page.appId)
@@ -145,6 +147,40 @@ Item {
                         TaosButton { objectName: "consentCancel"; text: qsTr("Cancel"); variant: "ghost"; onClicked: page.engine.cancelConsent(page.appId) }
                     }
                 }
+            }
+
+            // ---- taOS plugin: where it shows up and what it asks for
+            ColumnLayout {
+                visible: page.known && page.e.kind === "desktopplugin"
+                objectName: "pluginFacts"
+                Layout.fillWidth: true
+                spacing: 6
+                TaosText { visible: !!page.e.notice; objectName: "pluginNotice"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.warning
+                           text: page.e.notice ? page.e.notice : "" }
+                TaosText { text: qsTr("Adds to"); font.pixelSize: Look.small; font.weight: Font.DemiBold; color: Look.textSecondary
+                           font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+                           Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
+                Repeater {
+                    model: page.e.extensionPoints ? page.e.extensionPoints : []
+                    delegate: TaosText { required property var modelData; objectName: "pluginPoint"; Layout.fillWidth: true; wrapMode: Text.Wrap
+                                         text: "•  " + modelData.label }
+                }
+                TaosText { text: qsTr("Asks for"); font.pixelSize: Look.small; font.weight: Font.DemiBold; color: Look.textSecondary
+                           font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6; topPadding: 6
+                           Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
+                Repeater {
+                    model: page.e.grants ? page.e.grants : []
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        objectName: "pluginGrant"
+                        Layout.fillWidth: true
+                        spacing: 0
+                        TaosText { text: modelData.label; font.weight: Font.DemiBold }
+                        TaosText { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.textSecondary; text: modelData.why }
+                    }
+                }
+                TaosText { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.textSecondary; topPadding: 6
+                           text: [page.e.runtimeText, page.e.signatureText].filter(x => x).join("  ·  ") }
             }
 
             // ---- container app: where it lives, move, licence, updates

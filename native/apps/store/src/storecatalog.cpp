@@ -234,6 +234,52 @@ QVariantMap normalizeContainerAppEntry(const QJsonObject &o)
     return e;
 }
 
+QVariantMap normalizeDesktopPluginEntry(const QJsonObject &o)
+{
+    QJsonObject s;
+    s[u"id"_s] = o.value(u"id"_s);
+    s[u"type"_s] = u"plugin"_s;
+    s[u"name"_s] = o.value(u"name"_s);
+    s[u"version"_s] = o.value(u"version"_s);
+    s[u"description"_s] = o.value(u"description"_s);
+    s[u"license"_s] = o.value(u"license"_s);
+    s[u"category"_s] = u"devices"_s;
+    if (!o.value(u"icon"_s).toString().isEmpty() && !o.value(u"package"_s).toString().isEmpty())
+        s[u"icon"_s] = QUrl::fromLocalFile(o.value(u"package"_s).toString() + u'/' + o.value(u"icon"_s).toString()).toString();
+    s[u"installed"_s] = o.value(u"installed"_s);
+    QVariantMap e = normalizeServerEntry(s);
+    e[u"kind"_s] = u"desktopplugin"_s;
+    e[u"section"_s] = u"plugins"_s;
+    e[u"source"_s] = u"builtin"_s;
+    e[u"publisher"_s] = o.value(u"author"_s).toString();
+    e[u"tagline"_s] = QObject::tr("A taOS plugin, installed for you only");
+    e[u"runtimeText"_s] = QObject::tr("Installed for you only, beside taOS (never inside it); switch it off or remove it in Settings > Apps");
+    e[u"package"_s] = o.value(u"package"_s).toString();
+    e[u"notice"_s] = o.value(u"notice"_s).toString();
+    // What it adds to, in words, and what it asks for (shown before Get and on the page).
+    QVariantList points;
+    for (const QJsonValue &p : o.value(u"extends"_s).toArray()) {
+        const QString id = p.toString();
+        points << QVariantMap{{u"id"_s, id},
+                              {u"label"_s, id == u"audio.device"_s ? QObject::tr("The sound menu: a section under the matching Bluetooth device")
+                                         : id == u"settings.panel"_s ? QObject::tr("Settings: its own panel")
+                                         : QObject::tr("%1 (not drawn by this taOS)").arg(id)}};
+    }
+    e[u"extensionPoints"_s] = points;
+    QVariantList grants;
+    for (const QJsonValue &g : o.value(u"grants"_s).toArray()) {
+        const QJsonObject go = g.toObject();
+        const QString id = go.value(u"id"_s).toString();
+        const QString label = id == u"bluetooth.device"_s ? QObject::tr("Bluetooth devices") : id == u"media.control"_s ? QObject::tr("Play and pause media")
+                            : id == u"audio.state"_s ? QObject::tr("Which sound output is in use") : id == u"notifications"_s ? QObject::tr("Notifications") : id;
+        grants << QVariantMap{{u"id"_s, id}, {u"label"_s, label}, {u"why"_s, go.value(u"why"_s).toString()}};
+    }
+    e[u"grants"_s] = grants;
+    const QString sig = o.value(u"signature"_s).isString() ? o.value(u"signature"_s).toString() : u"store"_s;
+    e[u"signatureText"_s] = sig == u"local"_s ? QObject::tr("Not signed: a package that ships with taOS (store signing comes later)") : QObject::tr("Signed by the taOS store");
+    return e;
+}
+
 // ---------------------------------------------------------------- Catalog
 
 void Catalog::setServer(const QJsonArray &entries)
@@ -320,6 +366,12 @@ void Catalog::setContainerApps(const QJsonArray &apps)
     rebuild();
 }
 
+void Catalog::setDesktopPlugins(const QJsonArray &plugins)
+{
+    m_plugArr = plugins;
+    rebuild();
+}
+
 void Catalog::setProfile(const QString &profileId)
 {
     m_profile = profileId;
@@ -400,6 +452,8 @@ void Catalog::rebuild()
         add(normalizeWebappEntry(v.toObject()));
     for (const QJsonValue &v : std::as_const(m_capArr))
         add(normalizeContainerAppEntry(v.toObject()));
+    for (const QJsonValue &v : std::as_const(m_plugArr))
+        add(normalizeDesktopPluginEntry(v.toObject()));
     for (QVariantMap &e : m_entries) {
         const QString id = e.value(u"id"_s).toString();
         const QString kind = e.value(u"kind"_s).toString();

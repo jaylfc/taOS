@@ -1,14 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The plugin host: manifests, the per-person registry, the engine supervisor (`taos-plugins host`), the
 # faces' client (the bar and Settings) and the taos-plugins command. See README.md.
-add_library(taosplugins_core STATIC
-    src/pluginmanifest.cpp src/pluginmanifest.h
-    src/pluginregistry.cpp src/pluginregistry.h
-    src/pluginsupervisor.cpp src/pluginsupervisor.h
-    src/pluginfaces.cpp src/pluginfaces.h)
-target_include_directories(taosplugins_core PUBLIC src)
-target_link_libraries(taosplugins_core PUBLIC Qt6::Core Qt6::DBus)
-set_target_properties(taosplugins_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+include(${CMAKE_CURRENT_SOURCE_DIR}/core.cmake)
 
 add_executable(taos-plugins src/main_plugins.cpp)
 target_link_libraries(taos-plugins PRIVATE taosplugins_core)

@@ -456,8 +456,10 @@ Enter connects, or makes a connected one the sound output; Delete disconnects),
 and a Bluetooth switch. A Bluetooth output is not repeated in the output list.
 The device that is playing opens with its details under its row (the chevron
 opens and closes them): music or calls (A2DP or HFP) as one segmented choice.
-Extras for particular devices (AirPods battery and noise control) are not in
-the core: they come as plugins.
+Extras for particular devices are not in the core: a plugin whose
+`audio.device` matcher takes the device adds its section under the device's
+row (see `plugins/README.md`; the first is AirPods, `../plugins/org.taos.airpods`,
+offered in the Store and installed per person).
 
 "Pair new device..." is the only time the bar is the BlueZ pairing agent: it
 registers the agent and looks for devices until Done (or the menu closes).

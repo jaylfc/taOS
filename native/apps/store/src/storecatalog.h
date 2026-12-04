@@ -26,6 +26,8 @@ QVariantMap normalizeServerEntry(const QJsonObject &o);
 QVariantMap normalizeWebappEntry(const QJsonObject &o);
 /// An entry of `taos-appgroups catalog --json` (a container desktop app).
 QVariantMap normalizeContainerAppEntry(const QJsonObject &o);
+/// A taOS plugin package (its manifest plus "installed", "notice", "package"): kind "desktopplugin".
+QVariantMap normalizeDesktopPluginEntry(const QJsonObject &o);
 
 /// "1.2 GB", "350 MB", "" for 0.
 QString sizeText(double mb);
@@ -48,6 +50,8 @@ public:
     void setBuiltinWebapps(const QJsonArray &apps);
     /// Container desktop apps from the taos-appgroups catalogue (type containerapp).
     void setContainerApps(const QJsonArray &apps);
+    /// taOS plugins offered on this device (packages in share/taos/plugin-packages): installed per person.
+    void setDesktopPlugins(const QJsonArray &plugins);
     void setProfile(const QString &profileId);
     /// `/api/models` rows: sets `fit` of model entries from the controller's own compatibility.
     void setModelFit(const QJsonArray &models);
@@ -96,7 +100,7 @@ public:
 
 private:
     void rebuild();
-    QJsonArray m_serverArr, m_webArr, m_snapArr, m_capArr;
+    QJsonArray m_serverArr, m_webArr, m_snapArr, m_capArr, m_plugArr;
     QHash<QString, QJsonObject> m_snapById;
     QJsonObject m_curated;
     QHash<QString, QString> m_iconOf;       ///< app id -> icon file stem

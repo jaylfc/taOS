@@ -5,8 +5,8 @@
 // screenshots without any hardware.
 //   qmlshot <net|audio|display|bar|osd> out.png [--light] [--size 1920x1080] [--reduce-motion]
 //   display only: [--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]
-//   audio only: [--bt-output] [--pairing] [--ask] [--plugin <package folder> --plugin-state <state.json>]
-//     --plugin installs the package into a temporary plugins folder and feeds its section the state from
+//   audio only: [--bt-output] [--pairing] [--ask] [--pkg <plugin package folder> --pkg-state <state.json>]
+//     --pkg (not --plugin, which Qt takes for itself) installs the package into a temporary plugins folder and feeds its section the state from
 //     the JSON file (no engine runs); the BlueZ device "05" then lists the plugin's first matcher UUID.
 #include <QDBusConnection>
 #include <QGuiApplication>
@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
     QTemporaryDir pluginDir;
     PluginRegistry::Paths pluginPaths{pluginDir.path() + "/plugins", pluginDir.path() + "/plugin-data", pluginDir.path() + "/plugins.json"};
     QString pluginUuid;
-    if (const int pi = a.indexOf("--plugin"); pi > 0 && pi + 1 < a.size()) {
+    if (const int pi = a.indexOf("--pkg"); pi > 0 && pi + 1 < a.size()) {
         PluginRegistry reg(pluginPaths);
         QString e;
         if (!reg.install(a.at(pi + 1), &e)) { fprintf(stderr, "plugin: %s\n", qPrintable(e)); return 1; }
@@ -158,7 +158,7 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bzc);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &host);
     PluginFaces plugins(pluginPaths, QDBusConnection(QStringLiteral("none")));
-    if (const int si = a.indexOf("--plugin-state"); si > 0 && si + 1 < a.size() && !plugins.faces().isEmpty()) {
+    if (const int si = a.indexOf("--pkg-state"); si > 0 && si + 1 < a.size() && !plugins.faces().isEmpty()) {
         QFile f(a.at(si + 1));
         if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "no state file %s\n", qPrintable(a.at(si + 1))); return 1; }
         plugins.faces().first()->applyState(QJsonDocument::fromJson(f.readAll()).object().toVariantMap());

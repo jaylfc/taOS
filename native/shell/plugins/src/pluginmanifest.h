@@ -39,6 +39,7 @@ struct DeviceMatcher {
 
 struct PluginManifest {
     QString id, name, version, author, description, license, taosApi, signature;
+    QString icon;                        // optional: an .svg or .png in the plugin folder
     int apiMajor = -1, apiMinor = -1;
     QStringList extends;                 // the points it uses (known ones only)
     QStringList unknownPoints;           // in the manifest, not drawn by this host

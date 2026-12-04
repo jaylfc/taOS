@@ -62,14 +62,14 @@ RowLayout {
     }
     // installed
     PillButton {
-        visible: root.idleOrDone && root.inst && root.kind !== "webapp" && root.kind !== "model" && root.kind !== "plugin" && root.kind !== "mcp" && root.kind !== ""
+        visible: root.idleOrDone && root.inst && root.kind !== "webapp" && root.kind !== "model" && root.kind !== "plugin" && root.kind !== "desktopplugin" && root.kind !== "mcp" && root.kind !== ""
         text: qsTr("Open"); compact: root.compact
         variant: root.compact ? "tint" : "primary"
         accessibleName: qsTr("Open %1").arg(root.nm)
         onClicked: root.engine.open(root.entry.id)
     }
     PillButton {
-        visible: root.idleOrDone && root.inst && (root.kind === "model" || root.kind === "plugin" || root.kind === "mcp")
+        visible: root.idleOrDone && root.inst && (root.kind === "model" || root.kind === "plugin" || root.kind === "desktopplugin" || root.kind === "mcp")
         text: qsTr("Installed"); glyph: "check"; compact: root.compact; variant: "outline"; enabled: false
         accessibleName: qsTr("%1 is installed").arg(root.nm)
     }

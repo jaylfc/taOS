@@ -109,6 +109,15 @@ args_for() {
     eval "printf '%s' \"\${$_v:-}\""
 }
 
+# The plugin host (`taos-plugins host`) runs with the session when it is installed: it starts a plugin's engine
+# only when one of its faces asks, restarts a crashing one with back-off, and stops it when the plugin is
+# switched off or removed. It exits 0 when another copy runs. Found by name, so an install without it is unchanged.
+if [ -z "${TAOS_SHELL_NO_PLUGINS:-}" ] && [ -n "$(find_bin taos-plugins)" ]; then
+    case " $COMPONENTS " in *" taos-plugins "*) ;; *) COMPONENTS="$COMPONENTS taos-plugins" ;; esac
+fi
+TAOS_SHELL_ARGS_TAOS_PLUGINS=${TAOS_SHELL_ARGS_TAOS_PLUGINS:-host}
+export TAOS_SHELL_ARGS_TAOS_PLUGINS
+
 # --- supervisor: runs one component, restarts it on failure -----------------
 
 supervise() {

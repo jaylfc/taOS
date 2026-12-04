@@ -126,6 +126,16 @@ PluginManifest PluginManifest::parse(const QByteArray &json, const QString &dir)
     m.description = str(o, "description").left(500);
     m.license = str(o, "license");
     m.taosApi = str(o, "taos_api");
+    m.icon = str(o, "icon");
+    if (!m.icon.isEmpty()) {
+        const QString clean = QDir::cleanPath(m.icon);
+        if (QDir::isAbsolutePath(m.icon) || clean != m.icon || clean.startsWith(QLatin1String("..")) || !(m.icon.endsWith(QLatin1String(".svg")) || m.icon.endsWith(QLatin1String(".png"))))
+            m.errors << QStringLiteral("icon must be an .svg or .png inside the plugin folder");
+        else if (!dir.isEmpty()) {
+            const QFileInfo fi(dir + QLatin1Char('/') + m.icon);
+            if (fi.isSymLink() || !fi.isFile()) m.errors << QStringLiteral("icon \"%1\" is not a file in the plugin folder").arg(m.icon);
+        }
+    }
     const auto api = kApiRe.match(m.taosApi);
     if (api.hasMatch()) {
         m.apiMajor = api.captured(1).toInt();

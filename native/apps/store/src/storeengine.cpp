@@ -12,6 +12,11 @@
 #include <QProcess>
 
 #include "applaunch.h"
+#include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include "pluginsupervisor.h"
 #include <QUrl>
 #include <QtQml/qqml.h>
 
@@ -91,6 +96,10 @@ StoreEngine::StoreEngine(QObject *parent) : QObject(parent)
             bump();
     });
     connect(m_themes.get(), &ThemesService::changed, this, [this] { bump(); });
+    m_plugins = std::make_unique<PluginRegistry>();
+    m_plugins->watch();
+    connect(m_plugins.get(), &PluginRegistry::changed, this, &StoreEngine::refreshDesktopPlugins);
+    refreshDesktopPlugins();
     m_capps = new ContainerAppsService(this);
     connect(m_capps, &ContainerAppsService::progress, this, [this](const QString &id, int n, int of, const QString &text) {
         Inst &s = m_inst[id];
@@ -319,6 +328,89 @@ void StoreEngine::fail(const QString &, const Taos::Error &e)
 }
 
 // ---------------------------------------------------------------- catalogue
+
+void StoreEngine::refreshDesktopPlugins()
+{
+    QStringList dirs;
+    const QString env = qEnvironmentVariable("TAOS_PLUGIN_PACKAGES");
+    if (!env.isEmpty())
+        dirs = env.split(u':', Qt::SkipEmptyParts);
+    else
+        dirs = {QCoreApplication::applicationDirPath() + u"/../share/taos/plugin-packages"_s, u"/usr/local/share/taos/plugin-packages"_s,
+                u"/usr/share/taos/plugin-packages"_s};
+    QJsonArray out;
+    QSet<QString> seen;
+    for (const QString &d : std::as_const(dirs)) {
+        for (const QFileInfo &fi : QDir(d).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            const PluginManifest m = PluginManifest::load(fi.absoluteFilePath());
+            if (!m.valid() || seen.contains(m.id))
+                continue;   // a damaged package is never offered
+            seen.insert(m.id);
+            QFile f(fi.absoluteFilePath() + u"/manifest.json"_s);
+            f.open(QIODevice::ReadOnly);
+            QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+            const PluginRegistry::Entry *inst = m_plugins->find(m.id);
+            o[u"installed"_s] = inst != nullptr;
+            o[u"notice"_s] = inst ? inst->notice : (m.apiSupported() ? QString() : tr("Made for another taOS: it would be switched off."));
+            o[u"package"_s] = fi.absoluteFilePath();
+            out.append(o);
+        }
+    }
+    m_cat.setDesktopPlugins(out);
+    bump();
+}
+
+void StoreEngine::installDesktopPlugin(const QString &id)
+{
+    const QVariantMap e = m_cat.entry(id);
+    Inst &s = m_inst[id];
+    s.state = u"installing"_s;
+    s.text = tr("Installing");
+    bump();
+    QString err;
+    const bool ok = m_plugins->install(e.value(u"package"_s).toString(), &err);
+    s = Inst();
+    if (!ok) {
+        s.state = u"failed"_s;
+        s.error = err;
+        bump();
+        Q_EMIT installFinished(id, false, err);
+        return;
+    }
+    m_inst.remove(id);
+    refreshDesktopPlugins();
+    Q_EMIT installFinished(id, true, tr("Installed."));
+    Q_EMIT toast(tr("%1 is installed for you. It shows up in the sound menu and Settings.").arg(e.value(u"name"_s).toString()));
+}
+
+void StoreEngine::removeDesktopPlugin(const QString &id)
+{
+    // Through the plugin host when it runs (it stops the plugin's engine first), else straight on the files.
+    QString err;
+    bool ok = false;
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (bus.isConnected() && bus.interface() && bus.interface()->isServiceRegistered(PluginHostService::service())) {
+        QDBusMessage m = QDBusMessage::createMethodCall(PluginHostService::service(), PluginHostService::path(), PluginHostService::iface(), u"Remove"_s);
+        m.setArguments({id});
+        const QDBusMessage r = bus.call(m, QDBus::Block, 15000);
+        ok = r.type() != QDBusMessage::ErrorMessage;
+        err = r.errorMessage();
+        m_plugins->reload();
+    } else {
+        ok = m_plugins->remove(id, &err);
+    }
+    if (!ok) {
+        Inst &s = m_inst[id];
+        s.state = u"failed"_s;
+        s.error = err;
+        bump();
+        return;
+    }
+    m_inst.remove(id);
+    refreshDesktopPlugins();
+    Q_EMIT installFinished(id, true, tr("Removed."));
+    Q_EMIT toast(tr("%1 is removed, with its data.").arg(m_cat.entry(id).value(u"name"_s).toString()));
+}
 
 void StoreEngine::refresh()
 {
@@ -603,6 +695,23 @@ void StoreEngine::install(const QString &id, const QString &variantId)
         installWebapp(id);
         return;
     }
+    if (e.value(u"kind"_s).toString() == u"desktopplugin"_s) {
+        // What it asks for is shown, and accepted, before anything is copied.
+        Inst &c = m_inst[id];
+        if (c.state == u"installing"_s || c.state == u"removing"_s)
+            return;
+        c = Inst();
+        c.op = u"install"_s;
+        c.state = u"consent"_s;
+        c.consent = u"desktopplugin"_s;
+        QStringList asks;
+        for (const QVariant &g : e.value(u"grants"_s).toList())
+            asks << QStringLiteral("%1: %2").arg(g.toMap().value(u"label"_s).toString(), g.toMap().value(u"why"_s).toString());
+        c.consentText = tr("%1 is installed for you only. It asks for (not yet enforced by a sandbox): %2. %3")
+                            .arg(e.value(u"name"_s).toString(), asks.isEmpty() ? tr("nothing") : asks.join(u"; "_s), e.value(u"signatureText"_s).toString());
+        bump();
+        return;
+    }
     if (e.value(u"kind"_s).toString() == u"containerapp"_s) {
         // Which group, and (for proprietary apps) the licence, are asked before anything is downloaded.
         Inst &c = m_inst[id];
@@ -838,6 +947,10 @@ void StoreEngine::acceptConsent(const QString &id)
         installContainerApp(id);
         return;
     }
+    if (s.consent == u"desktopplugin"_s) {
+        installDesktopPlugin(id);
+        return;
+    }
     if (s.consent == u"docker"_s)
         s.dockerOk = true;
     else if (s.consent == u"license"_s)
@@ -975,6 +1088,10 @@ void StoreEngine::remove(const QString &id)
     const QVariantMap e = m_cat.entry(id);
     if (e.isEmpty() || e.value(u"kind"_s).toString() == u"webapp"_s)
         return;
+    if (e.value(u"kind"_s).toString() == u"desktopplugin"_s) {
+        removeDesktopPlugin(id);
+        return;
+    }
     Inst &s = m_inst[id];
     if (s.state == u"installing"_s || s.state == u"removing"_s)
         return;
