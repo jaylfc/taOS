@@ -59,7 +59,6 @@ qt_add_resources(taos-bar bar_resources
         qml/BtRequestCard.qml
         qml/MenuSegmented.qml
         qml/PillButton.qml
-        qml/SwitchRow.qml
         qml/ErrorNote.qml
         qml/Disclosure.qml
         qml/MuteButton.qml

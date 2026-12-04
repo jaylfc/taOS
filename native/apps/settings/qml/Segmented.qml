@@ -9,10 +9,8 @@ Rectangle {
     property var options: []
     property string current: ""
     property string label: ""
-    // true: the segments share the control's width equally and long labels wrap (narrow screens)
-    property bool fill: false
     signal picked(string value)
-    implicitHeight: fill ? 44 : 30
+    implicitHeight: 30
     implicitWidth: rowItem.implicitWidth + 4
     radius: 8
     color: TaosStyle.track
@@ -33,8 +31,7 @@ Rectangle {
                 text: modelData.label
                 checkable: false
                 height: seg.height - 4
-                width: seg.fill ? (seg.width - 4) / Math.max(1, seg.options.length) : implicitWidth
-                implicitWidth: seg.fill ? 0 : lbl.implicitWidth + 24
+                implicitWidth: lbl.implicitWidth + 24
                 focusPolicy: Qt.StrongFocus
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: modelData.label
@@ -52,8 +49,7 @@ Rectangle {
                 contentItem: Txt {
                     id: lbl
                     text: opt.text
-                    wrapMode: seg.fill ? Text.WordWrap : Text.NoWrap
-                    font.pixelSize: seg.fill ? TaosStyle.smallSize : TaosStyle.bodySize
+                    wrapMode: Text.NoWrap
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     color: opt.on ? TaosStyle.accentText : TaosStyle.text

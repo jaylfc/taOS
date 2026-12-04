@@ -48,7 +48,5 @@ QtObject {
     readonly property int spacing: 12
     readonly property int radius: 14
     readonly property int bodySize: 14
-    readonly property int smallSize: 12     // notes, captions, labels over a value
-    readonly property int figureSize: 16    // a number that is the point of the row (battery level)
     readonly property int titleSize: 18
 }
