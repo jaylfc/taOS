@@ -54,6 +54,22 @@ pub fn heads() -> Result<Vec<Head>, String> {
         .collect())
 }
 
+/// Another engine's live virtual output (taos-cast's, read from its own
+/// restore record): --blank must never switch it off.
+fn foreign_virtual_outputs(live: &[sway::Output]) -> Vec<String> {
+    let mut names = vec![];
+    if let Ok(dir) = state::dir() {
+        if let Ok(Some(s)) = state::read(&state::state_path(&dir)) {
+            if let Some(v) = s.virtual_output {
+                if live.iter().any(|o| o.name == v && o.active) {
+                    names.push(v);
+                }
+            }
+        }
+    }
+    names
+}
+
 /// Choose the encoder for this machine and session.
 pub fn choose(a: &StartArgs) -> Result<encoder::Choice, String> {
     let cfg_path = a
@@ -201,34 +217,34 @@ fn run(dir: &Path, a: &StartArgs, term: &AtomicBool) -> Result<String, String> {
     // before any change to the desktop; we only disable after the virtual
     // output works, so the stream always has a way back.
     if a.blank {
-        let prior = state::read(&state::state_path(dir))?
-            .map(|s| s.prior_outputs)
-            .unwrap_or_default();
         let layout = sway::get_tree()?;
         let live = sway::outputs()?;
-        let mut disabled = vec![];
-        for name in &prior {
-            // Never our own virtual output, never another engine's output
-            // (anything not in the record), and never an output that is
-            // already inactive.
-            if name == &out {
-                continue;
-            }
-            if !live.iter().any(|o| &o.name == name && o.active) {
-                continue;
-            }
+        let foreign = foreign_virtual_outputs(&live);
+        let to_blank: Vec<String> = state::read(&state::state_path(dir))?
+            .map(|s| s.prior_outputs)
+            .unwrap_or_default()
+            .into_iter()
+            // Never our own virtual output, never another engine's live
+            // virtual output, and never an output that is already inactive.
+            .filter(|n| n != &out && !foreign.contains(n))
+            .filter(|n| live.iter().any(|o| &o.name == n && o.active))
+            .collect();
+        // Write the full restore record (window placement included) BEFORE the
+        // first disable: a kill -9 mid-loop must still put every output and
+        // every window back exactly.
+        update(dir, |s| {
+            s.blanked = to_blank.clone();
+            s.layout = Some(layout);
+        })?;
+        for name in &to_blank {
             match sway::disable(name) {
-                Ok(()) => disabled.push(name.clone()),
+                Ok(()) => {}
                 Err(e) => {
                     let _ = restore::restore(dir);
                     return Err(format!("blank {name}: {e}"));
                 }
             }
         }
-        update(dir, |s| {
-            s.blanked = disabled;
-            s.layout = Some(layout);
-        })?;
     }
 
     let audio = !a.no_audio && media::audio_available();

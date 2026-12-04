@@ -557,6 +557,105 @@ fn find_app<'a>(tree: &'a Value, app_id: &str) -> Option<&'a Value> {
     None
 }
 
+/// One window, identified by its sway con_id so two windows of the same app
+/// are told apart.
+#[derive(Debug, Clone, PartialEq)]
+struct Win {
+    id: String,
+    app: String,
+    output: String,
+    rect: ORect,
+}
+
+/// Every window keyed by con_id.
+fn windows_by_id(rig: &Rig) -> BTreeMap<String, Win> {
+    let v: Value = serde_json::from_str(&rig.swaymsg(&["-t", "get_tree"])).unwrap_or(Value::Null);
+    let mut wins = BTreeMap::new();
+    collect_windows(&v, None, &mut wins);
+    wins
+}
+
+fn collect_windows(node: &Value, output: Option<String>, wins: &mut BTreeMap<String, Win>) {
+    let rtype = node.get("type").and_then(Value::as_str);
+    let output = if rtype == Some("output") {
+        let name = node.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        if name.starts_with("__") {
+            return; // __i3 is managed by sway
+        }
+        Some(name)
+    } else {
+        output
+    };
+    if rtype == Some("con") {
+        if let (Some(id), Some(app), Some(out)) = (
+            node.get("id").and_then(Value::as_i64),
+            node.get("app_id").and_then(Value::as_str),
+            output.as_deref(),
+        ) {
+            let rect = node.get("rect");
+            let x = rect.and_then(|r| r.pointer("/x")).and_then(Value::as_i64).unwrap_or(0);
+            let y = rect.and_then(|r| r.pointer("/y")).and_then(Value::as_i64).unwrap_or(0);
+            let w = rect.and_then(|r| r.pointer("/width")).and_then(Value::as_u64).unwrap_or(0);
+            let h = rect.and_then(|r| r.pointer("/height")).and_then(Value::as_u64).unwrap_or(0);
+            wins.insert(
+                id.to_string(),
+                Win {
+                    id: id.to_string(),
+                    app: app.to_string(),
+                    output: out.to_string(),
+                    rect: (x, y, w, h),
+                },
+            );
+        }
+    }
+    if let Some(nodes) = node.get("nodes").and_then(Value::as_array) {
+        for c in nodes {
+            collect_windows(c, output.clone(), wins);
+        }
+    }
+    if let Some(floating) = node.get("floating_nodes").and_then(Value::as_array) {
+        for c in floating {
+            collect_windows(c, output.clone(), wins);
+        }
+    }
+}
+
+/// Launch two `foot` windows with the same app_id and move each, by con_id, to
+/// its own output.
+fn place_two_same_app(rig: &Rig, app: &str, first: &str, second: &str) {
+    for _ in 0..2 {
+        let _ = rig
+            .cmd("foot")
+            .args(["--app-id", app, "-t", app])
+            .spawn();
+    }
+    assert!(
+        wait_until(
+            15,
+            || windows_by_id(rig).values().filter(|w| w.app == app).count() >= 2
+        ),
+        "two {app} windows never appeared"
+    );
+    let mut ids: Vec<String> = windows_by_id(rig)
+        .into_values()
+        .filter(|w| w.app == app)
+        .map(|w| w.id)
+        .collect();
+    ids.sort();
+    assert_eq!(ids.len(), 2, "expected two {app} windows");
+    for (id, out) in [(&ids[0], first), (&ids[1], second)] {
+        let _ = rig.swaymsg(&[&format!("[con_id=\"{id}\"]"), "move", "output", out]);
+    }
+    assert!(
+        wait_until(10, || {
+            let m = windows_by_id(rig);
+            m.get(&ids[0]).is_some_and(|w| w.output == first)
+                && m.get(&ids[1]).is_some_and(|w| w.output == second)
+        }),
+        "could not place the two {app} windows on separate outputs"
+    );
+}
+
 /// Start with --blank, verify both heads go blank, then restore via `how` and
 /// verify everything comes back exactly (outputs and windows).
 fn blank_after(name: &str, heads: u32, prepare: &dyn Fn(&Rig), how: &str) {
@@ -827,6 +926,155 @@ fn blank_off_changes_nothing() {
     assert_eq!(rig.cli(&["status"])["locked"], false);
     assert_eq!(rig.cli(&["stop"])["status"], "stopped");
     assert_eq!(rig.outputs(), before);
+}
+
+/// A kill -9 at every step of the disable loop must still put every output and
+/// every window (output and rect) back exactly.
+#[test]
+fn blank_kill9_at_each_disable_restores_outputs_and_windows() {
+    if !have_foot() {
+        return;
+    }
+    for step in 1..=2u32 {
+        let name = format!("blankk9step{step}");
+        let Some(rig) = Rig::new(&name, 2) else {
+            return;
+        };
+        for (app, out) in [("win-a", "HEADLESS-1"), ("win-b", "HEADLESS-2")] {
+            place_window(&rig, app, out);
+        }
+        let before_outs = rig.outputs();
+        let before_tree = tree_aspects(&rig);
+        // The stub wrapper kills the supervisor (its parent) on the `step`-th
+        // disable, so the loop dies part way through.
+        let real = find_real_swaymsg();
+        let wrapper = rig.root.join("bin/swaymsg");
+        let count = rig.root.join("disable.count");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/bash\ncase \"$*\" in\n  *disable*)\n    n=$(cat \"{count}\" 2>/dev/null || echo 0)\n    n=$((n+1))\n    echo \"$n\" > \"{count}\"\n    if [ \"$n\" = \"{step}\" ]; then kill -9 \"$PPID\"; fi\n    ;;\nesac\nexec \"{real}\" \"$@\"\n",
+                count = count.display(),
+                step = step,
+                real = real,
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut start = rig.start_cmd(&["--blank"]);
+        let mut child = start
+            .env("SWAYMSG", &wrapper)
+            .env("DISABLE_COUNT", &count)
+            .spawn()
+            .unwrap();
+        assert!(
+            wait_until(30, || {
+                rig.outputs() == before_outs
+                    && !rig.state_exists()
+                    && tree_aspects(&rig) == before_tree
+            }),
+            "step {step}: outputs/tree not restored. outputs={:?} tree={:?}",
+            rig.outputs(),
+            tree_aspects(&rig)
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(rig.cli(&["status"])["status"], "idle");
+        assert!(virtual_names(&rig, &before_outs).is_empty());
+    }
+}
+
+/// --blank must never switch off another engine's live virtual output.
+#[test]
+fn blank_leaves_another_engine_virtual_output_alone() {
+    if !have_foot() {
+        return;
+    }
+    let Some(rig) = Rig::new("blankcast", 3) else {
+        return;
+    };
+    // A third headless output stands in for taos-cast's live virtual output.
+    let cast_out = "HEADLESS-3";
+    rig.swaymsg(&["output", cast_out, "enable"]);
+    let cast_dir = rig.rt.join("taos-cast");
+    let st = taos_cast::state::State {
+        receiver: "cast".into(),
+        size: "1920x1080".into(),
+        fps: 30,
+        prior_outputs: vec![],
+        virtual_output: Some(cast_out.into()),
+        status: "running".into(),
+        ..Default::default()
+    };
+    taos_cast::state::write(&cast_dir, &st).unwrap();
+    let before = rig.outputs();
+    let up = rig
+        .start(&["--blank"])
+        .unwrap_or_else(|e| panic!("start --blank: {e}"));
+    let _ = up;
+    assert!(
+        rig.outputs().iter().any(|o| o.0 == cast_out && o.1),
+        "{cast_out} was switched off by --blank: {:?}",
+        rig.outputs()
+    );
+    for b in before.iter().filter(|b| b.0 != cast_out) {
+        assert!(
+            rig.outputs().iter().any(|o| o.0 == b.0 && !o.1),
+            "{} was not blanked: {:?}",
+            b.0,
+            rig.outputs()
+        );
+    }
+    assert_eq!(rig.cli(&["stop"])["status"], "stopped");
+    assert!(
+        wait_until(20, || {
+            rig.outputs().iter().any(|o| o.0 == cast_out && o.1) && !rig.state_exists()
+        }),
+        "{cast_out} did not survive the restore: {:?}",
+        rig.outputs()
+    );
+    for b in before.iter().filter(|b| b.0 != cast_out) {
+        assert!(
+            rig.outputs().iter().any(|o| o.0 == b.0 && o.1),
+            "{} did not come back: {:?}",
+            b.0,
+            rig.outputs()
+        );
+    }
+    // taos-cast's own record is untouched.
+    assert!(
+        taos_cast::state::read(&taos_cast::state::state_path(&cast_dir))
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// Two windows of the same app on two outputs must each return to their own
+/// output, not collapse onto one.
+#[test]
+fn blank_restores_two_windows_of_the_same_app_to_their_own_outputs() {
+    if !have_foot() {
+        return;
+    }
+    let Some(rig) = Rig::new("blanksame", 2) else {
+        return;
+    };
+    place_two_same_app(&rig, "dup", "HEADLESS-1", "HEADLESS-2");
+    let before = windows_by_id(&rig);
+    assert_eq!(before.len(), 2, "two same-app windows");
+    let mut outs: Vec<&str> = before.values().map(|w| w.output.as_str()).collect();
+    outs.sort();
+    assert_eq!(outs, vec!["HEADLESS-1", "HEADLESS-2"]);
+    let up = rig
+        .start(&["--blank"])
+        .unwrap_or_else(|e| panic!("start --blank: {e}"));
+    let _ = up;
+    assert_eq!(rig.cli(&["stop"])["status"], "stopped");
+    assert!(
+        wait_until(30, || windows_by_id(&rig) == before && !rig.state_exists()),
+        "same-app windows did not return to their own outputs: {:?}",
+        windows_by_id(&rig)
+    );
 }
 
 #[cfg(feature = "media")]

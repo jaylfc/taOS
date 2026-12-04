@@ -136,20 +136,27 @@ pub fn restore(dir: &Path) -> Result<bool, String> {
 
 /// Re-apply a layout snapshot taken before blanking: put each output back at
 /// its recorded position and move each window back to the output it was on.
+/// A failed move does not stop the others; every failure is reported.
 fn apply_layout(tree: &Value, virtual_output: Option<&str>) -> Result<(), String> {
     let mut ops: Vec<(String, i64, i64)> = vec![];
     let mut wins: Vec<(String, String)> = vec![];
     collect_layout(tree, None, virtual_output, &mut ops, &mut wins);
+    let mut errors = vec![];
     for (name, x, y) in &ops {
-        sway::command(&format!("output {name} position {x} {y}"))
-            .map_err(|e| format!("position {name}: {e}"))?;
+        if let Err(e) = sway::command(&format!("output {name} position {x} {y}")) {
+            errors.push(format!("position {name}: {e}"));
+        }
     }
-    for (app_id, output) in &wins {
-        let safe = app_id.replace('\\', "\\\\").replace('"', "\\\"");
-        sway::command(&format!("[app_id=\"{safe}\"] move output {output}"))
-            .map_err(|e| format!("move {safe} -> {output}: {e}"))?;
+    for (con_id, output) in &wins {
+        if let Err(e) = sway::command(&format!("[con_id=\"{con_id}\"] move output {output}")) {
+            errors.push(format!("move con {con_id} -> {output}: {e}"));
+        }
     }
-    Ok(())
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 fn collect_layout(
@@ -176,8 +183,14 @@ fn collect_layout(
         output
     };
     if rtype == Some("con") {
-        if let (Some(app), Some(out)) = (node.get("app_id").and_then(Value::as_str), output) {
-            wins.push((app.to_string(), out.to_string()));
+        if let (Some(id), Some(_app), Some(out)) = (
+            node.get("id").and_then(Value::as_i64),
+            node.get("app_id").and_then(Value::as_str),
+            output,
+        ) {
+            // Windows are matched by con_id, never app_id: two windows of the
+            // same app must not collapse onto one output.
+            wins.push((id.to_string(), out.to_string()));
         }
     }
     if let Some(nodes) = node.get("nodes").and_then(Value::as_array) {
@@ -189,5 +202,41 @@ fn collect_layout(
         for c in floating {
             collect_layout(c, output, virtual_output, ops, wins);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two windows of the same app on two outputs must be recorded by con_id,
+    /// never by app_id (which would collapse them onto one output).
+    #[test]
+    fn layout_records_windows_by_con_id_not_app_id() {
+        let tree = serde_json::json!({
+            "type": "root",
+            "nodes": [{
+                "type": "output",
+                "name": "HEADLESS-1",
+                "rect": {"x": 0, "y": 0},
+                "nodes": [
+                    {"type": "con", "id": 111, "app_id": "dup", "rect": {"x": 0, "y": 0}},
+                    {"type": "con", "id": 222, "app_id": "dup", "rect": {"x": 0, "y": 0}}
+                ]
+            }]
+        });
+        let mut ops = vec![];
+        let mut wins = vec![];
+        collect_layout(&tree, None, None, &mut ops, &mut wins);
+        let mut got = wins;
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                ("111".to_string(), "HEADLESS-1".to_string()),
+                ("222".to_string(), "HEADLESS-1".to_string()),
+            ],
+            "windows are matched by con_id, not app_id"
+        );
     }
 }
