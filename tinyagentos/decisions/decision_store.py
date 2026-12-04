@@ -119,6 +119,19 @@ class DecisionStore(BaseStore):
         if not {"withdraw_reason", "withdrawn_at", "withdrawn_by"} <= cols:
             await self._db.commit()
 
+        # TA09: repeat-safe create key. Literal ALTER (the schema-column guard
+        # matches by text); the unique index is created here, after the column
+        # exists, because an old table has no such column when SCHEMA runs.
+        if "idempotency_key" not in cols:
+            await self._db.execute("ALTER TABLE decisions ADD COLUMN idempotency_key TEXT")
+            await self._db.commit()
+        await self._db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_decisions_idem "
+            "ON decisions(from_agent, user_id, idempotency_key) "
+            "WHERE idempotency_key IS NOT NULL"
+        )
+        await self._db.commit()
+
         # tsk-u72wpc: decision_notes table was added after initial ship. Guarded
         # CREATE so existing databases gain it without a destructive migration.
         notes_tables = {
@@ -234,27 +247,44 @@ class DecisionStore(BaseStore):
         checkpoint_ref: str | None = None,
         timeline_id: str | None = None,
         metadata: dict | None = None,
+        idempotency_key: str | None = None,
     ) -> dict:
         if type not in DECISION_TYPES:
             raise ValueError(f"invalid decision type: {type!r}")
         if priority not in PRIORITIES:
             raise ValueError(f"invalid priority: {priority!r}")
+        idempotency_key = (idempotency_key or "").strip() or None
+        if idempotency_key:
+            repeat = await self.find_by_key(from_agent, user_id, idempotency_key)
+            if repeat is not None:
+                return repeat
         now = time.time()
         did = await self._insert_with_retry(
             """INSERT INTO decisions
                (id, from_agent, project_id, user_id, question, type, options, context,
                 priority, status, created_at, deadline, parent_decision_id,
-                checkpoint_ref, timeline_id, metadata)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)""",
+                checkpoint_ref, timeline_id, metadata, idempotency_key)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)""",
             (new_id("dec"), from_agent, project_id, user_id, question, type,
              json.dumps(options or []), context, priority, now, deadline,
              parent_decision_id, checkpoint_ref, timeline_id,
-             json.dumps(metadata or {})),
+             json.dumps(metadata or {}), idempotency_key or None),
             id_index=0,
             new_id_fn=lambda: new_id("dec"),
         )
         await self._db.commit()
         return await self.get(did)
+
+    async def find_by_key(self, from_agent: str, user_id: str, key: str) -> dict | None:
+        """The decision this asker already created for this decider with this
+        key, or None. Scoped to the asker and decider, so a key can never
+        reach another agent's decision."""
+        async with self._db.execute(
+            "SELECT id FROM decisions WHERE from_agent = ? AND user_id = ? AND idempotency_key = ?",
+            (from_agent, user_id, key),
+        ) as cur:
+            row = await cur.fetchone()
+        return await self.get(row[0]) if row else None
 
     async def get(self, decision_id: str) -> dict | None:
         async with self._db.execute(
@@ -340,13 +370,16 @@ class DecisionStore(BaseStore):
                 d["notes"] = []
         return decisions
 
-    async def answer(self, decision_id: str, value, answered_by: str, source: str = "in_app", *, other_value: str | None = None, note: str | None = None) -> dict | None:
+    async def answer(self, decision_id: str, value, answered_by: str, source: str = "in_app", *, other_value: str | None = None, note: str | None = None, reported_by: str | None = None) -> dict | None:
         """Record an answer. Returns the updated decision, or None if the
         decision does not exist or is not pending (already answered or
         superseded). The *source* field distinguishes mirrored_from_chat
         from in_app answers for audit/UI purposes."""
         now = time.time()
-        ans = json.dumps({"value": value, "answered_by": answered_by, "answered_at": now, "source": source, "other_value": other_value, "note": note})
+        record = {"value": value, "answered_by": answered_by, "answered_at": now, "source": source, "other_value": other_value, "note": note}
+        if reported_by:
+            record["reported_by"] = reported_by
+        ans = json.dumps(record)
         cur = await self._db.execute(
             """UPDATE decisions
                SET status = 'answered', answer = ?, answered_at = ?

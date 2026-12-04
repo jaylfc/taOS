@@ -8,8 +8,11 @@ notification; everything else is a normal badge + notification.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
+import sqlite3
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -25,7 +28,19 @@ from tinyagentos.notification_labels import actor_label
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+# The request being served, so the answer post-back (whose signature the
+# kind-specific handlers and their tests share) can reach the registry, the
+# controller's service credential and the notification store.
+_CURRENT_REQUEST: contextvars.ContextVar[Request | None] = contextvars.ContextVar(
+    "decisions_current_request", default=None
+)
+
+
+async def _bind_request(request: Request) -> None:
+    _CURRENT_REQUEST.set(request)
+
+
+router = APIRouter(dependencies=[Depends(_bind_request)])
 
 # Answer-routing: when a decision is answered, post the answer back to the
 # asking agent on the A2A bus so off-session agents (taOSmd-dev, owl lanes,
@@ -76,50 +91,160 @@ def _answer_text(decision: dict, value) -> str:
     return ", ".join(str(opts.get(v, v)) for v in vals)
 
 
-async def _route_answer_to_agent(decision: dict, value, note: str | None = None) -> None:
-    """Best-effort: post the recorded answer back to the asking agent on the
-    A2A bus. Never raises; the answer is already persisted and the agent can
-    also poll GET /api/decisions/{id}."""
+async def _asker_handle(request: Request, decision: dict) -> str:
+    """The asking agent's bus handle: looked up from the registry by its
+    identity (a registry asker is ``slug-date-time``, not an ``@handle``); a
+    legacy ``@handle`` asker is used as is. Empty when it cannot be resolved."""
     agent = (decision.get("from_agent") or "").strip()
-    if not agent.startswith("@"):
+    if agent.startswith("@"):
+        return agent
+    registry = getattr(request.app.state, "agent_registry", None)
+    if registry is None or not agent:
+        return ""
+    try:
+        record = await registry.get(agent)
+    except Exception:
+        return ""
+    return ((record or {}).get("handle") or "").strip()
+
+
+def _controller_bus_credential(request: Request) -> tuple[str, str] | None:
+    """(identity, token) of the controller's own service identity, or None.
+
+    The post-back is sent as the controller, with its signed service token, so
+    a bus that enforces senders (T09) accepts it and an unauthenticated poster
+    is never needed. None (token file missing, unverifiable or expired) means
+    NO message is sent: there is no unauthenticated fallback."""
+    from tinyagentos.agent_registry_store import verify_registry_token
+    from tinyagentos.controller_service_identity import controller_token_path
+
+    state = request.app.state
+    data_dir = getattr(state, "data_dir", None)
+    keypair = getattr(state, "agent_registry_keypair", None)
+    if data_dir is None or keypair is None:
+        return None
+    try:
+        raw = controller_token_path(data_dir).read_text(encoding="utf-8").strip()
+        claims = verify_registry_token(raw, keypair[1])
+    except (OSError, ValueError):
+        return None
+    sub = claims.get("sub")
+    if not raw or not isinstance(sub, str) or not sub:
+        return None
+    return sub, raw
+
+
+async def _post_to_asker(decision: dict, text: str) -> None:
+    """Best-effort: post *text* to the asking agent on the A2A bus by its
+    registered handle, authenticated as the controller. Never raises; the
+    answer is already persisted and the agent can also poll the API.
+
+    TODO(T09): once the bus enforces senders the controller's service identity
+    must be accepted there (see the skipped test naming this dependency)."""
+    request = _CURRENT_REQUEST.get()
+    if request is None:
         return
-    text = _answer_text(decision, value)
-    if note:
-        text = f"{text} (note: {note})"
-    body = (
-        f"{agent} decision {decision.get('id')} answered: "
-        f"{decision.get('question', '')} -> {text}"
-    )
+    handle = await _asker_handle(request, decision)
+    if not handle:
+        return
+    cred = _controller_bus_credential(request)
+    if cred is None:
+        logger.warning("decision %s: no controller bus credential, not posting back", decision.get("id"))
+        return
+    from tinyagentos.routes.a2a_bus import _credential_may_cross
+
+    bus = _bus_url()
+    if not _credential_may_cross(bus):
+        logger.warning("decision %s: bus destination does not accept the credential, not posting back", decision.get("id"))
+        return
+    sender, token = cred
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             await client.post(
-                f"{_bus_url()}/a2a/send",
-                json={"from": "@taOS-decisions", "thread": _ANSWER_THREAD, "body": body},
+                f"{bus}/a2a/send",
+                json={"from": sender, "thread": _ANSWER_THREAD, "body": f"{handle} {text}"},
+                headers={"Authorization": f"Bearer {token}"},
             )
     except Exception:
         # Delivery is best-effort; do not fail the answer on a bus hiccup.
         pass
 
 
-async def _route_note_to_agent(decision: dict, note_text: str, source: str) -> None:
-    """Best-effort: post the note back to the asking agent on the A2A bus.
-    Never raises; the note is already persisted and the agent can also poll
-    GET /api/decisions/{id}."""
-    agent = (decision.get("from_agent") or "").strip()
-    if not agent.startswith("@"):
-        return
-    body = (
-        f"{agent} decision {decision.get('id')} noted: "
-        f"{decision.get('question', '')} -> {note_text}"
+async def _route_answer_to_agent(decision: dict, value, note: str | None = None) -> None:
+    """Post the recorded answer back to the asking agent (see _post_to_asker)."""
+    text = _answer_text(decision, value)
+    if note:
+        text = f"{text} (note: {note})"
+    await _post_to_asker(
+        decision,
+        f"decision {decision.get('id')} answered: {decision.get('question', '')} -> {text}",
     )
+
+
+async def _route_note_to_agent(decision: dict, note_text: str, source: str) -> None:
+    """Post a note back to the asking agent (see _post_to_asker)."""
+    await _post_to_asker(
+        decision,
+        f"decision {decision.get('id')} noted: {decision.get('question', '')} -> {note_text}",
+    )
+
+
+async def _close_decision_notification(request: Request, decision: dict) -> None:
+    """On answer or withdrawal, archive the Decision's notification (found by
+    its Decision reference) and tell the owner's live channel so the bell, feed
+    and bar dot drop it at once. Idempotent and best-effort.
+
+    NOT withdrawn here: a web push already delivered to a device and a desktop
+    toast already on screen. Neither has a server-to-device recall path today
+    (the push payload carries a collapse tag, the service worker has no close
+    handler)."""
+    notifs = getattr(request.app.state, "notifications", None)
+    if notifs is None:
+        return
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            await client.post(
-                f"{_bus_url()}/a2a/send",
-                json={"from": "@taOS-decisions", "thread": _ANSWER_THREAD, "body": body},
-            )
+        hit = await notifs.archive_by_data_ref("decisions", "decision_id", decision.get("id"))
     except Exception:
-        pass
+        logger.warning("could not archive notification for decision %s", decision.get("id"), exc_info=True)
+        return
+    bus = getattr(request.app.state, "event_bus", None)
+    if bus is None or not hit:
+        return
+    for uid in sorted({h["user_id"] for h in hit if h.get("user_id")}):
+        try:
+            await bus.publish_to(f"user:{uid}", SystemEvent(
+                kind="notification.archived",
+                source="decisions",
+                targets=["user"],
+                payload={
+                    "decision_id": decision.get("id"),
+                    "source": "decisions",
+                    "ids": [h["id"] for h in hit if h.get("user_id") == uid],
+                },
+            ))
+        except Exception:
+            logger.warning("notification.archived broadcast failed for %s", decision.get("id"), exc_info=True)
+
+
+async def _keep_later_answer_as_note(
+    request: Request, decision_id: str, value, source: str, author: str, shown: str,
+) -> dict | None:
+    """First answer wins; a later one is never dropped. Store it as a note on
+    the Decision with its place, time and text. Returns the decision with the
+    note, or None if the Decision is gone. The asker is told only when the
+    later answer DIFFERS from the stored one."""
+    store = request.app.state.decision_store
+    current = await store.get(decision_id)
+    if current is None:
+        return None
+    stored = (current.get("answer") or {}).get("value")
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+    text = f"Later answer ({source}, {stamp} UTC): {shown}"
+    updated = await store.add_note(decision_id, text, author, source=source)
+    if updated is not None:
+        await _publish_note_event(request, updated)
+        if value != stored:
+            await _route_note_to_agent(updated, text, source)
+    return updated
 
 
 async def _publish_answer_event(request: Request, decision: dict) -> None:
@@ -216,6 +341,9 @@ class DecisionIn(BaseModel):
     checkpoint_ref: str | None = None
     timeline_id: str | None = None
     metadata: dict = Field(default_factory=dict)
+    # Repeat-safe create: the same key from the same asker returns the same
+    # Decision instead of a second one.
+    idempotency_key: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def _dedupe_option_values(self) -> "DecisionIn":
@@ -325,10 +453,19 @@ async def _resolve_decision_actor(
             if not decider:
                 raise HTTPException(status_code=409, detail="project has no owner to decide")
         else:
-            admins = [u for u in request.app.state.auth.list_users() if u.get("is_admin")]
-            if not admins:
-                raise HTTPException(status_code=409, detail="no admin to receive an OS-level decision")
-            decider = admins[0]["id"]
+            # The person the asking agent is registered to; never "the first
+            # admin". An agent registered with no (or a vanished) owner falls
+            # back to the install's primary user, its owner by definition.
+            auth = request.app.state.auth
+            registry = getattr(request.app.state, "agent_registry", None)
+            record = await registry.get(cid) if registry is not None else None
+            decider = (record or {}).get("user_id") or ""
+            if decider and auth.get_user_by_id(decider) is None:
+                decider = ""
+            if not decider:
+                decider = (auth.get_primary_user() or {}).get("id") or ""
+            if not decider:
+                raise HTTPException(status_code=409, detail="no owner to receive an OS-level decision")
         return _DecisionActor(kind="agent", from_agent=cid, decider_user_id=decider, is_admin=False)
 
     uid = getattr(request.state, "user_id", None)
@@ -381,7 +518,28 @@ async def create_decision(
     # decision whose metadata was supplied over the wire.
     metadata = dict(body.metadata) if isinstance(body.metadata, dict) else {}
     metadata.pop(SERVER_RAISED_KEY, None)
-    decision = await store.create(
+    key = (body.idempotency_key or "").strip() or None
+    if key:
+        # Repeat-safe: this asker already created this Decision. Return it, and
+        # raise nothing again (no second notification).
+        repeat = await store.find_by_key(from_agent, actor.decider_user_id, key)
+        if repeat is not None:
+            return repeat
+    try:
+        decision = await _create_decision_row(
+            store, body, from_agent, actor, parent_id, metadata, key
+        )
+    except sqlite3.IntegrityError:
+        # A concurrent create with the same key won the race: return its row.
+        repeat = await store.find_by_key(from_agent, actor.decider_user_id, key) if key else None
+        if repeat is None:
+            raise
+        return repeat
+    return await _announce_decision(request, store, body, from_agent, actor, parent_id, decision)
+
+
+async def _create_decision_row(store, body, from_agent, actor, parent_id, metadata, key):
+    return await store.create(
         from_agent=from_agent,
         question=body.question,
         type=body.type,
@@ -395,8 +553,11 @@ async def create_decision(
         checkpoint_ref=body.checkpoint_ref,
         timeline_id=body.timeline_id,
         metadata=metadata,
+        idempotency_key=key,
     )
 
+
+async def _announce_decision(request, store, body, from_agent, actor, parent_id, decision):
     # Mark the parent superseded only after the replacement is persisted.
     if parent_id:
         await store.supersede(parent_id)
@@ -725,11 +886,24 @@ async def answer_decision(
         other_value=body.other_value, note=body.note,
     )
     if updated is None:
+        # First answer wins (D75). A later answer to an answered Decision is
+        # kept as a note, never dropped; the response carries the stored one.
+        current = await store.get(decision_id)
+        if current is not None and current.get("status") == "answered":
+            kept = await _keep_later_answer_as_note(
+                request, decision_id, stored_value, source,
+                user.user_id or answered_by, _answer_text(current, stored_value),
+            )
+            return JSONResponse(
+                {"error": "already answered or not pending", "decision": kept or current},
+                status_code=409,
+            )
         return JSONResponse({"error": "already answered or not pending"}, status_code=409)
     # Broadcast a live event so open chat threads and the Decisions app resolve
     # the card in place. Best-effort: never break the recorded answer on a
     # notification hiccup.
     await _publish_answer_event(request, updated)
+    await _close_decision_notification(request, updated)
     # Each kind-specific handler runs its side effect and returns True if it
     # already routed a reply to the asking agent (a more informative,
     # kind-specific message). Only route the generic answer when none did, so
@@ -954,6 +1128,7 @@ async def withdraw_decision(
         via=via,
     )
     await _publish_withdraw_event(request, updated)
+    await _close_decision_notification(request, updated)
     return updated
 
 
@@ -1275,7 +1450,9 @@ async def answer_decision_as_agent(
 
     store = request.app.state.decision_store
     existing = await store.get(decision_id)
-    if existing is None or existing.get("status") != "pending":
+    # An answered Decision stays reachable here: a repeat of the same answer
+    # gets the stored record back (repeat-safe), a different one a conflict.
+    if existing is None or existing.get("status") not in ("pending", "answered"):
         return JSONResponse({"error": "not found"}, status_code=404)
 
     # Project-scoped (least privilege): the agent must hold decisions_write
@@ -1361,7 +1538,9 @@ async def answer_decision_as_agent(
     # Agent mirrors are always from chat; record the canonical agent id as the
     # mirroring actor (not "user") so the audit trail is complete.
     source = "mirrored_from_chat"
-    answered_by = canonical_id
+    # The answer is the decider's own words reported by the agent: the owner is
+    # the answerer, the asking agent is recorded as the reporter.
+    answered_by = existing.get("user_id") or canonical_id
     dtype = existing.get("type")
     if dtype == "single_select" and body.other_value is not None:
         stored_value = body.other_value.strip()
@@ -1370,15 +1549,33 @@ async def answer_decision_as_agent(
         stored_value = [*vals, body.other_value.strip()]
     else:
         stored_value = body.value
+
+    async def _already_answered(current: dict):
+        if (current.get("answer") or {}).get("value") == stored_value:
+            return current  # same answer repeated: the stored record, no error
+        kept = await _keep_later_answer_as_note(
+            request, decision_id, stored_value, source, canonical_id,
+            _answer_text(current, stored_value),
+        )
+        return JSONResponse(
+            {"error": "already answered", "decision": kept or current}, status_code=409
+        )
+
+    if existing.get("status") == "answered":
+        return await _already_answered(existing)
     updated = await store.answer(
         decision_id, stored_value, answered_by, source=source,
-        other_value=body.other_value, note=body.note,
+        other_value=body.other_value, note=body.note, reported_by=canonical_id,
     )
     if updated is None:
+        current = await store.get(decision_id)
+        if current is not None and current.get("status") == "answered":
+            return await _already_answered(current)
         return JSONResponse({"error": "already answered or not pending"}, status_code=409)
 
     # Broadcast live so open surfaces (chat + Decisions app) resolve in place.
     await _publish_answer_event(request, updated)
+    await _close_decision_notification(request, updated)
 
     # Route the answer to the A2A bus so the asking agent can pick it up.
     # Consent side effects (app/execution/delegation grants) are intentionally

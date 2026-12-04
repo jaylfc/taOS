@@ -779,33 +779,39 @@ class NotificationStore(BaseStore):
         (#62: nothing is deleted). Idempotent: rows already archived are
         skipped; returns the number newly archived.
         """
-        # Intentionally global: resolves by source + request_id, not by user.
+        return len(await self.archive_by_data_ref(source, "request_id", request_id))
+
+    async def archive_by_data_ref(self, source: str, key: str, ref) -> list[dict]:
+        """Archive active notifications of *source* whose JSON ``data[key]``
+        equals *ref*; returns ``[{"id", "user_id"}]`` for the rows newly
+        archived (empty when none). Idempotent: archived rows are skipped.
+        Decisions use ``("decisions", "decision_id", <id>)``."""
+        # Intentionally global: resolves by source + reference, not by user.
         async with self._db.execute(
-            "SELECT id, data FROM notifications WHERE source = ? AND archived = 0",
+            "SELECT id, data, user_id FROM notifications WHERE source = ? AND archived = 0",
             (source,),
         ) as cursor:
             rows = await cursor.fetchall()
-        target = str(request_id)
-        ids = []
-        for nid, raw in rows:
+        target = str(ref)
+        hit = []
+        for nid, raw, uid in rows:
             if not raw:
                 continue
             try:
                 payload = json.loads(raw)
             except (ValueError, TypeError):
                 continue
-            if str(payload.get("request_id")) == target:
-                ids.append(nid)
-        if ids:
-            # Intentionally global: source-ref resolution applies to the row,
-            # not to a specific user.
+            if isinstance(payload, dict) and str(payload.get(key)) == target:
+                hit.append({"id": nid, "user_id": uid})
+        if hit:
+            ids = [h["id"] for h in hit]
             placeholders = ",".join("?" * len(ids))
             await self._db.execute(
                 f"UPDATE notifications SET archived = 1, read = 1 WHERE id IN ({placeholders})",
                 ids,
             )
             await self._db.commit()
-        return len(ids)
+        return hit
 
     async def mark_all_read(self, user_id: str | None = None) -> int:
         if user_id is not None:
