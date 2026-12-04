@@ -78,3 +78,15 @@ async def test_extend_content_blocks_respects_cap_and_keeps_existing(store):
     assert stored[:49] == existing_blocks
     # The 50th should be the first new block (since we can only add one)
     assert stored[49] == new_blocks[0]
+
+@pytest.mark.asyncio
+async def test_find_message_by_reply_id(store):
+    """find_message_by_reply_id locates a committed row by its metadata
+    reply_id and returns None when no row carries the id."""
+    assert await store.find_message_by_reply_id("nope") is None
+    msg = await _send(store, content="hi", metadata={"reply_id": "r1"})
+    assert msg["metadata"]["reply_id"] == "r1"
+    found = await store.find_message_by_reply_id("r1")
+    assert found is not None
+    assert found["id"] == msg["id"]
+    assert await store.find_message_by_reply_id("other") is None
