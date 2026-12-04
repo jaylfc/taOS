@@ -33,6 +33,12 @@ class _FakeStore:
     async def get_message(self, message_id: str) -> dict | None:
         return self.messages.get(message_id)
 
+    async def find_message_by_reply_id(self, reply_id: str) -> dict | None:
+        for m in self.messages.values():
+            if (m.get("metadata") or {}).get("reply_id") == reply_id:
+                return m
+        return None
+
     async def edit_message(self, message_id: str, content: str) -> None:
         if message_id in self.messages:
             self.messages[message_id]["content"] = content
@@ -687,3 +693,75 @@ async def test_distinct_final_ids_are_both_ingested():
     assert len(msg_store.messages) == 2
     broadcasts = [p for _, p in hub.broadcasts if p["type"] == "message"]
     assert len(broadcasts) == 2
+
+
+# ---------------------------------------------------------------------------
+# Final-reply write idempotency across bridge retries (tsk-e6l5mx)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_final_retry_after_post_commit_failure_writes_once():
+    """A final reply whose finalization raises after send_message committed
+    (here: update_last_message_at fails once) must not be written a second
+    time when the bridge retries the same reply id: exactly one message row,
+    and the session marks the reply id seen."""
+    reg, msg_store, ch_store, hub, tr = _make_registry()
+
+    async def flaky_update(channel_id):
+        if not getattr(ch_store, "_failed_once", False):
+            ch_store._failed_once = True
+            raise RuntimeError("boom")
+        ch_store.last_message_at_calls.append(channel_id)
+
+    ch_store.update_last_message_at = flaky_update
+
+    body = {
+        "kind": "final",
+        "id": "r1",
+        "trace_id": "t1",
+        "content": "hi",
+        "channel_id": "ch1",
+    }
+    # First POST: the row commits, then finalization raises (route 5xx).
+    with pytest.raises(RuntimeError):
+        await reg._handle_reply("bot1", body)
+    assert len(msg_store.messages) == 1
+    stored = next(iter(msg_store.messages.values()))
+    assert stored["metadata"]["reply_id"] == "r1"
+    assert not reg._sessions["bot1"].is_final_id_seen("r1")
+
+    # Retried POST with the same id: no second insert, session finalized.
+    await reg._handle_reply("bot1", body)
+    assert len(msg_store.messages) == 1
+    assert reg._sessions["bot1"].is_final_id_seen("r1")
+
+
+@pytest.mark.asyncio
+async def test_final_retry_after_failed_send_message_writes_once():
+    """A final reply whose send_message raises before commit was NOT
+    delivered: the retry must write exactly one row."""
+    reg, msg_store, ch_store, hub, tr = _make_registry()
+
+    real_send = msg_store.send_message
+
+    async def boom(**kwargs):
+        raise RuntimeError("db down")
+
+    msg_store.send_message = boom
+    body = {
+        "kind": "final",
+        "id": "r2",
+        "trace_id": "t2",
+        "content": "hi",
+        "channel_id": "ch1",
+    }
+    with pytest.raises(RuntimeError):
+        await reg._handle_reply("bot1", body)
+    assert len(msg_store.messages) == 0
+    assert not reg._sessions["bot1"].is_final_id_seen("r2")
+
+    # Retry after the write failure: exactly one row, session finalized.
+    msg_store.send_message = real_send
+    await reg._handle_reply("bot1", body)
+    assert len(msg_store.messages) == 1
+    assert reg._sessions["bot1"].is_final_id_seen("r2")

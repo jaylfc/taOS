@@ -594,26 +594,43 @@ class BridgeSessionRegistry:
                             "state": "complete",
                         })
                 elif self._chat_messages and self._chat_channels:
-                    # No streaming placeholder — create the message directly.
-                    _final_hops = session.pending_hops.get(trace_id, 0)
-                    session.pending_hops.pop(trace_id, None)
-                    new_msg = await self._chat_messages.send_message(
-                        channel_id=channel_id,
-                        author_id=slug,
-                        author_type="agent",
-                        content=final_content,
-                        state="complete",
-                        content_blocks=validated_blocks,  # passes None or list, which send_message handles
-                        metadata={"trace_id": trace_id, "openclaw_msg_id": msg_id, "hops_since_user": _final_hops},
-                    )
-                    await self._chat_channels.update_last_message_at(channel_id)
-                    if self._chat_hub:
-                        await self._chat_hub.broadcast(channel_id, {
-                            "type": "message",
-                            "seq": self._chat_hub.next_seq(),
-                            **new_msg,
-                        })
-                    persisted = new_msg
+                    # No streaming placeholder, create the message directly,
+                    # unless a previous attempt already committed the row for
+                    # this reply id and then failed before marking it seen.
+                    existing = await self._find_committed_by_reply_id(reply_id)
+                    if existing is not None:
+                        # Retry after a post-commit failure: run the remaining
+                        # finalization steps on the existing row instead of
+                        # inserting a duplicate. The first attempt died before
+                        # mark_final_id_seen, so it never re-dispatched either.
+                        await self._chat_channels.update_last_message_at(channel_id)
+                        if self._chat_hub:
+                            await self._chat_hub.broadcast(channel_id, {
+                                "type": "message",
+                                "seq": self._chat_hub.next_seq(),
+                                **existing,
+                            })
+                        persisted = existing
+                    else:
+                        _final_hops = session.pending_hops.get(trace_id, 0)
+                        session.pending_hops.pop(trace_id, None)
+                        new_msg = await self._chat_messages.send_message(
+                            channel_id=channel_id,
+                            author_id=slug,
+                            author_type="agent",
+                            content=final_content,
+                            state="complete",
+                            content_blocks=validated_blocks,  # passes None or list, which send_message handles
+                            metadata={"trace_id": trace_id, "openclaw_msg_id": msg_id, "hops_since_user": _final_hops, "reply_id": reply_id},
+                        )
+                        await self._chat_channels.update_last_message_at(channel_id)
+                        if self._chat_hub:
+                            await self._chat_hub.broadcast(channel_id, {
+                                "type": "message",
+                                "seq": self._chat_hub.next_seq(),
+                                **new_msg,
+                            })
+                        persisted = new_msg
                 if reply_id is not None:
                     session.mark_final_id_seen(reply_id)
 
@@ -792,6 +809,28 @@ class BridgeSessionRegistry:
                 except Exception:
                     logger.exception("archive dual-write failed (reasoning)")
         # "delta" without a matching kind is silently ignored.
+
+    async def _find_committed_by_reply_id(self, reply_id: str | None) -> dict | None:
+        """Return a committed message already written with *reply_id*, else None.
+
+        Bridges retry the reply POST on 5xx. A first attempt can commit the
+        chat row and then fail before mark_final_id_seen runs, so the retry
+        must check the store (not just the in-memory seen set) before
+        inserting a second row. A write that failed before commit left no
+        row, so the retry still writes.
+        """
+        if not reply_id or self._chat_messages is None:
+            return None
+        find = getattr(self._chat_messages, "find_message_by_reply_id", None)
+        if find is None:
+            return None
+        try:
+            return await find(reply_id)
+        except Exception:
+            logger.exception(
+                "bridge_session: reply-id lookup failed, falling back to insert"
+            )
+            return None
 
     def _chat_seed(self, channel_id):
         """Seed for a channel's turn counter: messages already stored."""
