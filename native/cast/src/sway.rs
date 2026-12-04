@@ -68,6 +68,12 @@ pub fn outputs() -> Result<Vec<Output>, String> {
         .collect())
 }
 
+/// Snapshot of the whole sway tree (outputs, workspaces, windows).
+pub fn get_tree() -> Result<Value, String> {
+    let out = run(&["-t", "get_tree"])?;
+    serde_json::from_str(&out).map_err(|e| format!("get_tree: {e}"))
+}
+
 /// Create a headless output and return its name (found by diffing the list).
 pub fn create_output() -> Result<String, String> {
     let before: Vec<String> = outputs()?.into_iter().map(|o| o.name).collect();

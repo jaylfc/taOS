@@ -32,7 +32,8 @@ fn describe(s: &state::State, up: bool) -> (Value, String) {
     let v = json!({
         "ok": true, "status": s.status, "alive": up, "output": s.virtual_output,
         "size": s.size, "fps": s.fps, "url": s.url,
-        "encoder": x["encoder"], "audio": x["audio"], "reason": s.reason,
+        "encoder": x["encoder"], "audio": x["audio"], "blanked": s.blanked,
+        "locked": false, "reason": s.reason,
     });
     let mut h = format!(
         "{}: streaming {} at {}",
@@ -84,6 +85,9 @@ fn supervise_args(a: &StartArgs) -> Vec<String> {
     }
     if let Some(c) = &a.capture_bin {
         v.extend(["--capture-bin".into(), c.clone()]);
+    }
+    if a.blank {
+        v.push("--blank".into());
     }
     v
 }
@@ -143,6 +147,11 @@ fn do_start(a: StartArgs, j: bool) -> Result<(), String> {
         if let Some(s) = state::read(&state::state_path(&d))? {
             if s.status == "running" {
                 let (v, h) = describe(&s, true);
+                let h = if a.blank {
+                    format!("{h}\nMonitors are off. The desktop is NOT locked.")
+                } else {
+                    h
+                };
                 emit(j, v, &h);
                 return Ok(());
             }

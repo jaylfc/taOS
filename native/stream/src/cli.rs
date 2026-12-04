@@ -18,6 +18,8 @@ pub struct StartArgs {
     pub config: Option<String>,
     /// Runs the capture child instead of `wf-recorder` (tests only).
     pub capture_bin: Option<String>,
+    /// Blank the physical monitors while streaming (NOT a session lock).
+    pub blank: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +42,7 @@ pub struct Cli {
     pub cmd: Cmd,
 }
 
-pub const USAGE: &str = "usage: taos-stream [--json] start --size WxH [--fps N] [--bind auto|IP] [--port N] [--allow-net CIDR]...\n                          [--allow-reserved-gpus] [--software] [--no-audio] [--config FILE]\n       taos-stream [--json] stop | status | restore | pair | devices | revoke <id>|--all";
+pub const USAGE: &str = "usage: taos-stream [--json] start --size WxH [--fps N] [--bind auto|IP] [--port N] [--allow-net CIDR]...\n                          [--allow-reserved-gpus] [--software] [--no-audio] [--config FILE] [--blank]\n       taos-stream [--json] stop | status | restore | pair | devices | revoke <id>|--all";
 
 pub fn parse(args: &[String]) -> Result<Cli, String> {
     let mut json = false;
@@ -71,6 +73,7 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
                 no_audio: false,
                 config: None,
                 capture_bin: None,
+                blank: false,
             };
             let mut it = flags.iter();
             while let Some(&f) = it.next() {
@@ -98,6 +101,7 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
                     "--no-audio" => a.no_audio = true,
                     "--config" => a.config = Some(val("--config")?),
                     "--capture-bin" => a.capture_bin = Some(val("--capture-bin")?),
+                    "--blank" => a.blank = true,
                     other => return Err(format!("unknown option {other}")),
                 }
             }
@@ -163,6 +167,14 @@ mod tests {
         let Cmd::Start(a) = c.cmd else { panic!() };
         assert!(a.software && a.allow_reserved_gpus && a.no_audio);
         assert_eq!((a.fps, a.allow_net), (60, vec!["10.0.0.0/8".to_string()]));
+    }
+
+    #[test]
+    fn blank_defaults_off_and_can_be_enabled() {
+        let Cmd::Start(a) = p("start --size 390x844").unwrap().cmd else { panic!() };
+        assert!(!a.blank);
+        let Cmd::Start(a) = p("start --size 390x844 --blank").unwrap().cmd else { panic!() };
+        assert!(a.blank);
     }
 
     #[test]
