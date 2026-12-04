@@ -5,138 +5,123 @@ import json
 import pytest
 
 from tinyagentos.audio_cli import (
+    NODE_ID_RE,
     parse_get_volume,
     parse_pw_dump,
-    set_volume_argv,
-    set_mute_argv,
     set_default_argv,
+    set_mute_argv,
+    set_volume_argv,
 )
+
+SINK_NAME = "alsa_output.pci-0000_00_1f.3.analog-output"
+SOURCE_NAME = "alsa_input.pci-0000_00_1f.3.analog-input"
+
+PW_DUMP_FIXTURE = json.dumps([
+    {
+        "id": 42,
+        "type": "PipeWire:Interface:Node",
+        "info": {
+            "props": {
+                "media.class": "Audio/Sink",
+                "node.name": SINK_NAME,
+                "node.description": "Starship/Masteris HDA Analog",
+                "factory.name": "api.alsa.path",
+            },
+        },
+    },
+    {
+        "id": 43,
+        "type": "PipeWire:Interface:Node",
+        "info": {
+            "props": {
+                "media.class": "Audio/Source",
+                "node.name": SOURCE_NAME,
+                "node.description": "Starship/Masteris HDA Analog",
+            },
+        },
+    },
+    {
+        "id": 44,
+        "type": "PipeWire:Interface:Node",
+        "info": {
+            "props": {
+                "media.class": "Video/Source",
+                "node.name": "v4l2_input.video0",
+                "node.description": "USB Camera",
+            },
+        },
+    },
+    {
+        "id": 99,
+        "type": "PipeWire:Interface:Metadata",
+        "props": {
+            "metadata.name": "default",
+            "default.audio.sink": {"name": SINK_NAME},
+            "default.audio.source": {"name": SOURCE_NAME},
+        },
+    },
+])
+
+PW_DUMP_WITHOUT_METADATA = json.dumps([
+    obj for obj in json.loads(PW_DUMP_FIXTURE)
+    if obj.get("type") != "PipeWire:Interface:Metadata"
+])
+
+BAD_NODES = ["1 && reboot", "-1", "1234567", ""]
 
 
 def test_parse_get_volume_plain():
-    """Test parsing plain volume output."""
-    text = "Volume: 0.62"
-    result = parse_get_volume(text)
-    assert result == {"volume": 0.62, "muted": False}
+    assert parse_get_volume("Volume: 0.62") == {"volume": 0.62, "muted": False}
 
 
 def test_parse_get_volume_muted():
-    """Test parsing volume output with muted flag."""
-    text = "Volume: 0.75 [MUTED]"
-    result = parse_get_volume(text)
-    assert result == {"volume": 0.75, "muted": True}
+    assert parse_get_volume("Volume: 0.62 [MUTED]") == {"volume": 0.62, "muted": True}
 
 
 def test_parse_get_volume_garbage():
-    """Test parsing invalid volume output returns None."""
-    text = "garbage output"
-    result = parse_get_volume(text)
-    assert result is None
+    assert parse_get_volume("garbage output") is None
+    assert parse_get_volume("") is None
+    assert parse_get_volume("Volume: abc") is None
 
 
-def test_parse_get_volume_empty():
-    """Test parsing empty output returns None."""
-    text = ""
-    result = parse_get_volume(text)
-    assert result is None
-
-
-def test_parse_get_volume_missing_volume():
-    """Test parsing output without volume returns None."""
-    text = "Volume:"
-    result = parse_get_volume(text)
-    assert result is None
-
-
-def test_parse_get_volume_invalid_number():
-    """Test parsing volume output with invalid number returns None."""
-    text = "Volume: abc"
-    result = parse_get_volume(text)
-    assert result is None
-
-
-def test_parse_pw_dump_complete():
-    """Test parsing pw-dump with complete data."""
-    json_text = json.dumps([
-        {
-            "type": "PipeWire:Interface:Node",
-            "id": "sink-1",
-            "name": "sink-1",
-            "description": "Default Sink",
-            "info": {"props": {"media.class": "Audio/Sink"}},
-        },
-        {
-            "type": "PipeWire:Interface:Node",
-            "id": "source-1",
-            "name": "source-1",
-            "description": "Default Source",
-            "info": {"props": {"media.class": "Audio/Source"}},
-        },
-        {
-            "type": "PipeWire:Interface:Node",
-            "id": "video-1",
-            "name": "video-1",
-            "description": "Video Node",
-            "info": {"props": {"media.class": "Audio/Video"}},
-        },
-        {
-            "type": "PipeWire:Interface:Metadata",
-            "props": {
-                "metadata.name": "default",
-                "default.audio.sink": {"name": "sink-1"},
-                "default.audio.source": {"name": "source-1"},
-            },
-        },
-    ])
-    result = parse_pw_dump(json_text)
+def test_parse_pw_dump_fixture():
+    result = parse_pw_dump(PW_DUMP_FIXTURE)
     assert result == {
         "sinks": [
-            {"id": "sink-1", "name": "sink-1", "description": "Default Sink"}
+            {
+                "id": 42,
+                "name": SINK_NAME,
+                "description": "Starship/Masteris HDA Analog",
+            }
         ],
         "sources": [
-            {"id": "source-1", "name": "source-1", "description": "Default Source"}
+            {
+                "id": 43,
+                "name": SOURCE_NAME,
+                "description": "Starship/Masteris HDA Analog",
+            }
         ],
-        "default_sink": "sink-1",
-        "default_source": "source-1",
+        "default_sink": SINK_NAME,
+        "default_source": SOURCE_NAME,
     }
 
 
-def test_parse_pw_dump_no_metadata():
-    """Test parsing pw-dump without metadata objects."""
-    json_text = json.dumps([
-        {
-            "type": "PipeWire:Interface:Node",
-            "id": "sink-1",
-            "name": "sink-1",
-            "description": "Default Sink",
-            "info": {"props": {"media.class": "Audio/Sink"}},
-        },
-        {
-            "type": "PipeWire:Interface:Node",
-            "id": "source-1",
-            "name": "source-1",
-            "description": "Default Source",
-            "info": {"props": {"media.class": "Audio/Source"}},
-        },
-    ])
-    result = parse_pw_dump(json_text)
-    assert result == {
-        "sinks": [
-            {"id": "sink-1", "name": "sink-1", "description": "Default Sink"}
-        ],
-        "sources": [
-            {"id": "source-1", "name": "source-1", "description": "Default Source"}
-        ],
-        "default_sink": None,
-        "default_source": None,
-    }
+def test_parse_pw_dump_ignores_video_source():
+    result = parse_pw_dump(PW_DUMP_FIXTURE)
+    names = [node["name"] for node in result["sinks"] + result["sources"]]
+    assert "v4l2_input.video0" not in names
+
+
+def test_parse_pw_dump_metadata_absent():
+    result = parse_pw_dump(PW_DUMP_WITHOUT_METADATA)
+    assert result["default_sink"] is None
+    assert result["default_source"] is None
+    assert len(result["sinks"]) == 1
+    assert len(result["sources"]) == 1
 
 
 def test_parse_pw_dump_invalid_json():
-    """Test parsing invalid JSON returns empty result."""
-    json_text = "invalid json"
-    result = parse_pw_dump(json_text)
-    assert result == {
+    assert parse_pw_dump("not json") == {
         "sinks": [],
         "sources": [],
         "default_sink": None,
@@ -144,91 +129,71 @@ def test_parse_pw_dump_invalid_json():
     }
 
 
-def test_set_volume_argv_valid_id():
-    """Test set_volume_argv with valid node ID."""
-    argv = set_volume_argv("123", 0.75)
-    assert argv == ["wpctl", "set-volume", "123", "0.75"]
+def test_parse_pw_dump_metadata_string_value():
+    text = json.dumps([
+        {
+            "id": 99,
+            "type": "PipeWire:Interface:Metadata",
+            "props": {
+                "metadata.name": "default",
+                "default.audio.sink": "{ index : 42, name : %s }" % SINK_NAME,
+            },
+        },
+    ])
+    result = parse_pw_dump(text)
+    assert result["default_sink"] == SINK_NAME
+    assert result["default_source"] is None
 
 
-def test_set_volume_argv_default_sink():
-    """Test set_volume_argv with @DEFAULT_AUDIO_SINK@."""
-    argv = set_volume_argv("@DEFAULT_AUDIO_SINK@", 0.75)
-    assert argv == ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.75"]
+def test_node_id_re():
+    assert NODE_ID_RE.fullmatch("1")
+    assert NODE_ID_RE.fullmatch("123456")
+    assert not NODE_ID_RE.fullmatch("1234567")
+    assert not NODE_ID_RE.fullmatch("-1")
 
 
-def test_set_volume_argv_clamping_low():
-    """Test set_volume_argv clamps volume to 0.0."""
-    argv = set_volume_argv("123", -1.0)
-    assert argv == ["wpctl", "set-volume", "123", "0.00"]
+def test_set_volume_argv_valid():
+    assert set_volume_argv("123", 0.75) == ["wpctl", "set-volume", "123", "0.75"]
+    assert set_volume_argv("@DEFAULT_AUDIO_SINK@", 0.5) == [
+        "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.50",
+    ]
 
 
-def test_set_volume_argv_clamping_high():
-    """Test set_volume_argv clamps volume to 1.50."""
-    argv = set_volume_argv("123", 2.0)
-    assert argv == ["wpctl", "set-volume", "123", "1.50"]
+def test_set_volume_argv_clamps_high():
+    assert set_volume_argv("123", 2.0) == ["wpctl", "set-volume", "123", "1.50"]
 
 
-def test_set_volume_argv_formatting():
-    """Test set_volume_argv formats volume as %.2f."""
-    argv = set_volume_argv("123", 0.5)
-    assert argv == ["wpctl", "set-volume", "123", "0.50"]
+def test_set_volume_argv_clamps_low():
+    assert set_volume_argv("123", -1.0) == ["wpctl", "set-volume", "123", "0.00"]
 
 
-def test_set_volume_argv_invalid_node():
-    """Test set_volume_argv raises ValueError for invalid node."""
-    with pytest.raises(ValueError, match="Invalid node: @INVALID@"):
-        set_volume_argv("@INVALID@", 0.5)
+@pytest.mark.parametrize("node", BAD_NODES)
+def test_set_volume_argv_rejects_bad_node(node):
+    with pytest.raises(ValueError):
+        set_volume_argv(node, 0.5)
 
 
-def test_set_volume_argv_too_large():
-    """Test set_volume_argv raises ValueError for too large node ID."""
-    with pytest.raises(ValueError, match="Invalid node: 1234567"):
-        set_volume_argv("1234567", 0.5)
+@pytest.mark.parametrize("node", BAD_NODES)
+def test_set_mute_argv_rejects_bad_node(node):
+    with pytest.raises(ValueError):
+        set_mute_argv(node, True)
 
 
-def test_set_volume_argv_empty():
-    """Test set_volume_argv raises ValueError for empty node."""
-    with pytest.raises(ValueError, match="Invalid node: "):
-        set_volume_argv("", 0.5)
+@pytest.mark.parametrize("node", BAD_NODES)
+def test_set_default_argv_rejects_bad_node(node):
+    with pytest.raises(ValueError):
+        set_default_argv(node)
 
 
 def test_set_mute_argv_valid():
-    """Test set_mute_argv with valid node."""
-    argv = set_mute_argv("123", True)
-    assert argv == ["wpctl", "set-muted", "123", "true"]
-
-
-def test_set_mute_argv_false():
-    """Test set_mute_argv with false."""
-    argv = set_mute_argv("123", False)
-    assert argv == ["wpctl", "set-muted", "123", "false"]
-
-
-def test_set_mute_argv_default_sink():
-    """Test set_mute_argv with @DEFAULT_AUDIO_SINK@."""
-    argv = set_mute_argv("@DEFAULT_AUDIO_SINK@", True)
-    assert argv == ["wpctl", "set-muted", "@DEFAULT_AUDIO_SINK@", "true"]
-
-
-def test_set_mute_argv_invalid():
-    """Test set_mute_argv raises ValueError for invalid node."""
-    with pytest.raises(ValueError, match="Invalid node: @INVALID@"):
-        set_mute_argv("@INVALID@", False)
+    assert set_mute_argv("123", True) == ["wpctl", "set-muted", "123", "true"]
+    assert set_mute_argv("@DEFAULT_AUDIO_SINK@", False) == [
+        "wpctl", "set-muted", "@DEFAULT_AUDIO_SINK@", "false",
+    ]
 
 
 def test_set_default_argv_valid():
-    """Test set_default_argv with valid node."""
-    argv = set_default_argv("123")
-    assert argv == ["wpctl", "set-default", "123"]
-
-
-def test_set_default_argv_default_sink():
-    """Test set_default_argv with @DEFAULT_AUDIO_SINK@."""
-    argv = set_default_argv("@DEFAULT_AUDIO_SINK@")
-    assert argv == ["wpctl", "set-default", "@DEFAULT_AUDIO_SINK@"]
-
-
-def test_set_default_argv_invalid():
-    """Test set_default_argv raises ValueError for invalid node."""
-    with pytest.raises(ValueError, match="Invalid node: @INVALID@"):
-        set_default_argv("@INVALID@")
+    assert set_default_argv("123") == ["wpctl", "set-default", "123"]
+    assert set_default_argv("@DEFAULT_AUDIO_SINK@") == [
+        "wpctl", "set-default", "@DEFAULT_AUDIO_SINK@",
+    ]
