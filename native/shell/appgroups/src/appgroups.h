@@ -56,6 +56,10 @@ QString hostLockCleanupScript();
 // Sets gtk-application-prefer-dark-theme in the app home's gtk-3.0 and gtk-4.0 settings.ini, keeping every other key.
 // Arguments: <home> <0|1>
 QString gtkDarkSettingScript();
+// Sets gtk-decoration-layout (the window buttons a GTK, Firefox, Chromium or Electron title bar draws and where) in the app
+// home's gtk-3.0 and gtk-4.0 settings.ini, keeping every other key. A line left there before by hand or by an interim
+// fix is replaced, so this is the one owner of the value. Arguments: <home> <layout>, e.g. "close,minimize,maximize:"
+QString gtkLayoutSettingScript();
 
 class Engine {
 public:
@@ -94,6 +98,10 @@ public:
     Result status();
     // Rewrites the launcher entry and icon of every installed app (after a binary moved, or into another data home).
     Result syncLaunchers();
+    // Writes the desktop theme's window button layout (taos-theme export button-layout) into the home of every installed app
+    // whose group is running; the others get it when they next start. Says which apps are running and so show the change
+    // only after they are restarted (GTK and Firefox read the file at start).
+    Result buttonLayoutSync();
     // Blocks until the app exits; the Result exit is the app's own exit code on success.
     Result run(const QString &appId, const QStringList &extraArgs);
 

@@ -59,6 +59,8 @@ Plan maximise(const Window &w, const Tree &t);
 // What `restore` does to a window that is on screen: leave sway's fullscreen, then give up full size and go back to
 // the geometry (or the tiling) it had. Nothing to undo: no commands.
 Plan unmaximise(const Window &w, const Tree &t);
+// Gives up "full size" without moving or resizing the window: its marks go (a person moved or resized it on purpose).
+Plan forgetFull(const Window &w);
 enum class Fullscreen { Toggle, On, Off };
 Plan fullscreen(const Window &w, Fullscreen mode = Fullscreen::Toggle);   // sway's own fullscreen (the client gets set_fullscreen)
 // Onto the focused workspace (the screen the person is looking at), a floating window centred at a size that fits.

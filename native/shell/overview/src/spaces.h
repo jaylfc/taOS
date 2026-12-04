@@ -103,6 +103,7 @@ public:
     QString remove(const QString &key);
     QString go(const QString &key);
     QString moveWindow(int conId, const QString &key);
+    void retargetHome(int conId, const QString &from, const QString &to);
     QString lastError() const { return m_lastError; }
 
     // `space list|add|rename|move|remove|go|move-window ...`; returns the reply line.

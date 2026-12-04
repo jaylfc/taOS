@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // taos-window: the window engine on the command line. See ../README.md.
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QLockFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTextStream>
@@ -124,6 +127,13 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (cmd == QLatin1String("mode-daemon")) {
+        // One per compositor: a second one (a session restart script, a config reload) would place every window twice.
+        // The lock is held by the process and dies with it, so a crashed daemon never blocks the next.
+        const QString rt = qEnvironmentVariable("XDG_RUNTIME_DIR", QDir::tempPath());
+        const QByteArray key = QCryptographicHash::hash(qEnvironmentVariable("SWAYSOCK").toUtf8(), QCryptographicHash::Sha1).toHex().left(12);
+        QLockFile lock(rt + QStringLiteral("/taos-window-mode-daemon-") + QString::fromLatin1(key) + QStringLiteral(".lock"));
+        lock.setStaleLockTime(0);
+        if (!lock.tryLock(0)) { err << "taos-window: mode-daemon is already running for this session\n"; return 0; }
         std::signal(SIGINT, onSignal);
         std::signal(SIGTERM, onSignal);
         if (!runModeDaemon(QString(), [] { return g_stop != 0; }, &e)) { err << "taos-window: " << e << "\n"; return 3; }

@@ -105,6 +105,26 @@ ever writes the last two. An icon a launcher already points at (a person edited 
 the first time the launcher is rewritten, so install, move, update and `launchers sync` never replace it with a worse one,
 and removing an app keeps anything a person made. `list` reports the icon in use as `icon_path`; the Store shows that file.
 
+## Window buttons
+
+An app in a group has no desktop settings to ask, so the buttons its title bar draws come from the theme: the
+engine reads `taos-theme export button-layout` (for example `close,minimize,maximize:` or `:minimize,maximize,close`, which side
+is the person's choice in the theme) and writes it, on every launch (so a new app gets it too) and for apps of running groups
+with `taos-appgroups buttons sync` (`--json` lists `applied`, `restart` and `at_next_start`; the session hook runs it when the
+theme or the side changes), to two places:
+
+* `gtk-decoration-layout` in the app home's `gtk-3.0` and `gtk-4.0` `settings.ini` (GTK, Firefox);
+* `button-layout` in the GSettings keyfile of the app home (`.config/glib-2.0/settings/keyfile`), with `GSETTINGS_BACKEND=keyfile`
+  set at launch (Chromium and Electron). Measured on Chromium 150 in a private compositor: with only `settings.ini` it drew the
+  close button alone; with the keyfile it drew all three, on the left or the right as asked. The keyfile is watched, so a
+  running Chromium follows a change; GTK and Firefox read `settings.ini` at start and need the app restarted (`restart`).
+
+A line put in `settings.ini` earlier by hand or by an interim fix is replaced: the engine owns both keys, other keys stay.
+Not proven here: Firefox and Electron themselves (not installed on the test host; Electron shares Chromium's code path), and
+that a click on a drawn button works in them (the maximise request path is proven with a Qt client, see
+`../window/README.md`). An Electron app that hides its controls entirely needs `taos-frame` to offer ours (not built). If
+`taos-theme` cannot be run nothing is written.
+
 ## Launching two apps of one group
 
 Device changes of one container (the Wayland and audio sockets that `run` adds, the grants of `install`) take a per

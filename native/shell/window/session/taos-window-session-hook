@@ -12,6 +12,7 @@
 set -u
 
 last_scheme=""
+last_groups_layout=""
 # The mode in effect (the theme engine resolves auto against the clock) -> color-scheme and gtk-theme.
 publish_scheme() {
     command -v gsettings >/dev/null 2>&1 || return 0
@@ -32,6 +33,11 @@ apply() {
     layout=$(taos-theme export button-layout 2>/dev/null) || return 1
     if command -v gsettings >/dev/null 2>&1; then
         gsettings set org.gnome.desktop.wm.preferences button-layout "$layout" 2>/dev/null || true
+    fi
+    # Apps in app groups cannot see gsettings: hand them the same button layout (needs taos-appgroups; the answer names the
+    # running apps that show it after a restart, which the person sees in the Store, not here).
+    if command -v taos-appgroups >/dev/null 2>&1 && [ "$layout" != "$last_groups_layout" ]; then
+        taos-appgroups buttons sync >/dev/null 2>&1 && last_groups_layout=$layout
     fi
     dir=${XDG_CONFIG_HOME:-$HOME/.config}/foot
     mkdir -p "$dir" || return 0

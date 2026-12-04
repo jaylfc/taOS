@@ -11,15 +11,16 @@ namespace TaosWin {
 
 // Everything that makes a window "minimised" or "full size" is kept in the compositor, as sway marks on the
 // window itself, so it survives the death of any taos process:
+// (every mark carries its window's id: sway marks are unique across windows. Older marks without the id are still read.)
 //   taos_min_<conid>        the window is minimised (it is parked in sway's scratchpad)
-//   taos_at_<ms>            when (ms since epoch): orders "restore the last minimised window"
-//   taos_ws_<name>          the workspace it came from (name percent-encoded)
-//   taos_mfl                it was floating when minimised (absent: it was tiled)
-//   taos_mfs                it was fullscreen when minimised
-//   taos_geo_<x>_<y>_<w>_<h>  its floating geometry when minimised
-//   taos_full               "full size" is on (see ops)
-//   taos_ftiled             ... and it was tiled before, so reverting makes it tiled again
-//   taos_fgeo_<x>_<y>_<w>_<h> ... its geometry before
+//   taos_at_<id>_<ms>       when (ms since epoch): orders "restore the last minimised window"
+//   taos_ws_<id>_<name>     the workspace it came from (name percent-encoded)
+//   taos_mfl_<id>           it was floating when minimised (absent: it was tiled)
+//   taos_mfs_<id>           it was fullscreen when minimised
+//   taos_geo_<id>_<x>_<y>_<w>_<h>  its floating geometry when minimised
+//   taos_full_<id>          "full size" is on (see ops)
+//   taos_ftiled_<id>        ... and it was tiled before, so reverting makes it tiled again
+//   taos_fgeo_<id>_<x>_<y>_<w>_<h> ... its geometry before
 namespace Marks {
 QString encodeName(const QString &name);    // keeps [A-Za-z0-9._-], everything else %XX
 QString decodeName(const QString &enc);
@@ -41,6 +42,7 @@ struct Window {
     // Not part of the JSON contract:
     bool inScratchpad = false;  // parked in sway's scratchpad right now
     bool taosMinimised = false; // ... by us (carries taos_min_<id>)
+    bool xwayland = false;      // an X11 window (shell xwayland): its size and state are the X client's business
     bool fullSize = false;      // taos_full
     bool fullWasTiled = false;
     bool minWasFullscreen = false;

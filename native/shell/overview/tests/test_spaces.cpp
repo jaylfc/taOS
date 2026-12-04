@@ -145,8 +145,9 @@ private slots:
         QCOMPARE(rec.cmds.value(0), QStringLiteral("workspace number 3"));        // the one on screen: leave first
         QVERIFY(rec.cmds.contains(QStringLiteral("[con_id=2] move container to workspace number 3")));
         QVERIFY(rec.cmds.contains(QStringLiteral("[con_id=3] move container to workspace number 3")));   // floating too
-        QVERIFY(rec.cmds.contains(QStringLiteral("[con_id=4] mark --add \"taos_ws_3\"")));              // minimised: its home changes
-        QVERIFY(rec.cmds.contains(QStringLiteral("[con_id=4] unmark \"taos_ws_2\"")));
+        QVERIFY(rec.cmds.contains(QStringLiteral("[con_id=4] mark --add \"taos_ws_4_3\"")));            // minimised: its home changes (the mark carries the window id)
+        QVERIFY(rec.cmds.contains(QStringLiteral("[con_id=4] unmark \"taos_ws_4_2\"")));
+        QVERIFY(rec.cmds.contains(QStringLiteral("[con_id=4] unmark \"taos_ws_2\"")));                 // and the older form of it
         QVERIFY(!rec.cmds.join(QLatin1Char('\n')).contains(QLatin1String("con_id=1]")));
     }
     void lastSpaceCannotBeRemoved() {

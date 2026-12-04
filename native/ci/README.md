@@ -25,3 +25,6 @@ gate was added (shell glass and avatar files); fixing some never fails, and lowe
 * `native/check.sh` fmt, clippy and the Rust 1.85 MSRV build (CI runs `cargo test` on stable only).
 * The sway based end to end scripts in `native/shell/tests/e2e-*.sh` and `native/compositor/` (they need a headless
   sway and grim, a different image). Run them on a desktop host.
+  The exception is `test_window_sway` (the window engine against a real headless stock sway): the shell job installs `sway`
+  and sets `TAOS_TEST_REQUIRE_SWAY=1`, so a missing sway fails it instead of skipping. The tests that need the carried
+  compositor patch (`TAOS_TEST_SWAY_MAXIMIZE_REQUEST=1`) and the carried swayfx still run on a desktop host only.

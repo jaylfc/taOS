@@ -29,6 +29,8 @@ case "$1" in
   profile) case "$2" in device) echo incusbr0 ;; esac ;;
   exec)
     ct="$2"
+    # FAKE_FAIL_LAYOUT=<app id>: the window button write for that app's home fails
+    if [ -n "$FAKE_FAIL_LAYOUT" ]; then case "$*" in *gtk-layout*"/apps/$FAKE_FAIL_LAYOUT "*) echo "boom" >&2; exit 1 ;; esac; fi
     case "$*" in
       *content-sum*) h=aaaa; [ -n "$FAKE_CONTENT_MISMATCH" ] && [ "$ct" != "user-apps" ] && h=bbbb
                      if [ -n "$FAKE_COUNT_MISMATCH" ] && [ "$ct" != "user-apps" ]; then echo "2 50 $h"; else echo "3 100 $h"; fi ;;

@@ -1270,7 +1270,61 @@ QString gtkDarkSettingScript()
            "else printf '[Settings]\\ngtk-application-prefer-dark-theme=%s\\n' \"$2\" >> \"$f\"; fi; done"_s;
 }
 
+QString gtkLayoutSettingScript()
+{
+    // settings.ini for GTK and Firefox; and the GSettings keyfile (GSETTINGS_BACKEND=keyfile, set at every launch) for Chromium
+    // and Electron, which read org.gnome.desktop.wm.preferences button-layout, not settings.ini (measured on Chromium: with only
+    // settings.ini it draws the close button alone). The keyfile is watched, so a running app follows a change.
+    // Runs as the app user, never root. The app controls its own home, so nothing here follows a symlink: a link on any
+    // path we write is refused (exit 3), not written through. The keyfile is written under a lock the app's own GSettings does
+    // not use, and a key an app wrote with spaces around the "=" is replaced, not duplicated.
+    return QString::fromLatin1(R"SH(# gtk-layout
+h="$1"; l="$2"; k="$h/.config/glib-2.0/settings/keyfile"; g='[org/gnome/desktop/wm/preferences]'
+for p in "$h/.config" "$h/.config/gtk-3.0" "$h/.config/gtk-4.0" "$h/.config/glib-2.0" "$h/.config/glib-2.0/settings" \
+         "$h/.config/gtk-3.0/settings.ini" "$h/.config/gtk-4.0/settings.ini" "$k" "$k.lock"; do
+  if [ -L "$p" ]; then echo "refusing the link $p" >&2; exit 3; fi
+done
+for v in 3.0 4.0; do
+  f="$h/.config/gtk-$v/settings.ini"; mkdir -p "$h/.config/gtk-$v" || exit 1
+  if [ -f "$f" ] && grep -q '^gtk-decoration-layout' "$f"; then sed -i "s|^gtk-decoration-layout.*|gtk-decoration-layout=$l|" "$f"
+  elif [ -f "$f" ] && grep -q '^\[Settings\]' "$f"; then sed -i "/^\[Settings\]/a gtk-decoration-layout=$l" "$f"
+  else printf '[Settings]\ngtk-decoration-layout=%s\n' "$l" >> "$f"; fi
+done
+mkdir -p "$h/.config/glib-2.0/settings" || exit 1
+write_keyfile() {
+  if [ -f "$k" ] && grep -qxF "$g" "$k"; then
+    if sed -n '/^\[org\/gnome\/desktop\/wm\/preferences\]/,/^\[/p' "$k" | grep -q '^button-layout[ ]*='; then
+      sed -i "/^\[org\/gnome\/desktop\/wm\/preferences\]/,/^\[/ s|^button-layout[ ]*=.*|button-layout='$l'|" "$k"
+    else sed -i "/^\[org\/gnome\/desktop\/wm\/preferences\]/a button-layout='$l'" "$k"; fi
+  else printf '%s\nbutton-layout=%s\n' "$g" "'$l'" >> "$k"; fi
+}
+if command -v flock >/dev/null 2>&1; then ( flock -x 9; write_keyfile ) 9>"$k.lock"; else write_keyfile; fi
+)SH");
+}
+
 namespace {
+
+// The window button layout of the desktop theme, e.g. "close,minimize,maximize:" (buttons left of the colon sit on the left).
+// $TAOS_THEME_BIN names the taos-theme command (default: taos-theme on PATH). Empty when it cannot be asked: then nothing is
+// written, and an interim line already in an app's settings.ini stays as it is.
+QString themeButtonLayout(QString *why)
+{
+    QProcess p;
+    p.setProcessChannelMode(QProcess::SeparateChannels);
+    p.start(envOr("TAOS_THEME_BIN", u"taos-theme"_s), {u"export"_s, u"button-layout"_s});
+    if (!p.waitForStarted(3000)) {
+        if (why) *why = u"taos-theme is not available"_s;
+        return {};
+    }
+    p.waitForFinished(5000);
+    const QString l = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+    static const QRegularExpression ok(u"^[a-z,:]*$"_s);
+    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0 || l.isEmpty() || !ok.match(l).hasMatch()) {
+        if (why) *why = u"taos-theme gave no usable button layout"_s;
+        return {};
+    }
+    return l;
+}
 
 // tar from one container straight into another, process to process (no buffering through this program).
 Result copyData(const Engine::Impl *d, const QString &fromCt, const QString &toCt, const QString &home, const QStringList &rels, const QString &appName)
@@ -1869,6 +1923,19 @@ Result Engine::run(const QString &appId, const QStringList &extra)
             }
         }
     }
+    // The window buttons of the desktop theme (which ones, and on which side): GTK, Firefox and Chromium/Electron read
+    // gtk-decoration-layout at start, and the container has no settings portal to ask. Written on every launch, so a new
+    // app and an app after a theme change both get it; `buttonLayoutSync` does the same for apps already running.
+    {
+        // The same backend on every launch of every app (one that sometimes read dconf and sometimes the keyfile would lose
+        // its settings between launches); the container has no dconf database, so nothing is lost by it.
+        a << u"--env"_s << u"GSETTINGS_BACKEND=keyfile"_s;
+        const QString layout = themeButtonLayout(nullptr);
+        if (!layout.isEmpty()) {
+            d->incusRun({u"exec"_s, ct, u"--user"_s, u"1000"_s, u"--group"_s, u"1000"_s, u"--"_s, u"sh"_s, u"-c"_s, gtkLayoutSettingScript(), u"sh"_s,
+                         home, layout});
+        }
+    }
     for (auto it = m.launchEnv.begin(); it != m.launchEnv.end(); ++it)
         a << u"--env"_s << it.key() + u"="_s + it.value().toString();
     a << u"--"_s << m.launchArgv << extra;
@@ -1887,6 +1954,53 @@ Result Engine::run(const QString &appId, const QStringList &extra)
         r.ok = false;
         r.exit = p.exitCode() > 0 && p.exitCode() < 256 ? ExitFailed : ExitFailed;
         r.error = u"%1 exited with code %2"_s.arg(m.name).arg(p.exitCode());
+    }
+    return r;
+}
+
+Result Engine::buttonLayoutSync()
+{
+    QString why;
+    const QString layout = themeButtonLayout(&why);
+    if (layout.isEmpty())
+        return Result::fail(ExitFailed, why);
+    Result r;
+    QJsonArray applied, restart, later, failed;
+    const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
+    for (auto it = apps.begin(); it != apps.end(); ++it) {
+        const QString ct = containerFor(it.value().toObject().value(u"group"_s).toString());
+        bool ok = false, exists = false;
+        const QJsonObject c = d->containerInfo(ct, &exists, &ok);
+        if (!ok || !exists || !ownedGroup(c)) {   // someone else's container, or none: not ours to write into
+            later.append(it.key());
+            continue;
+        }
+        if (c.value(u"status"_s).toString() != u"Running"_s) {
+            later.append(it.key());   // its group is stopped: it is written when the app starts
+            continue;
+        }
+        const QString home = kHomeBase + u"/"_s + it.key();
+        // the app user, not root; one app failing leaves the others written
+        const Proc w = d->incusRun({u"exec"_s, ct, u"--user"_s, u"1000"_s, u"--group"_s, u"1000"_s, u"--"_s, u"sh"_s, u"-c"_s,
+                                    gtkLayoutSettingScript(), u"sh"_s, home, layout});
+        if (!w.ok()) {
+            failed.append(QJsonObject{{u"id"_s, it.key()}, {u"error"_s, (w.err + w.out).trimmed()}});
+            continue;
+        }
+        applied.append(it.key());
+        bool known = false;
+        if (appRunning(d, ct, it.key(), &known) || !known)   // not knowing is not "not running"
+            restart.append(it.key());
+    }
+    r.data[u"layout"_s] = layout;
+    r.data[u"applied"_s] = applied;
+    r.data[u"restart"_s] = restart;
+    r.data[u"at_next_start"_s] = later;
+    r.data[u"failed"_s] = failed;
+    if (!failed.isEmpty()) {
+        r.ok = false;
+        r.exit = ExitFailed;
+        r.error = u"could not write the window buttons for %1 of %2 apps (the others were written)"_s.arg(failed.size()).arg(failed.size() + applied.size());
     }
     return r;
 }

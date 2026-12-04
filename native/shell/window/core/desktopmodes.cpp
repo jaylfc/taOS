@@ -73,7 +73,7 @@ QStringList modeSwitchCommands(const Tree &t, const QString &workspace, const QS
             }
         } else if (mode == QLatin1String("tiling") && w.floating) {
             for (const QString &m : w.marks)
-                if (m == QLatin1String("taos_full") || m == QLatin1String("taos_ftiled") || m.startsWith(QLatin1String("taos_fgeo_")))
+                if (m.startsWith(QLatin1String("taos_full")) || m.startsWith(QLatin1String("taos_ftiled")) || m.startsWith(QLatin1String("taos_fgeo_")))
                     c << at(w.id) + QStringLiteral("unmark ") + Plans::quoted(m);
             c << at(w.id) + QStringLiteral("floating disable");
         }
@@ -202,6 +202,17 @@ QRect placeNewWindow(const Tree &t, const Window &w, const DesktopModes &modes, 
         if (others == 0) r.moveTopLeft(QPoint(a.x() + (a.width() - width) / 2, a.y() + (a.height() - height) / 2));
     }
     return inside(r);
+}
+
+QRect refitSelfResized(const QRect &area, const QRect &have, const QRect &applied) {
+    if (!area.isValid() || !have.isValid()) return have;
+    const int maxW = std::max(1, area.width() * 9 / 10), maxH = std::max(1, area.height() * 9 / 10);
+    QRect r(0, 0, std::min(have.width(), maxW), std::min(have.height(), maxH));
+    if (r.size() == have.size() && area.contains(have)) return have;
+    r.moveCenter(applied.isValid() ? applied.center() : have.center());
+    r.moveLeft(std::clamp(r.x(), area.x(), std::max(area.x(), area.x() + area.width() - r.width())));
+    r.moveTop(std::clamp(r.y(), area.y(), std::max(area.y(), area.y() + area.height() - r.height())));
+    return r;
 }
 
 QSize defaultWindowSize(const QRect &a) {

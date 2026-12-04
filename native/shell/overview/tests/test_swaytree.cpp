@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QtTest>
 
 #include "swaytree.h"
@@ -43,6 +46,45 @@ private slots:
         QCOMPARE(s.focusedConId, editor.conId);
         QCOMPARE(s.focusedWorkspace, QStringLiteral("2"));
         QCOMPARE(s.focusedOutput, QStringLiteral("HEADLESS-1"));
+    }
+    // A minimised window's home and floating state are marks that carry the window id (sway marks are unique across windows);
+    // marks of an older version (no id) still read. With the id ignored a window came back on workspace "7_1" and lost its space.
+    void minimisedHomeFromMarksWithAndWithoutTheWindowId() {
+        const QJsonDocument d = QJsonDocument::fromJson(fixture("tree-focus-editor.json"));
+        QJsonObject root = d.object();
+        const auto addParked = [](QJsonObject *n, int id, const QStringList &marks, auto &&self) -> bool {
+            if (n->value(QLatin1String("name")).toString() == QLatin1String("__i3_scratch")) {
+                QJsonArray fl = n->value(QLatin1String("floating_nodes")).toArray();
+                QJsonObject w { { "id", id }, { "type", "floating_con" }, { "app_id", "parked" }, { "name", "parked" }, { "pid", 7 }, { "focused", false },
+                                { "shell", "xdg_shell" }, { "nodes", QJsonArray() }, { "floating_nodes", QJsonArray() },
+                                { "rect", QJsonObject { { "x", 0 }, { "y", 0 }, { "width", 300 }, { "height", 200 } } } };
+                QJsonArray mk;
+                for (const QString &m : marks) mk.append(m);
+                w["marks"] = mk;
+                fl.append(w);
+                (*n)["floating_nodes"] = fl;
+                return true;
+            }
+            for (const char *k : { "nodes", "floating_nodes" }) {
+                QJsonArray a = n->value(QLatin1String(k)).toArray();
+                for (int i = 0; i < a.size(); ++i) {
+                    QJsonObject c = a.at(i).toObject();
+                    if (self(&c, id, marks, self)) { a[i] = c; (*n)[QLatin1String(k)] = a; return true; }
+                }
+            }
+            return false;
+        };
+        QVERIFY(addParked(&root, 901, { "taos_min_901", "taos_ws_901_7%3a%20web", "taos_mfl_901" }, addParked));
+        QVERIFY(addParked(&root, 902, { "taos_min_902", "taos_ws_web", "taos_mfl" }, addParked));
+        Snapshot s;
+        QString err;
+        QVERIFY2(SwayTree::parse(QJsonDocument(root).toJson(), &s, &err), qPrintable(err));
+        int seen = 0;
+        for (const WinInfo &w : s.windows) {
+            if (w.conId == 901) { ++seen; QCOMPARE(w.workspace, QStringLiteral("7: web")); QVERIFY(w.floating); QVERIFY(w.minimised); }
+            if (w.conId == 902) { ++seen; QCOMPARE(w.workspace, QStringLiteral("web")); QVERIFY(w.floating); }
+        }
+        QCOMPARE(seen, 2);
     }
     void identifiersAreUnique() {
         Snapshot s;

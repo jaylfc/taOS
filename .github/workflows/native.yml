@@ -166,7 +166,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config ccache \
             libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
             libdbus-1-dev libfontconfig1-dev libfreetype-dev libpulse-dev libgl1 libegl1 libxkbcommon0 libfontconfig1 \
-            dbus libglib2.0-bin
+            dbus libglib2.0-bin sway
       - name: Build shell
         run: |
           echo 'struct wl_fixes;' > "$RUNNER_TEMP/shim.h"
@@ -177,6 +177,8 @@ jobs:
       - name: Test shell (ctest, offscreen)
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
+          # test_window_sway drives a real headless sway: here a missing sway is a failure, not a skip
+          export TAOS_TEST_REQUIRE_SWAY=1
           ctest --test-dir build-shell --output-on-failure -j2
 
   apps:

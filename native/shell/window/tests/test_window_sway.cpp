@@ -29,6 +29,9 @@ class TestWindowSway : public QObject {
     QList<QProcess *> m_clients;
     bool m_ready = false;
     bool m_hasBar = false;
+    QList<QProcess *> m_daemons;   // started by startDaemon: stopped after every test, even one that failed half way
+    bool m_dirtyOutput = false;
+    bool m_daemon = false;     // a mode-daemon runs: it settles a new window for up to a second, so wait before moving one
 
     // ---- helpers -----------------------------------------------------------------------------------
     QString runCli(const QStringList &args, int *code = nullptr, int timeoutMs = 10000) {
@@ -111,11 +114,24 @@ class TestWindowSway : public QObject {
         startClient(appId, appId);
         if (!waitFor([&] { return !winByApp(appId).isEmpty(); })) return 0;
         const int id = winByApp(appId).value(QLatin1String("id")).toInt();
+        if (m_daemon) QTest::qWait(1300);
         swaymsg(QStringLiteral("[con_id=%1] floating enable, resize set %2 %3, move absolute position %4 %5").arg(id).arg(at.width()).arg(at.height()).arg(at.x()).arg(at.y()));
         waitFor([&] { return rawTree().find(id) && rawTree().find(id)->rect == at; }, 3000);
         // (a floating window moved by position lands on the shown workspace: send it to its space after placing it)
         if (!workspace.isEmpty()) swaymsg(QStringLiteral("[con_id=%1] move container to workspace \"%2\"").arg(id).arg(workspace));
         return id;
+    }
+    // A client that behaves like a real toolkit (see dummywindow.cpp for the DUMMY options): late resizes, maximise requests, a second map.
+    QProcess *startClient(const QString &appId, const QString &title, const QString &dummy, const QSize &size = QSize(300, 200)) {
+        auto *p = new QProcess(this);
+        QProcessEnvironment e = m_env;
+        e.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
+        e.insert(QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-1"));
+        e.insert(QStringLiteral("DUMMY"), dummy);
+        p->setProcessEnvironment(e);
+        p->start(QStringLiteral(TAOS_WINDOW_DUMMY), {appId, title, QString::number(size.width()), QString::number(size.height())});
+        m_clients << p;
+        return p;
     }
     QProcess *startClient(const QString &appId, const QString &title) {
         auto *p = new QProcess(this);
@@ -132,6 +148,8 @@ private slots:
     void initTestCase() {
         QString sway = qEnvironmentVariable("TAOS_TEST_SWAY");
         if (sway.isEmpty()) sway = QStandardPaths::findExecutable(QStringLiteral("sway"));
+        if ((sway.isEmpty() || !QFile::exists(sway)) && qEnvironmentVariable("TAOS_TEST_REQUIRE_SWAY") == QLatin1String("1"))
+            QFAIL("no sway binary and TAOS_TEST_REQUIRE_SWAY=1: this environment must run the integration test");
         if (sway.isEmpty() || !QFile::exists(sway))
             QSKIP("SKIPPED: no sway binary (set TAOS_TEST_SWAY or install sway); the integration test needs a real compositor");
         m_swayBin = sway;
@@ -142,9 +160,11 @@ private slots:
         m_env = QProcessEnvironment::systemEnvironment();
         m_env.insert(QStringLiteral("XDG_RUNTIME_DIR"), rt);
         m_env.insert(QStringLiteral("WLR_BACKENDS"), QStringLiteral("headless"));
-        m_env.insert(QStringLiteral("WLR_RENDERER"), QStringLiteral("pixman"));
+        // pixman for plain sway; the carried swayfx needs GLES: set WLR_RENDERER (and WLR_RENDER_DRM_DEVICE) to use it.
+        if (!m_env.contains(QStringLiteral("WLR_RENDERER"))) m_env.insert(QStringLiteral("WLR_RENDERER"), QStringLiteral("pixman"));
         m_env.insert(QStringLiteral("WLR_LIBINPUT_NO_DEVICES"), QStringLiteral("1"));
         m_env.insert(QStringLiteral("TAOS_DESKTOP_CONFIG"), m_dir.path() + QStringLiteral("/desktop.json"));
+        m_env.insert(QStringLiteral("TAOS_WINDOW_GEOMETRY"), m_dir.path() + QStringLiteral("/window-geometry.json"));
         m_env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C.UTF-8"));
         m_env.remove(QStringLiteral("WAYLAND_DISPLAY"));
         m_env.remove(QStringLiteral("SWAYSOCK"));
@@ -184,6 +204,21 @@ private slots:
         m_env.insert(QStringLiteral("SWAYSOCK"), m_sock);
         // taos-window needs `swaymsg`-free access only, but Qt clients need the compositor up.
         m_ready = true;
+    }
+
+    // After every test: no helper and no setting of the session left behind for the next one.
+    void cleanup() {
+        for (QProcess *d : std::as_const(m_daemons)) { d->kill(); d->waitForFinished(2000); delete d; }
+        m_daemons.clear();
+        m_daemon = false;
+        if (!m_ready) return;
+        // (windows are not closed here: the first tests hand theirs on to the next ones)
+        if (m_dirtyOutput) {   // a test that changed the bar or the scale
+            swaymsg(QStringLiteral("bar bar-0 mode dock"));
+            swaymsg(QStringLiteral("output HEADLESS-1 scale 1"));
+            swaymsg(QStringLiteral("workspace 1"));
+            m_dirtyOutput = false;
+        }
     }
 
     void cleanupTestCase() {
@@ -237,7 +272,7 @@ private slots:
         const Window *raw = t.find(idOne);
         QVERIFY(raw && raw->inScratchpad);
         QVERIFY2(raw->marks.contains(QStringLiteral("taos_min_%1").arg(idOne)), qPrintable(raw->marks.join(QLatin1Char(','))));
-        QVERIFY(raw->marks.contains(QStringLiteral("taos_ws_1")));
+        QVERIFY(raw->marks.contains(QStringLiteral("taos_ws_%1_1").arg(idOne)));
         // Hidden: not part of any visible workspace.
         // Minimising it again changes nothing.
         QVERIFY(cli({QStringLiteral("minimise"), QString::number(idOne)}));
@@ -657,6 +692,327 @@ private slots:
         QCOMPARE(code, 2);
         cli({QStringLiteral("close"), QString::number(id)});
         QVERIFY(waitFor([&] { return winByApp(QStringLiteral("taos.test.sp")).isEmpty(); }));
+    }
+
+    // ---- where windows open, and what they do after they are mapped -------------------------------------------------
+
+    // The always-on helper behind desktop mode, as the session starts it.
+    QProcess *startDaemon() {
+        cli({QStringLiteral("mode"), QStringLiteral("desktop")});   // an earlier test may have left the workspace tiling
+        auto *d = new QProcess(this);
+        d->setProcessEnvironment(m_env);
+        d->start(QStringLiteral(TAOS_WINDOW_BIN), {QStringLiteral("mode-daemon")});
+        if (!d->waitForStarted()) return nullptr;
+        QTest::qWait(500);
+        m_daemon = true;
+        m_daemons << d;
+        return d;
+    }
+    void stopDaemon(QProcess *d) {
+        m_daemon = false; m_daemons.removeAll(d); d->terminate(); if (!d->waitForFinished(3000)) { d->kill(); d->waitForFinished(); } delete d; }
+    void closeAll(const QStringList &apps) {
+        for (const QString &app : apps) { const int id = winByApp(app).value(QLatin1String("id")).toInt(); if (id) cli({QStringLiteral("close"), QString::number(id)}); }
+        waitFor([&] { return listJson().isEmpty(); });
+    }
+    static QString lastLine(const QString &path) {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) return {};
+        const QList<QByteArray> lines = f.readAll().split('\n');
+        for (int i = lines.size() - 1; i >= 0; --i) if (!lines.at(i).isEmpty()) return QString::fromUtf8(lines.at(i));
+        return {};
+    }
+
+    void aWindowThatResizesItselfAfterMapStaysInsideTheUsableArea() {
+        // Chromium, Electron and GTK apps restore their own size a moment after the first map. The compositor keeps the top
+        // left where it was put, so a window placed for its first size ran off the bottom and right of the screen.
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        const QSize big(usable.width() + 400, usable.height() + 300);
+        startClient(QStringLiteral("taos.late.big"), QStringLiteral("late"), QStringLiteral("resize=700:%1:%2").arg(big.width()).arg(big.height()), QSize(600, 400));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.late.big")).isEmpty(); }));
+        const int id = winByApp(QStringLiteral("taos.late.big")).value(QLatin1String("id")).toInt();
+        QTest::qWait(2500);
+        const QRect r = rawTree().find(id)->rect;
+        QVERIFY2(usable.contains(r), qPrintable(QStringLiteral("outside the usable area: %1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())));
+        QVERIFY2(r.width() <= usable.width() * 9 / 10 && r.height() <= usable.height() * 9 / 10, qPrintable(QStringLiteral("larger than 90 percent: %1x%2").arg(r.width()).arg(r.height())));
+        // a self-resize to a sensible size keeps that size, and the window stays fully visible
+        startClient(QStringLiteral("taos.late.mid"), QStringLiteral("late"), QStringLiteral("resize=700:%1:%2").arg(usable.width() * 8 / 10).arg(usable.height() * 8 / 10), QSize(500, 300));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.late.mid")).isEmpty(); }));
+        const int id2 = winByApp(QStringLiteral("taos.late.mid")).value(QLatin1String("id")).toInt();
+        QTest::qWait(2500);
+        const QRect r2 = rawTree().find(id2)->rect;
+        QVERIFY2(usable.contains(r2), qPrintable(QStringLiteral("mid: outside the usable area: %1,%2 %3x%4").arg(r2.x()).arg(r2.y()).arg(r2.width()).arg(r2.height())));
+        QVERIFY2(qAbs(r2.width() - usable.width() * 8 / 10) <= 4, "a sensible size the app chose is kept");
+        closeAll({QStringLiteral("taos.late.big"), QStringLiteral("taos.late.mid")});
+        stopDaemon(daemon);
+    }
+
+    void anAppThatAsksForItsSavedSizeAfterEveryResizeSettlesAndNeverLoops() {
+        // An Electron app that restores its saved (larger) size after every configure: the helper cutting it down and the app
+        // growing it again must end, not go on moving the window for as long as it is open (it was seen "jumping around").
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        startClient(QStringLiteral("taos.fight"), QStringLiteral("fight"), QStringLiteral("fight=%1:%2").arg(usable.width() + 200).arg(usable.height() + 100), QSize(500, 300));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.fight")).isEmpty(); }));
+        const int id = winByApp(QStringLiteral("taos.fight")).value(QLatin1String("id")).toInt();
+        QElapsedTimer since; since.start();
+        QRect last = rawTree().find(id)->rect;
+        qint64 lastChange = 0;
+        int changes = 0;
+        while (since.elapsed() < 5000) {
+            QTest::qWait(40);
+            const Window *w = rawTree().find(id);
+            if (w && w->rect != last) { last = w->rect; lastChange = since.elapsed(); ++changes; }
+        }
+        QVERIFY2(lastChange <= 1800, qPrintable(QStringLiteral("still moving at %1 ms (%2 changes)").arg(lastChange).arg(changes)));
+        QVERIFY2(changes <= 12, qPrintable(QStringLiteral("%1 changes").arg(changes)));
+        closeAll({QStringLiteral("taos.fight")});
+        stopDaemon(daemon);
+    }
+
+    void aWindowThatMapsTwiceIsPlacedAgain() {
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        startClient(QStringLiteral("taos.twice"), QStringLiteral("twice"), QStringLiteral("twice=900"), QSize(700, 500));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.twice")).isEmpty(); }));
+        QTest::qWait(2500);
+        const QJsonObject w = winByApp(QStringLiteral("taos.twice"));
+        QVERIFY(!w.isEmpty());
+        const QRect r = rawTree().find(w.value(QLatin1String("id")).toInt())->rect;
+        QVERIFY2(usable.contains(r), qPrintable(QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())));
+        QVERIFY2(qAbs(r.center().x() - usable.center().x()) <= 90 && qAbs(r.center().y() - usable.center().y()) <= 90, "centred on the usable area");
+        closeAll({QStringLiteral("taos.twice")});
+        stopDaemon(daemon);
+    }
+
+    void aSecondModeDaemonLeavesAtOnce() {
+        QProcess *first = startDaemon();
+        QVERIFY(first);
+        int code = -1;
+        const QString out = runCli({QStringLiteral("mode-daemon")}, &code, 4000);
+        QCOMPARE(code, 0);                                    // it left by itself (a hang would be -1)
+        QVERIFY2(out.contains(QLatin1String("already running")), qPrintable(out));
+        QCOMPARE(first->state(), QProcess::Running);          // and the first one is untouched
+        stopDaemon(first);
+        QProcess *again = startDaemon();                      // the lock died with it: a new one starts
+        QVERIFY(again);
+        QCOMPARE(again->state(), QProcess::Running);
+        stopDaemon(again);
+    }
+
+    void aMaximisedWindowFollowsTheUsableAreaAndLeavesMaximisedWhenMoved() {
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        swaymsg(QStringLiteral("workspace 1"));
+        const int id = floatingWindow(QStringLiteral("taos.test.follow"), QRect(240, 160, 640, 420));
+        QVERIFY(id > 0);
+        QVERIFY(cli({QStringLiteral("maximise"), QString::number(id)}));
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        QVERIFY(waitFor([&] { return rawTree().find(id)->rect == usable; }));
+        QTest::qWait(2600);                                   // the helper has seen it fitted
+        // the bar changes size: the window follows
+        if (m_hasBar) {
+            m_dirtyOutput = true;
+            swaymsg(QStringLiteral("bar bar-0 mode hide"));   // the reserved space goes: a larger usable area
+            QVERIFY2(waitFor([&] { const QRect u = rawTree().workspace(QStringLiteral("1"))->rect; return u != usable && rawTree().find(id)->rect == u; }, 9000),
+                     qPrintable(QStringLiteral("a maximised window follows the usable area when the bar changes size: usable %1,%2 %3x%4 window %5,%6 %7x%8 marks %9")
+                                .arg(rawTree().workspace(QStringLiteral("1"))->rect.x()).arg(rawTree().workspace(QStringLiteral("1"))->rect.y()).arg(rawTree().workspace(QStringLiteral("1"))->rect.width()).arg(rawTree().workspace(QStringLiteral("1"))->rect.height())
+                                .arg(rawTree().find(id)->rect.x()).arg(rawTree().find(id)->rect.y()).arg(rawTree().find(id)->rect.width()).arg(rawTree().find(id)->rect.height()).arg(rawTree().find(id)->marks.join(QLatin1Char(',')))));
+            swaymsg(QStringLiteral("bar bar-0 mode dock"));
+            QVERIFY(waitFor([&] { return rawTree().find(id)->rect == rawTree().workspace(QStringLiteral("1"))->rect; }, 9000));
+            QTest::qWait(2600);
+        }
+        // a person (or the keyboard, or a tool) moves it: that is the end of maximised, and it stays where it was put
+        const QRect now = rawTree().workspace(QStringLiteral("1"))->rect;
+        swaymsg(QStringLiteral("[con_id=%1] move absolute position %2 %3").arg(id).arg(now.x() + 100).arg(now.y() + 60));
+        QVERIFY2(waitFor([&] { return !win(id).value(QLatin1String("full_size")).toBool(); }, 9000), "a moved window is not maximised any more");
+        QTest::qWait(2500);
+        QCOMPARE(rawTree().find(id)->rect.topLeft(), QPoint(now.x() + 100, now.y() + 60));   // and was never snapped back
+        cli({QStringLiteral("close"), QString::number(id)});
+        QVERIFY(waitFor([&] { return winByApp(QStringLiteral("taos.test.follow")).isEmpty(); }));
+        stopDaemon(daemon);
+    }
+
+    void aPersonsMoveOrResizeIsNotUndone() {
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        startClient(QStringLiteral("taos.person"), QStringLiteral("person"), QString(), QSize(500, 300));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.person")).isEmpty(); }));
+        const int id = winByApp(QStringLiteral("taos.person")).value(QLatin1String("id")).toInt();
+        QTest::qWait(1200);
+        // 1.2 s after it opened the person moves it to a corner and makes it large (inside the area, more than half of it)
+        const QRect want(usable.x() + 20, usable.y() + 20, usable.width() * 7 / 10, usable.height() * 7 / 10);
+        swaymsg(QStringLiteral("[con_id=%1] resize set %2 %3; [con_id=%1] move absolute position %4 %5").arg(id).arg(want.width()).arg(want.height()).arg(want.x()).arg(want.y()));
+        QVERIFY(waitFor([&] { return rawTree().find(id)->rect == want; }, 4000));
+        QTest::qWait(3500);
+        QCOMPARE(rawTree().find(id)->rect, want);
+        closeAll({QStringLiteral("taos.person")});
+        stopDaemon(daemon);
+    }
+
+    void twoMaximisedWindowsKeepTheirOwnRestoreRectangles() {
+        // sway marks are unique across windows: maximising B used to take taos_full and the saved size away from A
+        swaymsg(QStringLiteral("workspace 1"));
+        const QRect ra(200, 150, 640, 420), rb(320, 240, 700, 460);
+        const int a = floatingWindow(QStringLiteral("taos.two.a"), ra);
+        const int b = floatingWindow(QStringLiteral("taos.two.b"), rb);
+        QVERIFY(a > 0 && b > 0);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        QVERIFY(cli({QStringLiteral("maximise"), QString::number(a)}));
+        QVERIFY(cli({QStringLiteral("maximise"), QString::number(b)}));
+        QVERIFY(waitFor([&] { return rawTree().find(a)->rect == usable && rawTree().find(b)->rect == usable; }));
+        QVERIFY(win(a).value(QLatin1String("full_size")).toBool());
+        QVERIFY(win(b).value(QLatin1String("full_size")).toBool());
+        QVERIFY(cli({QStringLiteral("restore"), QString::number(a)}));
+        QVERIFY2(waitFor([&] { return rawTree().find(a)->rect == ra; }), "A goes back to its own rectangle");
+        QVERIFY(win(b).value(QLatin1String("full_size")).toBool());                      // B untouched
+        QVERIFY(cli({QStringLiteral("restore"), QString::number(b)}));
+        QVERIFY2(waitFor([&] { return rawTree().find(b)->rect == rb; }), "B goes back to its own rectangle");
+        closeAll({QStringLiteral("taos.two.a"), QStringLiteral("taos.two.b")});
+    }
+
+    void aWindowOnAHiddenWorkspaceIsLeftAloneUntilItIsShown() {
+        if (!m_hasBar) QSKIP("needs the bar to change the usable area");
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        m_dirtyOutput = true;
+        swaymsg(QStringLiteral("workspace 2"));
+        QVERIFY(waitFor([&] { return rawTree().focusedWorkspace == QLatin1String("2"); }));
+        const int id = floatingWindow(QStringLiteral("taos.hidden"), QRect(200, 150, 640, 420), QStringLiteral("2"));
+        QVERIFY(id > 0);
+        QVERIFY(cli({QStringLiteral("maximise"), QString::number(id)}));
+        const QRect before = rawTree().workspace(QStringLiteral("2"))->rect;
+        QVERIFY(waitFor([&] { return rawTree().find(id)->rect == before; }));
+        QTest::qWait(2600);                                   // seen, fitted
+        swaymsg(QStringLiteral("workspace 1"));               // space 2 is not shown any more
+        QVERIFY(waitFor([&] { return rawTree().focusedWorkspace == QLatin1String("1"); }));
+        swaymsg(QStringLiteral("bar bar-0 mode hide"));       // the usable area grows
+        QTest::qWait(2200);
+        QCOMPARE(rawTree().find(id)->rect.size(), before.size());   // nobody touched the window of the hidden space
+        QVERIFY(win(id).value(QLatin1String("full_size")).toBool());
+        swaymsg(QStringLiteral("workspace 2"));
+        QVERIFY2(waitFor([&] { const QRect u = rawTree().workspace(QStringLiteral("2"))->rect; return u != before && rawTree().find(id)->rect == u; }, 9000),
+                 "it follows the usable area once its space is shown");
+        stopDaemon(daemon);
+    }
+
+    void aKilledDaemonLeavesNoLockBehind() {
+        QProcess *first = startDaemon();
+        QVERIFY(first);
+        first->kill();                                        // SIGKILL: no cleanup runs
+        first->waitForFinished(3000);
+        int code = -1;
+        QProcess second;
+        second.setProcessEnvironment(m_env);
+        second.start(QStringLiteral(TAOS_WINDOW_BIN), {QStringLiteral("mode-daemon")});
+        QVERIFY(second.waitForStarted());
+        QTest::qWait(900);
+        QVERIFY2(second.state() == QProcess::Running, qPrintable(QString::fromUtf8(second.readAllStandardError())));   // it took over: the dead one's lock did not block it
+        second.terminate();
+        second.waitForFinished(3000);
+        Q_UNUSED(code);
+        m_daemons.removeAll(first); delete first;
+    }
+
+    void aSecondOutputGetsItsOwnMaximise() {
+        swaymsg(QStringLiteral("create_output"));
+        QTest::qWait(500);
+        swaymsg(QStringLiteral("workspace 7"));
+        swaymsg(QStringLiteral("move workspace to output HEADLESS-2"));
+        QTest::qWait(300);
+        const int id = floatingWindow(QStringLiteral("taos.out2"), QRect(60, 60, 500, 300), QStringLiteral("7"));
+        QVERIFY(id > 0);
+        const Tree t7 = rawTree();                            // (a Tree is a temporary: keep it while its workspaces are read)
+        QVERIFY(t7.workspace(QStringLiteral("7")));
+        const QString out = t7.workspace(QStringLiteral("7"))->output;
+        QVERIFY2(out != QLatin1String("HEADLESS-1"), "space 7 is on the second output");
+        QVERIFY(cli({QStringLiteral("maximise"), QString::number(id)}));
+        const QRect usable = rawTree().workspace(QStringLiteral("7"))->rect;
+        QVERIFY2(waitFor([&] { return rawTree().find(id)->rect == usable; }), "maximised on its own output's usable area");
+        QCOMPARE(win(id).value(QLatin1String("output")).toString(), out);
+        QVERIFY(cli({QStringLiteral("restore"), QString::number(id)}));
+        closeAll({QStringLiteral("taos.out2")});
+        swaymsg(QStringLiteral("workspace 1"));
+    }
+
+    void ascaledOutputStaysInsideTheUsableArea() {
+        m_dirtyOutput = true;
+        swaymsg(QStringLiteral("output HEADLESS-1 scale 1.5"));
+        QTest::qWait(500);
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        startClient(QStringLiteral("taos.scale"), QStringLiteral("scale"), QStringLiteral("resize=700:%1:%2").arg(usable.width() + 200).arg(usable.height() + 100), QSize(500, 300));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.scale")).isEmpty(); }));
+        QTest::qWait(2800);
+        const QRect r = rawTree().find(winByApp(QStringLiteral("taos.scale")).value(QLatin1String("id")).toInt())->rect;
+        QVERIFY2(usable.contains(r) && r.width() <= usable.width() * 9 / 10, qPrintable(QStringLiteral("%1,%2 %3x%4 in %5x%6").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()).arg(usable.width()).arg(usable.height())));
+        closeAll({QStringLiteral("taos.scale")});
+        stopDaemon(daemon);
+        swaymsg(QStringLiteral("output HEADLESS-1 scale 1"));
+    }
+
+    // ---- the app's own maximise button (needs the carried compositor patch xdg-maximize-request) -----------------------------
+    // Set TAOS_TEST_SWAY_MAXIMIZE_REQUEST=1 when TAOS_TEST_SWAY is the build carrying native/compositor/patches/
+    // swayfx-0.6.1-xdg-maximize-request.patch. Plain sway ignores set_maximized of a floating window.
+    static bool maximiseRequests() { return qEnvironmentVariable("TAOS_TEST_SWAY_MAXIMIZE_REQUEST") == QLatin1String("1"); }
+
+    void anAppsOwnMaximiseButtonMaximisesAndRestoresTheExactRectangle() {
+        if (!maximiseRequests()) QSKIP("needs the carried compositor patch: set TAOS_TEST_SWAY_MAXIMIZE_REQUEST=1");
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        const QString log = m_dir.path() + QStringLiteral("/btn.log");
+        QFile::remove(log);
+        startClient(QStringLiteral("taos.btn"), QStringLiteral("btn"), QStringLiteral("maxafter=1800,unmaxafter=4200,log=") + log, QSize(700, 480));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.btn")).isEmpty(); }));
+        const int id = winByApp(QStringLiteral("taos.btn")).value(QLatin1String("id")).toInt();
+        QTest::qWait(1500);
+        const QRect before = rawTree().find(id)->rect;
+        QVERIFY2(usable.contains(before), "opened inside the usable area");
+        // the button: the window fills the usable area and the client knows it is maximised (it draws its restore icon)
+        QVERIFY2(waitFor([&] { return rawTree().find(id)->rect == usable; }, 5000), "maximise request not honoured");
+        QVERIFY2(waitFor([&] { return lastLine(log).startsWith(QLatin1String("state=maximised")); }, 3000), qPrintable(lastLine(log)));
+        QVERIFY(win(id).value(QLatin1String("full_size")).toBool());
+        // the second press: exactly the old rectangle, and the client knows it is normal again
+        QVERIFY2(waitFor([&] { return rawTree().find(id)->rect == before; }, 6000), "unmaximise request did not restore the exact rectangle");
+        QVERIFY2(waitFor([&] { return lastLine(log).startsWith(QLatin1String("state=normal")); }, 3000), qPrintable(lastLine(log)));
+        QVERIFY(!win(id).value(QLatin1String("full_size")).toBool());
+        closeAll({QStringLiteral("taos.btn")});
+        stopDaemon(daemon);
+    }
+
+    void anAppThatStartsMaximisedAndRepeatedPressesStayConsistent() {
+        if (!maximiseRequests()) QSKIP("needs the carried compositor patch: set TAOS_TEST_SWAY_MAXIMIZE_REQUEST=1");
+        QProcess *daemon = startDaemon();
+        QVERIFY(daemon);
+        const QRect usable = rawTree().workspace(QStringLiteral("1"))->rect;
+        const QString log = m_dir.path() + QStringLiteral("/start.log");
+        QFile::remove(log);
+        // "I was maximised when I closed": the request comes before the first map
+        startClient(QStringLiteral("taos.maxstart"), QStringLiteral("maxstart"), QStringLiteral("maxstart,log=") + log, QSize(700, 480));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.maxstart")).isEmpty(); }));
+        const int id = winByApp(QStringLiteral("taos.maxstart")).value(QLatin1String("id")).toInt();
+        QVERIFY2(waitFor([&] { return rawTree().find(id)->rect == usable; }, 5000), "a window that asks to start maximised is maximised");
+        QVERIFY2(waitFor([&] { return lastLine(log).startsWith(QLatin1String("state=maximised")); }, 3000), qPrintable(lastLine(log)));
+        closeAll({QStringLiteral("taos.maxstart")});
+        // five presses in a row (maximise, restore, ...): the end state of the compositor and of the client agree
+        const QString log2 = m_dir.path() + QStringLiteral("/toggle.log");
+        QFile::remove(log2);
+        startClient(QStringLiteral("taos.toggle"), QStringLiteral("toggle"), QStringLiteral("toggle=900,toggles=5,log=") + log2, QSize(700, 480));
+        QVERIFY(waitFor([&] { return !winByApp(QStringLiteral("taos.toggle")).isEmpty(); }));
+        const int id2 = winByApp(QStringLiteral("taos.toggle")).value(QLatin1String("id")).toInt();
+        QTest::qWait(900 * 5 + 2500);
+        const bool full = win(id2).value(QLatin1String("full_size")).toBool();
+        QVERIFY2(full, "five presses end maximised");                       // odd number of presses
+        QCOMPARE(rawTree().find(id2)->rect, usable);
+        QVERIFY2(lastLine(log2).startsWith(QLatin1String("state=maximised")), qPrintable(lastLine(log2)));
+        closeAll({QStringLiteral("taos.toggle")});
+        stopDaemon(daemon);
     }
 };
 

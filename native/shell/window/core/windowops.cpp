@@ -68,10 +68,10 @@ QString sel(int id) { return QStringLiteral("[con_id=%1] ").arg(id); }
 static bool isMinMark(const QString &m) {
     return m.startsWith(QLatin1String("taos_min_")) || m.startsWith(QLatin1String("taos_at_"))
            || m.startsWith(QLatin1String("taos_ws_")) || m.startsWith(QLatin1String("taos_geo_"))
-           || m == QLatin1String("taos_mfl") || m == QLatin1String("taos_mfs");
+           || m.startsWith(QLatin1String("taos_mfl")) || m.startsWith(QLatin1String("taos_mfs"));
 }
 static bool isFullMark(const QString &m) {
-    return m == QLatin1String("taos_full") || m == QLatin1String("taos_ftiled") || m.startsWith(QLatin1String("taos_fgeo_"));
+    return m.startsWith(QLatin1String("taos_full")) || m.startsWith(QLatin1String("taos_ftiled")) || m.startsWith(QLatin1String("taos_fgeo_"));
 }
 static void unmarkAll(Plan *p, const Window &w, bool (*pred)(const QString &)) {
     for (const QString &m : w.marks) if (pred(m)) p->commands << sel(w.id) + QStringLiteral("unmark ") + quoted(m);
@@ -82,13 +82,15 @@ static void addMark(Plan *p, const Window &w, const QString &mark) {
 
 static void minimiseMarks(Plan *p, const Window &w, qint64 nowMs) {
     addMark(p, w, QStringLiteral("taos_min_%1").arg(w.id));
-    addMark(p, w, QStringLiteral("taos_at_%1").arg(nowMs));
-    if (!w.workspace.isEmpty()) addMark(p, w, QStringLiteral("taos_ws_") + Marks::encodeName(w.workspace));
+    // Sway marks are unique across windows (adding one that exists elsewhere takes it from there), so every mark carries
+    // the id of its window; marks without it (older versions) are still read, and replaced when the window is touched.
+    addMark(p, w, QStringLiteral("taos_at_%1_%2").arg(w.id).arg(nowMs));
+    if (!w.workspace.isEmpty()) addMark(p, w, QStringLiteral("taos_ws_%1_").arg(w.id) + Marks::encodeName(w.workspace));
     if (w.floating) {
-        addMark(p, w, QStringLiteral("taos_mfl"));
-        if (!w.fullscreen && w.rect.isValid()) addMark(p, w, Marks::geometry(QStringLiteral("taos_geo_"), w.rect));
+        addMark(p, w, QStringLiteral("taos_mfl_%1").arg(w.id));
+        if (!w.fullscreen && w.rect.isValid()) addMark(p, w, Marks::geometry(QStringLiteral("taos_geo_%1_").arg(w.id), w.rect));
     }
-    if (w.fullscreen) addMark(p, w, QStringLiteral("taos_mfs"));
+    if (w.fullscreen) addMark(p, w, QStringLiteral("taos_mfs_%1").arg(w.id));
 }
 
 Plan adoptMinimised(const Window &before, const Window &now, qint64 nowMs) {
@@ -183,12 +185,19 @@ Plan maximise(const Window &w, const Tree &t) {
         if (!w.fullSize) return p;
     }
     if (!w.fullSize) {
-        if (!w.floating) addMark(&p, w, QStringLiteral("taos_ftiled"));
-        else addMark(&p, w, Marks::geometry(QStringLiteral("taos_fgeo_"), w.rect));
-        addMark(&p, w, QStringLiteral("taos_full"));
+        unmarkAll(&p, w, isFullMark);   // marks of an older version, without the id
+        if (!w.floating) addMark(&p, w, QStringLiteral("taos_ftiled_%1").arg(w.id));
+        else addMark(&p, w, Marks::geometry(QStringLiteral("taos_fgeo_%1_").arg(w.id), w.rect));
+        addMark(&p, w, QStringLiteral("taos_full_%1").arg(w.id));
         if (!w.floating) p.commands << sel(w.id) + QStringLiteral("floating enable");
     }
     placeAt(&p, w, areaOf(t, ws), hiddenName(ws));
+    return p;
+}
+
+Plan forgetFull(const Window &w) {
+    Plan p;
+    unmarkAll(&p, w, isFullMark);
     return p;
 }
 
@@ -259,7 +268,7 @@ Plan moveToSpace(const Window &w, const Tree &t, const QString &spaceIn) {
         if (!w.taosMinimised) { p.error = QStringLiteral("the window is hidden in the scratchpad; restore it first"); return p; }
         if (w.workspace == space) return p;
         for (const QString &m : w.marks) if (m.startsWith(QLatin1String("taos_ws_"))) p.commands << sel(w.id) + QStringLiteral("unmark ") + quoted(m);
-        addMark(&p, w, QStringLiteral("taos_ws_") + Marks::encodeName(space));
+        addMark(&p, w, QStringLiteral("taos_ws_%1_").arg(w.id) + Marks::encodeName(space));
         return p;
     }
     if (w.workspace == space) return p;
@@ -301,9 +310,9 @@ Plan full(const Window &w, const Tree &t) {
     const Workspace *ws = t.workspace(w.workspace);
     if (!ws || !ws->rect.isValid()) { p.error = QStringLiteral("cannot find the workspace of the window"); return p; }
     const QRect r = areaOf(t, ws);
-    if (!w.floating) addMark(&p, w, QStringLiteral("taos_ftiled"));
-    else addMark(&p, w, Marks::geometry(QStringLiteral("taos_fgeo_"), w.rect));
-    addMark(&p, w, QStringLiteral("taos_full"));
+    if (!w.floating) addMark(&p, w, QStringLiteral("taos_ftiled_%1").arg(w.id));
+    else addMark(&p, w, Marks::geometry(QStringLiteral("taos_fgeo_%1_").arg(w.id), w.rect));
+    addMark(&p, w, QStringLiteral("taos_full_%1").arg(w.id));
     if (!w.floating) p.commands << sel(w.id) + QStringLiteral("floating enable");
     placeAt(&p, w, r, hiddenName(ws));
     return p;

@@ -286,13 +286,20 @@ QString Engine::go(const QString &key) {
     return {};
 }
 
+// A minimised window's home is a mark (taos_ws_<id>_<name>; older versions wrote taos_ws_<name>): drop both forms of the old
+// one and write the new, so sway's unique marks never take it from another window.
+void Engine::retargetHome(int conId, const QString &from, const QString &to) {
+    m_sink->command(QStringLiteral("[con_id=%1] unmark \"taos_ws_%1_%2\"").arg(conId).arg(TaosWin::Marks::encodeName(from)));
+    m_sink->command(QStringLiteral("[con_id=%1] unmark \"taos_ws_%2\"").arg(conId).arg(TaosWin::Marks::encodeName(from)));
+    m_sink->command(QStringLiteral("[con_id=%1] mark --add \"taos_ws_%1_%2\"").arg(conId).arg(TaosWin::Marks::encodeName(to)));
+}
+
 QString Engine::moveWindow(int conId, const QString &key) {
     if (!m_store->has(key)) return QStringLiteral("no such space");
     for (const WinInfo &w : m_snap.windows) {
         if (w.conId != conId) continue;
         if (w.minimised) {   // it comes back to the workspace its mark names: point the mark at the new one
-            m_sink->command(QStringLiteral("[con_id=%1] unmark \"taos_ws_%2\"").arg(conId).arg(TaosWin::Marks::encodeName(w.workspace)));
-            m_sink->command(QStringLiteral("[con_id=%1] mark --add \"taos_ws_%2\"").arg(conId).arg(TaosWin::Marks::encodeName(key)));
+            retargetHome(conId, w.workspace, key);
         } else if (w.workspace != key) {
             m_sink->command(QStringLiteral("[con_id=%1] move container to workspace %2").arg(conId).arg(wsRef(key)));
         }
@@ -321,8 +328,7 @@ QString Engine::remove(const QString &key) {
     for (const WinInfo &w : m_snap.windows) {
         if (w.workspace != key || w.output != out) continue;
         if (w.minimised) {
-            m_sink->command(QStringLiteral("[con_id=%1] unmark \"taos_ws_%2\"").arg(w.conId).arg(TaosWin::Marks::encodeName(key)));
-            m_sink->command(QStringLiteral("[con_id=%1] mark --add \"taos_ws_%2\"").arg(w.conId).arg(TaosWin::Marks::encodeName(neighbour)));
+            retargetHome(w.conId, key, neighbour);
         } else {
             m_sink->command(QStringLiteral("[con_id=%1] move container to workspace %2").arg(w.conId).arg(wsRef(neighbour)));
         }
