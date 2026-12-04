@@ -66,6 +66,8 @@ struct Rig {
         o.audioBackend = &audio;
         o.dbusAddress = busAddress.isEmpty() ? QStringLiteral("unix:path=/nonexistent/taos-test-bus") : busAddress;
         o.useDbus = !busAddress.isEmpty();
+        o.sessionBusAddress = o.dbusAddress;  // never the person's own session bus
+        o.plugins = {path("data/taos/plugins"), path("data/taos/plugin-data"), path("config/taos/plugins.json")};
         o.osRoot = path("root");
         o.storagePath = dir.path();
         ctx = new TaosSettings::SettingsContext(o);

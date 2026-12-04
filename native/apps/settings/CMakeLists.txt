@@ -29,9 +29,13 @@ set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.h ${TAOS_SHELL_DIR}/display/src/swayrunner.h
   ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp
-  ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h)
+  ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h
+  ${TAOS_SHELL_DIR}/plugins/src/pluginmanifest.cpp ${TAOS_SHELL_DIR}/plugins/src/pluginregistry.cpp
+  ${TAOS_SHELL_DIR}/plugins/src/pluginsupervisor.cpp ${TAOS_SHELL_DIR}/plugins/src/pluginfaces.cpp
+  ${TAOS_SHELL_DIR}/plugins/src/pluginmanifest.h ${TAOS_SHELL_DIR}/plugins/src/pluginregistry.h
+  ${TAOS_SHELL_DIR}/plugins/src/pluginsupervisor.h ${TAOS_SHELL_DIR}/plugins/src/pluginfaces.h)
 add_library(settings_engines STATIC ${ENGINE_SOURCES})
-target_include_directories(settings_engines PUBLIC ${TAOS_SHELL_DIR}/display/src ${TAOS_SHELL_DIR}/bar/src)
+target_include_directories(settings_engines PUBLIC ${TAOS_SHELL_DIR}/display/src ${TAOS_SHELL_DIR}/bar/src ${TAOS_SHELL_DIR}/plugins/src)
 target_link_libraries(settings_engines PUBLIC Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE taos_common taos_window_core)
 set_target_properties(settings_engines PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

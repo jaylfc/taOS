@@ -182,6 +182,7 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("youtube"), tr("website"), tr("clone"), tr("account"), tr("sign out"), tr("clear data")});
     set(u"apps.containers", u"apps", tr("Container apps"), tr("Apps installed on the controller."), {tr("docker"), tr("service"), tr("remove")});
     set(u"apps.native", u"apps", tr("taOS apps"), tr("The apps that come with taOS."), {tr("open"), tr("launch")});
+    set(u"apps.plugins", u"apps", tr("Plugins"), tr("Switch off or remove the plugins you installed."), {tr("plugin"), tr("extension"), tr("add-on"), tr("airpods")});
     set(u"about.device", u"about", tr("Device name"), tr("The name this device has on your network."), {tr("hostname")});
     set(u"about.version", u"about", tr("taOS version"), tr("The version of taOS that is running."), {tr("update"), tr("release")});
     set(u"about.hardware", u"about", tr("Hardware"), tr("Processor, memory and storage."), {tr("cpu"), tr("ram"), tr("disk"), tr("gpu")});

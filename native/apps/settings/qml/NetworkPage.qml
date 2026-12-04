@@ -182,6 +182,11 @@ PageBase {
             }
         }
     }
+    // Plugins' own panels for this page (declarative: drawn here in Settings' style).
+    Repeater {
+        model: Settings.plugins.revision >= 0 ? Settings.plugins.settingsFaces("network") : []
+        delegate: PluginPanel { required property var modelData; face: modelData; active: page.shown }
+    }
     Group {
         heading: qsTr("Nearby devices")
         visible: page.bt.switchVisible && page.bt.powered && page.bt.nearbyCount > 0

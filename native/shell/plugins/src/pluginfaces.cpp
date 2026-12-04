@@ -75,14 +75,13 @@ void PluginFace::fetch() {
 }
 
 void PluginFace::onState(const QVariantMap &s) {
-    m_available = true;
     applyState(normalise(s));
 }
 
 void PluginFace::applyState(const QVariantMap &s) {
     const QString oldError = m_state.value(QStringLiteral("error")).toString();
     m_state = s;
-    if (!m_bus.isConnected()) m_available = true;  // fed by hand
+    m_available = true;
     ++m_rev;
     emit stateChanged();
     const QString e = s.value(QStringLiteral("error")).toString();

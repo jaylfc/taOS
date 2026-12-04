@@ -40,7 +40,8 @@ public:
     QVariantMap state() const { return m_state; }
     int revision() const { return m_rev; }
     QString errorText() const { return m_error; }
-    void applyState(const QVariantMap &s);  // screens and tests without an engine
+    // A state as the engine sends it (also: screens and tests without an engine). The face is then available.
+    void applyState(const QVariantMap &s);
 
     Q_INVOKABLE bool matches(const QStringList &uuids, const QString &modalias) const { return m_m.match.matches(uuids, modalias); }
     // Typed reads of the state.
