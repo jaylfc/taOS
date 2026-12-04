@@ -178,6 +178,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});
+    set(u"network.airpods", u"network", tr("AirPods"), tr("Battery, noise control and conversation awareness of connected AirPods."),
+        {tr("airpods"), tr("noise cancelling"), tr("noise cancellation"), tr("transparency"), tr("adaptive"), tr("ear detection")});
     set(u"apps.web", u"apps", tr("Web apps"), tr("Open, rename, clone, clear the data of or remove a web app."),
         {tr("youtube"), tr("website"), tr("clone"), tr("account"), tr("sign out"), tr("clear data")});
     set(u"apps.containers", u"apps", tr("Container apps"), tr("Apps installed on the controller."), {tr("docker"), tr("service"), tr("remove")});

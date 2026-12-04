@@ -5,6 +5,7 @@
 // screenshots without any hardware.
 //   qmlshot <net|audio|display|bar|osd> out.png [--light] [--size 1920x1080] [--reduce-motion]
 //   display only: [--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]
+//   audio only: [--airpods ready|connecting|failed|max] [--pairing] [--ask]
 #include <QDBusConnection>
 #include <QGuiApplication>
 #include <QImage>
@@ -14,6 +15,7 @@
 #include <QTimer>
 #include <QtQml>
 
+#include "airpodsclient.h"
 #include "audio.h"
 #include "battery.h"
 #include "bluezclient.h"
@@ -43,7 +45,7 @@ static void fillAudio(FakeAudioBackend &b) {
                  << prof("output:hdmi-stereo", "Digital Stereo (HDMI) Output", 1, 0, 5900, true);
     AudioCard usb; usb.index = 2; usb.name = "alsa_card.usb-Jabra"; usb.description = "Jabra Evolve 40"; usb.bus = "usb";
     usb.activeProfile = "output:analog-stereo+input:mono-fallback";
-    AudioCard bt; bt.index = 3; bt.name = "bluez_card.AA"; bt.description = "Sony WH-1000XM4"; bt.bus = "bluetooth"; bt.bluetooth = true;
+    AudioCard bt; bt.index = 3; bt.name = "bluez_card.AA_BB_CC_00_00_05"; bt.description = "AirPods Pro"; bt.bus = "bluetooth"; bt.bluetooth = true;
     bt.activeProfile = "a2dp-sink";
     bt.profiles << prof("a2dp-sink", "High Fidelity Playback (A2DP Sink)", 1, 0, 40) << prof("headset-head-unit", "Headset Head Unit (HSP/HFP)", 1, 1, 30);
     AudioCard nv; nv.index = 4; nv.name = "alsa_card.pci-nvidia"; nv.description = "GA104 High Definition Audio Controller"; nv.bus = "pci"; nv.vendor = "NVIDIA Corporation"; nv.activeProfile = "off";
@@ -57,9 +59,9 @@ static void fillAudio(FakeAudioBackend &b) {
              << AudioPort{"analog-output-lineout", "Line Out", "", 80, Avail::Yes};
     sp.activePort = "analog-output-speaker"; sp.volume = 41;
     AudioDevice u = sink(2, "alsa_output.usb-Jabra", "Jabra Evolve 40 Analog Stereo", 2); u.bus = "usb"; u.formFactor = "headset"; u.product = "Jabra Evolve 40";
-    AudioDevice bd = sink(3, "bluez_output.AA", "Sony WH-1000XM4", 3); bd.bus = "bluetooth"; bd.formFactor = "headphone"; bd.volume = 72;
+    AudioDevice bd = sink(3, "bluez_output.AA_BB_CC_00_00_05.1", "AirPods Pro", 3); bd.bus = "bluetooth"; bd.formFactor = "headphone"; bd.volume = 72;
     s.sinks << sp << u << bd;
-    s.defaultSink = "bluez_output.AA";
+    s.defaultSink = "bluez_output.AA_BB_CC_00_00_05.1";
     AudioDevice mic = source(10, "alsa_input.pci-hda", "Built-in Audio Analog Stereo", 1);
     mic.ports << AudioPort{"analog-input-mic", "Microphone", "", 100, Avail::Yes} << AudioPort{"analog-input-front-mic", "Front Microphone", "", 90, Avail::No};
     mic.activePort = "analog-input-mic"; mic.volume = 66;
@@ -117,6 +119,12 @@ int main(int argc, char **argv) {
     bz.addDevice("02", "Sony WH-1000XM4", true, false, -60, 70);
     bz.addDevice("03", "Pixel 8", false, false, -48);
     bz.addDevice("04", "JBL Flip 6", false, false, -66);
+    bz.setKind("02", "audio-headphones", {UUID_A2DP_SINK, UUID_HFP});
+    bz.setKind("04", "audio-card", {UUID_A2DP_SINK});
+    if (a.contains("--airpods")) {
+        bz.addDevice("05", "AirPods Pro", true, true, -40);
+        bz.setKind("05", "audio-headset", {UUID_A2DP_SINK, UUID_HFP, UUID_AAP});
+    }
     fakeBzConn.registerService("org.bluez");
     NmClient nmc(clientConn);
     BluezClient bzc(clientConn);
@@ -133,6 +141,21 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", &nmc);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bzc);
+    // AirPods: a hand-fed engine state (the engine itself is tested in bluetooth/tests).
+    AirPodsClient pods(QDBusConnection(QStringLiteral("none")));
+    if (const int ai = a.indexOf("--airpods"); ai > 0) {
+        const QString st = ai + 1 < a.size() && !a.at(ai + 1).startsWith("--") ? a.at(ai + 1) : QStringLiteral("ready");
+        const bool max = st == "max";
+        QVariantMap m{{"present", true}, {"device", HCI + "/dev_05"}, {"name", max ? "AirPods Max" : "AirPods Pro"},
+                      {"modelName", max ? "AirPods Max" : "AirPods Pro 2"}, {"phase", st == "max" ? "ready" : st},
+                      {"headset", max}, {"left", 80}, {"right", 75}, {"case", -1}, {"headsetLevel", 64},
+                      {"leftCharging", false}, {"rightCharging", true}, {"caseCharging", false}, {"headsetCharging", false},
+                      {"modes", max ? QStringList{"off", "anc", "transparency"} : QStringList{"off", "anc", "transparency", "adaptive"}},
+                      {"mode", "anc"}, {"pendingMode", ""}, {"conversationSupported", !max}, {"conversation", true},
+                      {"earLeft", "in-ear"}, {"earRight", "in-ear"}, {"autoPause", true}, {"error", ""}};
+        pods.applyState(m);
+    }
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "AirPods", &pods);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &host);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
@@ -172,7 +195,12 @@ int main(int argc, char **argv) {
         for (const auto &e : v.errors()) fprintf(stderr, "qml: %s\n", qPrintable(e.toString()));
         return 1;
     }
-    if (what == "audio") { host.setOpen(true, "audio"); QTimer::singleShot(300, [&] { emit ab.meterLevel(0.55); }); }
+    if (what == "audio") {
+        host.setOpen(true, "audio");
+        QTimer::singleShot(300, [&] { emit ab.meterLevel(0.55); });
+        if (a.contains("--pairing")) v.rootObject()->setProperty("pairing", true);
+        if (a.contains("--ask")) QTimer::singleShot(200, [&] { emit bzc.agent()->requested(BluezAgent::Confirm, HCI + "/dev_04", QStringLiteral("482913")); });
+    }
     if (what == "net") host.setOpen(true, "network");
     if (what == "display") host.setOpen(true, "display");
     if (live) v.showFullScreen(); else v.show();

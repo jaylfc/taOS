@@ -9,15 +9,10 @@
 #include <memory>
 
 #include "aapsession.h"
+#include "airpodsbus.h"
 
 class BluezClient;
 class MediaPauser;
-
-namespace AirPodsBus {
-inline QString service() { return QStringLiteral("org.taos.AirPods"); }
-inline QString path() { return QStringLiteral("/org/taos/AirPods"); }
-inline QString iface() { return QStringLiteral("org.taos.AirPods1"); }
-}  // namespace AirPodsBus
 
 // The AirPods engine: the one process that holds the AAP link. It watches BlueZ for a connected
 // pair of AirPods, runs the AAP session with it and offers the state and the settings on the

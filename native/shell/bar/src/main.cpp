@@ -22,6 +22,7 @@
 #include "clock.h"
 #include "displaycontroller.h"
 #include "outputwatcher.h"
+#include "airpodsclient.h"
 #include "bluezclient.h"
 #include "launcher.h"
 #include "menuhost.h"
@@ -138,6 +139,8 @@ int main(int argc, char **argv) {
         netBus = QDBusConnection::connectToBus(qEnvironmentVariable("TAOS_BAR_DBUS_ADDRESS"), QStringLiteral("taos-bar-net"));
     NmClient nm(netBus);
     BluezClient bluez(netBus);
+    // AirPods: battery, noise control and the rest come from the AirPods engine (taos-airpods).
+    AirPodsClient airpods(QDBusConnection::sessionBus());
     // The sound server: TAOS_BAR_PULSE_SERVER (tests, demos) or the user's default.
     PulseBackend pulse(qEnvironmentVariable("TAOS_BAR_PULSE_SERVER"));
     Audio audio(&pulse);
@@ -148,6 +151,7 @@ int main(int argc, char **argv) {
     network.attachNm(&nm);
     nm.start();
     bluez.start();
+    airpods.start();
     Battery battery;
     Launcher launcher;
     launcher.setCommand(p.value(optLauncher));
@@ -168,6 +172,7 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", &nm);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bluez);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "AirPods", &airpods);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);

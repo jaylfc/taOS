@@ -58,6 +58,25 @@ private slots:
         QCOMPARE(vol.first().toMap()["id"].toString(), QStringLiteral("sound.volume"));
         // sections are results too
         QCOMPARE(c->search(QStringLiteral("bluetooth")).first().toMap()["section"].toString(), QStringLiteral("network"));
+        // AirPods settings are found by what people call them
+        QCOMPARE(c->search(QStringLiteral("noise cancelling")).first().toMap()["id"].toString(), QStringLiteral("network.airpods"));
+        QCOMPARE(c->search(QStringLiteral("airpods")).first().toMap()["id"].toString(), QStringLiteral("network.airpods"));
+    }
+    // Settings shows the AirPods engine's state as it arrives, and is quiet without one.
+    void airpodsFollowTheEngine() {
+        Rig rig;
+        AirPodsClient *ap = rig.ctx->airpods();
+        QVERIFY(!ap->present());
+        ap->applyState(QVariantMap{{"present", true}, {"phase", "ready"}, {"name", "Pods"}, {"left", 55}, {"case", -1},
+                                   {"modes", QStringList{"off", "anc", "transparency"}}, {"mode", "transparency"}});
+        QVERIFY(ap->present());
+        QCOMPARE(ap->left(), 55);
+        QCOMPARE(ap->caseLevel(), -1);
+        QCOMPARE(ap->right(), -1);  // not reported: unknown, never 0
+        QCOMPARE(ap->modes().size(), 3);
+        QCOMPARE(AirPodsClient::modeLabel(ap->mode()), QStringLiteral("Transparency"));
+        ap->setMode(QStringLiteral("anc"));  // no engine on this bus: said, not swallowed
+        QTRY_VERIFY(!ap->errorText().isEmpty());
     }
     void pluginSectionsSlotIn() {
         std::unique_ptr<Catalog> c(Catalog::withBuiltins());

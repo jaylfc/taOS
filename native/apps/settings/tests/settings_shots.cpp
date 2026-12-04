@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QtQml/qqml.h>
 #include <QTest>
@@ -53,6 +54,16 @@ int main(int argc, char *argv[])
     QTest::qWait(500);
 
     int failures = 0;
+    // A pair of AirPods, as the AirPods engine would report them (the engine is tested in shell/bluetooth).
+    auto airpods = [&](const QString &phase) {
+        rig.ctx->airpods()->applyState(QVariantMap{
+            {"present", true}, {"device", "/org/bluez/hci0/dev_05"}, {"name", "AirPods Pro"}, {"modelName", "AirPods Pro 2"},
+            {"phase", phase}, {"headset", false}, {"left", 80}, {"right", 75}, {"case", -1}, {"headsetLevel", -1},
+            {"leftCharging", false}, {"rightCharging", true}, {"caseCharging", false}, {"headsetCharging", false},
+            {"modes", QStringList{"off", "anc", "transparency", "adaptive"}}, {"mode", "anc"}, {"pendingMode", ""},
+            {"conversationSupported", true}, {"conversation", true}, {"earLeft", "in-ear"}, {"earRight", "in-ear"},
+            {"autoPause", true}, {"error", ""}});
+    };
     auto shot = [&](const QString &name) {
         QTest::qWait(450);
         const QImage img = w->grabWindow();
@@ -82,6 +93,30 @@ int main(int argc, char *argv[])
         shot(QStringLiteral("display-keep-") + mode);
         c->revert();
     }
+    // AirPods on the network page, at the default size and at the narrowest window (the rows stack).
+    for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
+        rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
+        airpods(QStringLiteral("ready"));
+        rig.ctx->nav()->navigate(QStringLiteral("network"), QStringLiteral("network.airpods"));
+        w->resize(900, 640);
+        shot(QStringLiteral("network-airpods-") + mode);
+        w->resize(640, 900);
+        shot(QStringLiteral("network-airpods-narrow-") + mode);
+        w->resize(900, 640);
+    }
+    airpods(QStringLiteral("connecting"));
+    shot(QStringLiteral("network-airpods-connecting-light"));
+    {
+        bool seen = false;
+        // The page sits in a Loader: walk the visual tree rather than QObject children.
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            if (i->objectName() == QStringLiteral("settingsAirPods") && i->isVisible()) seen = true;
+            for (QQuickItem *c : i->childItems()) walk(c);
+        };
+        walk(w->contentItem());
+        if (!seen) { qWarning("the AirPods group is not on the network page"); ++failures; }
+    }
+    rig.ctx->airpods()->applyState(QVariantMap{{"present", false}});
     rig.ctx->themes()->choose(QStringLiteral("graphite-ice"), QStringLiteral("dark"));
     rig.ctx->nav()->navigate(QStringLiteral("appearance"));
     shot(QStringLiteral("appearance-graphite-ice-dark"));

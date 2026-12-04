@@ -182,6 +182,7 @@ PageBase {
             }
         }
     }
+    AirPodsGroup {}
     Group {
         heading: qsTr("Nearby devices")
         visible: page.bt.switchVisible && page.bt.powered && page.bt.nearbyCount > 0

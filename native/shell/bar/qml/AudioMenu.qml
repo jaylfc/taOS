@@ -8,6 +8,10 @@ import Taos.Bar
 MenuFrame {
     id: root
     title: qsTr("Sound")
+    // "Pair new device" is open: look for devices only while it is.
+    property bool pairing: false
+    onPairingChanged: Bluetooth.setScan(pairing)
+    Component.onDestruction: if (pairing) Bluetooth.setScan(false)
 
     Component.onCompleted: forceActiveFocus()
 
@@ -111,6 +115,165 @@ MenuFrame {
             onActivated: Audio.selectProfile(pd.card, pd.name, true)
             trailing: [ CheckGlyph { visible: pd.active; anchors.verticalCenter: parent.verticalCenter } ]
         }
+    }
+
+    // ---- Bluetooth: paired headphones and speakers, pairing a new one, AirPods ----
+    Rectangle { visible: Bluetooth.switchVisible; width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
+    Item {
+        objectName: "btHeading"
+        visible: Bluetooth.switchVisible
+        width: parent.width
+        height: visible ? 32 : 0
+        Text {
+            anchors.left: parent.left; anchors.leftMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Bluetooth devices")
+            color: Theme.text
+            font.family: root.fontFamily; font.pixelSize: 13; font.weight: Font.Bold
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
+        MenuSwitch {
+            anchors.right: parent.right; anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            label: qsTr("Bluetooth")
+            checked: Bluetooth.powered
+            onToggled: function (on) { Bluetooth.setPowered(on) }
+        }
+    }
+    Text {
+        visible: Bluetooth.switchVisible && !Bluetooth.powered
+        width: parent.width
+        leftPadding: 10; rightPadding: 10; bottomPadding: 6
+        wrapMode: Text.WordWrap
+        text: qsTr("Bluetooth is off. Turn it on to use wireless headphones and speakers.")
+        color: Theme.textSecondary
+        font.family: root.fontFamily; font.pixelSize: 12
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+    Repeater {
+        model: Bluetooth.switchVisible && Bluetooth.powered ? Bluetooth.pairedAudio : null
+        delegate: Column {
+            id: bd
+            required property string path
+            required property string name
+            required property string address
+            required property string icon
+            required property bool connected
+            required property bool busy
+            required property bool airpods
+            required property int battery
+            required property string description
+            // Audio.revision: evaluated again whenever the sound server changes.
+            readonly property bool isOutput: Audio.revision >= 0 && bd.connected && Audio.bluetoothOutputActive(bd.address)
+            readonly property bool showPods: bd.airpods && bd.connected && AirPods.present && AirPods.device === bd.path
+            width: parent.width
+            spacing: 4
+            MenuRow {
+                objectName: "btDevice"
+                title: bd.name
+                subtitle: (bd.busy ? qsTr("Working…") : !bd.connected ? qsTr("Not connected")
+                           : bd.isOutput ? qsTr("Connected, playing sound") : qsTr("Connected"))
+                          + (bd.battery >= 0 && !bd.showPods ? "  ·  " + bd.battery + "%" : "")
+                emphasized: bd.isOutput
+                accessibleName: bd.isOutput ? qsTr("%1, sound output").arg(bd.description) : bd.description
+                accessibleHint: !bd.connected ? qsTr("Press Enter to connect")
+                                : bd.isOutput ? qsTr("Press Delete to disconnect")
+                                : qsTr("Press Enter to play sound here, Delete to disconnect")
+                actionText: bd.connected ? qsTr("Disconnect") : ""
+                onActivated: {
+                    if (bd.busy) return
+                    if (!bd.connected) Bluetooth.connectDevice(bd.path)
+                    else if (!bd.isOutput) Audio.useBluetoothOutput(bd.address)
+                }
+                onActionTriggered: if (!bd.busy) Bluetooth.disconnectDevice(bd.path)
+                DeviceGlyph {
+                    anchors.centerIn: parent
+                    kind: bd.airpods ? "earbuds" : bd.icon === "audio-card" ? "speaker" : "headphones"
+                    color: bd.connected ? Theme.accent : Theme.textSecondary
+                }
+                trailing: [
+                    Spinner { visible: bd.busy; running: bd.busy },
+                    CheckGlyph { visible: bd.isOutput && !bd.busy; anchors.verticalCenter: parent.verticalCenter }
+                ]
+            }
+            AirPodsPanel { objectName: "airpodsPanel"; visible: bd.showPods; width: parent.width }
+        }
+    }
+    Text {
+        visible: Bluetooth.switchVisible && Bluetooth.powered && Bluetooth.pairedAudioCount === 0 && !root.pairing
+        width: parent.width
+        leftPadding: 10; bottomPadding: 2
+        text: qsTr("No wireless headphones or speakers yet")
+        color: Theme.textTertiary
+        font.family: root.fontFamily; font.pixelSize: 12
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+    MenuRow {
+        objectName: "btPairNew"
+        visible: Bluetooth.switchVisible && Bluetooth.powered
+        title: root.pairing ? qsTr("Done") : qsTr("Pair new device…")
+        accessibleHint: root.pairing ? qsTr("Stop looking for devices") : qsTr("Look for headphones and speakers in pairing mode")
+        onActivated: root.pairing = !root.pairing
+        DeviceGlyph { anchors.centerIn: parent; kind: root.pairing ? "bluetooth" : "plus"; color: Theme.textSecondary }
+        trailing: [ Spinner { visible: root.pairing && Bluetooth.discovering; running: visible } ]
+    }
+    Column {
+        visible: root.pairing && Bluetooth.powered
+        width: parent.width
+        spacing: 4
+        BtRequestCard { width: parent.width }
+        Text {
+            width: parent.width
+            leftPadding: 10; rightPadding: 10; bottomPadding: 4
+            wrapMode: Text.WordWrap
+            text: qsTr("Put the device in pairing mode. For AirPods, open the case near this computer and hold the button on the back until the light flashes white.")
+            color: Theme.textSecondary
+            font.family: root.fontFamily; font.pixelSize: 11
+        }
+        Repeater {
+            model: root.pairing ? Bluetooth.nearby : null
+            delegate: MenuRow {
+                id: nd
+                required property string path
+                required property string name
+                required property bool busy
+                required property bool airpods
+                required property string description
+                objectName: "btNearby"
+                title: nd.name
+                subtitle: nd.busy ? qsTr("Pairing…") : qsTr("Not paired")
+                accessibleName: nd.description
+                accessibleHint: qsTr("Press Enter to pair")
+                actionText: qsTr("Pair")
+                actionAlways: true
+                onActivated: if (!nd.busy) Bluetooth.pair(nd.path)
+                onActionTriggered: if (!nd.busy) Bluetooth.pair(nd.path)
+                DeviceGlyph { anchors.centerIn: parent; kind: nd.airpods ? "earbuds" : "bluetooth"; color: Theme.textTertiary }
+                trailing: [ Spinner { visible: nd.busy; running: nd.busy } ]
+            }
+        }
+        Text {
+            visible: Bluetooth.nearbyCount === 0
+            width: parent.width
+            leftPadding: 10; bottomPadding: 4
+            text: qsTr("Looking for devices…")
+            color: Theme.textTertiary
+            font.family: root.fontFamily; font.pixelSize: 12
+        }
+    }
+    Rectangle {
+        visible: Bluetooth.errorText.length > 0
+        width: parent.width
+        height: visible ? btErr.implicitHeight + 16 : 0
+        radius: 8
+        color: Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.14)
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: Bluetooth.errorText
+        Text { id: btErr; anchors.fill: parent; anchors.margins: 8; wrapMode: Text.WordWrap; text: Bluetooth.errorText; color: Theme.text; font.family: root.fontFamily; font.pixelSize: 12 }
+        MouseArea { anchors.fill: parent; onClicked: Bluetooth.clearError() }
     }
 
     Rectangle { visible: Audio.available; width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
@@ -257,4 +420,6 @@ MenuFrame {
     // Spoken, not shown.
     Item { id: live; width: 1; height: 1; Accessible.role: Accessible.StaticText; Accessible.name: "" }
     Connections { target: Audio; function onAnnouncement(t) { MenuHost.announce(live, t) } }
+    Connections { target: Bluetooth; function onAnnouncement(t) { MenuHost.announce(live, t) } }
+    Connections { target: AirPods; function onAnnouncement(t) { MenuHost.announce(live, t) } }
 }

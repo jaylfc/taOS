@@ -56,6 +56,22 @@ Item {
         Rectangle { x: 1.5; y: 8; width: 4; height: 6; radius: 1.5; color: g.color }
         Rectangle { x: 12.5; y: 8; width: 4; height: 6; radius: 1.5; color: g.color }
     }
+    // Earbuds (AirPods): two buds, each with its stem.
+    Item {
+        visible: g.kind === "earbuds"
+        anchors.fill: parent
+        Rectangle { x: 1; y: 1.5; width: 6.5; height: 6.5; radius: 3.25; color: "transparent"; border.width: 1.5; border.color: g.color }
+        Rectangle { x: 5.6; y: 5.5; width: 1.9; height: 9.5; radius: 0.95; color: g.color }
+        Rectangle { x: 10.5; y: 1.5; width: 6.5; height: 6.5; radius: 3.25; color: "transparent"; border.width: 1.5; border.color: g.color }
+        Rectangle { x: 10.5; y: 5.5; width: 1.9; height: 9.5; radius: 0.95; color: g.color }
+    }
+    // Plus: add a device.
+    Item {
+        visible: g.kind === "plus"
+        anchors.fill: parent
+        Rectangle { x: 3; y: 7.25; width: 12; height: 1.5; radius: 0.75; color: g.color }
+        Rectangle { x: 8.25; y: 2; width: 1.5; height: 12; radius: 0.75; color: g.color }
+    }
     // Microphone: a capsule and a stand.
     Item {
         visible: g.kind === "mic"

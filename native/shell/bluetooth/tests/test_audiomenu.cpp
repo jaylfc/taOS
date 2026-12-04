@@ -31,10 +31,23 @@ class TestAudioMenu : public QObject {
     std::unique_ptr<QQuickView> view;
     QPointer<FakeAapTransport> pods_;
 
-    QQuickItem *item(const QString &name) { return view->rootObject()->findChild<QQuickItem *>(name); }
+    // Walks the visual tree: Repeater rows have no QObject parent, so findChildren misses them.
+    static void walk(QQuickItem *i, QList<QQuickItem *> &all) {
+        all << i;
+        for (QQuickItem *c : i->childItems()) walk(c, all);
+    }
+    QList<QQuickItem *> all() {
+        QList<QQuickItem *> a;
+        walk(view->rootObject(), a);
+        return a;
+    }
+    QQuickItem *item(const QString &name) {
+        for (QQuickItem *i : all()) if (i->objectName() == name) return i;
+        return nullptr;
+    }
     QList<QQuickItem *> items(const QString &name) {
         QList<QQuickItem *> out;
-        for (QQuickItem *i : view->rootObject()->findChildren<QQuickItem *>(name)) if (i->isVisible()) out << i;
+        for (QQuickItem *i : all()) if (i->objectName() == name && i->isVisible()) out << i;
         return out;
     }
     void click(QQuickItem *i) {
@@ -90,6 +103,7 @@ private slots:
         QTRY_COMPARE(pods->modelName(), QStringLiteral("AirPods Pro 2"));
 
         view.reset(new QQuickView);
+        view->setResizeMode(QQuickView::SizeRootObjectToView);
         view->resize(900, 1800);
         view->setInitialProperties({{"barHeight", 40}, {"anchorRight", 880.0}});
         view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_BAR_QML_DIR "/AudioMenu.qml")));
@@ -139,7 +153,10 @@ private slots:
         QCOMPARE(item("airpodsLeft")->property("level").toInt(), 80);
         QCOMPARE(item("airpodsRight")->property("charging").toBool(), true);
         QCOMPARE(item("airpodsCase")->property("level").toInt(), 45);
-        QCOMPARE(items("airpodsMode").size(), 4);
+        int chips = 0;
+        for (QQuickItem *i : all())
+            if (i->objectName().startsWith("mode_") && i->isVisible()) ++chips;
+        QCOMPARE(chips, 4);
         QTRY_VERIFY(item("mode_transparency")->property("checked").toBool());
     }
     void pickingAModeReachesTheAirPods() {

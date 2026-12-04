@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "airpodsclient.h"
 
-#include "airpodsservice.h"
+#include "airpodsbus.h"
 #include "dbusutil.h"
 
 AirPodsClient::AirPodsClient(const QDBusConnection &bus, QObject *parent)
@@ -57,6 +57,10 @@ void AirPodsClient::applyState(const QVariantMap &raw) {
 
 void AirPodsClient::callEngine(const QString &method, const QVariant &arg, const QString &okText) {
     clearError();
+    if (!m_bus.isConnected()) {
+        setError(tr("The AirPods engine is not running."));
+        return;
+    }
     dbusutil::call(m_bus, AirPodsBus::service(), AirPodsBus::path(), AirPodsBus::iface(), method, {arg}, this,
                    [this, okText](const QDBusMessage &r) {
                        if (dbusutil::isError(r)) {

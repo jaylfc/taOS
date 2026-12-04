@@ -8,7 +8,7 @@ add_library(taosbt_core STATIC
     src/aapsession.cpp src/aapsession.h
     src/mediapauser.cpp src/mediapauser.h
     src/airpodsservice.cpp src/airpodsservice.h
-    src/airpodsclient.cpp src/airpodsclient.h)
+    src/airpodsclient.cpp src/airpodsclient.h src/airpodsbus.h)
 target_include_directories(taosbt_core PUBLIC src)
 target_link_libraries(taosbt_core PUBLIC taosbar_core Qt6::Core Qt6::DBus)
 

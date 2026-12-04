@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "aboutinfo.h"
+#include "airpodsclient.h"
 #include "audio.h"
 #include "bluezclient.h"
 #include "catalog.h"
@@ -35,7 +36,7 @@ struct Options {
     QString pulseServer;
     QString dbusAddress;                   // empty: the system bus
     QString osRoot, storagePath;
-    bool useDbus = true;
+    bool useDbus = true;                   // false: no BlueZ, no NetworkManager and no AirPods engine
 };
 
 class SettingsContext : public QObject {
@@ -49,6 +50,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *audio READ audioObject CONSTANT)
     Q_PROPERTY(QObject *wifi READ wifiObject CONSTANT)
     Q_PROPERTY(QObject *bluetooth READ bluetoothObject CONSTANT)
+    Q_PROPERTY(QObject *airpods READ airpodsObject CONSTANT)
     Q_PROPERTY(QObject *about READ aboutObject CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts CONSTANT)
 public:
@@ -64,6 +66,7 @@ public:
     Audio *audio() { return m_audio.get(); }
     NmClient *wifi() { return m_nm.get(); }
     BluezClient *bluetooth() { return m_bluez.get(); }
+    AirPodsClient *airpods() { return m_airpods.get(); }
     AboutInfo *about() { return &m_about; }
     Theme *theme() { return &m_theme; }
     Style *style() { return &m_style; }
@@ -78,6 +81,7 @@ public:
     QObject *audioObject() { return m_audio.get(); }
     QObject *wifiObject() { return m_nm.get(); }
     QObject *bluetoothObject() { return m_bluez.get(); }
+    QObject *airpodsObject() { return m_airpods.get(); }
     QObject *aboutObject() { return &m_about; }
 
     // The page that is showing asks for the engines it needs, and lets go when it is hidden.
@@ -102,6 +106,7 @@ private:
     QDBusConnection m_bus;
     std::unique_ptr<NmClient> m_nm;
     std::unique_ptr<BluezClient> m_bluez;
+    std::unique_ptr<AirPodsClient> m_airpods;
     AboutInfo m_about;
     bool m_dbus;
 };

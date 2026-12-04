@@ -448,6 +448,59 @@ pipewire-pulse in a temporary runtime directory and is skipped when those
 tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
+## Bluetooth headphones and AirPods (`shell/bluetooth`)
+
+The sound menu has a "Bluetooth devices" part under the outputs: the paired
+headphones, headsets and speakers (connected first; Enter connects, or makes a
+connected one the sound output; Delete disconnects), a Bluetooth switch, and
+"Pair new device..." which looks for devices only while it is open and answers
+pairing questions (code to confirm, PIN, permission) in the menu. The pairing
+agent is registered only while the sound menu is open. Music or headset
+(A2DP or HFP) is chosen with the "Mode for ..." choice that appears when the
+Bluetooth device is the sound output.
+
+While a pair of AirPods is connected, a panel under its row shows the battery
+of each pod and the case (a part that does not report reads "Not available",
+never 0%), noise control (Off, Noise cancellation, Transparency, and Adaptive
+on models that have it), conversation awareness (on models that have it),
+"Pause when taken out" and Rename. Settings > Network and Bluetooth shows the
+same as an "AirPods" group.
+
+All of it comes from one engine, `taos-airpods daemon`, which owns the AirPods
+link (AAP over L2CAP, PSM 0x1001), watches BlueZ for connected AirPods and
+offers `org.taos.AirPods` (`/org/taos/AirPods`, interface `org.taos.AirPods1`)
+on the session bus. It is started by D-Bus activation the first time the bar
+or Settings asks. The protocol code is derived from LibrePods (GPL-3.0-or-later,
+see `../THIRD-PARTY.md`). Agents and scripts use the same paths:
+
+    taos-airpods status [--json]
+    taos-airpods mode off|anc|transparency|adaptive
+    taos-airpods conversation on|off
+    taos-airpods auto-pause on|off
+    taos-airpods rename "Desk Pods"
+    taos-bluetooth list [--nearby] [--seconds N] [--json]
+    taos-bluetooth pair <address|name> [--yes] [--pin CODE]
+    taos-bluetooth connect|disconnect|forget <address|name>
+
+`taos-bluetooth pair` never accepts a pairing code by itself: it shows the code
+and asks at a terminal, or needs `--yes` once the code has been checked.
+
+Host settings that help (not applied by the install script):
+
+* `/etc/bluetooth/main.conf`, `[General]`: `DeviceID = bluetooth:004C:0000:0000`
+  makes AirPods treat the computer as an Apple device. LibrePods needs it only
+  for the hearing aid features, which taOS does not offer yet; battery, noise
+  control and ear detection do not need it.
+* WirePlumber: `monitor.bluez.properties = { bluez5.dummy-avrcp-player = true }`
+  in `~/.config/wireplumber/wireplumber.conf.d/51-bluez-avrcp.conf`, so the
+  AirPods stem presses (play, pause, skip) reach media players.
+
+Tests: `bluetooth/tests/test_aap` (packet bytes), `test_aapsession` (the
+start-up sequence and settings against an in-memory pair of AirPods, and the
+SEQPACKET transport over a socketpair), `test_airpods` (the engine, the client,
+media pausing and both commands run as programs against a scripted BlueZ on a
+private bus) and `test_audiomenu` (the sound menu driven with the mouse).
+
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 
 Clicking the network icon opens a frosted panel under it (a layer-shell surface
