@@ -33,6 +33,44 @@ private slots:
         a.stepVolume(Audio::kStep);
         QVERIFY(!b.calls.join('|').contains("volume"));
     }
+    // A Bluetooth device is found in the sound server by its address (bluez_card.AA_BB_...).
+    void bluetoothDeviceAsOutput() {
+        FakeAudioBackend b; basic(b);
+        AudioCard bt; bt.index = 7; bt.name = "bluez_card.AA_BB_CC_00_00_03"; bt.description = "Pods"; bt.bus = "bluetooth"; bt.bluetooth = true;
+        bt.activeProfile = "a2dp-sink";
+        bt.profiles << prof("a2dp-sink", "High Fidelity Playback (A2DP Sink)", 1, 0, 40) << prof("headset-head-unit", "Headset Head Unit (HSP/HFP)", 1, 1, 30);
+        b.st.cards << bt;
+        AudioDevice s = sink(3, "bluez_output.AA_BB_CC_00_00_03.1", "Pods", 7); s.bus = "bluetooth";
+        b.st.sinks << s;
+        Audio a(&b);
+        emit b.stateChanged();
+        QVERIFY(a.bluetoothOutputPresent("AA:BB:CC:00:00:03"));
+        QVERIFY(!a.bluetoothOutputActive("AA:BB:CC:00:00:03"));
+        QVERIFY(!a.bluetoothOutputPresent("AA:BB:CC:00:00:09"));
+        const int rev = a.revision();
+        a.useBluetoothOutput("aa:bb:cc:00:00:03");
+        QVERIFY2(b.calls.contains("default sink bluez_output.AA_BB_CC_00_00_03.1"), qPrintable(b.calls.join('|')));
+        QVERIFY(a.bluetoothOutputActive("AA:BB:CC:00:00:03"));
+        QVERIFY(a.revision() > rev);
+        const QVariantList ps = a.bluetoothProfiles("AA:BB:CC:00:00:03");
+        QCOMPARE(ps.size(), 2);
+        QCOMPARE(ps.at(0).toMap().value("label").toString(), QStringLiteral("High quality music"));
+        QVERIFY(ps.at(0).toMap().value("active").toBool());
+        QCOMPARE(ps.at(1).toMap().value("name").toString(), QStringLiteral("headset-head-unit"));
+        QCOMPARE(ps.at(1).toMap().value("card").toUInt(), 7u);
+    }
+    // Connected but its card is switched off: choosing it turns on the music profile first.
+    void bluetoothOutputWithProfileOff() {
+        FakeAudioBackend b; basic(b);
+        AudioCard bt; bt.index = 8; bt.name = "bluez_card.AA_BB_CC_00_00_04"; bt.bus = "bluetooth"; bt.bluetooth = true; bt.activeProfile = "off";
+        bt.profiles << prof("off", "Off", 0, 0, 0) << prof("a2dp-sink", "High Fidelity Playback (A2DP Sink)", 1, 0, 40);
+        b.st.cards << bt;
+        Audio a(&b);
+        emit b.stateChanged();
+        QVERIFY(a.bluetoothOutputPresent("AA:BB:CC:00:00:04"));
+        a.useBluetoothOutput("AA:BB:CC:00:00:04");
+        QVERIFY2(b.calls.contains("profile 8 a2dp-sink"), qPrintable(b.calls.join('|')));
+    }
     void volumeUpUnmutes() {
         FakeAudioBackend b; basic(b);
         Audio a(&b);

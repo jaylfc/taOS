@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// taos-airpods: the AirPods engine (`taos-airpods daemon`, normally started by D-Bus activation)
+// and the command that people and agents use to read and change the AirPods' settings.
+#include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusReply>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QThread>
+#include <cstdio>
+
+#include "airpodsclient.h"
+#include "airpodsservice.h"
+#include "dbusutil.h"
+
+namespace {
+const char *kUsage =
+    "usage: taos-airpods <command>\n"
+    "  status [--json]                      battery, noise control, ear detection and settings\n"
+    "  mode off|anc|transparency|adaptive   change noise control (waits for the AirPods to confirm)\n"
+    "  conversation on|off                  conversation awareness\n"
+    "  auto-pause on|off                    pause media when a pod is taken out\n"
+    "  rename <name>                        rename the AirPods (32 bytes at most)\n"
+    "  daemon                               run the engine (normally started for you)\n"
+    "exit codes: 0 done, 1 refused or failed, 2 engine not running, 3 no AirPods connected, 64 usage\n";
+
+void out(const QString &s) { fprintf(stdout, "%s\n", qUtf8Printable(s)); fflush(stdout); }
+void err(const QString &s) { fprintf(stderr, "taos-airpods: %s\n", qUtf8Printable(s)); }
+
+QVariantMap normalise(const QVariant &v) {
+    QVariantMap s;
+    const QVariantMap raw = dbusutil::toMap(v);
+    for (auto it = raw.cbegin(); it != raw.cend(); ++it) {
+        QVariant x = dbusutil::unwrap(it.value());
+        if (x.metaType() == QMetaType::fromType<QDBusArgument>()) x = qdbus_cast<QStringList>(x.value<QDBusArgument>());
+        s.insert(it.key(), x);
+    }
+    return s;
+}
+
+// GetState. Returns 0, or the exit code to stop with.
+int getState(QDBusInterface &engine, QVariantMap *s) {
+    const QDBusMessage r = engine.call(QStringLiteral("GetState"));
+    if (r.type() == QDBusMessage::ErrorMessage) {
+        err(QStringLiteral("the AirPods engine is not running (%1)").arg(r.errorMessage()));
+        return 2;
+    }
+    *s = normalise(r.arguments().value(0));
+    return 0;
+}
+
+QString pct(const QVariantMap &s, const char *level, const char *charging) {
+    const int l = s.value(QLatin1String(level), -1).toInt();
+    if (l < 0) return QStringLiteral("unknown");
+    return s.value(QLatin1String(charging)).toBool() ? QStringLiteral("%1% charging").arg(l) : QStringLiteral("%1%").arg(l);
+}
+
+void printStatus(const QVariantMap &s) {
+    out(QStringLiteral("%1 (%2): %3").arg(s.value("name").toString(), s.value("modelName").toString(), s.value("phase").toString()));
+    if (s.value("headset").toBool()) out(QStringLiteral("Battery: %1").arg(pct(s, "headsetLevel", "headsetCharging")));
+    else out(QStringLiteral("Battery: left %1, right %2, case %3").arg(pct(s, "left", "leftCharging"), pct(s, "right", "rightCharging"), pct(s, "case", "caseCharging")));
+    const QStringList modes = s.value("modes").toStringList();
+    if (modes.isEmpty()) out(QStringLiteral("Noise control: not on this model"));
+    else out(QStringLiteral("Noise control: %1 (can be: %2)").arg(AirPodsClient::modeLabel(s.value("mode").toString()), modes.join(QStringLiteral(", "))));
+    if (s.value("conversationSupported").toBool())
+        out(QStringLiteral("Conversation awareness: %1").arg(s.value("conversation").toBool() ? "on" : "off"));
+    out(QStringLiteral("Ear: left %1, right %2").arg(s.value("earLeft").toString(), s.value("earRight").toString()));
+    out(QStringLiteral("Pause when a pod is taken out: %1").arg(s.value("autoPause").toBool() ? "on" : "off"));
+    if (!s.value("error").toString().isEmpty()) out(QStringLiteral("Last problem: %1").arg(s.value("error").toString()));
+}
+
+int onOff(const QString &v, bool *on) {
+    if (v == QLatin1String("on")) { *on = true; return 0; }
+    if (v == QLatin1String("off")) { *on = false; return 0; }
+    err(QStringLiteral("say on or off"));
+    return 64;
+}
+}  // namespace
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    const QStringList a = app.arguments().mid(1);
+    const QString cmd = a.value(0);
+    if (cmd.isEmpty() || cmd == QLatin1String("-h") || cmd == QLatin1String("--help")) {
+        fputs(kUsage, cmd.isEmpty() ? stderr : stdout);
+        return cmd.isEmpty() ? 64 : 0;
+    }
+
+    if (cmd == QLatin1String("daemon")) {
+        AirPodsService::Options o;
+        o.system = QDBusConnection::systemBus();
+        o.session = QDBusConnection::sessionBus();
+        AirPodsService svc(o);
+        QString e;
+        if (!svc.start(&e)) { err(e); return 1; }
+        return app.exec();
+    }
+
+    QDBusInterface engine(AirPodsBus::service(), AirPodsBus::path(), AirPodsBus::iface(), QDBusConnection::sessionBus());
+    engine.setTimeout(8000);
+    QVariantMap s;
+    if (const int rc = getState(engine, &s)) return rc;
+
+    if (cmd == QLatin1String("status")) {
+        if (a.contains(QStringLiteral("--json"))) {
+            out(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(s)).toJson(QJsonDocument::Compact)));
+            return s.value("present").toBool() ? 0 : 3;
+        }
+        if (!s.value("present").toBool()) { out(QStringLiteral("No AirPods connected.")); return 3; }
+        printStatus(s);
+        return 0;
+    }
+    if (!s.value("present").toBool()) { err(QStringLiteral("no AirPods connected")); return 3; }
+
+    auto invoke = [&](const QString &method, const QVariant &arg) {
+        const QDBusMessage r = engine.call(method, arg);
+        if (r.type() == QDBusMessage::ErrorMessage) { err(r.errorMessage()); return 1; }
+        return 0;
+    };
+
+    if (cmd == QLatin1String("mode") && a.size() == 2) {
+        if (const int rc = invoke(QStringLiteral("SetNoiseMode"), a.at(1))) return rc;
+        // The AirPods confirm a change by sending it back; the engine says when.
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 6000) {
+            if (const int rc = getState(engine, &s)) return rc;
+            if (s.value("pendingMode").toString().isEmpty()) break;
+            QThread::msleep(100);
+        }
+        if (s.value("mode").toString() != a.at(1).toLower() && !(a.at(1) == QLatin1String("noise-cancellation") && s.value("mode") == "anc")) {
+            err(s.value("error").toString().isEmpty() ? QStringLiteral("the AirPods did not confirm the change") : s.value("error").toString());
+            return 1;
+        }
+        out(QStringLiteral("Noise control: %1").arg(AirPodsClient::modeLabel(s.value("mode").toString())));
+        return 0;
+    }
+    if (cmd == QLatin1String("conversation") && a.size() == 2) {
+        bool on = false;
+        if (const int rc = onOff(a.at(1), &on)) return rc;
+        if (const int rc = invoke(QStringLiteral("SetConversationalAwareness"), on)) return rc;
+        out(QStringLiteral("Conversation awareness: %1").arg(a.at(1)));
+        return 0;
+    }
+    if (cmd == QLatin1String("auto-pause") && a.size() == 2) {
+        bool on = false;
+        if (const int rc = onOff(a.at(1), &on)) return rc;
+        if (const int rc = invoke(QStringLiteral("SetAutoPause"), on)) return rc;
+        out(QStringLiteral("Pause when a pod is taken out: %1").arg(a.at(1)));
+        return 0;
+    }
+    if (cmd == QLatin1String("rename") && a.size() >= 2) {
+        const QString name = a.mid(1).join(QLatin1Char(' '));
+        if (const int rc = invoke(QStringLiteral("Rename"), name)) return rc;
+        out(QStringLiteral("Renamed to %1").arg(name));
+        return 0;
+    }
+    fputs(kUsage, stderr);
+    return 64;
+}

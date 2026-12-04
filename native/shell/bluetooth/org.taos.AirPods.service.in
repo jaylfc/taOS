@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.taos.AirPods
+Exec=@CMAKE_INSTALL_PREFIX@/bin/taos-airpods daemon

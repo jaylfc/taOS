@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The sound menu's Bluetooth and AirPods sections, driven like a person would: the real QML, the
+// real BlueZ client and AirPods engine, a scripted BlueZ and an in-memory pair of AirPods.
+#include <QQuickItem>
+#include <QQuickView>
+#include <QtQml>
+#include <QtTest>
+
+#include "airpodsclient.h"
+#include "airpodsservice.h"
+#include "audio.h"
+#include "bluezclient.h"
+#include "fakeaap.h"
+#include "fakeaudio.h"
+#include "fakebluez.h"
+#include "menuhost.h"
+#include "theme.h"
+
+class TestAudioMenu : public QObject {
+    Q_OBJECT
+    PrivateBus bus;
+    QTemporaryDir dir;
+    Theme theme;
+    std::unique_ptr<FakeBluez> bz;
+    std::unique_ptr<BluezClient> bt;
+    std::unique_ptr<AirPodsService> svc;
+    std::unique_ptr<AirPodsClient> pods;
+    FakeAudioBackend audioBackend;
+    std::unique_ptr<Audio> audio;
+    std::unique_ptr<MenuHost> host;
+    std::unique_ptr<QQuickView> view;
+    QPointer<FakeAapTransport> pods_;
+
+    QQuickItem *item(const QString &name) { return view->rootObject()->findChild<QQuickItem *>(name); }
+    QList<QQuickItem *> items(const QString &name) {
+        QList<QQuickItem *> out;
+        for (QQuickItem *i : view->rootObject()->findChildren<QQuickItem *>(name)) if (i->isVisible()) out << i;
+        return out;
+    }
+    void click(QQuickItem *i) {
+        QVERIFY(i);
+        QVERIFY(i->isVisible());
+        const QPointF c = i->mapToScene(QPointF(i->width() / 2, i->height() / 2));
+        QTest::mouseClick(view.get(), Qt::LeftButton, {}, c.toPoint());
+    }
+
+private slots:
+    void initTestCase() {
+        QVERIFY(bus.start());
+        qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+        auto bzc = bus.connect("bz");
+        bz.reset(new FakeBluez(bzc));
+        bz->addDevice("01", "Keyboard", true, true);
+        bz->setKind("01", "input-keyboard", {UUID_HID});
+        bz->addDevice("02", "Studio Headphones", true, false, -50, 70);
+        bz->setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+        bz->addDevice("03", "Pods", true, true, -40);
+        bz->setKind("03", "audio-headset", {UUID_A2DP_SINK, UUID_HFP, UUID_AAP});
+        bz->addDevice("04", "Speaker", false, false, -60);
+        bz->setKind("04", "audio-card", {UUID_A2DP_SINK});
+        QVERIFY(bzc.registerService(BZ));
+
+        AirPodsService::Options o;
+        o.system = bus.connect("sys");
+        o.session = bus.connect("ses");
+        o.settingsPath = dir.path() + "/airpods.conf";
+        o.transport = [this]() -> AapTransport * { auto *t = new FakeAapTransport; pods_ = t; return t; };
+        o.timeouts.handshake = 100; o.timeouts.features = 100;
+        svc.reset(new AirPodsService(o));
+        QVERIFY(svc->start());
+
+        auto cl = bus.connect("client");
+        bt.reset(new BluezClient(cl));
+        bt->start();
+        pods.reset(new AirPodsClient(bus.connect("podsclient")));
+        pods->start();
+        audioBackend.st.connected = true;
+        audioBackend.st.defaultSink = "a";
+        audioBackend.st.sinks << Fx::sink(1, "a", "Speakers");
+        audio.reset(new Audio(&audioBackend));
+        host.reset(new MenuHost(nullptr, bt.get(), audio.get()));
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", bt.get());
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", audio.get());
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", host.get());
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "AirPods", pods.get());
+        QTRY_COMPARE(bt->pairedAudioCount(), 2);
+        QTRY_COMPARE(pods->phase(), QStringLiteral("ready"));
+        pods_->inject(fakeMetadata("A3048", "Test Pods"));
+        QTRY_COMPARE(pods->modelName(), QStringLiteral("AirPods Pro 2"));
+
+        view.reset(new QQuickView);
+        view->resize(900, 1800);
+        view->setInitialProperties({{"barHeight", 40}, {"anchorRight", 880.0}});
+        view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_BAR_QML_DIR "/AudioMenu.qml")));
+        for (const auto &e : view->errors()) qWarning() << e.toString();
+        QCOMPARE(view->status(), QQuickView::Ready);
+        host->setOpen(true, QStringLiteral("audio"));
+        view->show();
+        QVERIFY(QTest::qWaitForWindowExposed(view.get()));
+    }
+    void cleanupTestCase() {
+        view.reset();
+        host.reset();
+        pods.reset();
+        bt.reset();
+        svc.reset();
+        bz.reset();
+    }
+
+    void listsPairedAudioDevicesOnly() {
+        QTRY_COMPARE(items("btDevice").size(), 2);
+        QStringList titles;
+        for (QQuickItem *i : items("btDevice")) titles << i->property("title").toString();
+        QCOMPARE(titles, (QStringList{"Pods", "Studio Headphones"}));
+        QVERIFY(item("btHeading")->isVisible());
+    }
+    // The menu answers pairing questions while it is open, but does not search until asked.
+    void agentWhileOpenNoSearchUntilAsked() {
+        QTRY_VERIFY(bz->called(AM + ".RegisterAgent"));
+        QVERIFY(!bt->discovering());
+        click(item("btPairNew"));
+        QTRY_VERIFY(bt->discovering());
+        QTRY_COMPARE(items("btNearby").size(), 1);
+        QCOMPARE(items("btNearby").first()->property("title").toString(), QStringLiteral("Speaker"));
+        click(item("btPairNew"));  // Done
+        QTRY_VERIFY(!bt->discovering());
+    }
+    void connectsADevice() {
+        QQuickItem *row = nullptr;
+        for (QQuickItem *i : items("btDevice")) if (i->property("title").toString() == "Studio Headphones") row = i;
+        click(row);
+        QTRY_VERIFY(bz->objs[HCI + "/dev_02"][DV]["Connected"].toBool());
+    }
+    void airPodsPanelShowsBatteryAndModes() {
+        QQuickItem *panel = item("airpodsPanel");
+        QVERIFY(panel);
+        QTRY_VERIFY(panel->isVisible());
+        QCOMPARE(item("airpodsLeft")->property("level").toInt(), 80);
+        QCOMPARE(item("airpodsRight")->property("charging").toBool(), true);
+        QCOMPARE(item("airpodsCase")->property("level").toInt(), 45);
+        QCOMPARE(items("airpodsMode").size(), 4);
+        QTRY_VERIFY(item("mode_transparency")->property("checked").toBool());
+    }
+    void pickingAModeReachesTheAirPods() {
+        click(item("mode_anc"));
+        QTRY_VERIFY(pods_->written.contains(Aap::noiseMode(Aap::NoiseMode::Anc)));
+        QTRY_VERIFY(item("mode_anc")->property("checked").toBool());
+        QVERIFY(!item("mode_transparency")->property("checked").toBool());
+    }
+    void conversationSwitch() {
+        QQuickItem *sw = item("airpodsConversation");
+        QVERIFY(sw && sw->isVisible());
+        QVERIFY(sw->property("checked").toBool());
+        click(sw);
+        QTRY_VERIFY(pods_->written.contains(Aap::conversationalAwareness(false)));
+        QTRY_VERIFY(!sw->property("checked").toBool());
+    }
+    void panelGoesWhenAirPodsDisconnect() {
+        bz->setProp(HCI + "/dev_03", DV, "Connected", false);
+        QTRY_VERIFY(!item("airpodsPanel")->isVisible());
+    }
+    void closingTheMenuLetsGoOfTheAgent() {
+        host->setOpen(false, QStringLiteral("audio"));
+        QTRY_VERIFY(bz->called(AM + ".UnregisterAgent"));
+    }
+};
+QTEST_MAIN(TestAudioMenu)
+#include "test_audiomenu.moc"

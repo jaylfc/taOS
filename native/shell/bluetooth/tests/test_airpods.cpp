@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The AirPods engine end to end, with no radio: a scripted BlueZ and media player on a private bus,
+// an in-memory pair of AirPods, the real engine, the real client the bar and Settings use, and the
+// real taos-airpods and taos-bluetooth commands run as programs against the same bus.
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QtTest>
+
+#include "airpodsclient.h"
+#include "airpodsservice.h"
+#include "fakeaap.h"
+#include "fakebluez.h"
+
+static QByteArray hx(const char *h) { return hexBytes(h); }
+
+// A media player with the MPRIS interface: records Play and Pause.
+class FakePlayer : public FakeTree {
+public:
+    explicit FakePlayer(const QDBusConnection &bus, bool playing) : FakeTree(bus) {
+        const QString P = QStringLiteral("org.mpris.MediaPlayer2.Player");
+        objs[QStringLiteral("/org/mpris/MediaPlayer2")][P] = {{"PlaybackStatus", playing ? "Playing" : "Paused"}};
+        methods[P + ".Pause"] = [this, P](const QDBusMessage &m) { setProp(m.path(), P, "PlaybackStatus", "Paused"); reply(m); };
+        methods[P + ".Play"] = [this, P](const QDBusMessage &m) { setProp(m.path(), P, "PlaybackStatus", "Playing"); reply(m); };
+    }
+};
+
+class TestAirPods : public QObject {
+    Q_OBJECT
+    PrivateBus bus;
+    QTemporaryDir dir;
+    std::unique_ptr<FakeBluez> bz;
+    std::unique_ptr<AirPodsService> svc;
+    std::unique_ptr<AirPodsClient> client;
+    QPointer<FakeAapTransport> pods_;
+    int n = 0;
+    bool failOpen = false;
+
+    void makeBluez() {
+        auto c = bus.connect(QStringLiteral("bz%1").arg(n));
+        bz.reset(new FakeBluez(c));
+        QVERIFY(c.registerService(BZ));
+    }
+    void addPods(bool connected = true) {
+        bz->addDevice("03", "Pods", true, connected, -40, 80);
+        bz->setKind("03", "audio-headset", {UUID_A2DP_SINK, UUID_HFP, UUID_AAP});
+    }
+    void startService() {
+        AirPodsService::Options o;
+        o.system = bus.connect(QStringLiteral("sys%1").arg(n));
+        o.session = bus.connect(QStringLiteral("ses%1").arg(n));
+        o.settingsPath = dir.path() + QStringLiteral("/airpods%1.conf").arg(n);
+        o.transport = [this]() -> AapTransport * {
+            auto *t = new FakeAapTransport;
+            t->failOpen = failOpen;
+            pods_ = t;
+            return t;
+        };
+        o.timeouts.handshake = 150; o.timeouts.features = 150; o.timeouts.renotify = 300; o.timeouts.confirm = 400;
+        o.retryMs = 100; o.retries = 2;
+        svc.reset(new AirPodsService(o));
+        QString err;
+        QVERIFY2(svc->start(&err), qPrintable(err));
+        client.reset(new AirPodsClient(bus.connect(QStringLiteral("cl%1").arg(n))));
+        client->start();
+    }
+    QProcess *run(const QString &bin, const QStringList &args) {
+        auto *p = new QProcess(this);
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), bus.address());
+        env.insert(QStringLiteral("DBUS_SYSTEM_BUS_ADDRESS"), bus.address());
+        env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+        p->setProcessEnvironment(env);
+        p->start(bin, args);
+        return p;
+    }
+    // Runs a command to the end while this process keeps serving the fakes.
+    int finish(QProcess *p, QByteArray *out, QByteArray *errOut = nullptr) {
+        QElapsedTimer t; t.start();
+        while (p->state() != QProcess::NotRunning && t.elapsed() < 20000) QTest::qWait(20);
+        *out = p->readAllStandardOutput();
+        if (errOut) *errOut = p->readAllStandardError();
+        return p->state() == QProcess::NotRunning ? p->exitCode() : -1;
+    }
+
+private slots:
+    void initTestCase() { QVERIFY2(bus.start(), "dbus-daemon"); QVERIFY(dir.isValid()); }
+    void init() { ++n; failOpen = false; }
+    void cleanup() {
+        client.reset();
+        svc.reset();
+        if (bz) bz->bus().unregisterService(BZ);
+        bz.reset();
+    }
+
+    void connectedAirPodsAreFoundAndRead() {
+        makeBluez();
+        addPods();
+        startService();
+        QTRY_VERIFY(client->available());
+        QTRY_VERIFY(client->present());
+        QTRY_COMPARE(client->phase(), QStringLiteral("ready"));
+        QCOMPARE(pods_->openedAddress, QStringLiteral("AA:BB:CC:00:00:03"));
+        QTRY_COMPARE(client->left(), 80);
+        QCOMPARE(client->right(), 75);
+        QCOMPARE(client->rightCharging(), true);
+        QCOMPARE(client->caseLevel(), 45);
+        QCOMPARE(client->mode(), QStringLiteral("transparency"));
+        QCOMPARE(client->name(), QStringLiteral("Pods"));  // BlueZ's name until the AirPods tell theirs
+        pods_->inject(fakeMetadata("A3048", "Test Pods"));
+        QTRY_COMPARE(client->modelName(), QStringLiteral("AirPods Pro 2"));
+        QCOMPARE(client->modes(), (QStringList{"off", "anc", "transparency", "adaptive"}));
+        QVERIFY(client->conversationSupported());
+        QVERIFY(client->conversation());
+        QCOMPARE(client->earLeft(), QStringLiteral("in-ear"));
+        QVERIFY(client->autoPause());
+    }
+    void noAirPodsNoSession() {
+        makeBluez();
+        bz->addDevice("02", "Headphones", true, true);
+        bz->setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+        startService();
+        QTRY_VERIFY(client->available());
+        QTest::qWait(200);
+        QVERIFY(!client->present());
+        QVERIFY(pods_.isNull());
+    }
+    void airPodsConnectingLaterAndLeaving() {
+        makeBluez();
+        addPods(false);
+        startService();
+        QTRY_VERIFY(client->available());
+        QTest::qWait(100);
+        QVERIFY(!client->present());
+        bz->setProp(HCI + "/dev_03", DV, "Connected", true);
+        QTRY_COMPARE(client->phase(), QStringLiteral("ready"));
+        bz->setProp(HCI + "/dev_03", DV, "Connected", false);
+        QTRY_VERIFY(!client->present());
+        QCOMPARE(client->left(), -1);
+    }
+    void modeFromTheFaceReachesTheAirPods() {
+        makeBluez();
+        addPods();
+        startService();
+        QTRY_COMPARE(client->phase(), QStringLiteral("ready"));
+        pods_->inject(fakeMetadata("A3048"));
+        QTRY_VERIFY(client->modes().contains("adaptive"));
+        client->setMode(QStringLiteral("anc"));
+        QTRY_COMPARE(client->mode(), QStringLiteral("anc"));
+        QVERIFY(pods_->written.contains(Aap::noiseMode(Aap::NoiseMode::Anc)));
+        client->setConversation(false);
+        QTRY_VERIFY(!client->conversation());
+        QVERIFY(pods_->written.contains(Aap::conversationalAwareness(false)));
+        QVERIFY(client->errorText().isEmpty());
+    }
+    void unsupportedModeIsAnError() {
+        makeBluez();
+        addPods();
+        startService();
+        QTRY_COMPARE(client->phase(), QStringLiteral("ready"));
+        pods_->inject(fakeMetadata("A2084"));
+        QTRY_COMPARE(client->modelName(), QStringLiteral("AirPods Pro"));
+        QCOMPARE(client->modes(), (QStringList{"off", "anc", "transparency"}));
+        QVERIFY(!client->conversationSupported());
+        client->setMode(QStringLiteral("adaptive"));
+        QTRY_VERIFY(!client->errorText().isEmpty());
+    }
+    void renameSetsTheAliasToo() {
+        makeBluez();
+        addPods();
+        startService();
+        QTRY_COMPARE(client->phase(), QStringLiteral("ready"));
+        client->rename(QStringLiteral("Desk Pods"));
+        QTRY_COMPARE(client->name(), QStringLiteral("Desk Pods"));
+        QVERIFY(pods_->written.contains(Aap::rename(QStringLiteral("Desk Pods"))));
+        QTRY_VERIFY(bz->called("Properties.Set org.bluez.Device1.Alias"));
+        QCOMPARE(bz->lastArgs["Set.Alias"].value(0).toString(), QStringLiteral("Desk Pods"));
+    }
+    void earOutPausesAndInResumes() {
+        makeBluez();
+        addPods();
+        auto pc = bus.connect(QStringLiteral("player%1").arg(n));
+        FakePlayer player(pc, true);
+        QVERIFY(pc.registerService(QStringLiteral("org.mpris.MediaPlayer2.fake%1").arg(n)));
+        auto pc2 = bus.connect(QStringLiteral("idle%1").arg(n));
+        FakePlayer idle(pc2, false);
+        QVERIFY(pc2.registerService(QStringLiteral("org.mpris.MediaPlayer2.idle%1").arg(n)));
+        startService();
+        QTRY_COMPARE(client->phase(), QStringLiteral("ready"));
+        QTRY_COMPARE(client->earLeft(), QStringLiteral("in-ear"));
+        pods_->inject(hx("04 00 04 00 06 00 01 00"));  // one pod out
+        QTRY_VERIFY(player.called("org.mpris.MediaPlayer2.Player.Pause"));
+        QVERIFY(!idle.called("org.mpris.MediaPlayer2.Player.Pause"));
+        pods_->inject(hx("04 00 04 00 06 00 00 00"));  // back in
+        QTRY_VERIFY(player.called("org.mpris.MediaPlayer2.Player.Play"));
+        QVERIFY(!idle.called("org.mpris.MediaPlayer2.Player.Play"));  // only what we paused
+        // Turned off: nothing is paused.
+        client->setAutoPause(false);
+        QTRY_VERIFY(!client->autoPause());
+        const int before = player.count("org.mpris.MediaPlayer2.Player.Pause");
+        pods_->inject(hx("04 00 04 00 06 00 01 00"));
+        QTest::qWait(300);
+        QCOMPARE(player.count("org.mpris.MediaPlayer2.Player.Pause"), before);
+        pc.unregisterService(QStringLiteral("org.mpris.MediaPlayer2.fake%1").arg(n));
+        pc2.unregisterService(QStringLiteral("org.mpris.MediaPlayer2.idle%1").arg(n));
+    }
+    void autoPauseIsRemembered() {
+        makeBluez();
+        startService();
+        QTRY_VERIFY(client->available());
+        client->setAutoPause(false);
+        QTRY_VERIFY(!client->autoPause());
+        client.reset();
+        svc.reset();
+        startService();  // same n: same settings file
+        QTRY_VERIFY(client->available());
+        QVERIFY(!client->autoPause());
+    }
+    void linkThatWillNotOpenIsRetriedThenReported() {
+        makeBluez();
+        addPods();
+        failOpen = true;
+        startService();
+        QTRY_COMPARE(client->phase(), QStringLiteral("failed"));
+        QVERIFY(client->present());
+        QVERIFY(!client->errorText().isEmpty() || !svc->state().value("error").toString().isEmpty());
+    }
+    void secondEngineRefusesToStart() {
+        makeBluez();
+        startService();
+        AirPodsService::Options o;
+        o.system = bus.connect(QStringLiteral("sysB%1").arg(n));
+        o.session = bus.connect(QStringLiteral("sesB%1").arg(n));
+        o.settingsPath = dir.path() + "/b.conf";
+        AirPodsService other(o);
+        QString err;
+        QVERIFY(!other.start(&err));
+        QVERIFY(!err.isEmpty());
+    }
+
+    // ---- the commands, run as programs ----------------------------------
+    void cliStatusAndMode() {
+        makeBluez();
+        addPods();
+        startService();
+        QTRY_COMPARE(client->phase(), QStringLiteral("ready"));
+        pods_->inject(fakeMetadata("A3048", "Test Pods"));
+        QTRY_COMPARE(client->modelName(), QStringLiteral("AirPods Pro 2"));
+        QByteArray out, err;
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"status", "--json"}), &out), 0);
+        const QJsonObject j = QJsonDocument::fromJson(out).object();
+        QCOMPARE(j.value("left").toInt(), 80);
+        QCOMPARE(j.value("mode").toString(), QStringLiteral("transparency"));
+        QCOMPARE(j.value("modelName").toString(), QStringLiteral("AirPods Pro 2"));
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"status"}), &out), 0);
+        QVERIFY2(out.contains("left 80%"), out.constData());
+        QVERIFY2(out.contains("Noise control: Transparency"), out.constData());
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"mode", "anc"}), &out, &err), 0);
+        QVERIFY2(out.contains("Noise cancellation"), (out + err).constData());
+        QCOMPARE(client->mode(), QStringLiteral("anc"));
+        QVERIFY(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"mode", "loud"}), &out, &err) != 0);
+        QVERIFY(err.contains("off, anc, transparency, adaptive"));
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"conversation", "off"}), &out, &err), 0);
+        QTRY_VERIFY(!client->conversation());
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"auto-pause", "off"}), &out, &err), 0);
+        QTRY_VERIFY(!client->autoPause());
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"rename", "Desk Pods"}), &out, &err), 0);
+        QTRY_COMPARE(client->name(), QStringLiteral("Desk Pods"));
+    }
+    void cliWithoutAirPodsOrEngine() {
+        QByteArray out, err;
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"status"}), &out, &err), 2);  // no engine on this bus
+        QVERIFY2(err.contains("not running"), err.constData());
+        makeBluez();
+        startService();
+        QTRY_VERIFY(client->available());
+        QCOMPARE(finish(run(QStringLiteral(TAOS_AIRPODS_BIN), {"status"}), &out, &err), 3);
+        QVERIFY2(out.contains("No AirPods"), out.constData());
+    }
+    void bluetoothCliListConnectDisconnect() {
+        makeBluez();
+        bz->addDevice("01", "Keyboard", true, false);
+        bz->addDevice("02", "Headphones", true, false, -50, 70);
+        bz->setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+        QByteArray out, err;
+        QCOMPARE(finish(run(QStringLiteral(TAOS_BLUETOOTH_BIN), {"list"}), &out, &err), 0);
+        QVERIFY2(out.contains("AA:BB:CC:00:00:02") && out.contains("Headphones") && out.contains("not connected"), out.constData());
+        QCOMPARE(finish(run(QStringLiteral(TAOS_BLUETOOTH_BIN), {"connect", "headphones"}), &out, &err), 0);
+        QVERIFY(bz->objs[HCI + "/dev_02"][DV]["Connected"].toBool());
+        QCOMPARE(finish(run(QStringLiteral(TAOS_BLUETOOTH_BIN), {"list", "--json"}), &out, &err), 0);
+        const QJsonDocument j = QJsonDocument::fromJson(out);
+        QVERIFY2(j.isArray(), out.constData());
+        bool seen = false;
+        for (const auto &v : j.array()) {
+            const QJsonObject o = v.toObject();
+            if (o.value("address").toString() == "AA:BB:CC:00:00:02") {
+                seen = true;
+                QVERIFY(o.value("connected").toBool());
+                QVERIFY(o.value("audio").toBool());
+                QCOMPARE(o.value("battery").toInt(), 70);
+            }
+        }
+        QVERIFY(seen);
+        QCOMPARE(finish(run(QStringLiteral(TAOS_BLUETOOTH_BIN), {"disconnect", "AA:BB:CC:00:00:02"}), &out, &err), 0);
+        QVERIFY(!bz->objs[HCI + "/dev_02"][DV]["Connected"].toBool());
+        QVERIFY(finish(run(QStringLiteral(TAOS_BLUETOOTH_BIN), {"connect", "Nothing Here"}), &out, &err) != 0);
+        QVERIFY2(err.contains("No Bluetooth device"), err.constData());
+    }
+    void bluetoothCliPair() {
+        makeBluez();
+        bz->addDevice("05", "Earbuds", false, false, -50);
+        QByteArray out, err;
+        // Without --yes and with no terminal to ask on, a code is never accepted blindly.
+        int rc = finish(run(QStringLiteral(TAOS_BLUETOOTH_BIN), {"pair", "Earbuds"}), &out, &err);
+        QVERIFY(rc != 0);
+        QVERIFY2((out + err).contains("123 456"), (out + err).constData());
+        QVERIFY(!bz->objs[HCI + "/dev_05"][DV]["Paired"].toBool());
+        rc = finish(run(QStringLiteral(TAOS_BLUETOOTH_BIN), {"pair", "Earbuds", "--yes"}), &out, &err);
+        QVERIFY2(rc == 0, (out + err).constData());
+        QVERIFY(bz->objs[HCI + "/dev_05"][DV]["Paired"].toBool());
+        QVERIFY(bz->objs[HCI + "/dev_05"][DV]["Connected"].toBool());
+        QVERIFY(bz->called(AM + ".UnregisterAgent"));  // the agent does not outlive the command
+    }
+};
+QTEST_MAIN(TestAirPods)
+#include "test_airpods.moc"

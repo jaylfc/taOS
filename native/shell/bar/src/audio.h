@@ -58,6 +58,9 @@ class Audio : public QObject {
     Q_PROPERTY(double micLevel READ micLevel NOTIFY micLevelChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
     Q_PROPERTY(bool menuOpen READ menuOpen NOTIFY menuOpenChanged)
+    // Goes up on every change of the sound server's state: bindings that call the Q_INVOKABLE
+    // Bluetooth queries below read it so that they are evaluated again.
+    Q_PROPERTY(int revision READ revision NOTIFY changed)
 public:
     explicit Audio(AudioBackend *backend, QObject *parent = nullptr);
     bool available() const { return m_b->state().connected; }
@@ -93,6 +96,15 @@ public:
     Q_INVOKABLE void setMenuOpen(bool open);
     Q_INVOKABLE void clearError();
 
+    // A Bluetooth device in the sound server, found by its address ("AA:BB:CC:DD:EE:FF").
+    int revision() const { return m_revision; }
+    Q_INVOKABLE bool bluetoothOutputPresent(const QString &address) const;  // it can play sound now
+    Q_INVOKABLE bool bluetoothOutputActive(const QString &address) const;   // it is the sound output
+    // Make it the sound output (turning its music profile on first when the card is off).
+    Q_INVOKABLE void useBluetoothOutput(const QString &address);
+    // Its music and headset profiles: [{card, name, label, active}], empty unless both exist.
+    Q_INVOKABLE QVariantList bluetoothProfiles(const QString &address) const;
+
     // Keyboard keys (taos-bar volume ...): 5 point steps, never above 100.
     static constexpr int kStep = 5;
     void stepVolume(int delta);
@@ -119,6 +131,7 @@ private:
     QString m_outProfileTitle, m_inProfileTitle;
     double m_mic = 0;
     bool m_menuOpen = false;
+    int m_revision = 0;
     QString m_error;
     QString m_meterSource;
     struct Pending { bool active = false, output = true; quint32 card = kNoIndex; QString profile; } m_pending;

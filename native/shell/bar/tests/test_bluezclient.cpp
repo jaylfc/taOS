@@ -169,6 +169,57 @@ private slots:
         bz->emitSignal("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", {opath(HCI + "/dev_09"), QVariant(QStringList{DV})});
         QTRY_COMPARE(client->nearby()->rowCount(), 0);
     }
+    // The sound menu lists only paired audio devices, and knows which ones are AirPods.
+    void audioDevicesAndAirPods() {
+        makeFake();
+        bz->addDevice("01", "Keyboard", true, true);
+        bz->setKind("01", "input-keyboard", {UUID_HID});
+        bz->addDevice("02", "Headphones", true, false);
+        bz->setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+        bz->addDevice("03", "Pods", true, true, -40, 80);
+        bz->setKind("03", "audio-headset", {UUID_A2DP_SINK, UUID_HFP, UUID_AAP});
+        bz->addDevice("04", "Speaker", true, false);
+        bz->setKind("04", QString(), {UUID_A2DP_SINK});  // no icon: the UUIDs say it plays sound
+        bz->addDevice("05", "Earbuds", false, false, -50);
+        bz->setKind("05", "audio-headphones", {UUID_A2DP_SINK});
+        startClient();
+        QTRY_COMPARE(client->pairedAudio()->rowCount(), 3);
+        QCOMPARE(client->pairedAudioCount(), 3);
+        QCOMPARE(names(client->pairedAudio()), (QStringList{"Pods", "Headphones", "Speaker"}));
+        const QModelIndex pods = client->pairedAudio()->index(0, 0);
+        QVERIFY(pods.data(BtModel::AirPodsRole).toBool());
+        QVERIFY(pods.data(BtModel::AudioRole).toBool());
+        QCOMPARE(pods.data(BtModel::AddressRole).toString(), QStringLiteral("AA:BB:CC:00:00:03"));
+        QVERIFY(!client->pairedAudio()->index(1, 0).data(BtModel::AirPodsRole).toBool());
+        QCOMPARE(client->paired()->rowCount(), 4);  // the network menu still shows everything paired
+        QCOMPARE(client->connectedAirPods(), HCI + "/dev_03");
+    }
+    // An Apple audio device without the AAP UUID listed yet still counts (by its vendor id).
+    void airPodsByModalias() {
+        makeFake();
+        bz->addDevice("06", "Pods", true, true);
+        bz->setKind("06", "audio-headset", {UUID_A2DP_SINK}, QStringLiteral("bluetooth:v004Cp200Ed0B21"));
+        startClient();
+        QTRY_COMPARE(client->pairedAudio()->rowCount(), 1);
+        QVERIFY(client->pairedAudio()->index(0, 0).data(BtModel::AirPodsRole).toBool());
+    }
+    // The sound menu answers pairing questions while open, but looks for devices only when asked.
+    void agentWithoutDiscovery() {
+        makeFake();
+        startClient();
+        QTRY_VERIFY(client->switchVisible());
+        client->setAgent(true);
+        QTRY_VERIFY(bz->called(AM + ".RegisterAgent"));
+        QTest::qWait(100);
+        QVERIFY(!bz->called(AD + ".StartDiscovery"));
+        client->setScan(true);
+        QTRY_VERIFY(client->discovering());
+        client->setScan(false);
+        QTRY_VERIFY(!client->discovering());
+        QVERIFY(!bz->called(AM + ".UnregisterAgent"));
+        client->setAgent(false);
+        QTRY_VERIFY(bz->called(AM + ".UnregisterAgent"));
+    }
     void batteryUpdatesLive() {
         makeFake();
         bz->addDevice("02", "Headphones", true, true, -50, 80);
