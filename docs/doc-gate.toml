@@ -70,6 +70,10 @@ name = "apps"
 when_changed = ["desktop/src/apps/*/**"]
 require_doc = ["README.md"]
 hint = "a desktop app was added or removed"
+# Only fire for genuinely new top-level app directories, not files inside
+# existing apps. The glob matches any file under any app directory, but the
+# rule should only demand a README edit when a new app is added or removed.
+structural_scope = "new_toplevel_dir"
 
 [[rules]]
 name = "routes"
@@ -173,6 +177,11 @@ require_doc = ["docs/RELEASING.md", "docs/runbooks/*.md", "docs/UPDATE_BREAKAGE_
 hint = "update/release machinery changed; review docs/RELEASING.md and the runbooks (or add a Docs-Reviewed trailer explaining why not)"
 
 # The worker README is the operator-facing contract for worker nodes.
+# NOTE: Uses tinyagentos/worker/** which would have the same over-broad-glob
+# shape as the apps rule if subdirectories were added to worker/. Currently
+# the worker/ tree is flat, so no false positives today. If worker components
+# are ever organized into subdirectories, consider adding
+# structural_scope = "new_toplevel_dir" here as well.
 [[rules]]
 name = "worker-readme"
 when_changed = ["tinyagentos/worker/**"]
