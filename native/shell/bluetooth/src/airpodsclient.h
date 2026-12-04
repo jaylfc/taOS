@@ -13,7 +13,7 @@ class AirPodsClient : public QObject {
     Q_PROPERTY(bool available READ available NOTIFY changed)   // the engine is running
     Q_PROPERTY(bool present READ present NOTIFY changed)       // a pair of AirPods is connected
     Q_PROPERTY(QString phase READ phase NOTIFY changed)        // connecting, starting, ready, failed
-    Q_PROPERTY(QString device READ device NOTIFY changed)      // BlueZ object path
+    Q_PROPERTY(QString id READ id NOTIFY changed)              // opaque, stable while connected
     Q_PROPERTY(QString name READ name NOTIFY changed)
     Q_PROPERTY(QString modelName READ modelName NOTIFY changed)
     Q_PROPERTY(bool headset READ headset NOTIFY changed)       // one battery (AirPods Max)
@@ -44,7 +44,7 @@ public:
     bool available() const { return m_available; }
     bool present() const { return b("present"); }
     QString phase() const { return str("phase"); }
-    QString device() const { return str("device"); }
+    QString id() const { return str("id"); }
     QString name() const { return str("name"); }
     QString modelName() const { return str("modelName"); }
     bool headset() const { return b("headset"); }
@@ -70,6 +70,7 @@ public:
     Q_INVOKABLE void setConversation(bool on);
     Q_INVOKABLE void setAutoPause(bool on);
     Q_INVOKABLE void rename(const QString &name);
+    Q_INVOKABLE void retry();  // try the AirPods link again after it gave up
     Q_INVOKABLE void clearError();
     Q_INVOKABLE static QString modeLabel(const QString &mode);
     // "82%, charging" / "unknown": for screen readers.

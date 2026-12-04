@@ -11,12 +11,13 @@ Rectangle {
     width: parent ? parent.width : 320
     height: visible ? cardCol.implicitHeight + 24 : 0
     radius: 10
-    color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.07)
+    color: Theme.raised
     border.width: 1
     border.color: Theme.stroke
     Accessible.role: Accessible.Dialog
     Accessible.name: cardTitle.text
-    onVisibleChanged: if (visible) Qt.callLater(function () { cardDefault.forceActiveFocus() })
+    // The safe answer has the focus: Return or Space on an unexpected request never pairs.
+    onVisibleChanged: if (visible) Qt.callLater(function () { cardCancel.forceActiveFocus() })
     Column {
         id: cardCol
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -24,6 +25,7 @@ Rectangle {
         spacing: 8
         Text {
             id: cardTitle
+            textFormat: Text.PlainText  // a device chooses its own name
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
@@ -74,6 +76,8 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 8
             Rectangle {
+                id: cardCancel
+                objectName: "btRequestCancel"
                 width: 96; height: 28; radius: 14
                 color: cancelTap.pressed ? Theme.pressed : cancelTap.containsMouse || activeFocus ? Theme.hover : "transparent"
                 border.width: 1; border.color: Theme.stroke
@@ -84,6 +88,7 @@ Rectangle {
                 Keys.onReturnPressed: Bluetooth.cancelPairing()
                 Keys.onSpacePressed: Bluetooth.cancelPairing()
                 Text { anchors.centerIn: parent; text: parent.Accessible.name; color: Theme.text; font.family: card.fontFamily; font.pixelSize: 12; font.weight: Font.Medium }
+                Rectangle { anchors.fill: parent; anchors.margins: -2.5; radius: height / 2; color: "transparent"; border.width: 1.5; border.color: Theme.text; opacity: parent.activeFocus ? 0.45 : 0 }
                 MouseArea { id: cancelTap; anchors.fill: parent; hoverEnabled: true; onClicked: Bluetooth.cancelPairing() }
             }
             Rectangle {

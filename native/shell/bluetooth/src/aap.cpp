@@ -208,12 +208,14 @@ Packet parse(const QByteArray &d, const Battery &previous) {
         // then serial numbers and versions, which are not read.
         int pos = kMetadata.size() + 6;
         if (d.size() < pos) return p;
+        // Device-chosen text: control characters go, and at most 64 characters are kept.
         auto next = [&]() {
             const int start = pos;
             while (pos < d.size() && d.at(pos) != '\0') ++pos;
-            const QString s = QString::fromUtf8(d.mid(start, pos - start));
+            QString s = QString::fromUtf8(d.mid(start, pos - start));
             if (pos < d.size()) ++pos;
-            return s;
+            for (QChar &c : s) if (c.category() == QChar::Other_Control || c.category() == QChar::Other_Format) c = QLatin1Char(' ');
+            return s.simplified().left(64);
         };
         p.meta.name = next();
         p.meta.modelNumber = next();

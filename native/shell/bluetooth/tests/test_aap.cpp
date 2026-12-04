@@ -2,6 +2,7 @@
 // The AirPods protocol, byte for byte. Packets are the examples in LibrePods' docs/AAP Definitions.md
 // and its parsers; the metadata packet is made up here (the documented example carries real serial
 // numbers, so it is not copied). No packet here holds a real device identifier.
+#include <QRandomGenerator>
 #include <QtTest>
 
 #include "aap.h"
@@ -130,6 +131,53 @@ private slots:
     void unknownAndEmpty() {
         QCOMPARE(parse(QByteArray()).kind, Kind::Unknown);
         QCOMPARE(parse(hex("04 00 04 00 77 00 01")).kind, Kind::Unknown);
+    }
+    // Every packet above, cut short at every length: never read past the end, never a level outside
+    // 0..100, and a cut battery or ear packet is never taken for a whole one.
+    void truncatedPacketsAreSafe() {
+        QByteArray meta = hex("04 00 04 00 1d 00 02 d5 00 04 00");
+        for (const char *s : {"Test Pods", "A3048", "Apple Inc.", "SERIAL0TEST"}) { meta.append(s); meta.append('\0'); }
+        const QList<QByteArray> fixtures = {
+            hex("04 00 04 00 04 00 03 02 01 64 02 01 04 01 63 01 01 08 01 11 02 01"),
+            hex("04 00 04 00 04 00 03 04 01 50 02 01 02 01 4b 02 01 08 01 00 04 01"),
+            hex("04 00 04 00 04 00 01 01 01 3c 01 01"), hex("04 00 04 00 09 00 0d 02 00 00 00"),
+            hex("04 00 04 00 06 00 00 01"), hex("04 00 04 00 09 00 28 01 00 00 00"), hex("04 00 04 00 4b 00 02 00 01 03"),
+            hex("01 00 04 00 00 00 00 00"), hex("04 00 04 00 2b 00 01 02"), meta};
+        for (const QByteArray &f : fixtures) {
+            const Kind whole = parse(f).kind;
+            for (int n = 0; n < f.size(); ++n) {
+                const Packet p = parse(f.left(n));
+                for (const Cell &c : {p.battery.left, p.battery.right, p.battery.caseCell, p.battery.headset})
+                    QVERIFY(c.level >= -1 && c.level <= 100);
+                if (whole == Kind::Battery || whole == Kind::Ear || whole == Kind::NoiseMode || whole == Kind::ConversationLevel)
+                    QVERIFY2(p.kind != whole, qPrintable(QStringLiteral("%1 cut to %2 bytes").arg(QString::fromLatin1(f.toHex())).arg(n)));
+            }
+        }
+    }
+    // Random bytes, and random bytes behind every known header: no crash, nothing out of range.
+    void randomBytesAreSafe() {
+        QRandomGenerator rng(4242);
+        const QList<QByteArray> heads = {QByteArray(), hex("04 00 04 00 04 00"), hex("04 00 04 00 06 00"), hex("04 00 04 00 09 00"),
+                                         hex("04 00 04 00 1d"), hex("04 00 04 00 4b 00 02 00 01"), hex("01 00 04 00")};
+        for (int i = 0; i < 20000; ++i) {
+            QByteArray b = heads.at(i % heads.size());
+            const int n = int(rng.bounded(40));
+            for (int k = 0; k < n; ++k) b.append(char(rng.bounded(256)));
+            const Packet p = parse(b, Battery());
+            for (const Cell &c : {p.battery.left, p.battery.right, p.battery.caseCell, p.battery.headset})
+                QVERIFY(c.level >= -1 && c.level <= 100);
+            QVERIFY(p.meta.name.size() <= 64);
+            for (const QChar ch : p.meta.name) QVERIFY(ch.category() != QChar::Other_Control);
+        }
+    }
+    void metadataNameIsCleaned() {
+        QByteArray m = hex("04 00 04 00 1d 00 02 d5 00 04 00");
+        m.append("Pods\x1b[31m\x07" + QByteArray(100, 'x'));
+        m.append('\0');
+        const Packet p = parse(m);
+        QCOMPARE(p.kind, Kind::Metadata);
+        QVERIFY(!p.meta.name.contains(QChar(0x1b)));
+        QVERIFY(p.meta.name.size() <= 64);
     }
     void models() {
         const Model pro = modelFor(QStringLiteral("A2084"));

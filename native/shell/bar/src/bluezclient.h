@@ -116,6 +116,7 @@ class BluezClient : public QObject {
     Q_PROPERTY(int nearbyCount READ nearbyCount NOTIFY countsChanged)
     Q_PROPERTY(int requestKind READ requestKind NOTIFY requestChanged)
     Q_PROPERTY(QString requestDevice READ requestDevice NOTIFY requestChanged)
+    Q_PROPERTY(QString requestPath READ requestPath NOTIFY requestChanged)  // the BlueZ object of the asking device
     Q_PROPERTY(QString requestCode READ requestCode NOTIFY requestChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
 public:
@@ -138,6 +139,7 @@ public:
     int nearbyCount() const { return m_nearbyModel.rowCount(); }
     int requestKind() const { return m_reqKind; }
     QString requestDevice() const { return m_reqDevice; }
+    QString requestPath() const { return m_reqPath; }
     QString requestCode() const { return m_reqCode; }
     QString errorText() const { return m_error; }
     BluezAgent *agent() { return &m_agent; }
@@ -193,5 +195,5 @@ private:
     BluezAgent m_agent;
     QString m_agentPath = QStringLiteral("/org/taos/bar/Agent");
     int m_reqKind = 0;
-    QString m_reqDevice, m_reqCode, m_error;
+    QString m_reqDevice, m_reqPath, m_reqCode, m_error;
 };

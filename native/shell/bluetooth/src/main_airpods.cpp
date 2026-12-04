@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// taos-airpods: the AirPods engine (`taos-airpods daemon`, normally started by D-Bus activation)
+// taos-airpods: the AirPods engine (`taos-airpods daemon`, started with the desktop session by taos-shell-session)
 // and the command that people and agents use to read and change the AirPods' settings.
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -24,6 +24,7 @@ const char *kUsage =
     "  conversation on|off                  conversation awareness\n"
     "  auto-pause on|off                    pause media when a pod is taken out\n"
     "  rename <name>                        rename the AirPods (32 bytes at most)\n"
+    "  reconnect                            try the AirPods link again after it gave up\n"
     "  daemon                               run the engine (normally started for you)\n"
     "exit codes: 0 done, 1 refused or failed, 2 engine not running, 3 no AirPods connected, 64 usage\n";
 
@@ -122,7 +123,7 @@ int main(int argc, char **argv) {
     if (!s.value("present").toBool()) { err(QStringLiteral("no AirPods connected")); return 3; }
 
     auto invoke = [&](const QString &method, const QVariant &arg) {
-        const QDBusMessage r = engine.call(method, arg);
+        const QDBusMessage r = arg.isValid() ? engine.call(method, arg) : engine.call(method);
         if (r.type() == QDBusMessage::ErrorMessage) { err(r.errorMessage()); return 1; }
         return 0;
     };
@@ -156,6 +157,11 @@ int main(int argc, char **argv) {
         if (const int rc = onOff(a.at(1), &on)) return rc;
         if (const int rc = invoke(QStringLiteral("SetAutoPause"), on)) return rc;
         out(QStringLiteral("Pause when a pod is taken out: %1").arg(a.at(1)));
+        return 0;
+    }
+    if (cmd == QLatin1String("reconnect") && a.size() == 1) {
+        if (const int rc = invoke(QStringLiteral("Retry"), QVariant())) return rc;
+        out(QStringLiteral("Trying the AirPods again"));
         return 0;
     }
     if (cmd == QLatin1String("rename") && a.size() >= 2) {

@@ -21,6 +21,8 @@
 #   --check-only        validate and stage, install nothing
 #   --without-notifyd   remove taos-notifyd from the session components. Without either flag an install keeps
 #                       whatever the person chose: it stays in TAOS_SHELL_COMPONENTS if it is already there
+#   --without-airpods   do not start the AirPods engine (taos-airpods) with the session; kept as
+#                       TAOS_SHELL_NO_AIRPODS=1 in /etc/taos/shell.env, which later installs and the session honour
 #   --with-notifyd      also start taos-notifyd (the notification server) with the session. Off by default: it has no
 #                       popup yet, so it would take the notification bus name and show the person nothing
 #
@@ -33,7 +35,7 @@
 #                                       gives D-Bus activated services the Wayland session variables)
 #   /etc/taos/sway/config               ONLY the line `$mod+space floating toggle` moves to `$mod+Shift+space`
 #   /etc/taos/shell.env                 TAOS_SHELL_COMPONENTS="taos-bar taos-overview taos-dock taos-launcher taos-frame taos-airpods"
-#                                       (add taos-notifyd with --with-notifyd; off by default until a popup exists)
+#                                       (taos-airpods only when built and not opted out; add taos-notifyd with --with-notifyd; off by default until a popup exists)
 # Backups, timestamped, next to what they back up: <dir>.bak-<stamp> for /opt/taos/shell/bin,
 # /opt/taos/apps/bin and /etc/taos/sway.d, and <file>.bak-<stamp> for the two edited files. The last lines
 # printed are the rollback command.
@@ -48,6 +50,7 @@ apps_builds=""
 apps_libs=""
 check_only=0
 with_notifyd=0   # 1 = add, 0 = leave as it is, -1 = remove
+without_airpods=0
 while [ $# -gt 0 ]; do
     case $1 in
         --root) root=${2:?}; shift 2 ;;
@@ -59,7 +62,8 @@ while [ $# -gt 0 ]; do
         --check-only) check_only=1; shift ;;
         --with-notifyd) with_notifyd=1; shift ;;
         --without-notifyd) with_notifyd=-1; shift ;;
-        -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
+        --without-airpods) without_airpods=1; shift ;;
+        -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
         *) echo "install-desktop: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -83,14 +87,23 @@ shell_bin=$R/opt/taos/shell/bin
 apps_dir=$R/opt/taos/apps
 themes_dir=$R/usr/share/taos/themes
 local_bin=$R/usr/local/bin
-components="taos-bar taos-overview taos-dock taos-launcher taos-frame taos-airpods"
+components="taos-bar taos-overview taos-dock taos-launcher taos-frame"
 # an update must never undo a person's choice: taos-notifyd stays in the line when it is already there
 if [ "$with_notifyd" -eq 0 ] && [ -r "$shell_env" ] &&
     grep -E '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_COMPONENTS=' "$shell_env" | tail -n 1 | grep -Eq '[" ]taos-notifyd([" ]|$)'; then
     with_notifyd=1
 fi
 [ "$with_notifyd" -ne 1 ] || components="$components taos-notifyd"
-pieces="taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-airpods taos-bluetooth"
+pieces="taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups"
+# Installed when the shell build has them (older builds do not): the AirPods engine and the Bluetooth command.
+optional_pieces="taos-airpods taos-bluetooth"
+# The AirPods engine runs with the session unless the person said no: --without-airpods, or
+# TAOS_SHELL_NO_AIRPODS=1 in the environment or already in shell.env. The choice is written to shell.env so the
+# session script (which reads that file) and every later install keep it.
+no_airpods=0
+[ "$without_airpods" -eq 1 ] && no_airpods=1
+[ -n "${TAOS_SHELL_NO_AIRPODS:-}" ] && no_airpods=1
+if [ -r "$shell_env" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_NO_AIRPODS=["]?1' "$shell_env"; then no_airpods=1; fi
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -105,6 +118,13 @@ for p in $pieces; do
     [ -n "$f" ] || die "$p not found under $shell_build (build the shell first)"
     cp "$f" "$stage/bin/$p"
 done
+for p in $optional_pieces; do
+    f=$(find_exe "$shell_build" "$p")
+    [ -n "$f" ] || { echo "install-desktop: $p not built; skipped"; continue; }
+    cp "$f" "$stage/bin/$p"
+    pieces="$pieces $p"
+done
+if [ -x "$stage/bin/taos-airpods" ] && [ "$no_airpods" -eq 0 ]; then components="$components taos-airpods"; fi
 cp "$here/shell/taos-shell-session" "$stage/bin/taos-shell-session"
 cp "$here/shell/window/session/taos-window-session-hook" "$stage/bin/taos-window-session-hook"
 chmod 0755 "$stage"/bin/*
@@ -298,6 +318,10 @@ if grep -Eq '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_COMPONENTS=' "$shell_e
     sed -E "s|^([[:space:]]*(export[[:space:]]+)?)TAOS_SHELL_COMPONENTS=.*\$|\\1TAOS_SHELL_COMPONENTS=\"$components\"|" "$shell_env" >"$stage/shell.env"
 else
     { cat "$shell_env"; echo "TAOS_SHELL_COMPONENTS=\"$components\""; } >"$stage/shell.env"
+fi
+# the person's "no AirPods engine" choice, kept for the session script and later installs
+if [ "$no_airpods" -eq 1 ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_NO_AIRPODS=' "$stage/shell.env"; then
+    echo "TAOS_SHELL_NO_AIRPODS=1" >>"$stage/shell.env"
 fi
 put "$stage/shell.env" "$shell_env" 0644
 

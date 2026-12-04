@@ -402,7 +402,9 @@ void BluezClient::setScan(bool on) {
 QString BluezClient::connectedAirPods() const {
     for (int i = 0; i < m_model.rowCount(); ++i) {
         const QModelIndex x = m_model.index(i);
-        if (x.data(BtModel::ConnectedRole).toBool() && x.data(BtModel::AirPodsRole).toBool()) return x.data(BtModel::PathRole).toString();
+        // Only a pair this computer has paired with: never open the AirPods link to a stranger's device.
+        if (x.data(BtModel::ConnectedRole).toBool() && x.data(BtModel::PairedRole).toBool() && x.data(BtModel::AirPodsRole).toBool())
+            return x.data(BtModel::PathRole).toString();
     }
     return {};
 }
@@ -527,6 +529,7 @@ void BluezClient::respond(bool accept, const QString &value) {
 void BluezClient::onAgentRequest(int kind, const QString &dev, const QString &code) {
     m_reqKind = kind;
     m_reqDevice = nameOf(dev);
+    m_reqPath = dev;
     m_reqCode = code;
     emit requestChanged();
     switch (kind) {

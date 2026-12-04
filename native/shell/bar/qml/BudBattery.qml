@@ -38,7 +38,7 @@ Item {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: cell.known ? cell.level + "%" : qsTr("Not available")
-                color: cell.known ? Theme.text : Theme.textTertiary
+                color: cell.known ? Theme.text : Theme.textSecondary  // tertiary measured 4.46:1 on the light panel
                 font.family: cell.fontFamily
                 font.pixelSize: cell.known ? 13 : 11
                 font.weight: cell.known ? Font.DemiBold : Font.Normal

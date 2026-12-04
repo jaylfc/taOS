@@ -15,6 +15,10 @@
 namespace {
 constexpr int kAfBluetooth = 31;
 constexpr int kBtProtoL2cap = 0;
+constexpr int kSolBluetooth = 274;
+constexpr int kBtSecurity = 4;
+constexpr quint8 kBtSecurityMedium = 2;  // encrypted link (the AirPods are paired with this computer)
+struct BtSecurity { quint8 level; quint8 keySize; };
 struct BdAddr { quint8 b[6]; } __attribute__((packed));
 struct SockaddrL2 {
     sa_family_t l2_family;
@@ -122,6 +126,13 @@ void L2capTransport::open(const QString &address) {
     const int fd = ::socket(kAfBluetooth, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, kBtProtoL2cap);
     if (fd < 0) {
         const QString why = errnoText(errno);
+        QMetaObject::invokeMethod(this, [this, why] { emit failed(why); }, Qt::QueuedConnection);
+        return;
+    }
+    const BtSecurity sec{kBtSecurityMedium, 0};
+    if (::setsockopt(fd, kSolBluetooth, kBtSecurity, &sec, sizeof sec) < 0) {
+        const QString why = errnoText(errno);
+        ::close(fd);
         QMetaObject::invokeMethod(this, [this, why] { emit failed(why); }, Qt::QueuedConnection);
         return;
     }

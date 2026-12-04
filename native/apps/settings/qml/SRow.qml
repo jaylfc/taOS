@@ -45,6 +45,7 @@ Item {
             Txt {
                 Layout.fillWidth: true
                 text: row.title
+                textFormat: Text.PlainText
                 color: row.unavailable ? TaosStyle.textTertiary : TaosStyle.text
                 Accessible.ignored: true
             }
@@ -52,6 +53,7 @@ Item {
                 Layout.fillWidth: true
                 visible: text.length > 0
                 text: row.note.length ? row.note : row.description
+                textFormat: Text.PlainText
                 font.pixelSize: 12
                 color: TaosStyle.textSecondary
                 Accessible.ignored: true

@@ -27,6 +27,7 @@ const char *kUsage =
 
 void out(const QString &s) { fprintf(stdout, "%s\n", qUtf8Printable(s)); fflush(stdout); }
 void err(const QString &s) { fprintf(stderr, "taos-bluetooth: %s\n", qUtf8Printable(s)); }
+QString clean(QString s);
 
 // Runs the event loop until `done` says so or the time is up. True if done.
 bool waitFor(const std::function<bool()> &done, int ms) {
@@ -66,7 +67,7 @@ QJsonObject toJson(const BtEntry &e) {
     QJsonObject o;
     o[QStringLiteral("path")] = e.path;
     o[QStringLiteral("address")] = e.address;
-    o[QStringLiteral("name")] = e.name;
+    o[QStringLiteral("name")] = clean(e.name);
     o[QStringLiteral("paired")] = e.paired;
     o[QStringLiteral("connected")] = e.connected;
     o[QStringLiteral("battery")] = e.battery >= 0 ? QJsonValue(e.battery) : QJsonValue();
@@ -82,12 +83,24 @@ QString line(const BtEntry &e) {
     if (e.battery >= 0) p << QStringLiteral("battery %1%").arg(e.battery);
     if (e.isAirPods()) p << QStringLiteral("AirPods");
     else if (e.isAudio()) p << QStringLiteral("audio");
-    return QStringLiteral("%1  %2  (%3)").arg(e.address, e.name, p.join(QStringLiteral(", ")));
+    return QStringLiteral("%1  %2  (%3)").arg(e.address, clean(e.name), p.join(QStringLiteral(", ")));
 }
 
-// Answers a pairing question: --yes, --pin, a person at a terminal, or no.
-void answer(BluezClient &bt, bool yes, const QString &pin) {
-    const QString dev = bt.requestDevice(), code = bt.requestCode();
+// Strips control characters (and so terminal escapes) from a name a device chose for itself.
+QString clean(QString s) {
+    for (QChar &c : s) if (c.category() == QChar::Other_Control || c.category() == QChar::Other_Format) c = QLatin1Char(' ');
+    return s.simplified();
+}
+
+// Answers a pairing question: --yes, --pin, a person at a terminal, or no. Only the device being paired
+// (`target`) is ever answered yes; any other device that asks while the agent is up is refused.
+void answer(BluezClient &bt, bool yes, const QString &pin, const QString &target) {
+    const QString dev = clean(bt.requestDevice()), code = bt.requestCode();
+    if (target.isEmpty() || bt.requestPath() != target) {
+        err(QStringLiteral("Refused a pairing request from %1: it is not the device being paired.").arg(dev));
+        bt.respond(false);
+        return;
+    }
     switch (bt.requestKind()) {
     case BluezAgent::DisplayPasskey:
     case BluezAgent::DisplayPin:
@@ -108,6 +121,7 @@ void answer(BluezClient &bt, bool yes, const QString &pin) {
     }
     case BluezAgent::Confirm:
     case BluezAgent::Authorize: {
+        // --yes accepts only a code that has just been printed, for the device that was named.
         const bool confirm = bt.requestKind() == BluezAgent::Confirm;
         if (confirm) out(QStringLiteral("Pairing code for %1: %2").arg(dev, spaced(code)));
         bool ok = yes;
@@ -181,15 +195,15 @@ int main(int argc, char **argv) {
     if (cmd == QLatin1String("pair")) {
         if (!bt.powered()) { err(bt.message()); return 2; }
         bt.setActive(true);  // answer pairing questions, and look for the device
-        QObject::connect(&bt, &BluezClient::requestChanged, &app, [&] { if (bt.requestKind()) answer(bt, yes, pin); });
         QString path;
+        QObject::connect(&bt, &BluezClient::requestChanged, &app, [&] { if (bt.requestKind()) answer(bt, yes, pin, path); });
         waitFor([&] { QString w; path = cli.find(spec, &w); why = w; return !path.isEmpty(); }, 20000);
         int rc = 1;
         if (path.isEmpty()) {
             err(why + QStringLiteral(" Is it in pairing mode and close by?"));
         } else {
             const BtEntry *e = cli.entry(path);
-            const QString name = e ? e->name : spec;
+            const QString name = clean(e ? e->name : spec);
             if (e && e->paired) bt.connectDevice(path);
             else bt.pair(path);
             waitFor([&] { const BtEntry *x = cli.entry(path); return !bt.errorText().isEmpty() || (x && x->paired && x->connected && !x->busy); }, 120000);
@@ -204,7 +218,7 @@ int main(int argc, char **argv) {
 
     const QString path = cli.find(spec, &why);
     if (path.isEmpty()) { err(why); return 1; }
-    const QString name = cli.entry(path)->name;
+    const QString name = clean(cli.entry(path)->name);
     if (cmd == QLatin1String("connect")) {
         bt.connectDevice(path);
         waitFor([&] { const BtEntry *x = cli.entry(path); return !bt.errorText().isEmpty() || (x && x->connected && !x->busy); }, 45000);

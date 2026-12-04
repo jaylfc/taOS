@@ -61,7 +61,8 @@ void AirPodsClient::callEngine(const QString &method, const QVariant &arg, const
         setError(tr("The AirPods engine is not running."));
         return;
     }
-    dbusutil::call(m_bus, AirPodsBus::service(), AirPodsBus::path(), AirPodsBus::iface(), method, {arg}, this,
+    dbusutil::call(m_bus, AirPodsBus::service(), AirPodsBus::path(), AirPodsBus::iface(), method,
+                   arg.isValid() ? QVariantList{arg} : QVariantList{}, this,
                    [this, okText](const QDBusMessage &r) {
                        if (dbusutil::isError(r)) {
                            setError(r.errorMessage().isEmpty() ? tr("The AirPods engine did not answer.") : r.errorMessage());
@@ -78,6 +79,7 @@ void AirPodsClient::setConversation(bool on) {
 void AirPodsClient::setAutoPause(bool on) {
     callEngine(QStringLiteral("SetAutoPause"), on, on ? tr("Pause when a pod is taken out: on") : tr("Pause when a pod is taken out: off"));
 }
+void AirPodsClient::retry() { callEngine(QStringLiteral("Retry"), QVariant(), tr("Trying the AirPods again")); }
 void AirPodsClient::rename(const QString &n) { callEngine(QStringLiteral("Rename"), n.trimmed(), tr("Renamed to %1").arg(n.trimmed())); }
 
 void AirPodsClient::setError(const QString &e) {

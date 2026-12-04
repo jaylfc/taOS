@@ -35,6 +35,7 @@ struct Options {
     AudioBackend *audioBackend = nullptr;  // borrowed; null: PulseBackend on the user's server
     QString pulseServer;
     QString dbusAddress;                   // empty: the system bus
+    QString sessionBusAddress;             // empty: the session bus (the AirPods engine lives there)
     QString osRoot, storagePath;
     bool useDbus = true;                   // false: no BlueZ, no NetworkManager and no AirPods engine
 };

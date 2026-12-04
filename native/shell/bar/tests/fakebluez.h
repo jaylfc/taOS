@@ -26,6 +26,9 @@ public:
     QString agentSender, agentPath;
     uint passkey = 123456;
     bool pairShouldFail = false;
+    // A device that is NOT being paired asks the agent for permission as soon as one registers;
+    // strayAnswer records "accepted" or "rejected".
+    QString strayFrom, strayAnswer;
 
     explicit FakeBluez(const QDBusConnection &bus, bool withAdapter = true) : FakeTree(bus) {
         if (withAdapter) objs[HCI][AD] = {{"Powered", true}, {"Discovering", false}, {"Alias", "taos"}};
@@ -33,6 +36,15 @@ public:
             agentSender = m.service();
             agentPath = m.arguments().value(0).value<QDBusObjectPath>().path();
             reply(m);
+            if (!strayFrom.isEmpty()) {
+                QDBusMessage ask = QDBusMessage::createMethodCall(agentSender, agentPath, "org.bluez.Agent1", "RequestAuthorization");
+                ask.setArguments({opath(strayFrom)});
+                auto *w = new QDBusPendingCallWatcher(this->bus().asyncCall(ask, 30000), this);
+                connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] {
+                    strayAnswer = w->reply().type() == QDBusMessage::ErrorMessage ? "rejected" : "accepted";
+                    w->deleteLater();
+                });
+            }
         };
         methods[AM + ".RequestDefaultAgent"] = [this](const QDBusMessage &m) { reply(m); };
         methods[AM + ".UnregisterAgent"] = [this](const QDBusMessage &m) { reply(m); };

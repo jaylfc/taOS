@@ -20,8 +20,9 @@ Group {
     SRow {
         settingId: "network.airpods"
         title: g.ap.name
-        note: g.ap.phase === "failed" ? qsTr("%1. Settings not reachable: bring the AirPods close and reconnect them.").arg(g.ap.modelName)
+        note: g.ap.phase === "failed" ? qsTr("%1. Settings not reachable: bring the AirPods close, then try again.").arg(g.ap.modelName)
               : g.ready ? g.ap.modelName : qsTr("%1. Connecting…").arg(g.ap.modelName)
+        Btn { visible: g.ap.phase === "failed"; objectName: "settingsAirPodsRetry"; text: qsTr("Try again"); onClicked: g.ap.retry() }
     }
     // Battery: left, right and case (or the one battery of AirPods Max).
     Item {
@@ -44,21 +45,21 @@ Group {
                     spacing: 2
                     Accessible.role: Accessible.StaticText
                     Accessible.name: qsTr("%1 battery, %2").arg(modelData.label).arg(g.ap.batteryWords(modelData.level, modelData.charging))
-                    Txt { text: modelData.label; font.pixelSize: 12; color: TaosStyle.textSecondary; Accessible.ignored: true }
+                    Txt { text: modelData.label; font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary; Accessible.ignored: true }
                     Txt {
                         width: parent.width
                         elide: Text.ElideRight
                         wrapMode: Text.NoWrap
                         text: modelData.level < 0 ? qsTr("Not available") : modelData.level + "%"
-                        font.pixelSize: modelData.level < 0 ? 13 : 16
+                        font.pixelSize: modelData.level < 0 ? TaosStyle.bodySize : TaosStyle.figureSize
                         font.weight: modelData.level < 0 ? Font.Normal : Font.DemiBold
-                        color: modelData.level < 0 ? TaosStyle.textTertiary : modelData.level <= 10 ? TaosStyle.danger : TaosStyle.text
+                        color: modelData.level < 0 ? TaosStyle.textSecondary : modelData.level <= 10 ? TaosStyle.danger : TaosStyle.text
                         Accessible.ignored: true
                     }
                     Txt {
                         visible: modelData.level >= 0 && modelData.charging
                         text: qsTr("Charging")
-                        font.pixelSize: 12
+                        font.pixelSize: TaosStyle.smallSize
                         color: TaosStyle.accent
                         Accessible.ignored: true
                     }
@@ -80,20 +81,12 @@ Group {
             columnSpacing: 16
             rowSpacing: 8
             Txt { Layout.fillWidth: true; text: qsTr("Noise control") }
-            // Narrow: the four choices do not fit in a row, so they become a list to pick from.
-            Picker {
-                visible: g.narrow
-                Layout.fillWidth: true
-                label: qsTr("Noise control")
-                model: g.ap.modes.map(function (m) { return { value: m, label: g.ap.modeLabel(m) } })
-                textRole: "label"
-                currentIndex: g.ap.modes.indexOf(g.ap.pendingMode.length > 0 ? g.ap.pendingMode : g.ap.mode)
-                onActivated: function (i) { const v = g.ap.modes[i]; if (v !== g.ap.mode) g.ap.setMode(v) }
-            }
+            // One segmented choice; on a narrow page it takes the whole width and long names wrap.
             Segmented {
                 objectName: "settingsAirPodsModes"
-                visible: !g.narrow
-                Layout.alignment: Qt.AlignRight
+                fill: g.narrow
+                Layout.fillWidth: g.narrow
+                Layout.alignment: g.narrow ? Qt.AlignLeft : Qt.AlignRight
                 label: qsTr("Noise control")
                 options: g.ap.modes.map(function (m) { return { value: m, label: g.ap.modeLabel(m) } })
                 current: g.ap.pendingMode.length > 0 ? g.ap.pendingMode : g.ap.mode
@@ -110,7 +103,7 @@ Group {
     SRow {
         visible: g.ready
         title: qsTr("Pause when taken out")
-        note: qsTr("Media pauses when a pod leaves your ear and plays again when it is back.")
+        note: qsTr("While the AirPods play the sound, taking a pod out pauses it; putting it back plays again.")
         Toggle { label: qsTr("Pause when taken out"); checked: g.ap.autoPause; onFlipped: (on) => g.ap.setAutoPause(on) }
     }
     // Name: on the AirPods themselves, and in Bluetooth.

@@ -61,6 +61,10 @@ class Audio : public QObject {
     // Goes up on every change of the sound server's state: bindings that call the Q_INVOKABLE
     // Bluetooth queries below read it so that they are evaluated again.
     Q_PROPERTY(int revision READ revision NOTIFY changed)
+    // The sound output is a Bluetooth device (its music or headset choice belongs to that device's row).
+    Q_PROPERTY(bool outputBluetooth READ outputBluetooth NOTIFY changed)
+    // outputProfiles as a plain list for segmented controls: [{card, name, label, active}]
+    Q_PROPERTY(QVariantList outputProfileList READ outputProfileList NOTIFY changed)
 public:
     explicit Audio(AudioBackend *backend, QObject *parent = nullptr);
     bool available() const { return m_b->state().connected; }
@@ -98,6 +102,8 @@ public:
 
     // A Bluetooth device in the sound server, found by its address ("AA:BB:CC:DD:EE:FF").
     int revision() const { return m_revision; }
+    bool outputBluetooth() const;
+    QVariantList outputProfileList() const;
     Q_INVOKABLE bool bluetoothOutputActive(const QString &address) const;   // it is the sound output
     // Make it the sound output (turning its music profile on first when the card is off).
     Q_INVOKABLE void useBluetoothOutput(const QString &address);

@@ -5,8 +5,11 @@
 #include <QSettings>
 #include <QStandardPaths>
 
+#include <QCryptographicHash>
+
 #include "bluezclient.h"
 #include "mediapauser.h"
+#include "pulsebackend.h"
 
 using namespace Aap;
 
@@ -28,7 +31,12 @@ QString defaultSettingsPath() {
 
 AirPodsService::AirPodsService(const Options &o, QObject *parent) : QObject(parent), m_o(o) {
     if (m_o.settingsPath.isEmpty()) m_o.settingsPath = defaultSettingsPath();
-    m_autoPause = QSettings(m_o.settingsPath, QSettings::IniFormat).value(QStringLiteral("autoPause"), true).toBool();
+    m_autoPause = QSettings(m_o.settingsPath, QSettings::IniFormat).value(QStringLiteral("autoPause"), false).toBool();
+    m_audio = m_o.audio;
+    if (!m_audio) {
+        m_ownAudio = std::make_unique<PulseBackend>();
+        m_audio = m_ownAudio.get();
+    }
     m_bluez = std::make_unique<BluezClient>(m_o.system);
     m_media = std::make_unique<MediaPauser>(m_o.session);
     m_retry.setSingleShot(true);
@@ -96,12 +104,12 @@ void AirPodsService::startSession(const QString &path, const QString &address) {
     m_session = std::make_unique<AapSession>(t);
     m_session->setTimeouts(m_o.timeouts);
     connect(m_session.get(), &AapSession::changed, this, [this] {
-        // The link would not open, or dropped while BlueZ still has the device: try again a few times.
+        // The link would not open, or dropped while BlueZ still has the device: try again a few times,
+        // waiting twice as long each time. Reaching Ready does not reset the count, so a link that drops
+        // right after it starts cannot loop for ever; a new connection in BlueZ, or Retry, starts afresh.
         if (m_session->phase() == AapSession::Phase::Failed && m_attempts < m_o.retries && !m_retry.isActive()) {
+            m_retry.start(m_o.retryMs << m_attempts);
             ++m_attempts;
-            m_retry.start(m_o.retryMs);
-        } else if (m_session->phase() == AapSession::Phase::Ready) {
-            m_attempts = 0;
         }
         m_publish.start();
     });
@@ -125,7 +133,7 @@ void AirPodsService::endSession() {
 }
 
 void AirPodsService::onEar(EarState before, EarState now) {
-    if (!m_autoPause) return;
+    if (!m_autoPause) { m_media->forget(); return; }
     // A pod put away in the case: nothing is resumed later (the next time they are worn may be tomorrow).
     if (now.primary == Ear::InCase || now.secondary == Ear::InCase) {
         m_media->forget();
@@ -135,8 +143,15 @@ void AirPodsService::onEar(EarState before, EarState now) {
     const bool isIn = now.primary == Ear::InEar && now.secondary == Ear::InEar;
     // Like the AirPods do with Apple devices: a pod taken out pauses, both back in resumes what
     // was paused here (and nothing else).
-    if (wasIn && !isIn) m_media->pausePlaying();
+    // Only while the AirPods are the sound output (as LibrePods does): music on the speakers is left alone.
+    if (wasIn && !isIn) { if (airPodsAreOutput()) m_media->pausePlaying(); }
     else if (isIn && !wasIn && !m_media->paused().isEmpty()) m_media->resumePaused();
+}
+
+bool AirPodsService::airPodsAreOutput() const {
+    const AudioState &st = m_audio->state();
+    if (!st.connected || m_address.isEmpty()) return false;  // unknown: do not pause
+    return st.defaultSink.startsWith(QStringLiteral("bluez_output.") + m_address.toUpper().replace(QLatin1Char(':'), QLatin1Char('_')));
 }
 
 QVariantMap AirPodsService::state() const {
@@ -150,7 +165,8 @@ QVariantMap AirPodsService::state() const {
     const AapSession &a = *m_session;
     const Model model = a.model();
     const Battery &b = a.battery();
-    s[QStringLiteral("device")] = m_device;
+    // An opaque id for this pair (not the Bluetooth address or the BlueZ path), stable while connected.
+    s[QStringLiteral("id")] = QString::fromLatin1(QCryptographicHash::hash(("taos-airpods:" + m_address).toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
     s[QStringLiteral("phase")] = phaseName(a.phase());
     s[QStringLiteral("name")] = a.metadata().name.isEmpty() ? m_bluezName : a.metadata().name;
     s[QStringLiteral("modelNumber")] = model.number;
@@ -220,6 +236,13 @@ void AirPodsService::SetAutoPause(bool on) {
     if (st.status() != QSettings::NoError) { refuse(QStringLiteral("Failed"), tr("Could not save the setting.")); return; }
     m_autoPause = on;
     publish();
+}
+
+void AirPodsService::Retry() {
+    if (!m_session) { refuse(QStringLiteral("NotConnected"), tr("No AirPods are connected.")); return; }
+    m_retry.stop();
+    m_attempts = 0;
+    m_session->start(m_address);
 }
 
 void AirPodsService::Rename(const QString &name) {

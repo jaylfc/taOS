@@ -303,6 +303,22 @@ const AudioProfile *bestProfile(const AudioCard &c, bool music) {
 }
 }  // namespace
 
+QVariantList Audio::outputProfileList() const {
+    QVariantList out;
+    for (const ProfileChoice &p : m_outProfiles.rows())
+        out << QVariantMap{{QStringLiteral("card"), p.card}, {QStringLiteral("name"), p.name},
+                           {QStringLiteral("label"), p.label}, {QStringLiteral("active"), p.active}};
+    return out;
+}
+
+bool Audio::outputBluetooth() const {
+    const AudioState &s = m_b->state();
+    const AudioDevice *d = s.defaultSinkDevice();
+    if (!d) return false;
+    const AudioCard *c = s.card(d->card);
+    return d->bus == QLatin1String("bluetooth") || (c && c->bluetooth) || d->name.startsWith(QLatin1String("bluez_output."));
+}
+
 bool Audio::bluetoothOutputActive(const QString &address) const {
     const AudioState &s = m_b->state();
     const AudioDevice *d = btSink(s, address);

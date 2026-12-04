@@ -9,6 +9,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 native=$(cd "$here/../../.." && pwd)
+installer=${TAOS_INSTALLER:-$native/install-desktop.sh}   # tests can point at another copy (a red run)
 fails=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
@@ -27,7 +28,7 @@ printf 'set $mod Mod4\nbindsym $mod+space floating toggle\n' >"$tmp/root/etc/tao
 
 # the validation start needs a render node; this machine may have none, and the stub compositor ignores it
 export TAOS_VALIDATE_RENDER_NODE=/dev/null
-install() { sh "$native/install-desktop.sh" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" \
+install() { sh "$installer" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" \
     --apps-build "$tmp/apps" "$@" >"$tmp/out" 2>&1 || { cat "$tmp/out"; bad "install-desktop.sh $* failed"; }; }
 line() { grep -E '^TAOS_SHELL_COMPONENTS=' "$tmp/root/etc/taos/shell.env" | tail -n 1; }
 has() { line | grep -q 'taos-notifyd'; }
@@ -44,10 +45,26 @@ install
 has && bad "a plain install re-added it after --without-notifyd: $(line)" || ok "a plain install after --without-notifyd keeps it out"
 
 # a render node that is not a device is refused with a clear message, nothing installed
-if TAOS_VALIDATE_RENDER_NODE=/nonexistent/renderD0 sh "$native/install-desktop.sh" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" \
+if TAOS_VALIDATE_RENDER_NODE=/nonexistent/renderD0 sh "$installer" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" \
         --apps-build "$tmp/apps" >"$tmp/out" 2>&1; then bad "a missing render node was accepted"
 elif grep -q 'no GPU render node' "$tmp/out"; then ok "a missing render node stops the install with a message"
 else cat "$tmp/out"; bad "a missing render node gave no clear message"; fi
+
+# The AirPods engine and the Bluetooth command are optional pieces: a build without them installs; with them
+# the engine runs with the session unless the person opted out, and the opt-out survives later installs.
+airpods() { line | grep -q 'taos-airpods'; }
+noflag() { grep -Eq '^TAOS_SHELL_NO_AIRPODS=1' "$tmp/root/etc/taos/shell.env"; }
+install
+airpods && bad "taos-airpods in the components without being built: $(line)" || ok "a build without taos-airpods installs and leaves it out"
+for p in taos-airpods taos-bluetooth; do printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"; done
+install
+airpods && ok "a build with taos-airpods starts it with the session" || bad "built taos-airpods not added: $(line)"
+test -x "$tmp/root/opt/taos/shell/bin/taos-bluetooth" && ok "taos-bluetooth is installed" || bad "taos-bluetooth not installed"
+install --without-airpods
+airpods && bad "--without-airpods left it in: $(line)" || ok "--without-airpods leaves it out"
+noflag && ok "--without-airpods is kept in shell.env" || bad "no TAOS_SHELL_NO_AIRPODS=1 in shell.env"
+install
+airpods && bad "a plain install re-added taos-airpods after the opt-out: $(line)" || ok "a plain install keeps the AirPods opt-out"
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all installer notifyd checks passed"

@@ -80,6 +80,7 @@ private slots:
         o.settingsPath = dir.path() + "/airpods.conf";
         o.transport = [this]() -> AapTransport * { auto *t = new FakeAapTransport; pods_ = t; return t; };
         o.timeouts.handshake = 100; o.timeouts.features = 100;
+        o.audio = &audioBackend;  // never the person's sound server
         svc.reset(new AirPodsService(o));
         QVERIFY(svc->start());
 
@@ -90,8 +91,15 @@ private slots:
         pods.reset(new AirPodsClient(bus.connect("podsclient")));
         pods->start();
         audioBackend.st.connected = true;
-        audioBackend.st.defaultSink = "a";
-        audioBackend.st.sinks << Fx::sink(1, "a", "Speakers");
+        // The AirPods are the sound output: a Bluetooth card with music and headset profiles.
+        AudioCard card; card.index = 7; card.name = "bluez_card.AA_BB_CC_00_00_03"; card.description = "Pods"; card.bus = "bluetooth";
+        card.bluetooth = true; card.activeProfile = "a2dp-sink";
+        card.profiles << Fx::prof("a2dp-sink", "High Fidelity Playback (A2DP Sink)", 1, 0, 40) << Fx::prof("headset-head-unit", "Headset Head Unit (HSP/HFP)", 1, 1, 30);
+        audioBackend.st.cards << card;
+        AudioDevice podsSink = Fx::sink(3, "bluez_output.AA_BB_CC_00_00_03.1", "Pods", 7);
+        podsSink.bus = "bluetooth";
+        audioBackend.st.sinks << Fx::sink(1, "a", "Speakers") << podsSink;
+        audioBackend.st.defaultSink = "bluez_output.AA_BB_CC_00_00_03.1";
         audio.reset(new Audio(&audioBackend));
         host.reset(new MenuHost(nullptr, bt.get(), audio.get()));
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
@@ -132,28 +140,49 @@ private slots:
         QVERIFY(item("btHeading")->isVisible());
     }
     // The menu answers pairing questions while it is open, but does not search until asked.
-    void agentWhileOpenNoSearchUntilAsked() {
-        QTRY_VERIFY(bz->called(AM + ".RegisterAgent"));
+    // The AirPods appear once: no second row in the outputs, no separate "Mode for" list; the music or
+    // calls choice and the AirPods settings open under the one device row.
+    void airPodsShownOnce() {
+        int rows = 0;
+        for (QQuickItem *i : all())
+            if (i->isVisible() && i->property("accessibleHint").isValid() && i->property("title").toString().contains("Pods")) ++rows;
+        QCOMPARE(rows, 1);
+        QVERIFY(item("profile_a2dp-sink") && item("profile_a2dp-sink")->isVisible());
+        QVERIFY(item("profile_a2dp-sink")->property("checked").toBool());
+        for (QQuickItem *i : all())
+            if (i->isVisible()) QVERIFY2(!i->property("text").toString().startsWith("Mode for"), "a separate Mode list is shown");
+    }
+    // Opening the menu does not make the bar the pairing agent; only "Pair new device" does, until Done.
+    void agentOnlyWhilePairing() {
+        QTest::qWait(200);
+        QVERIFY(!bz->called(AM + ".RegisterAgent"));
         QVERIFY(!bt->discovering());
         click(item("btPairNew"));
+        QTRY_VERIFY_WITH_TIMEOUT(bz->called(AM + ".RegisterAgent"), 15000);
         QTRY_VERIFY(bt->discovering());
         QTRY_COMPARE(items("btNearby").size(), 1);
         QCOMPARE(items("btNearby").first()->property("title").toString(), QStringLiteral("Speaker"));
-        click(item("btPairNew"));  // Done
+        click(item("btPairDone"));
         QTRY_VERIFY(!bt->discovering());
+        QTRY_VERIFY(bz->called(AM + ".UnregisterAgent"));
     }
-    // A device that asks by itself while "Pair new device" is closed: the question is shown, not lost.
-    void requestWhilePairingClosedIsShown() {
-        QVERIFY(!bt->discovering());
+    // A question while pairing: the safe answer has the focus, so Return never pairs by accident.
+    void requestFocusesCancel() {
+        click(item("btPairNew"));
+        QTRY_VERIFY_WITH_TIMEOUT(bz->count(AM + ".RegisterAgent") >= 2, 15000);
         QQuickItem *card = item("btRequest");
         QVERIFY(card);
-        QVERIFY(!card->isVisible());
         QDBusMessage ask = QDBusMessage::createMethodCall(clientService, "/org/taos/bar/Agent", "org.bluez.Agent1", "RequestAuthorization");
         ask.setArguments({opath(HCI + "/dev_04")});
-        bz->bus().asyncCall(ask, 5000);
+        QDBusPendingCall answer = bz->bus().asyncCall(ask, 5000);
         QTRY_VERIFY(card->isVisible());
-        bt->respond(false);
+        QTRY_VERIFY(item("btRequestCancel")->hasActiveFocus());
+        QTest::keyClick(view.get(), Qt::Key_Return);
+        QTRY_VERIFY(answer.isFinished());
+        QVERIFY(answer.isError());  // refused
         QTRY_VERIFY(!card->isVisible());
+        click(item("btPairDone"));
+        QTRY_VERIFY(!bt->discovering());
     }
     void connectsADevice() {
         QQuickItem *row = nullptr;
@@ -194,8 +223,12 @@ private slots:
         QTRY_VERIFY(!item("airpodsPanel")->isVisible());
     }
     void closingTheMenuLetsGoOfTheAgent() {
+        click(item("btPairNew"));
+        QTRY_VERIFY(bt->discovering());
+        const int before = bz->count(AM + ".UnregisterAgent");
         host->setOpen(false, QStringLiteral("audio"));
-        QTRY_VERIFY(bz->called(AM + ".UnregisterAgent"));
+        QTRY_VERIFY(bz->count(AM + ".UnregisterAgent") > before);
+        QTRY_VERIFY(!bt->discovering());
     }
 };
 QTEST_MAIN(TestAudioMenu)
