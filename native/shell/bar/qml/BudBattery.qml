@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Shapes
 import Taos.Bar
 
 // One battery of a pair of AirPods (left, right, case): its name, a battery glyph and the level.
@@ -44,6 +45,24 @@ Item {
                 font.weight: cell.known ? Font.DemiBold : Font.Normal
                 font.features: { "tnum": 1 }
                 Accessible.ignored: true
+            }
+            // Charging: the same bolt wherever a battery is shown charging.
+            Shape {
+                visible: cell.known && cell.charging
+                objectName: "chargingGlyph"
+                anchors.verticalCenter: parent.verticalCenter
+                width: 8; height: 12
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: "transparent"; fillColor: Theme.accent
+                    startX: 5; startY: 0
+                    PathLine { x: 0; y: 7 }
+                    PathLine { x: 3.5; y: 7 }
+                    PathLine { x: 2.5; y: 12 }
+                    PathLine { x: 8; y: 4.5 }
+                    PathLine { x: 4.5; y: 4.5 }
+                    PathLine { x: 5; y: 0 }
+                }
             }
         }
     }

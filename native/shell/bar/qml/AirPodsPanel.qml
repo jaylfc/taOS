@@ -109,7 +109,10 @@ Item {
             width: parent.width
             label: qsTr("Noise control")
             namePrefix: "mode_"
-            options: panel.modes.map(function (m) { return { value: m, label: AirPods.modeLabel(m) } })
+            // Short names fit four across on one line; the full name is spoken and shown on hover.
+            options: panel.modes.map(function (m) {
+                return { value: m, label: m === "anc" ? qsTr("Noise") : AirPods.modeLabel(m), name: AirPods.modeLabel(m) }
+            })
             current: AirPods.mode
             pending: AirPods.pendingMode
             onPicked: function (v) { if (v !== AirPods.mode && v !== AirPods.pendingMode) AirPods.setMode(v) }

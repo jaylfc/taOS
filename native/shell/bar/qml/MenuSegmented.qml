@@ -4,7 +4,8 @@ import Taos.Bar
 
 // One choice out of a few, as equal segments in a track (noise control, music or calls). The chosen one
 // is filled with the accent colour. Announced as radio buttons; Left and Right move, Enter or Space picks.
-// `options`: [{ value, label }]. Each segment is named `namePrefix + value` (tests find them by that).
+// `options`: [{ value, label, name }]: `label` is shown (short, one line, one size for all), `name` (the
+// full name, when it differs) is spoken and shown on hover. Each segment is named `namePrefix + value` (tests find them by that).
 Rectangle {
     id: seg
     property var options: []
@@ -40,7 +41,8 @@ Rectangle {
                 height: rowItem.height
                 activeFocusOnTab: true
                 Accessible.role: Accessible.RadioButton
-                Accessible.name: seg.pending === modelData.value ? qsTr("%1, changing").arg(modelData.label) : modelData.label
+                readonly property string fullName: modelData.name !== undefined ? modelData.name : modelData.label
+                Accessible.name: seg.pending === modelData.value ? qsTr("%1, changing").arg(fullName) : fullName
                 Accessible.checkable: true
                 Accessible.checked: checked
                 Accessible.focusable: true
@@ -73,14 +75,10 @@ Rectangle {
                 }
                 Text {
                     anchors.fill: parent
-                    anchors.leftMargin: 3; anchors.rightMargin: 3
+                    anchors.leftMargin: 1; anchors.rightMargin: 1
                     text: modelData.label
-                    // a long name ("Noise cancellation") wraps, then shrinks a little, never cut
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: 9
                     textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 2
+                    wrapMode: Text.NoWrap
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -90,6 +88,18 @@ Rectangle {
                     Accessible.ignored: true
                 }
                 MouseArea { id: tap; anchors.fill: parent; onClicked: seg.picked(modelData.value) }
+                // The full name on hover, when the segment shows a short one.
+                Rectangle {
+                    visible: hover.hovered && opt.fullName !== modelData.label
+                    z: 10
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.top; anchors.bottomMargin: 6
+                    width: tip.implicitWidth + 16; height: tip.implicitHeight + 8
+                    radius: 6
+                    color: Theme.raised
+                    border.width: 1; border.color: Theme.stroke
+                    Text { id: tip; anchors.centerIn: parent; text: opt.fullName; textFormat: Text.PlainText; color: Theme.text; font.family: seg.fontFamily; font.pixelSize: 11 }
+                }
             }
         }
     }

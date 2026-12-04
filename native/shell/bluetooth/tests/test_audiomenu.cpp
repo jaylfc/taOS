@@ -197,6 +197,7 @@ private slots:
         QCOMPARE(item("airpodsLeft")->property("level").toInt(), 80);
         QCOMPARE(item("airpodsRight")->property("charging").toBool(), true);
         QCOMPARE(item("airpodsCase")->property("level").toInt(), 45);
+        QCOMPARE(items("chargingGlyph").size(), 1);  // the right pod is charging: one bolt, as in Settings
         int chips = 0;
         for (QQuickItem *i : all())
             if (i->objectName().startsWith("mode_") && i->isVisible()) ++chips;
