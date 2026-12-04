@@ -251,6 +251,18 @@ class SharedDocsStore(BaseStore):
         cur = await self._db.execute("SELECT * FROM shared_doc_entries WHERE id = ?", (entry_id,))
         return _row(cur.description, await cur.fetchone())
 
+    async def get_entry(self, entry_id: str) -> dict | None:
+        """Return one entry row (with its doc_id), or None if it does not exist."""
+        cur = await self._db.execute(
+            "SELECT * FROM shared_doc_entries WHERE id = ?", (entry_id,)
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        e = _row(cur.description, row)
+        e["done"] = bool(e["done"])
+        return e
+
     async def list_entries(self, doc_id: str) -> list[dict]:
         cur = await self._db.execute(
             "SELECT * FROM shared_doc_entries WHERE doc_id = ? ORDER BY created_at", (doc_id,)

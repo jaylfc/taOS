@@ -16,6 +16,7 @@ Security release cut from beta.61.
 - First-run setup now does nothing on an install that is already set up, and refuses requests sent from other sites. Update soon.
 - Sign-in sessions are checked more strictly against the accounts on the install. Sessions from older versions that name no account are ended once when the new version first starts, so some people may need to sign in again.
 - Project invites can be listed and created only by signed-in people, not by an agent's own token.
+- Note entries can be edited, deleted or have their history read only through the note they belong to, using your role on that note.
 
 ### Fixed
 
