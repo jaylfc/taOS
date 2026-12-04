@@ -18,7 +18,9 @@ Item {
     readonly property bool targeted: linkable && settingId.length > 0 && Settings.nav.setting === settingId
 
     width: parent ? parent.width : 400
-    implicitHeight: Math.max(52, textCol.implicitHeight + 22)
+    // On a narrow window (a phone) a wide control goes under the words instead of squeezing them.
+    readonly property bool stacked: width < 480 && slot.implicitWidth > 120
+    implicitHeight: Math.max(52, grid.implicitHeight + 22)
     Accessible.role: Accessible.Grouping
     Accessible.name: title
     Accessible.description: note.length ? note : description
@@ -34,9 +36,12 @@ Item {
         height: 1
         color: TaosStyle.hairline
     }
-    RowLayout {
-        anchors { fill: parent; leftMargin: 16; rightMargin: 16 }
-        spacing: 16
+    GridLayout {
+        id: grid
+        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 16; rightMargin: 16 }
+        columns: row.stacked ? 1 : 2
+        columnSpacing: 16
+        rowSpacing: 8
         ColumnLayout {
             id: textCol
             Layout.fillWidth: true
@@ -59,7 +64,7 @@ Item {
         }
         Row {
             id: slot
-            Layout.alignment: Qt.AlignVCenter
+            Layout.alignment: row.stacked ? (Qt.AlignLeft | Qt.AlignVCenter) : Qt.AlignVCenter
             spacing: 8
             enabled: !row.unavailable
             opacity: row.unavailable ? 0.5 : 1

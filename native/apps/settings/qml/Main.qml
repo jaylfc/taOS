@@ -12,7 +12,7 @@ TaosWindow {
     id: win
     width: 900
     height: 640
-    minimumWidth: 640
+    minimumWidth: 360
     minimumHeight: 440
     title: qsTr("Settings")
     objectName: "settingsWindow"
@@ -22,6 +22,13 @@ TaosWindow {
     palette.base: TaosStyle.surface
 
     readonly property bool searching: Settings.nav.query.trim().length > 0
+    // A phone-width window shows the list of sections OR the page, with a way back, instead of both side by side.
+    readonly property bool phone: width < 600
+    property bool showList: true
+    Connections {
+        target: Settings.nav
+        function onSectionChanged() { if (win.phone) win.showList = false }
+    }
 
     Shortcut { sequences: [StandardKey.Find]; onActivated: { search.forceActiveFocus(); search.selectAll() } }
 
@@ -40,7 +47,8 @@ TaosWindow {
         // ---- sidebar -------------------------------------------------------------------------
         Rectangle {
             Layout.fillHeight: true
-            Layout.preferredWidth: 244
+            Layout.preferredWidth: win.phone ? win.width : 244
+            visible: !win.phone || win.showList
             color: TaosStyle.surface
             Rectangle { anchors { right: parent.right; top: parent.top; bottom: parent.bottom } width: 1; color: TaosStyle.hairline }
 
@@ -77,8 +85,18 @@ TaosWindow {
                     Keys.onReturnPressed: if (win.searching) { results.openCurrent(); list.forceActiveFocus() }
                 }
 
+                // On a phone the results take the place of the list, right under the search field.
+                SearchResults {
+                    id: phoneResults
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: win.phone && win.searching
+                    query: Settings.nav.query.trim()
+                }
+
                 ListView {
                     id: list
+                    visible: !(win.phone && win.searching)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     model: Settings.catalog.sections
@@ -126,20 +144,40 @@ TaosWindow {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !win.phone || !win.showList
+
+            Rectangle {
+                id: backBar
+                visible: win.phone
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                height: visible ? 44 : 0
+                color: TaosStyle.surface
+                Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: TaosStyle.hairline }
+                Row {
+                    anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+                    spacing: 6
+                    Icon { name: "back"; size: 18; color: TaosStyle.accent; anchors.verticalCenter: parent.verticalCenter }
+                    Txt { text: qsTr("Settings"); color: TaosStyle.accent; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.NoWrap }
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Back to the list of settings")
+                Accessible.onPressAction: backTap.tapped(null)
+                TapHandler { id: backTap; onTapped: { Settings.nav.query = ""; win.showList = true } }
+            }
 
             Loader {
                 id: pageLoader
-                anchors.fill: parent
-                visible: !win.searching
-                active: !win.searching
+                anchors { fill: parent; topMargin: backBar.height }
+                visible: !win.searching || win.phone
+                active: !win.searching || win.phone
                 source: Settings.catalog.component(Settings.nav.section)
                 focus: false
             }
             Connections { target: pageLoader.item; ignoreUnknownSignals: true; function onLeave() { list.forceActiveFocus() } }
             SearchResults {
                 id: results
-                anchors.fill: parent
-                visible: win.searching
+                anchors { fill: parent; topMargin: backBar.height }
+                visible: win.searching && !win.phone
                 query: Settings.nav.query.trim()
             }
         }

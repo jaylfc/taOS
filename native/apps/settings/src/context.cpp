@@ -45,6 +45,11 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
         backend = m_ownAudio.get();
     }
     m_audio = std::make_unique<Audio>(backend);
+    // Sounds: the same engine the bar runs, so the slider here gives the same feedback as the keys do.
+    m_soundSettings = std::make_unique<SoundSettings>(o.soundSettingsPath);
+    m_soundCatalog = std::make_unique<SoundCatalog>(o.soundRoots, o.soundDataHome, o.soundCacheHome);
+    m_sounds = std::make_unique<SoundEngine>(backend, m_soundSettings.get(), m_soundCatalog.get());
+    connect(m_audio.get(), &Audio::personChangedVolume, m_sounds.get(), &SoundEngine::volumeChangedByPerson);
 
     if (!o.dbusAddress.isEmpty())
         m_bus = QDBusConnection::connectToBus(o.dbusAddress, u"taos-settings-net"_s);

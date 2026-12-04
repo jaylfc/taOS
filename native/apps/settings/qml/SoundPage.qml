@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic as C
+import QtQuick.Layouts
 import Taos.Settings 1.0
 import Taos.Style 1.0
 
@@ -7,6 +9,7 @@ PageBase {
     id: page
     sectionId: "sound"
     readonly property var audio: Settings.audio
+    readonly property var sounds: Settings.sounds
     phase: !audio.available ? "error" : "ready"
     message: qsTr("The sound system is not answering. Sound settings appear when it is back.")
     canRetry: false
@@ -81,5 +84,125 @@ PageBase {
         visible: !page.audio.hasOutput && !page.audio.hasInput
         text: qsTr("No sound devices were found.")
         color: TaosStyle.textSecondary
+    }
+    Txt {
+        width: parent.width
+        visible: page.sounds.errorText.length > 0
+        text: page.sounds.errorText
+        color: TaosStyle.danger
+        Accessible.role: Accessible.AlertMessage
+    }
+    Group {
+        heading: qsTr("Sound effects")
+        SRow {
+            settingId: "sound.theme"
+            Picker {
+                id: themePick
+                label: qsTr("Sound theme")
+                model: page.sounds.themes
+                textRole: "name"
+                currentIndex: { for (let i = 0; i < page.sounds.themes.length; ++i) if (page.sounds.themes[i].active) return i; return 0 }
+                onActivated: (i) => page.sounds.setTheme(page.sounds.themes[i].id)
+            }
+        }
+        SRow {
+            settingId: "sound.feedback"
+            Toggle { label: qsTr("Play feedback when volume changes"); checked: page.sounds.volumeFeedback; onFlipped: (on) => page.sounds.setVolumeFeedback(on) }
+        }
+        SRow {
+            settingId: "sound.alertVolume"
+            description: qsTr("%1% of the output volume").arg(page.sounds.alertVolume)
+            SliderCtl { label: qsTr("Alert volume"); value: page.sounds.alertVolume; onChangedByPerson: (v) => page.sounds.setAlertVolume(v) }
+        }
+    }
+    Group {
+        heading: qsTr("Alert sound")
+        footnote: page.sounds.decoderAvailable ? qsTr("Select a sound to hear it. Imported sounds can be up to 5 MB and 5 seconds.") : qsTr("Importing needs ffmpeg, which is not installed.")
+        AlertList { width: parent.width }
+        Item {
+            width: parent.width
+            readonly property bool narrow: width < 480
+            height: importGrid.implicitHeight + 24
+            Rectangle { anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 16 } height: 1; color: TaosStyle.hairline }
+            DropArea {
+                id: drop
+                anchors.fill: parent
+                keys: ["text/uri-list"]
+                onDropped: (d) => { if (d.hasUrls && d.urls.length) page.sounds.importFile(d.urls[0].toString().replace("file://", "")) }
+            }
+            GridLayout {
+                id: importGrid
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 16; rightMargin: 16 }
+                columns: parent.narrow ? 2 : 4
+                columnSpacing: 8
+                rowSpacing: 8
+                C.TextField {
+                    id: importPath
+                    Layout.fillWidth: true
+                    Layout.columnSpan: parent.columns === 2 ? 2 : 1
+                    Layout.preferredHeight: 32
+                    enabled: page.sounds.decoderAvailable
+                    placeholderText: qsTr("Path of a sound file, or drop one here")
+                    color: TaosStyle.text
+                    placeholderTextColor: TaosStyle.textTertiary
+                    selectionColor: TaosStyle.selection
+                    selectedTextColor: TaosStyle.text
+                    font.family: "Inter"
+                    font.pixelSize: TaosStyle.bodySize
+                    Accessible.name: qsTr("Sound file to import")
+                    Accessible.role: Accessible.EditableText
+                    background: Rectangle {
+                        radius: 7
+                        color: TaosStyle.track
+                        border.width: importPath.activeFocus || drop.containsDrag ? 2 : 1
+                        border.color: importPath.activeFocus || drop.containsDrag ? TaosStyle.focusRing : TaosStyle.hairline
+                    }
+                    onAccepted: importBtn.clicked()
+                }
+                Btn {
+                    id: importBtn
+                    text: qsTr("Import")
+                    enabled: page.sounds.decoderAvailable && importPath.text.trim().length > 0
+                    onClicked: if (page.sounds.importFile(importPath.text.trim())) importPath.text = ""
+                }
+                Btn {
+                    visible: !page.sounds.alertIsDefault
+                    text: qsTr("Use theme default")
+                    onClicked: page.sounds.useThemeAlert()
+                }
+            }
+        }
+    }
+    Group {
+        heading: qsTr("Play sounds for")
+        Repeater {
+            model: page.sounds.events
+            SRow {
+                required property var modelData
+                title: modelData.title
+                description: ""
+                Toggle { label: modelData.title; checked: modelData.enabled; onFlipped: (on) => page.sounds.setEventEnabled(modelData.id, on) }
+            }
+        }
+    }
+    Group {
+        heading: qsTr("Stay quiet")
+        SRow {
+            settingId: "sound.quiet"
+            title: qsTr("During Do Not Disturb")
+            description: qsTr("No system sounds while it is on.")
+            Toggle { label: qsTr("Stay quiet during Do Not Disturb"); checked: page.sounds.respectDnd; onFlipped: (on) => page.sounds.setRespectDnd(on) }
+        }
+        SRow {
+            linkable: false
+            title: qsTr("On the lock screen")
+            description: qsTr("Off: system sounds wait until you are signed in.")
+            Toggle { label: qsTr("Play sounds on the lock screen"); checked: page.sounds.allowOnLock; onFlipped: (on) => page.sounds.setAllowOnLock(on) }
+        }
+    }
+    Btn {
+        text: qsTr("Reset sound effects")
+        onClicked: page.sounds.resetAll()
+        Accessible.description: qsTr("Forgets your sound theme, alert sound, alert volume and event choices. Imported sounds stay.")
     }
 }

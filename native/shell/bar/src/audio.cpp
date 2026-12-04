@@ -157,11 +157,18 @@ void Audio::applyPending() {
 
 void Audio::setPercent(int p) {
     const auto *d = m_b->state().defaultSinkDevice();
-    if (d) m_b->setVolume(true, d->index, std::max(0, std::min(100, p)));
+    if (!d) return;
+    const int v = std::max(0, std::min(100, p));
+    m_b->setVolume(true, d->index, v);
+    emit personChangedVolume(v, d->mute, false);
 }
 void Audio::setMuted(bool m) {
     const auto *d = m_b->state().defaultSinkDevice();
-    if (d) { m_b->setMute(true, d->index, m); emit announcement(m ? tr("Sound muted") : tr("Sound unmuted")); }
+    if (d) {
+        m_b->setMute(true, d->index, m);
+        emit announcement(m ? tr("Sound muted") : tr("Sound unmuted"));
+        emit personChangedVolume(d->volume, m, true);
+    }
 }
 void Audio::setInputPercent(int p) {
     const auto *d = m_b->state().defaultSourceDevice();
@@ -253,13 +260,17 @@ void Audio::stepVolume(int delta) {
     if (target != d->volume) m_b->setVolume(true, d->index, target);
     if (mute != d->mute) m_b->setMute(true, d->index, mute);
     emit flash(QStringLiteral("volume"), target, mute);
+    emit personChangedVolume(target, mute, true);
 }
 
 void Audio::toggleMute() {
     const AudioDevice *d = m_b->state().defaultSinkDevice();
     if (!d) { emit flash(QStringLiteral("volume"), -1, false); return; }
-    m_b->setMute(true, d->index, !d->mute);
-    emit flash(QStringLiteral("volume"), d->volume, !d->mute);
+    const bool nowMuted = !d->mute;
+    const int vol = d->volume;
+    m_b->setMute(true, d->index, nowMuted);
+    emit flash(QStringLiteral("volume"), vol, nowMuted);
+    emit personChangedVolume(vol, nowMuted, true);
 }
 
 void Audio::toggleMicMute() {

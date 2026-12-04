@@ -17,6 +17,7 @@
 #include "barmanager.h"
 #include "audio.h"
 #include "baripc.h"
+#include "soundengine.h"
 #include "battery.h"
 #include "pulsebackend.h"
 #include "clock.h"
@@ -43,7 +44,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
 
     // `taos-bar volume up|down|mute|mic-mute` (also `taos-bar mic-mute`): hand the key to the running bar and leave.
-    if (args.size() >= 2 && (args.at(1) == QLatin1String("volume") || args.at(1) == QLatin1String("mic-mute"))) {
+    if (args.size() >= 2 && (args.at(1) == QLatin1String("volume") || args.at(1) == QLatin1String("sound") || args.at(1) == QLatin1String("mic-mute"))) {
         QCoreApplication cli(argc, argv);
         QString msg;
         const int rc = BarIpc::send(args.mid(1), QString(), &msg);
@@ -142,7 +143,13 @@ int main(int argc, char **argv) {
     PulseBackend pulse(qEnvironmentVariable("TAOS_BAR_PULSE_SERVER"));
     Audio audio(&pulse);
     MenuHost menuHost(&nm, &bluez, &audio);
+    // System sounds: the person's own volume changes (keys, wheel, slider) play feedback, and `taos-bar sound <event>` plays the others.
+    SoundSettings soundSettings;
+    SoundCatalog soundCatalog;
+    SoundEngine sounds(&pulse, &soundSettings, &soundCatalog);
+    QObject::connect(&audio, &Audio::personChangedVolume, &sounds, &SoundEngine::volumeChangedByPerson);
     BarIpc ipc(&audio);
+    ipc.setSounds(&sounds);
     if (!ipc.listen()) fprintf(stderr, "taos-bar: cannot listen on %s: volume keys will not work\n", qPrintable(ipc.path()));
     Network network;
     network.attachNm(&nm);

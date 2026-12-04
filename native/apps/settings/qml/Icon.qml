@@ -20,7 +20,10 @@ Item {
         apps: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
         about: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 11v6 M12 7.5h.01",
         search: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M16 16l5 5",
-        back: "M15 5l-7 7l7 7"
+        back: "M15 5l-7 7l7 7",
+        check: "M5 12.5l4.5 4.5L19 7.5",
+        play: "M8 5.5v13l10.5-6.5z",
+        remove: "M6 6l12 12 M18 6L6 18"
     })
     Shape {
         anchors.centerIn: parent
