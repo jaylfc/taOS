@@ -162,6 +162,8 @@ private Q_SLOTS:
         qunsetenv("TAOS_THEME_DIR");
         qunsetenv("TAOS_THEME");
         qunsetenv("TAOS_THEME_VARIANT");
+        if (const QByteArray v = qgetenv("TAOS_TEST_VARIANT"); !v.isEmpty())
+            qputenv("TAOS_THEME_VARIANT", v);   // look at the same pages in the light variant
         QDir().mkpath(r + u"/mirror"_s);
         qputenv("TAOS_WEBAPP_BROWSER", QByteArray(FAKE_BROWSER));
         qputenv("TAOS_WEBAPP_NO_NETWORK", "1");
