@@ -139,13 +139,11 @@ Rectangle {
             Accessible.role: Accessible.Heading
             Accessible.name: text
         }
-        Grid {
+        Flow {
             id: modeGrid
             visible: panel.ready && panel.modes.length > 0
             width: parent.width
-            columns: 2
-            rowSpacing: 6
-            columnSpacing: 6
+            spacing: 6
             Accessible.role: Accessible.Grouping
             Accessible.name: qsTr("Noise control")
             Repeater {
