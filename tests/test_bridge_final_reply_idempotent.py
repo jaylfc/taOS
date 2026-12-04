@@ -131,6 +131,39 @@ class _FakeHub:
         self.broadcasts.append((channel_id, payload))
 
 
+class _FakeClient:
+    """Client-side reducer mirroring desktop/src/apps/MessagesApp/index.tsx:
+    a `message` event is inserted only when its id is unknown, and a
+    `message_edit` event leaves a field untouched when the event omits it."""
+
+    def __init__(self, rows=None):
+        self.rows = {row["id"]: dict(row) for row in (rows or [])}
+
+    def visible(self, message_id: str) -> str:
+        return self.rows.get(message_id, {}).get("content", "")
+
+    def apply(self, event: dict) -> None:
+        kind = event.get("type")
+        if kind == "message":
+            if event.get("id") in self.rows:
+                return
+            self.rows[event["id"]] = dict(event)
+        elif kind == "message_edit":
+            row = self.rows.get(event.get("message_id"))
+            if row is None:
+                return
+            if "content" in event:
+                row["content"] = event["content"]
+            if "content_blocks" in event:
+                row["content_blocks"] = event["content_blocks"]
+            if "edited_at" in event:
+                row["edited_at"] = event["edited_at"]
+        elif kind == "message_state":
+            row = self.rows.get(event.get("message_id"))
+            if row is not None:
+                row["state"] = event["state"]
+
+
 class _FakeTraceStore:
     def __init__(self):
         self.events = []
@@ -643,3 +676,52 @@ async def test_empty_final_content_does_not_overwrite_committed_on_retry():
     stored = msg_store.messages["seed-1"]
     assert stored["content"] == "committed text", f"Content was overwritten on retry: {stored['content']!r}"
     assert stored.get("state") == "complete"
+
+
+@pytest.mark.asyncio
+async def test_empty_content_retry_leaves_client_visible_text_unchanged():
+    """An empty-content recovery retry must not blank text the client already
+    shows: the `message_edit` event has to omit `content`, since the client only
+    overwrites it when the field is present."""
+    ch_store = _FakeChannelStore(fail_update_after=0)
+    reg, msg_store, ch_store, hub, tr = _make_registry(ch_store=ch_store)
+
+    msg_store.messages["seed-1"] = {
+        "id": "seed-1",
+        "channel_id": "ch1",
+        "author_id": "bot1",
+        "author_type": "agent",
+        "content": "committed text",
+        "state": "complete",
+        "content_blocks": [],
+        "metadata": {"openclaw_msg_id": "reply-1", "trace_id": "t1"},
+    }
+
+    client = _FakeClient([msg_store.messages["seed-1"]])
+    assert client.visible("seed-1") == "committed text"
+
+    body = {
+        "kind": "final",
+        "id": "reply-1",
+        "trace_id": "t1",
+        "content": "",
+        "channel_id": "ch1",
+    }
+
+    # First attempt recovers the committed row then fails finalization.
+    await reg.record_reply("bot1", body)
+
+    # Retry broadcasts on behalf of the already committed reply.
+    ch_store._fail_update_after = 999
+    await reg.record_reply("bot1", body)
+
+    edits = [b for _, b in hub.broadcasts if b["type"] == "message_edit"]
+    assert len(edits) == 1, f"Expected 1 message_edit, got {len(edits)}"
+
+    for _, event in hub.broadcasts:
+        client.apply(event)
+
+    assert client.visible("seed-1") == "committed text", (
+        f"Recovery blanked the visible text: {client.visible('seed-1')!r}"
+    )
+    assert client.rows["seed-1"]["state"] == "complete"
