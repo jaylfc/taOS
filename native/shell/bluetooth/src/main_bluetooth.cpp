@@ -72,7 +72,6 @@ QJsonObject toJson(const BtEntry &e) {
     o[QStringLiteral("connected")] = e.connected;
     o[QStringLiteral("battery")] = e.battery >= 0 ? QJsonValue(e.battery) : QJsonValue();
     o[QStringLiteral("audio")] = e.isAudio();
-    o[QStringLiteral("airpods")] = e.isAirPods();
     return o;
 }
 
@@ -81,8 +80,7 @@ QString line(const BtEntry &e) {
     p << (e.paired ? QStringLiteral("paired") : QStringLiteral("nearby, not paired"));
     if (e.paired) p << (e.connected ? QStringLiteral("connected") : QStringLiteral("not connected"));
     if (e.battery >= 0) p << QStringLiteral("battery %1%").arg(e.battery);
-    if (e.isAirPods()) p << QStringLiteral("AirPods");
-    else if (e.isAudio()) p << QStringLiteral("audio");
+    if (e.isAudio()) p << QStringLiteral("audio");
     return QStringLiteral("%1  %2  (%3)").arg(e.address, clean(e.name), p.join(QStringLiteral(", ")));
 }
 

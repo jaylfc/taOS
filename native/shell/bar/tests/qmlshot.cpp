@@ -5,7 +5,7 @@
 // screenshots without any hardware.
 //   qmlshot <net|audio|display|bar|osd> out.png [--light] [--size 1920x1080] [--reduce-motion]
 //   display only: [--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]
-//   audio only: [--airpods ready|connecting|failed|max] [--pairing] [--ask]
+//   audio only: [--bt-output] [--pairing] [--ask]
 #include <QDBusConnection>
 #include <QGuiApplication>
 #include <QImage>
@@ -15,7 +15,6 @@
 #include <QTimer>
 #include <QtQml>
 
-#include "airpodsclient.h"
 #include "audio.h"
 #include "battery.h"
 #include "bluezclient.h"
@@ -121,9 +120,9 @@ int main(int argc, char **argv) {
     bz.addDevice("04", "JBL Flip 6", false, false, -66);
     bz.setKind("02", "audio-headphones", {UUID_A2DP_SINK, UUID_HFP});
     bz.setKind("04", "audio-card", {UUID_A2DP_SINK});
-    if (a.contains("--airpods")) {
+    if (a.contains("--bt-output")) {  // a pair of earbuds, connected and playing (the card and sink are in fillAudio)
         bz.addDevice("05", "AirPods Pro", true, true, -40);
-        bz.setKind("05", "audio-headset", {UUID_A2DP_SINK, UUID_HFP, UUID_AAP});
+        bz.setKind("05", "audio-headset", {UUID_A2DP_SINK, UUID_HFP}, QStringLiteral("bluetooth:v004Cp2014d0B21"));
     }
     fakeBzConn.registerService("org.bluez");
     NmClient nmc(clientConn);
@@ -141,21 +140,6 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", &nmc);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bzc);
-    // AirPods: a hand-fed engine state (the engine itself is tested in bluetooth/tests).
-    AirPodsClient pods(QDBusConnection(QStringLiteral("none")));
-    if (const int ai = a.indexOf("--airpods"); ai > 0) {
-        const QString st = ai + 1 < a.size() && !a.at(ai + 1).startsWith("--") ? a.at(ai + 1) : QStringLiteral("ready");
-        const bool max = st == "max";
-        QVariantMap m{{"present", true}, {"device", HCI + "/dev_05"}, {"name", max ? "AirPods Max" : "AirPods Pro"},
-                      {"modelName", max ? "AirPods Max" : "AirPods Pro 2"}, {"phase", st == "max" ? "ready" : st},
-                      {"headset", max}, {"left", 80}, {"right", 75}, {"case", -1}, {"headsetLevel", 64},
-                      {"leftCharging", false}, {"rightCharging", true}, {"caseCharging", false}, {"headsetCharging", false},
-                      {"modes", max ? QStringList{"off", "anc", "transparency"} : QStringList{"off", "anc", "transparency", "adaptive"}},
-                      {"mode", "anc"}, {"pendingMode", ""}, {"conversationSupported", !max}, {"conversation", true},
-                      {"earLeft", "in-ear"}, {"earRight", "in-ear"}, {"autoPause", true}, {"error", ""}};
-        pods.applyState(m);
-    }
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "AirPods", &pods);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &host);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);

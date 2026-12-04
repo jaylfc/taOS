@@ -35,13 +35,6 @@ bool BtEntry::isAudio() const {
     return hasAudioUuid(uuids);
 }
 
-bool BtEntry::isAirPods() const {
-    for (const QString &u : uuids)
-        if (u.compare(QLatin1String("74ec2172-0bad-4d01-8f77-997b2be0722a"), Qt::CaseInsensitive) == 0) return true;
-    // Apple (vendor 0x004C) audio devices before the service list is known.
-    return isAudio() && modalias.startsWith(QLatin1String("bluetooth:v004C"), Qt::CaseInsensitive);
-}
-
 QString BtModel::describe(const BtEntry &e) {
     QStringList p;
     p << e.name;
@@ -55,7 +48,7 @@ QString BtModel::describe(const BtEntry &e) {
 QHash<int, QByteArray> BtModel::roleNames() const {
     return {{PathRole, "path"}, {NameRole, "name"}, {PairedRole, "paired"}, {ConnectedRole, "connected"},
             {BatteryRole, "battery"}, {BusyRole, "busy"}, {RssiRole, "rssi"}, {DescriptionRole, "description"},
-            {IconRole, "icon"}, {AddressRole, "address"}, {AudioRole, "audio"}, {AirPodsRole, "airpods"}};
+            {IconRole, "icon"}, {AddressRole, "address"}, {AudioRole, "audio"}, {UuidsRole, "uuids"}, {ModaliasRole, "modalias"}};
 }
 
 QVariant BtModel::data(const QModelIndex &i, int role) const {
@@ -73,7 +66,8 @@ QVariant BtModel::data(const QModelIndex &i, int role) const {
     case IconRole: return e.icon;
     case AddressRole: return e.address;
     case AudioRole: return e.isAudio();
-    case AirPodsRole: return e.isAirPods();
+    case UuidsRole: return e.uuids;
+    case ModaliasRole: return e.modalias;
     case Qt::UserRole + 100: return e.hasName;
     }
     return {};
@@ -397,16 +391,6 @@ void BluezClient::setScan(bool on) {
     if (!m_available || m_adapter.isEmpty()) return;
     if (on) { if (m_powered) startDiscovery(); }
     else if (was || m_discovering) stopDiscovery();
-}
-
-QString BluezClient::connectedAirPods() const {
-    for (int i = 0; i < m_model.rowCount(); ++i) {
-        const QModelIndex x = m_model.index(i);
-        // Only a pair this computer has paired with: never open the AirPods link to a stranger's device.
-        if (x.data(BtModel::ConnectedRole).toBool() && x.data(BtModel::PairedRole).toBool() && x.data(BtModel::AirPodsRole).toBool())
-            return x.data(BtModel::PathRole).toString();
-    }
-    return {};
 }
 
 void BluezClient::startDiscovery() {

@@ -448,47 +448,24 @@ pipewire-pulse in a temporary runtime directory and is skipped when those
 tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
-## Bluetooth headphones and AirPods (`shell/bluetooth`)
+## Bluetooth headphones and speakers (`shell/bluetooth`)
 
 The sound menu has a "Bluetooth devices" part under the wired outputs: the
 paired headphones, headsets and speakers, each shown once (connected first;
 Enter connects, or makes a connected one the sound output; Delete disconnects),
 and a Bluetooth switch. A Bluetooth output is not repeated in the output list.
 The device that is playing opens with its details under its row (the chevron
-opens and closes them): music or calls (A2DP or HFP) as one segmented choice,
-and for AirPods the panel below.
+opens and closes them): music or calls (A2DP or HFP) as one segmented choice.
+Extras for particular devices (AirPods battery and noise control) are not in
+the core: they come as plugins.
 
 "Pair new device..." is the only time the bar is the BlueZ pairing agent: it
 registers the agent and looks for devices until Done (or the menu closes).
 Pairing questions (code to confirm, PIN, permission) are answered in the menu,
 and the focus starts on Cancel, so Return never pairs by accident.
 
-While a pair of AirPods (paired with this computer) is connected, its details
-show the battery of each pod and the case (a part that does not report reads
-"Not available", never 0%), noise control (Off, Noise cancellation,
-Transparency, and Adaptive on models that have it), conversation awareness (on
-models that have it), "Pause when taken out" (off until turned on; it pauses
-only while the AirPods are the sound output) and Rename. When the AirPods link
-gives up, "Try again" starts it afresh. Settings > Network and Bluetooth shows
-the same as an "AirPods" group.
+Agents and scripts use `taos-bluetooth`, over the same BlueZ client:
 
-All of it comes from one engine, `taos-airpods daemon`, which owns the AirPods
-link (AAP over L2CAP, PSM 0x1001, encrypted link required), watches BlueZ for
-connected AirPods and offers `org.taos.AirPods` (`/org/taos/AirPods`,
-interface `org.taos.AirPods1`) on the session bus. `taos-shell-session` starts
-it with the desktop session when it is installed; `install-desktop.sh
---without-airpods` (or `TAOS_SHELL_NO_AIRPODS=1` in `/etc/taos/shell.env`)
-leaves it out, and later installs keep that choice. A second copy exits 0 at
-once. A link that fails is tried again a few times, waiting twice as long each
-time. The protocol code is derived from LibrePods (GPL-3.0-or-later, see
-`../THIRD-PARTY.md`). Agents and scripts use the same paths:
-
-    taos-airpods status [--json]       (an opaque id, never the address)
-    taos-airpods mode off|anc|transparency|adaptive
-    taos-airpods conversation on|off
-    taos-airpods auto-pause on|off
-    taos-airpods rename "Desk Pods"
-    taos-airpods reconnect
     taos-bluetooth list [--nearby] [--seconds N] [--json]
     taos-bluetooth pair <address|name> [--yes] [--pin CODE]
     taos-bluetooth connect|disconnect|forget <address|name>
@@ -496,18 +473,12 @@ time. The protocol code is derived from LibrePods (GPL-3.0-or-later, see
 `taos-bluetooth pair` answers only the device it was asked to pair; any other
 device that asks while it runs is refused. It prints the pairing code first,
 then asks at a terminal; `--yes` accepts that printed code without asking.
+Names a device chose for itself are printed without control characters.
 
-Host setting that helps (not applied by the install script): WirePlumber
-`monitor.bluez.properties = { bluez5.dummy-avrcp-player = true }` in
-`~/.config/wireplumber/wireplumber.conf.d/51-bluez-avrcp.conf`, so the AirPods
-stem presses (play, pause, skip) reach media players.
-
-Tests: `bluetooth/tests/test_aap` (packet bytes, every packet cut short, random
-bytes), `test_aapsession` (the start-up sequence and settings against an
-in-memory pair of AirPods, and the SEQPACKET transport over a socketpair),
-`test_airpods` (the engine, the client, media pausing and both commands run as
-programs against a scripted BlueZ on a private bus) and `test_audiomenu` (the
-sound menu driven with the mouse and keyboard).
+Tests: `bluetooth/tests/test_btcli` (the command run as a program against a
+scripted BlueZ on a private bus) and `test_audiomenu` (the sound menu driven
+with the mouse and keyboard); `bar/tests/test_bluezclient` and `test_audio`
+for the engines underneath.
 
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 

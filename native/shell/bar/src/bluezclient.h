@@ -19,14 +19,13 @@ struct BtEntry {
     int battery = -1;   // percent, -1 when the device does not report one
     int rssi = -127;
     bool isAudio() const;    // headphones, speakers, headsets: by BlueZ's icon or the audio UUIDs
-    bool isAirPods() const;  // lists the AirPods (AAP) service, or an Apple audio device by vendor id
 };
 
 class BtModel : public QAbstractListModel {
     Q_OBJECT
 public:
     enum Roles { PathRole = Qt::UserRole + 1, NameRole, PairedRole, ConnectedRole, BatteryRole, BusyRole, RssiRole, DescriptionRole, IconRole,
-                 AddressRole, AudioRole, AirPodsRole };
+                 AddressRole, AudioRole, UuidsRole, ModaliasRole };
     explicit BtModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_rows.size()); }
     QVariant data(const QModelIndex &i, int role) const override;
@@ -132,8 +131,6 @@ public:
     QAbstractItemModel *nearby() { return &m_nearbyModel; }
     QAbstractItemModel *pairedAudio() { return &m_audioModel; }
     int pairedAudioCount() const { return m_audioModel.rowCount(); }
-    // The object path of the first connected AirPods, empty when none.
-    QString connectedAirPods() const;
     BtModel *devices() { return &m_model; }
     int pairedCount() const { return m_pairedModel.rowCount(); }
     int nearbyCount() const { return m_nearbyModel.rowCount(); }

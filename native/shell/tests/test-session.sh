@@ -139,29 +139,6 @@ check "says why it stopped" wait_for 5 grep -q "desktop session (compositor pid 
 kill "$fakecomp1" 2>/dev/null
 "$SESSION" stop 2>/dev/null
 
-# 7. the AirPods engine starts with the session when it is installed, as `taos-airpods daemon`
-cat >"$T/bin/taos-airpods" <<EOS
-#!/bin/sh
-echo "\$*" >"$T/airpods-args"
-trap 'kill \$p 2>/dev/null; exit 0' TERM
-sleep 1000 >/dev/null 2>&1 &
-p=\$!
-wait \$p
-EOS
-chmod +x "$T/bin/taos-airpods"
-echo run >"$T/mode"; reset
-"$SESSION" start 2>"$T/err7"
-check "AirPods engine started with the session" wait_for 10 test -e "$T/airpods-args"
-check "AirPods engine runs as a daemon" test "$(cat "$T/airpods-args")" = daemon
-"$SESSION" stop 2>/dev/null
-rm -f "$T/airpods-args"
-TAOS_SHELL_NO_AIRPODS=1 "$SESSION" start 2>"$T/err7b"
-check "component still runs with the engine left out" wait_for 10 test -e "$STATE/stubc.pid"
-sleep 0.5
-check "TAOS_SHELL_NO_AIRPODS leaves it out" test ! -e "$T/airpods-args"
-"$SESSION" stop 2>/dev/null
-rm -f "$T/bin/taos-airpods"
-
 # 5. the script never signals by name
 check "no pkill or killall in the script" sh -c '! grep -E "(^|[^A-Za-z_-])(pkill|killall)([^A-Za-z_-]|$)" "$0"' "$SESSION"
 check "script is POSIX sh" sh -c 'head -n 1 "$0" | grep -q "^#!/bin/sh"' "$SESSION"

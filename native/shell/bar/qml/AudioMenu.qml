@@ -169,18 +169,13 @@ MenuFrame {
             required property string icon
             required property bool connected
             required property bool busy
-            required property bool airpods
             required property int battery
             required property string description
             // Audio.revision: evaluated again whenever the sound server changes.
             readonly property bool isOutput: Audio.revision >= 0 && bd.connected && Audio.bluetoothOutputActive(bd.address)
-            // The engine follows one pair at a time: the connected AirPods.
-            readonly property bool showPods: bd.airpods && bd.connected && AirPods.present
-            readonly property bool hasDetails: bd.connected && (bd.showPods || (bd.isOutput && Audio.outputProfileCount > 0))
+            readonly property bool hasDetails: bd.connected && bd.isOutput && Audio.outputProfileCount > 0
             // The device you are listening to opens with its details; the others on request.
             property bool expanded: bd.isOutput
-            readonly property string podsBattery: bd.showPods && AirPods.left >= 0 && AirPods.right >= 0
-                                                 ? qsTr("L %1%  R %2%").arg(AirPods.left).arg(AirPods.right) : ""
             width: parent.width
             spacing: 2
             MenuRow {
@@ -188,8 +183,7 @@ MenuFrame {
                 title: bd.name
                 subtitle: (bd.busy ? qsTr("Working…") : !bd.connected ? qsTr("Not connected")
                            : bd.isOutput ? qsTr("Playing sound") : qsTr("Connected"))
-                          + (bd.podsBattery.length > 0 ? "  ·  " + bd.podsBattery
-                             : bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
+                          + (bd.battery >= 0 ? "  ·  " + bd.battery + "%" : "")
                 emphasized: bd.isOutput
                 accessibleName: bd.isOutput ? qsTr("%1, sound output").arg(bd.description) : bd.description
                 accessibleHint: !bd.connected ? qsTr("Press Enter to connect")
@@ -204,7 +198,7 @@ MenuFrame {
                 onActionTriggered: if (!bd.busy) Bluetooth.disconnectDevice(bd.path)
                 DeviceGlyph {
                     anchors.centerIn: parent
-                    kind: bd.airpods ? "earbuds" : bd.icon === "audio-card" ? "speaker" : "headphones"
+                    kind: bd.icon === "audio-card" ? "speaker" : "headphones"
                     color: bd.connected ? Theme.accent : Theme.textSecondary
                 }
                 trailing: [
@@ -235,7 +229,6 @@ MenuFrame {
                     if (l.length) Audio.selectProfile(l[0].card, v, true)
                 }
             }
-            AirPodsPanel { objectName: "airpodsPanel"; visible: bd.showPods && bd.expanded; width: parent.width }
         }
     }
     Text {
@@ -291,7 +284,7 @@ MenuFrame {
             width: parent.width
             leftPadding: 10; rightPadding: 10
             wrapMode: Text.WordWrap
-            text: qsTr("Put the device in pairing mode. For AirPods, open the case near this computer and hold the button on the back until the light flashes white.")
+            text: qsTr("Put the device in pairing mode (often by holding its power or pairing button until a light flashes), close to this computer.")
             color: Theme.textSecondary
             font.family: root.fontFamily; font.pixelSize: 11
         }
@@ -302,7 +295,6 @@ MenuFrame {
                 required property string path
                 required property string name
                 required property bool busy
-                required property bool airpods
                 required property string description
                 objectName: "btNearby"
                 title: nd.name
@@ -313,7 +305,7 @@ MenuFrame {
                 actionAlways: true
                 onActivated: if (!nd.busy) Bluetooth.pair(nd.path)
                 onActionTriggered: if (!nd.busy) Bluetooth.pair(nd.path)
-                DeviceGlyph { anchors.centerIn: parent; kind: nd.airpods ? "earbuds" : "bluetooth"; color: Theme.textSecondary }
+                DeviceGlyph { anchors.centerIn: parent; kind: "bluetooth"; color: Theme.textSecondary }
                 trailing: [ Spinner { visible: nd.busy; running: nd.busy } ]
             }
         }
@@ -455,5 +447,4 @@ MenuFrame {
     Item { id: live; width: 1; height: 1; Accessible.role: Accessible.StaticText; Accessible.name: "" }
     Connections { target: Audio; function onAnnouncement(t) { MenuHost.announce(live, t) } }
     Connections { target: Bluetooth; function onAnnouncement(t) { MenuHost.announce(live, t) } }
-    Connections { target: AirPods; function onAnnouncement(t) { MenuHost.announce(live, t) } }
 }

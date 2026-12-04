@@ -56,7 +56,7 @@ Item {
         Rectangle { x: 1.5; y: 8; width: 4; height: 6; radius: 1.5; color: g.color }
         Rectangle { x: 12.5; y: 8; width: 4; height: 6; radius: 1.5; color: g.color }
     }
-    // Earbuds (AirPods): two buds, each with its stem.
+    // Earbuds: two buds, each with its stem.
     Item {
         visible: g.kind === "earbuds"
         anchors.fill: parent

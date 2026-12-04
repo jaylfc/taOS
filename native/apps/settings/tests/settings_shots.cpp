@@ -25,14 +25,14 @@ int main(int argc, char *argv[])
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     QDir().mkpath(out);
 
-    // A scripted BlueZ on a private bus: Bluetooth looks the way it does on a real desktop, with the
-    // AirPods paired and connected. Nothing here talks to the person's own buses.
+    // A scripted BlueZ on a private bus: Bluetooth looks the way it does on a real desktop. Nothing here
+    // talks to the person's own buses.
     PrivateBus bus;
     if (!bus.start()) { qWarning("no dbus-daemon"); return 1; }
     QDBusConnection bzConn = bus.connect(QStringLiteral("fakebz"));
     FakeBluez bz(bzConn);
     bz.addDevice("05", "AirPods Pro", true, true, -40);
-    bz.setKind("05", "audio-headset", {UUID_A2DP_SINK, UUID_HFP, UUID_AAP});
+    bz.setKind("05", "audio-headset", {UUID_A2DP_SINK, UUID_HFP});
     bz.addDevice("02", "Studio Headphones", true, false, -60, 70);
     bz.setKind("02", "audio-headphones", {UUID_A2DP_SINK});
     bz.addDevice("01", "Keyboard K380", true, true, -50, 90);
@@ -67,16 +67,6 @@ int main(int argc, char *argv[])
     QTest::qWait(500);
 
     int failures = 0;
-    // A pair of AirPods, as the AirPods engine would report them (the engine is tested in shell/bluetooth).
-    auto airpods = [&](const QString &phase) {
-        rig.ctx->airpods()->applyState(QVariantMap{
-            {"present", true}, {"device", "/org/bluez/hci0/dev_05"}, {"name", "AirPods Pro"}, {"modelName", "AirPods Pro 2"},
-            {"phase", phase}, {"headset", false}, {"left", 80}, {"right", 75}, {"case", -1}, {"headsetLevel", -1},
-            {"leftCharging", false}, {"rightCharging", true}, {"caseCharging", false}, {"headsetCharging", false},
-            {"modes", QStringList{"off", "anc", "transparency", "adaptive"}}, {"mode", "anc"}, {"pendingMode", ""},
-            {"conversationSupported", true}, {"conversation", true}, {"earLeft", "in-ear"}, {"earRight", "in-ear"},
-            {"autoPause", true}, {"error", ""}});
-    };
     auto shot = [&](const QString &name) {
         QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4));  // no hover tooltip in the picture
         QTest::qWait(450);
@@ -107,30 +97,16 @@ int main(int argc, char *argv[])
         shot(QStringLiteral("display-keep-") + mode);
         c->revert();
     }
-    // AirPods on the network page, at the default size and at the narrowest window (the rows stack).
+    // Network and Bluetooth with paired devices, at the default size and at the narrowest window.
     for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
         rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
-        airpods(QStringLiteral("ready"));
-        rig.ctx->nav()->navigate(QStringLiteral("network"), QStringLiteral("network.airpods"));
+        rig.ctx->nav()->navigate(QStringLiteral("network"), QStringLiteral("network.bluetooth"));
         w->resize(900, 640);
-        shot(QStringLiteral("network-airpods-") + mode);
+        shot(QStringLiteral("network-bluetooth-") + mode);
         w->resize(640, 900);
-        shot(QStringLiteral("network-airpods-narrow-") + mode);
+        shot(QStringLiteral("network-bluetooth-narrow-") + mode);
         w->resize(900, 640);
     }
-    airpods(QStringLiteral("connecting"));
-    shot(QStringLiteral("network-airpods-connecting-light"));
-    {
-        bool seen = false;
-        // The page sits in a Loader: walk the visual tree rather than QObject children.
-        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
-            if (i->objectName() == QStringLiteral("settingsAirPods") && i->isVisible()) seen = true;
-            for (QQuickItem *c : i->childItems()) walk(c);
-        };
-        walk(w->contentItem());
-        if (!seen) { qWarning("the AirPods group is not on the network page"); ++failures; }
-    }
-    rig.ctx->airpods()->applyState(QVariantMap{{"present", false}});
     rig.ctx->themes()->choose(QStringLiteral("graphite-ice"), QStringLiteral("dark"));
     rig.ctx->nav()->navigate(QStringLiteral("appearance"));
     shot(QStringLiteral("appearance-graphite-ice-dark"));

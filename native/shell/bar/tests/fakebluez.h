@@ -17,7 +17,6 @@ const QString HCI = QStringLiteral("/org/bluez/hci0");
 const QString UUID_A2DP_SINK = QStringLiteral("0000110b-0000-1000-8000-00805f9b34fb");
 const QString UUID_HFP = QStringLiteral("0000111e-0000-1000-8000-00805f9b34fb");
 const QString UUID_HID = QStringLiteral("00001124-0000-1000-8000-00805f9b34fb");
-const QString UUID_AAP = QStringLiteral("74ec2172-0bad-4d01-8f77-997b2be0722a");
 }  // namespace fakebz
 using namespace fakebz;
 

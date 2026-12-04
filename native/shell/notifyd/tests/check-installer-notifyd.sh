@@ -50,21 +50,12 @@ if TAOS_VALIDATE_RENDER_NODE=/nonexistent/renderD0 sh "$installer" --root "$tmp/
 elif grep -q 'no GPU render node' "$tmp/out"; then ok "a missing render node stops the install with a message"
 else cat "$tmp/out"; bad "a missing render node gave no clear message"; fi
 
-# The AirPods engine and the Bluetooth command are optional pieces: a build without them installs; with them
-# the engine runs with the session unless the person opted out, and the opt-out survives later installs.
-airpods() { line | grep -q 'taos-airpods'; }
-noflag() { grep -Eq '^TAOS_SHELL_NO_AIRPODS=1' "$tmp/root/etc/taos/shell.env"; }
+# The Bluetooth command is an optional piece: a build without it installs, a build with it installs it.
 install
-airpods && bad "taos-airpods in the components without being built: $(line)" || ok "a build without taos-airpods installs and leaves it out"
-for p in taos-airpods taos-bluetooth; do printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"; done
+test -e "$tmp/root/opt/taos/shell/bin/taos-bluetooth" && bad "taos-bluetooth installed without being built" || ok "a build without taos-bluetooth installs"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/taos-bluetooth"; chmod 755 "$tmp/shell/taos-bluetooth"
 install
-airpods && ok "a build with taos-airpods starts it with the session" || bad "built taos-airpods not added: $(line)"
-test -x "$tmp/root/opt/taos/shell/bin/taos-bluetooth" && ok "taos-bluetooth is installed" || bad "taos-bluetooth not installed"
-install --without-airpods
-airpods && bad "--without-airpods left it in: $(line)" || ok "--without-airpods leaves it out"
-noflag && ok "--without-airpods is kept in shell.env" || bad "no TAOS_SHELL_NO_AIRPODS=1 in shell.env"
-install
-airpods && bad "a plain install re-added taos-airpods after the opt-out: $(line)" || ok "a plain install keeps the AirPods opt-out"
+test -x "$tmp/root/opt/taos/shell/bin/taos-bluetooth" && ok "taos-bluetooth is installed when built" || bad "taos-bluetooth not installed"
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all installer notifyd checks passed"

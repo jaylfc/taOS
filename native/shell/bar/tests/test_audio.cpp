@@ -36,11 +36,11 @@ private slots:
     // A Bluetooth device is found in the sound server by its address (bluez_card.AA_BB_...).
     void bluetoothDeviceAsOutput() {
         FakeAudioBackend b; basic(b);
-        AudioCard bt; bt.index = 7; bt.name = "bluez_card.AA_BB_CC_00_00_03"; bt.description = "Pods"; bt.bus = "bluetooth"; bt.bluetooth = true;
+        AudioCard bt; bt.index = 7; bt.name = "bluez_card.AA_BB_CC_00_00_03"; bt.description = "Earbuds"; bt.bus = "bluetooth"; bt.bluetooth = true;
         bt.activeProfile = "a2dp-sink";
         bt.profiles << prof("a2dp-sink", "High Fidelity Playback (A2DP Sink)", 1, 0, 40) << prof("headset-head-unit", "Headset Head Unit (HSP/HFP)", 1, 1, 30);
         b.st.cards << bt;
-        AudioDevice s = sink(3, "bluez_output.AA_BB_CC_00_00_03.1", "Pods", 7); s.bus = "bluetooth";
+        AudioDevice s = sink(3, "bluez_output.AA_BB_CC_00_00_03.1", "Earbuds", 7); s.bus = "bluetooth";
         b.st.sinks << s;
         Audio a(&b);
         emit b.stateChanged();

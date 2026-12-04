@@ -33,7 +33,7 @@ struct Rig {
         QDir().mkpath(root + "/run");
     }
 
-    // busAddress: a private bus (tests and screenshots) for BlueZ, NetworkManager and the AirPods engine.
+    // busAddress: a private bus (tests and screenshots) for BlueZ and NetworkManager.
     explicit Rig(const QString &fixture = QStringLiteral("owner.json"), bool withDbus = false, const QString &busAddress = QString())
     {
         isolateEnvironment(dir.path());
@@ -65,7 +65,6 @@ struct Rig {
         o.watchOutputs = false;
         o.audioBackend = &audio;
         o.dbusAddress = busAddress.isEmpty() ? QStringLiteral("unix:path=/nonexistent/taos-test-bus") : busAddress;
-        o.sessionBusAddress = o.dbusAddress;  // never the person's own session bus
         o.useDbus = !busAddress.isEmpty();
         o.osRoot = path("root");
         o.storagePath = dir.path();
