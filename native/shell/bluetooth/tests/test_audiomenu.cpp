@@ -129,6 +129,15 @@ private slots:
         QCOMPARE(rows, 1);
         QVERIFY(item("profile_a2dp-sink") && item("profile_a2dp-sink")->isVisible());
         QVERIFY(item("profile_a2dp-sink")->property("checked").toBool());
+        // At the menu's own width, no segment label is cut short: each fits inside its segment.
+        QList<QQuickItem *> labels;
+        for (QQuickItem *seg : all())
+            if (seg->objectName().startsWith(QStringLiteral("profile_")) && seg->isVisible())
+                for (QQuickItem *c : seg->childItems()) if (c->inherits("QQuickText")) labels << c;
+        QCOMPARE(labels.size(), 2);
+        for (QQuickItem *l : labels)
+            QVERIFY2(l->implicitWidth() <= l->width() + 0.5,
+                     qPrintable(QStringLiteral("%1 needs %2, has %3").arg(l->property("text").toString()).arg(l->implicitWidth()).arg(l->width())));
         for (QQuickItem *i : all())
             if (i->isVisible()) QVERIFY2(!i->property("text").toString().startsWith("Mode for"), "a separate Mode list is shown");
     }

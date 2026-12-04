@@ -243,7 +243,13 @@ MenuFrame {
                     width: parent.width - 20
                     label: qsTr("Use %1 for").arg(bd.name)
                     namePrefix: "profile_"
-                    options: Audio.outputProfileList.map(function (p) { return { value: p.name, label: p.label } })
+                    // "Music" and "Calls" when the full names do not fit the menu; the full name is spoken and on hover.
+                    options: Audio.outputProfileList.map(function (p) {
+                        const n = p.name.toLowerCase()
+                        const short = n.indexOf("a2dp") >= 0 ? qsTr("Music")
+                                    : (n.indexOf("headset") >= 0 || n.indexOf("handsfree") >= 0 || n.indexOf("hfp") >= 0 || n.indexOf("hsp") >= 0) ? qsTr("Calls") : ""
+                        return { value: p.name, label: p.label, short: short, name: p.label }
+                    })
                     current: { const a = Audio.outputProfileList.filter(function (p) { return p.active }); return a.length ? a[0].name : "" }
                     onPicked: function (v) {
                         const l = Audio.outputProfileList

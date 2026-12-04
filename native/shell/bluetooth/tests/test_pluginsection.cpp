@@ -132,6 +132,16 @@ private slots:
         for (QQuickItem *i : inside)
             if (i->inherits("QQuickText")) { ++texts; QVERIFY2(i->property("textFormat").toInt() == 0, qPrintable(i->property("text").toString())); }
         QVERIFY(texts > 8);
+        // No segment label is cut short at the menu's width.
+        int segLabels = 0;
+        for (QQuickItem *i : inside)
+            if (i->objectName().startsWith(QStringLiteral("mode_")) && i->isVisible())
+                for (QQuickItem *c : i->childItems())
+                    if (c->inherits("QQuickText")) {
+                        ++segLabels;
+                        QVERIFY2(c->implicitWidth() <= c->width() + 0.5, qPrintable(c->property("text").toString()));
+                    }
+        QCOMPARE(segLabels, 4);
         QCOMPARE(visible("cell_left")->property("level").toInt(), 80);
         QCOMPARE(visible("cell_right")->property("charging").toBool(), true);
         QCOMPARE(visible("cell_case")->property("level").toInt(), -1);  // not 0

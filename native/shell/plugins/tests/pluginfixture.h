@@ -18,7 +18,9 @@ inline QJsonObject demoManifest(const QString &id = QStringLiteral("org.example.
                                                              QJsonObject{{"label", "Right"}, {"level", "right"}, {"charging", "rightCharging"}},
                                                              QJsonObject{{"label", "Case"}, {"level", "case"}}}}},
         QJsonObject{{"type", "segmented"}, {"label", "Mode"}, {"options", "modes"}, {"current", "mode"},
-                    {"labels", QJsonObject{{"off", QJsonObject{{"label", "Off"}}}, {"on", QJsonObject{{"label", "On"}, {"name", "Switched on"}}}}},
+                    // the same four labels as AirPods noise control: they must all fit the menu without an ellipsis
+                    {"labels", QJsonObject{{"off", QJsonObject{{"label", "Off"}}}, {"on", QJsonObject{{"label", "Noise"}, {"name", "Noise cancellation"}}},
+                                           {"listen", QJsonObject{{"label", "Transparency"}}}, {"adaptive", QJsonObject{{"label", "Adaptive"}}}}},
                     {"action", "setMode"}},
         QJsonObject{{"type", "toggle"}, {"title", "Lights"}, {"note", "Little lights on the buds"}, {"bind", "on"}, {"action", "setOn"}},
         QJsonObject{{"type", "rename"}, {"label", "Name"}, {"bind", "name"}, {"action", "rename"}},

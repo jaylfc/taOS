@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
         e.state = {{QStringLiteral("present"), true}, {QStringLiteral("ready"), true}, {QStringLiteral("name"), QStringLiteral("Demo Buds")},
                    {QStringLiteral("model"), QStringLiteral("<b>Demo</b> Model")}, {QStringLiteral("left"), 80}, {QStringLiteral("right"), 75},
                    {QStringLiteral("case"), -1}, {QStringLiteral("rightCharging"), true},
-                   {QStringLiteral("modes"), QStringList{QStringLiteral("off"), QStringLiteral("on")}}, {QStringLiteral("mode"), QStringLiteral("off")},
+                   {QStringLiteral("modes"), QStringList{QStringLiteral("off"), QStringLiteral("on"), QStringLiteral("listen"), QStringLiteral("adaptive")}}, {QStringLiteral("mode"), QStringLiteral("off")},
                    {QStringLiteral("on"), true}};
     }
     QDBusConnection bus = QDBusConnection::sessionBus();

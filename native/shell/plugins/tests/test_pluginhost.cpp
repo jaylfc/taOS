@@ -204,7 +204,7 @@ private slots:
         QCOMPARE(f->num("left"), 80);
         QCOMPARE(f->num("case"), -1);
         QVERIFY(f->flag("rightCharging"));
-        QCOMPARE(f->list("modes"), (QStringList{"off", "on"}));
+        QCOMPARE(f->list("modes"), (QStringList{"off", "on", "listen", "adaptive"}));
         QCOMPARE(f->fill("{model}, ready"), QStringLiteral("<b>Demo</b> Model, ready"));  // as text, never markup
         QVERIFY(f->test("ready") && !f->test("!ready") && f->test("mode==off") && f->test("mode!=on"));
         QCOMPARE(f->deviceSummary(), QStringLiteral("L 80%  R 75%"));
