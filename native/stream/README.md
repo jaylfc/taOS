@@ -5,7 +5,7 @@ own, encoded as H.264 and sent with Opus audio over WebRTC to a paired browser. 
 engine (stop, a crash, `kill -9`), the outputs are put back.
 
     taos-stream start --size 390x844 [--fps 30] [--bind auto|IP] [--port 7982] [--allow-net CIDR]...
-                      [--allow-reserved-gpus] [--software] [--no-audio] [--config FILE] [--json]
+                      [--allow-reserved-gpus] [--software] [--no-audio] [--config FILE] [--blank] [--json]
     taos-stream stop | status | restore | pair | devices | revoke <id>|--all      (all take --json)
 
 `start` makes a virtual output of that size through taos-cast's own sway code, picks the encoder (below),
@@ -13,8 +13,9 @@ listens on one private LAN address, and prints the URL. `pair` mints a one-time 
 on the phone (or any browser on the home network), enter the code, and the page shows the output.
 
 This is slice S2a only: capture, encode, WebRTC, audio, authenticated signalling, restore. It does not move
-workspaces onto the output, blank or lock the physical monitor, inject touch, or adapt the bitrate (later
-slices). The page is a minimal test client, not the PWA.
+workspaces onto the output, lock the physical monitor, inject touch, or adapt the bitrate (later slices).
+`--blank` switches the physical monitors off while streaming; this is blanking, not a session lock, and the
+desktop is never locked. The page is a minimal test client, not the PWA.
 
 ## Choices, and why
 
@@ -137,9 +138,16 @@ The restore record (`$XDG_RUNTIME_DIR/taos-stream/state.json`, 0600) is written 
 supervisor owns the engine and restores on SIGTERM, SIGINT, SIGHUP. A watchdog in its own session holds the
 read end of a pipe from the supervisor; if the supervisor dies in any way the pipe closes and the watchdog
 restores. Restore stops every recorded process (the capture child is recorded the moment it is spawned, by pid
-and kernel start time), unplugs the virtual output and checks the outputs. It is idempotent
-(`taos-stream restore`). The physical outputs are not disabled or changed in this slice, so "restored" means
-the virtual output is gone and `get_outputs` is what it was.
+and kernel start time), unplugs the virtual output, puts the physical outputs back where they were (output
+positions and the output each window was on), and checks the outputs. It is idempotent
+(`taos-stream restore`). With `--blank` the previously active physical outputs are switched off after the
+virtual output is confirmed active, and `taos-stream status --json` reports `"blanked"` (the names) and
+`"locked": false` -- blanking is not a session lock, and `taos-stream start` prints
+`Monitors are off. The desktop is NOT locked.`
+
+A monitor that was unplugged during the stream counts as restored (there is nothing to put back for it), so
+restore always finishes and clears its state. An output plugged in while attached is left alone: it was never
+in the restore record, so it is neither switched off nor put back, which leaves a way back to the desktop.
 
 ## Tests
 

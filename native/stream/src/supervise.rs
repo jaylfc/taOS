@@ -54,6 +54,31 @@ pub fn heads() -> Result<Vec<Head>, String> {
         .collect())
 }
 
+/// Another engine's live virtual output (taos-cast's, read from taos-cast's own
+/// restore record, never from ours): --blank must never switch it off.
+///
+/// taos-cast keeps its record in its own state directory, a sibling of ours
+/// under the runtime root (`<runtime>/taos-cast`, or `$TAOS_CAST_DIR`), which
+/// is exactly what [`state::dir`] resolves to. The stream's own record lives in
+/// `<runtime>/taos-stream` and is never consulted here.
+fn foreign_virtual_outputs(live: &[sway::Output]) -> Vec<String> {
+    foreign_virtual_outputs_in(state::dir().ok().as_deref(), live)
+}
+
+fn foreign_virtual_outputs_in(dir: Option<&Path>, live: &[sway::Output]) -> Vec<String> {
+    let mut names = vec![];
+    if let Some(dir) = dir {
+        if let Ok(Some(s)) = state::read(&state::state_path(dir)) {
+            if let Some(v) = s.virtual_output {
+                if live.iter().any(|o| o.name == v && o.active) {
+                    names.push(v);
+                }
+            }
+        }
+    }
+    names
+}
+
 /// Choose the encoder for this machine and session.
 pub fn choose(a: &StartArgs) -> Result<encoder::Choice, String> {
     let cfg_path = a
@@ -196,6 +221,41 @@ fn run(dir: &Path, a: &StartArgs, term: &AtomicBool) -> Result<String, String> {
         ));
     }
 
+    // Blank the physical monitors now that the virtual output is confirmed
+    // active. The restore record (prior_outputs) was written in do_start,
+    // before any change to the desktop; we only disable after the virtual
+    // output works, so the stream always has a way back.
+    if a.blank {
+        let layout = sway::get_tree()?;
+        let live = sway::outputs()?;
+        let foreign = foreign_virtual_outputs(&live);
+        let to_blank: Vec<String> = state::read(&state::state_path(dir))?
+            .map(|s| s.prior_outputs)
+            .unwrap_or_default()
+            .into_iter()
+            // Never our own virtual output, never another engine's live
+            // virtual output, and never an output that is already inactive.
+            .filter(|n| n != &out && !foreign.contains(n))
+            .filter(|n| live.iter().any(|o| &o.name == n && o.active))
+            .collect();
+        // Write the full restore record (window placement included) BEFORE the
+        // first disable: a kill -9 mid-loop must still put every output and
+        // every window back exactly.
+        update(dir, |s| {
+            s.blanked = to_blank.clone();
+            s.layout = Some(layout);
+        })?;
+        for name in &to_blank {
+            match sway::disable(name) {
+                Ok(()) => {}
+                Err(e) => {
+                    let _ = restore::restore(dir);
+                    return Err(format!("blank {name}: {e}"));
+                }
+            }
+        }
+    }
+
     let audio = !a.no_audio && media::audio_available();
     let set = Settings {
         width: w.parse().unwrap_or(0),
@@ -246,4 +306,64 @@ fn run(dir: &Path, a: &StartArgs, term: &AtomicBool) -> Result<String, String> {
     std::thread::sleep(Duration::from_millis(300)); // let a session stop its pipeline
     let _ = std::fs::remove_file(&cpath);
     Ok(reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// --blank must read the OTHER engine's record (taos-cast's own state
+    /// directory), never the stream's, and must protect only a virtual output
+    /// that is actually live.
+    #[test]
+    fn foreign_virtual_outputs_reads_the_cast_record_not_ours() {
+        let root = std::env::temp_dir().join(format!("tstream-fvo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cast = root.join("taos-cast");
+        let ours = root.join("taos-stream");
+        // taos-cast's record names its live virtual output.
+        let cast_state = State {
+            virtual_output: Some("HEADLESS-3".into()),
+            status: "running".into(),
+            ..Default::default()
+        };
+        state::write(&cast, &cast_state).unwrap();
+        // The stream's own record has no virtual output; it must not be read.
+        state::write(&ours, &State::default()).unwrap();
+
+        let live = vec![
+            sway::Output {
+                name: "HEADLESS-1".into(),
+                active: true,
+                width: 1920,
+                height: 1080,
+            },
+            sway::Output {
+                name: "HEADLESS-3".into(),
+                active: true,
+                width: 1920,
+                height: 1080,
+            },
+        ];
+        assert_eq!(
+            foreign_virtual_outputs_in(Some(&cast), &live),
+            vec!["HEADLESS-3".to_string()],
+            "the cast record's live virtual output is protected"
+        );
+        // Reading our own record would protect nothing.
+        assert!(foreign_virtual_outputs_in(Some(&ours), &live).is_empty());
+        // A virtual output that is not active is not protected.
+        let live_off = vec![sway::Output {
+            name: "HEADLESS-3".into(),
+            active: false,
+            width: 1920,
+            height: 1080,
+        }];
+        assert!(foreign_virtual_outputs_in(Some(&cast), &live_off).is_empty());
+        // No readable record protects nothing.
+        assert!(foreign_virtual_outputs_in(None, &live).is_empty());
+        assert!(foreign_virtual_outputs_in(Some(&root.join("absent")), &live).is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
