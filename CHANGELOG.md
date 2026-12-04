@@ -7,6 +7,24 @@ Versions follow semver beta: `1.0.0-beta.N`, bumped on each dev->master promotio
 
 ## [Unreleased]
 
+## [1.0.0-beta.62] - 2026-MM-DD
+
+Security release cut from beta.61.
+
+### Security
+
+- First-run setup now does nothing on an install that is already set up, and refuses requests sent from other sites. Update soon.
+- Sign-in sessions are checked more strictly against the accounts on the install. Sessions from older versions that name no account are ended once when the new version first starts, so some people may need to sign in again.
+- Project invites can be listed and created only by signed-in people, not by an agent's own token.
+
+### Fixed
+
+- Agent base-image import, delete and prefetch now require an admin.
+- Coding workspaces record who created them; only that person, their agents and admins can open or list a workspace. Workspaces from earlier versions have no recorded creator and stay admin-only.
+- Starting a shell shortcut now requires owning the agent (or being an admin), not only the shell capability.
+- Music prompts that begin with a dash are treated as text, not as options.
+- Shell shortcut tickets are tied to the person who launched them and only that person's signed-in session can use one; the shortcut list shows only your own agents (admins see all); the system health check is admin-only.
+
 ## [1.0.0-beta.61] - 2026-12-01
 
 Security release cut from beta.60.
