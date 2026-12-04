@@ -2,6 +2,7 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QQmlEngine>
+#include <QScreen>
 #include <QSocketNotifier>
 #include <QtQml>
 #include <csignal>
@@ -9,6 +10,7 @@
 #include <unistd.h>
 
 #include "framecontroller.h"
+#include "formfactor.h"
 #include "stripmanager.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -74,6 +76,18 @@ int main(int argc, char **argv)
     });
 
     qmlRegisterSingletonInstance("Taos.Frame", 1, 0, "Theme", &theme);
+    // FormFactor: one form-factor source the frame QML reads instead of its own width.
+    {
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QSize logicalDp(1920, 1080);
+        qreal dpr = 1.0;
+        if (screen) {
+            dpr = screen->devicePixelRatio();
+            logicalDp = QSize(qRound(screen->size().width() / dpr), qRound(screen->size().height() / dpr));
+        }
+        FormFactor formFactor(logicalDp, dpr, FormFactor::inputsFromDevices());
+        qmlRegisterSingletonInstance("Taos.Frame", 1, 0, "FormFactor", &formFactor);
+    }
     QQmlEngine engine;
     StripManager mgr(&ctl, &engine);
     if (!ctl.start(&err)) { fprintf(stderr, "taos-frame: %s\n", qPrintable(err)); return 1; }
