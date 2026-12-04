@@ -371,6 +371,7 @@ async def test_pending_mine_member_sees_own_agent_token_refused(client, app):
         r = await agent.get("/api/agents/invites/pending/mine")
     assert r.status_code == 403, r.text
     assert mine["record"]["invite_id"] not in r.text
+@pytest.mark.asyncio
 async def test_project_invite_list_refuses_agent_tokens(client, app):
     owner = _member(app, "chatmember")
     project = await app.state.project_store.create_project(
