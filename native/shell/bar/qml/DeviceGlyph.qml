@@ -56,6 +56,13 @@ Item {
         Rectangle { x: 1.5; y: 8; width: 4; height: 6; radius: 1.5; color: g.color }
         Rectangle { x: 12.5; y: 8; width: 4; height: 6; radius: 1.5; color: g.color }
     }
+    // Plus: add a device.
+    Item {
+        visible: g.kind === "plus"
+        anchors.fill: parent
+        Rectangle { x: 3; y: 7.25; width: 12; height: 1.5; radius: 0.75; color: g.color }
+        Rectangle { x: 8.25; y: 2; width: 1.5; height: 12; radius: 0.75; color: g.color }
+    }
     // Microphone: a capsule and a stand.
     Item {
         visible: g.kind === "mic"

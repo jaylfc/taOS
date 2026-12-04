@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QtQml/qqml.h>
 #include <QTest>
@@ -12,6 +13,7 @@
 #include "taosqt/qmlregister.h"
 #include "taosqt/session.h"
 
+#include "fakebluez.h"
 #include "rig.h"
 #include "storeengine.h"
 
@@ -23,7 +25,19 @@ int main(int argc, char *argv[])
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     QDir().mkpath(out);
 
-    Rig rig(QStringLiteral("two.json"));
+    // A scripted BlueZ on a private bus: Bluetooth looks the way it does on a real desktop. Nothing here
+    // talks to the person's own buses.
+    PrivateBus bus;
+    if (!bus.start()) { qWarning("no dbus-daemon"); return 1; }
+    QDBusConnection bzConn = bus.connect(QStringLiteral("fakebz"));
+    FakeBluez bz(bzConn);
+    bz.addDevice("05", "AirPods Pro", true, true, -40);
+    bz.setKind("05", "audio-headset", {UUID_A2DP_SINK, UUID_HFP});
+    bz.addDevice("02", "Studio Headphones", true, false, -60, 70);
+    bz.setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+    bz.addDevice("01", "Keyboard K380", true, true, -50, 90);
+    bzConn.registerService(BZ);
+    Rig rig(QStringLiteral("two.json"), true, bus.address());
     // Something to look at on the pages that depend on live state.
     {
         QFile f(rig.path("config/taos/dock.json"));
@@ -54,6 +68,7 @@ int main(int argc, char *argv[])
 
     int failures = 0;
     auto shot = [&](const QString &name) {
+        QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4));  // no hover tooltip in the picture
         QTest::qWait(450);
         const QImage img = w->grabWindow();
         if (img.isNull() || !img.save(out + QLatin1Char('/') + name + QStringLiteral(".png"))) { qWarning("cannot save %s", qPrintable(name)); ++failures; }
@@ -81,6 +96,16 @@ int main(int argc, char *argv[])
             if (!v.toMap().value(QStringLiteral("current")).toBool()) { c->setRefresh(o.value(QStringLiteral("name")).toString(), v.toMap().value(QStringLiteral("mHz")).toInt()); break; }
         shot(QStringLiteral("display-keep-") + mode);
         c->revert();
+    }
+    // Network and Bluetooth with paired devices, at the default size and at the narrowest window.
+    for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
+        rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
+        rig.ctx->nav()->navigate(QStringLiteral("network"), QStringLiteral("network.bluetooth"));
+        w->resize(900, 640);
+        shot(QStringLiteral("network-bluetooth-") + mode);
+        w->resize(640, 900);
+        shot(QStringLiteral("network-bluetooth-narrow-") + mode);
+        w->resize(900, 640);
     }
     rig.ctx->themes()->choose(QStringLiteral("graphite-ice"), QStringLiteral("dark"));
     rig.ctx->nav()->navigate(QStringLiteral("appearance"));

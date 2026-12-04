@@ -9,6 +9,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 native=$(cd "$here/../../.." && pwd)
+installer=${TAOS_INSTALLER:-$native/install-desktop.sh}   # tests can point at another copy (a red run)
 fails=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
@@ -27,7 +28,7 @@ printf 'set $mod Mod4\nbindsym $mod+space floating toggle\n' >"$tmp/root/etc/tao
 
 # the validation start needs a render node; this machine may have none, and the stub compositor ignores it
 export TAOS_VALIDATE_RENDER_NODE=/dev/null
-install() { sh "$native/install-desktop.sh" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" \
+install() { sh "$installer" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" \
     --apps-build "$tmp/apps" "$@" >"$tmp/out" 2>&1 || { cat "$tmp/out"; bad "install-desktop.sh $* failed"; }; }
 line() { grep -E '^TAOS_SHELL_COMPONENTS=' "$tmp/root/etc/taos/shell.env" | tail -n 1; }
 has() { line | grep -q 'taos-notifyd'; }
@@ -44,10 +45,17 @@ install
 has && bad "a plain install re-added it after --without-notifyd: $(line)" || ok "a plain install after --without-notifyd keeps it out"
 
 # a render node that is not a device is refused with a clear message, nothing installed
-if TAOS_VALIDATE_RENDER_NODE=/nonexistent/renderD0 sh "$native/install-desktop.sh" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" \
+if TAOS_VALIDATE_RENDER_NODE=/nonexistent/renderD0 sh "$installer" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" \
         --apps-build "$tmp/apps" >"$tmp/out" 2>&1; then bad "a missing render node was accepted"
 elif grep -q 'no GPU render node' "$tmp/out"; then ok "a missing render node stops the install with a message"
 else cat "$tmp/out"; bad "a missing render node gave no clear message"; fi
+
+# The Bluetooth command is an optional piece: a build without it installs, a build with it installs it.
+install
+test -e "$tmp/root/opt/taos/shell/bin/taos-bluetooth" && bad "taos-bluetooth installed without being built" || ok "a build without taos-bluetooth installs"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/taos-bluetooth"; chmod 755 "$tmp/shell/taos-bluetooth"
+install
+test -x "$tmp/root/opt/taos/shell/bin/taos-bluetooth" && ok "taos-bluetooth is installed when built" || bad "taos-bluetooth not installed"
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all installer notifyd checks passed"

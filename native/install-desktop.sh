@@ -91,6 +91,8 @@ if [ "$with_notifyd" -eq 0 ] && [ -r "$shell_env" ] &&
 fi
 [ "$with_notifyd" -ne 1 ] || components="$components taos-notifyd"
 pieces="taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups"
+# Installed when the shell build has them (older builds do not): the Bluetooth command.
+optional_pieces="taos-bluetooth"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -104,6 +106,12 @@ for p in $pieces; do
     f=$(find_exe "$shell_build" "$p")
     [ -n "$f" ] || die "$p not found under $shell_build (build the shell first)"
     cp "$f" "$stage/bin/$p"
+done
+for p in $optional_pieces; do
+    f=$(find_exe "$shell_build" "$p")
+    [ -n "$f" ] || { echo "install-desktop: $p not built; skipped"; continue; }
+    cp "$f" "$stage/bin/$p"
+    pieces="$pieces $p"
 done
 cp "$here/shell/taos-shell-session" "$stage/bin/taos-shell-session"
 cp "$here/shell/window/session/taos-window-session-hook" "$stage/bin/taos-window-session-hook"

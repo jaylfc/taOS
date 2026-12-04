@@ -33,7 +33,8 @@ struct Rig {
         QDir().mkpath(root + "/run");
     }
 
-    explicit Rig(const QString &fixture = QStringLiteral("owner.json"), bool withDbus = false)
+    // busAddress: a private bus (tests and screenshots) for BlueZ and NetworkManager.
+    explicit Rig(const QString &fixture = QStringLiteral("owner.json"), bool withDbus = false, const QString &busAddress = QString())
     {
         isolateEnvironment(dir.path());
         if (!sway.load(QString(TAOS_DISPLAY_FIXTURES) + u'/' + fixture))
@@ -63,8 +64,8 @@ struct Rig {
         o.watch = true;
         o.watchOutputs = false;
         o.audioBackend = &audio;
-        o.dbusAddress = QStringLiteral("unix:path=/nonexistent/taos-test-bus");
-        o.useDbus = false;
+        o.dbusAddress = busAddress.isEmpty() ? QStringLiteral("unix:path=/nonexistent/taos-test-bus") : busAddress;
+        o.useDbus = !busAddress.isEmpty();
         o.osRoot = path("root");
         o.storagePath = dir.path();
         ctx = new TaosSettings::SettingsContext(o);

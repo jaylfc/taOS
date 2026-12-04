@@ -56,6 +56,11 @@ qt_add_resources(taos-bar bar_resources
         qml/LevelSlider.qml
         qml/LevelMeter.qml
         qml/DeviceGlyph.qml
+        qml/BtRequestCard.qml
+        qml/MenuSegmented.qml
+        qml/PillButton.qml
+        qml/ErrorNote.qml
+        qml/Disclosure.qml
         qml/MuteButton.qml
         qml/Osd.qml)
 target_link_libraries(taos-bar PRIVATE taosbar_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)

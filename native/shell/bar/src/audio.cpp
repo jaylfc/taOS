@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "audio.h"
 
+#include <QCoreApplication>
+
 #include <algorithm>
 
 // ---- models --------------------------------------------------------------
@@ -138,6 +140,7 @@ void Audio::onState() {
     m_lastDefaultSink = s.defaultSink;
     m_lastDefaultSource = s.defaultSource;
     startMeterIfNeeded();
+    ++m_revision;
     emit changed();
 }
 
@@ -267,4 +270,77 @@ void Audio::toggleMicMute() {
     if (!d || d->monitor) { emit flash(QStringLiteral("mic"), -1, false); return; }
     m_b->setMute(false, d->index, !d->mute);
     emit flash(QStringLiteral("mic"), d->volume, !d->mute);
+}
+
+// ---- Bluetooth devices, by address -----------------------------------------
+
+namespace {
+// PipeWire names a Bluetooth card bluez_card.AA_BB_CC_DD_EE_FF and its output bluez_output.AA_BB_....
+QString btKey(const QString &address) { return address.toUpper().replace(QLatin1Char(':'), QLatin1Char('_')); }
+const AudioCard *btCard(const AudioState &s, const QString &address) {
+    const QString name = QStringLiteral("bluez_card.") + btKey(address);
+    for (const AudioCard &c : s.cards) if (c.name == name) return &c;
+    return nullptr;
+}
+const AudioDevice *btSink(const AudioState &s, const QString &address) {
+    const AudioCard *c = btCard(s, address);
+    const QString prefix = QStringLiteral("bluez_output.") + btKey(address);
+    for (const AudioDevice &d : s.sinks)
+        if (!d.monitor && ((c && d.card == c->index) || d.name.startsWith(prefix))) return &d;
+    return nullptr;
+}
+bool isHeadsetProfile(const QString &n) {
+    return n.startsWith(QLatin1String("headset-head-unit")) || n.startsWith(QLatin1String("hsp")) || n.startsWith(QLatin1String("hfp"));
+}
+const AudioProfile *bestProfile(const AudioCard &c, bool music) {
+    const AudioProfile *best = nullptr;
+    for (const AudioProfile &p : c.profiles) {
+        if (!p.available || p.nSinks <= 0) continue;
+        if (music ? !p.name.startsWith(QLatin1String("a2dp")) : !isHeadsetProfile(p.name)) continue;
+        if (!best || p.priority > best->priority) best = &p;
+    }
+    return best;
+}
+}  // namespace
+
+QVariantList Audio::outputProfileList() const {
+    QVariantList out;
+    for (const ProfileChoice &p : m_outProfiles.rows())
+        out << QVariantMap{{QStringLiteral("card"), p.card}, {QStringLiteral("name"), p.name},
+                           {QStringLiteral("label"), p.label}, {QStringLiteral("active"), p.active}};
+    return out;
+}
+
+bool Audio::outputBluetooth() const {
+    const AudioState &s = m_b->state();
+    const AudioDevice *d = s.defaultSinkDevice();
+    if (!d) return false;
+    const AudioCard *c = s.card(d->card);
+    return d->bus == QLatin1String("bluetooth") || (c && c->bluetooth) || d->name.startsWith(QLatin1String("bluez_output."));
+}
+
+bool Audio::bluetoothOutputActive(const QString &address) const {
+    const AudioState &s = m_b->state();
+    const AudioDevice *d = btSink(s, address);
+    return d && d->name == s.defaultSink;
+}
+
+void Audio::useBluetoothOutput(const QString &address) {
+    clearError();
+    const AudioState &s = m_b->state();
+    if (const AudioDevice *d = btSink(s, address)) {
+        m_b->setDefault(true, d->name);
+        emit announcement(tr("Sound output: %1").arg(AudioNames::cleanDescription(d->description)));
+        return;
+    }
+    const AudioCard *c = btCard(s, address);
+    const AudioProfile *p = c ? bestProfile(*c, true) : nullptr;
+    if (c && !p) p = bestProfile(*c, false);
+    if (!p) {
+        setError(tr("This device is not ready to play sound yet. Wait a moment after connecting, then try again."));
+        return;
+    }
+    // The card is off (or on a profile without an output): switch it, then make its output the default.
+    m_pending = {true, true, c->index, p->name};
+    m_b->setCardProfile(c->index, p->name);
 }

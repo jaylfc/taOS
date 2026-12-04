@@ -35,7 +35,7 @@ struct Options {
     QString pulseServer;
     QString dbusAddress;                   // empty: the system bus
     QString osRoot, storagePath;
-    bool useDbus = true;
+    bool useDbus = true;                   // false: no BlueZ and no NetworkManager
 };
 
 class SettingsContext : public QObject {

@@ -448,6 +448,38 @@ pipewire-pulse in a temporary runtime directory and is skipped when those
 tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
+## Bluetooth headphones and speakers (`shell/bluetooth`)
+
+The sound menu has a "Bluetooth devices" part under the wired outputs: the
+paired headphones, headsets and speakers, each shown once (connected first;
+Enter connects, or makes a connected one the sound output; Delete disconnects),
+and a Bluetooth switch. A Bluetooth output is not repeated in the output list.
+The device that is playing opens with its details under its row (the chevron
+opens and closes them): music or calls (A2DP or HFP) as one segmented choice.
+Extras for particular devices (AirPods battery and noise control) are not in
+the core: they come as plugins.
+
+"Pair new device..." is the only time the bar is the BlueZ pairing agent: it
+registers the agent and looks for devices until Done (or the menu closes).
+Pairing questions (code to confirm, PIN, permission) are answered in the menu,
+and the focus starts on Cancel, so Return never pairs by accident.
+
+Agents and scripts use `taos-bluetooth`, over the same BlueZ client:
+
+    taos-bluetooth list [--nearby] [--seconds N] [--json]
+    taos-bluetooth pair <address|name> [--yes] [--pin CODE]
+    taos-bluetooth connect|disconnect|forget <address|name>
+
+`taos-bluetooth pair` answers only the device it was asked to pair; any other
+device that asks while it runs is refused. It prints the pairing code first,
+then asks at a terminal; `--yes` accepts that printed code without asking.
+Names a device chose for itself are printed without control characters.
+
+Tests: `bluetooth/tests/test_btcli` (the command run as a program against a
+scripted BlueZ on a private bus) and `test_audiomenu` (the sound menu driven
+with the mouse and keyboard); `bar/tests/test_bluezclient` and `test_audio`
+for the engines underneath.
+
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 
 Clicking the network icon opens a frosted panel under it (a layer-shell surface

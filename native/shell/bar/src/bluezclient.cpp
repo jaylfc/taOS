@@ -17,6 +17,24 @@ QString q(const QString &s) { return QStringLiteral("“") + s + QStringLiteral(
 
 // ---- models --------------------------------------------------------------
 
+namespace {
+// Audio sink, headset and hands-free service classes (the 16-bit Bluetooth SIG numbers).
+bool hasAudioUuid(const QStringList &uuids) {
+    for (const QString &u : uuids) {
+        const QString s = u.left(8).toLower();
+        if (s == QLatin1String("0000110b") || s == QLatin1String("0000110d") || s == QLatin1String("00001108")
+            || s == QLatin1String("0000111e") || s == QLatin1String("00001131"))
+            return true;
+    }
+    return false;
+}
+}  // namespace
+
+bool BtEntry::isAudio() const {
+    if (icon.startsWith(QLatin1String("audio-"))) return true;
+    return hasAudioUuid(uuids);
+}
+
 QString BtModel::describe(const BtEntry &e) {
     QStringList p;
     p << e.name;
@@ -30,7 +48,7 @@ QString BtModel::describe(const BtEntry &e) {
 QHash<int, QByteArray> BtModel::roleNames() const {
     return {{PathRole, "path"}, {NameRole, "name"}, {PairedRole, "paired"}, {ConnectedRole, "connected"},
             {BatteryRole, "battery"}, {BusyRole, "busy"}, {RssiRole, "rssi"}, {DescriptionRole, "description"},
-            {IconRole, "icon"}};
+            {IconRole, "icon"}, {AddressRole, "address"}, {AudioRole, "audio"}, {UuidsRole, "uuids"}, {ModaliasRole, "modalias"}};
 }
 
 QVariant BtModel::data(const QModelIndex &i, int role) const {
@@ -46,6 +64,10 @@ QVariant BtModel::data(const QModelIndex &i, int role) const {
     case RssiRole: return e.rssi;
     case DescriptionRole: return describe(e);
     case IconRole: return e.icon;
+    case AddressRole: return e.address;
+    case AudioRole: return e.isAudio();
+    case UuidsRole: return e.uuids;
+    case ModaliasRole: return e.modalias;
     case Qt::UserRole + 100: return e.hasName;
     }
     return {};
@@ -91,7 +113,7 @@ void BtModel::clear() {
 bool BtFilterModel::filterAcceptsRow(int row, const QModelIndex &parent) const {
     const QModelIndex i = sourceModel()->index(row, 0, parent);
     const bool paired = i.data(BtModel::PairedRole).toBool();
-    if (m_paired) return paired;
+    if (m_paired) return paired && (!m_audio || i.data(BtModel::AudioRole).toBool());
     return !paired && i.data(Qt::UserRole + 100).toBool();  // nearby: only devices that gave a name
 }
 
@@ -182,7 +204,9 @@ BluezClient::BluezClient(const QDBusConnection &bus, QObject *parent)
     registerTypes();
     m_pairedModel.setSourceModel(&m_model);
     m_nearbyModel.setSourceModel(&m_model);
-    for (QAbstractItemModel *m : {static_cast<QAbstractItemModel *>(&m_pairedModel), static_cast<QAbstractItemModel *>(&m_nearbyModel)}) {
+    m_audioModel.setSourceModel(&m_model);
+    for (QAbstractItemModel *m : {static_cast<QAbstractItemModel *>(&m_pairedModel), static_cast<QAbstractItemModel *>(&m_nearbyModel),
+                                  static_cast<QAbstractItemModel *>(&m_audioModel)}) {
         connect(m, &QAbstractItemModel::rowsInserted, this, &BluezClient::countsChanged);
         connect(m, &QAbstractItemModel::rowsRemoved, this, &BluezClient::countsChanged);
         connect(m, &QAbstractItemModel::modelReset, this, &BluezClient::countsChanged);
@@ -190,6 +214,7 @@ BluezClient::BluezClient(const QDBusConnection &bus, QObject *parent)
     }
     m_pairedModel.sort(0);
     m_nearbyModel.sort(0);
+    m_audioModel.sort(0);
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] { refreshAll(); });
     connect(&m_watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] { clearAll(); });
     connect(&m_agent, &BluezAgent::requested, this, [this](int k, const QString &d, const QString &c) { onAgentRequest(k, d, c); });
@@ -234,7 +259,8 @@ void BluezClient::refreshAll() {
              const DBusManagedObjects all = toManaged(r.arguments().value(0));
              for (auto it = all.cbegin(); it != all.cend(); ++it) applyInterfaces(it.key().path(), it.value());
              emit changed();
-             if (m_active) setActive(true);
+             setAgent(m_agentWanted);
+             setScan(m_scanWanted);
          });
 }
 
@@ -259,6 +285,11 @@ void BluezClient::applyInterfaces(const QString &path, const DBusSettings &iface
         if (d.contains(QStringLiteral("Trusted"))) e.trusted = d.value(QStringLiteral("Trusted")).toBool();
         if (d.contains(QStringLiteral("RSSI"))) e.rssi = d.value(QStringLiteral("RSSI")).toInt();
         if (d.contains(QStringLiteral("Icon"))) e.icon = d.value(QStringLiteral("Icon")).toString();
+        if (d.contains(QStringLiteral("Modalias"))) e.modalias = d.value(QStringLiteral("Modalias")).toString();
+        if (d.contains(QStringLiteral("UUIDs"))) {
+            const QVariant u = unwrap(d.value(QStringLiteral("UUIDs")));
+            e.uuids = u.metaType() == QMetaType::fromType<QDBusArgument>() ? qdbus_cast<QStringList>(u.value<QDBusArgument>()) : u.toStringList();
+        }
         const QVariantMap b = ifaces.value(QString::fromLatin1(kBattery));
         if (b.contains(QStringLiteral("Percentage"))) e.battery = b.value(QStringLiteral("Percentage")).toInt();
         if (e.name.isEmpty()) e.name = e.address;
@@ -300,9 +331,7 @@ void BluezClient::onProps(const QDBusMessage &m) {
         if (p.contains(QStringLiteral("Powered"))) {
             const bool was = m_powered;
             m_powered = p.value(QStringLiteral("Powered")).toBool();
-            if (was != m_powered && m_active) {
-                if (m_powered) startDiscovery();
-            }
+            if (was != m_powered && m_scanWanted && m_powered) startDiscovery();
         }
         if (p.contains(QStringLiteral("Discovering"))) m_discovering = p.value(QStringLiteral("Discovering")).toBool();
         emit changed();
@@ -345,15 +374,23 @@ void BluezClient::clearError() { if (!m_error.isEmpty()) { m_error.clear(); emit
 // ---- actions -------------------------------------------------------------
 
 void BluezClient::setActive(bool on) {
-    m_active = on;
+    setAgent(on);
+    setScan(on);
+}
+
+void BluezClient::setAgent(bool on) {
+    m_agentWanted = on;
     if (!m_available || m_adapter.isEmpty()) return;
-    if (on) {
-        registerAgent();
-        if (m_powered) startDiscovery();
-    } else {
-        stopDiscovery();
-        unregisterAgent();
-    }
+    if (on) registerAgent();
+    else unregisterAgent();
+}
+
+void BluezClient::setScan(bool on) {
+    const bool was = m_scanWanted;
+    m_scanWanted = on;
+    if (!m_available || m_adapter.isEmpty()) return;
+    if (on) { if (m_powered) startDiscovery(); }
+    else if (was || m_discovering) stopDiscovery();
 }
 
 void BluezClient::startDiscovery() {
@@ -394,7 +431,7 @@ void BluezClient::setPowered(bool on) {
                     if (!on) m_discovering = false;
                     emit changed();
                     emit announcement(on ? tr("Bluetooth turned on") : tr("Bluetooth turned off"));
-                    if (on && m_active) startDiscovery();
+                    if (on && m_scanWanted) startDiscovery();
                 });
 }
 
@@ -476,6 +513,7 @@ void BluezClient::respond(bool accept, const QString &value) {
 void BluezClient::onAgentRequest(int kind, const QString &dev, const QString &code) {
     m_reqKind = kind;
     m_reqDevice = nameOf(dev);
+    m_reqPath = dev;
     m_reqCode = code;
     emit requestChanged();
     switch (kind) {
@@ -484,5 +522,5 @@ void BluezClient::onAgentRequest(int kind, const QString &dev, const QString &co
     case BluezAgent::Authorize: emit announcement(tr("%1 wants to connect").arg(q(m_reqDevice))); break;
     default: emit announcement(tr("%1 needs a code to pair").arg(q(m_reqDevice)));
     }
-    if (!m_active) emit attention();
+    if (!m_agentWanted) emit attention();
 }
