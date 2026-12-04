@@ -27,8 +27,8 @@ Item {
         contentWidth: availableWidth
         clip: true
         ColumnLayout {
-            x: page.gutter
-            width: scroll.availableWidth - page.gutter * 2
+            width: Math.min(scroll.availableWidth - page.gutter * 2, Look.contentMax)
+            x: Math.max(page.gutter, (scroll.availableWidth - width) / 2)
             spacing: Look.space5
 
             // ---- loading, in the shape of the page

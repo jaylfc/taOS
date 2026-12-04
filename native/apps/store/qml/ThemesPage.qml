@@ -21,7 +21,8 @@ Item {
         contentWidth: availableWidth
         clip: true
         ColumnLayout {
-            width: parent.width
+            width: Math.min(parent.width, Look.contentMax)
+            x: (parent.width - width) / 2
             spacing: 0
             ColumnLayout {
                 Layout.fillWidth: true; Layout.margins: 24; Layout.bottomMargin: 10; spacing: 2
