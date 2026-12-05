@@ -25,31 +25,32 @@ QString usage()
   ensure-default                 create the default app group ("My apps") if it is missing
   groups                         list your app groups
   group create <name> [--display-name TEXT]
-                                 create another app group (its own container and grant set)
+                                  create another app group (its own container and grant set)
   catalog                        apps that can be installed
   list [--available]             installed apps (and what else could be installed)
   install <app-id> [--target T]  install an app; T is group:<name> (default group:default), host or worker:<name>
-                                 (host and worker are not available yet; --accept-host-warning is carried for the Store).
-                                 Apps with a proprietary licence are accepted by the person in the Store, which hands
-                                 this command a single-use confirmation (environment TAOS_OWNER_NONCE). Without a valid
-                                 one the command exits 10 and says what the person must accept; no flag can stand in.
+                                  (host and worker are not available yet; --accept-host-warning is carried for the Store).
+                                  Apps with a proprietary licence are accepted by the person in the Store, which hands
+                                  this command a single-use confirmation (environment TAOS_OWNER_NONCE). Without a valid
+                                  one the command exits 10 and says what the person must accept; no flag can stand in.
   move <app-id> --to group:<name> move an installed app and its data to another group (refused while it runs);
-                                 the old data is kept as a dated backup until you delete it
+                                  the old data is kept as a dated backup until you delete it
   open-url [--from <group>] <url> open a link the way the desktop would: web links in the chosen browser, sign-in
-                                 callbacks back to the app that registered their scheme; nothing else
+                                  callbacks back to the app that registered their scheme; nothing else
   browser get | set <app-id>|host [--group G] | clear [--group G]
-                                 the browser links open in (for everything, or for one group)
+                                  the browser links open in (for everything, or for one group)
   licence accept <app-id>        record the person's acceptance for an app installed before licences were recorded
-                                 (needs the Store's single-use confirmation, like install)
+                                  (needs the Store's single-use confirmation, like install)
   icon set <app-id> <file>       use your own icon for an app (PNG or SVG); it is never replaced
   icon clear <app-id>            go back to the app's own icon
   backups                        data backups left behind by moves
   backups delete <app-id> <stamp> delete one backup
   update <app-id> [--check]      look for (--check) or install a newer version of an app; a newer version that only the
-                                 publisher's own feed vouches for shows what was and was not verified and needs the
-                                 person's confirmation from the Store (exit 10 without it)
+                                  publisher's own feed vouches for shows what was and was not verified and needs the
+                                  person's confirmation from the Store (exit 10 without it)
   remove <app-id> [--purge-data] remove an app; its data is kept unless --purge-data
   run <app-id> [args...]         show the app in the current desktop session
+  availability <app-id>          check if an app with an availability field is currently available
   launchers sync                 rewrite the launcher entries of installed apps
   status                         containers, grants and devices
 exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 incus unavailable, 5 refused, 6 install step failed,
@@ -235,6 +236,12 @@ int main(int argc, char *argv[])
     if (cmd == u"remove"_s && pos.size() == 2)
         return finish(e.remove(pos[1], purge, prog), json, [](const QJsonObject &d) {
             return d.value(u"data_kept"_s).toBool() ? u"removed %1 (its data was kept)"_s.arg(d.value(u"id"_s).toString()) : u"removed %1 and its data"_s.arg(d.value(u"id"_s).toString());
+        });
+    if (cmd == u"availability"_s && pos.size() == 2)
+        return finish(e.availability(pos[1]), json, [&pos](const QJsonObject &d) {
+            if (!d.value(u"available"_s).toBool())
+                return u"%1 is not available: %2"_s.arg(pos[1], d.value(u"reason"_s).toString());
+            return u"%1 is available"_s.arg(pos[1]);
         });
     if (cmd == u"run"_s && pos.size() >= 2)
         return finish(e.run(pos[1], rest), json, [](const QJsonObject &) { return QString(); });

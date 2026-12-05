@@ -4,6 +4,7 @@
 # Knobs (environment): FAKE_RUNNING (non-empty: the app has a running process), FAKE_TARGET_HAS_DATA (the destination
 # home is not empty), FAKE_COUNT_MISMATCH (the copy has fewer files than the source), FAKE_LDD_MISSING (a library
 # the binary needs is missing), FAKE_FEED (JSON text served for a vendor update feed), FAKE_VERSION (dpkg version).
+# FAKE_AVAIL_INACTIVE (non-empty: the availability service is inactive)
 echo "$*" >> "$FAKE_DIR/calls.log"
 # FAKE_ETAG_FAILS=<n>: the first n `config device` calls fail like a concurrent edit does; FAKE_SERIALIZE_CHECK: two
 # `config device` calls at the same time conflict (and leave a note in $FAKE_DIR/conflicts)
@@ -30,8 +31,9 @@ case "$1" in
   exec)
     ct="$2"
     case "$*" in
+      *systemctl*is-active*) [ -n "$FAKE_AVAIL_INACTIVE" ] && { echo "inactive" >&2; exit 3; } || echo "active" ;;
       *content-sum*) h=aaaa; [ -n "$FAKE_CONTENT_MISMATCH" ] && [ "$ct" != "user-apps" ] && h=bbbb
-                     if [ -n "$FAKE_COUNT_MISMATCH" ] && [ "$ct" != "user-apps" ]; then echo "2 50 $h"; else echo "3 100 $h"; fi ;;
+                       if [ -n "$FAKE_COUNT_MISMATCH" ] && [ "$ct" != "user-apps" ]; then echo "2 50 $h"; else echo "3 100 $h"; fi ;;
       *sha256sum*) echo "$FAKE_SHA  /var/tmp/x" ;;
       *--show-keys*)
         # a key listing: one primary key by default. FAKE_KEY_EXTRA adds a second primary key, FAKE_KEY_SUBONLY puts the

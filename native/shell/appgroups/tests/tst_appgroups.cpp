@@ -207,6 +207,163 @@ private slots:
         QVERIFY2(r.err.contains(u"no GPU render node"_s), qPrintable(r.err));
         QVERIFY(!QString::fromUtf8(readAll(fakeDir + u"/calls.log"_s)).contains(u"unix-char"_s));
     }
+
+    // ---------------------------------------------------------------- availability
+
+    void manifestWithAvailabilityParses()
+    {
+        QDir().mkpath(catDir);
+        QString text = QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/antigravity.json"_s));
+        text.replace(u"\"binary\": \"/opt/antigravity/antigravity-ide\""_s,
+                     u"\"availability\": {\"container\": \"user-apps\", \"service\": \"strata-engine.service\"},\n  \"binary\": \"/opt/antigravity/antigravity-ide\""_s);
+        writeFile(catDir + u"/antigravity-avail.json"_s, text.toUtf8());
+        Manifest m;
+        QString err;
+        QVERIFY2(parseManifest(text.toUtf8(), &m, &err), qPrintable(err));
+        QCOMPARE(m.availability.container, u"user-apps"_s);
+        QCOMPARE(m.availability.service, u"strata-engine.service"_s);
+    }
+
+    void manifestWithUnknownFieldsStillSurvives()
+    {
+        QDir().mkpath(catDir);
+        QString text = QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/antigravity.json"_s));
+        text.replace(u"\"binary\": \"/opt/antigravity/antigravity-ide\""_s,
+                     u"\"availability\": {\"container\": \"user-apps\", \"service\": \"strata-engine.service\"},\n  \"unknown_field\": \"should survive\",\n  \"binary\": \"/opt/antigravity/antigravity-ide\""_s);
+        writeFile(catDir + u"/antigravity-unknown.json"_s, text.toUtf8());
+        Manifest m;
+        QString err;
+        QVERIFY2(parseManifest(text.toUtf8(), &m, &err), qPrintable(err));
+        QCOMPARE(m.availability.container, u"user-apps"_s);
+        QCOMPARE(m.availability.service, u"strata-engine.service"_s);
+        QVERIFY(m.raw.contains(u"unknown_field"_s));
+    }
+
+    void availabilityRulesBite_data()
+    {
+        QTest::addColumn<QString>("availabilityJson");
+        QTest::addColumn<QString>("expect");
+        QTest::newRow("missing container") << u"{\"service\": \"strata-engine.service\"}"_s << u"availability.container"_s;
+        QTest::newRow("missing service") << u"{\"container\": \"user-apps\"}"_s << u"availability.service"_s;
+        QTest::newRow("invalid container name") << u"{\"container\": \"User-Apps\", \"service\": \"strata-engine.service\"}"_s << u"availability.container"_s;
+        QTest::newRow("invalid service name") << u"{\"container\": \"user-apps\", \"service\": \"bad;service\"}"_s << u"availability.service"_s;
+        QTest::newRow("availability not object") << u"\"just a string\""_s << u"availability"_s;
+    }
+    void availabilityRulesBite()
+    {
+        QFETCH(QString, availabilityJson);
+        QFETCH(QString, expect);
+        QDir().mkpath(catDir);
+        QString text = QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/antigravity.json"_s));
+        text.replace(u"\"binary\": \"/opt/antigravity/antigravity-ide\""_s,
+                     u"\"availability\": "_s + availabilityJson + u",\n  \"binary\": \"/opt/antigravity/antigravity-ide\""_s);
+        writeFile(catDir + u"/antigravity-avail-bad.json"_s, text.toUtf8());
+        Manifest m;
+        QString err;
+        QVERIFY(!parseManifest(text.toUtf8(), &m, &err));
+        QVERIFY2(err.contains(expect), qPrintable(err));
+    }
+
+    void availabilityCliRefusesWhenServiceInactive()
+    {
+        // Install an app with availability field
+        QDir().mkpath(catDir);
+        QString text = QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/antigravity.json"_s));
+        text.replace(u"\"binary\": \"/opt/antigravity/antigravity-ide\""_s,
+                     u"\"availability\": {\"container\": \"user-apps\", \"service\": \"strata-engine.service\"},\n  \"binary\": \"/opt/strata-desktop/strata-desktop\""_s)
+            .replace(u"\"id\": \"antigravity\""_s, u"\"id\": \"strata-desktop\""_s)
+            .replace(u"\"name\": \"Antigravity\""_s, u"\"name\": \"Strata Desktop\""_s)
+            .replace(u"/opt/antigravity"_s, u"/opt/strata-desktop"_s)
+            .replace(u"antigravity-ide"_s, u"strata-desktop"_s);
+        writeFile(catDir + u"/strata-desktop.json"_s, text.toUtf8());
+        const Run installResult = cli({u"install"_s, u"strata-desktop"_s, u"--test-owner-ok"_s, u"strata-desktop"_s}, {{u"TAOS_APPGROUPS_CATALOG"_s, catDir}});
+        if (installResult.code != 0) {
+            qDebug() << "Install failed:" << installResult.raw << installResult.err;
+        }
+        QCOMPARE(installResult.code, 0);
+        // FAKE_AVAIL_INACTIVE makes the fake incus report the service as inactive
+        const Run r = cli({u"availability"_s, u"strata-desktop"_s, u"--json"_s}, {{u"FAKE_AVAIL_INACTIVE"_s, u"1"_s}});
+        QCOMPARE(r.code, 0);
+        QCOMPARE(r.last.value(u"available"_s).toBool(), false);
+        QCOMPARE(r.last.value(u"reason"_s).toString(), u"The service strata-engine.service in container user-apps is not running"_s);
+        QCOMPARE(r.last.value(u"can_start"_s).toBool(), true);
+    }
+
+    void availabilityCliShowsAvailableWhenServiceActive()
+    {
+        QDir().mkpath(catDir);
+        QString text = QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/antigravity.json"_s));
+        text.replace(u"\"binary\": \"/opt/antigravity/antigravity-ide\""_s,
+                     u"\"availability\": {\"container\": \"user-apps\", \"service\": \"strata-engine.service\"},\n  \"binary\": \"/opt/strata-desktop/strata-desktop\""_s)
+            .replace(u"\"id\": \"antigravity\""_s, u"\"id\": \"strata-desktop\""_s)
+            .replace(u"\"name\": \"Antigravity\""_s, u"\"name\": \"Strata Desktop\""_s)
+            .replace(u"/opt/antigravity"_s, u"/opt/strata-desktop"_s)
+            .replace(u"antigravity-ide"_s, u"strata-desktop"_s);
+        writeFile(catDir + u"/strata-desktop.json"_s, text.toUtf8());
+        QCOMPARE(cli({u"install"_s, u"strata-desktop"_s, u"--test-owner-ok"_s, u"strata-desktop"_s}, {{u"TAOS_APPGROUPS_CATALOG"_s, catDir}}).code, 0);
+        // No FAKE_AVAIL_INACTIVE means the fake incus reports the service as active
+        const Run r = cli({u"availability"_s, u"strata-desktop"_s, u"--json"_s});
+        QCOMPARE(r.code, 0);
+        QCOMPARE(r.last.value(u"available"_s).toBool(), true);
+        QVERIFY(r.last.value(u"reason"_s).toString().isEmpty());
+    }
+
+    void launchRefusedWhenUnavailable()
+    {
+        QDir().mkpath(catDir);
+        QString text = QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/antigravity.json"_s));
+        text.replace(u"\"binary\": \"/opt/antigravity/antigravity-ide\""_s,
+                     u"\"availability\": {\"container\": \"user-apps\", \"service\": \"strata-engine.service\"},\n  \"binary\": \"/opt/strata-desktop/strata-desktop\""_s)
+            .replace(u"\"id\": \"antigravity\""_s, u"\"id\": \"strata-desktop\""_s)
+            .replace(u"\"name\": \"Antigravity\""_s, u"\"name\": \"Strata Desktop\""_s)
+            .replace(u"/opt/antigravity"_s, u"/opt/strata-desktop"_s)
+            .replace(u"antigravity-ide"_s, u"strata-desktop"_s);
+        writeFile(catDir + u"/strata-desktop.json"_s, text.toUtf8());
+        QCOMPARE(cli({u"install"_s, u"strata-desktop"_s, u"--test-owner-ok"_s, u"strata-desktop"_s}, {{u"TAOS_APPGROUPS_CATALOG"_s, catDir}}).code, 0);
+        QMap<QString, QString> env = sessionEnv();
+        env.insert(u"FAKE_AVAIL_INACTIVE"_s, u"1"_s);
+        const Run r = cli({u"run"_s, u"strata-desktop"_s}, env);
+        QCOMPARE(r.code, 9);   // ExitUnavailable
+        QVERIFY2(r.err.contains(u"not running"_s), qPrintable(r.err));
+    }
+
+    void launchSucceedsWhenAvailable()
+    {
+        QDir().mkpath(catDir);
+        QString text = QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/antigravity.json"_s));
+        text.replace(u"\"binary\": \"/opt/antigravity/antigravity-ide\""_s,
+                     u"\"availability\": {\"container\": \"user-apps\", \"service\": \"strata-engine.service\"},\n  \"binary\": \"/opt/strata-desktop/strata-desktop\""_s)
+            .replace(u"\"id\": \"antigravity\""_s, u"\"id\": \"strata-desktop\""_s)
+            .replace(u"\"name\": \"Antigravity\""_s, u"\"name\": \"Strata Desktop\""_s)
+            .replace(u"/opt/antigravity"_s, u"/opt/strata-desktop"_s)
+            .replace(u"antigravity-ide"_s, u"strata-desktop"_s);
+        writeFile(catDir + u"/strata-desktop.json"_s, text.toUtf8());
+        QCOMPARE(cli({u"install"_s, u"strata-desktop"_s, u"--test-owner-ok"_s, u"strata-desktop"_s}, {{u"TAOS_APPGROUPS_CATALOG"_s, catDir}}).code, 0);
+        QMap<QString, QString> env = sessionEnv();
+        // No FAKE_AVAIL_INACTIVE means service is active
+        const Run r = cli({u"run"_s, u"strata-desktop"_s}, env);
+        QCOMPARE(r.code, 0);
+    }
+
+    void manifestWithoutAvailabilityBehavesAsToday()
+    {
+        // The original antigravity.json has no availability field
+        Manifest m;
+        QString err;
+        QVERIFY2(parseManifest(readAll(QStringLiteral(CATALOG_DIR) + u"/antigravity.json"_s), &m, &err), qPrintable(err));
+        QVERIFY(m.availability.container.isEmpty());
+        QVERIFY(m.availability.service.isEmpty());
+        QCOMPARE(cli({u"install"_s, u"antigravity"_s, u"--test-owner-ok"_s, u"antigravity"_s}).code, 0);
+        QMap<QString, QString> env = sessionEnv();
+        // No availability field means launch should work (no service to check)
+        const Run r = cli({u"run"_s, u"antigravity"_s}, env);
+        QCOMPARE(r.code, 0);
+        // availability command on an app without the field should report available
+        const Run a = cli({u"availability"_s, u"antigravity"_s, u"--json"_s});
+        QCOMPARE(a.code, 0);
+        QCOMPARE(a.last.value(u"available"_s).toBool(), true);
+    }
+
     void launcherTextFromTheManifestCannotAddKeys()
     {
         QDir().mkpath(catDir);

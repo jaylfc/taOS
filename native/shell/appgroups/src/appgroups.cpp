@@ -1796,6 +1796,20 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     QString err;
     if (!parseManifest(QJsonDocument(rec.value(u"manifest"_s).toObject()).toJson(), &m, &err))
         return Result::fail(ExitRefused, err);
+    // Check availability if the manifest has an availability field
+    if (!m.availability.container.isEmpty() && !m.availability.service.isEmpty()) {
+        const QString availCt = m.availability.container;
+        bool ok = false, exists = false;
+        const QJsonObject c = d->containerInfo(availCt, &exists, &ok);
+        if (!ok || !exists) {
+            return Result::fail(ExitUnavailable, u"The service %1 in container %2 is not running"_s.arg(m.availability.service, availCt));
+        }
+        const Proc proc = d->exec(availCt, {u"systemctl"_s, u"is-active"_s, m.availability.service});
+        const bool active = proc.ok() && proc.out.trimmed() == u"active"_s;
+        if (!active) {
+            return Result::fail(ExitUnavailable, u"The service %1 in container %2 is not running"_s.arg(m.availability.service, availCt));
+        }
+    }
     Session s;
     if (!findSession(&s))
         return Result::fail(ExitNoSession, u"there is no desktop session to show %1 in (XDG_RUNTIME_DIR and WAYLAND_DISPLAY must name a Wayland socket)"_s.arg(m.name));
@@ -2166,4 +2180,41 @@ Result Engine::status()
     return r;
 }
 
+
+// ------------------------------------------------------------------ availability
+
+Result Engine::availability(const QString &appId)
+{
+    Result r;
+    const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appId).toObject();
+    if (rec.isEmpty())
+        return Result::fail(ExitNotFound, u"%1 is not installed"_s.arg(appId));
+    Manifest m;
+    QString err;
+    if (!parseManifest(QJsonDocument(rec.value(u"manifest"_s).toObject()).toJson(), &m, &err))
+        return Result::fail(ExitRefused, err);
+    if (m.availability.container.isEmpty() || m.availability.service.isEmpty()) {
+        r.data[u"available"_s] = true;
+        r.data[u"reason"_s] = QString();
+        r.data[u"can_start"_s] = false;
+        return r;
+    }
+    const QString ct = m.availability.container;
+    bool ok = false, exists = false;
+    const QJsonObject c = d->containerInfo(ct, &exists, &ok);
+    if (!ok)
+        return Result::fail(ExitIncus, u"cannot talk to incus"_s);
+    if (!exists)
+        return Result::fail(ExitNotFound, u"container %1 not found"_s.arg(ct));
+    const Proc proc = d->exec(ct, {u"systemctl"_s, u"is-active"_s, m.availability.service});
+    const bool active = proc.ok() && proc.out.trimmed() == u"active"_s;
+    r.data[u"available"_s] = active;
+    if (active) {
+        r.data[u"reason"_s] = QString();
+    } else {
+        r.data[u"reason"_s] = u"The service %1 in container %2 is not running"_s.arg(m.availability.service, ct);
+    }
+    r.data[u"can_start"_s] = true;
+    return r;
+}
 } // namespace TaosAppGroups
