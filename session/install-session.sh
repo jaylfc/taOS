@@ -176,6 +176,12 @@ echo "installed taos-session and the theme packages"
 install -m 755 "$HERE/bin/taos-kiosk-keyboard" /usr/local/bin/taos-kiosk-keyboard
 sh -n /usr/local/bin/taos-kiosk-keyboard || { echo "FAIL: installed taos-kiosk-keyboard is not valid sh"; exit 1; }
 
+# taOS output hotplug handler: replaces the stopgap ~/.local/bin/taos-output-rewake
+# udev service. Installed to /usr/local/bin so the sway config exec_always can
+# reference it.
+install -m 755 "$HERE/bin/taos-output-rewake" /usr/local/bin/taos-output-rewake
+sh -n /usr/local/bin/taos-output-rewake || { echo "FAIL: installed taos-output-rewake is not valid"; exit 1; }
+
 # 3b3. The system keyboard, only when asked for.
 if [ "$KEYBOARD" = 1 ]; then
     pkg_install squeekboard
