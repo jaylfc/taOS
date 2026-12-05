@@ -49,6 +49,12 @@ def _settings_payload(eng: IdleEngine) -> dict:
 @router.get("/api/settings/screensaver")
 @router.get("/api/settings/screen-saver")
 @router.get("/api/settings/screen_saver")
+@router.get("/api/settings/screensaver-display")
+@router.get("/api/settings/screen-saver-and-display")
+@router.get("/api/settings/screen-saver-display")
+@router.get("/api/settings/display")
+@router.get("/api/settings/display-sleep")
+@router.get("/api/settings/screen_saver")
 @router.get("/api/settings/display-sleep")
 @router.get("/api/settings/display_sleep")
 @router.get("/api/settings/idle")
@@ -59,6 +65,12 @@ async def get_screensaver_settings(request: Request):
 
 @router.put("/api/settings/screensaver")
 @router.put("/api/settings/screen-saver")
+@router.put("/api/settings/screen_saver")
+@router.put("/api/settings/screensaver-display")
+@router.put("/api/settings/screen-saver-and-display")
+@router.put("/api/settings/screen-saver-display")
+@router.put("/api/settings/display")
+@router.put("/api/settings/display-sleep")
 @router.put("/api/settings/screen_saver")
 @router.put("/api/settings/display-sleep")
 @router.put("/api/settings/display_sleep")
@@ -76,6 +88,9 @@ async def put_screensaver_settings(request: Request):
     return JSONResponse(_settings_payload(eng))
 
 
+@router.get("/api/screensaver")
+@router.get("/api/screensaver/status")
+@router.get("/api/idle")
 @router.get("/api/idle/status")
 async def idle_status(request: Request):
     eng = _engine(request)

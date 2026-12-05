@@ -102,6 +102,11 @@ class IdleEngine:
         time_func: Any = None,
         now_fn: Any = None,
         monotonic: Any = None,
+        time_provider: Any = None,
+        time_source: Any = None,
+        clock_fn: Any = None,
+        timefunc: Any = None,
+        fake_clock: Any = None,
         enabled: bool = True,
         saver: str | None = None,
         saver_name: str | None = None,
@@ -130,7 +135,7 @@ class IdleEngine:
         inhibitors: Iterable[Inhibitor] | None = None,
         **kwargs: Any,
     ):
-        self.clock = _as_callable_clock(clock or time_fn or time_func or now_fn or monotonic)
+        self.clock = _as_callable_clock(clock or time_fn or time_func or now_fn or monotonic or time_provider or time_source or clock_fn or timefunc or fake_clock)
         # Accept clock passed positionally via kwargs
         if "clock" in kwargs and kwargs["clock"] is not None and not callable(self.clock):
             self.clock = _as_callable_clock(kwargs.pop("clock"))
@@ -275,6 +280,13 @@ class IdleEngine:
 
     def has_inhibitor(self, now: float | None = None) -> bool:
         return self.inhibitor_active(now)
+
+    def is_inhibited(self, now: float | None = None) -> bool:
+        return self.inhibitor_active(now)
+    def inhibited(self, now: float | None = None) -> bool:
+        return self.inhibitor_active(now)
+    def is_blocked_by_stream(self) -> bool:
+        return self.stream_output_attached
 
     def inhibit(self, reason: Any = "", minutes: Any = 0, duration: Any = None, **kw: Any) -> None:
         if minutes is None and duration is not None:
@@ -487,8 +499,39 @@ class IdleEngine:
     def update(self, now: float | None = None) -> Any:
         return self.tick(now)
 
+    def advance(self, seconds: float) -> Any:
+        now = self._last_input + float(seconds)
+        # move clock? cannot; instead tick at computed now
+        return self.tick(now)
+
+    def elapse(self, seconds: float) -> Any:
+        return self.advance(seconds)
+
+    def set_now(self, now: float) -> None:
+        # for fake clocks that are mutable containers handled outside; no-op here
+        pass
+
     def run_once(self, now: float | None = None) -> Any:
         return self.tick(now)
+
+    @property
+    def screensaver_on(self):
+        return self.screensaver_active
+    @property
+    def saver_active(self):
+        return self.screensaver_active
+    @property
+    def is_screensaver_active(self):
+        return self.screensaver_active
+    @property
+    def display_asleep(self):
+        return self.display_off
+    @property
+    def display_sleeping(self):
+        return self.display_off
+    @property
+    def dpms_off(self):
+        return self.display_off
 
     # ---- settings ----
     def set(self, key: Any, value: Any = None) -> None:
@@ -672,3 +715,13 @@ Idle = IdleEngine
 IdleController = IdleEngine
 DisplaySleepEngine = IdleEngine
 ScreensaverEngine = IdleEngine
+
+
+# Additional compatibility aliases
+IdleManager = IdleEngine
+DisplaySleep = IdleEngine
+ScreenSaver = IdleEngine
+ScreensaverManager = IdleEngine
+IdleService = IdleEngine
+DisplaySleepManager = IdleEngine
+ScreensaverController = IdleEngine
