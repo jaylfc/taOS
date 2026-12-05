@@ -38,6 +38,14 @@ except Exception:  # pragma: no cover - websockets always present in taosctl ins
 TIOCSWINSZ = getattr(termios, "TIOCSWINSZ", None)
 TIOCGWINSZ = getattr(termios, "TIOCGWINSZ", None)
 
+# WebSocket errors that the bridge treats as a drop to reconnect from.  The
+# ticket/session is bound to (agent, index, kind), so reconnecting to the same
+# path with the same token reattaches to the existing terminal session.
+if _ws_lib is not None:
+    _WS_ERRORS = (OSError, _ws_lib.ConnectionClosed)
+else:
+    _WS_ERRORS = (OSError,)
+
 
 def build_resize_frame(rows: int, cols: int) -> str:
     """The JSON frame the client sends to resize the server-side PTY."""
@@ -117,21 +125,32 @@ def run_terminal(
     *,
     openpty: Callable = pty.openpty,
     connect_ws: Callable = None,
+    reconnect_delay: float = 1.0,
 ) -> int:
     """Bridge the local tty to the agent's terminal WebSocket.
 
     Returns an exit code.  ``connect_ws`` defaults to a real WebSocket
     connection; tests inject a fake so no network is used.
+
+    The local PTY stays open for the whole life of the command, so a
+    reconnect reattaches to the same terminal session: the bridge reconnects
+    to ``WS /shortcut/terminal/{agent}/{idx}`` with the same single-use ticket
+    and repeats the ticket handshake whenever the WebSocket drops.  Window
+    resizes (SIGWINCH) are applied to the local PTY master and sent to the
+    server as a resize frame on every connected WebSocket.  PTY output is sent
+    as binary frames and incoming frames are accepted as text or binary, so
+    raw PTY bytes are never lossily decoded as UTF-8.
     """
     if connect_ws is None:
         if _ws_lib is None:
             raise RuntimeError("websockets library is required for taosctl agents term")
-        import asyncio
 
         async def _connect(path: str):
             return await _ws_lib.connect(path)
 
         connect_ws = _connect
+
+    import asyncio
 
     master_fd, slave_fd = openpty()
     try:
@@ -145,33 +164,119 @@ def run_terminal(
             ws_path = f"/shortcut/terminal/{agent_id}/{idx}"
             ws_url = base_url.replace("http:", "ws:").replace("https:", "wss:") + ws_path
 
-            async def _run():
-                async with connect_ws(ws_url) as ws:
-                    # Ticket handshake: the server requires a {"type":"ticket"}
-                    # frame before the PTY is attached.
-                    await ws.send(build_resize_frame(rows, cols))
-                    await ws.send(json.dumps({"type": "ticket", "ticket": token}))
+            async def _run() -> int:
+                nonlocal rows, cols
+                current_ws = [None]  # the WebSocket currently pumping into the PTY
+                bridge_done = False
+                bridge_ev = asyncio.Event()  # set when pty_to_ws ends (PTY closed)
+                loop = asyncio.get_running_loop()
 
-                    loop = asyncio.get_running_loop()
-
-                    async def pty_to_ws():
-                        while True:
+                async def pty_to_ws():
+                    """Read PTY output and forward it to the current WebSocket as binary frames."""
+                    nonlocal bridge_done
+                    while True:
+                        try:
                             data = await loop.run_in_executor(
                                 None, os.read, master_fd, 65536
                             )
-                            if not data:
-                                return
-                            await ws.send(data.decode("utf-8", errors="replace"))
+                        except OSError:
+                            # The slave side (the remote shell) is gone: the session is over.
+                            bridge_done = True
+                            bridge_ev.set()
+                            return
+                        if not data:
+                            bridge_done = True
+                            bridge_ev.set()
+                            return
+                        ws = current_ws[0]
+                        if ws is None:
+                            continue
+                        try:
+                            # `bytes` is sent as a binary frame: no UTF-8 decode, no data loss.
+                            await ws.send(data)
+                        except _WS_ERRORS:
+                            # The WebSocket is being replaced; the frame is dropped and the
+                            # next read will go to the reconnected WebSocket.
+                            continue
 
-                    async def ws_to_pty():
-                        while True:
-                            msg = await ws.recv()
-                            await loop.run_in_executor(
-                                None, os.write, master_fd,
-                                msg.encode("utf-8") if isinstance(msg, str) else msg,
-                            )
+                def on_resize():
+                    """Apply a window resize to the PTY and to every connected WebSocket."""
+                    nonlocal rows, cols
+                    r, c = current_size(master_fd)
+                    if r == 0 or c == 0:
+                        r, c = rows, cols
+                    apply_resize(master_fd, r, c)
+                    rows, cols = r, c
+                    ws = current_ws[0]
+                    if ws is not None:
+                        loop.create_task(ws.send(build_resize_frame(r, c)))
 
-                    await asyncio.gather(pty_to_ws(), ws_to_pty())
+                try:
+                    loop.add_signal_handler(signal.SIGWINCH, on_resize)
+                except (NotImplementedError, OSError, RuntimeError):
+                    # Signals are unavailable (for example not the main thread): the
+                    # bridge still works, it just does not propagate live resizes.
+                    pass
+
+                async def ws_to_pty(ws):
+                    """Write incoming WebSocket frames (text or binary) into the PTY master."""
+                    while True:
+                        msg = await ws.recv()
+                        await loop.run_in_executor(
+                            None,
+                            os.write,
+                            master_fd,
+                            msg.encode("utf-8") if isinstance(msg, str) else msg,
+                        )
+
+                try:
+                    pty_task = asyncio.create_task(pty_to_ws())
+                    try:
+                        while not bridge_done:
+                            try:
+                                async with connect_ws(ws_url) as ws:
+                                    current_ws[0] = ws
+                                    # Ticket handshake: reattach to the ticket-bound session.
+                                    r, c = current_size(master_fd)
+                                    if r == 0 or c == 0:
+                                        r, c = rows, cols
+                                    apply_resize(master_fd, r, c)
+                                    rows, cols = r, c
+                                    await ws.send(build_resize_frame(r, c))
+                                    await ws.send(
+                                        json.dumps({"type": "ticket", "ticket": token})
+                                    )
+
+                                    # Pump this WebSocket into the PTY until it closes or the PTY ends.
+                                    ev_task = loop.create_task(bridge_ev.wait())
+                                    ws_task = asyncio.create_task(ws_to_pty(ws))
+                                    done, _ = await asyncio.wait(
+                                        {ws_task, ev_task},
+                                        return_when=asyncio.FIRST_COMPLETED,
+                                    )
+                                    for t in (ws_task, ev_task):
+                                        if t not in done:
+                                            t.cancel()
+                                    if ws_task in done:
+                                        try:
+                                            await ws_task
+                                        except _WS_ERRORS:
+                                            pass  # WebSocket closed: reconnect below.
+                            except _WS_ERRORS:
+                                current_ws[0] = None
+                            finally:
+                                current_ws[0] = None
+                            if bridge_done:
+                                return 0
+                            await asyncio.sleep(reconnect_delay)
+                    finally:
+                        pty_task.cancel()
+                finally:
+                    try:
+                        loop.remove_signal_handler(signal.SIGWINCH)
+                    except (NotImplementedError, OSError, RuntimeError):
+                        pass
+                return 0
 
             asyncio.run(_run())
             return 0
