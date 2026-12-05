@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import socket
 import subprocess
 
 from fastapi import APIRouter, Request

@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS port_registry (
     port            INTEGER NOT NULL,
     owner           TEXT NOT NULL,
     purpose         TEXT NOT NULL DEFAULT '',
-    created         REAL NOT NULL
+    created         REAL NOT NULL,
+    UNIQUE(app_service_id)
 );
 CREATE INDEX IF NOT EXISTS idx_port_registry_app ON port_registry(app_service_id);
 CREATE INDEX IF NOT EXISTS idx_port_registry_port ON port_registry(port);

@@ -26,7 +26,7 @@ def register(subparsers) -> None:
     ap.set_defaults(func=_audit)
 
 
-def _list(args, client):
+async def _list(args, client):
     """List allocated ports and their owners from the port registry."""
     import aiosqlite
     db_path = args.client._data_dir / "port_registry.db" if hasattr(args.client, "_data_dir") else "data/port_registry.db"
