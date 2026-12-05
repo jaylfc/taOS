@@ -407,6 +407,9 @@ def register_all_routers(app):
     from tinyagentos.routes import themes as themes_routes
     app.include_router(themes_routes.router, dependencies=_csrf)
 
+    from tinyagentos.routes import ports as ports_routes
+    app.include_router(ports_routes.router, dependencies=_csrf)
+
     from tinyagentos.routes import framework as framework_routes
     app.include_router(framework_routes.router, dependencies=_csrf)
 

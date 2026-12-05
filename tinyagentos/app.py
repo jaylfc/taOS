@@ -9,6 +9,12 @@ from pathlib import Path
 import httpx
 import yaml
 
+from tinyagentos.installers.port_allocator import (
+    _write_ip_local_reserved_ports_dropin,
+    _POOL_START,
+    _POOL_END,
+)
+
 logger = logging.getLogger(__name__)
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -645,6 +651,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             app.state.auth.revoke_console_sessions()
         except Exception:  # noqa: BLE001
             logger.exception("could not end console sessions at startup")
+        _write_ip_local_reserved_ports_dropin(_POOL_START, _POOL_END)
         await agent_registry_store.init()
         await auth_requests_store.init()
         await password_reset_store.init()
@@ -653,6 +660,22 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.agent_grants = agent_grants_store
         await x_watch_store.init()
         app.state.x_watch_store = x_watch_store
+
+        # Persistent port registry: tracks app/service ID -> port, owner, purpose, created.
+        # Migration is idempotent (baseline-at-latest), so existing databases are
+        # stamped at the latest version without re-running SQL.
+        from tinyagentos.db_migrations import run_migrations_async, PORT_REGISTRY_SCHEMA
+        import aiosqlite
+
+        port_registry_path = Path(data_dir) / "port_registry.db"
+        port_registry_path.parent.mkdir(parents=True, exist_ok=True)
+        async with aiosqlite.connect(str(port_registry_path), isolation_level=None) as _conn:
+            await run_migrations_async(
+                _conn,
+                [(2, PORT_REGISTRY_SCHEMA)],
+                namespace="port_registry",
+            )
+        app.state.port_registry_db = str(port_registry_path)
 
         # First-boot identity for the OS-native agent.  Runs on EVERY start, not
         # only on a fresh install: it is how an install that upgraded into this

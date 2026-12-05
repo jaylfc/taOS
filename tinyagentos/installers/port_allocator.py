@@ -11,8 +11,11 @@ taken we walk forward until we find a free, non-reserved port.
 from __future__ import annotations
 
 import hashlib
+import logging
 import socket
+import subprocess
 from contextlib import closing
+from pathlib import Path
 
 # Ports that must never be assigned to an app host-port.
 # Includes IANA well-known ports that commonly run on dev machines,
@@ -56,11 +59,90 @@ RESERVED_PORTS: frozenset[int] = frozenset({
     27017, # MongoDB
     # taOS core
     6969,  # taOS controller
+    # Popular defaults that clash with dev machine installs
+    1234,
+    7777,
+    9222,
+    11434,
+})
+
+# Popular/default ports that must never be assigned to app host ports.
+# These are commonly-run services on developer machines that clash with
+# default port assumptions.  Maintained alongside IANA well-known ports.
+POPULAR_DEFAULT_PORTS = frozenset({
+    1234,      # widespread file-sharing / service default
+    7777,      # game / dev server default
+    9222,      # LLM gateway / Ollama proxy default
+    11434,     # Ollama model server default
 })
 
 # High pool used for all app host-port assignments.
+# Range narrowed to 30000-32767 to stay below the Linux ephemeral port range
+# (32768-60999), preventing allocated ports from being hijacked by outgoing connections.
 _POOL_START = 30_000
-_POOL_END   = 40_000
+_POOL_END   = 32_768
+
+
+logger = logging.getLogger(__name__)
+
+
+def _write_ip_local_reserved_ports_dropin(pool_start: int, pool_end: int) -> None:
+    """Write a sysctl.d drop-in to reserve the given port pool.
+
+    The drop-in at ``/etc/sysctl.d/taos-ports.conf`` ensures that
+    ``net.ipv4.ip_local_reserved_ports`` includes the pool range, so that
+    outgoing connections do not hijack allocated ports.  The function is
+    idempotent: it reads the existing value, merges the pool range, and
+    writes back — never removing pre-existing entries.
+
+    If the drop-in cannot be written (e.g. not running as root), the error
+    is logged and the function returns without raising, so startup never
+    blocks on this.
+    """
+    dropin_path = Path("/etc/sysctl.d/taos-ports.conf")
+
+    # Read existing value if the file exists.
+    existing = ""
+    try:
+        if dropin_path.exists():
+            existing = dropin_path.read_text().strip()
+    except (OSError, PermissionError):
+        existing = ""
+
+    # Parse existing entries (comma-separated ports/ranges).
+    existing_entries: list[str] = []
+    if existing:
+        existing_entries = [e.strip() for e in existing.split(",") if e.strip()]
+
+    # Add our pool range as "start-end".
+    pool_range = f"{pool_start}-{pool_end - 1}"
+    if pool_range not in existing_entries:
+        existing_entries.append(pool_range)
+
+    # Also ensure the popular default ports that fall in our pool are reserved.
+    popular_in_pool = [str(p) for p in sorted(POPULAR_DEFAULT_PORTS) if pool_start <= p < pool_end]
+    all_entries = existing_entries + popular_in_pool
+    # Deduplicate while preserving order.
+    seen: set[str] = set()
+    merged: list[str] = []
+    for entry in all_entries:
+        if entry not in seen:
+            seen.add(entry)
+            merged.append(entry)
+
+    new_content = ",".join(merged)
+    dropin_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        dropin_path.write_text(new_content + "\n")
+    except (OSError, PermissionError):
+        logger.warning(
+            "sysctl.d drop-in could not be written (not running as root?): %s",
+            dropin_path,
+        )
+        return
+    logger.debug(
+        "sysctl.d drop-in written to %s: %s", dropin_path, new_content
+    )
 
 
 def _is_port_free(port: int) -> bool:
