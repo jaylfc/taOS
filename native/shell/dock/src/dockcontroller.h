@@ -91,13 +91,13 @@ public:
     Q_INVOKABLE void taskbarActivate(int windowId);
     // The share-out of the width among the buttons: {buttonWidth, first, visible, hidden} (TaskbarLayout::compute).
     Q_INVOKABLE QVariantMap taskbarLayout(int available, int minW, int maxW, int gap, int moreW) const;
-    Q_INVOKABLE void taskbarMenu(int windowId, qreal x, qreal y);      // right click: restore / minimise / close
-    Q_INVOKABLE void taskbarOverflowMenu(int first, int visible, qreal x, qreal y);   // the windows that did not fit
+    Q_INVOKABLE void taskbarMenu(int windowId, qreal x, qreal y, const QString &outputName = QString());      // right click: restore / minimise / close
+    Q_INVOKABLE void taskbarOverflowMenu(int first, int visible, qreal x, qreal y, const QString &outputName = QString());   // the windows that did not fit
     Q_INVOKABLE void activate(int row);
     Q_INVOKABLE void middleClick(int row);
     // Builds the right-click menu of `row` (-1: the strip) and tells the surface owner to show it at (x, y) in surface coordinates.
-    Q_INVOKABLE void openMenu(int row, qreal x, qreal y);
-    Q_INVOKABLE void openWindowList(int row, qreal x, qreal y);
+    Q_INVOKABLE void openMenu(int row, qreal x, qreal y, const QString &outputName = QString());
+    Q_INVOKABLE void openWindowList(int row, qreal x, qreal y, const QString &outputName = QString());
     Q_INVOKABLE void invokeMenu(int index);
     // A row of a submenu: `path` is the index in the menu, then the index in its children, and so on.
     Q_INVOKABLE void invokePath(const QVariantList &path);
@@ -106,7 +106,7 @@ public:
     Q_INVOKABLE void setPointerInside(bool inside);
     Q_INVOKABLE void reveal();
     Q_INVOKABLE void hideNow();
-    Q_INVOKABLE void showTip(const QString &text, qreal x, qreal y);   // x, y: item centre in surface coordinates
+    Q_INVOKABLE void showTip(const QString &text, qreal x, qreal y, const QString &outputName = QString());   // x, y: item centre in surface coordinates
     Q_INVOKABLE void hideTip();
     Q_INVOKABLE void grabKeyboard();      // Super+D: show the dock and take the keyboard until Escape
     Q_INVOKABLE void releaseKeyboard();
@@ -126,10 +126,10 @@ signals:
     void revealedChanged();
     void keyboardActiveChanged();
     void shrunkChanged();
-    void tipRequested(const QString &text, qreal x, qreal y);
+    void tipRequested(const QString &text, qreal x, qreal y, const QString &outputName);
     void tipHidden();
     void menuRowsChanged();
-    void menuRequested(qreal x, qreal y, int row);   // the surface owner opens the menu overlay
+    void menuRequested(qreal x, qreal y, int row, const QString &outputName);   // the surface owner opens the menu overlay
     void menuClosed();
     void settingsRequested();
 
@@ -140,7 +140,7 @@ private:
     void updateReveal();
     void windowAction(const QString &id);
     void invokeRow(const DockMenuRow &r, int menuRow);
-    void showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row);
+    void showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row, const QString &outputName);
     Options m_o;
     DockSettings m_settings;
     DesktopModeWatcher m_modes;
@@ -160,5 +160,6 @@ private:
     QVector<DockMenuRow> m_menu;
     std::function<QVector<DockMenuRow>()> m_menuBuild;     // rebuilds the open menu when the spaces arrive
     int m_menuRow = -1;
+    QString m_menuOutputName;
     std::function<void(const QString &, const QStringList &)> m_spawn;
 };
