@@ -1,0 +1,44 @@
+[package]
+name = "taos-notesd"
+version = "0.1.0"
+description = "taOS notes engine: vault, parser, index, atomic save, history, watcher, CLI"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "taos-notes"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "fs", "io-util", "io-std"] }
+notify = { version = "6", features = ["mio"] }
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite", "chrono", "uuid", "json"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde", "fast-rng"] }
+blake3 = "1"
+tempfile = "3"
+directories = "5"
+dirs = "5"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+pulldown-cmark = "0.12"
+yaml-rust2 = "0.8"
+walkdir = "2"
+hex = "0.4"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util", "test-util"] }
+tempfile = "3"
+serial_test = "3"
