@@ -65,7 +65,7 @@ export function Launchpad({ open, onClose, onOpenApp, insets }: Props) {
   const handleLaunch = (appId: string) => {
     const app = getApp(appId);
     if (app) {
-      const wid = openWindow(appId, app.defaultSize);
+      const wid = openWindow(appId, app.defaultSize, undefined, { location: app.location });
       onOpenApp?.(wid);
     }
     onClose();

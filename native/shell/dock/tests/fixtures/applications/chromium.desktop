@@ -1,10 +1,16 @@
 [Desktop Entry]
 Type=Application
-Name=Browser
+Version=1.5
+Name=Chromium (Host)
+Comment=Chromium installed on this computer
 Exec=chromium
 Icon=chromium
+Terminal=false
+Categories=Network;WebBrowser;
 StartupWMClass=chromium
+StartupNotify=true
 Actions=new-window;
+X-taOS-Location=host
 
 [Desktop Action new-window]
 Name=New Window

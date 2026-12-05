@@ -18,16 +18,17 @@ Item {
     required property string accessibleText
     required property string tooltip
     required property int minimisedCount
+    required property string location
     property Item host
     property Item flowItem
 
-    readonly property bool cells: Theme.dockMode === "cells"        // layout.dock "cells": shaped cells instead of bare icons
+    readonly property bool cells: Theme.dockMode === "cells"
     readonly property bool hexCells: cells && Theme.cellShape === "hex"
     readonly property int cellW: 46
     readonly property int cellH: 52
     readonly property bool isSep: kind === "separator"
     readonly property bool isMin: kind === "minimised"
-    readonly property bool isApps: kind === "apps"        // the leading cell that opens the app menu (not a dock item; index -2)
+    readonly property bool isApps: kind === "apps"
     width: Dock.vertical ? flowItem.width : (isSep ? (cells ? 10 : Dock.separatorWidth) : (cells ? cellW + 6 : Dock.cell))
     height: Dock.vertical ? (isSep ? Dock.separatorWidth : Dock.cell) : flowItem.height
 
@@ -71,11 +72,9 @@ Item {
             NumberAnimation { to: 0.45; duration: 600; easing.type: Easing.InOutSine }
             NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
         }
-        // Magnification: grows towards the pointer, away from the screen edge. Off under reduced motion.
         readonly property real along: Dock.vertical ? slot.y + slot.height / 2 : slot.x + slot.width / 2
         readonly property real mag: (Dock.magnify && !Theme.reduceMotion && !slot.isSep && host.ptrMain > -5000)
             ? 1 + 0.55 * Math.exp(-Math.pow((along - host.ptrMain) / (Dock.cell * 1.25), 2)) : 1
-        // cells: a hovered cell lifts 3 px
         anchors.topMargin: slot.cells && press.containsMouse ? -3 : 0
         Behavior on anchors.topMargin { enabled: !Theme.reduceMotion; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         scale: mag * (press.pressed && !slot.dragging ? 0.92 : 1)
@@ -138,10 +137,9 @@ Item {
                 cache: true
                 readonly property bool ok: status === Image.Ready && implicitWidth > 1
                 visible: ok
-                // cells: the icon in greys, darker on the focused app's solid cell
                 layer.enabled: slot.cells
                 layer.effect: MultiEffect {
-                    saturation: -1.0                                      // one ink, not the app's colours
+                    saturation: -1.0
                     brightness: slot.focused && !slot.isMin ? -0.55 : 0.25
                     contrast: 0.3
                 }
@@ -190,6 +188,26 @@ Item {
                 border.color: Theme.hairline
                 Rectangle { anchors.centerIn: parent; width: 8; height: 2; radius: 1; color: Theme.text }
             }
+            // Location pill: small corner mark when the app has a location (non-host or when multiple copies exist)
+            Rectangle {
+                visible: !slot.isSep && !slot.isMin && !slot.isApps && slot.location !== "" && slot.location !== "unknown"
+                width: slot.cells ? 14 : 18
+                height: slot.cells ? 14 : 18
+                radius: slot.cells ? 7 : 9
+                x: slot.cells ? (width - 14) / 2 : parent.width - 16
+                y: slot.cells ? parent.height - 16 : parent.height - 16
+                color: slot.location === "host" ? Theme.accentDim : Theme.accent
+                border.width: 1
+                border.color: Theme.background
+                Text {
+                    anchors.centerIn: parent
+                    text: slot.location === "host" ? "H" : (slot.location.startsWith("app-group:") ? "G" : (slot.location.startsWith("container:") ? "C" : (slot.location.startsWith("vm:") ? "V" : (slot.location.startsWith("device:") ? "D" : "W"))))
+                    color: Theme.background
+                    font.family: slot.host.fontFamily
+                    font.pixelSize: slot.cells ? 7 : 9
+                    font.weight: Font.DemiBold
+                }
+            }
         }
         Rectangle {   // cells: a small tick under a running app's cell
             visible: slot.cells && slot.running && !slot.isMin
@@ -220,7 +238,7 @@ Item {
         function mainPos(m) { var p = press.mapToItem(slot.flowItem, m.x, m.y); return Dock.vertical ? p.y : p.x }
         onPressed: (m) => { if (m.button === Qt.LeftButton) { startMain = mainPos(m); slot.dragDelta = 0 } }
         onPositionChanged: (m) => {
-            if (Dock.magnify) host.ptrMain = mainPos(m)   // hover moves too (hoverEnabled)
+            if (Dock.magnify) host.ptrMain = mainPos(m)
             if (!(pressedButtons & Qt.LeftButton) || !slot.pinned || slot.isMin) return
             var d = mainPos(m) - startMain
             if (!slot.dragging && Math.abs(d) > 10) { slot.dragging = true; tipTimer.stop(); Dock.hideTip() }
@@ -229,7 +247,7 @@ Item {
         onReleased: (m) => {
             if (!slot.dragging) return
             slot.dragging = false
-            slot.longPressed = true   // swallow the click that follows a drag
+            slot.longPressed = true
             var target = slot.index + Math.round(slot.dragDelta / Dock.cell)
             target = Math.max(0, Math.min(Dock.model.pinnedCount - 1, target))
             slot.dragDelta = 0

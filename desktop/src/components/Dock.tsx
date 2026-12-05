@@ -16,8 +16,11 @@ export function Dock({ onLaunchpadOpen }: Props) {
   const { openWindow, focusWindow, restoreWindow } = useProcessStore();
   const variant = useThemeStore((s) => (s.structure?.dock?.variant as DockVariantId) ?? "macos-dock");
 
-  const handleClick = (appId: string) => {
-    const existing = windows.find((w) => w.appId === appId);
+  const handleClick = (appId: string, location?: string) => {
+    // When location is provided, find the specific window for that (appId, location)
+    const existing = location
+      ? windows.find((w) => w.appId === appId && w.location === location)
+      : windows.find((w) => w.appId === appId);
     if (existing) {
       if (existing.minimized) {
         restoreWindow(existing.id);
@@ -30,7 +33,7 @@ export function Dock({ onLaunchpadOpen }: Props) {
       const targetId = pinnedAppId(appId);
       const app = getApp(targetId);
       if (app) {
-        openWindow(targetId, app.defaultSize, pinnedLaunchProps(appId));
+        openWindow(targetId, app.defaultSize, pinnedLaunchProps(appId), { location });
       }
     }
   };

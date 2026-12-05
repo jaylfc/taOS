@@ -17,6 +17,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
+from tinyagentos.tools.desktop_tools import LIST_APPS_WINDOWS_TOOL, execute_list_apps_windows
 
 logger = logging.getLogger(__name__)
 
@@ -485,6 +486,11 @@ async def _skill_todo_set_done(args: dict, request: Request) -> dict:
     return await execute_todo_set_done(args, request)
 
 
+async def _skill_list_apps_windows(args: dict, request: Request) -> dict:
+    """List installed apps and running windows with their locations."""
+    return await execute_list_apps_windows(args, request)
+
+
 SKILL_IMPLEMENTATIONS = {
     "memory_search": _skill_memory_search,
     "file_read": _skill_file_read,
@@ -515,6 +521,7 @@ SKILL_IMPLEMENTATIONS = {
     "todo_list_lists": _skill_todo_list_lists,
     "todo_add_item": _skill_todo_add_item,
     "todo_set_done": _skill_todo_set_done,
+    "list_apps_windows": _skill_list_apps_windows,
 }
 
 

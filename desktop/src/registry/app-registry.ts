@@ -56,6 +56,12 @@ export interface AppManifest {
    * any third-party manifest that wants a non-taos badge.
    */
   runtime?: AppRuntime;
+  /**
+   * Location of the app: "host" (this computer), "app-group:<name>", "container:<id>",
+   * "vm:<name>", "device:<id>", "web:<origin>". Used to distinguish multiple
+   * copies of the same app from different sources.
+   */
+  location?: string;
 }
 
 export const apps: AppManifest[] = [

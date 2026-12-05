@@ -533,6 +533,30 @@ class SkillStore(BaseStore):
                 "install_target": "tinyagentos.tools.store_tools",
             },
             {
+                "id": "list_apps_windows",
+                "name": "List Apps and Windows",
+                "category": "agent",
+                "description": "List installed apps and running windows with their locations",
+                "tool_schema": {
+                    "name": "list_apps_windows",
+                    "description": "List installed apps and running windows with their locations (host, app-group, container, VM, device, web). Each app has a location; each running window includes app_id, location, title, and window_id.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "include_windows": {"type": "boolean", "description": "Include running windows (default: true)."},
+                            "include_apps": {"type": "boolean", "description": "Include installed apps (default: true)."},
+                        },
+                    },
+                },
+                "frameworks": {
+                    "smolagents": "adapter", "openclaw": "adapter", "pocketflow": "adapter",
+                    "langroid": "adapter", "hermes": "adapter", "agent-zero": "adapter",
+                    "openai-agents-sdk": "adapter", "generic": "adapter",
+                },
+                "install_method": "builtin",
+                "install_target": "tinyagentos.tools.desktop_tools",
+            },
+            {
                 "id": "notify_user",
                 "name": "Notify User",
                 "category": "agent",

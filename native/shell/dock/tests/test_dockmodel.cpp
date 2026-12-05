@@ -280,6 +280,154 @@ private slots:
         QVERIFY(SwayEngine::restoreCommand(7, false).contains(QStringLiteral("floating disable")));
         QVERIFY(!SwayEngine::restoreCommand(7, true).contains(QStringLiteral("floating disable")));
     }
+
+    void hostAndAppGroupSameAppTwoDockIconsWhenBothPinned() {
+        // Host chromium
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium");
+        host.name = QStringLiteral("Chromium");
+        host.exec = QStringLiteral("chromium");
+        host.icon = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        // App-group chromium
+        DesktopEntry group;
+        group.id = QStringLiteral("taos-appgroups-chromium");
+        group.name = QStringLiteral("Chromium");
+        group.exec = QStringLiteral("taos-appgroups run chromium");
+        group.icon = QStringLiteral("taos-appgroups-chromium");
+        group.startupWMClass = QStringLiteral("chromium");
+        group.taosAppId = QStringLiteral("chromium");
+        group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+
+        mp.reset(new DockModel);
+        mp->setIndex(&idx);
+        // Pin both
+        mp->setPinned({QStringLiteral("chromium"), QStringLiteral("taos-appgroups-chromium")});
+        mp->setWindows({});
+
+        // Should have two dock items, one for each location
+        QCOMPARE(mp->pinnedCount(), 2);
+        const auto &items = mp->items();
+        int chromiumItems = 0;
+        for (const DockItem &it : items) {
+            if (it.name == QStringLiteral("Chromium")) ++chromiumItems;
+        }
+        QCOMPARE(chromiumItems, 2);
+        // Keys should include both desktop ids
+        QStringList k = keys();
+        QVERIFY(k.contains(QStringLiteral("chromium")));
+        QVERIFY(k.contains(QStringLiteral("taos-appgroups-chromium")));
+    }
+
+    void hostAndAppGroupSameAppTwoDockIconsWhenBothRunning() {
+        // Host chromium
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium");
+        host.name = QStringLiteral("Chromium");
+        host.exec = QStringLiteral("chromium");
+        host.icon = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        // App-group chromium
+        DesktopEntry group;
+        group.id = QStringLiteral("taos-appgroups-chromium");
+        group.name = QStringLiteral("Chromium");
+        group.exec = QStringLiteral("taos-appgroups run chromium");
+        group.icon = QStringLiteral("taos-appgroups-chromium");
+        group.startupWMClass = QStringLiteral("chromium");
+        group.taosAppId = QStringLiteral("chromium");
+        group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+
+        mp.reset(new DockModel);
+        mp->setIndex(&idx);
+        mp->setPinned({});  // neither pinned
+        // One window from host, one from app-group (simulated via matchWindowWithSandbox)
+        mp->setWindows({win(1, "chromium", "Host Chromium"), win(2, "chromium", "Group Chromium")});
+
+        // Should have two running items, one for each location
+        const auto &items = mp->items();
+        int chromiumItems = 0;
+        for (const DockItem &it : items) {
+            if (it.name == QStringLiteral("Chromium") && it.running) ++chromiumItems;
+        }
+        QCOMPARE(chromiumItems, 2);
+        // Each item should have one window
+        for (const DockItem &it : items) {
+            if (it.name == QStringLiteral("Chromium") && it.running) {
+                QCOMPARE(it.windows.size(), 1);
+            }
+        }
+    }
+
+    void locationPillInTooltipAndAccessibleName() {
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium");
+        host.name = QStringLiteral("Chromium");
+        host.exec = QStringLiteral("chromium");
+        host.icon = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+
+        mp.reset(new DockModel);
+        mp->setIndex(&idx);
+        mp->setPinned({QStringLiteral("chromium")});
+        mp->setWindows({win(1, "chromium", "Host Chromium", true)});
+
+        const auto &items = mp->items();
+        QCOMPARE(items.size(), 1);
+        const DockItem &it = items[0];
+        // Tooltip should include location
+        QVariant tooltip = mp->data(mp->index(0), DockModel::TooltipRole);
+        QVERIFY(tooltip.toString().contains(QStringLiteral("host")) || tooltip.toString().contains(QStringLiteral("Host")));
+        // Accessible name should include location
+        QVariant accessible = mp->data(mp->index(0), DockModel::AccessibleRole);
+        QVERIFY(accessible.toString().contains(QStringLiteral("host")) || accessible.toString().contains(QStringLiteral("Host")));
+    }
+
+    void cornerMarkWhenTwoCopiesPinnedOrRunning() {
+        // Host chromium
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium");
+        host.name = QStringLiteral("Chromium");
+        host.exec = QStringLiteral("chromium");
+        host.icon = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        // App-group chromium
+        DesktopEntry group;
+        group.id = QStringLiteral("taos-appgroups-chromium");
+        group.name = QStringLiteral("Chromium");
+        group.exec = QStringLiteral("taos-appgroups run chromium");
+        group.icon = QStringLiteral("taos-appgroups-chromium");
+        group.startupWMClass = QStringLiteral("chromium");
+        group.taosAppId = QStringLiteral("chromium");
+        group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+
+        mp.reset(new DockModel);
+        mp->setIndex(&idx);
+        mp->setPinned({QStringLiteral("chromium"), QStringLiteral("taos-appgroups-chromium")});
+        mp->setWindows({});
+
+        // Both items should have a location identifier for the corner mark
+        const auto &items = mp->items();
+        for (const DockItem &it : items) {
+            if (it.name == QStringLiteral("Chromium")) {
+                QVERIFY(!it.location.isEmpty());
+                QVERIFY(it.location == QStringLiteral("host") || it.location == QStringLiteral("app-group:chromium"));
+            }
+        }
+    }
 };
 QTEST_MAIN(DockModelTest)
 #include "test_dockmodel.moc"
