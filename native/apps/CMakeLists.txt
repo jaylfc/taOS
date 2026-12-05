@@ -26,6 +26,7 @@ add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_AS
                         QT_NO_CAST_TO_ASCII QT_NO_URL_CAST_FROM_STRING)
 
 add_subdirectory(common)
+add_subdirectory(cluster)
 add_subdirectory(notifications)
 add_subdirectory(decisions)
 add_subdirectory(agents)
