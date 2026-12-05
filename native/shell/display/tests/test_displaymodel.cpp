@@ -36,9 +36,14 @@ private slots:
         QList<DisplayOutput> x;
         QVERIFY(!parseOutputs("not json", &x));
         QVERIFY(parseOutputs("[{\"name\":\"A\",\"active\":false},{\"name\":\"B\",\"make\":\"m\",\"model\":\"\",\"serial\":\"\"}]", &x));
-        QCOMPARE(x.size(), 1);  // the inactive one is skipped
-        QCOMPARE(x[0].key(), QString("m Unknown Unknown"));
-        QCOMPARE(x[0].label(), QString("B"));  // no model: the connector name
+        QCOMPARE(x.size(), 2);  // inactive outputs are now included
+        QCOMPARE(x[0].name, QString("A"));
+        QCOMPARE(x[0].active, false);
+        QCOMPARE(x[0].key(), QString("Unknown Unknown Unknown"));
+        QCOMPARE(x[1].name, QString("B"));
+        QCOMPARE(x[1].active, true);
+        QCOMPARE(x[1].key(), QString("m Unknown Unknown"));
+        QCOMPARE(x[1].label(), QString("B"));  // no model: the connector name
     }
     // The owner's case: 3840x2160 modes exist but are not the panel's shape.
     void ownerPicks120AtNativeResolution() {

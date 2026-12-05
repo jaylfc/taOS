@@ -2,6 +2,9 @@
 #include "displaycontroller.h"
 
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QThread>
 #include <QVariantMap>
 #include <QtMath>
@@ -75,8 +78,58 @@ bool DisplayController::refresh() {
     m_outputs = outs;
     const SwayRunner::Result t = m_sway->run({QStringLiteral("-t"), QStringLiteral("get_tree"), QStringLiteral("-r")});
     m_xwayland = t.ok && treeHasXwayland(t.out);
+    migrateUnknownConfigEntries();
     rebuildModel();
     return true;
+}
+
+void DisplayController::migrateUnknownConfigEntries() {
+    // Migrate any "Unknown Unknown Unknown" config entries to HEADLESS output keys
+    const QMap<QString, DisplayEntry> saved = m_cfg.read();
+    if (!saved.contains(QStringLiteral("Unknown Unknown Unknown"))) return;
+    
+    // Find HEADLESS outputs that don't have config entries
+    for (const DisplayOutput &o : m_outputs) {
+        if (o.name.startsWith(QLatin1String("HEADLESS")) && !saved.contains(o.key())) {
+            const DisplayEntry unknown = saved.value(QStringLiteral("Unknown Unknown Unknown"));
+            DisplayEntry migrated = unknown;
+            migrated.key = o.key();
+            QString err;
+            if (m_cfg.upsert(migrated, &err)) {
+                // Remove the old entry
+                QMap<QString, DisplayEntry> all = saved;
+                all.remove(QStringLiteral("Unknown Unknown Unknown"));
+                m_cfg.write(all, &err);
+            }
+            break;  // Only migrate one at a time
+        }
+    }
+}
+
+bool DisplayController::isAttached() const {
+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (runtimeDir.isEmpty()) return false;
+    const QString attachedFile = runtimeDir + QStringLiteral("/taos/attached");
+    return QFile::exists(attachedFile);
+}
+
+static QStringList readAttachedOutputs() {
+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (runtimeDir.isEmpty()) return {};
+    const QString attachedFile = runtimeDir + QStringLiteral("/taos/attached");
+    QFile f(attachedFile);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    QStringList result;
+    while (!f.atEnd()) {
+        QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (!line.isEmpty()) result << line;
+    }
+    return result;
+}
+
+bool DisplayController::isOutputAttached(const QString &name) const {
+    const QStringList attached = readAttachedOutputs();
+    return attached.contains(name);
 }
 
 void DisplayController::rebuildModel() {
@@ -165,7 +218,18 @@ DisplayController::ApplyReport DisplayController::applyAll(const ApplyOptions &o
     if (!readOutputs(&outs)) { rep.errors << m_error; return rep; }
     m_outputs = outs;
     const QMap<QString, DisplayEntry> saved = m_cfg.read();
+    const bool attached = isAttached();
+    const QStringList attachedOutputs = readAttachedOutputs();
     for (const DisplayOutput &o : outs) {
+        // When attached, skip outputs that are not in the attached list (disabled physical outputs)
+        if (attached && !attachedOutputs.contains(o.name)) {
+            // Skip disabled physical outputs entirely - don't try to mode/scale them
+            continue;
+        }
+        // Also skip inactive outputs (sway reports active=false for disabled outputs)
+        if (!o.active) {
+            continue;
+        }
         const DisplayEntry se = saved.value(o.key());
         const QList<DisplayMode> rejected = m_rejected.value(o.key());
         const NativeChoice nc = chooseNative(o, rejected);
