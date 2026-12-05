@@ -12617,7 +12617,7 @@ async def lock_volume_key(request: Request):
     return JSONResponse({"ok": True, "delivered": delivered})
 
 
-def _read_volume() -> dict | None:
+async def _read_volume() -> dict | None:
     """Current output volume via PipeWire, or None if there is nothing to ask.
 
     ⚠ MEASURED ON THIS HANDSET: PipeWire is running and answers
@@ -12627,10 +12627,10 @@ def _read_volume() -> dict | None:
     reported rather than hidden, because a volume slider that silently drives
     nothing is worse than one that says so.
     """
-    from tinyagentos.audio_cli import parse_get_volume, run_sync_with_process
+    from tinyagentos.audio_cli import parse_get_volume, run
 
     env = dict(os.environ, XDG_RUNTIME_DIR="/run/user/%d" % os.getuid())
-    rc, stdout = run_sync_with_process(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], env["XDG_RUNTIME_DIR"])
+    rc, stdout = await run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], env["XDG_RUNTIME_DIR"])
     if rc != 0 or stdout is None:
         return None
 
@@ -12641,7 +12641,7 @@ def _read_volume() -> dict | None:
     # Check for sinks using wpctl status
     sinks = False
     try:
-        status_rc, status_stdout = run_sync_with_process(["wpctl", "status"], env["XDG_RUNTIME_DIR"])
+        status_rc, status_stdout = await run(["wpctl", "status"], env["XDG_RUNTIME_DIR"])
         if status_rc == 0 and status_stdout:
             after = status_stdout.split("Sinks:", 1)
             # A populated list has an id line under the heading; an empty one goes
@@ -12664,7 +12664,7 @@ async def lock_volume(request: Request):
     """Current output volume. Console-only."""
     if not _request_is_console(request):
         return JSONResponse({"error": "console only"}, status_code=403)
-    reading = _read_volume()
+    reading = await _read_volume()
     if reading is None:
         return JSONResponse({"error": "no audio"}, status_code=404)
     return JSONResponse(reading)
@@ -12685,11 +12685,11 @@ async def set_lock_volume(request: Request):
     except (TypeError, ValueError):
         return JSONResponse({"error": "percent required"}, status_code=400)
 
-    from tinyagentos.audio_cli import run_sync_with_process, set_volume_argv
+    from tinyagentos.audio_cli import run, set_volume_argv
 
     env = dict(os.environ, XDG_RUNTIME_DIR="/run/user/%d" % os.getuid())
-    run_sync_with_process(set_volume_argv("@DEFAULT_AUDIO_SINK@", percent / 100.0), env["XDG_RUNTIME_DIR"])
-    after = _read_volume()
+    await run(set_volume_argv("@DEFAULT_AUDIO_SINK@", percent / 100.0), env["XDG_RUNTIME_DIR"])
+    after = await _read_volume()
     if after is None:
         return JSONResponse({"error": "no audio"}, status_code=404)
     return JSONResponse(after)
