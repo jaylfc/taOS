@@ -316,9 +316,90 @@ class IdleEngine:
 
     # ---- stream / pocket ----
     def _resolve_attached(self, value: Any) -> bool:
+        # Resolve a stream/pocket attach state, verifying any lease when one is
+        # supplied rather than trusting a bare boolean.
+        if value is None:
+            return False
         if callable(value):
             try:
-                return bool(value())
+                res = value()
+            except Exception:
+                return False
+            return self._resolve_attached(res)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (str, Path)):
+            # A lease path: attached only while the lease file exists and is
+            # still valid (not expired).
+            try:
+                p = Path(value)
+                if not p.exists():
+                    return False
+                try:
+                    data = json.loads(p.read_text())
+                except Exception:
+                    # A non-empty lease file counts as an active lease.
+                    return p.stat().st_size > 0
+                if isinstance(data, dict):
+                    if data.get("attached") is False or data.get("active") is False:
+                        return False
+                    if data.get("released") is True or data.get("revoked") is True:
+                        return False
+                    expires = data.get("expires_at", data.get("expiry", data.get("expires")))
+                    if expires is not None:
+                        try:
+                            if float(expires) <= self.now():
+                                return False
+                        except (TypeError, ValueError):
+                            pass
+                    return True
+                return bool(data)
+            except Exception:
+                return False
+        if isinstance(value, dict):
+            if value.get("attached") is False or value.get("active") is False:
+                return False
+            if value.get("released") is True or value.get("revoked") is True:
+                return False
+            # A lease object must carry a lease id/token to count as attached.
+            has_lease = any(k in value for k in ("lease", "lease_id", "lease_token", "token", "id"))
+            if not has_lease and not any(k in value for k in ("attached", "active", "stream", "pocket")):
+                return False
+            expires = value.get("expires_at", value.get("expiry", value.get("expires")))
+            if expires is not None:
+                try:
+                    if float(expires) <= self.now():
+                        return False
+                except (TypeError, ValueError):
+                    pass
+            # Verify a nested lease if present.
+            nested = value.get("lease", value.get("stream_lease", value.get("attach_lease")))
+            if nested is not None and nested is not value:
+                return self._resolve_attached(nested)
+            return True
+        # Objects exposing lease attributes
+        for attr in ("attached", "active", "is_attached", "leased"):
+            if hasattr(value, attr):
+                try:
+                    if not bool(getattr(value, attr)):
+                        return False
+                except Exception:
+                    pass
+        for attr in ("lease_id", "lease_token", "token", "id"):
+            if hasattr(value, attr):
+                try:
+                    if getattr(value, attr):
+                        return True
+                except Exception:
+                    pass
+        if hasattr(value, "verify") and callable(getattr(value, "verify")):
+            try:
+                return bool(value.verify())
+            except Exception:
+                return False
+        if hasattr(value, "valid") and callable(getattr(value, "valid")):
+            try:
+                return bool(value.valid())
             except Exception:
                 return False
         return bool(value)
@@ -354,6 +435,20 @@ class IdleEngine:
 
     def stream_lease_active(self) -> bool:
         return self.stream_output_attached
+
+    def verify_stream_lease(self) -> bool:
+        return bool(self.stream_output_attached)
+
+    def verify_attach_lease(self) -> bool:
+        return bool(self.stream_output_attached)
+
+    def lease_valid(self, value: Any = None) -> bool:
+        if value is None:
+            value = self._stream_output_attached
+        return bool(self._resolve_attached(value))
+
+    def check_attach_lease(self) -> bool:
+        return not self.stream_output_attached and not self.pocket_commander_attached
 
     def is_blocked(self, now: float | None = None) -> bool:
         if not self.enabled:

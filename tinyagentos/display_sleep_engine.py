@@ -1,1 +1,0 @@
-from tinyagentos.idle import *
