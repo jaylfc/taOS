@@ -3085,3 +3085,11 @@ both are worker-to-controller (HMAC), not agent-facing:
 - `POST /api/cluster/workers/{name}/deploy` — documented inline: operator
   session required (not session-exempt); per-worker deploy locks prevent
   concurrent install/restart double-installs.
+
+## Idle / screensaver and display sleep (taOS tsk-4daaro)
+
+Controller routes (session CSRF): `/api/settings/screensaver` (and aliases
+`/api/settings/screen-saver`, `/api/settings/display-sleep`, `/api/settings/idle`)
+GET/PUT for settings round-trip; `/api/idle/status`, `/api/idle/inhibit`,
+`/api/idle/preview`, `/api/idle/set`. Engine state persists to
+`data/idle_settings.json`. CLI: `taos-idle status|inhibit|preview|set`.
