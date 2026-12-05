@@ -78,6 +78,7 @@ bool parse(const QByteArray &data, const QString &id, DesktopEntry *out) {
             else if (key == QLatin1String("StartupWMClass")) e.startupWMClass = val;
             else if (key == QLatin1String("X-taOS-AppId")) e.taosAppId = val;
             else if (key == QLatin1String("X-taOS-ContainerApp")) e.containerApp = val;
+            else if (key == QLatin1String("X-taOS-Location")) e.location = val;
             else if (key == QLatin1String("NoDisplay")) e.noDisplay = val == QLatin1String("true");
             else if (key == QLatin1String("Hidden")) e.hidden = val == QLatin1String("true");
             else if (key == QLatin1String("Terminal")) e.terminal = val == QLatin1String("true");
@@ -129,6 +130,32 @@ QStringList defaultDirs() {
 }
 
 }  // namespace Desktop
+
+QString DesktopEntry::locationLabel() const {
+    if (location.isEmpty()) return QStringLiteral("Unknown");
+    if (location == QLatin1String("host")) return QStringLiteral("This computer");
+    if (location.startsWith(QLatin1String("app-group:"))) {
+        const QString name = location.mid(10);
+        return QStringLiteral("App Group: ") + name;
+    }
+    if (location.startsWith(QLatin1String("container:"))) {
+        const QString name = location.mid(10);
+        return QStringLiteral("Container: ") + name;
+    }
+    if (location.startsWith(QLatin1String("vm:"))) {
+        const QString name = location.mid(3);
+        return QStringLiteral("VM: ") + name;
+    }
+    if (location.startsWith(QLatin1String("device:"))) {
+        const QString name = location.mid(7);
+        return QStringLiteral("Device: ") + name;
+    }
+    if (location.startsWith(QLatin1String("web:"))) {
+        const QString name = location.mid(4);
+        return QStringLiteral("Web: ") + name;
+    }
+    return location;
+}
 
 void DesktopIndex::scan(const QStringList &dirs) {
     m_entries.clear();
@@ -194,4 +221,18 @@ const DesktopEntry *DesktopIndex::matchWindow(const QString &appId) const {
         if (e.taosAppId.contains(QLatin1Char('.')) && e.taosAppId.section(QLatin1Char('.'), -1).toLower() == lower) return &e;
     }
     return nullptr;
+}
+
+const DesktopEntry *DesktopIndex::matchWindowWithSandbox(const QString &appId, const QString &sandboxLocation) const {
+    if (appId.isEmpty()) return nullptr;
+    const QString lower = appId.toLower();
+    // First try exact match with sandbox location
+    for (const DesktopEntry &e : m_entries) {
+        if (e.location == sandboxLocation &&
+            (e.startupWMClass.toLower() == lower || e.taosAppId.toLower() == lower || e.id.toLower() == lower)) {
+            return &e;
+        }
+    }
+    // Fall back to original matchWindow logic
+    return matchWindow(appId);
 }

@@ -5,7 +5,7 @@ import { useProcessStore } from "@/stores/process-store";
 import { useDockStore } from "@/stores/dock-store";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { AppTypeBadge } from "./AppTypeBadge";
-import { appRuntime } from "@/lib/app-runtime";
+import { appRuntime, locationLabel, locationCode } from "@/lib/app-runtime";
 
 type DockIconSize = "small" | "medium" | "large";
 
@@ -116,6 +116,9 @@ export function DockIcon({ appId, isRunning, onClick, size = "medium" }: Props) 
           : { label: "Keep in Dock", icon: <icons.Pin size={14} />, action: () => pin(appId) },
       ];
 
+  const loc = app.location;
+  const showLocation = loc && loc !== "host";
+
   return (
     <>
       <button
@@ -123,11 +126,20 @@ export function DockIcon({ appId, isRunning, onClick, size = "medium" }: Props) 
         onContextMenu={onContextMenu}
         onMouseEnter={() => prefetchApp(targetId)}
         className={`group relative flex items-center justify-center ${SIZE_CLASSES[size]} rounded-lg bg-shell-surface hover:bg-shell-surface-active transition-all hover:scale-110`}
-        aria-label={`Open ${app.name}`}
-        title={app.name}
+        aria-label={`Open ${app.name}${loc ? ` (${locationLabel(loc)})` : ""}`}
+        title={app.name + (loc ? ` (${locationLabel(loc)})` : "")}
       >
         <IconComponent size={ICON_PX[size]} className="text-shell-text" />
         <AppTypeBadge runtime={appRuntime(app)} size={BADGE_SIZE[size]} />
+        {showLocation && (
+          <span
+            className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-accent text-[9px] font-semibold flex items-center justify-center text-white"
+            title={locationLabel(loc)}
+            aria-label={`Location: ${locationLabel(loc)}`}
+          >
+            {locationCode(loc)}
+          </span>
+        )}
         {isRunning && (
           <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-accent" />
         )}

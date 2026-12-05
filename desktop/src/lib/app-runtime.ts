@@ -26,3 +26,29 @@ export function shellWindowRuntime(appId: string): AppRuntime {
   if (appId.startsWith("chrome-")) return "taos";
   return "linux";
 }
+
+/**
+ * Human-readable label for an app's location.
+ */
+export function locationLabel(location?: string): string {
+  if (!location || location === "host") return "This computer";
+  if (location.startsWith("app-group:")) return `App Group: ${location.slice(10)}`;
+  if (location.startsWith("container:")) return `Container: ${location.slice(10)}`;
+  if (location.startsWith("vm:")) return `VM: ${location.slice(3)}`;
+  if (location.startsWith("device:")) return `Device: ${location.slice(7)}`;
+  if (location.startsWith("web:")) return `Web: ${location.slice(4)}`;
+  return location;
+}
+
+/**
+ * Short code for a location pill (e.g., "H", "G", "C", "V", "D", "W").
+ */
+export function locationCode(location?: string): string {
+  if (!location || location === "host") return "H";
+  if (location.startsWith("app-group:")) return "G";
+  if (location.startsWith("container:")) return "C";
+  if (location.startsWith("vm:")) return "V";
+  if (location.startsWith("device:")) return "D";
+  if (location.startsWith("web:")) return "W";
+  return "?";
+}

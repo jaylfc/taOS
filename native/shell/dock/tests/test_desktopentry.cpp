@@ -134,6 +134,116 @@ private slots:
             QCOMPARE(e->icon, QString::fromLatin1(id));
         }
     }
+
+    void parsesLocationField() {
+        DesktopEntry e;
+        QVERIFY(Desktop::parse("[Desktop Entry]\nType=Application\nName=Chromium\nExec=chromium\n"
+                               "StartupWMClass=chromium\nX-taOS-Location=host\n", QStringLiteral("chromium"), &e));
+        QCOMPARE(e.location, QStringLiteral("host"));
+        QVERIFY(e.isHost());
+    }
+
+    void parsesAppGroupLocation() {
+        DesktopEntry e;
+        QVERIFY(Desktop::parse("[Desktop Entry]\nType=Application\nName=Chromium (App Group)\nExec=taos-appgroups run chromium\n"
+                               "StartupWMClass=chromium\nX-taOS-ContainerApp=chromium\nX-taOS-Location=app-group:chromium\n", QStringLiteral("taos-appgroups-chromium"), &e));
+        QCOMPARE(e.location, QStringLiteral("app-group:chromium"));
+        QCOMPARE(e.containerApp, QStringLiteral("chromium"));
+        QVERIFY(!e.isHost());
+        QVERIFY(e.isAppGroup());
+    }
+
+    void hostAndAppGroupSameAppIdAreDistinct() {
+        DesktopIndex idx;
+        // Host chromium
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium");
+        host.name = QStringLiteral("Chromium (Host)");
+        host.exec = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        // App-group chromium
+        DesktopEntry group;
+        group.id = QStringLiteral("taos-appgroups-chromium");
+        group.name = QStringLiteral("Chromium (App Group)");
+        group.exec = QStringLiteral("taos-appgroups run chromium");
+        group.startupWMClass = QStringLiteral("chromium");
+        group.taosAppId = QStringLiteral("chromium");
+        group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+
+        // Both entries exist and are distinct
+        QCOMPARE(idx.byId(QStringLiteral("chromium"))->location, QStringLiteral("host"));
+        QCOMPARE(idx.byId(QStringLiteral("taos-appgroups-chromium"))->location, QStringLiteral("app-group:chromium"));
+        QVERIFY(idx.byId(QStringLiteral("chromium"))->isHost());
+        QVERIFY(idx.byId(QStringLiteral("taos-appgroups-chromium"))->isAppGroup());
+
+        // matchWindow with app_id "chromium" should prefer app-group (containerApp) over host
+        const DesktopEntry *matched = idx.matchWindow(QStringLiteral("chromium"));
+        QVERIFY(matched);
+        QCOMPARE(matched->id, QStringLiteral("taos-appgroups-chromium"));
+        QCOMPARE(matched->location, QStringLiteral("app-group:chromium"));
+    }
+
+    void matchWindowWithSandboxIdentity() {
+        DesktopIndex idx;
+        // Host chromium
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium");
+        host.name = QStringLiteral("Chromium (Host)");
+        host.exec = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        // App-group chromium
+        DesktopEntry group;
+        group.id = QStringLiteral("taos-appgroups-chromium");
+        group.name = QStringLiteral("Chromium (App Group)");
+        group.exec = QStringLiteral("taos-appgroups run chromium");
+        group.startupWMClass = QStringLiteral("chromium");
+        group.taosAppId = QStringLiteral("chromium");
+        group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+
+        // Window with sandbox identity "app-group:chromium" -> matches app-group
+        // Window with sandbox identity "host" -> matches host
+        // For now, matchWindow doesn't take sandbox identity; we add a new method or extend the key
+        // This test will fail until we implement the sandbox identity matching
+        QVERIFY(idx.matchWindowWithSandbox(QStringLiteral("chromium"), QStringLiteral("app-group:chromium")));
+        QCOMPARE(idx.matchWindowWithSandbox(QStringLiteral("chromium"), QStringLiteral("app-group:chromium"))->id, QStringLiteral("taos-appgroups-chromium"));
+        QCOMPARE(idx.matchWindowWithSandbox(QStringLiteral("chromium"), QStringLiteral("host"))->id, QStringLiteral("chromium"));
+    }
+
+    void multipleLocationsSameAppDistinctInLauncher() {
+        DesktopIndex idx;
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium");
+        host.name = QStringLiteral("Chromium");
+        host.exec = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        DesktopEntry group;
+        group.id = QStringLiteral("taos-appgroups-chromium");
+        group.name = QStringLiteral("Chromium");
+        group.exec = QStringLiteral("taos-appgroups run chromium");
+        group.startupWMClass = QStringLiteral("chromium");
+        group.taosAppId = QStringLiteral("chromium");
+        group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+
+        // Both should appear in all()
+        const auto &all = idx.all();
+        int chromiumCount = 0;
+        for (const DesktopEntry &e : all) {
+            if (e.name == QStringLiteral("Chromium")) ++chromiumCount;
+        }
+        QCOMPARE(chromiumCount, 2);
+    }
 };
 QTEST_MAIN(DesktopEntryTest)
 #include "test_desktopentry.moc"

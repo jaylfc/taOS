@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Chromium (App Group)
+Comment=Chromium from the app group
+Exec=taos-appgroups run chromium
+Icon=taos-appgroups-chromium
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=chromium
+StartupNotify=true
+X-taOS-AppId=chromium
+X-taOS-ContainerApp=chromium
+X-taOS-Location=app-group:chromium
