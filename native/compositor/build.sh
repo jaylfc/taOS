@@ -20,6 +20,49 @@
 set -euo pipefail
 
 PREFIX="${PREFIX:-/opt/taos/compositor}"
+
+# Carried library sonames (exact). These are the libraries this build installs
+# into PREFIX/lib; only these may resolve from the built sway binary.
+CARRIED_SONAMES=(
+  libwayland-server.so.0
+  libwayland-client.so.0
+  libwayland-cursor.so.0
+  libwayland-egl.so.1
+  libdrm.so.2
+  libpixman-1.so.0
+  libwlroots-0.20.so
+  libscenefx-0.5.so
+)
+
+# Reads ldd output on stdin and prints lines for carried sonames that resolve
+# outside PREFIX (or its staged copy ROOT) or are "not found". Exit 0 when none
+# of the carried sonames are bad, 1 when any are.
+check_carried_ldd() {
+  local prefix="$1" root="$2" line soname found_bad=0
+  while IFS= read -r line; do
+    for soname in "${CARRIED_SONAMES[@]}"; do
+      # match the soname as the exact ldd token (first field)
+      local soname_re
+      soname_re=$(printf '%s' "$soname" | sed 's/[.[\\*^$()+?{|]/\\&/g')
+      if printf '%s\n' "$line" | grep -Eq "^[[:space:]]*${soname_re}[[:space:]]"; then
+        if printf '%s\n' "$line" | grep -Fq "not found"; then
+          printf '%s\n' "$line"
+          found_bad=1
+        elif ! printf '%s\n' "$line" | grep -Fq -e "=> ${root}/" -e "=> ${prefix}/"; then
+          printf '%s\n' "$line"
+          found_bad=1
+        fi
+        break
+      fi
+    done
+  done
+  return "$found_bad"
+}
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
 STAGE="${1:-${STAGE:-}}"
 WORK="${2:-${WORK:-}}"
 JOBS="${3:--j$(nproc)}"
@@ -145,11 +188,30 @@ done
 # 5. ldd: no carried library may resolve outside PREFIX (or its staged copy).
 #    The staged copy of PREFIX does not exist at PREFIX yet, so point the loader
 #    at it for this check only; on an installed tree plain ldd gives the same.
+#    Match carried libraries by exact soname (see CARRIED_SONAMES / check_carried_ldd).
 echo "==> ldd $PREFIX/bin/sway (carried libraries only)"
+# Derive the carried soname list from what was actually installed, so it cannot drift.
+derived=()
+for _lib in "$ROOT"/lib/libwayland-server.so.[0-9] \
+            "$ROOT"/lib/libwayland-client.so.[0-9] \
+            "$ROOT"/lib/libwayland-cursor.so.[0-9] \
+            "$ROOT"/lib/libwayland-egl.so.[0-9] \
+            "$ROOT"/lib/libdrm.so.[0-9] \
+            "$ROOT"/lib/libpixman-1.so.[0-9] \
+            "$ROOT"/lib/libwlroots-*.so \
+            "$ROOT"/lib/libscenefx-*.so; do
+  [ -e "$_lib" ] || continue
+  derived+=("$(basename "$_lib")")
+done
+if [ "${#derived[@]}" -gt 0 ]; then
+  CARRIED_SONAMES=("${derived[@]}")
+fi
 LDD="$(LD_LIBRARY_PATH="$ROOT/lib" ldd "$ROOT/bin/sway")"
-echo "$LDD" | grep -E 'libwayland|libdrm|libpixman|libwlroots|libscenefx|not found' || true
-bad="$(echo "$LDD" | grep -E 'libwayland|libdrm|libpixman|libwlroots|libscenefx|not found' \
-  | grep -v -F -e "=> $ROOT/" -e "=> $PREFIX/" || true)"
+# Show carried lines for the log (exact soname match).
+for _soname in "${CARRIED_SONAMES[@]}"; do
+  echo "$LDD" | grep -E "^[[:space:]]*${_soname}[[:space:]]" || true
+done
+bad="$(echo "$LDD" | check_carried_ldd "$PREFIX" "$ROOT")" || true
 if [ -n "$bad" ]; then
   echo "CARRIED LIBRARIES RESOLVING OUTSIDE $PREFIX:" >&2; echo "$bad" >&2; exit 1; fi
 echo "carried libraries resolving outside $PREFIX: (none)"
