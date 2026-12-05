@@ -173,7 +173,7 @@ void DockController::setPointerInside(bool inside) {
     else m_hideTimer.start();
 }
 
-void DockController::showTip(const QString &text, qreal x, qreal y) { emit tipRequested(text, x, y); }
+void DockController::showTip(const QString &text, qreal x, qreal y, const QString &outputName) { emit tipRequested(text, x, y, outputName); }
 void DockController::hideTip() { emit tipHidden(); }
 
 void DockController::grabKeyboard() {
@@ -285,25 +285,26 @@ static QVariantList toVariant(const QVector<DockMenuRow> &rows) {
     return l;
 }
 
-void DockController::showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row) {
+void DockController::showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row, const QString &outputName) {
     m_menuBuild = std::move(build);
     m_menu = m_menuBuild();
     m_menuRow = row;
     m_menuRows = toVariant(m_menu);
     m_menuOpen = true;
+    m_menuOutputName = outputName;
     updateReveal();
     emit menuRowsChanged();
-    emit menuRequested(x, y, row);
+    emit menuRequested(x, y, row, outputName);
     m_engine->refreshSpaces();      // the list of spaces may have changed since the last look; the menu follows when it arrives
 }
 
-void DockController::openMenu(int row, qreal x, qreal y) {
-    showMenu([this, row] { return m_model.menuFor(row); }, x, y, row);
+void DockController::openMenu(int row, qreal x, qreal y, const QString &outputName) {
+    showMenu([this, row] { return m_model.menuFor(row); }, x, y, row, outputName);
 }
 
-void DockController::openWindowList(int row, qreal x, qreal y) {
-    if (m_model.windowListFor(row).isEmpty()) { openMenu(row, x, y); return; }
-    showMenu([this, row] { return m_model.windowListFor(row); }, x, y, row);
+void DockController::openWindowList(int row, qreal x, qreal y, const QString &outputName) {
+    if (m_model.windowListFor(row).isEmpty()) { openMenu(row, x, y, outputName); return; }
+    showMenu([this, row] { return m_model.windowListFor(row); }, x, y, row, outputName);
 }
 
 void DockController::openSettings() {
@@ -398,7 +399,7 @@ static DockMenuRow windowRow(const QString &id, const QString &text, int win, bo
     return r;
 }
 
-void DockController::taskbarMenu(int id, qreal x, qreal y) {
+void DockController::taskbarMenu(int id, qreal x, qreal y, const QString &outputName) {
     const int p = m_taskbar.positionOf(id);
     if (p < 0) return;
     // The same window controls as the dock's menu (one builder), after a Show for a window that is up.
@@ -412,10 +413,10 @@ void DockController::taskbarMenu(int id, qreal x, qreal y) {
             rows << sep;
         }
         return rows + m_model.windowControlRows(id);
-    }, x, y, -1);
+    }, x, y, -1, outputName);
 }
 
-void DockController::taskbarOverflowMenu(int first, int visible, qreal x, qreal y) {
+void DockController::taskbarOverflowMenu(int first, int visible, qreal x, qreal y, const QString &outputName) {
     m_menu.clear();
     const auto &bs = m_taskbar.buttons();
     for (int i = 0; i < bs.size(); ++i) {
@@ -429,8 +430,9 @@ void DockController::taskbarOverflowMenu(int first, int visible, qreal x, qreal 
     m_menuRow = -1;
     m_menuRows = toVariant(m_menu);
     m_menuOpen = true;
+    m_menuOutputName = outputName;
     emit menuRowsChanged();
-    emit menuRequested(x, y, -1);
+    emit menuRequested(x, y, -1, outputName);
 }
 
 QVariantMap DockController::taskbarLayout(int available, int minW, int maxW, int gap, int moreW) const {

@@ -20,13 +20,13 @@ public:
 private slots:
     void apply();
     void rebuild();      // the layout changed (dock or taskbar, edge, tray): make the surfaces again
-    void openMenu(qreal x, qreal y, int row);
+    void openMenu(qreal x, qreal y, int row, const QString &outputName);
     void closeMenu();
     void openSettings();
-    void showTip(const QString &text, qreal x, qreal y);
+    void showTip(const QString &text, qreal x, qreal y, const QString &outputName);
     void hideTip();
 private:
-    void openOverlay(const QString &qml, const QPointF &anchorInSurface);
+    void openOverlay(const QString &qml, const QPointF &anchorInSurface, const QString &outputName);
     void addScreen(QScreen *s);
     void removeScreen(QScreen *s);
     void configure(QQuickView *v, QScreen *s);
@@ -40,4 +40,5 @@ private:
     QQuickView *m_menu = nullptr;
     QQuickView *m_tip = nullptr;
     QScreen *m_menuScreen = nullptr;
+    QString m_lastMenuOutputName;
 };

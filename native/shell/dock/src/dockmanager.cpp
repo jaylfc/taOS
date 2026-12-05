@@ -84,6 +84,7 @@ void DockManager::addScreen(QScreen *s) {
         delete v;
         return;
     }
+    v->setInitialProperties({{QStringLiteral("outputName"), s->name()}});
     v->create();
     configure(v, s);
     v->show();
@@ -148,16 +149,22 @@ void DockManager::apply() {
     for (auto it = m_views.begin(); it != m_views.end(); ++it) configure(it.value(), it.key());
 }
 
-void DockManager::openMenu(qreal x, qreal y, int) { openOverlay(QStringLiteral("DockMenu.qml"), QPointF(x, y)); }
+void DockManager::openMenu(qreal x, qreal y, int row, const QString &outputName) { openOverlay(QStringLiteral("DockMenu.qml"), QPointF(x, y), outputName); }
 
 void DockManager::openSettings() {
     const QRect s = taskbar() ? taskbarRect(QSize(1920, 1080)).translated(0, -taskbarRect(QSize(1920, 1080)).top()) : m_c->layout().strip;
-    openOverlay(QStringLiteral("DockSettings.qml"), QPointF(s.center()));
+    openOverlay(QStringLiteral("DockSettings.qml"), QPointF(s.center()), m_lastMenuOutputName);
 }
 
-void DockManager::openOverlay(const QString &qml, const QPointF &p) {
+void DockManager::openOverlay(const QString &qml, const QPointF &p, const QString &outputName) {
     closeMenu();
-    QScreen *s = m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key();
+    QScreen *s = nullptr;
+    if (!outputName.isEmpty()) {
+        for (QScreen *c : QGuiApplication::screens())
+            if (c->name() == outputName) { s = c; break; }
+    }
+    if (!s && !m_views.isEmpty()) s = m_views.constBegin().key();
+    if (!s) s = QGuiApplication::primaryScreen();
     if (!s) return;
     const Layout &l = m_c->layout();
     const QPoint origin = taskbar() ? taskbarRect(s->geometry().size()).topLeft() : l.surfacePos(s->geometry().size());
@@ -195,6 +202,7 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
     v->show();
     m_menu = v;
     m_menuScreen = s;
+    m_lastMenuOutputName = outputName;
 }
 
 void DockManager::closeMenu() {
@@ -202,16 +210,22 @@ void DockManager::closeMenu() {
     QQuickView *v = m_menu;
     m_menu = nullptr;
     m_menuScreen = nullptr;
+    m_lastMenuOutputName.clear();
     v->hide();
     v->deleteLater();
 }
 
 // Tooltips live in their own small surface (sized to the text, input-transparent), so they never
 // enlarge the dock's surface or the area swayfx blurs behind it.
-void DockManager::showTip(const QString &text, qreal x, qreal y) {
+void DockManager::showTip(const QString &text, qreal x, qreal y, const QString &outputName) {
     hideTip();
     if (text.isEmpty() || m_views.isEmpty()) return;
-    QScreen *s = m_views.constBegin().key();
+    QScreen *s = nullptr;
+    if (!outputName.isEmpty()) {
+        for (QScreen *c : QGuiApplication::screens())
+            if (c->name() == outputName) { s = c; break; }
+    }
+    if (!s) s = m_views.constBegin().key();
     const Layout &l = m_c->layout();
     const QSize out = s->geometry().size();
     const QPoint origin = taskbar() ? taskbarRect(out).topLeft() : l.surfacePos(out);
