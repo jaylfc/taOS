@@ -48,6 +48,7 @@ COMPONENTS=(
 # Patches carried on top of a pinned tarball: component|patch file (relative to this script)|sha256 of the patch.
 # Each is applied with `patch -p1` right after the tarball is unpacked; a checksum mismatch stops the build.
 PATCHES=(
+"scenefx|patches/scenefx-0.5-musl-always-inline.patch|6abde7ea0c76b98b758efd990a54607cb5514060148fe680e7a5ac0a9e19a29c"
 "swayfx|patches/swayfx-0.6.1-minimize-registration.patch|bb4eeb5cb6cd6f95956a816c9669a3fed0909d4b9b44ff7585036d5f748c267c"
 )
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
