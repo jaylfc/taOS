@@ -101,6 +101,11 @@ def _scan_roots(request: Request) -> list[Path]:
     models (read from its systemd unit), so a model downloaded by an *existing*
     rkllama install whose service predates the unified tree is still discovered,
     without needing to regenerate that service (#1548).
+
+    Also includes the old install-tree models directory (<tree>/models) as a
+    read-only extra scan location when it exists and is non-empty. This keeps
+    models placed by pre-migration installers discoverable after the models
+    root moves to data_dir/models (#4605).
     """
     primary = _models_dir(request)
     extra = getattr(request.app.state, "models_root", None)
@@ -111,6 +116,15 @@ def _scan_roots(request: Request) -> list[Path]:
     rkllama_dir = rkllama_service_models_dir()
     if rkllama_dir is not None and rkllama_dir not in roots:
         roots.append(rkllama_dir)
+    # Old install-tree models directory (read-only extra scan location).
+    from tinyagentos.installers.model_paths import old_install_tree_models_dir
+    try:
+        old_models_dir = old_install_tree_models_dir()
+        if old_models_dir.exists() and any(old_models_dir.iterdir()):
+            if old_models_dir not in roots:
+                roots.append(old_models_dir)
+    except Exception:  # noqa: BLE001 — best-effort extra scan, never break listing
+        pass
     return roots
 
 
