@@ -61,6 +61,9 @@ public:
     QString trialText() const { return m_trial.active ? modeText(m_trial.target) : QString(); }
     QString errorText() const { return m_error; }
     const QList<DisplayOutput> &rawOutputs() const { return m_outputs; }
+    // Attached state: true when a remote engine has attached a virtual output
+    // and disabled physical ones. While attached, taOS never re-enables disabled outputs.
+    bool isAttached() const;
 
 public slots:
     // Reads get_outputs and get_tree again and rebuilds the model.
@@ -102,6 +105,9 @@ private:
     void fail(const QString &text);
     bool readOutputs(QList<DisplayOutput> *out);
     void finishTrialRetry();
+    void migrateUnknownConfigEntries();
+    static QStringList readAttachedOutputs();
+    bool isOutputAttached(const QString &name) const;
 
     SwayRunner *m_sway;
     DisplayConfigFile m_cfg;

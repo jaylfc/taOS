@@ -10,6 +10,13 @@
 #include <algorithm>
 
 QString DisplayOutput::key() const {
+    // HEADLESS outputs (virtual outputs from remote engines) get a stable identity
+    // based on their connector name, prefixed with "remote:" to distinguish from
+    // physical monitors. This prevents all HEADLESS outputs from collapsing to
+    // "Unknown Unknown Unknown".
+    if (name.startsWith(QLatin1String("HEADLESS"))) {
+        return QStringLiteral("remote:") + name;
+    }
     auto or_unknown = [](const QString &s) { return s.trimmed().isEmpty() ? QStringLiteral("Unknown") : s; };
     return or_unknown(make) + QLatin1Char(' ') + or_unknown(model) + QLatin1Char(' ') + or_unknown(serial);
 }
@@ -60,13 +67,13 @@ bool parseOutputs(const QByteArray &json, QList<DisplayOutput> *out, QString *er
     out->clear();
     for (const QJsonValue &v : d.array()) {
         const QJsonObject o = v.toObject();
-        if (!o.value(QLatin1String("active")).toBool(true)) continue;
+        const bool active = o.value(QLatin1String("active")).toBool(true);
         DisplayOutput r;
         r.name = o.value(QLatin1String("name")).toString();
         r.make = o.value(QLatin1String("make")).toString();
         r.model = o.value(QLatin1String("model")).toString();
         r.serial = o.value(QLatin1String("serial")).toString();
-        r.active = true;
+        r.active = active;
         r.scale = o.value(QLatin1String("scale")).toDouble(1.0);
         r.current = modeFromJson(o.value(QLatin1String("current_mode")).toObject());
         for (const QJsonValue &mv : o.value(QLatin1String("modes")).toArray()) {

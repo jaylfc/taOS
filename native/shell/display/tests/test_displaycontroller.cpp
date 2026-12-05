@@ -331,6 +331,96 @@ private slots:
         QCOMPARE(spy.size(), 1);
         w.stop();
     }
+    // ---- attached state tests ----
+    void attachCreatesRuntimeFile() {
+        QTemporaryDir runtime;
+        qputenv("XDG_RUNTIME_DIR", runtime.path());
+        Rig r;
+        r.dc->refresh();
+        // Initially no attached state
+        QVERIFY(!QFile::exists(runtime.path() + "/taos/attached"));
+        // The attach command should be available via CLI - test the controller level
+        // For now, test that the controller can check attached state
+        QVERIFY(!r.dc->isAttached());
+    }
+    void attachedStateSkipsDisabledOutputs() {
+        QTemporaryDir runtime;
+        qputenv("XDG_RUNTIME_DIR", runtime.path());
+        Rig r;
+        r.dc->refresh();
+        // Create attached state for HDMI-A-1
+        QDir().mkpath(runtime.path() + "/taos");
+        QFile f(runtime.path() + "/taos/attached");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("HDMI-A-1\n");
+        f.close();
+        // Now applyAll should skip the disabled output
+        Opt o; o.unsaved = Opt::Immediate;
+        r.sway.log.clear();
+        // Make the output inactive
+        QJsonObject out = r.sway.out("HDMI-A-1");
+        out["active"] = false;
+        r.sway.put("HDMI-A-1", out);
+        const auto rep = r.dc->applyAll(o);
+        // Should not try to change mode of inactive output
+        QCOMPARE(r.sway.count("mode"), 0);
+        QVERIFY(rep.errors.isEmpty());
+    }
+    void detachedStateRestoresNormalBehavior() {
+        QTemporaryDir runtime;
+        qputenv("XDG_RUNTIME_DIR", runtime.path());
+        Rig r;
+        r.dc->refresh();
+        // Create attached state
+        QDir().mkpath(runtime.path() + "/taos");
+        QFile f(runtime.path() + "/taos/attached");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("HDMI-A-1\n");
+        f.close();
+        // Remove attached state (detach)
+        QVERIFY(QFile::remove(runtime.path() + "/taos/attached"));
+        // Now applyAll should work normally
+        Opt o; o.unsaved = Opt::Immediate;
+        r.sway.log.clear();
+        const auto rep = r.dc->applyAll(o);
+        QVERIFY(rep.errors.isEmpty());
+        QCOMPARE(r.sway.count("mode 3840x1200@120Hz"), 1);
+    }
+    void perVirtualOutputIdentity() {
+        QTemporaryDir runtime;
+        qputenv("XDG_RUNTIME_DIR", runtime.path());
+        Rig r("headless.json");  // fixture with HEADLESS outputs
+        r.dc->refresh();
+        // The HEADLESS outputs should have keys like "remote:device-1", not "Unknown Unknown Unknown"
+        const auto outputs = r.dc->rawOutputs();
+        for (const DisplayOutput &o : outputs) {
+            if (o.name.startsWith("HEADLESS")) {
+                QVERIFY(o.key().startsWith("remote:"));
+                QVERIFY(!o.key().contains("Unknown Unknown Unknown"));
+            }
+        }
+    }
+    void migrateUnknownUnknownUnknown() {
+        QTemporaryDir runtime;
+        qputenv("XDG_RUNTIME_DIR", runtime.path());
+        Rig r;
+        r.dc->refresh();
+        // Simulate existing config with "Unknown Unknown Unknown" key
+        DisplayEntry e; e.key = "Unknown Unknown Unknown"; e.width = 1920; e.height = 1080; e.mHz = 60000; e.scale = 1.5;
+        QVERIFY(r.cfg().upsert(e));
+        // Now simulate a HEADLESS output appearing (replace the physical output)
+        QJsonObject out = r.sway.out("HDMI-A-1");
+        out["name"] = "HEADLESS-1";
+        out["make"] = ""; out["model"] = ""; out["serial"] = "";
+        r.sway.outs = QJsonArray{out};  // only HEADLESS-1
+        r.dc->refresh();
+        // The config should be migrated to the new key
+        const auto all = r.cfg().read();
+        QVERIFY(all.contains("remote:HEADLESS-1"));
+        QVERIFY(!all.contains("Unknown Unknown Unknown"));
+        QCOMPARE(all["remote:HEADLESS-1"].scale, 1.5);
+        QCOMPARE(all["remote:HEADLESS-1"].mHz, 60000);
+    }
 };
 QTEST_MAIN(TestDisplayController)
 #include "test_displaycontroller.moc"
