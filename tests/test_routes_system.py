@@ -658,3 +658,59 @@ class TestDoRestartLaunchdBootstrapTimeout:
         assert execv_calls, "the execv fallback was never reached"
         assert exit_calls == [], f"os._exit must not be taken, got {exit_calls}"
         assert elapsed < 10, f"fallback took {elapsed:.1f}s, timeout did not fire"
+
+
+class TestDoRestartNoSystemdExecvAsModule:
+    """The no-service-manager restart path must re-exec as a module
+    (``python -m tinyagentos``), never as a script path, so the package's own
+    secrets.py does not shadow the stdlib secrets module."""
+
+    @pytest.mark.asyncio
+    async def test_do_restart_execv_uses_minus_m_tinyagentos(self, monkeypatch):
+        import os
+        import sys
+        from unittest.mock import MagicMock, AsyncMock
+
+        execv_calls = []
+        exit_calls = []
+
+        def fake_exit(code):
+            exit_calls.append(code)
+            raise SystemExit(code)
+
+        def fake_execv(path, argv):
+            execv_calls.append((path, list(argv)))
+            raise SystemExit(0)
+
+        monkeypatch.setattr(os, "_exit", fake_exit)
+        monkeypatch.setattr(os, "execv", fake_execv)
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.delenv("INVOCATION_ID", raising=False)
+
+        _orig_exists = os.path.exists
+
+        def fake_exists(path):
+            if str(path) in ("/run/systemd/system", "/.dockerenv"):
+                return False
+            return _orig_exists(path)
+
+        monkeypatch.setattr(os.path, "exists", fake_exists)
+
+        app_state = MagicMock()
+        app_state.notifications = None
+
+        with patch("asyncio.sleep", new_callable=AsyncMock):
+            from tinyagentos.routes.system import _do_restart
+            try:
+                await _do_restart(app_state)
+            except SystemExit:
+                pass
+
+        assert execv_calls, "the execv fallback was never reached"
+        path, argv = execv_calls[-1]
+        assert path == sys.executable
+        assert argv[0] == sys.executable
+        assert argv[1] == "-m", f"expected -m flag, got argv={argv}"
+        assert argv[2] == "tinyagentos", f"expected tinyagentos module, got argv={argv}"
+        assert argv[3:] == sys.argv[1:], f"expected original args minus argv[0], got argv={argv}"
+        assert exit_calls == [], f"os._exit must not be taken, got {exit_calls}"
