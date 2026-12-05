@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 
 #include <algorithm>
+#include <cmath>
 
 // ---- models --------------------------------------------------------------
 
@@ -256,6 +257,15 @@ void Audio::stepVolume(int delta) {
     if (target != d->volume) m_b->setVolume(true, d->index, target);
     if (mute != d->mute) m_b->setMute(true, d->index, mute);
     emit flash(QStringLiteral("volume"), target, mute);
+}
+
+void Audio::feedWheel(qreal deltaY, bool fine) {
+    m_wheelAccum += deltaY;
+    while (std::abs(m_wheelAccum) >= 120.0) {
+        const int dir = m_wheelAccum > 0 ? 1 : -1;
+        stepVolume(dir * (fine ? 1 : 5));
+        m_wheelAccum -= dir * 120.0;
+    }
 }
 
 void Audio::toggleMute() {

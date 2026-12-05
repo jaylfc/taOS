@@ -113,6 +113,7 @@ public:
     void stepVolume(int delta);
     void toggleMute();
     void toggleMicMute();
+    Q_INVOKABLE void feedWheel(qreal deltaY, bool fine);
 
 signals:
     void changed();
@@ -140,4 +141,5 @@ private:
     struct Pending { bool active = false, output = true; quint32 card = kNoIndex; QString profile; } m_pending;
     // What was last announced, so that a state event that changes nothing is silent.
     QString m_lastDefaultSink, m_lastDefaultSource;
+    qreal m_wheelAccum = 0;
 };
