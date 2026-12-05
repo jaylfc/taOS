@@ -189,6 +189,48 @@ private slots:
         emit b.failed("switch profile: No such entity");
         QVERIFY(a.errorText().startsWith("Sound did not change"));
     }
+    void wheelUpThreeNotchesFromFiftyGivesSixtyFive() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        QSignalSpy flash(&a, &Audio::flash);
+        a.feedWheel(120, false);
+        a.feedWheel(120, false);
+        a.feedWheel(120, false);
+        QCOMPARE(b.st.sinks[0].volume, 65);
+        QCOMPARE(flash.count(), 3);
+        QCOMPARE(flash.last().at(1).toInt(), 65);
+    }
+    void wheelDownFromThreeClampsAtZero() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        QSignalSpy flash(&a, &Audio::flash);
+        b.st.sinks[0].volume = 3;
+        a.feedWheel(-120, false);
+        a.feedWheel(-120, false);
+        QCOMPARE(b.st.sinks[0].volume, 0);
+        QVERIFY(b.calls.join('|').contains("volume sink 1 0"));
+        QCOMPARE(flash.count(), 2);
+        QCOMPARE(flash.last().at(1).toInt(), 0);
+    }
+    void wheelSmoothUnitsAccumulateToOneStep() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        QSignalSpy flash(&a, &Audio::flash);
+        a.feedWheel(60, false);
+        QCOMPARE(b.st.sinks[0].volume, 50);
+        QCOMPARE(flash.count(), 0);
+        a.feedWheel(60, false);
+        QCOMPARE(b.st.sinks[0].volume, 55);
+        QCOMPARE(flash.count(), 1);
+    }
+    void wheelShiftGivesOnePercentFineSteps() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        a.feedWheel(120, true);
+        QCOMPARE(b.st.sinks[0].volume, 51);
+        a.feedWheel(-120, true);
+        QCOMPARE(b.st.sinks[0].volume, 50);
+    }
 };
 QTEST_MAIN(TestAudio)
 #include "test_audio.moc"
