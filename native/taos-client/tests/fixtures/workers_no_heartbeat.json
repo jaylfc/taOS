@@ -1,0 +1,4 @@
+[
+  {"name": "pc", "url": "http://10.0.0.5:7000", "status": "online", "kind": "worker", "tier_id": "x86-cuda-12gb", "platform": "linux", "last_heartbeat": 0,
+   "backends": [], "models": [], "capabilities": [], "potential_capabilities": []}
+]

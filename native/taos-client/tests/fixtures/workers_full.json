@@ -1,0 +1,15 @@
+[
+  {"name": "pc", "url": "http://10.0.0.5:7000", "status": "online", "kind": "worker", "tier_id": "x86-cuda-12gb", "platform": "linux", "last_heartbeat": 1000.0,
+   "backends": [{"name": "ollama:11434", "type": "ollama", "models": ["llama3"], "loaded_models": ["llama3"], "capabilities": ["chat"], "status": "ok"}],
+   "models": ["llama3"], "capabilities": ["chat"], "potential_capabilities": ["image-gen"],
+   "hardware": {"ram_mb": 32768, "cpu": {"cores": 16}, "gpu": {"type": "nvidia", "vram_mb": 12288}, "npu": {}, "disk": {}},
+   "free_vram_mb": 8192, "used_vram_mb": 4096,
+   "revoked": false, "blocked": false, "live_token": true,
+   "load": 0.3, "resources": ["gpu:nvidia", "cpu:x86"]},
+  {"name": "laptop", "url": "http://10.0.0.6:7000", "status": "offline", "kind": "worker", "tier_id": "apple-m2", "platform": "macos", "last_heartbeat": 0,
+   "backends": [], "models": [], "capabilities": [], "potential_capabilities": ["image-gen"],
+   "hardware": {"ram_mb": 16384, "cpu": {"cores": 8}, "gpu": {"type": "apple", "vram_mb": 0}, "npu": {"type": "apple"}, "disk": {}},
+   "free_vram_mb": 0, "used_vram_mb": 0,
+   "revoked": false, "blocked": false, "live_token": true,
+   "load": 0.0, "resources": ["cpu:arm"]}
+]

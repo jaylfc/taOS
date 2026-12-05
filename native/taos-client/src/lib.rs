@@ -34,6 +34,7 @@ mod util;
 pub mod agents;
 pub mod auth;
 pub mod chat;
+pub mod cluster;
 pub mod dashboard;
 pub mod decisions;
 pub mod events;

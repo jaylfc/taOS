@@ -8,6 +8,7 @@
 
 use serde_json::{json, Value};
 use taos_client::agents::Lifecycle;
+use taos_client::cluster::{ClusterWorker, CapabilityMap, ResourceInventory, DeviceList, OptimiserAdvice};
 use taos_client::decisions::{AnswerRequest, DecisionFilter};
 use taos_client::notifications::ArchiveOutcome;
 use taos_client::{Client, Error, Result};
@@ -214,6 +215,64 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
                 .await?,
         ),
         "models.delete" => to_value(&c.models().delete(arg_str(&args, "model_id")?).await?),
+
+        // ----- cluster -----------------------------------------------------
+        "cluster.workers" => to_value(&c.cluster().workers().await?),
+        "cluster.revoke_worker" => to_value(
+            &c.cluster()
+                .revoke_worker(arg_str(&args, "name")?)
+                .await?,
+        ),
+        "cluster.block_worker" => to_value(
+            &c.cluster()
+                .block_worker(arg_str(&args, "name")?)
+                .await?,
+        ),
+        "cluster.unblock_worker" => to_value(
+            &c.cluster()
+                .unblock_worker(arg_str(&args, "name")?)
+                .await?,
+        ),
+        "cluster.remove_worker" => to_value(
+            &c.cluster()
+                .remove_worker(arg_str(&args, "name")?)
+                .await?,
+        ),
+        "cluster.drain_worker" => to_value(
+            &c.cluster()
+                .drain_worker(arg_str(&args, "name")?)
+                .await?,
+        ),
+        "cluster.cancel_drain" => to_value(
+            &c.cluster()
+                .cancel_drain(arg_str(&args, "name")?)
+                .await?,
+        ),
+        "cluster.update_worker" => to_value(
+            &c.cluster()
+                .update_worker(arg_str(&args, "name")?)
+                .await?,
+        ),
+        "cluster.update_all" => to_value(&c.cluster().update_all_workers().await?),
+        "cluster.capability_map" => to_value(&c.cluster().capability_map().await?),
+        "cluster.resources" => to_value(&c.cluster().resources().await?),
+        "cluster.devices" => to_value(&c.cluster().devices().await?),
+        "cluster.revoke_device" => to_value(
+            &c.cluster()
+                .revoke_device(arg_str(&args, "device_id")?)
+                .await?,
+        ),
+        "cluster.block_device" => to_value(
+            &c.cluster()
+                .block_device(arg_str(&args, "device_id")?)
+                .await?,
+        ),
+        "cluster.unblock_device" => to_value(
+            &c.cluster()
+                .unblock_device(arg_str(&args, "device_id")?)
+                .await?,
+        ),
+        "cluster.optimise" => to_value(&c.cluster().optimise().await?),
 
         chat if chat.starts_with("chat.") => c.chat().run(chat, args).await,
 

@@ -76,4 +76,51 @@ Reply *Models::deleteModel(const QString &modelId) const
     return m_c->call(u"models.delete"_s, {{u"model_id"_s, modelId}});
 }
 
+Reply *Cluster::workers() const { return m_c->call(u"cluster.workers"_s); }
+Reply *Cluster::revokeWorker(const QString &name) const
+{
+    return m_c->call(u"cluster.revoke_worker"_s, {{u"name"_s, name}});
+}
+Reply *Cluster::blockWorker(const QString &name) const
+{
+    return m_c->call(u"cluster.block_worker"_s, {{u"name"_s, name}});
+}
+Reply *Cluster::unblockWorker(const QString &name) const
+{
+    return m_c->call(u"cluster.unblock_worker"_s, {{u"name"_s, name}});
+}
+Reply *Cluster::removeWorker(const QString &name) const
+{
+    return m_c->call(u"cluster.remove_worker"_s, {{u"name"_s, name}});
+}
+Reply *Cluster::drainWorker(const QString &name) const
+{
+    return m_c->call(u"cluster.drain_worker"_s, {{u"name"_s, name}});
+}
+Reply *Cluster::cancelDrain(const QString &name) const
+{
+    return m_c->call(u"cluster.cancel_drain"_s, {{u"name"_s, name}});
+}
+Reply *Cluster::updateWorker(const QString &name) const
+{
+    return m_c->call(u"cluster.update_worker"_s, {{u"name"_s, name}});
+}
+Reply *Cluster::updateAll() const { return m_c->call(u"cluster.update_all"_s); }
+Reply *Cluster::capabilityMap() const { return m_c->call(u"cluster.capability_map"_s); }
+Reply *Cluster::resources() const { return m_c->call(u"cluster.resources"_s); }
+Reply *Cluster::devices() const { return m_c->call(u"cluster.devices"_s); }
+Reply *Cluster::revokeDevice(const QString &deviceId) const
+{
+    return m_c->call(u"cluster.revoke_device"_s, {{u"device_id"_s, deviceId}});
+}
+Reply *Cluster::blockDevice(const QString &deviceId) const
+{
+    return m_c->call(u"cluster.block_device"_s, {{u"device_id"_s, deviceId}});
+}
+Reply *Cluster::unblockDevice(const QString &deviceId) const
+{
+    return m_c->call(u"cluster.unblock_device"_s, {{u"device_id"_s, deviceId}});
+}
+Reply *Cluster::optimise() const { return m_c->call(u"cluster.optimise"_s); }
+
 } // namespace Taos

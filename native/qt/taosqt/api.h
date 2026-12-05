@@ -78,4 +78,40 @@ private:
     Client *m_c;
 };
 
+/// `/api/cluster` and friends: workers, capability map, resources, devices, optimiser.
+class TAOSQT_EXPORT Cluster
+{
+public:
+    explicit Cluster(Client *c) : m_c(c) {}
+
+    // Workers
+    Reply *workers() const;
+    Reply *revokeWorker(const QString &name) const;
+    Reply *blockWorker(const QString &name) const;
+    Reply *unblockWorker(const QString &name) const;
+    Reply *removeWorker(const QString &name) const;
+    Reply *drainWorker(const QString &name) const;
+    Reply *cancelDrain(const QString &name) const;
+    Reply *updateWorker(const QString &name) const;
+    Reply *updateAll() const;
+
+    // Capability map
+    Reply *capabilityMap() const;
+
+    // Resources
+    Reply *resources() const;
+
+    // Devices (phones and clients)
+    Reply *devices() const;
+    Reply *revokeDevice(const QString &deviceId) const;
+    Reply *blockDevice(const QString &deviceId) const;
+    Reply *unblockDevice(const QString &deviceId) const;
+
+    // Optimiser
+    Reply *optimise() const;
+
+private:
+    Client *m_c;
+};
+
 } // namespace Taos

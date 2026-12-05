@@ -1,0 +1,4 @@
+[
+  {"name": "pc", "status": "online", "tier_id": "x86-cuda-12gb", "kind": "worker"},
+  {"name": "laptop", "status": "offline", "tier_id": "apple-m2", "kind": "worker"}
+]
