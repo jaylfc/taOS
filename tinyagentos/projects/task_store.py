@@ -330,6 +330,9 @@ class ProjectTaskStore(ProjectsDBStore):
         status: TaskStatus | None = None,
         parent_task_id: str | None = None,
         element_id: str | None = None,
+        limit: int | None = None,
+        before: str | None = None,
+        updated_since: float | None = None,
     ) -> list[dict]:
         conds = ["project_id = ?"]
         params: list = [project_id]
@@ -349,11 +352,52 @@ class ProjectTaskStore(ProjectsDBStore):
             else:
                 conds.append("element_id = ?")
                 params.append(element_id)
+        if before is not None:
+            # Cursor paging: return tasks created BEFORE the given task's created_at
+            # We need to look up the created_at of the 'before' task first
+            async with self._read(
+                "SELECT created_at FROM project_tasks WHERE id = ?", (before,)
+            ) as cur:
+                row = await cur.fetchone()
+            if row is not None:
+                conds.append("created_at < ?")
+                params.append(row[0])
+        if updated_since is not None:
+            conds.append("updated_at > ?")
+            params.append(updated_since)
         sql = f"SELECT * FROM project_tasks WHERE {' AND '.join(conds)} ORDER BY created_at ASC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
         async with self._read(sql, params) as cur:
             rows = await cur.fetchall()
             desc = cur.description
         return [_row_to_task(r, desc) for r in rows]
+
+    async def count_tasks(
+        self,
+        project_id: str,
+        status: TaskStatus | None = None,
+    ) -> dict[str, int]:
+        """Return task counts by status for a project."""
+        conds = ["project_id = ?"]
+        params: list = [project_id]
+        if status is not None:
+            conds.append("status = ?")
+            params.append(status)
+        sql = f"""
+            SELECT status, COUNT(*) as cnt
+            FROM project_tasks
+            WHERE {' AND '.join(conds)}
+            GROUP BY status
+        """
+        async with self._read(sql, params) as cur:
+            rows = await cur.fetchall()
+        counts = {"open": 0, "claimed": 0, "closed": 0}
+        for row in rows:
+            if row[0] in counts:
+                counts[row[0]] = row[1]
+        return counts
 
 
     async def update_task(
