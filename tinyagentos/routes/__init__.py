@@ -83,6 +83,9 @@ def register_all_routers(app):
     from tinyagentos.routes.lock_settings import router as lock_settings_router
     app.include_router(lock_settings_router, dependencies=_csrf)
 
+    from tinyagentos.routes.screensaver import router as screensaver_router
+    app.include_router(screensaver_router, dependencies=_csrf)
+
     from tinyagentos.routes.share import router as share_router
     app.include_router(share_router, dependencies=_csrf)
 

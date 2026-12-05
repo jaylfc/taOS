@@ -1,0 +1,3 @@
+#!/bin/sh
+# taos-idle: CLI for the taOS idle/screensaver engine.
+exec python3 -m tinyagentos.idle_cli "$@"
