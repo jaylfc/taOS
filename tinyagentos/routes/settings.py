@@ -1625,6 +1625,87 @@ async def put_collaboration(request: Request):
     return settings.to_dict()
 
 
+# Idle / screensaver settings ---------------------------------------------------
+
+class IdleSettings(BaseModel):
+    enabled: bool = True
+    saver: str = "aurora"
+    screensaver_after: int = 300
+    dpms_after: int = 600
+    not_while_playing: bool = True
+    slideshow_folder: str = ""
+
+
+@router.get("/api/settings/idle")
+async def get_idle_settings(request: Request):
+    """Get current idle/screensaver settings."""
+    config = request.app.state.config
+    # Read from config or use defaults
+    idle_config = getattr(config, "idle", None)
+    if idle_config:
+        return {"idle": idle_config}
+    return {
+        "idle": {
+            "enabled": True,
+            "saver": "aurora",
+            "screensaver_after": 300,
+            "dpms_after": 600,
+            "not_while_playing": True,
+            "slideshow_folder": str(Path.home() / "Pictures"),
+        }
+    }
+
+
+@router.put("/api/settings/idle")
+async def put_idle_settings(request: Request, body: IdleSettings):
+    """Update idle/screensaver settings."""
+    config = request.app.state.config
+    if not hasattr(config, "idle"):
+        config.idle = {}
+    config.idle.update(body.model_dump())
+    await save_config_locked(config, request.app.state.config_path)
+    return {"idle": config.idle}
+
+
+@router.post("/api/settings/idle/preview")
+async def preview_saver(request: Request):
+    """Trigger a screensaver preview."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    saver = body.get("saver", "aurora")
+    output = body.get("output")
+    # In a real implementation, this would trigger the taos-screensaver preview
+    # For now, just acknowledge
+    return {"ok": True, "saver": saver, "output": output}
+
+
+@router.get("/api/settings/outputs")
+async def get_outputs(request: Request):
+    """Get available outputs for per-output preview."""
+    # Query sway for outputs
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "swaymsg", "-t", "get_outputs", "-r",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        stdout, _ = await proc.communicate()
+        if proc.returncode == 0 and stdout:
+            import json
+            outputs = json.loads(stdout.decode())
+            return {
+                "outputs": [
+                    {"name": o.get("name", ""), "active": o.get("active", False)}
+                    for o in outputs
+                ]
+            }
+    except Exception:
+        pass
+    return {"outputs": []}
+
+
 @router.get("/api/settings/memory-url")
 async def get_memory_url(request: Request):
     """Return the current taOSmd memory URL with local/reachable probes."""

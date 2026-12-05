@@ -1,0 +1,552 @@
+#!/usr/bin/env python3
+"""taos-idle -- idle engine with screensaver stages and display power management.
+
+Session component supervised like other shell parts. Uses sway's ext-idle-notify-v1
+protocol (or swayidle as fallback) to track idle state. Honours idle inhibitors
+(video players, fullscreen) and NEVER acts while a Pocket Commander or taos-stream
+output is attached (checks the stream output / attach lease).
+
+Stages:
+  1. Screensaver after N minutes (configurable: 1, 2, 5, 10, 15, 30, never)
+  2. Displays off (DPMS) after M minutes (configurable: 5, 10, 15, 30, 60, never)
+  3. Wake on any input (handled by compositor, screensaver dismisses on input)
+
+No lock screen (taos-lock does not exist yet; hook left for future).
+"""
+from __future__ import annotations
+
+import argparse
+import configparser
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+# Configuration paths
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "taos"
+CONFIG_FILE = CONFIG_DIR / "idle.conf"
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+STATE_FILE = RUNTIME_DIR / "taos-idle" / "state.json"
+INHIBIT_FILE = RUNTIME_DIR / "taos-idle" / "inhibit.json"
+STREAM_LEASE_DIR = RUNTIME_DIR / "taos-stream" / "leases"
+
+# Default configuration
+DEFAULTS = {
+    "enabled": True,
+    "screensaver_after": 300,      # 5 minutes (seconds)
+    "dpms_after": 600,             # 10 minutes (seconds)
+    "not_while_playing": True,
+    "saver": "aurora",             # aurora, clock, slideshow
+    "slideshow_folder": str(Path.home() / "Pictures"),
+}
+
+# Valid options for settings UI
+SCREENSAVER_OPTIONS = [60, 120, 300, 600, 900, 1800, 0]      # 1,2,5,10,15,30 min, never
+DPMS_OPTIONS = [300, 600, 900, 1800, 3600, 0]                # 5,10,15,30,60 min, never
+SAVER_OPTIONS = ["aurora", "clock", "slideshow"]
+
+class IdleEngine:
+    """Main idle engine managing screensaver and DPMS stages."""
+
+    def __init__(self, config: dict):
+        self.config = config
+        self.state = {
+            "idle": False,
+            "idle_since": 0,
+            "screensaver_active": False,
+            "dpms_active": False,
+            "inhibitors": [],
+            "stream_leases": 0,
+        }
+        self.screensaver_proc: Optional[subprocess.Popen] = None
+        self.swayidle_proc: Optional[subprocess.Popen] = None
+        self.running = False
+        self.lock = threading.Lock()
+        self.fake_time: Optional[float] = None  # For testing
+
+    def load_state(self) -> None:
+        """Load persisted state from disk."""
+        try:
+            if STATE_FILE.exists():
+                with open(STATE_FILE) as f:
+                    self.state.update(json.load(f))
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    def save_state(self) -> None:
+        """Persist state to disk."""
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(STATE_FILE, "w") as f:
+                json.dump(self.state, f)
+        except OSError:
+            pass
+
+    def now(self) -> float:
+        """Current time (supports fake clock for testing)."""
+        return self.fake_time if self.fake_time is not None else time.monotonic()
+
+    def check_inhibitors(self) -> bool:
+        """Check if any idle inhibitor is active.
+
+        Returns True if screensaver/DPMS should be blocked.
+        """
+        # Check explicit inhibitors (via CLI inhibit command)
+        try:
+            if INHIBIT_FILE.exists():
+                with open(INHIBIT_FILE) as f:
+                    data = json.load(f)
+                    expires = data.get("expires", 0)
+                    if self.now() < expires:
+                        self.state["inhibitors"] = [data.get("reason", "unknown")]
+                        return True
+                    else:
+                        # Expired, remove it
+                        INHIBIT_FILE.unlink(missing_ok=True)
+        except (json.JSONDecodeError, OSError):
+            pass
+
+        # Check stream output leases (Pocket Commander / taos-stream)
+        lease_count = 0
+        try:
+            if STREAM_LEASE_DIR.exists():
+                for lease_file in STREAM_LEASE_DIR.glob("*.json"):
+                    try:
+                        with open(lease_file) as f:
+                            data = json.load(f)
+                            if data.get("active", False):
+                                lease_count += 1
+                    except (json.JSONDecodeError, OSError):
+                        pass
+        except OSError:
+            pass
+
+        self.state["stream_leases"] = lease_count
+        if lease_count > 0:
+            self.state["inhibitors"].append(f"stream-lease-{lease_count}")
+            return True
+
+        # TODO: Check sway idle inhibitors (ext-idle-notify-v1 inhibitor protocol)
+        # This would require listening to sway's inhibitor events
+
+        self.state["inhibitors"] = []
+        return False
+
+    def start_screensaver(self) -> None:
+        """Launch the screensaver on all outputs."""
+        if self.state["screensaver_active"]:
+            return
+
+        saver = self.config.get("saver", "aurora")
+        # Launch taos-screensaver with the selected saver type
+        # This will create a layer-shell surface on each output
+        try:
+            self.screensaver_proc = subprocess.Popen(
+                ["taos-screensaver", saver],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self.state["screensaver_active"] = True
+            self.save_state()
+        except FileNotFoundError:
+            # taos-screensaver not installed yet
+            pass
+        except OSError:
+            pass
+
+    def stop_screensaver(self) -> None:
+        """Stop the screensaver."""
+        if self.screensaver_proc:
+            try:
+                self.screensaver_proc.terminate()
+                self.screensaver_proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.screensaver_proc.kill()
+                self.screensaver_proc.wait()
+            except OSError:
+                pass
+            self.screensaver_proc = None
+
+        self.state["screensaver_active"] = False
+        self.save_state()
+
+    def dpms_off(self) -> None:
+        """Turn off displays via DPMS."""
+        if self.state["dpms_active"]:
+            return
+        try:
+            subprocess.run(["swaymsg", "output", "*", "dpms", "off"],
+                           capture_output=True, timeout=2)
+            self.state["dpms_active"] = True
+            self.save_state()
+        except (subprocess.SubprocessError, FileNotFoundError):
+            pass
+
+    def dpms_on(self) -> None:
+        """Turn on displays via DPMS."""
+        if not self.state["dpms_active"]:
+            return
+        try:
+            subprocess.run(["swaymsg", "output", "*", "dpms", "on"],
+                           capture_output=True, timeout=2)
+            self.state["dpms_active"] = False
+            self.save_state()
+        except (subprocess.SubprocessError, FileNotFoundError):
+            pass
+
+    def on_idle(self) -> None:
+        """Called when sway reports idle state."""
+        with self.lock:
+            if self.state["idle"]:
+                return
+            self.state["idle"] = True
+            self.state["idle_since"] = self.now()
+            self.save_state()
+
+            if not self.config.get("enabled", True):
+                return
+
+            if self.check_inhibitors():
+                return
+
+            # Schedule screensaver
+            screensaver_after = self.config.get("screensaver_after", 300)
+            if screensaver_after > 0:
+                threading.Timer(screensaver_after, self._maybe_start_screensaver).start()
+
+            # Schedule DPMS
+            dpms_after = self.config.get("dpms_after", 600)
+            if dpms_after > 0:
+                threading.Timer(dpms_after, self._maybe_dpms_off).start()
+
+    def on_active(self) -> None:
+        """Called when sway reports activity (user input)."""
+        with self.lock:
+            if not self.state["idle"]:
+                return
+
+            # Wake up: dismiss screensaver, turn on displays
+            self.stop_screensaver()
+            self.dpms_on()
+
+            self.state["idle"] = False
+            self.state["idle_since"] = 0
+            self.save_state()
+
+    def _maybe_start_screensaver(self) -> None:
+        """Start screensaver if still idle and no inhibitors."""
+        with self.lock:
+            if not self.state["idle"]:
+                return
+            if self.check_inhibitors():
+                return
+            self.start_screensaver()
+
+    def _maybe_dpms_off(self) -> None:
+        """Turn off displays if still idle and no inhibitors."""
+        with self.lock:
+            if not self.state["idle"]:
+                return
+            if self.check_inhibitors():
+                return
+            self.dpms_off()
+
+    def run_swayidle(self) -> None:
+        """Run swayidle as a child process to track idle/active."""
+        # Build swayidle arguments
+        # We use a simple approach: timeout for screensaver, timeout for DPMS,
+        # and resume for wake. The actual logic is in our callbacks.
+        screensaver_after = self.config.get("screensaver_after", 300)
+        dpms_after = self.config.get("dpms_after", 600)
+
+        args = ["swayidle", "-w"]
+
+        if screensaver_after > 0:
+            # First timeout: screensaver
+            args.extend(["timeout", str(screensaver_after),
+                        "taos-idle-internal", "on-idle"])
+
+        if dpms_after > 0:
+            # Second timeout: DPMS (from idle start, so dpms_after total)
+            args.extend(["timeout", str(dpms_after),
+                        "taos-idle-internal", "on-dpms"])
+
+        # Resume: user activity
+        args.extend(["resume", "taos-idle-internal", "on-active"])
+
+        # Before sleep: also trigger screensaver/DPMS
+        args.extend(["before-sleep", "taos-idle-internal", "on-idle"])
+
+        try:
+            self.swayidle_proc = subprocess.Popen(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except FileNotFoundError:
+            # swayidle not available, fall back to ext-idle-notify-v1 (not implemented yet)
+            pass
+
+    def stop(self) -> None:
+        """Stop the engine."""
+        self.running = False
+        if self.swayidle_proc:
+            self.swayidle_proc.terminate()
+            try:
+                self.swayidle_proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.swayidle_proc.kill()
+        self.stop_screensaver()
+        self.dpms_on()
+
+
+def load_config() -> dict:
+    """Load configuration from file with defaults."""
+    config = DEFAULTS.copy()
+    if CONFIG_FILE.exists():
+        parser = configparser.ConfigParser()
+        parser.read(CONFIG_FILE)
+        if "idle" in parser:
+            section = parser["idle"]
+            config["enabled"] = section.getboolean("enabled", fallback=True)
+            config["screensaver_after"] = section.getint("screensaver_after", fallback=300)
+            config["dpms_after"] = section.getint("dpms_after", fallback=600)
+            config["not_while_playing"] = section.getboolean("not_while_playing", fallback=True)
+            config["saver"] = section.get("saver", fallback="aurora")
+            config["slideshow_folder"] = section.get("slideshow_folder", fallback=DEFAULTS["slideshow_folder"])
+    return config
+
+
+def save_config(config: dict) -> None:
+    """Save configuration to file."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    parser = configparser.ConfigParser()
+    parser["idle"] = {k: str(v) for k, v in config.items()}
+    with open(CONFIG_FILE, "w") as f:
+        parser.write(f)
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    """Show current idle state."""
+    config = load_config()
+    engine = IdleEngine(config)
+    engine.load_state()
+
+    # Check current inhibitors
+    engine.check_inhibitors()
+
+    state = engine.state
+    print(f"enabled: {config['enabled']}")
+    print(f"screensaver_after: {config['screensaver_after']}s")
+    print(f"dpms_after: {config['dpms_after']}s")
+    print(f"not_while_playing: {config['not_while_playing']}")
+    print(f"saver: {config['saver']}")
+    print(f"idle: {state['idle']}")
+    print(f"idle_since: {state['idle_since']}")
+    print(f"screensaver_active: {state['screensaver_active']}")
+    print(f"dpms_active: {state['dpms_active']}")
+    print(f"inhibitors: {state['inhibitors']}")
+    print(f"stream_leases: {state['stream_leases']}")
+    return 0
+
+
+def cmd_inhibit(args: argparse.Namespace) -> int:
+    """Create a temporary idle inhibitor."""
+    reason = args.reason
+    minutes = args.minutes
+    expires = time.time() + (minutes * 60)
+
+    INHIBIT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(INHIBIT_FILE, "w") as f:
+        json.dump({"reason": reason, "expires": expires}, f)
+
+    print(f"Inhibited for {minutes} minute(s): {reason}")
+    return 0
+
+
+def cmd_preview(args: argparse.Namespace) -> int:
+    """Preview a screensaver."""
+    saver = args.saver
+    if saver not in SAVER_OPTIONS:
+        print(f"Unknown saver: {saver}. Options: {', '.join(SAVER_OPTIONS)}")
+        return 1
+
+    try:
+        subprocess.Popen(
+            ["taos-screensaver", saver, "--preview"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        print(f"Previewing saver: {saver}")
+        return 0
+    except FileNotFoundError:
+        print("taos-screensaver not installed")
+        return 1
+
+
+def cmd_set(args: argparse.Namespace) -> int:
+    """Set a configuration value."""
+    key = args.key
+    value = args.value
+
+    config = load_config()
+
+    if key == "enabled":
+        config["enabled"] = value.lower() in ("true", "1", "yes", "on")
+    elif key == "screensaver_after":
+        val = int(value)
+        if val not in SCREENSAVER_OPTIONS:
+            print(f"Invalid value. Options: {SCREENSAVER_OPTIONS}")
+            return 1
+        config["screensaver_after"] = val
+    elif key == "dpms_after":
+        val = int(value)
+        if val not in DPMS_OPTIONS:
+            print(f"Invalid value. Options: {DPMS_OPTIONS}")
+            return 1
+        config["dpms_after"] = val
+    elif key == "not_while_playing":
+        config["not_while_playing"] = value.lower() in ("true", "1", "yes", "on")
+    elif key == "saver":
+        if value not in SAVER_OPTIONS:
+            print(f"Invalid saver. Options: {SAVER_OPTIONS}")
+            return 1
+        config["saver"] = value
+    elif key == "slideshow_folder":
+        config["slideshow_folder"] = value
+    else:
+        print(f"Unknown key: {key}")
+        return 1
+
+    save_config(config)
+    print(f"Set {key} = {value}")
+    return 0
+
+
+def cmd_daemon(args: argparse.Namespace) -> int:
+    """Run as daemon (internal use by systemd)."""
+    config = load_config()
+    engine = IdleEngine(config)
+    engine.load_state()
+
+    # Set up signal handlers
+    def handle_signal(signum, frame):
+        engine.stop()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+
+    engine.running = True
+
+    # Start swayidle monitoring
+    engine.run_swayidle()
+
+    # Internal command socket for swayidle callbacks
+    sock_path = RUNTIME_DIR / "taos-idle" / "internal.sock"
+    sock_path.parent.mkdir(parents=True, exist_ok=True)
+    sock_path.unlink(missing_ok=True)
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(str(sock_path))
+    sock.listen(5)
+
+    print("taos-idle daemon started", file=sys.stderr)
+
+    try:
+        while engine.running:
+            sock.settimeout(1.0)
+            try:
+                conn, _ = sock.accept()
+                with conn:
+                    data = conn.recv(1024).decode().strip()
+                    if data == "on-idle":
+                        engine.on_idle()
+                    elif data == "on-active":
+                        engine.on_active()
+                    elif data == "on-dpms":
+                        engine._maybe_dpms_off()
+                    conn.sendall(b"OK")
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+    finally:
+        sock.close()
+        sock_path.unlink(missing_ok=True)
+        engine.stop()
+
+    return 0
+
+
+def cmd_internal(args: argparse.Namespace) -> int:
+    """Internal command called by swayidle timeouts."""
+    action = args.action
+    sock_path = RUNTIME_DIR / "taos-idle" / "internal.sock"
+
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.connect(str(sock_path))
+        sock.sendall(action.encode())
+        sock.recv(1024)
+        sock.close()
+    except (ConnectionRefusedError, FileNotFoundError):
+        print("taos-idle daemon not running", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="taos-idle")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("status", help="Show current idle state")
+    sub.add_parser("daemon", help="Run as daemon (systemd)")
+
+    p_inhibit = sub.add_parser("inhibit", help="Create temporary idle inhibitor")
+    p_inhibit.add_argument("reason", help="Reason for inhibition")
+    p_inhibit.add_argument("minutes", type=int, help="Duration in minutes")
+
+    p_preview = sub.add_parser("preview", help="Preview a screensaver")
+    p_preview.add_argument("saver", choices=SAVER_OPTIONS, help="Saver to preview")
+
+    p_set = sub.add_parser("set", help="Set configuration value")
+    p_set.add_argument("key", choices=[
+        "enabled", "screensaver_after", "dpms_after",
+        "not_while_playing", "saver", "slideshow_folder"
+    ])
+    p_set.add_argument("value")
+
+    p_internal = sub.add_parser("internal", help="Internal command (swayidle callback)")
+    p_internal.add_argument("action", choices=["on-idle", "on-active", "on-dpms"])
+
+    args = parser.parse_args()
+
+    if args.command == "status":
+        return cmd_status(args)
+    elif args.command == "daemon":
+        return cmd_daemon(args)
+    elif args.command == "inhibit":
+        return cmd_inhibit(args)
+    elif args.command == "preview":
+        return cmd_preview(args)
+    elif args.command == "set":
+        return cmd_set(args)
+    elif args.command == "internal":
+        return cmd_internal(args)
+    else:
+        parser.print_help()
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

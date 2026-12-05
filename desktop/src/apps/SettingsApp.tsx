@@ -49,6 +49,7 @@ import { DemoModePanel } from "@/apps/SettingsApp/DemoModePanel";
 import { WifiPanel } from "@/apps/SettingsApp/WifiPanel";
 import { BluetoothPanel } from "@/apps/SettingsApp/BluetoothPanel";
 import { OfflineModelPanel } from "@/apps/SettingsApp/OfflineModelPanel";
+import { ScreenSaverDisplayPanel } from "@/apps/SettingsApp/ScreenSaverDisplayPanel";
 import { copyText } from "@/lib/clipboard";
 
 /* ------------------------------------------------------------------ */
@@ -66,6 +67,7 @@ type Section =
   | "shortcuts"
   | "accessibility"
   | "desktop"
+  | "screensaver"
   | "users"
   | "themes"
   | "logs"
@@ -122,6 +124,7 @@ const SECTIONS: SectionDef[] = [
   { id: "shortcuts", label: "Keyboard Shortcuts", icon: Keyboard },
   { id: "accessibility", label: "Accessibility", icon: Accessibility },
   { id: "desktop", label: "Desktop & Dock", icon: Monitor },
+  { id: "screensaver", label: "Screen saver & display", icon: Monitor },
   { id: "users", label: "Users", icon: Users },
   { id: "themes", label: "Themes", icon: Palette },
   { id: "logs", label: "Logs", icon: ScrollText },
@@ -1111,6 +1114,7 @@ export function SettingsApp({ windowId: _windowId, section: initialSection }: { 
     shortcuts: <KeyboardShortcutsSection />,
     accessibility: <AccessibilitySection />,
     desktop: <DesktopDockSection />,
+    screensaver: <ScreenSaverDisplayPanel />,
     users: <UsersSection />,
     themes: <ThemesPanel />,
     logs: <LogsSection />,

@@ -1,0 +1,34 @@
+[Unit]
+Description=taOS idle engine (screensaver and display power management)
+Documentation=man:taos-idle(1)
+PartOf=graphical-session.target
+After=graphical-session.target sway.service
+Wants=sway.service
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/taos-idle daemon
+Restart=on-failure
+RestartSec=2
+Environment=XDG_RUNTIME_DIR=%t
+Environment=WAYLAND_DISPLAY=%w
+StandardOutput=journal
+StandardError=journal
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=graphical-session.target
