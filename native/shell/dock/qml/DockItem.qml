@@ -28,6 +28,7 @@ Item {
     readonly property bool isSep: kind === "separator"
     readonly property bool isMin: kind === "minimised"
     readonly property bool isApps: kind === "apps"        // the leading cell that opens the app menu (not a dock item; index -2)
+    property bool chooserActive: false         // shown when clicked with multiple copies & nothing running
     width: Dock.vertical ? flowItem.width : (isSep ? (cells ? 10 : Dock.separatorWidth) : (cells ? cellW + 6 : Dock.cell))
     height: Dock.vertical ? (isSep ? Dock.separatorWidth : Dock.cell) : flowItem.height
 
@@ -190,6 +191,38 @@ Item {
                 border.color: Theme.hairline
                 Rectangle { anchors.centerIn: parent; width: 8; height: 2; radius: 1; color: Theme.text }
             }
+            // Chooser: shown when clicking an icon with multiple copies and nothing running
+            Row {
+                visible: slot.chooserActive && !slot.isMin && !slot.isApps
+                anchors { left: parent.left; top: parent.top; leftMargin: 4; topMargin: 4 }
+                spacing: 6
+                Repeater {
+                    model: slot.location.split(' ').length > 1 ? slot.location.split(' ') : []
+                    delegate: Item {
+                        width: 120
+                        height: 24
+                        radius: 12
+                        border.width: 1
+                        border.color: Theme.hover
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                var loc = slot.location.split(' ')[index]
+                                Dock.setSetting("dock:defaultLocation:" + slot.appId, loc)
+                                Dock.activate(slot.index)
+                                slot.chooserActive = false
+                            }
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData.isEmpty() ? QString() : modelData
+                            color: slot.chooserActive && index < slot.location.split(' ').length ? Theme.text : Theme.textSecondary
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
+            }
         }
         Rectangle {   // cells: a small tick under a running app's cell
             visible: slot.cells && slot.running && !slot.isMin
@@ -238,7 +271,19 @@ Item {
         onClicked: (m) => {
             if (m.button === Qt.RightButton) { if (!slot.isApps) slot.openMenuHere(false) }
             else if (m.button === Qt.MiddleButton) { if (!slot.isApps) Dock.middleClick(slot.index) }
-            else if (!slot.longPressed) Dock.activate(slot.index)
+            else if (!slot.longPressed) {
+                // Check if there's a remembered default location
+                var remembered = Dock.settings().value("dock:defaultLocation:" + slot.appId, QString()).toString();
+                if (!remembered.isEmpty()) {
+                    // Launch with remembered default
+                    Dock.activate(slot.index)
+                } else if (slot.location.split(' ').length > 1 && !slot.running) {
+                    // Show chooser for multiple locations
+                    slot.chooserActive = true
+                } else {
+                    Dock.activate(slot.index)
+                }
+            }
             slot.longPressed = false
         }
         onPressAndHold: (m) => { if (m.button === Qt.LeftButton && !slot.dragging && !slot.isApps) { slot.longPressed = true; slot.openMenuHere(true) } }
