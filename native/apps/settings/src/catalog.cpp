@@ -138,6 +138,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("wifi"), tr("wi-fi"), tr("internet"), tr("wireless"), tr("bluetooth"), tr("ethernet")});
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
+    sec(u"wallpaper", tr("Wallpaper"), u"wallpaper", u"WallpaperPage.qml",
+        {tr("background"), tr("live"), tr("shader"), tr("animated"), tr("static")});
     sec(u"about", tr("About"), u"about", u"AboutPage.qml",
         {tr("version"), tr("device"), tr("name"), tr("storage"), tr("memory"), tr("processor"), tr("hardware")});
 

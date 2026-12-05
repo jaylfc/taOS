@@ -1,0 +1,5 @@
+module Taos.Wallpaper
+plugin taos_wallpaper_qmlplugin
+classname TaosWallpaperQmlPlugin
+typeinfo plugins.qmltypes
+ShaderWallpaperItem 1.0 ShaderWallpaperItem.qml

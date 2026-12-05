@@ -29,6 +29,7 @@ add_subdirectory(frame)
 add_subdirectory(launcher)
 add_subdirectory(notifyd)
 add_subdirectory(appgroups)
+add_subdirectory(wallpaper)
 
 # Shell session entry point test (needs only a POSIX sh).
 add_test(NAME session-script

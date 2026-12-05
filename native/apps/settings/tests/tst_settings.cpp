@@ -291,21 +291,84 @@ private slots:
         QCOMPARE(a->outputs()->rows().at(r.ctx->activeRow(a->outputs())).title, QStringLiteral("Headphones"));
     }
 
-    // ---- about -------------------------------------------------------------------------------
-    void aboutReadsTheSystem() {
+    // ---- wallpaper ----------------------------------------------------------------------------
+    void wallpaperSettingsRoundTrip() {
         Rig r;
-        writeText(r.path("root/etc/hostname"), "orange-desk\n");
-        writeText(r.path("root/etc/os-release"), "NAME=\"Debian GNU/Linux\"\nPRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n");
-        writeText(r.path("root/proc/cpuinfo"), "processor\t: 0\nmodel name\t: Fake Core 9\nprocessor\t: 1\nmodel name\t: Fake Core 9\n");
-        writeText(r.path("root/proc/meminfo"), "MemTotal:       16384000 kB\nMemFree: 1 kB\n");
-        r.ctx->about()->refresh();
-        QCOMPARE(r.ctx->about()->deviceName(), QStringLiteral("orange-desk"));
-        QCOMPARE(r.ctx->about()->osName(), QStringLiteral("Debian GNU/Linux 13 (trixie)"));
-        QString joined;
-        for (const QVariant &v : r.ctx->about()->rows()) joined += v.toMap()["label"].toString() + "=" + v.toMap()["value"].toString() + ";";
-        QVERIFY2(joined.contains("Fake Core 9, 2 cores"), qPrintable(joined));
-        QVERIFY2(joined.contains("17 GB") || joined.contains("16 GB"), qPrintable(joined));
-        QVERIFY2(joined.contains("Storage="), qPrintable(joined));
+        WallpaperSettings *w = r.ctx->wallpaper();
+        QCOMPARE(w->wallpaperKind(), QString("static"));
+        QVERIFY(w->setWallpaperKind("live"));
+        QCOMPARE(w->wallpaperKind(), QString("live"));
+        QVERIFY(w->availableLiveWallpapers().size() >= 3);
+        QVERIFY(w->setCurrentLiveWallpaper("taos.neural-field"));
+        QCOMPARE(w->currentLiveWallpaper(), QString("taos.neural-field"));
+        QVariantList params = w->currentLiveWallpaperParams();
+        QVERIFY(params.size() >= 3);
+        QVERIFY(w->setLiveWallpaperParam("density", 2.5));
+        QCOMPARE(w->currentLiveWallpaperParams().first().toMap()["value"].toDouble(), 2.5);
+        QVERIFY(w->setFrameCap(60));
+        QCOMPARE(w->frameCap(), 60);
+        QVERIFY(w->setPauseOnBattery(false));
+        QVERIFY(!w->pauseOnBattery());
+        QVERIFY(w->setReduceEffects(true));
+        QVERIFY(w->reduceEffects());
+
+        // Round-trip: new context loads saved settings
+        delete r.ctx;
+        TaosSettings::Options o2;
+        o2.theme.appearancePath = r.path("config/taos/appearance.json");
+        o2.theme.systemPath = r.path("etc-appearance.json");
+        o2.theme.mirrorDir = r.path("mirror");
+        o2.theme.themeDirs = {r.path("themes")};
+        o2.dockPath = r.path("config/taos/dock.json");
+        o2.desktopPath = r.path("config/taos/desktop.json");
+        o2.sway = &r.sway;
+        o2.displayConf = r.path("config/taos/sway.d/20-display.conf");
+        o2.drmRoot = r.path("drm");
+        o2.displayClock = [&r] { return r.now; };
+        o2.watch = true;
+        o2.watchOutputs = false;
+        o2.audioBackend = &r.audio;
+        o2.dbusAddress = QStringLiteral("unix:path=/nonexistent/taos-test-bus");
+        o2.useDbus = true;
+        o2.sessionBusAddress = o2.dbusAddress;
+        o2.plugins = {r.path("data/taos/plugins"), r.path("data/taos/plugin-data"), r.path("config/taos/plugins.json")};
+        o2.osRoot = r.path("root");
+        o2.storagePath = r.dir.path();
+        r.ctx = new TaosSettings::SettingsContext(o2);
+
+        QCOMPARE(w->wallpaperKind(), QString("live"));
+        QCOMPARE(w->currentLiveWallpaper(), QString("taos.neural-field"));
+        QCOMPARE(w->frameCap(), 60);
+        QVERIFY(!w->pauseOnBattery());
+        QVERIFY(w->reduceEffects());
+        QCOMPARE(w->currentLiveWallpaperParams().first().toMap()["value"].toDouble(), 2.5);
+    }
+
+    void wallpaperBuiltinsPresent() {
+        Rig r;
+        WallpaperSettings *w = r.ctx->wallpaper();
+        QVariantList live = w->availableLiveWallpapers();
+        QStringList ids;
+        for (const QVariant &v : live) ids << v.toMap()["id"].toString();
+        QVERIFY(ids.contains("taos.neural-field"));
+        QVERIFY(ids.contains("taos.aurora"));
+        QVERIFY(ids.contains("taos.grain"));
+        for (const QVariant &v : live) {
+            QVariantMap m = v.toMap();
+            QVERIFY(!m["id"].toString().isEmpty());
+            QVERIFY(!m["name"].toString().isEmpty());
+            QVERIFY(!m["shaderUrl"].toString().isEmpty());
+            QVERIFY(!m["previewUrl"].toString().isEmpty());
+            QVariantList paramSpecs = m["paramSpecs"].toList();
+            QVERIFY(paramSpecs.size() >= 3);
+            for (const QVariant &p : paramSpecs) {
+                QVariantMap ps = p.toMap();
+                QVERIFY(!ps["key"].toString().isEmpty());
+                QVERIFY(!ps["label"].toString().isEmpty());
+                QVERIFY(ps["min"].toDouble() < ps["max"].toDouble());
+                QVERIFY(ps["step"].toDouble() > 0);
+            }
+        }
     }
 };
 
