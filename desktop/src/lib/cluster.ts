@@ -488,6 +488,7 @@ export interface ClusterResource {
   state: "running" | "stopped" | "frozen" | "unknown" | string;
   cpu_cores: number | null;
   memory_mb: number | null;
+  gpu_count: number | null;
   warnings: string[];
 }
 

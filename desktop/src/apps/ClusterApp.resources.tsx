@@ -83,7 +83,18 @@ export function ClusterResourcesPanel({
 
   const resources = useMemo(() => data?.resources ?? [], [data]);
   const sourceErrors = data?.errors ?? [];
-
+  const cpuCores = useMemo(
+    () => resources.reduce((sum, r) => sum + (r.cpu_cores ?? 0), 0),
+    [resources],
+  );
+  const totalMemoryGb = useMemo(
+    () => (resources.reduce((sum, r) => sum + (r.memory_mb ?? 0), 0) / 1024).toFixed(1),
+    [resources],
+  );
+  const gpuCount = useMemo(
+    () => resources.reduce((sum, r) => sum + (r.gpu_count ?? 0), 0),
+    [resources],
+  );
   const options = useMemo(
     () => ({
       type: uniqueSorted(resources.map((r) => r.type)),
@@ -247,23 +258,17 @@ export function ClusterResourcesPanel({
                 <span
                   className="text-[9px] px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-200 font-medium"
                 >
-                  CPU: {useMemo(() => resources.reduce((sum, r) => sum + (r.cpu_cores ?? 0), 0), [resources])} cores
+                  CPU: {cpuCores} cores
                 </span>
                 <span
                   className="text-[9px] px-1.5 py-0.5 rounded-bg-white/[0.03] border border-white/10 text-shell-text-tertiary font-medium"
                 >
-                  RAM: {useMemo(
-                    () => `${(resources.reduce((sum, r) => sum + (r.memory_mb ?? 0), 0) / 1024).toFixed(1)} GB`,
-                    [resources],
-                  )} total
+                  RAM: {totalMemoryGb} GB total
                 </span>
                 <span
                   className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border-emerald-500/25 font-medium"
                 >
-                  GPUs: {useMemo(
-                    () => resources.filter((r) => r.type === "backend").length,
-                    [resources],
-                  )} active
+                  GPUs: {gpuCount} active
                 </span>
               </div>
             </div>
