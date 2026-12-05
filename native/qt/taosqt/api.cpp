@@ -76,4 +76,35 @@ Reply *Models::deleteModel(const QString &modelId) const
     return m_c->call(u"models.delete"_s, {{u"model_id"_s, modelId}});
 }
 
+Reply *Shortcuts::list(const QString &agentId) const
+{
+    return m_c->call(u"shortcuts.list"_s, {{u"agent_id"_s, agentId}});
+}
+Reply *Shortcuts::launch(const QString &agentId, int idx) const
+{
+    return m_c->call(
+        u"shortcuts.launch"_s,
+        {{u"agent_id"_s, agentId}, {u"idx"_s, idx}},
+    );
+}
+
+Reply *Terminals::list(const QString &agent) const
+{
+    return m_c->call(u"terminals.list"_s, {{u"agent"_s, agent}});
+}
+Reply *Terminals::kill(const QString &agent, const QString &session) const
+{
+    return m_c->call(
+        u"terminals.kill"_s,
+        {{u"agent"_s, agent}, {u"session"_s, session}},
+    );
+}
+Reply *Terminals::restart(const QString &agent, const QString &session) const
+{
+    return m_c->call(
+        u"terminals.restart"_s,
+        {{u"agent"_s, agent}, {u"session"_s, session}},
+    );
+}
+
 } // namespace Taos

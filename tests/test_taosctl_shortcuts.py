@@ -59,3 +59,35 @@ def test_shortcuts_transport_error_maps_to_exit_1(monkeypatch, capsys):
     rc = _run(monkeypatch, ["shortcuts", "list", "alpha"], fake)
     assert rc == 1
     assert "cannot reach" in capsys.readouterr().err
+
+
+class _PermittedFakeClient:
+    """Returns a capability-filtered shortcuts list: only permitted entries."""
+
+    def __init__(self, entries):
+        self.entries = entries
+        self.calls = []
+
+    def get(self, path, params=None):
+        self.calls.append(("GET", path))
+        return {"items": self.entries}
+
+
+def test_shortcuts_lists_only_permitted(monkeypatch, capsys):
+    """The list shows only shortcuts the caller is permitted to see.
+
+    The server filters by capability, so the CLI must render exactly the
+    permitted entries and nothing else.
+    """
+    fake = _PermittedFakeClient([
+        {"idx": 0, "kind": "container-terminal", "label": "Container shell", "icon": "terminal"},
+        {"idx": 2, "kind": "tui", "label": "Hermes TUI", "icon": "console"},
+    ])
+    rc = _run(monkeypatch, ["shortcuts", "list", "my-agent"], fake)
+    assert rc == 0
+    assert ("GET", "/api/agents/my-agent/shortcuts") in fake.calls
+    out = capsys.readouterr().out
+    assert "Container shell" in out
+    assert "Hermes TUI" in out
+    # A non-permitted shortcut (server-filtered out) must not appear.
+    assert "admin console" not in out

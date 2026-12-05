@@ -173,6 +173,32 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
         }
         "agents.taos_agent" => to_value(&c.agents().taos_agent().await?),
 
+        // ----- shortcuts ---------------------------------------------------
+        "shortcuts.list" => {
+            to_value(&c.shortcuts().list(arg_str(&args, "agent_id")?).await?)
+        }
+        "shortcuts.launch" => {
+            let idx = arg_i64(&args, "idx")? as usize;
+            to_value(&c.shortcuts().launch(arg_str(&args, "agent_id")?, idx).await?)
+        }
+
+        // ----- terminals ---------------------------------------------------
+        "terminals.list" => {
+            to_value(&c.terminals().list(arg_str(&args, "agent")?).await?)
+        }
+        "terminals.kill" => {
+            c.terminals()
+                .kill(arg_str(&args, "agent")?, arg_str(&args, "session")?)
+                .await?;
+            Ok(Value::Null)
+        }
+        "terminals.restart" => {
+            c.terminals()
+                .restart(arg_str(&args, "agent")?, arg_str(&args, "session")?)
+                .await?;
+            Ok(Value::Null)
+        }
+
         // ----- dashboard ---------------------------------------------------
         "dashboard.activity" => to_value(&c.dashboard().activity().await?),
         "dashboard.loaded_models" => to_value(&c.dashboard().loaded_models().await?),

@@ -1,0 +1,4 @@
+[
+  {"id": "sess-1", "shortcut_idx": 0, "kind": "container-terminal", "started_at": 1733000000.0},
+  {"id": "sess-2", "shortcut_idx": 1, "kind": "tui", "started_at": 1733000100.0}
+]

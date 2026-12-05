@@ -78,4 +78,33 @@ private:
     Client *m_c;
 };
 
+/// `/api/agents/{id}/shortcuts`. Entries carry idx, kind, label, icon;
+/// `requires_capability` is consumed by the server and never exposed.
+class TAOSQT_EXPORT Shortcuts
+{
+public:
+    explicit Shortcuts(Client *c) : m_c(c) {}
+    /// `GET /api/agents/{id}/shortcuts` -> [...] of {idx, kind, label, icon}
+    Reply *list(const QString &agentId) const;
+    /// `POST /api/agents/{id}/shortcuts/{idx}/launch` -> {redirect_url, expires_in}
+    Reply *launch(const QString &agentId, int idx) const;
+private:
+    Client *m_c;
+};
+
+/// `/api/agents/{id}/terminals*` session upkeep.
+class TAOSQT_EXPORT Terminals
+{
+public:
+    explicit Terminals(Client *c) : m_c(c) {}
+    /// `GET /api/agents/{id}/terminals` -> {terminals: [...]}
+    Reply *list(const QString &agent) const;
+    /// `DELETE /api/agents/{id}/terminals/{session}`
+    Reply *kill(const QString &agent, const QString &session) const;
+    /// `POST /api/agents/{id}/terminals/{session}/restart`
+    Reply *restart(const QString &agent, const QString &session) const;
+private:
+    Client *m_c;
+};
+
 } // namespace Taos

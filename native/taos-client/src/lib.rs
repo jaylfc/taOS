@@ -40,6 +40,8 @@ pub mod events;
 pub mod files;
 pub mod models;
 pub mod notifications;
+pub mod shortcuts;
+pub mod terminals;
 
 pub use client::{Client, ClientBuilder, DEFAULT_BASE_URL, USER_AGENT};
 pub use error::{Error, FieldError, Result};

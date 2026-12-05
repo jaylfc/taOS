@@ -19,6 +19,17 @@ def register(subparsers) -> None:
     lp.add_argument("agent_id", help="Agent name or id")
     lp.set_defaults(func=_list)
 
+    ap = verbs.add_parser("launch", help="Launch a shortcut and print its redeem ticket")
+    ap.add_argument("agent_id", help="Agent name or id")
+    ap.add_argument("idx", type=int, help="Shortcut index")
+    ap.set_defaults(func=_launch)
+
 
 def _list(args, client):
     return client.get(f"/api/agents/{quote(args.agent_id, safe='')}/shortcuts")
+
+
+def _launch(args, client):
+    return client.post(
+        f"/api/agents/{quote(args.agent_id, safe='')}/shortcuts/{args.idx}/launch"
+    )
