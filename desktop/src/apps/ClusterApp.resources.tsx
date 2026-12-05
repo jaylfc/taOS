@@ -239,6 +239,35 @@ export function ClusterResourcesPanel({
               </tbody>
             </table>
           </div>
+
+          {resources.length > 0 && (
+            <div className="mt-3 p-3 bg-white/[0.02] rounded-lg border border-white/5">
+              <p className="text-[10px] text-shell-text-tertiary mb-1">Benchmarks</p>
+              <div className="flex flex-wrap gap-2">
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-200 font-medium"
+                >
+                  CPU: {useMemo(() => resources.reduce((sum, r) => sum + (r.cpu_cores ?? 0), 0), [resources])} cores
+                </span>
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded-bg-white/[0.03] border border-white/10 text-shell-text-tertiary font-medium"
+                >
+                  RAM: {useMemo(
+                    () => `${(resources.reduce((sum, r) => sum + (r.memory_mb ?? 0), 0) / 1024).toFixed(1)} GB`,
+                    [resources],
+                  )} total
+                </span>
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border-emerald-500/25 font-medium"
+                >
+                  GPUs: {useMemo(
+                    () => resources.filter((r) => r.type === "backend").length,
+                    [resources],
+                  )} active
+                </span>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>
