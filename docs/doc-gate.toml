@@ -67,7 +67,12 @@ headings = [
 
 [[rules]]
 name = "apps"
-when_changed = ["desktop/src/apps/*/**"]
+when_changed = [
+    "desktop/src/apps/*.tsx",
+    "desktop/src/apps/*.ts",
+    "desktop/src/apps/*/index.tsx",
+    "desktop/src/apps/*/index.ts",
+]
 require_doc = ["README.md"]
 hint = "a desktop app was added or removed"
 
@@ -91,7 +96,10 @@ hint = "an installer was added, removed, or modified"
 # actually fire instead of being permanently dead config.
 name = "catalog"
 on_modify = true
-when_changed = ["app-catalog/**"]
+when_changed = [
+    "app-catalog/**/manifest.yaml",
+    "app-catalog/templates/*.yaml",
+]
 require_doc = ["README.md"]
 hint = "a catalog manifest was added, removed, or modified"
 
@@ -175,6 +183,6 @@ hint = "update/release machinery changed; review docs/RELEASING.md and the runbo
 # The worker README is the operator-facing contract for worker nodes.
 [[rules]]
 name = "worker-readme"
-when_changed = ["tinyagentos/worker/**"]
+when_changed = ["tinyagentos/worker/*.py"]
 require_doc = ["tinyagentos/worker/README.md"]
 hint = "a worker component was added or removed; update tinyagentos/worker/README.md (or add a Docs-Reviewed trailer explaining why not)"

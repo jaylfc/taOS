@@ -129,6 +129,99 @@ class TestEvaluateRules:
         assert failures[0].startswith("apps -- ")
 
 
+REAL_CONFIG = dg.load_config(dg.REPO_ROOT / "docs" / "doc-gate.toml")
+
+
+def _failure_names(failures: list[str]) -> list[str]:
+    return [f.split(" -- ")[0] for f in failures]
+
+
+class TestAppsRuleRealConfig:
+    """Tests against the REAL doc-gate.toml config (not a test double).
+    
+    These prove the bug (RED) and the fix (GREEN) on the actual rule engine.
+    """
+
+    def test_nested_file_in_existing_app_DOES_NOT_trigger_apps_rule_RED(self):
+        """RED: Adding a nested file inside an existing app (e.g. ProjectsApp/ProjectLists.tsx)
+        must NOT trigger the apps rule. Currently it DOES trigger because the pattern
+        'desktop/src/apps/*/**' is too broad (false positive from PR #2379).
+        This test FAILS on the unchanged tree (RED), and must pass after the fix (GREEN)."""
+        changed = [("A", "desktop/src/apps/ProjectsApp/ProjectLists.tsx")]
+        failures = dg.evaluate_rules(changed, [], REAL_CONFIG)
+        names = _failure_names(failures)
+        assert "apps" not in names, f"apps rule should not fire for nested file, but got: {failures}"
+
+    def test_new_single_file_app_triggers_apps_rule(self):
+        """GREEN (must stay green): Adding a brand-new single-file app must trigger the rule."""
+        changed = [("A", "desktop/src/apps/BrandNewApp.tsx")]
+        failures = dg.evaluate_rules(changed, [], REAL_CONFIG)
+        names = _failure_names(failures)
+        assert "apps" in names
+
+    def test_new_directory_app_with_index_triggers_apps_rule(self):
+        """GREEN (must stay green): Adding a brand-new directory app with index.tsx must trigger the rule."""
+        changed = [("A", "desktop/src/apps/NewDirApp/index.tsx")]
+        failures = dg.evaluate_rules(changed, [], REAL_CONFIG)
+        names = _failure_names(failures)
+        assert "apps" in names
+
+
+class TestCatalogRuleRealConfig:
+    """Tests against the REAL doc-gate.toml config for the catalog rule.
+
+    These prove the bug (RED) and the fix (GREEN) on the actual rule engine.
+    """
+
+    def test_nested_file_in_existing_service_DOES_NOT_trigger_catalog_rule_RED(self):
+        """RED: Adding a nested file inside an existing catalog service (e.g. a Dockerfile)
+        must NOT trigger the catalog rule. Currently it DOES trigger because the pattern
+        'app-catalog/**' is too broad.
+        This test FAILS on the unchanged tree (RED), and must pass after the fix (GREEN)."""
+        changed = [("A", "app-catalog/services/whisperx/Dockerfile.new")]
+        failures = dg.evaluate_rules(changed, [], REAL_CONFIG)
+        names = _failure_names(failures)
+        assert "catalog" not in names, f"catalog rule should not fire for nested file, but got: {failures}"
+
+    def test_new_manifest_in_new_service_triggers_catalog_rule(self):
+        """GREEN (must stay green): Adding a new manifest.yaml in a new service must trigger the rule."""
+        changed = [("A", "app-catalog/services/new-service/manifest.yaml")]
+        failures = dg.evaluate_rules(changed, [], REAL_CONFIG)
+        names = _failure_names(failures)
+        assert "catalog" in names
+
+    def test_new_template_triggers_catalog_rule(self):
+        """GREEN (must stay green): Adding a new template YAML must trigger the rule."""
+        changed = [("A", "app-catalog/templates/new-template.yaml")]
+        failures = dg.evaluate_rules(changed, [], REAL_CONFIG)
+        names = _failure_names(failures)
+        assert "catalog" in names
+
+
+class TestWorkerReadmeRuleRealConfig:
+    """Tests against the REAL doc-gate.toml config for the worker-readme rule.
+
+    These prove the bug (RED) and the fix (GREEN) on the actual rule engine.
+    """
+
+    def test_nested_file_in_worker_DOES_NOT_trigger_worker_readme_rule_RED(self):
+        """RED: Adding a nested file inside tinyagentos/worker/ (e.g. a new subdirectory file)
+        must NOT trigger the worker-readme rule. Currently it DOES trigger because the pattern
+        'tinyagentos/worker/**' is too broad.
+        This test FAILS on the unchanged tree (RED), and must pass after the fix (GREEN)."""
+        changed = [("A", "tinyagentos/worker/subdir/new_module.py")]
+        failures = dg.evaluate_rules(changed, [], REAL_CONFIG)
+        names = _failure_names(failures)
+        assert "worker-readme" not in names, f"worker-readme rule should not fire for nested file, but got: {failures}"
+
+    def test_new_worker_component_triggers_worker_readme_rule(self):
+        """GREEN (must stay green): Adding a new top-level worker component (*.py) must trigger the rule."""
+        changed = [("A", "tinyagentos/worker/new_component.py")]
+        failures = dg.evaluate_rules(changed, [], REAL_CONFIG)
+        names = _failure_names(failures)
+        assert "worker-readme" in names
+
+
 class TestGlobMatch:
     def test_single_star_stays_within_segment(self):
         assert dg._glob_match("tinyagentos/routes/settings.py", "tinyagentos/routes/*.py")

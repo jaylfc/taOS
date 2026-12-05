@@ -1,0 +1,5 @@
+- Fix doc-gate `apps`, `catalog`, and `worker-readme` rules to use precise globs instead of over-broad `**` patterns that fired on any nested file change.
+- `apps` rule now matches only app entry points (`desktop/src/apps/*.tsx`, `desktop/src/apps/*.ts`, `desktop/src/apps/*/index.tsx`, `desktop/src/apps/*/index.ts`) instead of `desktop/src/apps/*/**`.
+- `catalog` rule now matches only manifest files (`app-catalog/**/manifest.yaml`, `app-catalog/templates/*.yaml`) instead of `app-catalog/**`.
+- `worker-readme` rule now matches only top-level worker components (`tinyagentos/worker/*.py`) instead of `tinyagentos/worker/**`.
+- Chose narrow-glob approach (option 2) over registry/routes source-of-truth (option 1) because: the registry is Python-only and doesn't cover frontend apps; the launcher reads both the registry and the four dicts in `tinyagentos/routes/apps.py`, making a single source of truth complex; narrow globs are simpler, self-contained in the TOML config, and match the existing pattern used by other rules (`routes`, `installers`, etc.).
