@@ -29,6 +29,11 @@ struct Grants {
     bool microphone = false; // never granted today
 };
 
+struct Availability {
+    QString container;
+    QString service;
+};
+
 struct Manifest {
     QString id, name, description, publisher, homepage, licence, termsNote, termsUrl, version;
     int schema = 1;
@@ -45,6 +50,7 @@ struct Manifest {
     QString binary;      // the command the install must leave on PATH (checked after the recipe)
     QVector<Step> recipe;
     Grants grants;
+    Availability availability;
     QJsonObject raw;
 };
 

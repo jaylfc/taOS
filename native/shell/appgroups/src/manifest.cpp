@@ -252,6 +252,22 @@ bool parseManifest(const QByteArray &json, Manifest *out, QString *error)
     m.grants.nesting = g.value(u"nesting"_s).toBool();
     m.grants.camera = g.value(u"camera"_s).toBool();
     m.grants.microphone = g.value(u"microphone"_s).toBool();
+    const QJsonValue availVal = o.value(u"availability"_s);
+    if (!availVal.isUndefined()) {
+        if (!availVal.isObject())
+            return fail(error, u"availability must be an object"_s);
+        const QJsonObject avail = availVal.toObject();
+        m.availability.container = avail.value(u"container"_s).toString();
+        m.availability.service = avail.value(u"service"_s).toString();
+        if (m.availability.container.isEmpty())
+            return fail(error, u"availability.container is required"_s);
+        if (!QRegularExpression(u"^[a-z][a-z0-9-]{1,40}$"_s).match(m.availability.container).hasMatch())
+            return fail(error, u"availability.container is invalid"_s);
+        if (m.availability.service.isEmpty())
+            return fail(error, u"availability.service is required"_s);
+        if (!QRegularExpression(u"^[a-z0-9][a-z0-9._-]{0,200}$"_s).match(m.availability.service).hasMatch())
+            return fail(error, u"availability.service is invalid"_s);
+    }
     const QJsonArray rec = o.value(u"recipe"_s).toArray();
     if (rec.isEmpty())
         return fail(error, u"manifest needs a recipe"_s);
@@ -301,6 +317,12 @@ QJsonObject manifestSummary(const Manifest &m)
     o[u"arch"_s] = QJsonArray::fromStringList(m.arch);
     o[u"window_app_id"_s] = m.windowAppId;
     o[u"grants"_s] = g;
+    if (!m.availability.container.isEmpty()) {
+        QJsonObject a;
+        a[u"container"_s] = m.availability.container;
+        a[u"service"_s] = m.availability.service;
+        o[u"availability"_s] = a;
+    }
     return o;
 }
 

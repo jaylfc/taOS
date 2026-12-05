@@ -92,6 +92,10 @@ public:
     Result list(bool available);
     Result catalog();
     Result status();
+    // Checks the availability of an installed app that has an availability manifest field.
+    // Returns {available: bool, reason: string, can_start: bool}.
+    Result availability(const QString &appId);
+
     // Rewrites the launcher entry and icon of every installed app (after a binary moved, or into another data home).
     Result syncLaunchers();
     // Blocks until the app exits; the Result exit is the app's own exit code on success.
