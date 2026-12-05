@@ -1,0 +1,5 @@
+[
+  {"idx": 0, "kind": "container-terminal", "label": "Container shell", "icon": "terminal"},
+  {"idx": 1, "kind": "tui", "label": "Hermes TUI", "icon": "console"},
+  {"idx": 2, "kind": "dashboard", "label": "Gateway dashboard", "icon": "dashboard"}
+]

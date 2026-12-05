@@ -267,6 +267,15 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"error": "decision not found"}, 404)
         if path == "/api/os/events":
             return self.sse()
+        if path.startswith("/api/agents/"):
+            return self.r_agent_get(path)
+        self.send_json({"detail": "Not Found"}, 404)
+
+    def r_agent_get(self, path):
+        """GET /api/agents/{agent}/shortcuts and /api/agents/{agent}/terminals."""
+        parts = path.strip("/").split("/")
+        if len(parts) == 4 and parts[1] == "agents" and parts[3] in ("shortcuts", "terminals"):
+            return self.send_json(fx(f"{parts[3]}_list.json"))
         self.send_json({"detail": "Not Found"}, 404)
 
     def r_POST(self, path, q):
@@ -326,6 +335,12 @@ class H(BaseHTTPRequestHandler):
             d["status"] = "answered"
             d["answer"] = {"value": self.body().get("value"), "answered_by": USER}
             return self.send_json(d)
+        if parts[:2] == ["api", "agents"] and len(parts) == 6:
+            agent, sub, ident, verb = parts[2], parts[3], parts[4], parts[5]
+            if sub == "shortcuts" and verb == "launch":
+                return self.send_json(fx("shortcuts_launch.json"))
+            if sub == "terminals" and verb == "restart":
+                return self.send_json({"ok": True})
         self.send_json({"detail": "Not Found"}, 404)
 
     # ---- SSE ----------------------------------------------------------

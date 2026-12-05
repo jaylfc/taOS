@@ -46,6 +46,19 @@ def register(subparsers) -> None:
     )
     sp.set_defaults(func=_seed_internal)
 
+    tp = verbs.add_parser(
+        "term",
+        help="Open a terminal to an agent (bridges the local tty to its shortcut)",
+    )
+    tp.add_argument("name", help="Agent name or id")
+    tp.add_argument(
+        "--shortcut",
+        type=int,
+        default=0,
+        help="Shortcut index to open (default 0, the container shell)",
+    )
+    tp.set_defaults(func=_term)
+
 
 def _list(args, client):
     return client.get("/api/agents")
@@ -69,3 +82,10 @@ def _mint(args, client):
 
 def _seed_internal(args, client):
     return client.post("/api/agents/registry/seed-internal")
+
+
+def _term(args, client):
+    from tinyagentos.cli.taosctl.term import launch_shortcut, run_terminal
+
+    token = launch_shortcut(client, args.name, args.shortcut)
+    return run_terminal(client.base_url, token, args.name, args.shortcut)
