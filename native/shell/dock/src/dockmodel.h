@@ -13,6 +13,7 @@ struct DockItem {
     QString key;              // desktop id; "app:<app_id>" for a window without an entry; "win:<id>" for a minimised window
     QString desktopId;        // empty when there is no .desktop entry
     QString name, icon, title;
+    QString location;         // per-app location pill (e.g. "host", "dev-apps")
     bool pinned = false, running = false, focused = false, launching = false;
     bool canNewWindow = false;   // a second window can be asked for (an action, or an app that allows several)
     QVector<int> windows;     // every window of the app, minimised ones included, by id
