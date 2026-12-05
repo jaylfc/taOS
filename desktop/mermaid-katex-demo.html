@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>taOS - Mermaid & KaTeX Demo</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css" integrity="sha384-gtYn6NR2O4nK9GUchiQEoY9Lj17m6pGKrc8c+GQ3ynZexKBeqtbPC6C3PcK32b1M" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js" integrity="sha384-5xQ3LNjM9TYMd5kB5M5xRt0WwWn4lRHiScoWTC6fQzR+6XXrYFVBQl" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.css">
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 800px; margin: 2rem; padding: 1rem; }
+    .mermaid { padding: 1rem; background: #f8f9fa; border-radius: 8px; }
+    .katex { font-style: italic; }
+  </style>
+</head>
+<body>
+  <h1>taOS Desktop — Mermaid & KaTeX Integration</h1>
+
+  <!-- Mermaid diagram -->
+  <div class="mermaid">
+    graph TD
+      A[Start] --> B{Decision}
+      B -->|Yes| C[Process 1]
+      B -->|No| D[Process 2]
+      C --> E[End]
+      D --> E
+  </div>
+
+  <!-- KaTeX math -->
+  <p>Inline KaTeX: $\\int_{-\\infty}^{\\infty} e^{-x^2} dx = \\sqrt{\\pi}$</p>
+  <p>Block KaTeX: $$\\sum_{n=0}^{\\infty} \\frac{1}{2^n} = 2$$</p>
+
+  <p>KaTeX with tag: <span class="katex">\\frac{d}{dx}(\\int_{a(x)}^{b(x)} f(x) dx) = f(b(x))\\cdot b'(x) - f(a(x))\\cdot a'(x)</span></p>
+
+  <script>
+    mermaid.initialize({ startOnLoad: true, debug: false });
+  </script>
+</body>
+</html>
