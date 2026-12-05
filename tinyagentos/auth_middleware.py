@@ -896,6 +896,9 @@ def _unauthenticated(path: str, body: dict) -> JSONResponse:
 # getting 401 and the in-app drain never ran. We exempt it ONLY for loopback
 # callers (127.0.0.1 / ::1) so a remote caller still hits the normal auth gate.
 _PREPARE_SHUTDOWN = "/api/system/prepare-shutdown"
+# Start-first controller handover: the old controller hands the listening port
+# to a successor before exiting. Exempted for loopback callers only.
+_HANDOVER = "/api/system/handover"
 
 
 def _is_loopback_client(request: Request) -> bool:
@@ -1364,7 +1367,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # Remote callers fall through to the normal session gate below.
         if (
             request.method == "POST"
-            and path == _PREPARE_SHUTDOWN
+            and path in (_PREPARE_SHUTDOWN, _HANDOVER)
             and _is_loopback_client(request)
             and not _is_browser_cross_site(request)
         ):

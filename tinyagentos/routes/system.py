@@ -107,6 +107,15 @@ async def prepare_shutdown(request: Request):
     return {"status": "ready", "report": report}
 
 
+@router.post("/api/system/drain", dependencies=[Depends(_require_admin_or_loopback)])
+async def drain_controller(request: Request):
+    """Drain the controller: new requests return 503 while in-flight requests
+    finish. Used by start-first controller handover so a successor can take
+    over the port without refusing connections."""
+    request.app.state._draining = True
+    return {"status": "draining"}
+
+
 @router.post("/api/system/restart/prepare", dependencies=[Depends(require_admin)])
 async def prepare_restart(request: Request):
     """Restart just the controller process. Admin or host local token only.
