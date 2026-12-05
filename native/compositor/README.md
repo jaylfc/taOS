@@ -55,6 +55,11 @@ Licence: swayfx and sway are MIT (Copyright 2016-2017 Drew DeVault and contribut
 are MIT. The patch below modifies swayfx and is therefore distributed under swayfx's MIT licence, not
 the AGPL that covers the rest of this tree. See `../THIRD-PARTY.md`.
 
+`patches/scenefx-0.5-musl-always-inline.patch` (applied by `build.sh`, sha256-pinned there) makes scenefx 0.5
+compile on musl (Alpine, postmarketOS): `__always_inline` is a glibc macro and musl never defines it, so
+include/scenefx/types/fx/clipped_region.h and include/types/fx/clipped_region.h fail to build there. The patch adds
+the same guarded definition used by wlroots before the first use in each header. On glibc the guard is a no-op.
+
 `patches/swayfx-0.6.1-minimize-registration.patch` (applied by `build.sh`, sha256-pinned there) fixes a crash in
 swayfx 0.6.1: with `scratchpad_minimize`, the foreign-toplevel minimise listener was registered only if the option
 was on when a window mapped, but removed whenever it was on when the window was destroyed, so a reload that turned
