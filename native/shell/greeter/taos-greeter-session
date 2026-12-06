@@ -16,8 +16,12 @@
 #   TAOS_GREETER_BIN     the binary                                (default /opt/taos/greeter/bin/taos-greeter)
 #   TAOS_DISPLAY_NODE    the display GPU's DRM node                (default /dev/dri/taos-display)
 #   TAOS_GREETER_SOFTWARE=1   software rendering (no GPU needed; for a machine whose GL does not work)
-#   /etc/taos/greeter.env     sourced when present: extra variables for the greeter
+#   TAOS_GREETER_ENV     the env file (default /etc/taos/greeter.env)
+#   /etc/taos/greeter.env     sourced FIRST when present: extra variables for the greeter
 set -u
+# greeter.env first: it may set any variable below, so its values win over the defaults
+envfile=${TAOS_GREETER_ENV:-/etc/taos/greeter.env}
+[ -r "$envfile" ] && . "$envfile"
 prefix=${TAOS_QT_PREFIX:-/opt/taos/qt}
 bin=${TAOS_GREETER_BIN:-/opt/taos/greeter/bin/taos-greeter}
 node=${TAOS_DISPLAY_NODE:-/dev/dri/taos-display}
@@ -31,9 +35,8 @@ if [ ! -x "$bin" ]; then
     echo "taos greeter: $bin is missing" >&2
     exit 1
 fi
-[ -r /etc/taos/greeter.env ] && . /etc/taos/greeter.env
 # After sign-in the session is the KWin desktop.
-selarg="--session-cmd ${TAOS_KWIN_SESSION:-/opt/taos/kwin/bin/taos-kwin-session}"
+kwin_session=${TAOS_KWIN_SESSION:-/opt/taos/kwin/bin/taos-kwin-session}
 
 # The Qt runtime is private to taOS: nothing from the system or a home directory.
 LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -66,6 +69,6 @@ printf '\033[?25l\033[2J\033[3J\033[H' 2>/dev/null || true
 # between the login screen and the desktop.
 if command -v systemd-cat >/dev/null 2>&1 && systemd-cat -t taos-greeter true >/dev/null 2>&1; then
     # -s lets Ctrl+Alt+Fn switch to the text consoles; -d no client-side decorations.
-    exec systemd-cat -t taos-greeter cage -s -d -- "$bin" $selarg "$@"
+    exec systemd-cat -t taos-greeter cage -s -d -- "$bin" --session-cmd "$kwin_session" "$@"
 fi
-exec cage -s -d -- "$bin" $selarg "$@" >/dev/null 2>&1
+exec cage -s -d -- "$bin" --session-cmd "$kwin_session" "$@" >/dev/null 2>&1

@@ -439,3 +439,54 @@ def test_setup_sh_installs_the_kwin_session_without_prompts_or_sway():
     assert "/opt/taos/kwin/bin/taos-kwin-swaybg" in text
     block = text.split("taos-kwin-swaybg ]", 1)[1].split("\nfi", 1)[0]
     assert "|| echo" in block, "a failed wallpaper build must not abort the install"
+
+
+# ---------------------------------------------------------------- review fixes
+
+def test_greeter_env_override_wins_and_session_cmd_stays_one_argument(debs, root, tmp_path):
+    root.install(debs["new"])
+    wrapper = root / "usr/lib/taos/desktop-session/greeter-native"
+    log = tmp_path / "cage.args"
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "cage").write_text(f'#!/bin/sh\nfor a in "$@"; do printf "[%s]" "$a"; done > {log}\nexit 0\n')
+    (bin_ / "cage").chmod(0o755)
+    greeter = tmp_path / "from-env" / "taos-greeter"
+    greeter.parent.mkdir()
+    greeter.write_text("#!/bin/sh\nexit 0\n")
+    greeter.chmod(0o755)
+    envf = tmp_path / "greeter.env"
+    envf.write_text(f'TAOS_GREETER_BIN="{greeter}"\nTAOS_KWIN_SESSION="/opt/with space/session"\n')
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "TAOS_GREETER_ENV": str(envf),
+           "TAOS_DISPLAY_NODE": str(tmp_path / "no-node")}   # TAOS_GREETER_BIN is NOT set: only the env file names it
+    r = subprocess.run(["sh", str(wrapper)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+    assert r.returncode == 0, r.stderr
+    out = log.read_text()
+    assert f"[{greeter}]" in out, out                      # greeter.env set the binary before the existence check
+    assert "[--session-cmd][/opt/with space/session]" in out, out   # one argument, not split at the space
+
+
+def test_only_removes_just_its_own_old_deb_and_fails_when_nothing_matches(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    keep = out / "taos-gpu_0.2.0_all.deb"
+    keep.write_text("other package, must survive")
+    stale = out / "taos-desktop-session_0.0.1_all.deb"
+    stale.write_text("stale")
+    r = subprocess.run(["sh", str(BUILD), "--out", str(out), "--only", "taos-desktop-session"],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    assert r.returncode == 0, r.stderr
+    assert keep.exists() and keep.read_text() == "other package, must survive"
+    assert not stale.exists() and (out / "taos-desktop-session_0.2.0_all.deb").exists()
+    r = subprocess.run(["sh", str(BUILD), "--out", str(out), "--only", "no-such-package"],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    assert r.returncode != 0 and "no-such-package" in r.stderr
+    assert keep.exists()
+
+
+def test_native_workflow_parses_and_pip_is_not_used():
+    yaml = pytest.importorskip("yaml")
+    text = (REPO / ".git" "hub/workflows/native.yml").read_text()
+    wf = yaml.safe_load(text)
+    assert "kwin-component" in wf["jobs"]
+    assert "pip install" not in text.split("kwin-component:")[1].split("\n  rust:")[0]

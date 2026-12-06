@@ -103,9 +103,10 @@ jobs:
         run: |
           native/tests/check-install-desktop.sh
           sh native/shell/notifyd/tests/check-installer-notifyd.sh
-      - name: Session package (real dpkg into a private root: fresh, upgrade from sway, hand-restored)
+      - name: "Session package (real dpkg into a private root: fresh, upgrade from sway, hand-restored)"
         run: |
-          python3 -m pip install --quiet pytest
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pytest python3-yaml
           python3 -m pytest tests/test_distro_*.py -q -p no:cacheprovider
 
   rust:

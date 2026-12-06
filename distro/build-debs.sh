@@ -23,12 +23,16 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/taos-debs.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-rm -f "$out"/*.deb
+matched=0
+[ -n "$only" ] || rm -f "$out"/*.deb
 for pkg in "$here"/packages/*/; do
     name=$(sed -n 's/^Package: //p' "$pkg/DEBIAN/control")
     if [ -n "$only" ]; then
         case " $only " in *" $name "*) ;; *) continue ;; esac
     fi
+    matched=1
+    # with --only, only this package's own older debs go; other packages' debs stay
+    [ -z "$only" ] || rm -f "$out/${name}"_*.deb
     ver=$(sed -n 's/^Version: //p' "$pkg/DEBIAN/control")
     arch=$(sed -n 's/^Architecture: //p' "$pkg/DEBIAN/control")
     stage="$work/$name"
@@ -41,3 +45,7 @@ for pkg in "$here"/packages/*/; do
     dpkg-deb --root-owner-group --build "$stage" "$out/${name}_${ver}_${arch}.deb" >/dev/null
     echo "$out/${name}_${ver}_${arch}.deb"
 done
+if [ -n "$only" ] && [ "$matched" -eq 0 ]; then
+    echo "build-debs.sh: --only matched no package:$only" >&2
+    exit 1
+fi
