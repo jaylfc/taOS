@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import socket
-import subprocess
 from contextlib import closing
 from pathlib import Path
 
@@ -109,10 +108,21 @@ def _write_ip_local_reserved_ports_dropin(pool_start: int, pool_end: int) -> Non
     except (OSError, PermissionError):
         existing = ""
 
-    # Parse existing entries (comma-separated ports/ranges).
+    # Parse existing entries.  The drop-in uses sysctl.d syntax:
+    #     net.ipv4.ip_local_reserved_ports = <comma-separated ports/ranges>
+    # Be tolerant of a bare comma-separated list (legacy format) too.
     existing_entries: list[str] = []
     if existing:
-        existing_entries = [e.strip() for e in existing.split(",") if e.strip()]
+        for line in existing.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            value = line
+            if "=" in line:
+                value = line.split("=", 1)[1]
+            existing_entries.extend(
+                e.strip() for e in value.split(",") if e.strip()
+            )
 
     # Add our pool range as "start-end".
     pool_range = f"{pool_start}-{pool_end - 1}"
@@ -130,7 +140,8 @@ def _write_ip_local_reserved_ports_dropin(pool_start: int, pool_end: int) -> Non
             seen.add(entry)
             merged.append(entry)
 
-    new_content = ",".join(merged)
+    value = ",".join(merged)
+    new_content = f"net.ipv4.ip_local_reserved_ports = {value}"
     dropin_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         dropin_path.write_text(new_content + "\n")

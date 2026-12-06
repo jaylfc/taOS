@@ -7,9 +7,8 @@ import socket
 import subprocess
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
 
-from tinyagentos.installers.port_allocator import RESERVED_PORTS, _POOL_START, _POOL_END, POPULAR_DEFAULT_PORTS
+from tinyagentos.installers.port_allocator import _POOL_END, _POOL_START, POPULAR_DEFAULT_PORTS, RESERVED_PORTS
 
 logger = logging.getLogger(__name__)
 

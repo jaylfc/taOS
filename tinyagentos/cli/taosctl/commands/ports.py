@@ -9,6 +9,7 @@ from __future__ import annotations
 import subprocess
 import json
 import socket
+import sqlite3
 
 from tinyagentos.installers.port_allocator import RESERVED_PORTS, _POOL_START, _POOL_END, POPULAR_DEFAULT_PORTS
 
@@ -188,6 +189,40 @@ def _audit(args, client):
                     )
             except Exception:
                 pass
+    except Exception:
+        pass
+
+    # --- Port registry entries outside the pool (kept working, move later) ---
+    try:
+        db_path = args.client._data_dir / "port_registry.db" if hasattr(args.client, "_data_dir") else "data/port_registry.db"
+        conn = sqlite3.connect(str(db_path))
+        try:
+            for row in conn.execute(
+                "SELECT app_service_id, port, owner, purpose FROM port_registry"
+            ):
+                port = int(row[1])
+                if port < _POOL_START or port >= _POOL_END:
+                    findings.append(
+                        {
+                            "port": port,
+                            "app_service_id": row[0],
+                            "owner": row[2],
+                            "purpose": row[3],
+                            "is_reserved": False,
+                            "is_popular_default": False,
+                            "suggested_pool_port": _find_suggested_pool_port(port),
+                            "outside_pool": True,
+                            "status": "outside pool, move later",
+                            "classification": "outside pool, move later",
+                            "recommendation": "outside pool, move later",
+                            "note": "outside pool, move later",
+                            "message": "outside pool, move later",
+                            "action": "outside pool, move later",
+                            "audit_status": "outside pool, move later",
+                        }
+                    )
+        finally:
+            conn.close()
     except Exception:
         pass
 

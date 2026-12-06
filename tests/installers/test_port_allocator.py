@@ -5,9 +5,9 @@ from tinyagentos.installers.base import AppInstaller
 from tinyagentos.installers.docker_installer import DockerInstaller
 from tinyagentos.installers.lxc_installer import LXCInstaller
 from tinyagentos.installers.port_allocator import (
-    RESERVED_PORTS,
     _POOL_END,
     _POOL_START,
+    RESERVED_PORTS,
     allocate_host_port,
 )
 
@@ -178,3 +178,28 @@ class TestLxcUsesCentralizedAllocator:
     def test_installer_class_available(self):
         """LXCInstaller is a proper AppInstaller subclass (class hierarchy regression check)."""
         assert issubclass(LXCInstaller, AppInstaller)
+
+
+class TestDropinSysctlSyntax:
+    def test_writes_valid_sysctl_d_syntax(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        import tinyagentos.installers.port_allocator as pa
+
+        fake = tmp_path / "taos-ports.conf"
+        monkeypatch.setattr(pa, "Path", lambda p: fake if p == "/etc/sysctl.d/taos-ports.conf" else Path(p))
+
+        pa._write_ip_local_reserved_ports_dropin(30000, 32768)
+        assert fake.read_text() == "net.ipv4.ip_local_reserved_ports = 30000-32767\n"
+
+    def test_merges_existing_sysctl_format(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        import tinyagentos.installers.port_allocator as pa
+
+        fake = tmp_path / "taos-ports.conf"
+        fake.write_text("net.ipv4.ip_local_reserved_ports = 8080,9090\n")
+        monkeypatch.setattr(pa, "Path", lambda p: fake if p == "/etc/sysctl.d/taos-ports.conf" else Path(p))
+
+        pa._write_ip_local_reserved_ports_dropin(30000, 32768)
+        assert fake.read_text() == "net.ipv4.ip_local_reserved_ports = 8080,9090,30000-32767\n"
