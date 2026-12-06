@@ -7,148 +7,29 @@ to end.
 """
 from __future__ import annotations
 
-import secrets
 import time
-from pathlib import Path
-from typing import Any
 
-import httpx
 import pytest
 import pytest_asyncio
-from helpers.two_nodes import close_node, make_node, node_env
-from httpx import ASGITransport, AsyncClient
-from taos_test_csrf import csrf_event_hooks
-
-
-class _MeshTransport(httpx.AsyncBaseTransport):
-    """Route http://node-a, http://node-b, http://node-c to real ASGI apps."""
-
-    def __init__(self, nodes: dict[str, Any]) -> None:
-        self._transports = {
-            host: ASGITransport(app=node.asgi) for host, node in nodes.items()
-        }
-        self.offline: set[str] = set()
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        host = request.url.host or ""
-        if host in self.offline:
-            raise httpx.ConnectError(f"simulated offline peer: {host}")
-        transport = self._transports.get(host)
-        if transport is None:
-            raise httpx.ConnectError(f"unknown peer host: {host}")
-        return await transport.handle_async_request(request)
-
-
-async def _init_node_full(name: str, data_dir: Path):
-    node = await make_node(name, data_dir)
-    for attr in ("notifications", "device_link", "auth_requests", "agent_scope_requests"):
-        store = getattr(node.app.state, attr, None)
-        if store is not None and getattr(store, "_db", None) is None:
-            await store.init()
-    auth = node.app.state.auth
-    with node_env(node.data_dir):
-        auth.setup_user("admin", "Owner", "", "testpass")
-        rec = auth.find_user("admin")
-        assert rec is not None
-        node.owner_user_id = rec["id"]
-        node.session_cookie = auth.create_session(user_id=rec["id"], long_lived=True)
-    return node
-
-
-def _admin_client(node) -> AsyncClient:
-    return AsyncClient(
-        transport=ASGITransport(app=node.asgi),
-        base_url=f"http://{node.name}",
-        cookies={"taos_session": node.session_cookie},
-        event_hooks=csrf_event_hooks(),
-    )
-
-
-async def _close_node_full(node) -> None:
-    for attr in ("device_link", "notifications", "auth_requests", "agent_scope_requests"):
-        store = getattr(node.app.state, attr, None)
-        if store is not None and getattr(store, "_db", None) is not None:
-            await store.close()
-    await close_node(node)
+from helpers.device_link_harness import admin_client as _admin_client
+from helpers.device_link_harness import close_mesh, link, make_mesh
 
 
 @pytest_asyncio.fixture
 async def three_nodes(tmp_path):
-    a = await _init_node_full("node-a", tmp_path / "a")
-    b = await _init_node_full("node-b", tmp_path / "b")
-    c = await _init_node_full("node-c", tmp_path / "c")
-    nodes = {"node-a": a, "node-b": b, "node-c": c}
-    mesh = _MeshTransport(nodes)
-    http_client = httpx.AsyncClient(transport=mesh)
-    for n in (a, b, c):
-        dl = getattr(n.app.state, "device_link", None)
-        if dl is not None:
-            dl.set_http_client(http_client)
+    nodes, mesh, http_client = await make_mesh(tmp_path)
     try:
-        yield a, b, c, mesh
+        yield (*nodes, mesh)
     finally:
-        await http_client.aclose()
-        for n in (a, b, c):
-            await _close_node_full(n)
+        await close_mesh(nodes, http_client)
 
 
 async def _pair(origin, peer, *, opt_in_both: bool = True):
-    """Pair *origin* and *peer* via Settings API using real exported link identities."""
-    async with _admin_client(origin) as ca, _admin_client(peer) as cb:
-        ra = await ca.get("/api/settings/device-link/identity")
-        rb = await cb.get("/api/settings/device-link/identity")
-        assert ra.status_code == 200, f"expected 200, got {ra.status_code}: {ra.text}"
-        assert rb.status_code == 200, f"expected 200, got {rb.status_code}: {rb.text}"
-        ida, idb = ra.json(), rb.json()
-
-        shared_ab = f"dl-tok-{secrets.token_hex(16)}"
-        shared_ba = f"dl-tok-{secrets.token_hex(16)}"
-
-        r1 = await ca.post(
-            "/api/settings/device-link/peers",
-            json={
-                "peer_did": idb["device_id"],
-                "name": peer.name,
-                "base_url": f"http://{peer.name}",
-                "pubkey_pem": idb["pubkey_pem"],
-                "inbound_token": shared_ba,
-                "outbound_token": shared_ab,
-                "local_user_id": origin.owner_user_id,
-            },
-        )
-        assert r1.status_code == 201, r1.text
-        assert r1.json()["send_enabled"] is False
-        assert r1.json()["receive_enabled"] is False
-
-        r2 = await cb.post(
-            "/api/settings/device-link/peers",
-            json={
-                "peer_did": ida["device_id"],
-                "name": origin.name,
-                "base_url": f"http://{origin.name}",
-                "pubkey_pem": ida["pubkey_pem"],
-                "inbound_token": shared_ab,
-                "outbound_token": shared_ba,
-                "local_user_id": peer.owner_user_id,
-            },
-        )
-        assert r2.status_code == 201, r2.text
-        assert r2.json()["send_enabled"] is False
-        assert r2.json()["receive_enabled"] is False
-
-        if opt_in_both:
-            t1 = await ca.patch(
-                f"/api/settings/device-link/peers/{idb['device_id']}",
-                json={"send_enabled": True, "receive_enabled": True},
-            )
-            assert t1.status_code == 200, t1.text
-            t2 = await cb.patch(
-                f"/api/settings/device-link/peers/{ida['device_id']}",
-                json={"send_enabled": True, "receive_enabled": True},
-            )
-            assert t2.status_code == 200, t2.text
-
-        return ida["device_id"], idb["device_id"], shared_ab, shared_ba
+    """Link *origin* and *peer* with a bundle; return dids and the two bearer tokens."""
+    a_did, b_did = await link(origin, peer, send=opt_in_both, receive=opt_in_both)
+    ab = (await origin.app.state.device_link._get_peer_raw(b_did))["outbound_token"]
+    ba = (await peer.app.state.device_link._get_peer_raw(a_did))["outbound_token"]
+    return a_did, b_did, ab, ba
 
 
 @pytest.mark.asyncio
@@ -271,7 +152,7 @@ async def test_offline_peer_receives_on_reconnect(three_nodes):
     a, b, _c, mesh = three_nodes
     await _pair(a, b, opt_in_both=True)
 
-    mesh.offline.add("node-b")
+    mesh.offline.add("node-b.ts.net")
     await a.app.state.notifications.add(
         title="Queued while offline",
         message="Should arrive after reconnect",
@@ -284,7 +165,7 @@ async def test_offline_peer_receives_on_reconnect(three_nodes):
 
     assert await b.app.state.notifications.list(user_id=b.owner_user_id) == []
 
-    mesh.offline.discard("node-b")
+    mesh.offline.discard("node-b.ts.net")
     async with _admin_client(a) as ca:
         await ca.post("/api/settings/device-link/flush")
 
@@ -300,6 +181,7 @@ async def test_refusals_wrong_token_toggle_off_bad_sig_never_revokes_and_domain_
 
     env = a.app.state.device_link.sign_envelope(
         domain="taos-device-link-notifications-v1",
+        recipient_did=b.app.state.device_link.device_id,
         payload={
             "origin_did": a_did,
             "items": [
@@ -350,6 +232,7 @@ async def test_refusals_wrong_token_toggle_off_bad_sig_never_revokes_and_domain_
         # Wrong domain separator -> 403.
         wrong_dom = a.app.state.device_link.sign_envelope(
             domain="taos-device-link-notifications-state-v1",
+            recipient_did=b.app.state.device_link.device_id,
             payload={"origin_did": a_did, "items": []},
         )
         r_dom = await cb.post(
@@ -362,6 +245,7 @@ async def test_refusals_wrong_token_toggle_off_bad_sig_never_revokes_and_domain_
         # Peer is STILL active after bad signature: valid envelope succeeds.
         good_env = a.app.state.device_link.sign_envelope(
             domain="taos-device-link-notifications-v1",
+            recipient_did=b.app.state.device_link.device_id,
             payload={
                 "origin_did": a_did,
                 "items": [
@@ -394,6 +278,7 @@ async def test_refusals_wrong_token_toggle_off_bad_sig_never_revokes_and_domain_
         # Dedupe: a fresh signed envelope with the same (origin_did, origin_id) does not duplicate.
         dup_env = a.app.state.device_link.sign_envelope(
             domain="taos-device-link-notifications-v1",
+            recipient_did=b.app.state.device_link.device_id,
             payload={
                 "origin_did": a_did,
                 "items": [

@@ -80,7 +80,9 @@ def bearer_client(node, token: str) -> AsyncClient:
 async def agent_token(node, name: str = "gate-agent") -> str:
     """A per-agent local token bound to a registry agent owned by the node owner."""
     registry = node.app.state.agent_registry
-    rec = await registry.register(framework="none", display_name=name, user_id=node.owner_user_id)
+    if getattr(registry, "_db", None) is None:
+        await registry.init()
+    rec =await registry.register(framework="none", display_name=name, user_id=node.owner_user_id)
     node.app.state.config.agents.append(
         {"name": name, "host": "", "qmd_index": name, "registry_canonical_id": rec["canonical_id"]}
     )

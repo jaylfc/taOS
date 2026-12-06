@@ -3378,3 +3378,7 @@ change carry no expiry and keep working; they gain one at their next renewal.
 Each agent may use its own memory shelf (the name it is deployed under) and no
 other. A person can read an agent they own by opting in with
 `PUT /api/agents/{name}/memory-read` (and withdraw with `DELETE`).
+
+## Device link (controller-to-controller mirroring)
+
+Link management (`/api/settings/device-link/*`) is a person-only surface: it needs a signed-in owner session. Per-agent local tokens, the host local token, registry tokens and device bearers get 403 on every route, so an agent has no path to create, enable, repoint or remove a link. Details, the link-bundle flow and the wire routes are in [docs/device-link.md](device-link.md).
