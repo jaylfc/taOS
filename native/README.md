@@ -1,13 +1,16 @@
 # taOS native client
 
-A Cargo workspace for the native (Rust) side of taOS. For now it holds one
-crate.
+A Cargo workspace for the native (Rust) side of taOS. It holds seven crates.
 
 | Crate | What it is |
 |---|---|
 | `taos-client` | The shared, GUI-toolkit-independent client for the Python controller: REST, SSE, session sign-in. Every native app and the native shell use it. |
 | `taos-stream` | The desktop streaming engine: a phone-sized virtual output as H.264 plus Opus over WebRTC, paired with taos-input's device keys, always restored. See [`stream/README.md`](stream/README.md). Built with `--features media` (needs the GStreamer development packages). |
 | `taos-client-ffi` | A small C ABI over `taos-client` (header `taos-client-ffi/include/taos_client.h`) for the Qt layer. |
+| `taos-input` | The input engine: a phone on the home network becomes the desktop's trackpad and keyboard. See [`input/README.md`](input/README.md). |
+| `taos-cast` | Casts the desktop to a TV (AirPlay through tvpipe) and always puts the monitor back. See [`cast/README.md`](cast/README.md). |
+| `taos-mesh` | The mesh radio engine: Meshtastic and MeshCore drivers, radio identities, grants, local API and CLI. |
+| `taos-firmware` | Firmware library and guarded flasher for the mesh boards. See [`firmware/README.md`](firmware/README.md). |
 
 The Qt (QML + C++) layer on top is in [`qt/`](qt/README.md); the fake controller
 the tests use is `testing/fake_controller.py`.
