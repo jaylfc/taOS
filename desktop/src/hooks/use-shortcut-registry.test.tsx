@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
@@ -202,5 +202,58 @@ describe("shortcut registration", () => {
     const all = shortcutsRef!.getAll();
     expect(all).toHaveLength(1);
     expect(all[0].scope).toBe("system");
+  });
+});
+
+describe("shortcuts while typing in a text field", () => {
+  function renderWithMaximizeShortcuts(field: ReactNode) {
+    const maximize = vi.fn();
+    const closeOverlay = vi.fn();
+    render(
+      <ShortcutProvider>
+        <ShortcutRegistrar combo="Ctrl+F" action={maximize} label="Maximize/restore focused window" />
+        <ShortcutRegistrar combo="Escape" action={closeOverlay} label="Close overlay" scope="overlay" />
+        {field}
+      </ShortcutProvider>
+    );
+    return { maximize, closeOverlay };
+  }
+
+  it.each([
+    ["input", <input data-testid="field" />],
+    ["textarea", <textarea data-testid="field" />],
+    ["select", <select data-testid="field"><option>a</option></select>],
+    ["contenteditable", <div data-testid="field" contentEditable>text</div>],
+    ["contenteditable descendant", <div data-testid="field" contentEditable><span>text</span></div>],
+  ])("does not fire a combo pressed in a %s", (_name, field) => {
+    const { maximize } = renderWithMaximizeShortcuts(field);
+    const el = screen.getByTestId("field");
+    el.focus();
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(maximize).not.toHaveBeenCalled();
+  });
+
+  it("leaves the browser default alone while typing in a field", () => {
+    renderWithMaximizeShortcuts(<input data-testid="field" />);
+    const el = screen.getByTestId("field");
+    const event = new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true });
+    el.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("fires the combo when the event does not come from a field", () => {
+    const { maximize } = renderWithMaximizeShortcuts(<div data-testid="field">window</div>);
+    const el = screen.getByTestId("field");
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(maximize).toHaveBeenCalledTimes(1);
+  });
+
+  it("still fires Escape pressed in a field", () => {
+    const { maximize, closeOverlay } = renderWithMaximizeShortcuts(<textarea data-testid="field" />);
+    const el = screen.getByTestId("field");
+    el.focus();
+    fireEvent.keyDown(el, { key: "Escape" });
+    expect(closeOverlay).toHaveBeenCalledTimes(1);
+    expect(maximize).not.toHaveBeenCalled();
   });
 });
