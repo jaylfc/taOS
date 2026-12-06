@@ -251,6 +251,26 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return titleEdit->property("text").toString() == u"Their second title"_s; }));
     }
 
+
+    void switching_cards_while_editing_leaves_edit_mode()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(ready(w));
+        QObject *e = engineOf(w);
+        QObject *m = e->property("readyModel").value<QObject *>();
+        QString a, b;
+        QMetaObject::invokeMethod(m, "idAt", Q_RETURN_ARG(QString, a), Q_ARG(int, 0));
+        QMetaObject::invokeMethod(m, "idAt", Q_RETURN_ARG(QString, b), Q_ARG(int, 1));
+        QMetaObject::invokeMethod(e, "selectCard", Q_ARG(QString, a));
+        QQuickItem *edit = nullptr;
+        QVERIFY(waitFor([&] { edit = byName(w, u"editButton"_s); return edit && edit->isVisible(); }));
+        clickItem(w, edit);
+        auto *titleEdit = byName(w, u"titleEdit"_s);
+        QVERIFY(waitFor([&] { return titleEdit->isVisible(); }));
+        QMetaObject::invokeMethod(e, "selectCard", Q_ARG(QString, b)); // another card, found stays true
+        QVERIFY(waitFor([&] { return !titleEdit->isVisible(); }));
+    }
     void states_unreachable_with_and_without_cache()
     {
         // without a cache: the state card with a way to try again, never a form

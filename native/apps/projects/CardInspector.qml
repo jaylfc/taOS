@@ -24,7 +24,9 @@ Inspector {
     title: found ? card.title : ""
 
     onCloseRequested: { root.editing = false; engine.clearSelection() }
-    onCardChanged: if (!found) editing = false
+    // another card (or none) is shown: nothing of the edit in progress may carry over to it
+    readonly property string shownId: found ? card.id : ""
+    onShownIdChanged: { editing = false; conflict = false }
 
     Connections {
         target: root.engine

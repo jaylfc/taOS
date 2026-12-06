@@ -100,7 +100,7 @@ Item {
                         visible: root.engine.activeFilterCount > 0
                         anchors { right: parent.right; top: parent.top; rightMargin: 2; topMargin: 4 }
                         width: 16; height: 16; radius: 8; color: Look.accent
-                        TaosText { anchors.centerIn: parent; text: root.engine.activeFilterCount; color: Look.accentText; font.pixelSize: 10; font.weight: Font.Bold }
+                        TaosText { anchors.centerIn: parent; text: root.engine.activeFilterCount; color: Look.accentText; font.pixelSize: Look.caption; font.weight: Font.Bold }
                     }
                 }
             }

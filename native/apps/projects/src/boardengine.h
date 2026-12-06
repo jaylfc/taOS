@@ -109,7 +109,7 @@ public:
     bool stale() const { return m_stale; }
     QString staleSince() const;
     QString errorText() const { return m_error; }
-    bool actionsEnabled() const { return !m_stale && (m_state == QLatin1String("ready") || m_state == QLatin1String("empty")); }
+    bool actionsEnabled() const { return !m_stale && m_loaded && (m_state == QLatin1String("ready") || m_state == QLatin1String("empty")); }
     int changedAway() const { return m_changedAway; }
     int readyCount() const { return m_counts[0]; }
     int progressCount() const { return m_counts[1]; }
@@ -228,7 +228,8 @@ private:
     void rebuild();
     void updateChoices();
     void setActionError(const QString &e);
-    void runOps(const QString &id, const QList<Op> &ops, int at, const Card &original);
+    void runOps(const QString &id, const QList<Op> &ops, int at, const Card &confirmed, int gen);
+    void noteRemoteEdit(const Card &before, const Card &after);
     void rollback(const QString &id, const Card &original, const Taos::Error &e);
     QString display(const QString &actor) const;
     QString projectOf(const QString &cardId) const;
@@ -274,6 +275,7 @@ private:
     QString m_wantProject, m_wantCard;
     QStringList m_flags;
     bool m_loaded = false;
+    int m_gen = 0;   ///< bumped on every project switch: replies of an older project are dropped
 };
 
 } // namespace Taos::ProjectsApp
