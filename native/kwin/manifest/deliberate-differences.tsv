@@ -5,3 +5,9 @@ bin/taos-kwin-swaybg	built	compiled binary, never committed: swaybg/build.sh bui
 bin/taos-session-select	omitted	chose between sway and KWin; the greeter wrapper starts taos-kwin-session directly (spec 4)
 session-bin/taos-session-select	omitted	link to the omitted selector
 session-bin/taos-kwin-bridge	link	the host held a second byte-identical copy of the bridge; one copy in the repo, linked here
+share/plasma/shells/org.taos.mobileshell/metadata.json	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
+share/plasma/shells/org.taos.mobileshell/contents/lockscreen/LockScreen.qml	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
+share/plasma/shells/org.taos.mobileshell/contents/lockscreen/Keypad.qml	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
+share/plasma/shells/org.taos.mobileshell/contents/lockscreen/Glyph.qml	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
+share/plasma/shells/org.taos.mobileshell/contents/lockscreen/icons.js	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
+share/profiles/mobile/plasmashellrc	added	mobile profile: selects the phone lock package; kept out of share/defaults so the desktop seeder never applies it
