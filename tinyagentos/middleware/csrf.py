@@ -313,7 +313,10 @@ def verify_csrf(conn: HTTPConnection) -> None:
             auth_mgr = conn.app.state.auth
         except (KeyError, AttributeError):
             auth_mgr = None
-        if auth_mgr is not None and auth_mgr.validate_session(
+        # Reuse previously validated session from AuthMiddleware if available
+        if getattr(conn.state, "user_id", None) is not None:
+            pass  # session already validated, skip re-reading store
+        elif auth_mgr is not None and auth_mgr.validate_session(
             session_token, conn.headers.get("user-agent")
         ) is None:
             conn.state.clear_stale_session = True

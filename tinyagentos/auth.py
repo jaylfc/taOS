@@ -72,20 +72,37 @@ class _PersistentSessions:
 
     Thread-safe: all mutating operations (set, delete, pop) are protected by a
     lock to prevent lost updates from concurrent read-modify-write cycles.
+
+    Cache: parsed sessions dict is keyed by (st_mtime_ns, st_size, st_ino) and
+    invalidated on local writes, logout, and session revocation.  Reloads
+    automatically if the file changes externally.
     """
 
     def __init__(self, path: Path):
         self._path = path
         self._lock = threading.Lock()
+        self._cache_key: tuple | None = None
+        self._cached_data: dict | None = None
+
+    def _stat_file(self) -> tuple[int, int, int]:
+        st = self._path.stat()
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
 
     def _load(self) -> dict:
         if not self._path.exists():
+            self._cache_key = None
+            self._cached_data = {}
             return {}
+        key = self._stat_file()
+        if self._cache_key == key and self._cached_data is not None:
+            return self._cached_data
         try:
             data = json.loads(self._path.read_text())
         except (json.JSONDecodeError, OSError):
-            return {}
+            data = {}
         self._prune_expired(data)
+        self._cache_key = key
+        self._cached_data = data
         return data
 
     def _save(self, data: dict) -> None:
@@ -113,12 +130,14 @@ class _PersistentSessions:
             data = self._load()
             data[key] = value
             self._save(data)
+            self._cache_key = None  # invalidate cache after write
 
     def __delitem__(self, key: str) -> None:
         with self._lock:
             data = self._load()
             del data[key]
             self._save(data)
+            self._cache_key = None  # invalidate cache after write
 
     def __contains__(self, key: object) -> bool:
         return key in self._load()
@@ -134,6 +153,7 @@ class _PersistentSessions:
             data = self._load()
             result = data.pop(key, *args)
             self._save(data)
+            self._cache_key = None  # invalidate cache after write
             return result
 
     def items(self):
@@ -160,6 +180,7 @@ class _PersistentSessions:
                 for token in owned[: max(0, len(owned) - limit)]:
                     del data[token]
             self._save(data)
+            self._cache_key = None  # invalidate cache after write
 
 
 def hash_password(password: str, salt: str = "") -> str:
