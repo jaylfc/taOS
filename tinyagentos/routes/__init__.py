@@ -558,5 +558,8 @@ def register_all_routers(app):
     from tinyagentos.routes.peer import handshake_router as peer_handshake_router
     app.include_router(peer_handshake_router)  # CSRF-exempt: signature-authenticated, no cookie
 
+    from tinyagentos.routes.device_link import router as device_link_router
+    app.include_router(device_link_router)  # device-link v1 notifications + state sync
+
     from tinyagentos.routes.council import router as council_router
     app.include_router(council_router, dependencies=_csrf)

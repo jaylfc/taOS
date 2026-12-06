@@ -628,6 +628,51 @@ async def toggle_notification_pref(request: Request, event_type: str):
     return {"status": "updated", "event_type": event_type, "muted": muted}
 
 
+@router.get("/api/settings/mirroring-status")
+async def get_mirroring_status(request: Request):
+    """Return mirroring enabled status for the current user."""
+    user_id = str(getattr(request.state, "user_id", "") or "")
+    if not user_id:
+        return JSONResponse(
+            {"error": "Authentication required"}, status_code=401
+        )
+    notif_store = request.app.state.notifications
+    pref = await notif_store._get_mirror_pref(user_id)
+    return {"mirroring_enabled": pref.get("mirroring_enabled", False)}
+
+
+@router.put("/api/settings/mirroring-toggle")
+async def toggle_mirroring(request: Request):
+    """Toggle mirroring on or off for the current user."""
+    body = await request.json()
+    enabled = body.get("enabled", False)
+    user_id = str(getattr(request.state, "user_id", "") or "")
+    if not user_id:
+        return JSONResponse(
+            {"error": "Authentication required"}, status_code=401
+        )
+    notif_store = request.app.state.notifications
+    # Upsert the mirroring pref with the enabled flag
+    await notif_store.set_event_pref(
+        user_id,
+        "mirroring",
+        muted=None,
+        style=None,
+        show_centre=None,
+    )
+    # The set_event_pref with no specific fields just reads current prefs,
+    # but we need to actually write the mirroring_enabled flag.
+    # We'll use a direct DB update instead.
+    await notif_store._db.execute(
+        "INSERT INTO notification_prefs (user_id, event_type, muted, style, show_centre, mirroring_enabled) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(user_id, event_type) DO UPDATE SET mirroring_enabled = excluded.mirroring_enabled",
+        (user_id, "mirroring", 0 if not enabled else 1, "banner", 1, 1 if enabled else 0),
+    )
+    await notif_store._db.commit()
+    return {"status": "updated", "mirroring_enabled": bool(enabled)}
+
+
 @router.get("/api/settings/container-runtime")
 async def get_container_runtime(request: Request):
     """Return container runtime status."""

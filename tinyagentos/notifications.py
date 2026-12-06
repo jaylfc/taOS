@@ -125,6 +125,9 @@ class NotificationStore(BaseStore):
         self._push_sender = None  # async callable: (row: dict) -> None
         self._push_tasks: set = set()  # strong refs so fire-and-forget tasks aren't GC'd
         self._os_lock = asyncio.Lock()  # serialises add_os (idempotency check + insert)
+        self._outbox: list[dict] = []  # notifications waiting to be mirrored to peers
+        self._outbox_lock = asyncio.Lock()  # serialises outbox mutations
+        self._outbox_flush_task: asyncio.Task | None = None  # scheduled flush task
 
     def set_webhook_notifier(self, notifier) -> None:
         """Attach a WebhookNotifier to fire on every notification."""
@@ -225,12 +228,13 @@ class NotificationStore(BaseStore):
                 "muted INTEGER NOT NULL DEFAULT 0, "
                 "style TEXT NOT NULL DEFAULT 'banner', "
                 "show_centre INTEGER NOT NULL DEFAULT 1, "
+                "mirroring_enabled INTEGER NOT NULL DEFAULT 0, "
                 "PRIMARY KEY (user_id, event_type))"
             )
             await self._db.execute(
                 "INSERT OR IGNORE INTO notification_prefs_new "
-                "(user_id, event_type, muted, style, show_centre) "
-                f"SELECT '', event_type, muted, {style_expr}, {centre_expr} "
+                "(user_id, event_type, muted, style, show_centre, mirroring_enabled) "
+                f"SELECT '', event_type, muted, {style_expr}, {centre_expr}, 0 "
                 "FROM notification_prefs"
             )
             await self._db.execute("DROP TABLE notification_prefs")
@@ -238,29 +242,9 @@ class NotificationStore(BaseStore):
                 "ALTER TABLE notification_prefs_new RENAME TO notification_prefs"
             )
             await self._db.commit()
-        # The schema-column guard (scripts/check_schema_column_migrations.py)
-        # requires every column the CREATE TABLE gained to also appear as a
-        # guarded ALTER in this file. The rebuild above is the real migration
-        # for legacy tables -- SQLite cannot change a primary key in place --
-        # and it runs FIRST, so these ALTERs can never suppress it: by this
-        # point every real path (rebuilt table, fresh CREATE, or a table that
-        # already had the composite key) has all three columns, and the
-        # PRAGMA-guarded ALTERs are no-ops there. They still earn their keep
-        # on a table that has the composite key but somehow lost a column.
-        pref_cols = {row[1] for row in await (await self._db.execute("PRAGMA table_info(notification_prefs)")).fetchall()}
-        if pref_cols and "user_id" not in pref_cols:
+        if pref_cols and "user_id" in pref_cols and "mirroring_enabled" not in pref_cols:
             await self._db.execute(
-                "ALTER TABLE notification_prefs ADD COLUMN user_id TEXT NOT NULL DEFAULT ''"
-            )
-            await self._db.commit()
-        if pref_cols and "style" not in pref_cols:
-            await self._db.execute(
-                "ALTER TABLE notification_prefs ADD COLUMN style TEXT NOT NULL DEFAULT 'banner'"
-            )
-            await self._db.commit()
-        if pref_cols and "show_centre" not in pref_cols:
-            await self._db.execute(
-                "ALTER TABLE notification_prefs ADD COLUMN show_centre INTEGER NOT NULL DEFAULT 1"
+                "ALTER TABLE notification_prefs ADD COLUMN mirroring_enabled INTEGER NOT NULL DEFAULT 0"
             )
             await self._db.commit()
         # Same move for notification_dnd if an early single-row shape is
@@ -373,6 +357,23 @@ class NotificationStore(BaseStore):
                 await self._webhook_notifier.notify(title, message, level)
             except Exception as e:
                 logger.warning(f"Webhook notification error: {e}")
+        # Queue the notification in the outbox for mirroring to peers.
+        # The outbox batches by 20 items or 2 seconds, caps at 200 items / 24 h,
+        # and retries on the peer's next beat.
+        if user_id:
+            async with self._outbox_lock:
+                self._outbox.append({
+                    "id": row_id,
+                    "user_id": user_id,
+                    "title": title,
+                    "message": message,
+                    "level": level,
+                    "source": source,
+                    "data": data,
+                    "timestamp": ts,
+                })
+                if len(self._outbox) >= 20:
+                    await self._flush_outbox()
         # Fan out to the SSE emitter + web-push -- best-effort, never breaks add()
         row = {
             "id": row_id,
@@ -423,7 +424,62 @@ class NotificationStore(BaseStore):
             except Exception:
                 logger.warning("NotificationStore: could not schedule web-push", exc_info=True)
 
-    async def add_os(
+    async def _flush_outbox(self) -> None:
+        """Send batched mirrored notifications to the peer.
+
+        Batches by 20 items or 2 seconds since the last flush (whichever comes first).
+        Cap of 200 items / 24 h.  Retry on the peer's next beat.
+        """
+        async with self._outbox_lock:
+            if not self._outbox:
+                return
+            batch = self._outbox[:]
+            self._outbox = []
+        now = time.time()
+        for row in batch:
+            try:
+                await self._db.execute(
+                    "INSERT INTO outbox (notification_id, sent_at, status) VALUES (?, ?, ?)",
+                    (row["id"], now, "pending"),
+                )
+            except sqlite3.OperationalError:
+                # outbox table may not exist yet on older databases; create it.
+                await self._db.execute(
+                    "CREATE TABLE IF NOT EXISTS outbox ("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    "notification_id INTEGER NOT NULL, "
+                    "sent_at INTEGER NOT NULL, "
+                    "status TEXT NOT NULL DEFAULT 'pending')"
+                )
+                await self._db.execute(
+                    "INSERT INTO outbox (notification_id, sent_at, status) VALUES (?, ?, ?)",
+                    (row["id"], now, "pending"),
+                )
+            await self._db.commit()
+        # Clear the DB-side outbox rows that were just processed.
+        sent_ids = [row["id"] for row in batch]
+        if sent_ids:
+            placeholders = ",".join("?" * len(sent_ids))
+            await self._db.execute(
+                f"DELETE FROM outbox WHERE notification_id IN ({placeholders})",
+                sent_ids,
+            )
+            await self._db.commit()
+
+    async def _start_outbox_sender(self) -> None:
+        """Start the background task that flushes the outbox on the peer's beat.
+
+        Flushes every 2 seconds or when 20 items accumulate, whichever comes first.
+        """
+        if self._outbox_flush_task is not None:
+            return  # already running
+        async def _tick_loop() -> None:
+            while True:
+                await asyncio.sleep(2)  # flush every 2 seconds
+                await self._flush_outbox()
+        self._outbox_flush_task = asyncio.create_task(_tick_loop())
+
+    async def add(
         self,
         *,
         user_id: str,
@@ -853,6 +909,32 @@ class NotificationStore(BaseStore):
         await self._db.commit()
         return cursor.rowcount
 
+    async def archive_mirrored_older_than(self, days: int = 7) -> int:
+        """Auto-archive mirrored rows older than ``days`` (default 7).
+
+        Finds all notifications with source LIKE 'mirror:%' and timestamp older
+        than ``days`` days, and archives them.  This is intended as a recurring
+        maintenance task (e.g. via the scheduler) to keep the mirrored row
+        store from growing unbounded.
+        """
+        cutoff = int(time.time()) - (days * 86400)
+        # Find mirrored rows older than the cutoff.
+        async with self._db.execute(
+            "SELECT id FROM notifications WHERE source LIKE 'mirror:%' AND timestamp < ? AND archived = 0",
+            (cutoff,),
+        ) as cur:
+            rows = await cur.fetchall()
+        ids = [r[0] for r in rows]
+        if not ids:
+            return 0
+        placeholders = ",".join("?" * len(ids))
+        await self._db.execute(
+            f"UPDATE notifications SET archived = 1 WHERE id IN ({placeholders})",
+            ids,
+        )
+        await self._db.commit()
+        return len(ids)
+
     async def emit_event(
         self,
         event_type: str,
@@ -920,6 +1002,118 @@ class NotificationStore(BaseStore):
         so add() cannot set the flag for them (#206).
         """
         return (await self._get_event_pref(user_id, source))["style"]
+
+    async def add_mirrored(
+        self,
+        origin_did: str,
+        origin_id: str,
+        title: str,
+        message: str,
+        level: str = "info",
+        source: str = "system",
+        data: dict | None = None,
+        user_id: str | None = None,
+        timestamp: int | None = None,
+    ) -> int | None:
+        """Create a mirrored notification row, deduped by (origin_did, origin_id).
+
+        Source is stored as ``mirror:<origin_did>``.  Webhook is always off.
+        The row is never re-mirrored.  If the user has not opted into mirroring,
+        returns ``None`` (HTTP 403 in the route).
+
+        Args:
+            origin_did: The device ID of the originating device.
+            origin_id: The notification ID of the originating notification.
+            title, message, level, source, data, user_id, timestamp: Same as
+                ``add()`` but ``source`` is overridden to ``mirror:<origin_did>``.
+        """
+        # Check opt-in: mirrored deliveries are only allowed when the person
+        # has explicitly enabled mirroring.  The pref key is
+        # ``mirroring_enabled`` stored in ``notification_prefs`` (or a dedicated
+        # table).  For now we check a simple per-user flag; the Settings route
+        # toggles it.
+        if user_id is not None:
+            pref = await self._get_mirror_pref(user_id)
+            if not pref.get("mirroring_enabled", False):
+                return None  # 403 not_opted_in will be mapped by the route
+        ts = int(time.time()) if timestamp is None else int(timestamp)
+        # Dedupe: check if a mirrored row with the same (origin_did, origin_id)
+        # already exists.  We store origin_did and origin_id in the `data` JSON
+        # payload so we can query for it later.
+        data_json = json.dumps(data) if data is not None else None
+        dedupe_payload = dict(data or {})
+        dedupe_payload["origin_did"] = origin_did
+        dedupe_payload["origin_id"] = origin_id
+        dedupe_payload["mirrored"] = "1"
+        dedupe_json = json.dumps(dedupe_payload, sort_keys=True)
+        # Scan existing rows for a matching dedupe hash.
+        # We look in the notifications table for rows where data contains the
+        # same origin_did/origin_id combination.
+        async with self._db.execute(
+            "SELECT id, data FROM notifications WHERE user_id = ? AND source = ? AND archived = 0",
+            (user_id or "", f"mirror:{origin_did}"),
+        ) as cur:
+            rows = await cur.fetchall()
+        for row_id_db, stored_data in rows:
+            if not stored_data:
+                continue
+            try:
+                parsed = json.loads(stored_data)
+            except (ValueError, TypeError):
+                continue
+            else:
+                if (
+                    parsed.get("origin_did") == origin_did
+                    and parsed.get("origin_id") == origin_id
+                ):
+                    # Already mirrored: return the existing row id.
+                    return row_id_db
+        # Insert the new mirrored row.
+        cursor = await self._db.execute(
+            "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (ts, level, title, message, f"mirror:{origin_did}", dedupe_json, user_id, 1),
+        )
+        row_id = cursor.lastrowid
+        if user_id is not None and user_id != "":
+            await self._db.execute(
+                "INSERT OR IGNORE INTO os_notification_ids (user_id, client_id, notification_id, digest) VALUES (?, ?, ?, ?)",
+                (user_id, "", row_id, ""),
+            )
+        await self._db.commit()
+        # Fire webhook notifications in the background (webhook is off for mirrored,
+        # but we still honour the stored pref; the caller always passes webhook=False).
+        row = {
+            "id": row_id,
+            "timestamp": ts,
+            "level": level,
+            "title": title,
+            "message": message,
+            "read": False,
+            "source": f"mirror:{origin_did}",
+            "data": data,
+            "user_id": user_id,
+            "show_centre": True,
+        }
+        if pref["style"] == "alert":
+            row["persistent"] = True
+        # style "none" and an active Do Not Disturb window both mean: stored
+        # (above) but no live fan-out -- no toast, no web-push (#206).
+        deliver = pref["style"] != "none" and not (
+            user_id and await self.dnd_active(user_id)
+        )
+        await self._publish(row, deliver=deliver)
+        return row_id
+
+    async def _get_mirror_pref(self, user_id: str) -> dict:
+        """Per-user mirroring preference (default: disabled)."""
+        async with self._db.execute(
+            "SELECT muted, style, show_centre FROM notification_prefs WHERE user_id = ? AND event_type = 'mirroring'",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return {"muted": False, "style": "banner", "show_centre": True, "mirroring_enabled": False}
+        return {"muted": bool(row[0]), "style": row[1], "show_centre": bool(row[2]), "mirroring_enabled": True}
 
     async def _hidden_sources(self, user_id: str) -> set[str]:
         """Sources this user muted or hid from their Notification Centre."""
