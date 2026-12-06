@@ -108,6 +108,9 @@ class TestLXCInstallerHappyPath:
             image="images:debian/bookworm",
             memory_limit="512MiB",
             cpu_limit=1,
+            mounts=[],
+            host_mounts=None,
+            host_uid=None,
             devices=[],
         )
 
