@@ -12,7 +12,7 @@
 #   --lib-dir     a directory whose lib*.so* files are copied to <app-dir>/lib (repeatable): the private copy of
 #                 libzim and libxapian that Survival Studio loads through its RPATH ($ORIGIN/../lib)
 #
-# Installs, for each of taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-store:
+# Installs, for each of taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects taos-store:
 #   <app-dir>/bin/<name>                         the real binary
 #   <prefix>/bin/<name>                          a wrapper that sources /etc/taos/shell.env, then execs the binary
 #   <prefix>/share/applications/my.taos.<x>.desktop
@@ -54,7 +54,7 @@ first_exe() { # <name>: the first executable file of that name under any --bin-d
     }
 }
 
-apps="taos-dashboard:my.taos.dashboard taos-notifications:my.taos.notifications taos-decisions:my.taos.decisions taos-settings:my.taos.settings taos-agents:my.taos.agents taos-messages:my.taos.messages taos-store:my.taos.store taos-survival:my.taos.survival"
+apps="taos-dashboard:my.taos.dashboard taos-notifications:my.taos.notifications taos-decisions:my.taos.decisions taos-settings:my.taos.settings taos-agents:my.taos.agents taos-messages:my.taos.messages taos-projects:my.taos.projects taos-store:my.taos.store taos-survival:my.taos.survival"
 found=0
 mkdir -p "$app_dir/bin" "$prefix/bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/scalable/apps"
 for pair in $apps; do

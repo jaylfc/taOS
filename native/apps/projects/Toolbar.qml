@@ -22,7 +22,7 @@ Item {
         anchors { fill: parent; leftMargin: 16; rightMargin: 14 }
         spacing: 10
         TaosText {
-            text: root.engine.selectedProjectName
+            text: root.engine.selectedProjectName !== "" ? root.engine.selectedProjectName : qsTr("Project")
             font.pixelSize: Look.heading
             font.weight: Font.DemiBold
             elide: Text.ElideRight

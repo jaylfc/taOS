@@ -66,6 +66,8 @@ Item {
             Layout.margins: 8
             Layout.topMargin: root.inLane ? 8 : 0
             clip: true
+            // the software renderer does not clip vector icons to a clipped list: draw the list through a layer there
+            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
             spacing: 8
             boundsBehavior: Flickable.StopAtBounds
             reuseItems: true

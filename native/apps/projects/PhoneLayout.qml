@@ -174,6 +174,7 @@ Item {
                                 id: col
                                 required property int index
                                 clip: true
+                                layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
                                 spacing: 10
                                 topMargin: 4; bottomMargin: 12
                                 leftMargin: 12; rightMargin: 12

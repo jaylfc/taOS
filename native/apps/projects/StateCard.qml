@@ -17,7 +17,7 @@ Item {
         "unreachable": {glyph: "wifi-off", tone: "warning", title: qsTr("Can't reach your home device"),
                         detail: qsTr("Nothing is saved on this device yet, so there is no board to show. Check that your home device is on and on the same network."), action: qsTr("Try again")},
         "forbidden": {glyph: "lock", tone: "neutral", title: qsTr("You are not a member of this project"),
-                      detail: root.engine.errorText !== "" ? root.engine.errorText : qsTr("Ask the person who runs it to add you."), action: ""},
+                      detail: qsTr("Ask the person who runs it to add you."), action: ""},
         "signedout": {glyph: "lock", tone: "neutral", title: qsTr("Signed out"),
                       detail: qsTr("Your session ended, so the saved boards were removed from this device."), action: qsTr("Try again")},
         "noprojects": {glyph: "columns", tone: "neutral", title: qsTr("No projects yet"),

@@ -36,11 +36,11 @@ if [ "$MODE" = quick ]; then
 fi
 
 if [ "$MODE" = probe ]; then
-  shot p-card-wide 1920x1080 dark --project prj-taos --card tsk-100000
+  shot p-card-wide 1920x1080 dark --project prj-taos --card tsk-1009d6
   shot p-lanes-wide 1920x1080 light --project prj-taos --view lanes --group assignee
   shot p-phone 390x844 dark --project prj-taos
-  shot p-phone-card 390x844 dark --project prj-taos --card tsk-100000
-  shot p-phone-menu 390x844 light --project prj-taos --menu tsk-100001
+  shot p-phone-card 390x844 dark --project prj-taos --card tsk-1009d6
+  shot p-phone-menu 390x844 light --project prj-taos --menu tsk-1009d7
   exit 0
 fi
 
@@ -51,9 +51,9 @@ for size in $SIZES; do
     ctl '{"seed":true}'
     shot "board-kanban-$t" "$size" "$variant" --project prj-taos
     shot "board-lanes-$t" "$size" "$variant" --project prj-taos --view lanes --group assignee
-    shot "card-$t" "$size" "$variant" --project prj-taos --card tsk-100000
+    shot "card-$t" "$size" "$variant" --project prj-taos --card tsk-1009d6
     shot "newcard-$t" "$size" "$variant" --project prj-taos --new
-    shot "menu-$t" "$size" "$variant" --project prj-taos --menu tsk-100001
+    shot "menu-$t" "$size" "$variant" --project prj-taos --menu tsk-1009d7
     shot "filters-$t" "$size" "$variant" --project prj-taos --label ui --priority 2 --filters
     shot "empty-result-$t" "$size" "$variant" --project prj-taos --search zzzz-nothing
     shot "tray-$t" "$size" "$variant" --project prj-taos --tray
