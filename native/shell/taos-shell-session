@@ -3,7 +3,7 @@
 # taos-shell-session: the one entry point the desktop session execs.
 #
 #   taos-shell-session start        launch every shell component under a supervisor
-#   taos-shell-session stop         stop them (by pidfile; never by name)
+#   taos-shell-session stop [name]  stop them, or just one component (by pidfile; never by name)
 #   taos-shell-session status       list components
 #   taos-shell-session screen-off   reserved, not implemented yet (exit 0)
 #   taos-shell-session screen-on    reserved, not implemented yet (exit 0)
@@ -17,11 +17,15 @@
 #   TAOS_SHELL_ARGS_<NAME>  extra arguments for a component, NAME upper case with
 #                           '-' as '_' (e.g. TAOS_SHELL_ARGS_TAOS_BAR="--height 48")
 #   TAOS_SHELL_SLEEP_CMD    sleep command (default sleep; tests replace it)
+#   TAOS_SHELL_ONESHOT      components whose clean exit is final (default: taos-session taos-plugins,
+#                           which exit 0 on purpose when there is nothing for them to do)
 #
-# A component that exits non-zero is restarted after 1 s, 2 s, 5 s, then every
-# 30 s. After 10 failures within 5 minutes the supervisor gives up, says so on
-# stderr and leaves a `<name>.gaveup` marker. A component that exits 0 is not
-# restarted.
+# A component that exits, for any reason and with any status (a clean exit
+# included), is restarted while the desktop session lives: after 1 s, 2 s, 5 s,
+# then every 30 s. After 10 exits within 5 minutes the supervisor gives up, says
+# so on stderr and leaves a `<name>.gaveup` marker. Only an explicit stop
+# (`stop`, `stop <name>`, or the session ending) ends supervision. A component
+# listed in TAOS_SHELL_ONESHOT is not restarted after a clean exit.
 
 set -u
 
@@ -46,6 +50,7 @@ SLEEP_REAL=sleep
 BACKOFF_STEPS="1 2 5 30"
 MAX_FAILS=10
 WINDOW=300
+ONESHOT=${TAOS_SHELL_ONESHOT:-taos-session taos-plugins}
 HEALTHY_AFTER=60
 
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
@@ -164,8 +169,11 @@ supervise() {
         rm -f "$STATE_DIR/$name.pid"
         [ "$stopping" -eq 1 ] && break
         if [ "$rc" -eq 0 ]; then
-            log "$name exited cleanly; not restarting"
-            break
+            case " $ONESHOT " in
+                *" $name "*)
+                    log "$name exited cleanly; not restarting"
+                    break ;;
+            esac
         fi
         now=$(date +%s)
         [ $((now - started)) -ge "$HEALTHY_AFTER" ] && { idx=0; fails=""; }
@@ -227,7 +235,8 @@ cmd_start() {
 }
 
 cmd_stop() {
-    for c in $COMPONENTS; do
+    # `stop <name>` ends just that component and its supervisor, so it stays down
+    for c in ${1:-$COMPONENTS}; do
         sp=$(read_pid "$STATE_DIR/supervisor-$c.pid")
         if pid_is "$sp" "_supervise"; then
             kill "$sp" 2>/dev/null
@@ -276,13 +285,13 @@ cmd_status() {
 
 case ${1:-} in
     start) cmd_start ;;
-    stop) cmd_stop ;;
+    stop) shift; cmd_stop "${1:-}" ;;
     status) cmd_status ;;
     _supervise) shift; supervise "${1:?component}" ;;
     screen-off|screen-on)
         log "$1: not implemented yet (reserved interface)"
         exit 0 ;;
     *)
-        printf 'usage: %s start|stop|status|screen-off|screen-on\n' "$0" >&2
+        printf 'usage: %s start|stop [name]|status|screen-off|screen-on\n' "$0" >&2
         exit 2 ;;
 esac

@@ -41,6 +41,9 @@ mode=\$(cat "$T/mode")
 case \$mode in
     fail) exit 3 ;;
     clean) exit 0 ;;
+    cleanonce)
+        n=\$(wc -l <"$T/runs")
+        [ "\$n" -le 1 ] && exit 0 ;;
     failtwice)
         n=\$(wc -l <"$T/runs")
         [ "\$n" -le 2 ] && exit 1 ;;
@@ -100,12 +103,50 @@ check "stop ends the supervisor" sh -c '! kill -0 "$0" 2>/dev/null' "$spid"
 check "stop removes pidfiles" test ! -e "$STATE/stubc.pid" -a ! -e "$STATE/supervisor-stubc.pid"
 check "status says stopped after stop" sh -c '"$0" status | grep -q "stubc: stopped"' "$SESSION"
 
-# 3. a clean exit is not restarted
-echo clean >"$T/mode"; reset
+# 3. a clean exit is restarted (the dock once vanished for 70 s after exiting 0)
+echo cleanonce >"$T/mode"; reset
 "$SESSION" start 2>"$T/err3"
-check "clean exit is noticed" wait_for 10 grep -q "exited cleanly" "$T/err3"
-check "clean exit ran once" test "$(count_lines "$T/runs")" = 1
+check "clean exit is restarted and stays up" wait_for 10 sh -c 'test -e "$0/stubc.pid" && test "$(wc -l <"$1" | tr -d " ")" = 2' "$STATE" "$T/runs"
+check "clean exit is logged with its status" grep -q "exited with status 0" "$T/err3"
+check "clean exit is not called final" sh -c '! grep -q "not restarting" "$0"' "$T/err3"
+check "clean restart backed off 1 s" test "$(tr '\n' ' ' <"$T/sleeps")" = "1 "
 "$SESSION" stop 2>/dev/null
+
+# 3b. a component that keeps exiting 0 is a crash loop too: backs off, gives up with a notice
+echo clean >"$T/mode"; reset
+"$SESSION" start 2>"$T/err3b"
+check "clean-exit loop gives up" wait_for 15 test -e "$STATE/stubc.gaveup"
+check "clean-exit loop ran 10 times" test "$(count_lines "$T/runs")" = 10
+check "clean-exit loop backs off 1 2 5 30 ..." test "$(tr '\n' ' ' <"$T/sleeps")" = "1 2 5 30 30 30 30 30 30 "
+check "clean-exit loop give-up is logged" grep -q "giving up" "$T/err3b"
+"$SESSION" stop 2>/dev/null
+
+# 3c. an explicit stop of one component is final: no restart, supervisor gone
+echo run >"$T/mode"; reset
+"$SESSION" start 2>"$T/err3c"
+check "component up before stop" wait_for 10 test -e "$STATE/stubc.pid"
+cpid=$(head -n 1 "$STATE/stubc.pid"); spid=$(head -n 1 "$STATE/supervisor-stubc.pid")
+"$SESSION" stop stubc 2>"$T/err3c2"
+sleep 0.5
+check "stop <name> ends the component" sh -c '! kill -0 "$0" 2>/dev/null' "$cpid"
+check "stop <name> ends the supervisor" sh -c '! kill -0 "$0" 2>/dev/null' "$spid"
+check "stop <name> is not restarted" test "$(count_lines "$T/runs")" = 1
+check "stop <name> leaves no gave-up marker" test ! -e "$STATE/stubc.gaveup"
+
+# 3d. one-shot components (sign-in service, plugin host) keep clean-exit-is-final
+cat >"$T/bin/taos-session" <<EOS
+#!/bin/sh
+echo run >>"$T/sso-runs"
+exit 0
+EOS
+chmod +x "$T/bin/taos-session"
+echo run >"$T/mode"; reset; rm -f "$T/sso-runs"
+TAOS_SHELL_COMPONENTS="taos-session" "$SESSION" start 2>"$T/err3d"
+check "one-shot clean exit is final" wait_for 10 grep -q "exited cleanly; not restarting" "$T/err3d"
+sleep 0.3
+check "one-shot ran once" test "$(count_lines "$T/sso-runs")" = 1
+TAOS_SHELL_COMPONENTS="taos-session" "$SESSION" stop 2>/dev/null
+rm -f "$T/bin/taos-session"
 
 # 4. reserved interface
 "$SESSION" screen-off 2>"$T/e4"; rc=$?
