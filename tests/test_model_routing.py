@@ -1,7 +1,3 @@
-import asyncio
-import time
-from unittest.mock import patch
-
 import pytest
 
 from tinyagentos.config import AppConfig, load_config, save_config
@@ -10,13 +6,15 @@ from tinyagentos.model_routing import (
     HOME,
     HOME_ROUTE,
     LOCAL,
+    LONG_CONTEXT_TOKENS,
     PHONE,
-    SPLIT,
     QUEUED_MESSAGE,
     ROUTING_TABLE,
-    LONG_CONTEXT_TOKENS,
+    SPLIT,
     ModelRoutingError,
     RouteDecision,
+    classify_request,
+    clear_queued,
     coerce_routing,
     count_tokens,
     decide,
@@ -26,8 +24,6 @@ from tinyagentos.model_routing import (
     pop_queued,
     request_class,
     route_for_class,
-    classify_request,
-    clear_queued,
 )
 
 

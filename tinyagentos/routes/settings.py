@@ -27,7 +27,7 @@ from tinyagentos.data_snapshot import snapshot_data_dir
 from tinyagentos.hardware import _detect_device_class
 from tinyagentos.launchd_migration import apply_launchd_migration
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
-from tinyagentos.model_routing import ModelRoutingError, VALUES, coerce_routing
+from tinyagentos.model_routing import ModelRoutingError, coerce_routing
 from tinyagentos.restart_orchestrator import write_pending_restart
 from tinyagentos.safe_archive import ArchiveError, extract_tar_safely, open_tar_gz
 from tinyagentos.update_runner import switch_to_branch
