@@ -1,0 +1,11 @@
+--- main.c.orig	2026-12-06 12:58:37.406871755 +0000
++++ swaybg-1.2.1/main.c	2026-12-06 12:58:37.408003422 +0000
+@@ -257,7 +257,7 @@
+ 
+ 	output->layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+ 			output->state->layer_shell, output->surface, output->wl_output,
+-			ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "wallpaper");
++			ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, getenv("SWAYBG_NAMESPACE") ? getenv("SWAYBG_NAMESPACE") : "wallpaper");
+ 	assert(output->layer_surface);
+ 
+ 	zwlr_layer_surface_v1_set_size(output->layer_surface, 0, 0);

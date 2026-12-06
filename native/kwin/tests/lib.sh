@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Tiny test helpers shared by the native/kwin shell tests.
+KWIN_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+FAILED=0
+PASSED=0
+pass() { PASSED=$((PASSED + 1)); echo "ok   $1"; }
+fail() { FAILED=$((FAILED + 1)); echo "FAIL $1: $2"; }
+# check NAME CMD...: ok when the command succeeds.
+check() { local name=$1; shift; local out; if out=$("$@" 2>&1); then pass "$name"; else fail "$name" "$(printf '%s' "$out" | head -n 8 | tr '\n' ' ')"; fi; }
+# check_fails NAME CMD...: ok when the command fails (the red proof of a gate).
+check_fails() { local name=$1; shift; if "$@" >/dev/null 2>&1; then fail "$name" "expected the gate to fail, it passed"; else pass "$name"; fi; }
+finish() { echo "-- $PASSED passed, $FAILED failed"; [ "$FAILED" -eq 0 ]; }
+scratch() { mktemp -d "${TMPDIR:-/tmp}/taos-kwin-test.XXXXXX"; }

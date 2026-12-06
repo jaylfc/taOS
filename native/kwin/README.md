@@ -1,0 +1,33 @@
+# native/kwin: the taOS desktop session on KWin
+
+The files of the KWin session that were hand-placed under `/opt/taos/kwin` on the first desktop
+machine, brought into the repository as they run there (no behaviour change). KWin itself is the
+distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never bundled or patched).
+
+| Directory | What it is |
+|---|---|
+| `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
+| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script) and the `swaymsg` stand-in for old callers |
+| `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
+| `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
+| `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name) |
+| `grants/` | what KWin needs to find installed apps and their permissions: the minimal application menu, the Spectacle definitions and defaults |
+| `wallpaper/` | the wallpaper launcher for the "desktop" layer |
+| `swaybg/` | recipe, patch and licence of the wallpaper layer binary. The binary is never committed: `swaybg/build.sh` builds it |
+| `manifest/` | `host-listing.tsv`: the read-only listing (mode, sha256, link targets) of the hand-placed tree; `deliberate-differences.tsv`: every way the repo install differs, with the reason |
+| `layout.tsv`, `install.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin` |
+| `tests/` | the manifest test, the grants test, the hygiene test |
+
+## Tests
+
+    native/kwin/tests/check-manifest.sh     install into an empty root; must equal the host listing minus the written differences
+    native/kwin/tests/test_grants.sh        no restricted KWin interface is granted to an interpreter, shell or relative path
+    native/kwin/tests/test_repo_hygiene.sh  no compiled binary, backup, home path, address or private name in the tree
+
+Not here yet (spec tasks T1 and T5): the headless KWin harness and the session smoke test that needs it.
+
+## Not imported on purpose
+
+Editing backups (`*.bak-*`) and Python caches from the first host; `bin/taos-session-select` (it chose
+between sway and KWin; the login now starts `taos-kwin-session` directly); the compiled
+`bin/taos-kwin-swaybg`. The host listing keeps their names so the manifest test can say so.

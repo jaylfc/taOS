@@ -1,0 +1,416 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""taos-kwin-bridge: the taOS window engine on KWin.
+
+  taos-kwin-bridge daemon            run the bridge (the KWin session starts it once)
+  taos-window <verb> ...             the taos-window command line, answered from the bridge
+                                     (installed as a link named taos-window on the KWin session's PATH)
+
+The daemon owns org.taos.KWinBridge on the session bus. A KWin script (bridge.js) pushes the window
+list to it on every change; verbs are carried out by loading a one-shot KWin script. Window ids in
+the taos-window contract are positive integers: the first 7 hex digits of KWin's window uuid, plus 1.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+SVC = "org.taos.KWinBridge"
+OPATH = "/org/taos/KWinBridge"
+IFACE = "org.taos.KWinBridge"
+PREFIX = os.environ.get("TAOS_KWIN_PREFIX", "/opt/taos/kwin")
+SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/bridge.js")
+SCRIPT_NAME = "taos-bridge"
+
+# Named commands a key can run (bridge.js names the key; nothing from the script is executed as text).
+COMMANDS = {
+    "launcher": ["taos-launcher", "toggle"],
+    "terminal": ["kitty"],
+    "shortcuts-help": [os.path.join(PREFIX, "bin/taos-kwin-shortcuts")],
+    "display-wake": [os.path.join(PREFIX, "bin/taos-display-wake")],
+    "dock-focus": ["taos-dock", "focus"],
+    "screenshot": ["spectacle", "--background", "--nonotify", "--fullscreen"],
+    "screenshot-region": ["spectacle", "--background", "--nonotify", "--region"],
+    "volume-up": ["taos-bar", "volume", "up"],
+    "volume-down": ["taos-bar", "volume", "down"],
+    "volume-mute": ["taos-bar", "volume", "mute"],
+    "mic-mute": ["taos-bar", "volume", "mic-mute"],
+    "lock": ["loginctl", "lock-session"],
+}
+
+
+# The shell's private Qt and layer-shell settings must not reach what a key starts (as under sway).
+SCRUB = {"LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QT_WAYLAND_SHELL_INTEGRATION",
+         "MESA_LOADER_DRIVER_OVERRIDE", "LIBVA_DRIVER_NAME", "QT_QUICK_CONTROLS_STYLE"}
+
+
+def int_id(uuid):
+    h = uuid.strip("{}").replace("-", "")
+    return int(h[:7], 16) + 1
+
+
+def log(msg):
+    print("taos-kwin-bridge: " + msg, file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- daemon
+def daemon():
+    import dbus
+    import dbus.service
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SessionBus()
+    rundir = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "taos-kwin")
+    os.makedirs(rundir, mode=0o700, exist_ok=True)
+
+    def kwin_scripting():
+        return dbus.Interface(bus.get_object("org.kde.KWin", "/Scripting"), "org.kde.kwin.Scripting")
+
+    def load_script(path, name):
+        sc = kwin_scripting()
+        if sc.isScriptLoaded(name, signature="s"):
+            sc.unloadScript(name, signature="s")
+        sid = int(sc.loadScript(path, name, signature="ss"))
+        if sid < 0:
+            raise RuntimeError("KWin refused script %s" % path)
+        # KWin 6 puts each script at /Scripting/Script<id>; run() starts it.
+        obj = bus.get_object("org.kde.KWin", "/Scripting/Script%d" % sid)
+        dbus.Interface(obj, "org.kde.kwin.Script").run()
+        return sid
+
+    class Bridge(dbus.service.Object):
+        def __init__(self):
+            super().__init__(dbus.service.BusName(SVC, bus, do_not_queue=True), OPATH)
+            self.state = '{"windows":[],"spaces":[],"last_minimised":[]}'
+            self.seq = 0
+            self.waiting = {}
+            self.expect = {}   # app id -> deadline: a link was just opened in this app
+
+        @dbus.service.method(IFACE, in_signature="s", out_signature="")
+        def Update(self, payload):
+            if payload == self.state:
+                return
+            self.state = str(payload)
+            tmp = os.path.join(rundir, ".windows.json.tmp")
+            with open(tmp, "w") as f:
+                f.write(self.state)
+            os.replace(tmp, os.path.join(rundir, "windows.json"))
+            self.Changed()
+            self.check_expected()
+
+        # Links opened from one app in another (app groups): the opener cannot hand the browser an
+        # activation token across the group boundary, so KWin refuses the browser's own request to come
+        # forward and only flags its window. The link router announces the app it is opening a link in;
+        # within 10 s, a window of that app that is flagged and has a new title (the new tab) or is new
+        # is brought to the front, once. Nothing else is ever raised this way.
+        @dbus.service.method(IFACE, in_signature="s", out_signature="")
+        def ExpectActivation(self, app):
+            app = str(app).strip().lower()
+            if not app:
+                return
+            try:
+                wins = json.loads(self.state).get("windows", [])
+            except ValueError:
+                wins = []
+            seen = {w["uuid"]: w.get("title", "") for w in wins
+                    if app in (str(w.get("app_id", "")).lower(), str(w.get("res_class", "")).lower())}
+            self.expect[app] = (time.monotonic() + 10, seen)
+
+        def check_expected(self):
+            if not self.expect:
+                return
+            now = time.monotonic()
+            self.expect = {k: v for k, v in self.expect.items() if v[0] > now}
+            try:
+                wins = json.loads(self.state).get("windows", [])
+            except ValueError:
+                return
+            for w in wins:
+                if not w.get("attention") or w.get("focused"):
+                    continue
+                for k in (str(w.get("app_id", "")).lower(), str(w.get("res_class", "")).lower()):
+                    if k in self.expect and self.expect[k][1].get(w["uuid"]) != w.get("title", ""):
+                        del self.expect[k]
+                        log("bringing %s to the front (a link was opened in it)" % k)
+                        self.Verb("focus", w["uuid"], "", lambda r: None,
+                                  lambda e, k=k: log("cannot raise %s: %s" % (k, e)))
+                        return
+
+        @dbus.service.method(IFACE, in_signature="", out_signature="s")
+        def Get(self):
+            return self.state
+
+        @dbus.service.signal(IFACE, signature="")
+        def Changed(self):
+            pass
+
+        @dbus.service.method(IFACE, in_signature="s", out_signature="b")
+        def Run(self, name):
+            argv = COMMANDS.get(str(name))
+            if not argv:
+                log("unknown command %r" % name)
+                return False
+            if name in ("screenshot", "screenshot-region"):
+                d = os.path.expanduser("~/Pictures/Screenshots")
+                os.makedirs(d, exist_ok=True)
+                argv = argv + ["--output", os.path.join(d, time.strftime("Screenshot_%Y%m%d_%H%M%S.png"))]
+            env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+            try:
+                subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+                log("ran %s" % name)
+                return True
+            except OSError as e:
+                log("cannot run %s: %s" % (name, e))
+                return False
+
+        @dbus.service.method(IFACE, in_signature="sss", out_signature="s",
+                             async_callbacks=("ok", "err"))
+        def Verb(self, verb, uuid, arg, ok, err):
+            self.seq += 1
+            tok = "v%d" % self.seq
+            js = VERB_JS % {"tok": json.dumps(tok), "verb": json.dumps(str(verb)), "uuid": json.dumps(str(uuid)),
+                            "arg": json.dumps(str(arg))}
+            path = os.path.join(rundir, "verb-%s.js" % tok)
+            with open(path, "w") as f:
+                f.write(js)
+            name = "taos-verb-" + tok
+
+            def done(result):
+                if tok not in self.waiting:
+                    return False
+                del self.waiting[tok]
+                try:
+                    kwin_scripting().unloadScript(name)
+                except dbus.DBusException:
+                    pass
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                ok(result)
+                return False
+
+            self.waiting[tok] = done
+            try:
+                load_script(path, name)
+            except (dbus.DBusException, RuntimeError) as e:
+                del self.waiting[tok]
+                err(dbus.DBusException(str(e)))
+                return
+            GLib.timeout_add(2000, lambda: done("timeout"))
+
+        @dbus.service.method(IFACE, in_signature="ss", out_signature="")
+        def VerbDone(self, tok, result):
+            cb = self.waiting.get(str(tok))
+            if cb:
+                cb(str(result))
+
+    bridge = Bridge()
+
+    def start_script():
+        try:
+            load_script(SCRIPT, SCRIPT_NAME)
+            log("window script loaded")
+        except Exception as e:  # KWin not up yet: retried by the name watch and the timer
+            log("cannot load the window script yet: %s" % e)
+            return True
+        return False
+
+    def on_owner(new_owner):
+        if new_owner:
+            GLib.timeout_add(300, start_script)
+
+    bus.watch_name_owner("org.kde.KWin", on_owner)
+    log("ready")
+    GLib.MainLoop().run()
+
+
+VERB_JS = r"""
+(function () {
+var tok = %(tok)s, verb = %(verb)s, uuid = %(uuid)s, arg = %(arg)s;
+function done(r) { callDBus("org.taos.KWinBridge", "/org/taos/KWinBridge", "org.taos.KWinBridge", "VerbDone", tok, r); }
+var w = null, wl = workspace.windowList();
+for (var i = 0; i < wl.length; i++) if (String(wl[i].internalId) === uuid) w = wl[i];
+if (!w) { done("no such window"); return; }
+function show() {
+    if (w.minimized) w.minimized = false;
+    if (!w.onAllDesktops && w.desktops.indexOf(workspace.currentDesktop) < 0 && w.desktops.length) workspace.currentDesktop = w.desktops[0];
+    workspace.activeWindow = w;
+}
+function desk(name) {
+    var ds = workspace.desktops;
+    for (var j = 0; j < ds.length; j++) if (ds[j].name === name || String(j + 1) === name) return ds[j];
+    return null;
+}
+var max = w.maximizeMode === 3;
+switch (verb) {
+case "close": w.closeWindow(); break;
+case "minimise": w.minimized = true; break;
+case "toggle-minimise": if (w.minimized) show(); else w.minimized = true; break;
+case "focus": show(); break;
+case "restore":
+    if (w.minimized) show();
+    else if (w.fullScreen) w.fullScreen = false;
+    else if (max) w.setMaximize(false, false);
+    break;
+case "full": w.setMaximize(!max, !max); show(); break;
+case "maximise": w.setMaximize(true, true); show(); break;
+case "fullscreen": w.fullScreen = (arg === "on"); break;
+case "bring-here": w.desktops = [workspace.currentDesktop]; show(); break;
+case "reset-size":
+    w.setMaximize(false, false);
+    var a = workspace.clientArea(KWin.PlacementArea, w.output, workspace.currentDesktop);
+    var ww = Math.round(a.width * 0.6), hh = Math.round(a.height * 0.75);
+    w.frameGeometry = { x: a.x + Math.round((a.width - ww) / 2), y: a.y + Math.round((a.height - hh) / 2), width: ww, height: hh };
+    break;
+case "move-to-space":
+    var d = desk(arg);
+    if (!d) { done("no such space"); return; }
+    w.desktops = [d]; break;
+case "new-space":
+    workspace.createDesktop(workspace.desktops.length, "");
+    var ds = workspace.desktops; w.desktops = [ds[ds.length - 1]]; workspace.currentDesktop = ds[ds.length - 1]; workspace.activeWindow = w; break;
+default: done("unknown verb"); return;
+}
+done("ok");
+})();
+"""
+
+
+# ---------------------------------------------------------------- taos-window command line
+def bridge_iface():
+    import dbus
+    bus = dbus.SessionBus()
+    return dbus.Interface(bus.get_object(SVC, OPATH), IFACE)
+
+
+def contract_list(state):
+    spaces = state.get("spaces", [])
+    cur = next((s["name"] for s in spaces if s.get("focused")), "")
+    out = []
+    for w in state.get("windows", []):
+        desks = w.get("desktops") or []
+        ws = cur if w.get("all_desktops") or not desks else desks[0]
+        out.append({
+            "id": int_id(w["uuid"]), "app_id": w.get("res_class") or w.get("app_id", ""), "title": w.get("title", ""),
+            "pid": w.get("pid", 0), "workspace": ws, "focused": w.get("focused", False),
+            "minimised": w.get("minimised", False), "floating": True, "fullscreen": w.get("fullscreen", False),
+            "full_size": w.get("maximised", False), "output": w.get("output", ""),
+            "geometry": {"x": w.get("x"), "y": w.get("y"), "width": w.get("width"), "height": w.get("height")},
+        })
+    out.sort(key=lambda o: o["id"])
+    return out
+
+
+def resolve(state, ref):
+    wins = state.get("windows", [])
+    if ref == "focused":
+        w = next((w for w in wins if w.get("focused")), None)
+    elif ref == "last":
+        lm = state.get("last_minimised") or []
+        w = next((w for w in wins if lm and w["uuid"] == lm[-1]), None)
+    else:
+        try:
+            n = int(ref)
+        except ValueError:
+            return None
+        w = next((w for w in wins if int_id(w["uuid"]) == n), None)
+    return w["uuid"] if w else None
+
+
+USAGE = """usage: taos-window <command>   (KWin session: answered by taos-kwin-bridge)
+  list [--json]                 every window, minimised ones included
+  spaces [--json]               the virtual desktops
+  subscribe                     print one line per change
+  close|minimise|restore|toggle-minimise|focus|full|maximise|bring-here|reset-size <id|focused|last>
+  fullscreen <id|focused> on|off
+  move-to-space <id|focused> <space>     new-space <id|focused>
+"""
+
+VERBS = {"close", "minimise", "restore", "toggle-minimise", "focus", "full", "maximise", "bring-here",
+         "reset-size", "fullscreen", "move-to-space", "new-space"}
+
+
+def cli(args):
+    if not args or args[0] in ("-h", "--help", "help"):
+        sys.stdout.write(USAGE)
+        return 0 if args else 2
+    cmd = args[0]
+    import dbus
+    try:
+        b = bridge_iface()
+        state = json.loads(str(b.Get()))
+    except dbus.DBusException as e:
+        print("taos-window: the KWin window bridge is not running (%s)" % e.get_dbus_name(), file=sys.stderr)
+        return 3
+    if cmd == "list":
+        lst = contract_list(state)
+        if "--json" in args[1:]:
+            print(json.dumps(lst))
+        else:
+            for w in lst:
+                flags = ",".join(k for k in ("focused", "minimised", "fullscreen", "full_size") if w[k])
+                print("%-9d %-28s %-10s %s%s" % (w["id"], w["app_id"][:28], w["workspace"], w["title"][:70],
+                                                 " [" + flags + "]" if flags else ""))
+        return 0
+    if cmd == "spaces":
+        counts = {}
+        for w in contract_list(state):
+            counts[w["workspace"]] = counts.get(w["workspace"], 0) + 1
+        sp = [{"name": s["name"], "focused": s.get("focused", False), "visible": s.get("focused", False),
+               "windows": counts.get(s["name"], 0)} for s in state.get("spaces", [])]
+        print(json.dumps(sp) if "--json" in args[1:] else "\n".join(
+            "%s%s (%d)" % (s["name"], " *" if s["focused"] else "", s["windows"]) for s in sp))
+        return 0
+    if cmd == "subscribe":
+        from dbus.mainloop.glib import DBusGMainLoop
+        from gi.repository import GLib
+        bus = dbus.SessionBus(private=True, mainloop=DBusGMainLoop())
+        bus.add_signal_receiver(lambda: print("changed", flush=True), signal_name="Changed",
+                                dbus_interface=IFACE, path=OPATH)
+        loop = GLib.MainLoop()
+        bus.watch_name_owner(SVC, lambda o: o or loop.quit())
+        print("changed", flush=True)
+        loop.run()
+        return 1
+    if cmd in VERBS:
+        if len(args) < 2:
+            print("taos-window: %s needs a window id" % cmd, file=sys.stderr)
+            return 2
+        uuid = resolve(state, args[1])
+        if not uuid:
+            print("taos-window: no window %s" % args[1], file=sys.stderr)
+            return 4
+        extra = args[2] if len(args) > 2 else ""
+        if cmd in ("fullscreen", "move-to-space") and not extra:
+            print("taos-window: %s needs an argument" % cmd, file=sys.stderr)
+            return 2
+        r = str(b.Verb(cmd, uuid, extra, timeout=5))
+        if r != "ok":
+            print("taos-window: %s: %s" % (cmd, r), file=sys.stderr)
+            return 1
+        return 0
+    if cmd in ("mode", "mode-daemon"):
+        return 0   # sway-only (tiling mode); every KWin window floats
+    print("taos-window: unknown command %s" % cmd, file=sys.stderr)
+    return 2
+
+
+def main():
+    me = os.path.basename(sys.argv[0])
+    if me == "taos-window":
+        return cli(sys.argv[1:])
+    if len(sys.argv) > 1 and sys.argv[1] == "daemon":
+        daemon()
+        return 0
+    if len(sys.argv) > 1 and sys.argv[1] == "window":
+        return cli(sys.argv[2:])
+    print("usage: taos-kwin-bridge daemon | taos-kwin-bridge window <taos-window args>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
