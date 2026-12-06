@@ -125,6 +125,13 @@ class NotificationStore(BaseStore):
         self._push_sender = None  # async callable: (row: dict) -> None
         self._push_tasks: set = set()  # strong refs so fire-and-forget tasks aren't GC'd
         self._os_lock = asyncio.Lock()  # serialises add_os (idempotency check + insert)
+        self._on_mirror_add = None  # async callable: (row: dict) -> None
+        self._on_mirror_state = None  # async callable: (row: dict, state: str) -> None
+
+    def set_mirror_hooks(self, *, on_add=None, on_state=None) -> None:
+        """Attach best-effort async hooks for controller-to-controller mirroring."""
+        self._on_mirror_add = on_add
+        self._on_mirror_state = on_state
 
     def set_webhook_notifier(self, notifier) -> None:
         """Attach a WebhookNotifier to fire on every notification."""
@@ -308,6 +315,21 @@ class NotificationStore(BaseStore):
         await self._db.execute(
             "CREATE INDEX IF NOT EXISTS idx_notif_state_notif ON notification_user_state(notification_id)"
         )
+        await self._db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notification_mirrors (
+                origin_did TEXT NOT NULL,
+                origin_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                local_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (origin_did, origin_id, user_id)
+            );
+            """
+        )
+        await self._db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_notif_mirrors_local ON notification_mirrors(local_id)"
+        )
         await self._db.commit()
 
     async def add(
@@ -394,6 +416,11 @@ class NotificationStore(BaseStore):
             user_id and await self.dnd_active(user_id)
         )
         await self._publish(row, deliver=deliver)
+        if self._on_mirror_add and not str(source or "").startswith("mirror:"):
+            try:
+                await self._on_mirror_add(row)
+            except Exception:
+                logger.warning("NotificationStore: mirror add hook failed", exc_info=True)
         return row_id
 
     async def _publish(self, row: dict, *, deliver: bool = True) -> None:
@@ -687,7 +714,20 @@ class NotificationStore(BaseStore):
             row = await cursor.fetchone()
         return row[0] if row else 0
 
-    async def mark_read(self, notif_id: int, user_id: str | None = None) -> int:
+    async def _emit_mirror_state(self, notif_id: int, state: str, user_id: str | None) -> None:
+        if not self._on_mirror_state:
+            return
+        try:
+            row = await self.get(notif_id)
+            if row is not None:
+                if user_id is not None and row.get("user_id") is None:
+                    row = dict(row)
+                    row["user_id"] = user_id
+                await self._on_mirror_state(row, state)
+        except Exception:
+            logger.warning("NotificationStore: mirror state hook failed", exc_info=True)
+
+    async def mark_read(self, notif_id: int, user_id: str | None = None, *, _from_mirror: bool = False) -> int:
         if user_id is not None:
             # Per-user or broadcast notification for a specific user:
             # Update shared columns if it's a per-user notification
@@ -705,6 +745,8 @@ class NotificationStore(BaseStore):
                     (notif_id, user_id, ts),
                 )
                 await self._db.commit()
+                if not _from_mirror:
+                    await self._emit_mirror_state(notif_id, "read", user_id)
                 return 1
             else:
                 # This is a per-user notification - update shared columns
@@ -713,6 +755,8 @@ class NotificationStore(BaseStore):
                     (notif_id, user_id),
                 )
                 await self._db.commit()
+                if cursor.rowcount > 0 and not _from_mirror:
+                    await self._emit_mirror_state(notif_id, "read", user_id)
                 return cursor.rowcount
         else:
             # System/internal caller: update shared columns for broadcast notifications
@@ -720,9 +764,11 @@ class NotificationStore(BaseStore):
                 "UPDATE notifications SET read = 1 WHERE id = ?", (notif_id,)
             )
             await self._db.commit()
+            if cursor.rowcount > 0 and not _from_mirror:
+                await self._emit_mirror_state(notif_id, "read", None)
             return cursor.rowcount
 
-    async def archive(self, notif_id: int, user_id: str | None = None) -> int:
+    async def archive(self, notif_id: int, user_id: str | None = None, *, _from_mirror: bool = False) -> int:
         if user_id is not None:
             # Check if this is a broadcast notification
             cursor = await self._db.execute(
@@ -738,6 +784,8 @@ class NotificationStore(BaseStore):
                     (notif_id, user_id, ts),
                 )
                 await self._db.commit()
+                if not _from_mirror:
+                    await self._emit_mirror_state(notif_id, "dismissed", user_id)
                 # Do NOT update the shared archived column for broadcasts
                 return 1
             else:
@@ -747,6 +795,8 @@ class NotificationStore(BaseStore):
                     (notif_id, user_id),
                 )
                 await self._db.commit()
+                if cursor.rowcount > 0 and not _from_mirror:
+                    await self._emit_mirror_state(notif_id, "dismissed", user_id)
                 return cursor.rowcount
         else:
             # Internal/system caller: unfiltered update
@@ -754,7 +804,158 @@ class NotificationStore(BaseStore):
                 "UPDATE notifications SET archived = 1 WHERE id = ?", (notif_id,)
             )
             await self._db.commit()
+            if cursor.rowcount > 0 and not _from_mirror:
+                await self._emit_mirror_state(notif_id, "dismissed", None)
             return cursor.rowcount
+
+    async def add_mirrored(
+        self,
+        *,
+        origin_did: str,
+        origin_id: str,
+        title: str,
+        message: str,
+        level: str = "info",
+        source: str = "system",
+        data: dict | None = None,
+        user_id: str | None = None,
+        timestamp: int | None = None,
+    ) -> int | None:
+        """Store a notification mirrored from another controller of the same owner.
+
+        Deduped by (origin_did, origin_id, user_id). Stored under ``mirror:<origin_did>``
+        with webhooks disabled and never re-mirrored.
+        """
+        uid = user_id or ""
+        oid = str(origin_id)
+        async with self._db.execute(
+            "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
+            (origin_did, oid, uid),
+        ) as cur:
+            existing = await cur.fetchone()
+        if existing is not None:
+            return int(existing[0])
+
+        ts = int(time.time()) if timestamp is None else int(timestamp)
+        merged_data = dict(data) if isinstance(data, dict) else {}
+        merged_data["mirror"] = {
+            "origin_did": origin_did,
+            "origin_id": oid,
+            "original_source": source,
+        }
+        mirror_source = f"mirror:{origin_did}"
+        cursor = await self._db.execute(
+            "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+            (ts, level, title, message, mirror_source, json.dumps(merged_data), user_id),
+        )
+        local_id = int(cursor.lastrowid)
+        await self._db.execute(
+            "INSERT OR IGNORE INTO notification_mirrors (origin_did, origin_id, user_id, local_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            (origin_did, oid, uid, local_id, int(time.time())),
+        )
+        await self._db.commit()
+
+        row = {
+            "id": local_id,
+            "timestamp": ts,
+            "level": level,
+            "title": title,
+            "message": message,
+            "read": False,
+            "source": mirror_source,
+            "data": merged_data,
+            "user_id": user_id,
+            "show_centre": True,
+        }
+        await self._publish(row, deliver=True)
+        return local_id
+
+    async def apply_mirrored_state(
+        self,
+        *,
+        origin_did: str,
+        origin_id: str,
+        state: str,
+        user_id: str | None,
+        local_did: str,
+        auth_requests=None,
+        agent_scope_requests=None,
+    ) -> tuple[str, int]:
+        """Apply a synced read/dismissed state on origin or receiver without re-echoing."""
+        uid = user_id or ""
+        target_id: int | None = None
+        if origin_did == local_did:
+            try:
+                target_id = int(origin_id)
+            except (TypeError, ValueError):
+                return state, 0
+        else:
+            async with self._db.execute(
+                "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
+                (origin_did, str(origin_id), uid),
+            ) as cur:
+                found = await cur.fetchone()
+            if found is not None:
+                target_id = int(found[0])
+
+        if target_id is None:
+            return state, 0
+
+        effective_state = state
+        if state == "dismissed" and origin_did == local_did:
+            row = await self.get(target_id)
+            if row is not None:
+                src = row.get("source")
+                req_id = (row.get("data") or {}).get("request_id")
+                if src == "auth_requests" and req_id is not None and auth_requests is not None:
+                    req = await auth_requests.get(str(req_id))
+                    if req is not None and req.get("status") == "pending":
+                        effective_state = "read"
+                elif src == "agent_scope_requests" and req_id is not None and agent_scope_requests is not None:
+                    req = await agent_scope_requests.get(str(req_id))
+                    if req is not None and req.get("status") == "pending":
+                        effective_state = "read"
+
+        if effective_state == "read":
+            affected = await self.mark_read(target_id, user_id=user_id, _from_mirror=True)
+        else:
+            affected = await self.archive(target_id, user_id=user_id, _from_mirror=True)
+        return effective_state, affected
+
+    async def auto_archive_mirrored(self, days: int = 7) -> int:
+        """Archive unarchived mirrored rows older than *days* (default 7)."""
+        cutoff = int(time.time()) - (days * 86400)
+        cur = await self._db.execute(
+            "UPDATE notifications SET archived = 1 WHERE source LIKE 'mirror:%' AND archived = 0 AND timestamp < ?",
+            (cutoff,),
+        )
+        await self._db.commit()
+        return cur.rowcount
+
+    async def delete_mirrored_by_origin(self, origin_did: str) -> int:
+        """Remove all mirrored rows received from *origin_did* (used on unlink)."""
+        async with self._db.execute(
+            "SELECT local_id FROM notification_mirrors WHERE origin_did = ?",
+            (origin_did,),
+        ) as cur:
+            rows = await cur.fetchall()
+        ids = [int(r[0]) for r in rows]
+        await self._db.execute(
+            "DELETE FROM notification_mirrors WHERE origin_did = ?",
+            (origin_did,),
+        )
+        cur2 = await self._db.execute(
+            "DELETE FROM notifications WHERE source = ?",
+            (f"mirror:{origin_did}",),
+        )
+        if ids:
+            ph = ",".join("?" * len(ids))
+            await self._db.execute(
+                f"DELETE FROM notification_user_state WHERE notification_id IN ({ph})",
+                ids,
+            )
+        await self._db.commit()
+        return cur2.rowcount
 
     async def get(self, notif_id: int) -> dict | None:
         """Return a single notification row by id, or None if not found.

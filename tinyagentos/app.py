@@ -469,6 +469,28 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     auth_manager = AuthManager(data_dir)
     webhook_notifier = WebhookNotifier(config.to_dict())
     notif_store.set_webhook_notifier(webhook_notifier)
+    from tinyagentos.device_link import DeviceLinkStore
+    device_link_store = DeviceLinkStore(data_dir)
+
+    async def _on_mirror_add(row: dict) -> None:
+        await device_link_store.enqueue_notification(row)
+
+    async def _on_mirror_state(row: dict, state: str) -> None:
+        mirror = (row.get("data") or {}).get("mirror")
+        if isinstance(mirror, dict) and mirror.get("origin_did") and mirror.get("origin_id"):
+            origin_did = str(mirror["origin_did"])
+            origin_id = str(mirror["origin_id"])
+        else:
+            origin_did = device_link_store.device_id
+            origin_id = str(row["id"])
+        await device_link_store.enqueue_state_sync(
+            origin_did=origin_did,
+            origin_id=origin_id,
+            state=state,
+            user_id=row.get("user_id"),
+        )
+
+    notif_store.set_mirror_hooks(on_add=_on_mirror_add, on_state=_on_mirror_state)
     # Per-agent key admin over the local key and budget stores. There is no
     # LiteLLM process any more (removal stage 2b-2a); ``port`` is the old
     # LiteLLM host port, kept only so the startup cutover can recognise proxy
@@ -776,6 +798,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await capability_map_store.init()
         await metrics_store.init()
         await notif_store.init()
+        await device_link_store.init()
         await notif_push_store.init()
         await qmd_client.init()
         await secrets_store.init()
@@ -2062,6 +2085,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await broker_store.close()
         await mail_store.close()
         await notif_store.close()
+        await device_link_store.close()
         await notif_push_store.close()
         await app.state.system_events.close()
         await metrics_store.close()
@@ -2210,6 +2234,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.agent_memory_dir.mkdir(parents=True, exist_ok=True)
     app.state.metrics = metrics_store
     app.state.notifications = notif_store
+    app.state.device_link = device_link_store
     app.state.notif_push_store = notif_push_store
     app.state.notif_vapid_keypair = None
     app.state.qmd_client = qmd_client

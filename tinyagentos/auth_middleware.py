@@ -1138,6 +1138,13 @@ def _is_exempt(method: str, path: str) -> bool:
     # block above). Read methods only.
     if method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX):
         return True
+    # Device-link wire endpoints -- authenticated by paired peer token plus
+    # Ed25519 envelope signature inside the route handler. Exact paths only.
+    if method == "POST" and path in (
+        "/api/device-link/v1/notifications",
+        "/api/device-link/v1/notifications/state",
+    ):
+        return True
     return False
 
 
