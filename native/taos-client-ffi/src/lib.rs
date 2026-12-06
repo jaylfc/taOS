@@ -143,7 +143,13 @@ impl Shared {
         // SAFETY: `cb` was supplied by the caller with the contract documented
         // in the header; `c` outlives the call.
         let r = catch_unwind(AssertUnwindSafe(|| unsafe {
-            (self.cb)(self.user as *mut c_void, id, kind, c.as_ptr(), json.len())
+            (self.cb)(
+                self.user as *mut c_void,
+                id,
+                kind,
+                c.as_ptr(),
+                c.as_bytes().len(),
+            )
         }));
         IN_CALLBACK.with(|f| f.set(false));
         r.is_ok()
@@ -621,5 +627,68 @@ pub unsafe extern "C" fn taos_string_free(s: *mut c_char) {
     if !s.is_null() {
         // SAFETY: produced by CString::into_raw in this crate.
         drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emit_passes_stripped_cstring_len_when_payload_contains_nul() {
+        struct Capture {
+            reported_len: Option<usize>,
+            actual_cstr_len: Option<usize>,
+            payload: Option<String>,
+        }
+
+        unsafe extern "C" fn cb(
+            user: *mut c_void,
+            _id: u64,
+            _kind: c_int,
+            json: *const c_char,
+            len: usize,
+        ) {
+            let cap = unsafe { &mut *(user as *mut Capture) };
+            let cstr = unsafe { CStr::from_ptr(json) };
+            cap.reported_len = Some(len);
+            cap.actual_cstr_len = Some(cstr.to_bytes().len());
+            cap.payload = Some(cstr.to_string_lossy().into_owned());
+        }
+
+        let mut cap = Capture {
+            reported_len: None,
+            actual_cstr_len: None,
+            payload: None,
+        };
+        let handle = runtime().spawn(async {});
+        let mut tasks = HashMap::new();
+        tasks.insert(1, handle.abort_handle());
+        let shared = Shared {
+            cb,
+            user: (&mut cap as *mut Capture) as usize,
+            live: Mutex::new(Live {
+                closed: false,
+                tasks,
+            }),
+        };
+
+        let raw = "{\"msg\":\"a\0b\0c\"}";
+        assert!(shared.emit(1, TAOS_EV_RESULT, raw, true));
+        assert_eq!(cap.payload.as_deref(), Some("{\"msg\":\"abc\"}"));
+        assert_eq!(cap.actual_cstr_len, Some(13));
+        assert_eq!(
+            cap.reported_len, cap.actual_cstr_len,
+            "callback len must match NUL-stripped CString byte length"
+        );
+
+        // Positive control: a payload without NUL bytes still passes its exact length.
+        let handle2 = runtime().spawn(async {});
+        shared.lock().tasks.insert(2, handle2.abort_handle());
+        let plain = "{\"msg\":\"abc\"}";
+        assert!(shared.emit(2, TAOS_EV_RESULT, plain, true));
+        assert_eq!(cap.payload.as_deref(), Some(plain));
+        assert_eq!(cap.reported_len, Some(plain.len()));
+        assert_eq!(cap.reported_len, cap.actual_cstr_len);
     }
 }
