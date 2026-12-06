@@ -7,142 +7,46 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
-import httpx
 import pytest
 import pytest_asyncio
-from helpers.two_nodes import close_node, make_node, node_env
+from helpers.device_link_harness import admin_client as _admin_client
+from helpers.device_link_harness import close_mesh, link, make_mesh, url_of
 from httpx import ASGITransport, AsyncClient
-from taos_test_csrf import csrf_event_hooks
 
 from tinyagentos.device_link import (
     DOMAIN_DECISION_ANSWER,
     DOMAIN_NOTIFICATIONS_STATE,
 )
+from tinyagentos.routes import auth as auth_routes
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
 
 
-class _MeshTransport(httpx.AsyncBaseTransport):
-    def __init__(self, nodes: dict[str, Any]) -> None:
-        self._transports = {host: ASGITransport(app=node.asgi) for host, node in nodes.items()}
-        self.offline: set[str] = set()
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        host = request.url.host or ""
-        if host in self.offline:
-            raise httpx.ConnectError(f"simulated offline peer: {host}")
-        transport = self._transports.get(host)
-        if transport is None:
-            raise httpx.ConnectError(f"unknown peer host: {host}")
-        return await transport.handle_async_request(request)
-
-
-async def _init_node_full(name: str, data_dir: Path):
-    node = await make_node(name, data_dir)
-    for attr in (
-        "notifications",
-        "device_link",
-        "decision_store",
-        "device_store",
-        "execution_policies",
-        "auth_requests",
-        "agent_scope_requests",
-        "agent_registry",
-    ):
-        store = getattr(node.app.state, attr, None)
-        if store is not None and getattr(store, "_db", None) is None and hasattr(store, "init"):
-            await store.init()
-    node.app.state.device_link._debounce_secs = 3600.0
-    auth = node.app.state.auth
-    with node_env(node.data_dir):
-        auth.setup_user("admin", "Owner", "", "testpass")
-        rec = auth.find_user("admin")
-        assert rec is not None
-        node.owner_user_id = rec["id"]
-        node.session_cookie = auth.create_session(user_id=rec["id"], long_lived=True)
-    ident = node.app.state.device_link.identity()
-    node.did = ident["device_id"]
-    node.pubkey_pem = ident["pubkey_pem"]
-    node.base_url = f"http://{name}"
-    return node
-
-
-def _admin_client(node) -> AsyncClient:
-    return AsyncClient(
-        transport=ASGITransport(app=node.asgi),
-        base_url=node.base_url,
-        cookies={"taos_session": node.session_cookie},
-        event_hooks=csrf_event_hooks(),
-    )
-
-
-async def _close_node_full(node) -> None:
-    for attr in (
-        "device_link",
-        "notifications",
-        "decision_store",
-        "device_store",
-        "execution_policies",
-        "auth_requests",
-        "agent_scope_requests",
-        "agent_registry",
-    ):
-        store = getattr(node.app.state, attr, None)
-        if store is not None and getattr(store, "_db", None) is not None and hasattr(store, "close"):
-            await store.close()
-    await close_node(node)
-
-
-async def _link_pair(a, b, *, token_ab: str, token_ba: str, send_a=True, recv_a=True, send_b=True, recv_b=True) -> None:
-    async with _admin_client(a) as ca, _admin_client(b) as cb:
-        r1 = await ca.post(
-            "/api/settings/device-link/peers",
-            json={
-                "peer_did": b.did,
-                "name": b.name,
-                "base_url": b.base_url,
-                "pubkey_pem": b.pubkey_pem,
-                "inbound_token": token_ba,
-                "outbound_token": token_ab,
-            },
-        )
-        assert r1.status_code == 201, r1.text
-        r2 = await cb.post(
-            "/api/settings/device-link/peers",
-            json={
-                "peer_did": a.did,
-                "name": a.name,
-                "base_url": a.base_url,
-                "pubkey_pem": a.pubkey_pem,
-                "inbound_token": token_ab,
-                "outbound_token": token_ba,
-            },
-        )
-        assert r2.status_code == 201, r2.text
-        assert (await ca.patch(f"/api/settings/device-link/peers/{b.did}", json={"send_enabled": send_a, "receive_enabled": recv_a})).status_code == 200
-        assert (await cb.patch(f"/api/settings/device-link/peers/{a.did}", json={"send_enabled": send_b, "receive_enabled": recv_b})).status_code == 200
-
-
 @pytest_asyncio.fixture
-async def three_nodes(tmp_path: Path):
-    a = await _init_node_full("node-pi", tmp_path / "pi")
-    b = await _init_node_full("node-desktop", tmp_path / "desktop")
-    c = await _init_node_full("node-phone", tmp_path / "phone")
-    nodes = {"node-pi": a, "node-desktop": b, "node-phone": c}
-    mesh = _MeshTransport(nodes)
-    mesh_client = httpx.AsyncClient(transport=mesh)
-    for n in (a, b, c):
-        n.app.state.device_link.set_http_client(mesh_client)
-    await _link_pair(a, b, token_ab="tok-pi-to-desk-0001", token_ba="tok-desk-to-pi-0001")
-    await _link_pair(a, c, token_ab="tok-pi-to-phone-0001", token_ba="tok-phone-to-pi-0001")
+async def three_nodes(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(auth_routes, "_CONSOLE_LOCKED", False)
+    monkeypatch.setattr(auth_routes, "_CONSOLE_SESSION", 1000)
+    nodes, _mesh, http_client = await make_mesh(tmp_path, names=("node-pi", "node-desktop", "node-phone"))
+    a, b, c = nodes
+    for n in nodes:
+        for attr in ("device_store", "execution_policies", "agent_registry"):
+            store = getattr(n.app.state, attr, None)
+            if store is not None and getattr(store, "_db", None) is None and hasattr(store, "init"):
+                await store.init()
+        n.app.state.device_link._debounce_secs = 3600.0
+        ident = n.app.state.device_link.identity()
+        n.did = ident["device_id"]
+        n.base_url = url_of(n)
+    await link(a, b, answer=True)
+    await link(a, c, answer=True)
+    a.tok_from_b = (await b.app.state.device_link._get_peer_raw(a.did))["outbound_token"]
+    a.tok_from_c = (await c.app.state.device_link._get_peer_raw(a.did))["outbound_token"]
+    monkeypatch.setattr(auth_routes, "_CONSOLE_UNLOCKED_AT", time.time(), raising=False)
     try:
         yield a, b, c
     finally:
-        await mesh_client.aclose()
-        for n in (a, b, c):
-            await _close_node_full(n)
+        await close_mesh(nodes, http_client)
 
 
 def _signed_answer(
@@ -173,6 +77,7 @@ def _signed_answer(
     return sender.app.state.device_link.sign_envelope(
         domain=domain,
         payload=payload,
+        recipient_did=origin.did,
         ts=now if ts is None else ts,
         nonce=nonce,
     )
@@ -198,7 +103,7 @@ async def test_refusal_unknown_device(three_nodes):
     a, b, _c = three_nodes
     dec = await _create_pending_decision(a)
     env = _signed_answer(b, a, dec["id"], answer="approve")
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         resp = await anon.post(
             "/api/device-link/v1/decisions/answer",
             headers={"Authorization": "Bearer totally-unknown-peer-token"},
@@ -215,14 +120,14 @@ async def test_refusal_other_persons_device(three_nodes):
     a, b, _c = three_nodes
     dec = await _create_pending_decision(a, user_id="other-person-user-id-999")
     env = _signed_answer(b, a, dec["id"], answer="approve")
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         resp = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=env,
         )
-    assert resp.status_code == 403
-    assert resp.json()["error"] == "other_persons_device"
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "decision_not_found"
     still = await a.app.state.decision_store.get(dec["id"])
     assert still["status"] == "pending"
 
@@ -232,10 +137,10 @@ async def test_refusal_locked_device_stale_and_regressed_lock_session(three_node
     a, b, _c = three_nodes
     dec1 = await _create_pending_decision(a, question="Q1?")
     dec2 = await _create_pending_decision(a, question="Q2?")
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         r_locked = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=_signed_answer(b, a, dec1["id"], unlocked=False, lock_session_id=5),
         )
         assert r_locked.status_code == 403
@@ -243,7 +148,7 @@ async def test_refusal_locked_device_stale_and_regressed_lock_session(three_node
 
         r_stale = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=_signed_answer(b, a, dec1["id"], unlocked=True, lock_session_id=5, unlocked_at_ts=int(time.time()) - 120),
         )
         assert r_stale.status_code == 403
@@ -251,14 +156,14 @@ async def test_refusal_locked_device_stale_and_regressed_lock_session(three_node
 
         r_ok = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=_signed_answer(b, a, dec1["id"], unlocked=True, lock_session_id=5),
         )
         assert r_ok.status_code == 200, r_ok.text
 
         r_regressed = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=_signed_answer(b, a, dec2["id"], unlocked=True, lock_session_id=4),
         )
         assert r_regressed.status_code == 403
@@ -270,10 +175,10 @@ async def test_refusal_stale_timestamp(three_nodes):
     a, b, _c = three_nodes
     dec = await _create_pending_decision(a)
     env = _signed_answer(b, a, dec["id"], ts=int(time.time()) - 180)
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         resp = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=env,
         )
     assert resp.status_code == 403
@@ -285,16 +190,16 @@ async def test_refusal_replayed_nonce(three_nodes):
     a, b, _c = three_nodes
     dec1 = await _create_pending_decision(a, question="First?")
     env = _signed_answer(b, a, dec1["id"], nonce="fixed-nonce-1234567890")
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         r1 = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=env,
         )
         assert r1.status_code == 200
         r2 = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=env,
         )
     assert r2.status_code == 409
@@ -305,16 +210,16 @@ async def test_refusal_replayed_nonce(three_nodes):
 async def test_refusal_already_answered(three_nodes):
     a, b, c = three_nodes
     dec = await _create_pending_decision(a)
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         r1 = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=_signed_answer(b, a, dec["id"], answer="approve"),
         )
         assert r1.status_code == 200
         r2 = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-phone-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_c}"},
             json=_signed_answer(c, a, dec["id"], answer="deny"),
         )
     assert r2.status_code == 409
@@ -337,7 +242,7 @@ async def test_refusal_gate_kind_phone_bearer_on_old_and_wire_routes(three_nodes
         display_name="Phone",
     )
     phone_token = phone_dev["scoped_token"]
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as client:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as client:
         r_old = await client.post(
             f"/api/decisions/{dec['id']}/answer",
             headers={"Authorization": f"Bearer {phone_token}"},
@@ -359,10 +264,10 @@ async def test_refusal_tampered_signature_never_revokes_peer(three_nodes):
     dec = await _create_pending_decision(a)
     env = _signed_answer(b, a, dec["id"], answer="approve")
     env["payload"]["answer"] = "deny"
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         r_bad = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=env,
         )
         assert r_bad.status_code == 401
@@ -373,7 +278,7 @@ async def test_refusal_tampered_signature_never_revokes_peer(three_nodes):
 
         r_good = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=_signed_answer(b, a, dec["id"], answer="approve"),
         )
         assert r_good.status_code == 200
@@ -384,10 +289,10 @@ async def test_refusal_wrong_domain_separator(three_nodes):
     a, b, _c = three_nodes
     dec = await _create_pending_decision(a)
     env = _signed_answer(b, a, dec["id"], domain=DOMAIN_NOTIFICATIONS_STATE)
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         resp = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=env,
         )
     assert resp.status_code == 403
@@ -401,10 +306,10 @@ async def test_refusal_revoked_device(three_nodes):
     async with _admin_client(a) as ca:
         rev = await ca.post(f"/api/settings/device-link/peers/{b.did}/revoke")
         assert rev.status_code == 200
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         resp = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=_signed_answer(b, a, dec["id"], answer="approve"),
         )
     assert resp.status_code == 403
@@ -414,12 +319,12 @@ async def test_refusal_revoked_device(three_nodes):
 @pytest.mark.asyncio
 async def test_refusal_rate_limit_10_per_minute(three_nodes):
     a, b, _c = three_nodes
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         statuses = []
         for idx in range(11):
             resp = await anon.post(
                 "/api/device-link/v1/decisions/answer",
-                headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+                headers={"Authorization": f"Bearer {a.tok_from_b}"},
                 json=_signed_answer(b, a, f"dec-nonexistent-{idx}", answer="approve"),
             )
             statuses.append(resp.status_code)
@@ -430,10 +335,10 @@ async def test_refusal_rate_limit_10_per_minute(three_nodes):
 async def test_refusal_invalid_option(three_nodes):
     a, b, _c = three_nodes
     dec = await _create_pending_decision(a)
-    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url=a.base_url) as anon:
+    async with AsyncClient(transport=ASGITransport(app=a.asgi), base_url="http://node-pi") as anon:
         resp = await anon.post(
             "/api/device-link/v1/decisions/answer",
-            headers={"Authorization": "Bearer tok-desk-to-pi-0001"},
+            headers={"Authorization": f"Bearer {a.tok_from_b}"},
             json=_signed_answer(b, a, dec["id"], answer="not-a-valid-option"),
         )
     assert resp.status_code == 400
@@ -471,14 +376,7 @@ async def test_green_decision_mirrors_answers_once_routes_a2a_once_and_clears_al
         async with _admin_client(b) as cb:
             ans_resp = await cb.post(
                 "/api/settings/device-link/decisions/answer",
-                json={
-                    "origin_did": a.did,
-                    "origin_id": dec["id"],
-                    "answer": "approve",
-                    "unlocked": True,
-                    "lock_session_id": 7,
-                    "unlocked_at_ts": int(time.time()),
-                },
+                json={"origin_did": a.did, "origin_id": dec["id"], "answer": "approve"},
             )
             assert ans_resp.status_code == 200, ans_resp.text
             assert mock_route.await_count == 1

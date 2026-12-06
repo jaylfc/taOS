@@ -311,3 +311,26 @@ async def test_unowned_decision_is_not_mirrored_to_any_peer(paired):
     await _decision(a, user_id="")
     queued = await a.app.state.device_link._db.execute("SELECT COUNT(*) FROM device_link_outbox")
     assert (await queued.fetchone())[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_peer_cannot_dismiss_a_notification_it_was_never_sent(paired):
+    a, b, _c, _m = paired
+    never_sent = await a.app.state.notifications.add(
+        title="Local only", message="not mirrored", level="info",
+        source="taos:system", user_id=a.owner_user_id,
+    )
+    a_did = a.app.state.device_link.device_id
+    env = _sign(
+        b.app.state.device_link, domain="taos-device-link-notifications-state-v1", recipient_did=a_did,
+        payload={"origin_did": a_did, "origin_id": str(never_sent), "state": "dismissed"},
+    )
+    row = await b.app.state.device_link._get_peer_raw(a_did)
+    async with httpx.AsyncClient(
+        transport=ASGITransport(app=a.asgi), base_url="http://node-pi",
+        headers={"Authorization": f"Bearer {row['outbound_token']}"},
+    ) as c:
+        r = await c.post("/api/device-link/v1/notifications/state", json=env)
+    assert r.status_code == 404, r.text
+    rows = await a.app.state.notifications.list(user_id=a.owner_user_id)
+    assert [x["id"] for x in rows] == [never_sent]

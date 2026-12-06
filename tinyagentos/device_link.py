@@ -36,6 +36,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from tinyagentos.device_link_bundle import BOOTSTRAP_DDL
+from tinyagentos.device_link_decisions import DecisionLinkMixin
 from tinyagentos.device_link_policy import FailureWindow, validate_peer_base_url
 from tinyagentos.rate_limit import MovingWindowLimiter
 
@@ -65,6 +66,7 @@ class DeviceLinkAuthError(Exception):
         self.status_code = status_code
         self.code = code
         self.detail = detail
+        self.peer_did: str | None = None
 
 
 class PeerLinkError(Exception):
@@ -154,7 +156,7 @@ def load_or_create_keypair(key_path: Path) -> tuple[Ed25519PrivateKey, str, str]
     return priv, pub_pem, _derive_device_id(pub)
 
 
-class DeviceLinkStore:
+class DeviceLinkStore(DecisionLinkMixin):
     """SQLite-backed peer links, durable outbox, nonce store, and sender."""
 
     def __init__(self, data_dir: Path, *, debounce_secs: float = OUTBOX_DEBOUNCE_SECS) -> None:
@@ -205,7 +207,8 @@ class DeviceLinkStore:
                 status TEXT NOT NULL DEFAULT 'active',
                 created_at INTEGER NOT NULL,
                 revoked_at INTEGER,
-                last_lock_session_id INTEGER NOT NULL DEFAULT 0
+                last_lock_session_id INTEGER NOT NULL DEFAULT 0,
+                answer_enabled INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_dl_peers_token
                 ON device_link_peers(inbound_token_hash);
@@ -231,6 +234,12 @@ class DeviceLinkStore:
             CREATE INDEX IF NOT EXISTS idx_dl_nonces_seen
                 ON device_link_nonces(seen_at);
 
+            CREATE TABLE IF NOT EXISTS device_link_sent (
+                peer_did TEXT NOT NULL,
+                origin_id TEXT NOT NULL,
+                PRIMARY KEY (peer_did, origin_id)
+            );
+
             CREATE TABLE IF NOT EXISTS device_link_audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts INTEGER NOT NULL,
@@ -238,22 +247,23 @@ class DeviceLinkStore:
                 origin_id TEXT NOT NULL,
                 kind TEXT NOT NULL DEFAULT '',
                 outcome TEXT NOT NULL,
-                refusal_code TEXT
+                refusal_code TEXT,
+                claimed_did TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_dl_audit_ts
                 ON device_link_audit(ts DESC);
             """
             + BOOTSTRAP_DDL
         )
-        # Guarded migration for databases created before Card B added last_lock_session_id.
-        peer_cols = {
-            r[1]
-            for r in await (await self._db.execute("PRAGMA table_info(device_link_peers)")).fetchall()
-        }
-        if "last_lock_session_id" not in peer_cols:
-            await self._db.execute(
-                "ALTER TABLE device_link_peers ADD COLUMN last_lock_session_id INTEGER NOT NULL DEFAULT 0"
-            )
+        # Guarded migrations for databases created by earlier builds.
+        for table, column, ddl in (
+            ("device_link_peers", "last_lock_session_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("device_link_peers", "answer_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("device_link_audit", "claimed_did", "TEXT"),
+        ):
+            cols = {r[1] for r in await (await self._db.execute(f"PRAGMA table_info({table})")).fetchall()}
+            if column not in cols:
+                await self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
         await self._db.commit()
         for suffix in ("-wal", "-shm"):
             sidecar = Path(str(self.db_path) + suffix)
@@ -326,6 +336,7 @@ class DeviceLinkStore:
             "created_at": row["created_at"],
             "revoked_at": row["revoked_at"],
             "last_lock_session_id": int(row["last_lock_session_id"] or 0),
+            "answer_enabled": bool(row["answer_enabled"]),
         }
 
     async def list_peers(self, *, local_user_id: str | None = None, active_only: bool = False) -> list[dict[str, Any]]:
@@ -430,6 +441,7 @@ class DeviceLinkStore:
         send_enabled: bool | None = None,
         receive_enabled: bool | None = None,
         excluded_sources: list[str] | None = None,
+        answer_enabled: bool | None = None,
     ) -> dict[str, Any] | None:
         assert self._db is not None
         existing = await self._get_peer_raw(peer_did)
@@ -446,6 +458,9 @@ class DeviceLinkStore:
         if receive_enabled is not None:
             updates.append("receive_enabled = ?")
             params.append(1 if receive_enabled else 0)
+        if answer_enabled is not None:
+            updates.append("answer_enabled = ?")
+            params.append(1 if answer_enabled else 0)
         if excluded_sources is not None:
             updates.append("excluded_sources = ?")
             params.append(json.dumps(list(excluded_sources)))
@@ -475,17 +490,29 @@ class DeviceLinkStore:
         assert self._db is not None
         await self._db.execute("DELETE FROM device_link_outbox WHERE peer_did = ?", (peer_did,))
         await self._db.execute("DELETE FROM device_link_nonces WHERE peer_did = ?", (peer_did,))
+        await self._db.execute("DELETE FROM device_link_sent WHERE peer_did = ?", (peer_did,))
         cur = await self._db.execute("DELETE FROM device_link_peers WHERE peer_did = ?", (peer_did,))
         await self._db.commit()
         return cur.rowcount > 0
 
-    async def verify_inbound(
+    async def verify_inbound(self, **kwargs: Any) -> dict[str, Any]:
+        """Authenticate an inbound envelope; a refusal carries ``peer_did`` once the token matched."""
+        ctx: dict[str, str] = {}
+        try:
+            return await self._verify_inbound(ctx=ctx, **kwargs)
+        except DeviceLinkAuthError as exc:
+            exc.peer_did = ctx.get("peer_did")
+            raise
+
+    async def _verify_inbound(
         self,
         *,
+        ctx: dict[str, str],
         auth_header: str,
         envelope: dict[str, Any],
         expected_domain: str,
         require_receive_opt_in: bool = True,
+        require_answer_enabled: bool = False,
     ) -> dict[str, Any]:
         """Authenticate bearer token + Ed25519 signature + domain + ts + nonce.
 
@@ -510,12 +537,16 @@ class DeviceLinkStore:
 
         peer = self._public_peer(row)
         peer_did = peer["peer_did"]
+        ctx["peer_did"] = peer_did
 
         if peer["status"] != "active":
             raise DeviceLinkAuthError(403, "peer_revoked", "peer device is revoked")
 
         if require_receive_opt_in and not peer["receive_enabled"]:
             raise DeviceLinkAuthError(403, "not_opted_in", "notification mirroring is disabled for this peer")
+
+        if require_answer_enabled and not peer["answer_enabled"]:
+            raise DeviceLinkAuthError(403, "not_opted_in", "answering is disabled for this peer")
 
         if not isinstance(envelope, dict):
             raise DeviceLinkAuthError(400, "malformed_envelope", "envelope must be a JSON object")
@@ -570,6 +601,14 @@ class DeviceLinkStore:
 
         return peer
 
+    async def was_sent_to(self, peer_did: str, origin_id: str) -> bool:
+        """True when this controller mirrored item *origin_id* to *peer_did*."""
+        assert self._db is not None
+        async with self._db.execute(
+            "SELECT 1 FROM device_link_sent WHERE peer_did = ? AND origin_id = ?", (peer_did, str(origin_id))
+        ) as cur:
+            return await cur.fetchone() is not None
+
     async def _enqueue(self, peer_did: str, kind: str, payload: dict[str, Any]) -> None:
         assert self._db is not None
         now = int(time.time())
@@ -582,6 +621,12 @@ class DeviceLinkStore:
             "INSERT INTO device_link_outbox (peer_did, kind, payload_json, created_at) VALUES (?, ?, ?, ?)",
             (peer_did, kind, json.dumps(payload, separators=(",", ":")), now),
         )
+        if kind == "notification" and payload.get("origin_id") is not None:
+            # Remember what this peer was sent: it may only report state for these.
+            await self._db.execute(
+                "INSERT OR IGNORE INTO device_link_sent (peer_did, origin_id) VALUES (?, ?)",
+                (peer_did, str(payload["origin_id"])),
+            )
         # Enforce cap of 200 items per peer (drop oldest).
         await self._db.execute(
             """
@@ -619,203 +664,6 @@ class DeviceLinkStore:
                 logger.warning("device_link: background outbox flush failed", exc_info=True)
 
         self._debounce_task = loop.create_task(_delayed())
-
-    async def record_audit(
-        self,
-        *,
-        answering_did: str,
-        origin_id: str,
-        kind: str = "",
-        outcome: str,
-        refusal_code: str | None = None,
-    ) -> None:
-        """Append one audit row for a decision answer attempt.
-
-        Append-only by design; NEVER stores the answer text.
-        """
-        if self._db is None:
-            return
-        await self._db.execute(
-            """
-            INSERT INTO device_link_audit (ts, answering_did, origin_id, kind, outcome, refusal_code)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                int(time.time()),
-                str(answering_did or "unknown")[:128],
-                str(origin_id or "")[:128],
-                str(kind or "")[:64],
-                str(outcome)[:32],
-                str(refusal_code)[:64] if refusal_code else None,
-            ),
-        )
-        await self._db.commit()
-
-    async def list_audit(self, *, limit: int = 100) -> list[dict[str, Any]]:
-        assert self._db is not None
-        capped = max(1, min(int(limit), 500))
-        async with self._db.execute(
-            "SELECT id, ts, answering_did, origin_id, kind, outcome, refusal_code "
-            "FROM device_link_audit ORDER BY id DESC LIMIT ?",
-            (capped,),
-        ) as cur:
-            rows = await cur.fetchall()
-        return [
-            {
-                "id": int(r["id"]),
-                "ts": int(r["ts"]),
-                "answering_did": r["answering_did"],
-                "origin_id": r["origin_id"],
-                "kind": r["kind"],
-                "outcome": r["outcome"],
-                "refusal_code": r["refusal_code"],
-            }
-            for r in rows
-        ]
-
-    def check_answer_rate_limit(self, peer_did: str) -> bool:
-        """Enforce 10 decision answer attempts per minute per answering device."""
-        return self._answer_limiter.check(peer_did)
-
-    async def check_lock_gate(
-        self,
-        peer_did: str,
-        *,
-        unlocked: Any,
-        lock_session_id: Any,
-        unlocked_at_ts: Any,
-    ) -> int:
-        """Verify answering device is unlocked with fresh timestamp and non-decreasing lock_session_id."""
-        if unlocked is not True:
-            raise DeviceLinkAuthError(403, "device_locked", "answering device is locked")
-        if isinstance(lock_session_id, bool) or not isinstance(lock_session_id, int) or lock_session_id < 1:
-            raise DeviceLinkAuthError(403, "device_locked", "invalid lock_session_id")
-        if isinstance(unlocked_at_ts, bool) or not isinstance(unlocked_at_ts, (int, float)):
-            raise DeviceLinkAuthError(403, "stale_lock_state", "missing or invalid unlocked_at_ts")
-        if abs(time.time() - float(unlocked_at_ts)) > CLOCK_SKEW_SECS:
-            raise DeviceLinkAuthError(403, "stale_lock_state", "lock state timestamp is stale")
-        peer = await self.get_peer(peer_did)
-        if peer is None:
-            raise DeviceLinkAuthError(401, "invalid_peer_token", "unknown peer")
-        last_sid = int(peer.get("last_lock_session_id") or 0)
-        if lock_session_id < last_sid:
-            raise DeviceLinkAuthError(
-                403,
-                "stale_lock_session",
-                "lock_session_id regressed behind last accepted session",
-            )
-        return lock_session_id
-
-    async def advance_lock_session_id(self, peer_did: str, lock_session_id: int) -> None:
-        """Persist monotonic lock_session_id for *peer_did* after an accepted answer."""
-        assert self._db is not None
-        await self._db.execute(
-            "UPDATE device_link_peers SET last_lock_session_id = MAX(last_lock_session_id, ?) WHERE peer_did = ?",
-            (int(lock_session_id), peer_did),
-        )
-        await self._db.commit()
-
-    async def enqueue_decision_mirror(self, decision: dict[str, Any]) -> int:
-        """Queue a pending decision as a decision.mirror notification for opted-in peers."""
-        if self._db is None or not isinstance(decision, dict):
-            return 0
-        self._ensure_keys()
-        dec_id = str(decision.get("id") or "")
-        if not dec_id:
-            return 0
-        user_id = decision.get("user_id") or None
-        meta = decision.get("metadata") if isinstance(decision.get("metadata"), dict) else {}
-        decision_kind = str(meta.get("kind") or "")
-        priority = str(decision.get("priority") or "normal")
-        question = str(decision.get("question") or "")
-        from_agent = str(decision.get("from_agent") or "")
-        options = decision.get("options") if isinstance(decision.get("options"), list) else []
-        peers = await self.list_peers(active_only=True)
-        queued = 0
-        item = {
-            "origin_id": f"decision:{dec_id}",
-            "title": "Decision needed",
-            "message": f"{from_agent or 'Agent'} needs a decision: {question[:120]}",
-            "level": "warning" if priority == "blocking" else "info",
-            "source": "decisions",
-            "data": {
-                "kind": "decision.mirror",
-                "decision_id": dec_id,
-                "origin_did": self.device_id,
-                "origin_id": dec_id,
-                "decision_type": str(decision.get("type") or ""),
-                "question": question,
-                "options": options,
-                "priority": priority,
-                "decision_kind": decision_kind,
-                "deadline": decision.get("deadline"),
-                "from_agent": from_agent,
-            },
-            "timestamp": int(decision.get("created_at") or time.time()),
-        }
-        for p in peers:
-            if not p["send_enabled"]:
-                continue
-            if user_id is not None and p["local_user_id"] != user_id:
-                continue
-            if "decisions" in (p.get("excluded_sources") or []):
-                continue
-            await self._enqueue(p["peer_did"], "notification", item)
-            queued += 1
-        if queued:
-            self._schedule_flush()
-        return queued
-
-    async def forward_decision_answer(
-        self,
-        *,
-        origin_did: str,
-        origin_id: str,
-        answer: Any,
-        unlocked: bool,
-        lock_session_id: int,
-        unlocked_at_ts: int,
-        other_value: str | None = None,
-        note: str | None = None,
-    ) -> tuple[int, dict[str, Any]]:
-        """Sign and forward a decision answer from this controller to *origin_did*."""
-        assert self._db is not None
-        self._ensure_keys()
-        prow = await self._get_peer_raw(origin_did)
-        if prow is None or prow["status"] != "active":
-            raise DeviceLinkAuthError(404, "unknown_origin_peer", "origin controller is not linked or is revoked")
-        payload: dict[str, Any] = {
-            "origin_did": origin_did,
-            "origin_id": str(origin_id),
-            "answering_did": self.device_id,
-            "answer": answer,
-            "unlocked": bool(unlocked),
-            "lock_session_id": int(lock_session_id),
-            "unlocked_at_ts": int(unlocked_at_ts),
-        }
-        if other_value is not None:
-            payload["other_value"] = other_value
-        if note is not None:
-            payload["note"] = note
-        env = self.sign_envelope(domain=DOMAIN_DECISION_ANSWER, payload=payload)
-        own_client = self._http_client is None
-        client = self._http_client or httpx.AsyncClient(timeout=10.0)
-        try:
-            resp = await client.post(
-                f"{prow['base_url']}/api/device-link/v1/decisions/answer",
-                headers={"Authorization": f"Bearer {prow['outbound_token']}"},
-                json=env,
-            )
-            try:
-                body = resp.json()
-            except Exception:
-                body = {"error": "invalid_origin_response"}
-            return resp.status_code, body
-        except httpx.HTTPError as exc:
-            return 502, {"error": "origin_unreachable", "detail": str(exc)}
-        finally:
-            if own_client:
-                await client.aclose()
 
     async def enqueue_notification(self, row: dict[str, Any]) -> int:
         """Queue a locally created notification for every opted-in active peer."""

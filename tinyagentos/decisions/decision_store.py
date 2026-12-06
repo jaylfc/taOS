@@ -9,6 +9,8 @@ fork-and-replay can be added later without a schema rewrite.
 
 from __future__ import annotations
 
+import logging
+
 import json
 import time
 
@@ -286,7 +288,9 @@ class DecisionStore(BaseStore):
             try:
                 await self._on_created_hook(created)
             except Exception:
-                pass
+                logging.getLogger(__name__).warning(
+                    "decision mirror hook failed for %s", did, exc_info=True
+                )
         return created
 
     async def find_by_key(self, from_agent: str, user_id: str, key: str) -> dict | None:

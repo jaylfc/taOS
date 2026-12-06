@@ -53,6 +53,9 @@ _ANSWER_THREAD = "decisions"
 # surface, not an approval channel), and the agent mirror path must refuse them
 # so an agent cannot self-approve a gate it created.  Keeping the list in one
 # place prevents drift between the two call sites and the applier functions.
+#: Kinds answered only from a signed-in owner or admin session, never a token
+#: and never a paired device key.
+SESSION_ONLY_KINDS = ("memory_store_convert",)
 GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert")
 
 # Server-stamped provenance marker for gate decisions (tsk-mul5pa).  The
@@ -935,14 +938,28 @@ async def apply_device_link_decision_answer(
     token = _CURRENT_REQUEST.set(request)
     try:
         store = request.app.state.decision_store
+        if (
+            isinstance(answer, dict)
+            or (isinstance(answer, list) and not all(isinstance(v, (str, int, float, bool)) for v in answer))
+            or (other_value is not None and not isinstance(other_value, str))
+            or (note is not None and not isinstance(note, str))
+            or (isinstance(other_value, str) and len(other_value) > 2000)
+            or (isinstance(note, str) and len(note) > 2000)
+        ):
+            return 400, {"error": "invalid_answer", "detail": "invalid answer shape"}, "invalid_answer"
         existing = await store.get(decision_id)
-        if existing is None:
+        # A decision that belongs to someone else looks exactly like a missing
+        # one, so a peer cannot learn which decision ids exist.
+        if existing is None or existing.get("user_id") != peer["local_user_id"]:
             return 404, {"error": "decision_not_found", "detail": "decision not found"}, "decision_not_found"
-        if existing.get("user_id") != peer["local_user_id"]:
+        # Session-only kinds are the owner's explicit act at a signed-in screen;
+        # a paired device key never answers them, same as the token refusal on
+        # the person-facing route.
+        if (existing.get("metadata") or {}).get("kind") in SESSION_ONLY_KINDS:
             return (
                 403,
-                {"error": "other_persons_device", "detail": "device is linked to a different user"},
-                "other_persons_device",
+                {"error": "session_only_kind", "detail": "this card can only be answered from a signed-in session"},
+                "session_only_kind",
             )
         if existing.get("status") != "pending":
             return (
@@ -950,9 +967,12 @@ async def apply_device_link_decision_answer(
                 {"error": "already_answered", "detail": "decision is already answered or not pending"},
                 "already_answered",
             )
-        stored_value, err = _validate_and_normalize_answer(
-            existing, answer, other_value, strict_approve_deny=True
-        )
+        try:
+            stored_value, err = _validate_and_normalize_answer(
+                existing, answer, other_value, strict_approve_deny=True
+            )
+        except TypeError:
+            stored_value, err = None, "invalid answer value shape"
         if err is not None:
             return 400, {"error": "invalid_answer", "detail": err}, "invalid_answer"
 
