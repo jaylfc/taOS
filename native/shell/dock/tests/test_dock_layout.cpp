@@ -6,6 +6,29 @@
 class LayoutTest : public QObject {
     Q_OBJECT
 private slots:
+    void gapFromConfigThenEnvThenDefault() {
+        // dock.json "gap" wins; else the session default $TAOS_DOCK_GAP (the KWin session sets 4); else 8
+        qunsetenv("TAOS_DOCK_GAP");
+        QCOMPARE(DockLayout::resolveGap(-1), 8);
+        qputenv("TAOS_DOCK_GAP", "4");
+        QCOMPARE(DockLayout::resolveGap(-1), 4);
+        QCOMPARE(DockLayout::resolveGap(6), 6);      // the person's own setting beats the session default
+        QCOMPARE(DockLayout::resolveGap(0), 0);      // zero is a setting, not "unset"
+        qputenv("TAOS_DOCK_GAP", "99");
+        QCOMPARE(DockLayout::resolveGap(-1), 8);     // out of range: ignored
+        qputenv("TAOS_DOCK_GAP", "abc");
+        QCOMPARE(DockLayout::resolveGap(-1), 8);
+        qunsetenv("TAOS_DOCK_GAP");
+    }
+    void gapInputIsTheLayerMarginUnlessAttached() {
+        LayoutInput in;
+        in.items = 8; in.gap = 4;
+        Layout l = DockLayout::compute(in);
+        QCOMPARE(l.gap, 4);
+        QCOMPARE(l.margin, 4);
+        in.attached = true;
+        QCOMPARE(DockLayout::compute(in).gap, 0);
+    }
     void iconSizes() {
         QCOMPARE(DockLayout::iconFor(QStringLiteral("small")), 36);
         QCOMPARE(DockLayout::iconFor(QStringLiteral("medium")), 48);

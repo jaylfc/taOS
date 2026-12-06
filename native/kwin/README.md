@@ -28,6 +28,9 @@ Not here yet (spec tasks T1 and T5): the headless KWin harness and the session s
 
 ## Not imported on purpose
 
-Editing backups (`*.bak-*`) and Python caches from the first host; `bin/taos-session-select` (it chose
-between sway and KWin; the login now starts `taos-kwin-session` directly); the compiled
-`bin/taos-kwin-swaybg`. The host listing keeps their names so the manifest test can say so.
+Editing backups (`*.bak-*`) and Python caches from the first host: left out of the listing when it was
+taken. Two files that ARE in the listing are not installed, and `manifest/deliberate-differences.tsv`
+says why: `bin/taos-session-select` (it chose between sway and KWin; the login now starts
+`taos-kwin-session` directly) and the compiled `bin/taos-kwin-swaybg` (built by `swaybg/build.sh`).
+`swaybg/build.sh` has been checked as far as the pinned download and the patch, not built end to end
+(no meson on the machine this was written on).

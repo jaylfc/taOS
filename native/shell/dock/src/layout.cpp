@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QtGlobal>
+
 namespace DockLayout {
 
 int iconFor(const QString &size) {
@@ -12,13 +14,20 @@ int iconFor(const QString &size) {
     return 48;
 }
 
+int resolveGap(int configured) {
+    if (configured >= 0) return configured;
+    bool ok = false;
+    const int env = qEnvironmentVariableIntValue("TAOS_DOCK_GAP", &ok);
+    return ok && env >= 0 && env <= 24 ? env : 8;
+}
+
 Layout compute(const LayoutInput &in) {
     Layout l;
     l.iconSize = iconFor(in.size);
     l.vertical = in.position == QLatin1String("left") || in.position == QLatin1String("right");
     l.cell = l.iconSize + 12;
     l.stripCross = l.iconSize + 22;
-    l.gap = in.attached ? 0 : 8;
+    l.gap = in.attached ? 0 : in.gap;
     l.radius = std::max(12, l.iconSize / 3 + 6);
     l.headroom = in.magnify ? int(std::lround(l.iconSize * 0.55)) : 0;
     l.edge = in.magnify ? l.iconSize / 2 : 0;
