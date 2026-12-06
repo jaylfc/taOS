@@ -1754,3 +1754,95 @@ async def test_pending_mine_excludes_collab(client, app):
         assert resp.json() == []
     finally:
         app.dependency_overrides.pop(current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_project_invite_reserved_slug_taos_redeem_approves(client, app, monkeypatch, tmp_path):
+    """Project slug taos must not produce a reserved taos- handle (tsk-q2lks4)."""
+    registry, auth_store, grants = await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+    project = await app.state.project_store.create_project(name="taOS", slug="taos", created_by="admin", user_id="admin")
+    pid = project["id"]
+    iid, pin = await _mint_invite(client, pid, approval_mode="auto", scopes=["a2a_send"])
+
+    resp = await client.post(
+        "/api/projects/invites/redeem",
+        json={"invite_id": iid, "pin": pin, "harness": "agy", "label": "dev"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    handle = body["agent_handle"]
+    assert not handle.startswith("taos-"), handle
+    assert handle != "taos", handle
+
+    poll = await client.get(f"/api/agents/auth-requests/{body['request_id']}")
+    assert poll.status_code == 200, poll.text
+    pdata = poll.json()
+    assert pdata["status"] == "accepted", pdata
+    assert pdata.get("canonical_id")
+    assert pdata.get("token")
+
+    members = await app.state.project_store.list_members(pid)
+    assert len(members) == 1
+    assert members[0]["member_id"] == pdata["canonical_id"]
+
+
+@pytest.mark.asyncio
+async def test_approve_reserved_handle_returns_4xx_not_500(client, app, monkeypatch, tmp_path):
+    """Approve with reserved identity claim maps to 400, not 500 (tsk-q2lks4)."""
+    await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+    store = app.state.auth_requests
+    record = await store.create(
+        identity_claim="taos-agy-dev",
+        framework="agy",
+        requested_scopes=["a2a_send"],
+        requested_skills=None,
+        reason="test reserved",
+        duration_secs=None,
+        project_id=None,
+    )
+
+    resp = await client.post(
+        f"/api/agents/auth-requests/{record['id']}/approve",
+        json={"granted_scopes": ["a2a_send"]},
+    )
+    assert resp.status_code == 400, resp.text
+    detail = resp.json().get("detail") or resp.json().get("error") or ""
+    assert "reserved" in detail.lower(), resp.text
+    assert resp.status_code != 500
+
+
+@pytest.mark.asyncio
+async def test_os_invite_rejects_reserved_display_name_taos_x(client, app):
+    """OS invite with display_name taOS-x must be rejected clearly at mint."""
+    resp = await client.post(
+        "/api/agents/invites",
+        json={"scopes": ["a2a_send"], "display_name": "taOS-x"},
+    )
+    assert resp.status_code == 400, resp.text
+    body = resp.json()
+    msg = (body.get("error") or body.get("detail") or "").lower()
+    assert "reserved" in msg, body
+
+
+@pytest.mark.asyncio
+async def test_os_invite_reserved_display_name_safe_on_redeem_path(client, app, monkeypatch, tmp_path):
+    """Defense in depth: reserved display_name is rejected at redeem with 400, not 500."""
+    await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+    store = app.state.project_invites
+    result = await store.mint(
+        project_id=None,
+        scopes=["a2a_send"],
+        approval_mode="auto",
+        check_interval_secs=1800,
+        created_by="admin",
+        display_name="taOS-x",
+    )
+    iid = result["record"]["invite_id"]
+    pin = result["pin"]
+    resp = await client.post(
+        "/api/projects/invites/redeem",
+        json={"invite_id": iid, "pin": pin, "harness": "agy"},
+    )
+    assert resp.status_code == 400, resp.text
+    msg = (resp.json().get("error") or resp.json().get("detail") or "").lower()
+    assert "reserved" in msg, resp.text

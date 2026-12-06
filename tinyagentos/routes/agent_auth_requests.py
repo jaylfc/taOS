@@ -1347,16 +1347,19 @@ async def approve_request_record(
         # A lifecycle-transition error from set_status means a concurrent
         # approve picked the same pending row and activated it first. That
         # approval owns the identity now, so nothing is rolled back or
-        # deleted, and the caller gets the concurrent-decision 409. Any
-        # other ValueError (register() rejecting a reserved name, say) is a
-        # real error in its own right: re-raise it rather than misreporting
-        # it as a concurrent decision.
-        if "invalid lifecycle transition" not in str(exc) and "unknown status" not in str(exc):
-            raise
-        raise HTTPException(
-            status_code=409,
-            detail="request was decided concurrently; check current status",
-        )
+        # deleted, and the caller gets the concurrent-decision 409.
+        if "invalid lifecycle transition" in str(exc) or "unknown status" in str(exc):
+            raise HTTPException(
+                status_code=409,
+                detail="request was decided concurrently; check current status",
+            )
+        # A reserved-prefix/handle rejection is a caller/input problem, not a
+        # server fault. Map it to 400 so approve never returns 500 for a
+        # reserved name (e.g. a derived handle like 'taos-agy-dev').
+        msg = str(exc)
+        if "reserved prefix" in msg or "is reserved for the OS" in msg:
+            raise HTTPException(status_code=400, detail=msg)
+        raise
     except IntegrityError:
         # A concurrent approve already took this active handle (the partial
         # unique index fired). Roll back the failed write and remove the

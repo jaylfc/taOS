@@ -102,6 +102,58 @@ class RedeemInviteIn(BaseModel):
 # project-scoped authority that resolves to no project.
 _PROJECT_SCOPED = {"project_tasks", "project_tasks_create", "project_tasks_update", "canvas_read", "canvas_write", "notifications_write"}
 
+# Canonical-id prefixes reserved by the agent registry. A derived handle that
+# slugifies to one of these (or starts with one) is rejected by the registry,
+# so invite-derived handles must never be minted with them.
+_RESERVED_HANDLE_PREFIXES = ("user-", "human-", "admin-", "taos-")
+
+
+def _reserved_handle_reason(handle: str) -> str | None:
+    """Return a reason string when *handle* would be rejected by the registry's
+    reserved-prefix guard, else None.
+
+    Mirrors agent_registry_store._check_reserved_prefix so invite redeem/mint
+    can fail with a clear 4xx instead of letting approval hit a 500.
+    """
+    slug = _slugify(handle)
+    for prefix in _RESERVED_HANDLE_PREFIXES:
+        bare = prefix.rstrip("-")
+        if slug == bare or slug.startswith(prefix):
+            return (
+                f"name {handle!r} resolves to reserved prefix {prefix!r}; "
+                f"choose a different name"
+            )
+    return None
+
+
+def _safe_derived_handle(base: str) -> str:
+    """Return *base* when it is not registry-reserved, else a non-reserved form.
+
+    A project invite for a project whose slug is a reserved bare word (e.g.
+    'taos') would derive 'taos-<harness>' which collides with the reserved
+    'taos-' canonical-id prefix and made approval return 500. Drop the leading
+    reserved component and keep the rest; if that is empty or still reserved,
+    prefix with 'p-' so the result is always non-reserved and non-empty.
+    """
+    handle = _slugify(base)
+    if not _reserved_handle_reason(handle):
+        return handle
+    for prefix in _RESERVED_HANDLE_PREFIXES:
+        bare = prefix.rstrip("-")
+        if handle == bare:
+            handle = ""
+            break
+        if handle.startswith(prefix):
+            handle = handle[len(prefix):]
+            break
+    handle = handle.strip("-")
+    if not handle or _reserved_handle_reason(handle):
+        handle = f"p-{_slugify(base).strip('-')}"
+    handle = handle.strip("-")
+    if not handle or _reserved_handle_reason(handle):
+        handle = f"p-{agent_slug_or_fallback(base)}"
+    return handle
+
 
 def _derive_handle(project_slug: str, harness: str, label: str | None) -> str:
     """Build the base handle {project_slug}-{harness}[-{label}], slugified.
@@ -113,10 +165,20 @@ def _derive_handle(project_slug: str, harness: str, label: str | None) -> str:
     the handle, strip that overlap from the label before appending — so
     ``taosmobile`` + ``claude`` + ``taosmobile-dev`` yields
     ``taosmobile-claude-dev``, not ``taosmobile-claude-taosmobile-dev``.
+
+    The project slug is dropped when it is a reserved bare word (e.g. 'taos')
+    so the derived handle cannot collide with the registry's reserved
+    canonical-id prefixes.
     """
     slug = _slugify(project_slug)
     hw = _slugify(harness)
-    parts = [slug, hw]
+    parts = []
+    # A project slug that is itself a reserved bare word ('taos', 'user', ...)
+    # must not be the leading component, otherwise the derived handle hits the
+    # registry's reserved canonical-id prefix and approval fails with 500.
+    if slug and not _reserved_handle_reason(slug):
+        parts.append(slug)
+    parts.append(hw)
     if label:
         lbl = _slugify(label)
         if lbl:
@@ -130,7 +192,8 @@ def _derive_handle(project_slug: str, harness: str, label: str | None) -> str:
                     lbl = lbl[len(dedup) + 1:]
             if lbl:
                 parts.append(lbl)
-    return "-".join(p for p in parts if p)
+    base = "-".join(p for p in parts if p)
+    return _safe_derived_handle(base)
 
 
 def _derive_os_handle(display_name: str | None, harness: str, label: str | None) -> str:
@@ -159,7 +222,8 @@ def _derive_os_handle(display_name: str | None, harness: str, label: str | None)
         lbl = _slugify(label)
         if lbl:
             parts.append(lbl)
-    return "-".join(p for p in parts if p)
+    candidate = "-".join(p for p in parts if p)
+    return _safe_derived_handle(candidate)
 
 
 async def _dedupe_handle(request: Request, base_handle: str) -> str:
@@ -992,6 +1056,13 @@ async def mint_os_invite(
             {"error": f"unknown scopes: {unknown}; valid: {sorted(VALID_SCOPES)}"},
             status_code=400,
         )
+    # A display_name that resolves to a reserved canonical-id prefix can never
+    # produce a valid agent handle. Reject at mint with a clear 400 rather than
+    # letting redeem/approve fail later.
+    if payload.display_name:
+        reserved_reason = _reserved_handle_reason(payload.display_name)
+        if reserved_reason:
+            return JSONResponse({"error": reserved_reason}, status_code=400)
     # OS-level invites carry no project, so drop any project-bound scopes rather
     # than granting them against a non-existent project (kilo review #1918).
     os_scopes = [s for s in payload.scopes if s not in _PROJECT_SCOPED]
@@ -1402,6 +1473,10 @@ async def redeem_invite(request: Request, body: RedeemInviteIn):
     sponsor_contact_id = invite_metadata.get("sponsor_contact_id") if isinstance(invite_metadata, dict) else None
 
     handle = _derive_handle(project.get("slug") or invite["project_id"], body.harness, body.label)
+    reserved_reason = _reserved_handle_reason(handle)
+    if reserved_reason:
+        await store.rollback_to_pending(body.invite_id)
+        return JSONResponse({"error": reserved_reason}, status_code=400)
     handle = await _dedupe_handle(request, handle)
 
     # Build a CreateAuthRequest-shaped record reusing the consent store's
@@ -1503,6 +1578,10 @@ async def _redeem_os_level(request: Request, body: RedeemInviteIn, invite: dict,
 
     display_name = invite.get("display_name")
     handle = _derive_os_handle(display_name, body.harness, body.label)
+    reserved_reason = _reserved_handle_reason(handle)
+    if reserved_reason:
+        await store.rollback_to_pending(body.invite_id)
+        return JSONResponse({"error": reserved_reason}, status_code=400)
     handle = await _dedupe_handle(request, handle)
 
     from tinyagentos.routes.agent_auth_requests import approve_request_record
