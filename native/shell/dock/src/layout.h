@@ -16,6 +16,7 @@ struct LayoutInput {
     bool magnify = false;
     int items = 0;                                 // application and minimised slots
     int separators = 0;
+    int gap = 8;                                   // floating: px between the strip and the screen edge
     QSize output = QSize(1920, 1080);              // logical size of the output
 };
 
@@ -50,5 +51,7 @@ struct Layout {
 namespace DockLayout {
 int iconFor(const QString &size);   // 36 / 48 / 64, unknown gives medium
 Layout compute(const LayoutInput &in);
+// dock.json "gap" (0..24, -1 unset) wins; else the session default $TAOS_DOCK_GAP (the KWin session sets 4); else 8.
+int resolveGap(int configured);
 constexpr int kTriggerPx = 2;
 }

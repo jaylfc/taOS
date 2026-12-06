@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "KWin/Decoration",
+    "KPlugin": {
+        "Authors": [ { "Name": "taOS" } ],
+        "Category": "",
+        "Description": "taOS window title bar: dark monochrome, window buttons on the left, title centred",
+        "Id": "taos",
+        "License": "AGPL-3.0-or-later",
+        "Name": "taOS",
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "declarativeappletscript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

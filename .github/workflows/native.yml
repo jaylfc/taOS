@@ -88,6 +88,17 @@ jobs:
           path: ${{ runner.temp }}/qmllint.log
           if-no-files-found: ignore
 
+  kwin-component:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: KWin session component (manifest, grants, hygiene)
+        run: |
+          native/kwin/tests/check-manifest.sh
+          native/kwin/tests/test_grants.sh
+          native/kwin/tests/test_repo_hygiene.sh
+
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
