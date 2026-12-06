@@ -18,7 +18,6 @@ import asyncio
 import base64
 import hashlib
 import hmac
-import ipaddress
 import json
 import logging
 import os
@@ -26,7 +25,6 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import aiosqlite
 import httpx
@@ -37,6 +35,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
+from tinyagentos.device_link_bundle import BOOTSTRAP_DDL
+from tinyagentos.device_link_policy import FailureWindow, validate_peer_base_url
 from tinyagentos.rate_limit import MovingWindowLimiter
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,30 @@ class DeviceLinkAuthError(Exception):
         self.detail = detail
 
 
+class PeerLinkError(Exception):
+    """A refused link change with a fixed, safe code."""
+
+    def __init__(self, status_code: int, code: str) -> None:
+        super().__init__(code)
+        self.status_code = status_code
+        self.code = code
+
+
+def verify_envelope_signature(envelope: dict[str, Any], pubkey_pem: str) -> bool:
+    """True only when ``envelope['sig']`` verifies under an Ed25519 *pubkey_pem*."""
+    sig = envelope.get("sig")
+    if not isinstance(sig, str) or not sig:
+        return False
+    try:
+        pub = serialization.load_pem_public_key(pubkey_pem.encode("ascii"))
+        if not isinstance(pub, Ed25519PublicKey):
+            return False
+        pub.verify(_b64u_decode(sig), _canonical_bytes(envelope))
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+    return True
+
+
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -91,24 +115,6 @@ def _derive_device_id(pubkey: Ed25519PublicKey) -> str:
         format=serialization.PublicFormat.Raw,
     )
     return "dl-" + hashlib.sha256(raw).hexdigest()[:16]
-
-
-def _is_allowed_peer_url(url: str) -> bool:
-    """Allow https:// anywhere; restrict plaintext http:// to loopback, LAN, or tailnet."""
-    parsed = urlparse(url)
-    if parsed.scheme == "https" and parsed.hostname:
-        return True
-    if parsed.scheme != "http" or not parsed.hostname:
-        return False
-    host = parsed.hostname.lower()
-    if host in ("localhost",) or "." not in host or host.endswith((".local", ".internal", ".test", ".ts.net")):
-        return True
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    cgnat = ipaddress.ip_network("100.64.0.0/10")
-    return bool(ip.is_loopback or ip.is_private or ip.is_link_local or (isinstance(ip, ipaddress.IPv4Address) and ip in cgnat))
 
 
 def load_or_create_keypair(key_path: Path) -> tuple[Ed25519PrivateKey, str, str]:
@@ -164,6 +170,7 @@ class DeviceLinkStore:
         self._flush_lock = asyncio.Lock()
         self._debounce_task: asyncio.Task | None = None
         self._bad_sig_limiter = MovingWindowLimiter(30, 60.0)
+        self.wire_failures = FailureWindow(30, 60.0)
         self._answer_limiter = MovingWindowLimiter(10, 60.0)
 
     def _ensure_keys(self) -> None:
@@ -176,6 +183,9 @@ class DeviceLinkStore:
     async def init(self) -> None:
         self._ensure_keys()
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        # The link database holds bearer tokens: create it private to this user.
+        os.close(os.open(str(self.db_path), os.O_RDWR | os.O_CREAT, 0o600))
+        os.chmod(self.db_path, 0o600)
         self._db = await aiosqlite.connect(str(self.db_path))
         self._db.row_factory = aiosqlite.Row
         await self._db.execute("PRAGMA journal_mode=WAL")
@@ -233,6 +243,7 @@ class DeviceLinkStore:
             CREATE INDEX IF NOT EXISTS idx_dl_audit_ts
                 ON device_link_audit(ts DESC);
             """
+            + BOOTSTRAP_DDL
         )
         # Guarded migration for databases created before Card B added last_lock_session_id.
         peer_cols = {
@@ -244,6 +255,10 @@ class DeviceLinkStore:
                 "ALTER TABLE device_link_peers ADD COLUMN last_lock_session_id INTEGER NOT NULL DEFAULT 0"
             )
         await self._db.commit()
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(str(self.db_path) + suffix)
+            if sidecar.exists():
+                os.chmod(sidecar, 0o600)
 
     async def close(self) -> None:
         if self._debounce_task is not None and not self._debounce_task.done():
@@ -266,7 +281,16 @@ class DeviceLinkStore:
             "pubkey_pem": self.pubkey_pem,
         }
 
-    def sign_envelope(self, *, domain: str, payload: dict[str, Any], ts: int | None = None, nonce: str | None = None) -> dict[str, Any]:
+    def sign_envelope(
+        self,
+        *,
+        domain: str,
+        payload: dict[str, Any],
+        recipient_did: str,
+        ts: int | None = None,
+        nonce: str | None = None,
+    ) -> dict[str, Any]:
+        """Sign an envelope for exactly one recipient (named inside the signed bytes)."""
         self._ensure_keys()
         assert self._priv is not None
         env: dict[str, Any] = {
@@ -274,6 +298,7 @@ class DeviceLinkStore:
             "alg": ENVELOPE_ALG,
             "domain": domain,
             "sender_did": self.device_id,
+            "recipient_did": recipient_did,
             "ts": int(time.time()) if ts is None else int(ts),
             "nonce": nonce or secrets.token_hex(16),
             "payload": payload,
@@ -349,24 +374,29 @@ class DeviceLinkStore:
         pubkey_pem: str,
         excluded_sources: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Store a new link. Never replaces an existing one (unlink first)."""
         assert self._db is not None
-        # Validate Ed25519 public key up front so a broken key cannot be stored.
-        pub = serialization.load_pem_public_key(pubkey_pem.encode("ascii"))
-        if not isinstance(pub, Ed25519PublicKey):
-            raise ValueError("pubkey_pem must be an Ed25519 public key")
-        cleaned_url = base_url.strip().rstrip("/")
-        if not _is_allowed_peer_url(cleaned_url):
-            raise ValueError("base_url must use https:// or a loopback/LAN/tailnet http:// address")
-        excl = DEFAULT_EXCLUDED_SOURCES if excluded_sources is None else list(excluded_sources)
+        self._ensure_keys()
         pid = peer_did.strip()
-        existing = await self._get_peer_raw(pid)
-        if existing is not None and existing["local_user_id"] != local_user_id:
-            raise PermissionError("peer_did is already linked to another user")
-        now = int(time.time())
-        if existing is not None:
-            # Re-linking resets opt-in toggles and drops pending outbox rows so
-            # queued deliveries never cross credential or endpoint changes.
-            await self._db.execute("DELETE FROM device_link_outbox WHERE peer_did = ?", (pid,))
+        try:
+            pub = serialization.load_pem_public_key(pubkey_pem.encode("ascii"))
+        except (ValueError, TypeError, UnicodeEncodeError):
+            raise PeerLinkError(422, "invalid_key")
+        if not isinstance(pub, Ed25519PublicKey):
+            raise PeerLinkError(422, "invalid_key")
+        if _derive_device_id(pub) != pid:
+            raise PeerLinkError(403, "device_id_key_mismatch")
+        if pid == self.device_id:
+            raise PeerLinkError(409, "cannot_link_to_self")
+        try:
+            cleaned_url = validate_peer_base_url(base_url)
+        except ValueError:
+            raise PeerLinkError(422, "invalid_base_url")
+        if len(inbound_token) < 32 or len(outbound_token) < 32:
+            raise PeerLinkError(422, "weak_token")
+        if await self._get_peer_raw(pid) is not None:
+            raise PeerLinkError(409, "already_linked")
+        excl = DEFAULT_EXCLUDED_SOURCES if excluded_sources is None else list(excluded_sources)
         await self._db.execute(
             """
             INSERT INTO device_link_peers (
@@ -374,29 +404,17 @@ class DeviceLinkStore:
                 outbound_token, pubkey_pem, send_enabled, receive_enabled,
                 excluded_sources, status, created_at, revoked_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 'active', ?, NULL)
-            ON CONFLICT(peer_did) DO UPDATE SET
-                name = excluded.name,
-                base_url = excluded.base_url,
-                local_user_id = excluded.local_user_id,
-                inbound_token_hash = excluded.inbound_token_hash,
-                outbound_token = excluded.outbound_token,
-                pubkey_pem = excluded.pubkey_pem,
-                send_enabled = 0,
-                receive_enabled = 0,
-                excluded_sources = excluded.excluded_sources,
-                status = 'active',
-                revoked_at = NULL
             """,
             (
                 pid,
-                name.strip(),
+                name.strip()[:128],
                 cleaned_url,
                 local_user_id,
                 _hash_token(inbound_token),
                 outbound_token,
                 pubkey_pem.strip() + "\n",
                 json.dumps(excl),
-                now,
+                int(time.time()),
             ),
         )
         await self._db.commit()
@@ -511,8 +529,12 @@ class DeviceLinkStore:
         if envelope.get("sender_did") != peer_did:
             raise DeviceLinkAuthError(403, "sender_mismatch", "sender_did does not match paired peer")
 
+        self._ensure_keys()
+        if envelope.get("recipient_did") != self.device_id:
+            raise DeviceLinkAuthError(403, "wrong_recipient", "envelope is addressed to another controller")
+
         ts = envelope.get("ts")
-        if not isinstance(ts, (int, float)) or abs(time.time() - float(ts)) > CLOCK_SKEW_SECS:
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or abs(time.time() - float(ts)) > CLOCK_SKEW_SECS:
             raise DeviceLinkAuthError(403, "stale_timestamp", "envelope timestamp outside allowed window")
 
         nonce = envelope.get("nonce")
@@ -525,11 +547,7 @@ class DeviceLinkStore:
 
         # Verify Ed25519 signature BEFORE burning nonce so unauthenticated noise
         # cannot consume nonces or revoke the peer.
-        try:
-            pub = serialization.load_pem_public_key(peer["pubkey_pem"].encode("ascii"))
-            assert isinstance(pub, Ed25519PublicKey)
-            pub.verify(_b64u_decode(sig_text), _canonical_bytes(envelope))
-        except (InvalidSignature, ValueError, TypeError):
+        if not verify_envelope_signature(envelope, peer["pubkey_pem"]):
             if not self._bad_sig_limiter.check(peer_did):
                 raise DeviceLinkAuthError(429, "signature_rate_limited", "too many invalid signatures")
             logger.warning("device_link: invalid signature from peer %s (not revoking)", peer_did)
@@ -873,7 +891,7 @@ class DeviceLinkStore:
             self._schedule_flush()
         return queued
 
-    async def flush_now(self) -> dict[str, int]:
+    async def flush_now(self, *, local_user_id: str | None = None) -> dict[str, int]:
         """Deliver queued outbox items to reachable peers immediately."""
         if self._db is None:
             return {"sent": 0, "failed": 0}
@@ -890,7 +908,10 @@ class DeviceLinkStore:
             async with self._db.execute(
                 "SELECT * FROM device_link_peers WHERE status = 'active' AND send_enabled = 1"
             ) as cur:
-                peer_rows = await cur.fetchall()
+                peer_rows = [
+                    r for r in await cur.fetchall()
+                    if local_user_id is None or r["local_user_id"] == local_user_id
+                ]
 
             own_client = self._http_client is None
             client = self._http_client or httpx.AsyncClient(timeout=10.0)
@@ -915,6 +936,7 @@ class DeviceLinkStore:
                         env = self.sign_envelope(
                             domain=DOMAIN_NOTIFICATIONS,
                             payload={"origin_did": self.device_id, "items": items},
+                            recipient_did=peer_did,
                         )
                         try:
                             resp = await client.post(
@@ -955,6 +977,7 @@ class DeviceLinkStore:
                             env = self.sign_envelope(
                                 domain=DOMAIN_NOTIFICATIONS_STATE,
                                 payload=payload,
+                                recipient_did=peer_did,
                             )
                             try:
                                 resp = await client.post(
