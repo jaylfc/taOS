@@ -121,7 +121,7 @@ def _reserved_handle_reason(handle: str) -> str | None:
         if slug == bare or slug.startswith(prefix):
             return (
                 f"name {handle!r} resolves to reserved prefix {prefix!r}; "
-                f"choose a different name"
+                f"use a different name or label"
             )
     return None
 
@@ -131,22 +131,26 @@ def _safe_derived_handle(base: str) -> str:
 
     A project invite for a project whose slug is a reserved bare word (e.g.
     'taos') would derive 'taos-<harness>' which collides with the reserved
-    'taos-' canonical-id prefix and made approval return 500. Drop the leading
-    reserved component and keep the rest; if that is empty or still reserved,
+    'taos-' canonical-id prefix and made approval return 500. Drop leading
+    reserved components and keep the rest; if that is empty or still reserved,
     prefix with 'p-' so the result is always non-reserved and non-empty.
     """
     handle = _slugify(base)
     if not _reserved_handle_reason(handle):
         return handle
-    for prefix in _RESERVED_HANDLE_PREFIXES:
-        bare = prefix.rstrip("-")
-        if handle == bare:
-            handle = ""
-            break
-        if handle.startswith(prefix):
-            handle = handle[len(prefix):]
-            break
-    handle = handle.strip("-")
+    changed = True
+    while changed:
+        changed = False
+        for prefix in _RESERVED_HANDLE_PREFIXES:
+            bare = prefix.rstrip("-")
+            if handle == bare:
+                handle = ""
+                changed = True
+                break
+            if handle.startswith(prefix):
+                handle = handle[len(prefix):].strip("-")
+                changed = True
+                break
     if not handle or _reserved_handle_reason(handle):
         handle = f"p-{_slugify(base).strip('-')}"
     handle = handle.strip("-")
@@ -1577,6 +1581,14 @@ async def _redeem_os_level(request: Request, body: RedeemInviteIn, invite: dict,
     sponsor_contact_id = invite_metadata.get("sponsor_contact_id") if isinstance(invite_metadata, dict) else None
 
     display_name = invite.get("display_name")
+    # Defense in depth: a directly-minted/stale invite may carry a reserved
+    # display_name that was not caught at mint time. Reject clearly at redeem
+    # rather than minting or returning 500.
+    if display_name:
+        reserved_reason = _reserved_handle_reason(display_name)
+        if reserved_reason:
+            await store.rollback_to_pending(body.invite_id)
+            return JSONResponse({"error": reserved_reason}, status_code=400)
     handle = _derive_os_handle(display_name, body.harness, body.label)
     reserved_reason = _reserved_handle_reason(handle)
     if reserved_reason:
