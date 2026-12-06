@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+# The sway session's configuration files are not part of this package any more: remove them as
+# conffiles (an unmodified one is deleted, a modified one is kept as <name>.dpkg-bak).
+dpkg-maintscript-helper rm_conffile /etc/taos/sway/config 0.2.0~ -- "$@"
+dpkg-maintscript-helper rm_conffile /etc/taos/sway/config-effects 0.2.0~ -- "$@"
+dpkg-maintscript-helper rm_conffile /etc/taos/sway.d/00-taos.conf 0.2.0~ -- "$@"
+exit 0

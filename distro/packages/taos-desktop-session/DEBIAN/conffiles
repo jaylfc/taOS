@@ -1,0 +1,4 @@
+/etc/greetd/environments
+/etc/taos/greetd/config.toml
+/etc/taos/greetd/gtkgreet.css
+/etc/taos/greetd/greetd.service-dropin.conf
