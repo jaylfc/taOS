@@ -25,6 +25,7 @@ class PreviewSource : public QObject
     Q_PROPERTY(int frameCount READ frameCount NOTIFY frameChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged)
     Q_PROPERTY(QString detail READ detail NOTIFY stateChanged)
+    Q_PROPERTY(bool resumable READ resumable NOTIFY stateChanged)
 public:
     enum State { Idle, Loading, Live, Paused, Error };
     Q_ENUM(State)
@@ -39,6 +40,8 @@ public:
     QString errorText() const { return m_error; }
     /// One line on what the source is doing ("Starting the engine", "Still picture of the level").
     QString detail() const { return m_detail; }
+    /// True when the preview is paused and can continue (false when the run ended by itself).
+    bool resumable() const { return m_state == Paused && canResume(); }
 
     /// The only moves the preview may make. Everything else is refused and changes nothing.
     static bool canMove(State from, State to);

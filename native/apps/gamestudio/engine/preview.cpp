@@ -30,6 +30,17 @@ void ownSession(QProcess *p)
     params.flags = QProcess::UnixProcessFlag::CreateNewSession;
     p->setUnixProcessParameters(params);
 }
+// The engine draws on the hidden display only: it is never handed the person's own session, and it draws in
+// software so it does not take a graphics card that other work is using.
+void hiddenEnvironment(QProcess *p, bool wrapped)
+{
+    if (!wrapped)
+        return;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.remove(u"WAYLAND_DISPLAY"_s);
+    env.insert(u"LIBGL_ALWAYS_SOFTWARE"_s, u"1"_s);
+    p->setProcessEnvironment(env);
+}
 QString lastLines(const QByteArray &text, int n)
 {
     QStringList keep;
@@ -250,6 +261,7 @@ bool GodotPreviewSource::doStart(const QString &projectDir, QString *error)
     }
     m_proc = new QProcess(this);
     ownSession(m_proc);
+    hiddenEnvironment(m_proc, !m_o.wrapper.isEmpty());
     QStringList cmd = m_o.wrapper;
     cmd << m_o.program;
     cmd << arguments(m_o, projectDir, m_framesDir);
@@ -425,6 +437,7 @@ Outcome previewStart(const ProjectStore &store, const QString &projectId)
         cmd << godot << GodotPreviewSource::arguments(o, dir, frames);
         QProcess p;
         ownSession(&p);
+        hiddenEnvironment(&p, !wrapper.isEmpty());
         p.setProgram(cmd.first());
         p.setArguments(cmd.mid(1));
         p.setStandardOutputFile(dir + u"/.taos/preview.log"_s);

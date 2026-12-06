@@ -23,4 +23,30 @@ target_link_libraries(taos-game PRIVATE taos_game_core)
 taos_game_catalog(taos-game)
 install(TARGETS taos-game RUNTIME DESTINATION bin)
 
+# ---- the app ---------------------------------------------------------------------------------------------------
+find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2)
+set(TAOS_GAME_QML Main.qml Page.qml HomePage.qml CreatePage.qml ShapePage.qml AssetsPage.qml AssetPanel.qml RoomSoon.qml
+                  ImportDialog.qml)
+# The faces: the studio object over the engine and the project conversation, which rides on the Messages engine.
+add_library(taos_game_faces STATIC src/gamestudio.cpp src/gamestudio.h src/studiochat.cpp src/studiochat.h)
+target_include_directories(taos_game_faces PUBLIC src)
+target_link_libraries(taos_game_faces PUBLIC taos_game_core taos_messages_engine taosqt Qt6::Quick Qt6::Qml)
+function(taos_game_qml target)
+  set(_abs)
+  foreach(f ${TAOS_GAME_QML})
+    list(APPEND _abs ${TAOS_GAME_DIR_SRC}/qml/${f})
+  endforeach()
+  qt_add_resources(${target} "${target}_game_qml" PREFIX "/my.taos.gamestudio" BASE ${TAOS_GAME_DIR_SRC}/qml FILES ${_abs})
+endfunction()
+taos_add_native_app(
+  APP_ID my.taos.gamestudio
+  DISPLAY_NAME "Game Studio"
+  COMMENT "Make games with an agent beside you"
+  CATEGORIES Development Game
+  SOURCES src/main.cpp
+  LIBS taos_game_faces Qt6::Quick Qt6::QuickControls2)
+taos_game_qml(taos-gamestudio)
+taos_game_catalog(taos-gamestudio)
+taos_apps_use_common(taos-gamestudio)
+
 add_subdirectory(tests)

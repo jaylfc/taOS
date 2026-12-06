@@ -41,7 +41,8 @@ pics=()
 if [ -n "${FAKE_BLENDER_PICTURES:-}" ]; then for f in "$FAKE_BLENDER_PICTURES"/*.png; do pics+=("$f"); done; fi
 tj=""; i=0
 while [ "$i" -lt "$turn" ]; do
-  if [ "${#pics[@]}" -gt 0 ]; then cp "${pics[$((i % ${#pics[@]}))]}" "$out/turntable-$i.png"; else printf 'PNG%s' "$i" > "$out/turntable-$i.png"; fi
+  if [ "${#pics[@]}" -gt 0 ]; then cp "${pics[$((i % ${#pics[@]}))]}" "$out/turntable-$i.png"
+  else echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" | base64 -d > "$out/turntable-$i.png"; fi
   tj="$tj\"$out/turntable-$i.png\","
   i=$((i + 1))
 done
