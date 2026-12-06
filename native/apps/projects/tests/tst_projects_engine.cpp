@@ -120,10 +120,10 @@ private Q_SLOTS:
         const int fetches = countReqs(u"GET"_s, u"/prj-taos/tasks"_s);
         const QString id = firstId(e.readyModelPtr());
         const int ready = e.readyCount(), prog = e.progressCount();
-        control({{u"act"_s, u"claim"_s}, {u"task_id"_s, id}, {u"actor"_s, u"strata-dev"_s}});
+        control({{u"act"_s, u"claim"_s}, {u"task_id"_s, id}, {u"actor"_s, u"newcomer-dev"_s}});
         QVERIFY(waitFor([&] { return e.progressCount() == prog + 1 && e.readyCount() == ready - 1; }));
         QCOMPARE(e.progressModelPtr()->indexOfId(id) >= 0, true);
-        QCOMPARE(e.cardInfo(id).value(u"holder"_s).toString(), u"strata-dev"_s);
+        QCOMPARE(e.cardInfo(id).value(u"holder"_s).toString(), u"newcomer-dev"_s);
         QCOMPARE(countReqs(u"GET"_s, u"/prj-taos/tasks"_s), fetches); // the move came from the event alone
         // a card created elsewhere appears, marked new
         control({{u"act"_s, u"create"_s}, {u"title"_s, u"Fresh from elsewhere"_s}});

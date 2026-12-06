@@ -77,7 +77,7 @@ Item {
                 background: Rectangle { radius: 10; color: titleBtn.down ? Look.pressed : "transparent" }
                 contentItem: RowLayout {
                     spacing: 8
-                    TaosText { text: root.engine.selectedProjectName; font.pixelSize: Look.heading; font.weight: Font.DemiBold; elide: Text.ElideRight
+                    TaosText { text: root.engine.selectedProjectName !== "" ? root.engine.selectedProjectName : qsTr("Projects"); font.pixelSize: Look.heading; font.weight: Font.DemiBold; elide: Text.ElideRight
                                Layout.maximumWidth: root.width - 160 }
                     Rectangle { visible: !root.engine.myWork; implicitWidth: 8; implicitHeight: 8; radius: 4
                                 color: root.engine.live ? Look.success : root.engine.reconnecting || root.engine.stale ? Look.warning : Look.textTertiary }
