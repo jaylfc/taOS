@@ -698,7 +698,12 @@ def _check_reserved_handle(handle: str) -> None:
         )
 
 
-def _check_reserved_prefix(slug: str, raw_name: str = "") -> None:
+def _check_reserved_prefix(
+    slug: str,
+    raw_name: str = "",
+    *,
+    allow_taos_team_prefix: bool = False,
+) -> None:
     """Raise ValueError if *slug* (or the raw display name) would collide with a
     reserved canonical-id prefix.
 
@@ -707,9 +712,16 @@ def _check_reserved_prefix(slug: str, raw_name: str = "") -> None:
     - slug starts with a reserved prefix (e.g. ``user-agent``)
     - raw display names that obfuscate a reserved word with spacing or
       punctuation (e.g. ``U s e r``, ``user!``)
+
+    When ``allow_taos_team_prefix`` is True (admin-verified team member approval),
+    explicit ``taos-*`` team member names (e.g. ``taos-quickfix``) are permitted
+    while bare ``taos`` and all other reserved prefixes (``user-``, ``human-``,
+    ``admin-``) remain strictly blocked.
     """
     for prefix in _RESERVED_PREFIXES:
         bare = prefix.rstrip("-")
+        if allow_taos_team_prefix and prefix == "taos-" and slug.startswith("taos-") and slug != "taos":
+            continue
         if slug == bare or slug.startswith(prefix):
             raise ValueError(
                 f"cannot register agent: name {raw_name!r} resolves to reserved "
@@ -813,6 +825,7 @@ class AgentRegistryStore(BaseStore):
         reports_to: Optional[str] = None,
         capabilities: Optional[list[str]] = None,
         allow_reserved: bool = False,
+        allow_taos_team_prefix: bool = False,
         install_id: str = "",
         allow_service_handle: bool = False,
     ) -> dict:
@@ -850,7 +863,11 @@ class AgentRegistryStore(BaseStore):
             source_name = display_name if display_name else framework
             slug = agent_slug_or_fallback(source_name)
             if not allow_reserved:
-                _check_reserved_prefix(slug, source_name)
+                _check_reserved_prefix(
+                    slug,
+                    source_name,
+                    allow_taos_team_prefix=allow_taos_team_prefix,
+                )
             base_id = mint_canonical_id(slug, now_utc)
             canonical_id = base_id
             created_ts = now_utc.isoformat()
