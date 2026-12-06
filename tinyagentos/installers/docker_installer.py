@@ -10,6 +10,8 @@ import yaml
 
 from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.port_allocator import allocate_host_port
+from tinyagentos.installers.port_allocator import _POOL_START, _POOL_END
+from tinyagentos.installers.port_allocator import _write_ip_local_reserved_ports_dropin
 
 logger = logging.getLogger(__name__)
 
@@ -402,6 +404,8 @@ class DockerInstaller(AppInstaller):
         # Seed any declarative config files before compose generation so
         # bind mounts like ./settings.yml resolve against the app dir.
         self._write_config_files(app_id, install_config)
+
+        _write_ip_local_reserved_ports_dropin(_POOL_START, _POOL_END)
 
         compose, host_port = self._generate_compose(app_id, install_config)
         compose_path = self._compose_path(app_id)
