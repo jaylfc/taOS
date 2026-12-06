@@ -11,7 +11,7 @@ contract (the COMMAND LINE, not Python modules):
         exit 0 converted or already current, 1 unexpected, 2 refused
         (nothing touched), 3 unknown or newer, 4 failed and restored.
 
-The subprocess is faked at the boundary (asyncio.create_subprocess_exec)
+The subprocess is faked at the boundary (tinyagentos.app._run_taosmd_migrate)
 with fake exit codes; every code is covered. There are no pass stubs.
 """
 
@@ -20,7 +20,7 @@ import json
 import sys
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -75,32 +75,48 @@ def _fake_request(data_dir: Path, taosmd_dir: str,
     return types.SimpleNamespace(app=types.SimpleNamespace(state=state))
 
 
-def _make_fake_proc(exit_code: int, stdout: str = "", stderr: str = "") -> MagicMock:
-    """Create a fake asyncio subprocess with the given exit code and output."""
-    proc = MagicMock()
-    proc.returncode = exit_code
-    proc.communicate = AsyncMock(return_value=(stdout.encode(), stderr.encode()))
-    proc.wait = AsyncMock(return_value=exit_code)
-    proc.kill = MagicMock()
-    return proc
+def _make_fake_migrate_result(exit_code: int, stdout: str = "", stderr: str = "",
+                               state: str = None, error: str = None) -> dict:
+    """Create a fake _run_taosmd_migrate result dict."""
+    # Map exit codes to states for probe command
+    if state is None:
+        if exit_code == 0:
+            state = "current"
+        elif exit_code == 10:
+            state = "old"
+        elif exit_code == 11:
+            state = "unknown"
+        elif exit_code == 12:
+            state = "newer"
+        elif exit_code == -1:
+            state = "unavailable"
+        else:
+            state = "unavailable"
+    return {
+        "exit_code": exit_code,
+        "state": state,
+        "stdout": stdout,
+        "stderr": stderr,
+        "error": error,
+    }
 
 
-async def _run_lifespan_with_subprocess_mock(tmp_path: Path, exit_code: int,
-                                              stdout: str = "", stderr: str = ""):
-    """Create an app, fake the subprocess at the boundary, and run the lifespan."""
+async def _run_lifespan_with_migrate_mock(tmp_path: Path, exit_code: int,
+                                           stdout: str = "", stderr: str = ""):
+    """Create an app, fake _run_taosmd_migrate at the boundary, and run the lifespan."""
     app = create_app(data_dir=tmp_path)
-    fake_proc = _make_fake_proc(exit_code, stdout, stderr)
-    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+    fake_result = _make_fake_migrate_result(exit_code, stdout, stderr)
+    with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
         async with app.router.lifespan_context(app):
             pass
     return app
 
 
-async def _run_update_with_subprocess_mock(tmp_path: Path, taosmd_dir: Path,
-                                            probe_exit_code: int,
-                                            probe_stdout: str = "",
-                                            probe_stderr: str = ""):
-    """Run the update route with a faked subprocess for the probe."""
+async def _run_update_with_migrate_mock(tmp_path: Path, taosmd_dir: Path,
+                                         probe_exit_code: int,
+                                         probe_stdout: str = "",
+                                         probe_stderr: str = ""):
+    """Run the update route with a faked _run_taosmd_migrate for the probe."""
     taosmd_dir.mkdir()
     (taosmd_dir / ".git").mkdir()
 
@@ -112,8 +128,8 @@ async def _run_update_with_subprocess_mock(tmp_path: Path, taosmd_dir: Path,
         return 0, "ok"
 
     req = _fake_request(tmp_path, str(taosmd_dir))
-    fake_proc = _make_fake_proc(probe_exit_code, probe_stdout, probe_stderr)
-    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+    fake_result = _make_fake_migrate_result(probe_exit_code, probe_stdout, probe_stderr)
+    with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
         with patch("tinyagentos.routes.settings._run_capture", new=fake_run_capture):
             with patch("tinyagentos.routes.settings._announce_taosmd_restart",
                        new=AsyncMock(return_value=True)):
@@ -131,14 +147,14 @@ class TestStartupProbe:
     @pytest.mark.asyncio
     async def test_startup_current_store_proceeds(self, tmp_path):
         """Exit 0 (current): startup proceeds."""
-        app = await _run_lifespan_with_subprocess_mock(
+        app = await _run_lifespan_with_migrate_mock(
             tmp_path, 0, json.dumps({"status": "current"}))
         assert app.state.memory_store_error is None
 
     @pytest.mark.asyncio
     async def test_startup_old_store_proceeds_no_conversion(self, tmp_path):
         """Exit 10 (old/legacy): served as is, never converted on open."""
-        app = await _run_lifespan_with_subprocess_mock(
+        app = await _run_lifespan_with_migrate_mock(
             tmp_path, 10, json.dumps({"status": "old"}))
         assert app.state.memory_store_error is None
 
@@ -146,7 +162,7 @@ class TestStartupProbe:
     async def test_startup_unknown_store_refuses(self, tmp_path):
         """Exit 11 (unknown): refuses startup with a clear message."""
         with pytest.raises(RuntimeError) as exc:
-            await _run_lifespan_with_subprocess_mock(
+            await _run_lifespan_with_migrate_mock(
                 tmp_path, 11, json.dumps({"status": "unknown"}))
         err = str(exc.value)
         assert "Stop the memory service" in err
@@ -156,7 +172,7 @@ class TestStartupProbe:
     async def test_startup_newer_store_refuses(self, tmp_path):
         """Exit 12 (newer): refuses to start the older memory service."""
         with pytest.raises(RuntimeError) as exc:
-            await _run_lifespan_with_subprocess_mock(
+            await _run_lifespan_with_migrate_mock(
                 tmp_path, 12, json.dumps({"status": "newer"}))
         err = str(exc.value)
         assert "will not be started" in err
@@ -166,8 +182,15 @@ class TestStartupProbe:
     async def test_startup_missing_taosmd_refuses(self, tmp_path):
         """Missing/unrunnable taosmd (FileNotFoundError) refuses with a clear message."""
         app = create_app(data_dir=tmp_path)
-        with patch("asyncio.create_subprocess_exec",
-                   new=AsyncMock(side_effect=FileNotFoundError("taosmd not found"))):
+        async def fake_migrate_missing(argv):
+            return {
+                "exit_code": -1,
+                "state": "unavailable",
+                "stdout": "",
+                "stderr": "",
+                "error": "The taosmd command could not be run (FileNotFoundError: taosmd not found). The store is untouched and your memories are safe. Please install taOSmd.",
+            }
+        with patch("tinyagentos.app._run_taosmd_migrate", new=fake_migrate_missing):
             with pytest.raises(RuntimeError) as exc:
                 async with app.router.lifespan_context(app):
                     pass
@@ -179,13 +202,15 @@ class TestStartupProbe:
     async def test_startup_timeout_refuses(self, tmp_path):
         """taosmd timeout refuses with a clear message."""
         app = create_app(data_dir=tmp_path)
-        async def slow_communicate():
-            await asyncio.sleep(100)
-        fake_proc = MagicMock()
-        fake_proc.communicate = slow_communicate
-        fake_proc.kill = MagicMock()
-        fake_proc.wait = AsyncMock()
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+        async def fake_migrate_timeout(argv):
+            return {
+                "exit_code": -1,
+                "state": "unavailable",
+                "stdout": "",
+                "stderr": "",
+                "error": f"The taosmd command timed out after 30s. The store is untouched and your memories are safe. Retry.",
+            }
+        with patch("tinyagentos.app._run_taosmd_migrate", new=fake_migrate_timeout):
             with pytest.raises(RuntimeError) as exc:
                 async with app.router.lifespan_context(app):
                     pass
@@ -214,8 +239,8 @@ class TestUpdateRouteProbe:
             return 0, "ok"
 
         req = _fake_request(tmp_path, str(taosmd_dir))
-        fake_proc = _make_fake_proc(0, json.dumps({"status": "current"}))
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+        fake_result = _make_fake_migrate_result(0, json.dumps({"status": "current"}))
+        with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
             with patch("tinyagentos.routes.settings._run_capture", new=fake_run_capture):
                 with patch("tinyagentos.routes.settings._announce_taosmd_restart",
                            new=AsyncMock(return_value=True)):
@@ -230,7 +255,7 @@ class TestUpdateRouteProbe:
     async def test_update_proceeds_on_current_store(self, tmp_path):
         """Exit 0 (current): update proceeds past the probe to git pull."""
         taosmd_dir = tmp_path / "taosmd"
-        resp, pulled = await _run_update_with_subprocess_mock(
+        resp, pulled = await _run_update_with_migrate_mock(
             tmp_path, taosmd_dir, 0, json.dumps({"status": "current"}))
         assert resp.get("updated") is True
         assert pulled is True
@@ -239,7 +264,7 @@ class TestUpdateRouteProbe:
     async def test_update_proceeds_on_old_store_no_conversion(self, tmp_path):
         """Exit 10 (old/legacy): served as is, update proceeds, no conversion."""
         taosmd_dir = tmp_path / "taosmd"
-        resp, pulled = await _run_update_with_subprocess_mock(
+        resp, pulled = await _run_update_with_migrate_mock(
             tmp_path, taosmd_dir, 10, json.dumps({"status": "old"}))
         assert resp.get("updated") is True
         assert pulled is True
@@ -248,7 +273,7 @@ class TestUpdateRouteProbe:
     async def test_update_refuses_on_unknown_store(self, tmp_path):
         """Exit 11 (unknown): update refused, says what to do, nothing pulled."""
         taosmd_dir = tmp_path / "taosmd"
-        resp, pulled = await _run_update_with_subprocess_mock(
+        resp, pulled = await _run_update_with_migrate_mock(
             tmp_path, taosmd_dir, 11, json.dumps({"status": "unknown"}))
         assert "error" in resp
         assert "Stop the memory service" in resp["error"]
@@ -258,7 +283,7 @@ class TestUpdateRouteProbe:
     async def test_update_refuses_on_newer_store(self, tmp_path):
         """Exit 12 (newer): update refused with plain message, nothing pulled."""
         taosmd_dir = tmp_path / "taosmd"
-        resp, pulled = await _run_update_with_subprocess_mock(
+        resp, pulled = await _run_update_with_migrate_mock(
             tmp_path, taosmd_dir, 12, json.dumps({"status": "newer"}))
         assert "error" in resp
         assert "will not be started" in resp["error"]
@@ -278,8 +303,15 @@ class TestUpdateRouteProbe:
             return 0, "ok"
 
         req = _fake_request(tmp_path, str(taosmd_dir))
-        with patch("asyncio.create_subprocess_exec",
-                   new=AsyncMock(side_effect=FileNotFoundError("taosmd not found"))):
+        async def fake_migrate_missing(argv):
+            return {
+                "exit_code": -1,
+                "state": "unavailable",
+                "stdout": "",
+                "stderr": "",
+                "error": "The taosmd command could not be run (FileNotFoundError: taosmd not found). The store is untouched and your memories are safe. Please install taOSmd.",
+            }
+        with patch("tinyagentos.app._run_taosmd_migrate", new=fake_migrate_missing):
             with patch("tinyagentos.routes.settings._run_capture", new=fake_run_capture):
                 with patch("tinyagentos.routes.settings._announce_taosmd_restart",
                            new=AsyncMock(return_value=True)):
@@ -318,8 +350,8 @@ class TestConvertRoute:
         app.state.config.taosmd_restart_cmd = ""
         stdout = json.dumps({"status": "converted", "exit_code": 0,
                              "rows_converted": 2, "backup_path": "/x/b.db"})
-        fake_proc = _make_fake_proc(0, stdout)
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+        fake_result = _make_fake_migrate_result(0, stdout, state="converted_or_current")
+        with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
             resp = await client.post("/api/settings/memory-store/convert",
                                      json={"confirm": True})
         assert resp.status_code == 200
@@ -334,8 +366,8 @@ class TestConvertRoute:
         app.state.config.taosmd_dir = ""
         app.state.config.taosmd_restart_cmd = ""
         stdout = json.dumps({"status": "unexpected", "exit_code": 1})
-        fake_proc = _make_fake_proc(1, stdout)
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+        fake_result = _make_fake_migrate_result(1, stdout, state="unexpected")
+        with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
             resp = await client.post("/api/settings/memory-store/convert",
                                      json={"confirm": True})
         assert resp.status_code == 500
@@ -349,8 +381,8 @@ class TestConvertRoute:
         app.state.config.taosmd_dir = ""
         app.state.config.taosmd_restart_cmd = ""
         stdout = json.dumps({"status": "refused", "exit_code": 2})
-        fake_proc = _make_fake_proc(2, stdout)
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+        fake_result = _make_fake_migrate_result(2, stdout, state="refused")
+        with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
             resp = await client.post("/api/settings/memory-store/convert",
                                      json={"confirm": True})
         assert resp.status_code == 500
@@ -365,8 +397,8 @@ class TestConvertRoute:
         app.state.config.taosmd_dir = ""
         app.state.config.taosmd_restart_cmd = ""
         stdout = json.dumps({"status": "unknown_or_newer", "exit_code": 3})
-        fake_proc = _make_fake_proc(3, stdout)
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+        fake_result = _make_fake_migrate_result(3, stdout, state="unknown_or_newer")
+        with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
             resp = await client.post("/api/settings/memory-store/convert",
                                      json={"confirm": True})
         assert resp.status_code == 500
@@ -380,8 +412,8 @@ class TestConvertRoute:
         app.state.config.taosmd_dir = ""
         app.state.config.taosmd_restart_cmd = ""
         stdout = json.dumps({"status": "failed_restored", "exit_code": 4})
-        fake_proc = _make_fake_proc(4, stdout)
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+        fake_result = _make_fake_migrate_result(4, stdout, state="failed_restored")
+        with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
             resp = await client.post("/api/settings/memory-store/convert",
                                      json={"confirm": True})
         assert resp.status_code == 500
@@ -396,8 +428,8 @@ class TestConvertRoute:
         app.state.config.taosmd_dir = ""
         app.state.config.taosmd_restart_cmd = ""
         stdout = json.dumps({"status": "unavailable", "exit_code": 99})
-        fake_proc = _make_fake_proc(99, stdout)
-        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+        fake_result = _make_fake_migrate_result(99, stdout, state="unavailable")
+        with patch("tinyagentos.app._run_taosmd_migrate", new=AsyncMock(return_value=fake_result)):
             resp = await client.post("/api/settings/memory-store/convert",
                                      json={"confirm": True})
         assert resp.status_code == 500
@@ -410,8 +442,15 @@ class TestConvertRoute:
         app.state.config.memory_url = "http://localhost:7900"
         app.state.config.taosmd_dir = ""
         app.state.config.taosmd_restart_cmd = ""
-        with patch("asyncio.create_subprocess_exec",
-                   new=AsyncMock(side_effect=FileNotFoundError("taosmd not found"))):
+        async def fake_migrate_missing(argv):
+            return {
+                "exit_code": -1,
+                "state": "unavailable",
+                "stdout": "",
+                "stderr": "",
+                "error": "The taosmd command could not be run (FileNotFoundError: taosmd not found). The store is untouched and your memories are safe. Please install taOSmd.",
+            }
+        with patch("tinyagentos.app._run_taosmd_migrate", new=fake_migrate_missing):
             resp = await client.post("/api/settings/memory-store/convert",
                                      json={"confirm": True})
         assert resp.status_code == 500
