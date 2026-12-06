@@ -61,6 +61,11 @@ def seed():
             delay_ms=0, unreachable=False, seq=1000)
         for t in board_gen.big_board("prj-taos") + board_gen.small_board("prj-site"):
             P["tasks"][t["id"]] = t
+        mine = [t for t in P["tasks"].values() if t["project_id"] == "prj-taos" and t["status"] == "open"][:4]
+        for t in mine:
+            t["assignee_id"] = "usr_1"
+        site_claimed = [t for t in P["tasks"].values() if t["project_id"] == "prj-site" and t["status"] == "claimed"][0]
+        site_claimed["claimed_by"] = site_claimed["assignee_id"] = "usr_1"
         first_open = next(t["id"] for t in P["tasks"].values() if t["project_id"] == "prj-taos" and t["status"] == "open")
         P["comments"][first_open] = [
             dict(id="cm-1", task_id=first_open, author_id="taos-dev", body="Started reading the **spec**.\n\nFirst cut is the board.", replies_to_comment_id=None, created_at=board_gen.BASE - 3600),
@@ -105,7 +110,7 @@ def held_by(actor):
     return None
 
 
-def do(act, pid, tid, actor, body=None):
+def do(act, pid, tid, actor, body=None, silent=False):
     """Run a lifecycle action like the controller. Returns (status, json)."""
     with lk:
         t = P["tasks"].get(tid)
@@ -116,7 +121,7 @@ def do(act, pid, tid, actor, body=None):
             if t["status"] != "open" or t["claimed_by"]:
                 return 409, {"error": "already claimed"}
             held = held_by(actor)
-            if held and held != tid:
+            if held and held != tid and actor != "usr_1":
                 return 409, {"error": "agent already holds an active task", "held_task": held,
                              "detail": "complete or release your current task before claiming another"}
             t.update(status="claimed", claimed_by=actor, claimed_at=n, updated_at=n)
@@ -159,7 +164,8 @@ def do(act, pid, tid, actor, body=None):
             return 400, {"error": "unknown action"}
         log_activity(pid, actor, ev[0], {"task_id": tid})
         snap = dict(t)
-    publish(pid, ev[0], ev[1])
+    if not silent:
+        publish(pid, ev[0], ev[1])
     return 200, snap
 
 
@@ -410,7 +416,7 @@ class H(fc.H):
                         P["tasks"][tid] = t
                     publish(pid, "task.created", {"id": tid, "task": dict(t)})
                 else:
-                    do(a, pid, b["task_id"], actor, b.get("patch"))
+                    do(a, pid, b["task_id"], actor, b.get("patch"), silent=bool(b.get("silent")))
             if b.get("drop"):
                 with lk:
                     meta["epoch"] += 1

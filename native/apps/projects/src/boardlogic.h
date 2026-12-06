@@ -12,7 +12,7 @@
 #include <QStringList>
 #include <QVariantMap>
 
-namespace Taos::Projects {
+namespace Taos::ProjectsApp {
 
 enum class Column { Ready, InProgress, Done, Tray, None };
 
@@ -113,4 +113,4 @@ QString ageText(double ts, qint64 nowMs);          ///< "now", "5m", "3h", "2d",
 QString heldText(double since, qint64 nowMs);      ///< "for 2h"
 QString clockStamp(double ts);                     ///< "Dec 6, 14:05"
 
-} // namespace Taos::Projects
+} // namespace Taos::ProjectsApp

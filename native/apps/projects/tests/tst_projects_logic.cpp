@@ -7,7 +7,7 @@
 #include "boardlogic.h"
 
 using namespace Qt::StringLiterals;
-using namespace Taos::Projects;
+using namespace Taos::ProjectsApp;
 
 namespace {
 Card mk(const QString &id, const QString &status, int prio = 0, double created = 1000, const QString &holder = {})

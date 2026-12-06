@@ -6,7 +6,7 @@
 
 using namespace Qt::StringLiterals;
 
-namespace Taos::Projects {
+namespace Taos::ProjectsApp {
 
 double parseTime(const QJsonValue &v)
 {
@@ -514,4 +514,4 @@ QString clockStamp(double ts)
     return QDateTime::fromMSecsSinceEpoch(qint64(ts * 1000)).toString(u"MMM d, HH:mm"_s);
 }
 
-} // namespace Taos::Projects
+} // namespace Taos::ProjectsApp
