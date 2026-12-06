@@ -16,14 +16,14 @@ taOS is open source under the **GNU Affero General Public License v3.0 or later*
 
 ```bash
 git clone https://github.com/jaylfc/taOS.git
-cd tinyagentos
-uv sync
+cd taOS
+uv sync --group dev
 # Build the desktop SPA - static/desktop/ is gitignored (generated artifact)
 cd desktop && npm install && npm run build && cd ..
 uv run pytest tests/ --ignore=tests/e2e -n auto
 ```
 
-Python 3.10 or later and Node.js 22 or later are required.
+Python 3.11 or later and Node.js 22 or later are required.
 
 For frontend development, use `cd desktop && npm run dev` - Vite serves with hot reload on port 5173.
 
