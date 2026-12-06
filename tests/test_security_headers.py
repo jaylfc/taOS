@@ -120,6 +120,71 @@ class TestProxyFrameSrc:
             assert not _SAFE_HOST_RE.fullmatch(h)
 
 
+def _frame_src(csp: str) -> list[str]:
+    for directive in csp.split(";"):
+        parts = directive.split()
+        if parts and parts[0] == "frame-src":
+            return parts[1:]
+    raise AssertionError(f"no frame-src in {csp!r}")
+
+
+class TestProxyFrameSrcNoDuplicates:
+    """tsk-ijpzw4: the proxy origin must appear once per scheme, not twice.
+
+    _proxy_frame_origin used to emit http://, https:// AND the request scheme
+    for the same host:port; since the scheme is normalised to http or https the
+    third token was always an exact duplicate of one of the first two.
+    """
+
+    @staticmethod
+    def _app(main_port=6969, proxy_port=6970):
+        from starlette.applications import Starlette
+        from starlette.responses import JSONResponse
+        from starlette.routing import Route
+
+        from tinyagentos.middleware.security_headers import SecurityHeadersMiddleware
+
+        async def json_route(request):
+            return JSONResponse({"ok": True})
+
+        app = Starlette(routes=[Route("/api/thing", json_route)])
+        app.add_middleware(SecurityHeadersMiddleware)
+        app.state.main_port = main_port
+        app.state.browser_proxy_port = proxy_port
+        return app
+
+    async def _frame_src_for(self, base_url: str) -> list[str]:
+        transport = ASGITransport(app=self._app())
+        async with AsyncClient(transport=transport, base_url=base_url) as ac:
+            resp = await ac.get("/api/thing", headers={"host": "taos.local"})
+        return _frame_src(resp.headers["content-security-policy"])
+
+    @pytest.mark.asyncio
+    async def test_http_request_has_no_duplicate_origins(self):
+        tokens = await self._frame_src_for("http://testserver")
+        dupes = [t for t in set(tokens) if tokens.count(t) > 1]
+        assert not dupes, f"duplicate origins in frame-src: {tokens!r}"
+        # Both schemes still allowed (proxy terminator scheme mismatch).
+        assert "http://taos.local:6970" in tokens
+        assert "https://taos.local:6970" in tokens
+
+    @pytest.mark.asyncio
+    async def test_https_request_has_no_duplicate_origins(self):
+        tokens = await self._frame_src_for("https://testserver")
+        dupes = [t for t in set(tokens) if tokens.count(t) > 1]
+        assert not dupes, f"duplicate origins in frame-src: {tokens!r}"
+        assert "http://taos.local:6970" in tokens
+        assert "https://taos.local:6970" in tokens
+
+    @pytest.mark.asyncio
+    async def test_single_port_mode_unchanged(self):
+        # proxy_port == main_port: no proxy origin at all, just 'self'.
+        transport = ASGITransport(app=self._app(main_port=6969, proxy_port=6969))
+        async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            resp = await ac.get("/api/thing", headers={"host": "taos.local"})
+        assert _frame_src(resp.headers["content-security-policy"]) == ["'self'"]
+
+
 _DESKTOP_DIR = Path(__file__).resolve().parents[1] / "desktop"
 
 # The SPA HTML entry points. All are served under the strict CSP
