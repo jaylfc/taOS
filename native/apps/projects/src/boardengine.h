@@ -150,6 +150,8 @@ public:
     Q_INVOKABLE QVariantList moveOptionsFor(const QString &id) const;
     Q_INVOKABLE QVariantMap cardInfo(const QString &id) const;
     Q_INVOKABLE QVariantList jumpMatches(const QString &query) const;
+    /// The markdown of a card body or a comment as the safe HTML subset (no images, only http, https and mailto links).
+    Q_INVOKABLE QString markdownHtml(const QString &md) const;
 
     // actions (optimistic: the tile moves at once, a refusal puts it back)
     Q_INVOKABLE void claim(const QString &id) { moveCard(id, QStringLiteral("inprogress")); }
@@ -164,6 +166,11 @@ public:
     Q_INVOKABLE void clearActionError();
     Q_INVOKABLE void dismissChangedAway();
     Q_INVOKABLE void clearCache();
+    /// Command line of the app: `--project <id>`, `--card <id>`, `--view kanban|lanes`, `--group assignee|parent|label|priority`,
+    /// `--search <text>`, `--label <l>`, `--priority <n>`; and the dialogs `--tray`, `--new`, `--menu <id>`, `--palette`, `--filters`.
+    Q_INVOKABLE void applyArguments(const QStringList &args);
+    /// The dialogs asked for on the command line, once (the layout opens them when the board is shown).
+    Q_INVOKABLE QStringList takeStartupFlags();
 
     // filters
     Q_INVOKABLE void setSearch(const QString &text);
@@ -264,6 +271,8 @@ private:
     QList<QString> m_order[3];   ///< the card ids of the three columns, as shown (keyboard moves)
     QTimer m_rebuildTimer, m_clock, m_retry;
     QHash<QString, qint64> m_ownTouch;
+    QString m_wantProject, m_wantCard;
+    QStringList m_flags;
     bool m_loaded = false;
 };
 

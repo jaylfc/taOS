@@ -2,8 +2,8 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Gui Test)
 
 # The pure logic: no Qt Quick, linked into the engine, the app and the tests.
-add_library(taos_projects_logic OBJECT src/boardlogic.cpp src/boardlogic.h)
-target_include_directories(taos_projects_logic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_library(taos_projects_logic OBJECT src/boardlogic.cpp src/boardlogic.h ../messages/chatlogic.cpp ../messages/chatlogic.h)
+target_include_directories(taos_projects_logic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../messages)
 target_link_libraries(taos_projects_logic PUBLIC Qt6::Core)
 set_target_properties(taos_projects_logic PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -28,3 +28,33 @@ taos_apps_use_common(tst_projects_engine)
 add_test(NAME apps_tst_projects_engine COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_engine
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_engine>)
 set_tests_properties(apps_tst_projects_engine PROPERTIES TIMEOUT 300)
+
+# ---- the app -------------------------------------------------------------------------------------
+set(PROJECTS_QML Main.qml DesktopLayout.qml PhoneLayout.qml Sidebar.qml Toolbar.qml FilterPanel.qml Board.qml Lanes.qml
+    BoardTile.qml AttentionStrip.qml StateCard.qml CardInspector.qml NewCard.qml JumpPalette.qml TrayPanel.qml)
+taos_add_native_app(
+  APP_ID my.taos.projects
+  DISPLAY_NAME "Projects"
+  COMMENT "The live board of your team's work"
+  CATEGORIES Office ProjectManagement
+  QML_MAIN Main.qml
+  QML_FILES ${PROJECTS_QML}
+  LIBS Qt6::Quick Qt6::QuickControls2)
+taos_apps_use_common(taos-projects)
+target_link_libraries(taos-projects PRIVATE taos_projects_engine taos_projects_logic)
+
+# ---- UI tests: the app's QML in an offscreen engine ----------------------------------------------
+add_executable(tst_projects_ui tests/tst_projects_ui.cpp)
+target_link_libraries(tst_projects_ui PRIVATE taos_projects_engine taos_projects_logic taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_projects_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_projects_ui PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py"
+                           PROJECTS_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}" COMMON_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../common/qml/Taos/Apps")
+taos_apps_use_common(tst_projects_ui)
+set(_abs)
+foreach(f ${PROJECTS_QML})
+  list(APPEND _abs ${CMAKE_CURRENT_SOURCE_DIR}/${f})
+endforeach()
+qt_add_resources(tst_projects_ui "tst_projects_ui_qml" PREFIX "/my.taos.projects" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+add_test(NAME apps_tst_projects_ui COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_ui
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_ui>)
+set_tests_properties(apps_tst_projects_ui PROPERTIES TIMEOUT 300)

@@ -8,7 +8,8 @@ import json
 import random
 import sys
 
-BASE = 1_764_000_000.0  # a fixed "now" so two runs give the same rows
+import time
+BASE = time.time()   # "now" at start; the rows are deterministic relative to it
 AGENTS = ["taos-dev", "strata-dev", "hognek", "kestrel", "pelican", "lyra-build"]
 LABELS = ["ui", "engine", "controller", "docs", "tests", "design", "security", "phone", "claimable", "release"]
 VERBS = ["Port", "Wire", "Fix", "Add", "Measure", "Review", "Split", "Tidy", "Document", "Trace", "Harden", "Retire"]
@@ -31,7 +32,7 @@ def card(i, project, status, rnd):
     t = dict(
         id="tsk-%06x" % (0x100000 + i), project_id=project, parent_task_id=None,
         title="%s %s%s" % (rnd.choice(VERBS), rnd.choice(THINGS), rnd.choice(TAILS)),
-        body=rnd.choice(BODIES), status=status, priority=rnd.choice([0, 0, 0, 1, 1, 2, 3]),
+        body=rnd.choice(BODIES), status=status, priority=rnd.choice([0] * 12 + [1, 1, 1, 2, 2, 3]),
         labels=sorted(set(rnd.sample(LABELS, rnd.choice([0, 1, 1, 2, 3])))), assignee_id=None,
         claimed_by=None, claimed_at=None, closed_at=None, closed_by=None, element_id=None,
         created_by="usr_1", created_at=created, updated_at=created + rnd.randint(0, age // 2 + 1),

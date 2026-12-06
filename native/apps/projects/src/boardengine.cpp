@@ -8,6 +8,7 @@
 #include <algorithm>
 
 #include "boardcache.h"
+#include "chatlogic.h"
 #include "taosqt/api.h"
 
 using namespace Qt::StringLiterals;
@@ -130,10 +131,11 @@ void BoardEngine::loadProjectCache()
             list << row;
         }
         m_projects.setRows(list);
-        QString pick = list.first().id;
-        if (BoardCache::read(u"_last"_s, &last, &at) && !last.isEmpty() && !last.first().toObject().value(u"id"_s).toString().isEmpty())
+        QString pick = !m_wantProject.isEmpty() ? m_wantProject : list.first().id;
+        if (m_wantProject.isEmpty() && BoardCache::read(u"_last"_s, &last, &at) && !last.isEmpty() && !last.first().toObject().value(u"id"_s).toString().isEmpty())
             pick = last.first().toObject().value(u"id"_s).toString();
         selectProject(pick);
+        m_wantProject.clear();
     }
     fetchUser();
     fetchProjects();
@@ -208,7 +210,10 @@ void BoardEngine::fetchProjects()
         for (const ProjectModel::Row &row : rows)
             cached.append(QJsonObject{{u"id"_s, row.id}, {u"name"_s, row.name}, {u"slug"_s, row.slug}, {u"status"_s, row.status}, {u"lead"_s, row.lead}});
         BoardCache::write(u"_projects"_s, cached, nowSecs());
-        if (m_projectId.isEmpty()) {
+        if (!m_wantProject.isEmpty()) {
+            selectProject(m_wantProject);
+            m_wantProject.clear();
+        } else if (m_projectId.isEmpty()) {
             if (rows.isEmpty())
                 setState(u"noprojects"_s);
             else
@@ -388,7 +393,10 @@ void BoardEngine::applyFetched(const QJsonArray &rows, bool reconnect)
         BoardCache::write(m_projectId, rows, m_cacheTime);
     setState(m_cards.isEmpty() ? u"empty"_s : u"ready"_s);
     rebuild();
-    if (!m_selected.isEmpty() && !m_cards.contains(m_selected))
+    if (!m_wantCard.isEmpty() && m_cards.contains(m_wantCard)) {
+        selectCard(m_wantCard);
+        m_wantCard.clear();
+    } else if (!m_selected.isEmpty() && !m_cards.contains(m_selected))
         selectCard(QString());
     else if (!m_selected.isEmpty())
         fetchDetail();
@@ -756,6 +764,50 @@ QVariantList BoardEngine::jumpMatches(const QString &query) const
     }
     return out;
 }
+
+void BoardEngine::applyArguments(const QStringList &args)
+{
+    auto val = [&](int &i, const QString &a, const QString &name) -> QString {
+        if (a == name && i + 1 < args.size())
+            return args[++i];
+        if (a.startsWith(name + u'='))
+            return a.mid(name.size() + 1);
+        return {};
+    };
+    for (int i = 0; i < args.size(); ++i) {
+        const QString a = args[i];
+        QString v;
+        if (!(v = val(i, a, u"--project"_s)).isEmpty()) m_wantProject = v;
+        else if (!(v = val(i, a, u"--card"_s)).isEmpty()) m_wantCard = v;
+        else if (!(v = val(i, a, u"--view"_s)).isEmpty()) setViewMode(v);
+        else if (!(v = val(i, a, u"--group"_s)).isEmpty()) setGroupBy(v);
+        else if (!(v = val(i, a, u"--search"_s)).isEmpty()) setSearch(v);
+        else if (!(v = val(i, a, u"--label"_s)).isEmpty()) toggleLabel(v);
+        else if (!(v = val(i, a, u"--priority"_s)).isEmpty()) togglePriority(v.toInt());
+        else if (a == u"--tray"_s) m_flags << u"tray"_s;
+        else if (a == u"--new"_s) m_flags << u"new"_s;
+        else if (a == u"--palette"_s) m_flags << u"palette"_s;
+        else if (a == u"--filters"_s) m_flags << u"filters"_s;
+        else if (!(v = val(i, a, u"--menu"_s)).isEmpty()) m_flags << u"menu:"_s + v;
+    }
+    if (!m_wantProject.isEmpty() && !m_projects.rows().isEmpty()) {
+        selectProject(m_wantProject);
+        m_wantProject.clear();
+    }
+    if (!m_wantCard.isEmpty() && m_cards.contains(m_wantCard)) {
+        selectCard(m_wantCard);
+        m_wantCard.clear();
+    }
+}
+
+QStringList BoardEngine::takeStartupFlags()
+{
+    const QStringList f = m_flags;
+    m_flags.clear();
+    return f;
+}
+
+QString BoardEngine::markdownHtml(const QString &md) const { return Taos::Messages::markdownToHtml(md); }
 
 QVariantList BoardEngine::moveOptionsFor(const QString &id) const
 {
