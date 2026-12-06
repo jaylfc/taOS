@@ -343,6 +343,150 @@ async def test_registry_token_still_works_on_list_tasks(client_ctx):
 
 
 # ---------------------------------------------------------------------------
+# Tests: before cursor returns N rows immediately before cursor (finding 2)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_before_cursor_returns_nearest_not_oldest(client_ctx):
+    """With before+limit, return the N rows immediately before the cursor.
+
+    This is the fix-forward for PR #4653 finding 2: the previous query used
+    ASC+LIMIT which returned the oldest N rows before the cursor, skipping the
+    rows nearest the cursor.
+    """
+    pid = await _new_project(client_ctx, "before-nearest-test")
+    t1 = await _new_task(client_ctx, pid, "t1")
+    t2 = await _new_task(client_ctx, pid, "t2")
+    t3 = await _new_task(client_ctx, pid, "t3")
+    t4 = await _new_task(client_ctx, pid, "t4")
+    t5 = await _new_task(client_ctx, pid, "t5")
+
+    # before t5, limit 2 => the 2 immediately before t5 are t3,t4 (in order)
+    resp = await client_ctx.client.get(
+        f"/api/projects/{pid}/tasks", params={"before": t5, "limit": 2}
+    )
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    assert [t["id"] for t in items] == [t3, t4]
+
+    # before t4, limit 2 => t2,t3
+    resp = await client_ctx.client.get(
+        f"/api/projects/{pid}/tasks", params={"before": t4, "limit": 2}
+    )
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    assert [t["id"] for t in items] == [t2, t3]
+
+    # before t3, limit 1 => t2 only
+    resp = await client_ctx.client.get(
+        f"/api/projects/{pid}/tasks", params={"before": t3, "limit": 1}
+    )
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    assert [t["id"] for t in items] == [t2]
+
+
+# ---------------------------------------------------------------------------
+# Tests: (created_at, id) cursor tiebreaker (finding 3)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_before_cursor_tiebreaks_on_id(client_ctx):
+    """Rows sharing the same created_at are not dropped at page boundaries.
+
+    Uses a (created_at, id) cursor so identical timestamps do not skip rows.
+    """
+    pid = await _new_project(client_ctx, "before-tie-test")
+    t1 = await _new_task(client_ctx, pid, "t1")
+    t2 = await _new_task(client_ctx, pid, "t2")
+    t3 = await _new_task(client_ctx, pid, "t3")
+    t4 = await _new_task(client_ctx, pid, "t4")
+
+    # Force identical created_at for all four so ordering must fall back to id.
+    store = client_ctx.app.state.project_task_store
+    same_ts = 1700000000.0
+    async with store._tx() as db:
+        await db.execute(
+            "UPDATE project_tasks SET created_at = ? WHERE project_id = ?",
+            (same_ts, pid),
+        )
+
+    # Read back in the documented ASC order (created_at ASC, id ASC).
+    resp = await client_ctx.client.get(f"/api/projects/{pid}/tasks")
+    assert resp.status_code == 200, resp.text
+    ordered = [t["id"] for t in resp.json()["items"]]
+    assert len(ordered) == 4
+    assert set(ordered) == {t1, t2, t3, t4}
+    # Verify we actually forced the tie (all same created_at).
+    assert all(t["created_at"] == same_ts for t in resp.json()["items"])
+
+    # Page by 2 using before cursor; must walk the full list with no drops/dupes.
+    last = ordered[-1]
+    resp = await client_ctx.client.get(
+        f"/api/projects/{pid}/tasks", params={"before": last, "limit": 2}
+    )
+    assert resp.status_code == 200, resp.text
+    page = [t["id"] for t in resp.json()["items"]]
+    # Immediately before last in ASC order are ordered[-3], ordered[-2].
+    assert page == ordered[-3:-1]
+
+    # Walk one more page back from the first item of that page.
+    resp = await client_ctx.client.get(
+        f"/api/projects/{pid}/tasks", params={"before": page[0], "limit": 2}
+    )
+    assert resp.status_code == 200, resp.text
+    page2 = [t["id"] for t in resp.json()["items"]]
+    assert page2 == ordered[:1]
+    # Union of pages plus the cursor covers every row exactly once.
+    seen = page2 + page + [last]
+    assert seen == ordered
+
+
+# ---------------------------------------------------------------------------
+# Tests: unknown before id -> 400 (finding 4)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_unknown_before_id_returns_400(client_ctx):
+    """An unknown 'before' cursor id must return 400, not the whole list."""
+    pid = await _new_project(client_ctx, "before-unknown-test")
+    await _new_task(client_ctx, pid, "t1")
+
+    resp = await client_ctx.client.get(
+        f"/api/projects/{pid}/tasks", params={"before": "tsk-does-not-exist"}
+    )
+    assert resp.status_code == 400, resp.text
+    body = resp.json()
+    assert "error" in body
+    assert "before" in body["error"].lower() or "unknown" in body["error"].lower()
+
+
+# ---------------------------------------------------------------------------
+# Tests: limit bounds 1..500 (finding 5)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_limit_bounds(client_ctx):
+    """limit must be between 1 and 500 inclusive."""
+    pid = await _new_project(client_ctx, "limit-bounds-test")
+    await _new_task(client_ctx, pid, "t1")
+
+    for bad in (0, -1, 501, 999):
+        resp = await client_ctx.client.get(
+            f"/api/projects/{pid}/tasks", params={"limit": bad}
+        )
+        assert resp.status_code == 400, f"limit={bad} should be 400: {resp.text}"
+        body = resp.json()
+        assert "error" in body
+
+    for good in (1, 500):
+        resp = await client_ctx.client.get(
+            f"/api/projects/{pid}/tasks", params={"limit": good}
+        )
+        assert resp.status_code == 200, f"limit={good} should be 200: {resp.text}"
+
+
+# ---------------------------------------------------------------------------
 # Tests: unknown parameter handling (extra=allow)
 # ---------------------------------------------------------------------------
 

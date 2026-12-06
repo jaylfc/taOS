@@ -1025,14 +1025,18 @@ async def list_tasks(
     if isinstance(auth, JSONResponse):
         return auth
     store = request.app.state.project_task_store
-    return {"items": await store.list_tasks(
-        project_id=project_id,
-        status=status,
-        element_id=element_id,
-        limit=limit,
-        before=before,
-        updated_since=updated_since,
-    )}
+    try:
+        items = await store.list_tasks(
+            project_id=project_id,
+            status=status,
+            element_id=element_id,
+            limit=limit,
+            before=before,
+            updated_since=updated_since,
+        )
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return {"items": items}
 
 
 @router.get("/api/projects/{project_id}/tasks/counts")

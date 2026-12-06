@@ -334,6 +334,8 @@ class ProjectTaskStore(ProjectsDBStore):
         before: str | None = None,
         updated_since: float | None = None,
     ) -> list[dict]:
+        if limit is not None and (limit < 1 or limit > 500):
+            raise ValueError("limit must be between 1 and 500")
         conds = ["project_id = ?"]
         params: list = [project_id]
         if status is not None:
@@ -352,27 +354,39 @@ class ProjectTaskStore(ProjectsDBStore):
             else:
                 conds.append("element_id = ?")
                 params.append(element_id)
+        before_row = None
         if before is not None:
-            # Cursor paging: return tasks created BEFORE the given task's created_at
-            # We need to look up the created_at of the 'before' task first
             async with self._read(
-                "SELECT created_at FROM project_tasks WHERE id = ?", (before,)
+                "SELECT created_at, id FROM project_tasks WHERE id = ? AND project_id = ?",
+                (before, project_id),
             ) as cur:
-                row = await cur.fetchone()
-            if row is not None:
-                conds.append("created_at < ?")
-                params.append(row[0])
+                before_row = await cur.fetchone()
+            if before_row is None:
+                raise ValueError(f"unknown before cursor: {before}")
+            conds.append("(created_at < ? OR (created_at = ? AND id < ?))")
+            params.extend([before_row[0], before_row[0], before_row[1]])
         if updated_since is not None:
             conds.append("updated_at > ?")
             params.append(updated_since)
-        sql = f"SELECT * FROM project_tasks WHERE {' AND '.join(conds)} ORDER BY created_at ASC"
+        # When paging backward with a limit, pick the N rows immediately BEFORE
+        # the cursor (DESC), then reverse to preserve documented ASC order.
+        # Without a cursor, ASC+LIMIT returns the oldest N (existing behavior).
+        use_desc = before_row is not None and limit is not None
+        order = "DESC" if use_desc else "ASC"
+        sql = (
+            f"SELECT * FROM project_tasks WHERE {' AND '.join(conds)} "
+            f"ORDER BY created_at {order}, id {order}"
+        )
         if limit is not None:
             sql += " LIMIT ?"
             params.append(limit)
         async with self._read(sql, params) as cur:
             rows = await cur.fetchall()
             desc = cur.description
-        return [_row_to_task(r, desc) for r in rows]
+        items = [_row_to_task(r, desc) for r in rows]
+        if use_desc:
+            items.reverse()
+        return items
 
     async def count_tasks(
         self,
