@@ -1779,6 +1779,56 @@ bool findSession(Session *s)
     return true;
 }
 
+// Who made each per-session socket device (wl-*, pa-*). The device itself cannot carry it (incus rejects unknown proxy
+// keys), so it is kept beside the data, one file per container: device -> {session, runtime, connect, created_at}.
+// A device without a record (made by an earlier version) is never removed automatically.
+QString sessionRecordPath(const QString &ct) { return Engine::dataRoot() + u"/sessions/"_s + ct + u".json"_s; }
+
+QJsonObject readSessionRecords(const QString &ct)
+{
+    QFile f(sessionRecordPath(ct));
+    return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+}
+
+bool writeSessionRecords(const QString &ct, const QJsonObject &o, QString *err)
+{
+    QDir().mkpath(Engine::dataRoot() + u"/sessions"_s);
+    QSaveFile f(sessionRecordPath(ct));
+    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit()) {
+        *err = u"cannot write %1"_s.arg(sessionRecordPath(ct));
+        return false;
+    }
+    return true;
+}
+
+// Every removal of a session socket device leaves a line saying why (what: "removed" or "removal failed").
+void logDeviceEvent(const QString &ct, const QString &name, const QString &what, const QString &reason)
+{
+    QDir().mkpath(Engine::dataRoot() + u"/logs"_s);
+    QFile f(Engine::dataRoot() + u"/logs/devices.log"_s);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Append))
+        f.write(u"%1 %2 %3 %4: %5\n"_s.arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate), ct, name, what, reason).toUtf8());
+}
+
+bool isSessionDevice(const QString &name) { return name.startsWith(u"wl-"_s) || name.startsWith(u"pa-"_s); }
+
+// A session socket device may be removed by a launch only when this launch's own session made it (same runtime dir) and
+// the socket is verifiably missing from that runtime dir. A caller that cannot see the runtime dir, or a device that
+// another session made, or one with no record, is never touched. Returns the reason to log, or empty to keep it.
+QString removableByThisSession(const QJsonObject &record, const QString &conn, const QString &runtime)
+{
+    if (record.isEmpty() || runtime.isEmpty())
+        return {};
+    if (record.value(u"runtime"_s).toString() != runtime || record.value(u"connect"_s).toString() != conn)
+        return {};
+    const QFileInfo rt(runtime);
+    if (!rt.isDir() || !rt.isReadable() || !rt.isExecutable() || !conn.startsWith(runtime + u"/"_s))
+        return {};
+    if (QFileInfo::exists(conn) || QFileInfo(conn).isSymLink())
+        return {};
+    return u"the socket %1 is missing from the runtime dir %2 of the session that made it"_s.arg(conn, runtime);
+}
+
 } // namespace
 
 Result Engine::run(const QString &appId, const QStringList &extra)
@@ -1816,25 +1866,62 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     if (!lock->held)
         return Result::fail(ExitConflict, u"another taos-appgroups is changing %1; try again in a moment"_s.arg(ct));
     c = d->containerInfo(ct, &exists, &ok);   // read again inside the lock: a launch that was ahead may have added the socket
-    // Per-session sockets: the Wayland socket always, the pulse socket for apps with the audio grant. Devices of
-    // sessions that no longer exist are removed first.
+    // Per-session sockets: the Wayland socket always, the pulse socket for apps with the audio grant. A device is named
+    // after the session that made it and belongs to it: this launch removes one only when its own session made it and
+    // the socket is verifiably gone from that session's runtime dir (see removableByThisSession). Another session's
+    // devices, and devices from before the creator was recorded, are left alone even when their socket is not visible
+    // from here (it usually lives in a runtime dir this caller cannot see).
+    QJsonObject records = readSessionRecords(ct);
+    bool recordsChanged = false;
     const QJsonObject devs = c.value(u"devices"_s).toObject();
     for (auto it = devs.begin(); it != devs.end(); ++it) {
-        if (!it.key().startsWith(u"wl-"_s) && !it.key().startsWith(u"pa-"_s))
+        if (!isSessionDevice(it.key()))
             continue;
         const QString conn = it.value().toObject().value(u"connect"_s).toString().mid(5);
-        if (!QFileInfo::exists(conn))
-            removeDevice(d, ct, it.key(), &err);
+        if (QFileInfo::exists(conn))
+            continue;
+        const QString why = removableByThisSession(records.value(it.key()).toObject(), conn, s.runtime);
+        if (why.isEmpty())
+            continue;
+        QString rerr;
+        if (removeDevice(d, ct, it.key(), &rerr)) {
+            logDeviceEvent(ct, it.key(), u"removed"_s, why);
+            records.remove(it.key());
+            recordsChanged = true;
+        } else {
+            logDeviceEvent(ct, it.key(), u"removal failed"_s, why + u" ("_s + rerr + u")"_s);
+        }
     }
+    for (const QString &k : records.keys())   // records of devices that no longer exist are dropped
+        if (!devs.contains(k)) {
+            records.remove(k);
+            recordsChanged = true;
+        }
     const QString wl = u"wl-"_s + s.hash, pa = u"pa-"_s + s.hash;
     const QStringList common = {u"proxy"_s, u"bind=container"_s, u"uid=1000"_s, u"gid=1000"_s, u"mode=0700"_s,
                                 u"security.uid=1000"_s, u"security.gid=1000"_s};
-    if (!hasDevice(c, wl) && !addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s.socket, u"listen=unix:"_s + kSessionDir + u"/"_s + wl}, &err))
-        return Result::fail(ExitIncus, u"cannot give the container the Wayland socket: %1"_s.arg(err));
+    const auto record = [&](const QString &name, const QString &conn) {
+        records[name] = QJsonObject{{u"session"_s, s.hash}, {u"runtime"_s, s.runtime}, {u"connect"_s, conn},
+                                    {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+        recordsChanged = true;
+    };
+    if (!hasDevice(c, wl)) {
+        if (!addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s.socket, u"listen=unix:"_s + kSessionDir + u"/"_s + wl}, &err))
+            return Result::fail(ExitIncus, u"cannot give the container the Wayland socket: %1"_s.arg(err));
+        record(wl, s.socket);
+    }
     const QString pulse = s.runtime + u"/pulse/native"_s;
     const bool audio = m.grants.audio && QFileInfo::exists(pulse);
-    if (audio && !hasDevice(c, pa) && !addDevice(d, ct, pa, common + QStringList{u"connect=unix:"_s + pulse, u"listen=unix:"_s + kSessionDir + u"/"_s + pa}, &err))
-        return Result::fail(ExitIncus, u"cannot give the container the audio socket: %1"_s.arg(err));
+    if (audio && !hasDevice(c, pa)) {
+        if (!addDevice(d, ct, pa, common + QStringList{u"connect=unix:"_s + pulse, u"listen=unix:"_s + kSessionDir + u"/"_s + pa}, &err))
+            return Result::fail(ExitIncus, u"cannot give the container the audio socket: %1"_s.arg(err));
+        record(pa, pulse);
+    }
+    if (recordsChanged) {
+        QString rerr;
+        if (!writeSessionRecords(ct, records, &rerr))   // without a record the device is simply never auto-removed
+            logDeviceEvent(ct, wl, u"not recorded"_s, u"could not record who made the device: "_s + rerr);
+    }
     const QString home = kHomeBase + u"/"_s + appId;
     d->incusRun({u"exec"_s, ct, u"--"_s, u"install"_s, u"-d"_s, u"-o"_s, u"1000"_s, u"-g"_s, u"1000"_s, u"-m"_s, u"0700"_s, u"/run/user/1000"_s, home});
     if (m.grants.documents)
@@ -1888,6 +1975,59 @@ Result Engine::run(const QString &appId, const QStringList &extra)
         r.exit = p.exitCode() > 0 && p.exitCode() < 256 ? ExitFailed : ExitFailed;
         r.error = u"%1 exited with code %2"_s.arg(m.name).arg(p.exitCode());
     }
+    return r;
+}
+
+Result Engine::devicesPrune(bool force)
+{
+    // Session socket devices whose socket this caller cannot see. Without force this only lists them: the caller may be
+    // a sandboxed session that cannot see sockets that are alive. With force (the owner's explicit choice) they go.
+    Result r;
+    bool ok = false;
+    const QJsonArray all = d->listContainers(&ok);
+    if (!ok)
+        return Result::fail(ExitIncus, u"cannot talk to incus"_s);
+    QJsonArray found;
+    for (const QJsonValue &v : all) {
+        const QJsonObject c = v.toObject();
+        if (!ownedGroup(c))
+            continue;
+        const QString ct = c.value(u"name"_s).toString();
+        std::unique_ptr<DeviceLock> lock;
+        if (force) {
+            lock = std::make_unique<DeviceLock>(ct);
+            if (!lock->held)
+                return Result::fail(ExitConflict, u"another taos-appgroups is changing %1; try again in a moment"_s.arg(ct));
+        }
+        QJsonObject records = readSessionRecords(ct);
+        const QJsonObject devs = c.value(u"devices"_s).toObject();
+        bool changed = false;
+        for (auto it = devs.begin(); it != devs.end(); ++it) {
+            if (!isSessionDevice(it.key()))
+                continue;
+            const QString conn = it.value().toObject().value(u"connect"_s).toString().mid(5);
+            if (QFileInfo::exists(conn))
+                continue;
+            const bool recorded = records.contains(it.key());
+            bool removed = false;
+            if (force) {
+                QString err;
+                removed = removeDevice(d, ct, it.key(), &err);
+                logDeviceEvent(ct, it.key(), removed ? u"removed"_s : u"removal failed"_s,
+                               u"forced prune: the socket %1 is not visible to the caller%2"_s.arg(conn, removed ? QString() : u" ("_s + err + u")"_s));
+                if (removed && recorded) {
+                    records.remove(it.key());
+                    changed = true;
+                }
+            }
+            found.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, it.key()}, {u"connect"_s, conn}, {u"creator_recorded"_s, recorded}, {u"removed"_s, removed}});
+        }
+        QString werr;
+        if (changed && !writeSessionRecords(ct, records, &werr))
+            return Result::fail(ExitFailed, werr);
+    }
+    r.data[u"devices"_s] = found;
+    r.data[u"forced"_s] = force;
     return r;
 }
 

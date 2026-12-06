@@ -50,6 +50,8 @@ QString usage()
                                  person's confirmation from the Store (exit 10 without it)
   remove <app-id> [--purge-data] remove an app; its data is kept unless --purge-data
   run <app-id> [args...]         show the app in the current desktop session
+  devices prune [--force]        list session socket devices (wl-*, pa-*) whose socket is not visible from here; they are
+                                 removed only with --force (a launch never removes a device it cannot prove is its own)
   launchers sync                 rewrite the launcher entries of installed apps
   status                         containers, grants and devices
 exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 incus unavailable, 5 refused, 6 install step failed,
@@ -87,7 +89,7 @@ int main(int argc, char *argv[])
     QStringList a = app.arguments().mid(1);
     bool json = false, available = false, purge = false, acceptHost = false;
     QString target, to, displayName, acceptLicence, fromGroup;
-    bool check = false, groupGiven = false;
+    bool check = false, groupGiven = false, force = false;
     QString group = QString::fromLatin1(kDefaultGroup);
     QStringList pos, rest;
     bool afterRun = false;
@@ -105,6 +107,8 @@ int main(int argc, char *argv[])
             acceptHost = true;
         } else if (s == u"--from"_s && i + 1 < a.size()) {
             fromGroup = a[++i];
+        } else if (s == u"--force"_s) {
+            force = true;
         } else if (s == u"--check"_s) {
             check = true;
         } else if (s == u"--to"_s && i + 1 < a.size()) {
@@ -238,6 +242,16 @@ int main(int argc, char *argv[])
         });
     if (cmd == u"run"_s && pos.size() >= 2)
         return finish(e.run(pos[1], rest), json, [](const QJsonObject &) { return QString(); });
+    if (cmd == u"devices"_s && pos.value(1) == u"prune"_s && pos.size() == 2)
+        return finish(e.devicesPrune(force), json, [](const QJsonObject &d) {
+            QStringList l;
+            for (const QJsonValue &v : d.value(u"devices"_s).toArray()) {
+                const QJsonObject o = v.toObject();
+                l << u"%1\t%2\t%3\t%4"_s.arg(o.value(u"container"_s).toString(), o.value(u"device"_s).toString(), o.value(u"connect"_s).toString(),
+                                            o.value(u"removed"_s).toBool() ? u"removed"_s : u"kept (use --force to remove)"_s);
+            }
+            return l.isEmpty() ? u"no session socket devices to prune"_s : l.join(u'\n');
+        });
     if (cmd == u"launchers"_s && pos.value(1) == u"sync"_s)
         return finish(e.syncLaunchers(), json, [](const QJsonObject &d) { return u"wrote %1 launcher entries"_s.arg(d.value(u"launchers"_s).toArray().size()); });
     if (cmd == u"status"_s)
