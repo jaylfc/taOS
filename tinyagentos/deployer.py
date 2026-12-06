@@ -249,6 +249,39 @@ def _mint_gateway_key_for(req: DeployRequest, llm_key: str) -> bool:
         return False
 
 
+async def push_framework_bridge_dir(
+    container_name: str,
+    scripts_dir: Path,
+    framework: str,
+) -> int:
+    """Push tinyagentos/scripts/<framework>_bridge/*.py into /tmp/<framework>_bridge/.
+
+    Frameworks that ship a bridge package (one small .py module per job) get
+    the files in the container BEFORE the install script runs, so the script
+    can copy them to their final home (for example /opt/taos/<framework>_bridge)
+    and wire a systemd unit around them. Returns the number of modules pushed;
+    raises RuntimeError when a push fails or the directory holds no .py files.
+    """
+    src_dir = scripts_dir / f"{framework}_bridge"
+    if not src_dir.is_dir():
+        return 0
+    modules = sorted(src_dir.glob("*.py"))
+    if not modules:
+        raise RuntimeError(f"bridge directory {src_dir} contains no .py modules")
+    pushed = 0
+    for module in modules:
+        rc, out = await push_file(
+            container_name, str(module), f"/tmp/{framework}_bridge/{module.name}",
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"Failed to push bridge module {module.name} (rc={rc}): {out[-300:]}"
+            )
+        pushed += 1
+    logger.info(f"Pushed {pushed} {framework}_bridge modules into {container_name}")
+    return pushed
+
+
 async def deploy_agent(req: DeployRequest) -> dict:
     """Full agent deployment: create container → install framework → start.
 
@@ -699,6 +732,15 @@ async def deploy_agent(req: DeployRequest) -> dict:
                 package = manifest.install.get("package")
 
             logger.info(f"Installing framework {req.framework} via {method} in {container_name}")
+
+            # Frameworks that ship a bridge package (tinyagentos/scripts/
+            # <framework>_bridge/*.py) get its modules pushed to
+            # /tmp/<framework>_bridge/ BEFORE the install script runs, so the
+            # script can copy them to their final home and wire a systemd unit
+            # around them. No directory, no push (most frameworks ship none).
+            await push_framework_bridge_dir(
+                container_name, Path(__file__).parent / "scripts", req.framework,
+            )
 
             # If a framework ships an in-repo install script at
             # tinyagentos/scripts/install_<framework>.sh, prefer that over the
