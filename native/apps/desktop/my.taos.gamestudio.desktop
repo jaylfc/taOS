@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Game Studio
+Comment=Make games with an agent beside you
+Exec=taos-gamestudio %U
+Icon=my.taos.gamestudio
+Terminal=false
+Categories=Development;Game;
+StartupWMClass=my.taos.gamestudio
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.gamestudio
+Actions=create;assets;
+
+[Desktop Action create]
+Name=New game
+Exec=taos-gamestudio --room create
+
+[Desktop Action assets]
+Name=Assets
+Exec=taos-gamestudio --room assets

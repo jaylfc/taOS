@@ -164,6 +164,8 @@ ColumnLayout {
             boundsBehavior: Flickable.StopAtBounds
             model: root.chat ? root.chat.rows : null
             onCountChanged: Qt.callLater(positionViewAtEnd)
+            // the status line under the list comes and goes: the newest message stays in sight
+            onHeightChanged: Qt.callLater(positionViewAtEnd)
             C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded
                 contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar } }
             delegate: Item {
@@ -283,7 +285,11 @@ ColumnLayout {
             Layout.fillWidth: true
             rows: 2
             enabled: root.st === "ready"
-            placeholderText: root.st === "ready" ? qsTr("Ask for a change, or describe what you want") : qsTr("Open a project to talk to the agent")
+            placeholderText: root.st === "ready" ? qsTr("Ask for a change, or describe what you want")
+                           : root.st === "signed-out" ? qsTr("Sign in to talk to the agent")
+                           : root.st === "no-project" ? qsTr("Open a project to talk to the agent")
+                           : root.st === "connecting" ? qsTr("Opening the conversation")
+                           : qsTr("The agent is not available right now")
             accessibleName: qsTr("Message to the agent")
             submitOnReturn: true
             onSubmitted: root.submit()

@@ -376,6 +376,18 @@ private Q_SLOTS:
                 ++inFirstRow;
         }
         QVERIFY2(inFirstRow >= 7, qPrintable(QString::number(inFirstRow)));
+        // the last game and the other projects share the row instead of one panel stretched across it
+        QQuickItem *resume = byName(w, u"homeContinue"_s), *recent = byName(w, u"homeProjects"_s);
+        QVERIFY2(resume->width() <= 1040, qPrintable(QString::number(resume->width())));
+        QVERIFY(recent->mapToScene(QPointF(0, 0)).x() >= resume->mapToScene(QPointF(resume->width(), 0)).x());
+        // height is the scarce side: the preview and its controls fit the room without scrolling
+        QVERIFY(studio(w)->openProject(u"one"_s));
+        w->setProperty("room", u"shape"_s);
+        QVERIFY(waitFor([&] { return shown(inShape(w, u"previewStage"_s)) && shown(inShape(w, u"previewState"_s)); }));
+        QQuickItem *chip = inShape(w, u"previewState"_s);
+        QVERIFY2(waitFor([&] { return chip->mapToScene(QPointF(0, chip->height())).y() <= 1200; }),
+                 qPrintable(QString::number(chip->mapToScene(QPointF(0, chip->height())).y())));
+        QVERIFY(inShape(w, u"previewStage"_s)->width() >= 1200);     // and it is still a big picture
         // running text keeps a readable measure even here
         w->setProperty("room", u"play"_s);
         QVERIFY(waitFor([&] { return shown(findItem(stack, [](QQuickItem *i) { return i->objectName() == u"roomSoon"_s && i->isVisible(); })); }));

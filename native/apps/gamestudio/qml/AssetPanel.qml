@@ -100,7 +100,10 @@ Item {
                     spacing: Look.space4
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: Math.round(width * 3 / 4)
+                        Layout.maximumWidth: 420
+                        Layout.alignment: Qt.AlignHCenter
+                        // the pictures around a model are square; an image keeps a 4:3 box and is fitted inside it
+                        implicitHeight: Math.round(width * ((root.asset.pictureUrls || []).length > 0 ? 1 : 3 / 4))
                         radius: Look.radiusCard
                         color: Look.field
                         border.width: 1; border.color: Look.hairline

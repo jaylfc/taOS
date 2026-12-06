@@ -226,7 +226,7 @@ TaosWindow {
                    today: qsTr("Today the preview in Shape shows the game."); actionText: qsTr("Open Shape"); onAction: win.go("shape") }
         ShapePage { id: shapePage; narrow: win.narrow; active: win.room === "shape"
                     onGoHome: win.go("home"); onAskAgent: win.askAgent("") }
-        AssetsPage { id: assetsPage; narrow: win.narrow; xwide: win.xwide
+        AssetsPage { id: assetsPage; narrow: win.narrow; xwide: win.xwide; active: win.room === "assets"
                      onGoHome: win.go("home"); onAskedAgent: win.askAgent("") }
         RoomSoon { narrow: win.narrow; glyph: "users"; title: qsTr("Team")
                    lead: qsTr("Team is the history of a game: every change, who proposed it and what it looked like before and after.")

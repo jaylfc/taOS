@@ -14,9 +14,10 @@ Flickable {
     readonly property real columnWidth: Math.max(0, Math.min(width - gutter * 2, Look.contentMax))
     readonly property int gap: Look.space4
     // Grids add columns, they do not stretch cards: a card is between `least` and 360 wide.
-    function cellWidth(least) {
-        const cols = Math.max(1, Math.floor((columnWidth + gap) / (least + gap)))
-        return Math.floor(Math.min(360, (columnWidth - gap * (cols - 1)) / cols))
+    function cellWidth(least, available) {
+        const w = available === undefined ? columnWidth : available
+        const cols = Math.max(1, Math.floor((w + gap) / (least + gap)))
+        return Math.floor(Math.min(360, (w - gap * (cols - 1)) / cols))
     }
     contentWidth: width
     contentHeight: col.implicitHeight + gutter + (narrow ? Look.space4 : Look.space5)

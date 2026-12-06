@@ -18,6 +18,8 @@ Page {
         return null
     }
     readonly property var others: projects.filter(p => !page.latest || p.id !== page.latest.id)
+    // room for the last game and the others side by side (an ultrawide window)
+    readonly property bool sideBySide: columnWidth >= 1800 && !!latest && others.length > 0
     function metaOf(p) {
         const bits = []
         if (p.templateTitle) bits.push(p.templateTitle)
@@ -67,12 +69,21 @@ Page {
         }
     }
 
+    GridLayout {
+    visible: !page.loading && page.projects.length > 0
+    Layout.fillWidth: true
+    columns: page.sideBySide ? 2 : 1
+    columnSpacing: Look.space5
+    rowSpacing: Look.space5
+
     // ---- carry on with the last one
     GlassPanel {
         id: resume
         objectName: "homeContinue"
         visible: !page.loading && !!page.latest
         Layout.fillWidth: true
+        Layout.maximumWidth: 1040
+        Layout.alignment: Qt.AlignTop
         readonly property bool stacked: page.narrow || page.columnWidth < 720
         readonly property real coverWidth: stacked ? width - 2 : Math.min(480, Math.round(width * 0.42))
         implicitHeight: stacked ? resumeCover.height + resumeText.implicitHeight + Look.space4 * 2 : Math.max(resumeCover.height + 2, resumeText.implicitHeight + Look.space5 * 2)
@@ -113,11 +124,14 @@ Page {
 
     // ---- the other projects
     ColumnLayout {
+        id: recent
         visible: !page.loading && page.others.length > 0
         Layout.fillWidth: true
+        Layout.alignment: Qt.AlignTop
         spacing: Look.space3
         SectionHeader { Layout.fillWidth: true; title: qsTr("Recent"); showAction: false }
         Flow {
+            id: recentFlow
             objectName: "homeProjects"
             Layout.fillWidth: true
             spacing: page.gap
@@ -126,7 +140,7 @@ Page {
                 delegate: CoverCard {
                     required property var modelData
                     objectName: "project-" + modelData.id
-                    width: page.cellWidth(280)
+                    width: page.cellWidth(280, recentFlow.width)
                     cover: modelData.cover || ""
                     title: modelData.title
                     meta: modelData.unreadable ? "" : page.metaOf(modelData)
@@ -135,6 +149,7 @@ Page {
                 }
             }
         }
+    }
     }
 
     // ---- templates

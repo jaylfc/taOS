@@ -17,6 +17,7 @@ Item {
     property string query: ""
     property string selectedId: ""
     property string panel: ""              // "" | detail | import | create
+    property bool active: true             // the room is the one on screen
     signal goHome()
     signal askedAgent()
 
@@ -133,7 +134,8 @@ Item {
                 Layout.fillWidth: true
                 spacing: page.gap
                 Repeater {
-                    model: GameStudio.assetProposals
+                    // made only while the room is on screen: cards are not built into a page nobody is looking at
+                    model: root.active ? GameStudio.assetProposals : []
                     delegate: ProposalCard {
                         id: waiting
                         required property var modelData

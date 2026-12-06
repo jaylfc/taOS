@@ -15,6 +15,7 @@ Item {
     property string caption: ""
     property string note: ""              // why this is a still picture, when it is one
     property string startText: qsTr("Start preview")
+    property bool centered: true           // false: the stage keeps to the left edge of the pane
     signal startRequested()
     signal pauseRequested()
     signal resumeRequested()
@@ -23,7 +24,14 @@ Item {
     readonly property string st: source ? source.stateName : "none"
     readonly property bool still: !!source && source.kind === "snapshot"
     // the height that shows the whole stage at a width: callers that know only their width use this
-    function heightFor(w) { return Math.round(w * 9 / 16) + 32 + Look.space3 }
+    function heightFor(w) { return Math.round(w * 9 / 16) + 32 + Look.space3 + extra }
+    // the line beside the state: what the source is doing, or why the picture is still
+    readonly property string line: st === "none" ? caption
+                                 : still && st !== "error" && note !== "" ? note
+                                 : source && st !== "error" ? source.detail : ""
+    // in a narrow pane that line goes under the controls and wraps, instead of being cut short
+    readonly property bool stacked: width < 560 && line !== ""
+    readonly property real extra: stacked ? under.implicitHeight + Look.space2 : 0
     implicitHeight: heightFor(width)
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Preview")
@@ -31,9 +39,9 @@ Item {
     Rectangle {
         id: stage
         objectName: "previewStage"
-        width: Math.min(root.width, Math.floor((root.height - bar.height - Look.space3) * 16 / 9))
+        width: Math.min(root.width, Math.floor((root.height - bar.height - Look.space3 - root.extra) * 16 / 9))
         height: Math.round(width * 9 / 16)
-        anchors.horizontalCenter: parent.horizontalCenter
+        x: root.centered ? Math.round((root.width - width) / 2) : 0
         radius: Look.radiusCard
         color: Look.surface
         border.width: 1
@@ -67,8 +75,17 @@ Item {
             text: root.startText
             onClicked: root.startRequested()
         }
-        // loading: the stage is being prepared
+        // loading: the stage is being prepared (on a veil, so the words read over any picture)
+        Rectangle {
+            visible: root.st === "loading"
+            anchors.centerIn: parent
+            width: loadingCol.width + Look.space5 * 2
+            height: loadingCol.implicitHeight + Look.space4 * 2
+            radius: Look.radiusCard
+            color: Look.veil(0.82)
+        }
         ColumnLayout {
+            id: loadingCol
             visible: root.st === "loading"
             anchors.centerIn: parent
             width: Math.min(parent.width - Look.space6 * 2, 280)
@@ -123,9 +140,7 @@ Item {
             elide: Text.ElideRight
             color: Look.textSecondary
             font.pixelSize: Look.small
-            text: root.st === "none" ? root.caption
-                : root.still && root.st !== "error" && root.note !== "" ? root.note
-                : root.source && root.st !== "error" ? root.source.detail : ""
+            text: root.stacked ? "" : root.line
         }
         TaosButton {
             objectName: "previewPause"
@@ -155,5 +170,18 @@ Item {
             accessibleName: qsTr("Stop the preview")
             onClicked: root.stopRequested()
         }
+    }
+    TaosText {
+        id: under
+        objectName: "previewLine"
+        visible: root.stacked
+        anchors { left: stage.left; right: stage.right; top: bar.bottom; topMargin: Look.space2 }
+        text: root.line
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
+        elide: Text.ElideRight
+        lineHeight: 1.3
+        color: Look.textSecondary
+        font.pixelSize: Look.small
     }
 }

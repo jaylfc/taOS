@@ -29,11 +29,12 @@ GlassPanel {
         id: shotItem
         property url picture: ""
         property string label: ""
+        property real ratio: 9 / 16          // height over width: a level picture is 16:9, an object is square
         Layout.fillWidth: true
-        implicitHeight: Math.round(width * 9 / 16) + (label !== "" ? 18 : 0)
+        implicitHeight: Math.round(width * ratio) + (label !== "" ? 18 : 0)
         Rectangle {
             id: frame
-            width: parent.width; height: Math.round(width * 9 / 16)
+            width: parent.width; height: Math.round(width * shotItem.ratio)
             radius: Look.radiusControl
             color: Look.field
             border.width: 1; border.color: Look.hairline
@@ -103,7 +104,8 @@ GlassPanel {
             visible: !root.missing && root.isAsset && root.shots.length > 0
             Layout.fillWidth: true
             spacing: Look.space2
-            Shot { picture: root.shots.length > 0 ? root.shots[Math.min(root.shot, root.shots.length - 1)] : "" }
+            Shot { picture: root.shots.length > 0 ? root.shots[Math.min(root.shot, root.shots.length - 1)] : ""; ratio: 1
+                   Layout.maximumWidth: 320; Layout.alignment: Qt.AlignHCenter }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Look.space2

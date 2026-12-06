@@ -41,7 +41,7 @@ done
 [ -n "$bin_dirs" ] || bin_dirs=$here
 [ -n "$runtime_dir" ] || runtime_dir=$app_dir
 
-apps="taos-dashboard:my.taos.dashboard taos-notifications:my.taos.notifications taos-decisions:my.taos.decisions taos-settings:my.taos.settings taos-agents:my.taos.agents taos-messages:my.taos.messages taos-store:my.taos.store taos-survival:my.taos.survival"
+apps="taos-dashboard:my.taos.dashboard taos-notifications:my.taos.notifications taos-decisions:my.taos.decisions taos-settings:my.taos.settings taos-agents:my.taos.agents taos-messages:my.taos.messages taos-store:my.taos.store taos-survival:my.taos.survival taos-gamestudio:my.taos.gamestudio"
 found=0
 mkdir -p "$app_dir/bin" "$prefix/bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/scalable/apps"
 for pair in $apps; do
@@ -69,7 +69,8 @@ done
 # Command line tools of the apps: the binary and the same wrapper (so the Qt environment is set), no launcher entry.
 #   taos-webapp   the web apps engine: web app instances launch as `taos-webapp launch <id>` from their .desktop files
 #   taos-session  the desktop's shared taOS sign-in: status, login (password on stdin), logout
-for name in taos-webapp taos-survival-cli taos-session; do
+#   taos-game     the Game Studio engine: projects, assets, previews and proposals, for people and agents
+for name in taos-webapp taos-survival-cli taos-game taos-session; do
     src=""
     for d in $bin_dirs; do
         s=$(find "$d" -type f -name "$name" -perm -u+x 2>/dev/null | head -n 1)

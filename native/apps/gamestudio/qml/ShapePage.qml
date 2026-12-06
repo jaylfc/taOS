@@ -69,7 +69,8 @@ Page {
             objectName: "shapePreview"
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignTop
-            Layout.preferredHeight: heightFor(width)
+            Layout.preferredHeight: Math.min(heightFor(width), Math.max(260, page.height - 150))
+            centered: false
             source: GameStudio.preview
             placeholder: page.project.cover || ""
             note: GameStudio.previewNote

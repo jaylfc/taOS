@@ -1,0 +1,26 @@
+Game Studio: third-party material
+
+Programs Game Studio can use (none is copied into this repository, bundled, linked or installed by taOS)
+  Godot (MIT, https://godotengine.org). A project made here is an ordinary Godot 4 project written as text by code
+  written for taOS (project.godot, main.tscn). When a Godot binary is on the computer the preview runs the project
+  with it as a separate process on a display nobody sees; without one the preview is a still picture drawn by taOS.
+  Blender (GPL-2.0-or-later, https://www.blender.org). When Blender is on the computer, assets are made by running
+  it as a separate process with the script in tools/make_asset.py, and "Open in Blender" starts it for the person.
+  The script is ours and uses Blender's Python interface; it is run by Blender, never loaded into taOS.
+  The Blender bridge (a community server that lets an agent drive Blender, GPL-3.0). taOS does not ship it. It is
+  found on the computer, started only after the person accepts its licence, and runs as its own process.
+
+Icons
+  The application icon (icons/hicolor/scalable/apps/my.taos.gamestudio.svg) was drawn for taOS from plain shapes.
+  The line icons in Taos.Apps Glyph.qml (with the ones added for this app: gamepad, pause, square, image, box, music,
+  file, upload, layers, more, folder, wand) are Lucide/Feather derived; the Lucide (ISC) and Feather (MIT) notices
+  are in native/THIRD-PARTY.md.
+
+Pictures
+  The pictures of levels (covers, snapshots, before and after) are drawn by the engine from each project's own level.
+  The small pictures the tests and screenshots use (tests/make_demo_art.py) are drawn by that script from nothing;
+  no outside artwork is in this folder.
+
+Stand-in tools
+  tests/fake_godot.sh, tests/fake_blender.sh and tests/fake_blender_mcp.sh are written for taOS. They stand in for the
+  programs above in tests and screenshots and contain none of their code.
