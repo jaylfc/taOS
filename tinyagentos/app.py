@@ -476,10 +476,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await device_link_store.enqueue_notification(row)
 
     async def _on_mirror_state(row: dict, state: str) -> None:
-        mirror = (row.get("data") or {}).get("mirror")
-        if isinstance(mirror, dict) and mirror.get("origin_did") and mirror.get("origin_id"):
-            origin_did = str(mirror["origin_did"])
-            origin_id = str(mirror["origin_id"])
+        provenance = await notif_store.get_mirror_origin(int(row["id"]))
+        if provenance is not None:
+            origin_did, origin_id = provenance
         else:
             origin_did = device_link_store.device_id
             origin_id = str(row["id"])
@@ -798,7 +797,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await capability_map_store.init()
         await metrics_store.init()
         await notif_store.init()
-        await device_link_store.init()
+        try:
+            await device_link_store.init()
+        except Exception:
+            logger.warning("device_link: initialization failed; device-link disabled for this boot", exc_info=True)
+            app.state.device_link = None
         await notif_push_store.init()
         await qmd_client.init()
         await secrets_store.init()

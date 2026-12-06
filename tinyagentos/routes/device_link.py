@@ -153,6 +153,11 @@ async def receive_notification_state(request: Request):
     state = str(payload.get("state") or "")
     if not origin_did or not origin_id or state not in ("read", "dismissed"):
         return JSONResponse({"error": "invalid_state_payload"}, status_code=400)
+    # Authorize state update against peer relationship: the peer may either
+    # report state back for an item originated by THIS controller, or push
+    # state for an item originated by THAT peer.
+    if origin_did not in (store.device_id, peer["peer_did"]):
+        return JSONResponse({"error": "origin_mismatch"}, status_code=403)
 
     notif_store = request.app.state.notifications
     applied_state, affected = await notif_store.apply_mirrored_state(
@@ -216,6 +221,8 @@ async def add_device_link_peer(request: Request, body: PeerCreateIn):
             pubkey_pem=body.pubkey_pem,
             excluded_sources=body.excluded_sources,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     return peer
@@ -235,6 +242,10 @@ async def update_device_link_peer(request: Request, peer_did: str, body: PeerPat
         receive_enabled=body.receive_enabled,
         excluded_sources=body.excluded_sources,
     )
+    if body.receive_enabled is False and existing.get("receive_enabled"):
+        await request.app.state.notifications.archive_mirrored_by_origin(
+            peer_did, user_id=existing["local_user_id"]
+        )
     return updated
 
 

@@ -125,6 +125,7 @@ class NotificationStore(BaseStore):
         self._push_sender = None  # async callable: (row: dict) -> None
         self._push_tasks: set = set()  # strong refs so fire-and-forget tasks aren't GC'd
         self._os_lock = asyncio.Lock()  # serialises add_os (idempotency check + insert)
+        self._mirror_lock = asyncio.Lock()  # serialises add_mirrored dedupe + insert
         self._on_mirror_add = None  # async callable: (row: dict) -> None
         self._on_mirror_state = None  # async callable: (row: dict, state: str) -> None
 
@@ -739,9 +740,11 @@ class NotificationStore(BaseStore):
             row = await cursor.fetchone()
             
             if row and row[0] is None:
-                # This is a broadcast notification - upsert into per-user state
+                # This is a broadcast notification - column-specific upsert so
+                # read_at never clears an existing archived_at timestamp.
                 await self._db.execute(
-                    "INSERT OR REPLACE INTO notification_user_state (notification_id, user_id, read_at) VALUES (?, ?, ?)",
+                    "INSERT INTO notification_user_state (notification_id, user_id, read_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(notification_id, user_id) DO UPDATE SET read_at = COALESCE(notification_user_state.read_at, excluded.read_at)",
                     (notif_id, user_id, ts),
                 )
                 await self._db.commit()
@@ -777,10 +780,12 @@ class NotificationStore(BaseStore):
             row = await cursor.fetchone()
             
             if row and row[0] is None:
-                # This is a broadcast notification
+                # This is a broadcast notification - column-specific upsert so
+                # archived_at preserves any existing read_at timestamp.
                 ts = int(time.time())
                 await self._db.execute(
-                    "INSERT OR REPLACE INTO notification_user_state (notification_id, user_id, archived_at) VALUES (?, ?, ?)",
+                    "INSERT INTO notification_user_state (notification_id, user_id, archived_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(notification_id, user_id) DO UPDATE SET archived_at = COALESCE(notification_user_state.archived_at, excluded.archived_at)",
                     (notif_id, user_id, ts),
                 )
                 await self._db.commit()
@@ -808,6 +813,32 @@ class NotificationStore(BaseStore):
                 await self._emit_mirror_state(notif_id, "dismissed", None)
             return cursor.rowcount
 
+    async def get_mirror_origin(self, local_id: int) -> tuple[str, str] | None:
+        """Return ``(origin_did, origin_id)`` from stored mirror provenance, or None."""
+        async with self._db.execute(
+            "SELECT origin_did, origin_id FROM notification_mirrors WHERE local_id = ?",
+            (int(local_id),),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return str(row[0]), str(row[1])
+
+    async def archive_mirrored_by_origin(self, origin_did: str, user_id: str | None = None) -> int:
+        """Archive active mirrored copies received from *origin_did* (used on receive opt-out)."""
+        if user_id is not None:
+            cur = await self._db.execute(
+                "UPDATE notifications SET archived = 1 WHERE source = ? AND user_id = ? AND archived = 0",
+                (f"mirror:{origin_did}", user_id),
+            )
+        else:
+            cur = await self._db.execute(
+                "UPDATE notifications SET archived = 1 WHERE source = ? AND archived = 0",
+                (f"mirror:{origin_did}",),
+            )
+        await self._db.commit()
+        return cur.rowcount
+
     async def add_mirrored(
         self,
         *,
@@ -823,37 +854,38 @@ class NotificationStore(BaseStore):
     ) -> int | None:
         """Store a notification mirrored from another controller of the same owner.
 
-        Deduped by (origin_did, origin_id, user_id). Stored under ``mirror:<origin_did>``
-        with webhooks disabled and never re-mirrored.
+        Deduped atomically by (origin_did, origin_id, user_id). Stored under
+        ``mirror:<origin_did>`` with webhooks disabled and never re-mirrored.
         """
         uid = user_id or ""
         oid = str(origin_id)
-        async with self._db.execute(
-            "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
-            (origin_did, oid, uid),
-        ) as cur:
-            existing = await cur.fetchone()
-        if existing is not None:
-            return int(existing[0])
+        async with self._mirror_lock:
+            async with self._db.execute(
+                "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
+                (origin_did, oid, uid),
+            ) as cur:
+                existing = await cur.fetchone()
+            if existing is not None:
+                return int(existing[0])
 
-        ts = int(time.time()) if timestamp is None else int(timestamp)
-        merged_data = dict(data) if isinstance(data, dict) else {}
-        merged_data["mirror"] = {
-            "origin_did": origin_did,
-            "origin_id": oid,
-            "original_source": source,
-        }
-        mirror_source = f"mirror:{origin_did}"
-        cursor = await self._db.execute(
-            "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
-            (ts, level, title, message, mirror_source, json.dumps(merged_data), user_id),
-        )
-        local_id = int(cursor.lastrowid)
-        await self._db.execute(
-            "INSERT OR IGNORE INTO notification_mirrors (origin_did, origin_id, user_id, local_id, created_at) VALUES (?, ?, ?, ?, ?)",
-            (origin_did, oid, uid, local_id, int(time.time())),
-        )
-        await self._db.commit()
+            ts = int(time.time()) if timestamp is None else int(timestamp)
+            merged_data = dict(data) if isinstance(data, dict) else {}
+            merged_data["mirror"] = {
+                "origin_did": origin_did,
+                "origin_id": oid,
+                "original_source": source,
+            }
+            mirror_source = f"mirror:{origin_did}"
+            cursor = await self._db.execute(
+                "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+                (ts, level, title, message, mirror_source, json.dumps(merged_data), user_id),
+            )
+            local_id = int(cursor.lastrowid)
+            await self._db.execute(
+                "INSERT INTO notification_mirrors (origin_did, origin_id, user_id, local_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                (origin_did, oid, uid, local_id, int(time.time())),
+            )
+            await self._db.commit()
 
         row = {
             "id": local_id,

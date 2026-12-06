@@ -18,6 +18,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import aiosqlite
 import httpx
@@ -91,29 +93,52 @@ def _derive_device_id(pubkey: Ed25519PublicKey) -> str:
     return "dl-" + hashlib.sha256(raw).hexdigest()[:16]
 
 
+def _is_allowed_peer_url(url: str) -> bool:
+    """Allow https:// anywhere; restrict plaintext http:// to loopback, LAN, or tailnet."""
+    parsed = urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname:
+        return True
+    if parsed.scheme != "http" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host in ("localhost",) or "." not in host or host.endswith((".local", ".internal", ".test", ".ts.net")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    return bool(ip.is_loopback or ip.is_private or ip.is_link_local or (isinstance(ip, ipaddress.IPv4Address) and ip in cgnat))
+
+
 def load_or_create_keypair(key_path: Path) -> tuple[Ed25519PrivateKey, str, str]:
-    """Load or generate a persistent 0600 Ed25519 signing keypair."""
+    """Load or atomically create a persistent 0600 Ed25519 signing keypair."""
     key_path.parent.mkdir(parents=True, exist_ok=True)
-    if key_path.exists():
-        pem = key_path.read_bytes()
-        priv = serialization.load_pem_private_key(pem, password=None)
-        if not isinstance(priv, Ed25519PrivateKey):
-            raise ValueError("device_link_key.pem is not an Ed25519 key")
-    else:
-        priv = Ed25519PrivateKey.generate()
-        pem = priv.private_bytes(
+    priv: Ed25519PrivateKey | None = None
+    if not key_path.exists():
+        candidate = Ed25519PrivateKey.generate()
+        pem = candidate.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
         )
-        tmp = key_path.with_suffix(".tmp")
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.write(fd, pem)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(tmp, key_path)
+            fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.write(fd, pem)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            priv = candidate
+        except FileExistsError:
+            priv = None
+
+    if priv is None:
+        pem = key_path.read_bytes()
+        loaded = serialization.load_pem_private_key(pem, password=None)
+        if not isinstance(loaded, Ed25519PrivateKey):
+            raise ValueError("device_link_key.pem is not an Ed25519 key")
+        priv = loaded
 
     pub = priv.public_key()
     pub_pem = pub.public_bytes(
@@ -307,10 +332,18 @@ class DeviceLinkStore:
         if not isinstance(pub, Ed25519PublicKey):
             raise ValueError("pubkey_pem must be an Ed25519 public key")
         cleaned_url = base_url.strip().rstrip("/")
-        if not cleaned_url.startswith(("http://", "https://")):
-            raise ValueError("base_url must start with http:// or https://")
+        if not _is_allowed_peer_url(cleaned_url):
+            raise ValueError("base_url must use https:// or a loopback/LAN/tailnet http:// address")
         excl = DEFAULT_EXCLUDED_SOURCES if excluded_sources is None else list(excluded_sources)
+        pid = peer_did.strip()
+        existing = await self._get_peer_raw(pid)
+        if existing is not None and existing["local_user_id"] != local_user_id:
+            raise PermissionError("peer_did is already linked to another user")
         now = int(time.time())
+        if existing is not None:
+            # Re-linking resets opt-in toggles and drops pending outbox rows so
+            # queued deliveries never cross credential or endpoint changes.
+            await self._db.execute("DELETE FROM device_link_outbox WHERE peer_did = ?", (pid,))
         await self._db.execute(
             """
             INSERT INTO device_link_peers (
@@ -325,12 +358,14 @@ class DeviceLinkStore:
                 inbound_token_hash = excluded.inbound_token_hash,
                 outbound_token = excluded.outbound_token,
                 pubkey_pem = excluded.pubkey_pem,
+                send_enabled = 0,
+                receive_enabled = 0,
                 excluded_sources = excluded.excluded_sources,
                 status = 'active',
                 revoked_at = NULL
             """,
             (
-                peer_did.strip(),
+                pid,
                 name.strip(),
                 cleaned_url,
                 local_user_id,
@@ -342,7 +377,7 @@ class DeviceLinkStore:
             ),
         )
         await self._db.commit()
-        peer = await self.get_peer(peer_did.strip())
+        peer = await self.get_peer(pid)
         assert peer is not None
         return peer
 
@@ -518,7 +553,7 @@ class DeviceLinkStore:
         )
         await self._db.commit()
 
-    def _schedule_flush(self) -> None:
+    def _schedule_flush(self, *, delay_secs: float | None = None) -> None:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -526,10 +561,17 @@ class DeviceLinkStore:
         if self._debounce_task is not None and not self._debounce_task.done():
             return
 
+        wait = self._debounce_secs if delay_secs is None else delay_secs
+
         async def _delayed() -> None:
+            backoff = wait
             try:
-                await asyncio.sleep(self._debounce_secs)
-                await self.flush_now()
+                while True:
+                    await asyncio.sleep(backoff)
+                    res = await self.flush_now()
+                    if res.get("failed", 0) <= 0:
+                        break
+                    backoff = min(max(backoff * 2.0, 5.0), 60.0)
             except asyncio.CancelledError:
                 pass
             except Exception:
@@ -633,6 +675,7 @@ class DeviceLinkStore:
                     outbound_token = prow["outbound_token"]
 
                     # 1. Flush notification batches (up to 20 per POST).
+                    notif_failed = False
                     while True:
                         async with self._db.execute(
                             "SELECT id, payload_json FROM device_link_outbox WHERE peer_did = ? AND kind = 'notification' ORDER BY id ASC LIMIT ?",
@@ -660,39 +703,51 @@ class DeviceLinkStore:
                                 sent += len(ids)
                             else:
                                 failed += len(ids)
+                                notif_failed = True
                                 break
                         except httpx.HTTPError:
                             failed += len(ids)
+                            notif_failed = True
                             break
 
-                    # 2. Flush state sync items in order.
-                    async with self._db.execute(
-                        "SELECT id, payload_json FROM device_link_outbox WHERE peer_did = ? AND kind = 'state' ORDER BY id ASC LIMIT ?",
-                        (peer_did, OUTBOX_BATCH_SIZE),
-                    ) as c3:
-                        state_rows = await c3.fetchall()
-                    for srow in state_rows:
-                        payload = json.loads(srow["payload_json"])
-                        env = self.sign_envelope(
-                            domain=DOMAIN_NOTIFICATIONS_STATE,
-                            payload=payload,
-                        )
-                        try:
-                            resp = await client.post(
-                                f"{base_url}/api/device-link/v1/notifications/state",
-                                headers={"Authorization": f"Bearer {outbound_token}"},
-                                json=env,
-                            )
-                            if 200 <= resp.status_code < 300:
-                                await self._db.execute("DELETE FROM device_link_outbox WHERE id = ?", (srow["id"],))
-                                await self._db.commit()
-                                sent += 1
-                            else:
-                                failed += 1
-                                break
-                        except httpx.HTTPError:
-                            failed += 1
+                    if notif_failed:
+                        # Defer state updates until pending notifications have been delivered.
+                        continue
+
+                    # 2. Drain all queued state sync items in order.
+                    state_failed = False
+                    while not state_failed:
+                        async with self._db.execute(
+                            "SELECT id, payload_json FROM device_link_outbox WHERE peer_did = ? AND kind = 'state' ORDER BY id ASC LIMIT ?",
+                            (peer_did, OUTBOX_BATCH_SIZE),
+                        ) as c3:
+                            state_rows = await c3.fetchall()
+                        if not state_rows:
                             break
+                        for srow in state_rows:
+                            payload = json.loads(srow["payload_json"])
+                            env = self.sign_envelope(
+                                domain=DOMAIN_NOTIFICATIONS_STATE,
+                                payload=payload,
+                            )
+                            try:
+                                resp = await client.post(
+                                    f"{base_url}/api/device-link/v1/notifications/state",
+                                    headers={"Authorization": f"Bearer {outbound_token}"},
+                                    json=env,
+                                )
+                                if 200 <= resp.status_code < 300:
+                                    await self._db.execute("DELETE FROM device_link_outbox WHERE id = ?", (srow["id"],))
+                                    await self._db.commit()
+                                    sent += 1
+                                else:
+                                    failed += 1
+                                    state_failed = True
+                                    break
+                            except httpx.HTTPError:
+                                failed += 1
+                                state_failed = True
+                                break
             finally:
                 if own_client:
                     await client.aclose()
