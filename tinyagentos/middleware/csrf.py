@@ -314,13 +314,12 @@ def verify_csrf(conn: HTTPConnection) -> None:
         except (KeyError, AttributeError):
             auth_mgr = None
         # Reuse previously validated session from AuthMiddleware if available
-        if getattr(conn.state, "user_id", None) is not None:
-            pass  # session already validated, skip re-reading store
-        elif auth_mgr is not None and auth_mgr.validate_session(
-            session_token, conn.headers.get("user-agent")
-        ) is None:
-            conn.state.clear_stale_session = True
-            return
+        if getattr(conn.state, "user_id", None) is None:
+            if auth_mgr is not None and auth_mgr.validate_session(
+                session_token, conn.headers.get("user-agent")
+            ) is None:
+                conn.state.clear_stale_session = True
+                return
 
     # Signing in must work while a stale cookie is present. Checked AFTER the
     # session-validation block above so that a stale cookie is cleared there,
