@@ -6,7 +6,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from tinyagentos.auth import get_current_user
-from tinyagentos.auth_context import current_user as stamped_user, require_agent_owner_or_admin
+from tinyagentos.auth_context import current_user as stamped_user
+from tinyagentos.auth_context import require_agent_owner_or_admin
 from tinyagentos.cluster.worker_registry import get_local_worker
 from tinyagentos.shortcuts.capabilities import user_has_capability
 from tinyagentos.shortcuts.tickets import mint_ticket

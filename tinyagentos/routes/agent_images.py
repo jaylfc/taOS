@@ -26,7 +26,6 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from tinyagentos.auth_context import require_admin
 from tinyagentos.agent_image import (
     FRAMEWORKS_WITH_DEDICATED_BASE,
     GENERIC_BASE_ALIAS,
@@ -35,6 +34,7 @@ from tinyagentos.agent_image import (
     ensure_image_present,
     is_prefetch_enabled,
 )
+from tinyagentos.auth_context import require_admin
 from tinyagentos.size_units import parse_size_bytes_or
 
 logger = logging.getLogger(__name__)
