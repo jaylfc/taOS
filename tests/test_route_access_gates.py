@@ -142,9 +142,10 @@ async def test_agent_images_mutations_refuse_non_admin(client, app, who, method,
 @pytest.mark.asyncio
 async def test_agent_images_admin_passes_the_gate(client, app):
     with patch("tinyagentos.routes.agent_images._incus_image_delete",
-               return_value=(0, "")):
-        r = await client.delete("/api/agent-images/openclaw")
-    assert r.status_code != 403, r.text
+               return_value=(0, "")) as deleter:
+        r = await client.delete("/api/agent-images/taos-openclaw-base")
+    assert r.status_code == 200, r.text
+    deleter.assert_awaited_once_with("taos-openclaw-base")
 
 
 # ---------------------------------------------------------------- coding

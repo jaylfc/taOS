@@ -550,13 +550,27 @@ class AuthManager:
         if marker.exists():
             return
         if self._sessions_file.exists():
-            data = self._sessions._load()
+            # Read the file directly: _load() answers {} for an unreadable
+            # file, and writing the marker after that would skip the cleanup
+            # for good. Leave the marker unwritten so the next start retries.
+            try:
+                data = json.loads(self._sessions_file.read_text())
+            except (json.JSONDecodeError, OSError) as exc:
+                logger.warning("Session store unreadable, empty-id cleanup postponed: %s", exc)
+                return
+            if not isinstance(data, dict):
+                logger.warning("Session store is not a mapping, empty-id cleanup postponed")
+                return
             keep = {
                 t: e for t, e in data.items()
                 if isinstance(e, dict) and e.get("user_id")
             }
             if len(keep) != len(data):
-                self._sessions._save(keep)
+                try:
+                    self._sessions._save(keep)
+                except OSError as exc:
+                    logger.warning("Could not rewrite the session store, empty-id cleanup postponed: %s", exc)
+                    return
                 logger.info("Ended %s legacy sessions with no user id", len(data) - len(keep))
         atomic_write_text(marker, "1\n", mode=0o600)
 

@@ -321,6 +321,17 @@ runs setup. `/auth/setup` remains the no-JS fallback. API callers still receive
 hitting an API before setup should treat `onboarding_required` as "no owner yet",
 not as an expired session.
 
+**First-run setup refuses requests from other sites.** `POST /auth/setup` (JSON
+and form) and `POST /setup/complete` answer 403 when the browser reports
+`Sec-Fetch-Site: cross-site` or sends an `Origin` whose host is not the `Host`
+the request reached. Behind a front proxy that rewrites `Host` (for example to
+`127.0.0.1:6969`), the browser's Origin names the public host, so setup is
+refused until the owner lists that host: `server.trusted_forwarded_hosts:
+[taos.example.com]` in `data/config.yaml`, or `TAOS_TRUSTED_FORWARDED_HOSTS`
+(comma separated). An Origin matching `X-Forwarded-Host` is accepted only when
+that host is on the list; the header is never trusted by default. Scripts that
+send no `Origin` are not judged by this check.
+
 **The setup checklist's NPU step accepts either live NPU backend (#328).**
 On a Rockchip board, `GET /api/setup/status` reports `npu_backend_running`
 from the rk-llama.cpp and rkllama probes — rk-llama.cpp is the default NPU

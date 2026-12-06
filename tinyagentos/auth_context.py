@@ -62,12 +62,37 @@ def require_admin(request: Request) -> None:
     raise HTTPException(status_code=403, detail="forbidden")
 
 
+def trusted_forwarded_hosts(request: Request) -> frozenset[str]:
+    """Public host names the owner has declared for a front proxy.
+
+    Empty unless configured (``server.trusted_forwarded_hosts`` in
+    config.yaml, or ``TAOS_TRUSTED_FORWARDED_HOSTS``, comma separated), so
+    ``X-Forwarded-Host`` is never trusted by default.
+    """
+    import os
+
+    names: list[str] = []
+    config = getattr(request.app.state, "config", None)
+    server = getattr(config, "server", None) or {}
+    configured = server.get("trusted_forwarded_hosts") if isinstance(server, dict) else None
+    if isinstance(configured, str):
+        names.extend(configured.split(","))
+    elif isinstance(configured, (list, tuple)):
+        names.extend(str(n) for n in configured)
+    names.extend(os.environ.get("TAOS_TRUSTED_FORWARDED_HOSTS", "").split(","))
+    return frozenset(n.strip().lower() for n in names if n.strip())
+
+
 def is_cross_site_post(request: Request) -> bool:
     """True when a browser says this request came from another site.
 
     Looks at ``Sec-Fetch-Site: cross-site`` and at an ``Origin`` whose host is
     not the host the request was sent to. Requests with neither header (curl,
     scripts, the kiosk) are not judged here.
+
+    Behind a front proxy that rewrites ``Host``, the browser's Origin names the
+    public host, which the proxy passes in ``X-Forwarded-Host``. That header is
+    honoured only when its value is one of :func:`trusted_forwarded_hosts`.
     """
     if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
         return True
@@ -75,9 +100,15 @@ def is_cross_site_post(request: Request) -> bool:
     if origin:
         from urllib.parse import urlparse
 
-        host = request.headers.get("host", "")
-        if origin == "null" or urlparse(origin).netloc.lower() != host.lower():
+        if origin == "null":
             return True
+        origin_host = urlparse(origin).netloc.lower()
+        if origin_host == request.headers.get("host", "").lower():
+            return False
+        forwarded = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
+        if forwarded and origin_host == forwarded and forwarded in trusted_forwarded_hosts(request):
+            return False
+        return True
     return False
 
 

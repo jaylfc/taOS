@@ -80,6 +80,8 @@ def validate_ticket(
     token: str,
     signing_key: bytes,
     tracker: "JtiTracker",
+    *,
+    consume: bool = True,
 ) -> Ticket:
     """Validate a ticket token. Returns the Ticket on success.
 
@@ -87,6 +89,9 @@ def validate_ticket(
     - invalid signature
     - ticket expired
     - replayed jti
+
+    With ``consume=False`` the jti is checked but not recorded, so a caller can
+    run its own checks first and then call :func:`consume_ticket`.
     """
     if len(signing_key) < 32:
         raise ValueError("signing_key must be at least 32 bytes")
@@ -115,7 +120,10 @@ def validate_ticket(
         raise ValueError("ticket expired")
 
     jti = data["jti"]
-    if not tracker.record_if_new(jti, data["exp"]):
+    if consume:
+        if not tracker.record_if_new(jti, data["exp"]):
+            raise ValueError("replayed jti")
+    elif tracker.seen(jti):
         raise ValueError("replayed jti")
 
     return Ticket(

@@ -323,7 +323,10 @@ async def redeem_ticket(
     signing_key: bytes = worker["signing_key"]
 
     try:
-        ticket = validate_ticket(t, signing_key=signing_key, tracker=_GLOBAL_JTI_TRACKER)
+        # Not consumed yet: a refused caller must not burn the owner's ticket.
+        ticket = validate_ticket(
+            t, signing_key=signing_key, tracker=_GLOBAL_JTI_TRACKER, consume=False,
+        )
     except ValueError as exc:
         msg = str(exc)
         if "expired" in msg:
@@ -341,6 +344,10 @@ async def redeem_ticket(
         uid = auth.validate_session_for_request(request) if auth is not None else None
         if uid != ticket.user_id:
             raise HTTPException(status_code=403, detail="ticket belongs to another user")
+
+    # Single use: consume only now that the caller may redeem it.
+    if not _GLOBAL_JTI_TRACKER.record_if_new(ticket.jti, ticket.exp):
+        raise HTTPException(status_code=401, detail="replay detected")
 
     session_id = _new_session(
         agent_id=ticket.agent_id,
