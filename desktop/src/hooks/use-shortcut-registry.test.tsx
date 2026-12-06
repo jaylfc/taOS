@@ -129,6 +129,35 @@ describe("shortcut registration", () => {
     expect(all[0].scope).toBe("app");
   });
 
+  it("keeps one stable registration across re-renders", () => {
+    const randomSpy = vi.spyOn(Math, "random");
+    let shortcutsRef: ReturnType<typeof useShortcuts> | null = null;
+
+    function CaptureShortcuts() {
+      shortcutsRef = useShortcuts();
+      return null;
+    }
+
+    const tree = (action: () => void) => (
+      <ShortcutProvider>
+        <CaptureShortcuts />
+        <ShortcutRegistrar combo="Ctrl+K" action={action} label="Test shortcut" scope="app" />
+      </ShortcutProvider>
+    );
+
+    const { rerender } = render(tree(vi.fn()));
+    const firstId = shortcutsRef!.getAll()[0].id;
+    for (let i = 0; i < 3; i++) {
+      act(() => rerender(tree(vi.fn())));
+    }
+
+    const all = shortcutsRef!.getAll();
+    expect(all).toHaveLength(1);
+    expect(all[0].id).toBe(firstId);
+    expect(randomSpy).not.toHaveBeenCalled();
+    randomSpy.mockRestore();
+  });
+
   it("unregisters a shortcut on unmount", () => {
     const action = vi.fn();
     let shortcutsRef: ReturnType<typeof useShortcuts> | null = null;
