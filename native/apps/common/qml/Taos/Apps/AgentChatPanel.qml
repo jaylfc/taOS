@@ -159,6 +159,12 @@ ColumnLayout {
             visible: root.st === "ready" && count > 0
             anchors { fill: parent; leftMargin: Look.space4; rightMargin: Look.space3 }
             clip: true
+            // The software renderer draws a line icon without regard to the list's clip, so an icon of a row that is
+            // being laid out below the fold can land on the composer and stay there. Drawing the list into its own
+            // layer keeps everything inside it. The GPU renderer clips properly and does not need the layer.
+            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+            // the layer is drawn on the panel's own colour, so it is not seen as a layer in any theme
+            Rectangle { parent: list; anchors.fill: parent; z: -1; visible: list.layer.enabled; color: Look.ground }
             spacing: Look.space3
             topMargin: Look.space4; bottomMargin: Look.space3
             boundsBehavior: Flickable.StopAtBounds

@@ -117,7 +117,7 @@ for variant in $VARIANTS; do
     want home          && shot "home-$p" "$size" 3500
     want home-loading  && TAOS_GAME_HOLD_LOADING=1 shot "home-loading-$p" "$size" 2500
     want home-empty    && TAOS_GAME_DIR=$NONE shot "home-empty-$p" "$size" 3000
-    want create        && shot "create-$p" "$size" 3500 --room create --template arena --prompt "Two teams of repair robots race to tag three beacons."
+    want create        && shot "create-$p" "$size" 3500 --room create --template arena --prompt "A snowball fight in a village square, two teams and three forts to hold."
     want shape-snapshot && shot "shape-snapshot-$p" "$size" 4500 --project rooftop-fox --room shape
     want shape-live    && TAOS_GAME_GODOT="$HERE/fake_godot.sh" FAKE_GODOT_MODE=run shot "shape-live-$p" "$size" 4500 --project rooftop-fox --room shape
     want shape-loading && TAOS_GAME_GODOT="$HERE/fake_godot.sh" FAKE_GODOT_MODE=silent shot "shape-loading-$p" "$size" 4000 --project rooftop-fox --room shape

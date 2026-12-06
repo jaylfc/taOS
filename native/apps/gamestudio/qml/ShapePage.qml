@@ -34,6 +34,7 @@ Page {
         objectName: "shapeEmpty"
         visible: !page.has
         Layout.fillWidth: true
+        Layout.maximumWidth: page.columnWidth
         Layout.topMargin: Look.space6 * 2
         spacing: Look.space4
         EmptyState { Layout.alignment: Qt.AlignHCenter; glyph: "layers"; title: qsTr("No game open")

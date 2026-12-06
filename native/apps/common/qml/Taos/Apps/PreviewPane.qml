@@ -175,7 +175,8 @@ Item {
         id: under
         objectName: "previewLine"
         visible: root.stacked
-        anchors { left: stage.left; right: stage.right; top: bar.bottom; topMargin: Look.space2 }
+        // as wide as the pane, not the stage: its height feeds the stage's size, so it must not depend on it
+        anchors { left: parent.left; right: parent.right; top: bar.bottom; topMargin: Look.space2 }
         text: root.line
         wrapMode: Text.Wrap
         maximumLineCount: 3

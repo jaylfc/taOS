@@ -4,7 +4,7 @@
     {
       "id": "platformer", "title": "Platformer", "genre": "Platformer", "dimension": "2D",
       "summary": "Run, jump and collect across floating ledges. Gravity, a follow camera and a finish flag are set up.",
-      "starter": "A platformer where a small robot climbs a tower of moving ledges and collects cells to power the lift at the top.",
+      "starter": "A platformer where a small frog climbs a clock tower of moving ledges and collects springs to wind the clock at the top.",
       "level": {"width": 32, "height": 18, "view": "side", "items": [
         {"kind": "ground", "x": 0, "y": 16, "w": 12, "h": 2}, {"kind": "ground", "x": 15, "y": 16, "w": 17, "h": 2},
         {"kind": "block", "x": 5, "y": 12, "w": 5, "h": 1}, {"kind": "block", "x": 12, "y": 9, "w": 5, "h": 1},
@@ -17,7 +17,7 @@
     {
       "id": "top-down", "title": "Top-down Collector", "genre": "Top-down", "dimension": "2D",
       "summary": "Move around a walled arena, pick up every gem and stay clear of the hazards. Eight-way movement is set up.",
-      "starter": "A top-down game where a courier drone collects parcels in a warehouse while forklifts patrol the aisles.",
+      "starter": "A top-down game where a courier on a scooter collects parcels in a warehouse while forklifts patrol the aisles.",
       "level": {"width": 32, "height": 18, "view": "top", "items": [
         {"kind": "block", "x": 0, "y": 0, "w": 32, "h": 1}, {"kind": "block", "x": 0, "y": 17, "w": 32, "h": 1},
         {"kind": "block", "x": 0, "y": 1, "w": 1, "h": 16}, {"kind": "block", "x": 31, "y": 1, "w": 1, "h": 16},
@@ -103,8 +103,8 @@
     },
     {
       "id": "arena", "title": "Arena", "genre": "Arena", "dimension": "3D",
-      "summary": "A symmetric arena with cover and two spawn sides, shown here as a floor plan. Movement and a round timer are set up.",
-      "starter": "A small arena where two teams of repair robots race to tag the three beacons, with cover that rises between rounds.",
+      "summary": "A symmetric arena with cover and a start on each side, shown here as a floor plan. Movement and a round timer are set up.",
+      "starter": "A snowball fight in a village square: two teams, three forts to hold, and a thaw that melts the snow walls as the clock runs down.",
       "level": {"width": 32, "height": 18, "view": "top", "items": [
         {"kind": "block", "x": 0, "y": 0, "w": 32, "h": 1}, {"kind": "block", "x": 0, "y": 17, "w": 32, "h": 1},
         {"kind": "block", "x": 0, "y": 1, "w": 1, "h": 16}, {"kind": "block", "x": 31, "y": 1, "w": 1, "h": 16},

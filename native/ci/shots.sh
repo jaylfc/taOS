@@ -34,7 +34,8 @@ run agents "$OUT/agents" bash "$N/apps/agents/tests/shots.sh" "$APPS" "$OUT/agen
 run messages "$OUT/messages" bash "$N/apps/messages/tests/shots.sh" "$APPS" "$OUT/messages"
 run store "$OUT/store" bash "$N/apps/store/tests/shots.sh" "$APPS" "$OUT/store"
 run survival "$OUT/survival" bash "$N/apps/survival/tests/shots.sh" "$APPS" "$OUT/survival"
-run gamestudio "$OUT/gamestudio" bash "$N/apps/gamestudio/tests/shots.sh" "$APPS" "$OUT/gamestudio"
+# the phone and desktop classes here; the ultrawide class is rendered by running the script by hand
+SIZES="390x844 1920x1080" run gamestudio "$OUT/gamestudio" bash "$N/apps/gamestudio/tests/shots.sh" "$APPS" "$OUT/gamestudio"
 # settings: renders every page against fake engines itself
 mkdir -p "$OUT/settings"
 export XDG_RUNTIME_DIR="$R/rt"; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"

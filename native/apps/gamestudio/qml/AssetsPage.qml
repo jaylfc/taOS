@@ -59,6 +59,7 @@ Item {
             objectName: "assetsNoProject"
             visible: !root.has
             Layout.fillWidth: true
+            Layout.maximumWidth: page.columnWidth
             Layout.topMargin: Look.space6 * 2
             spacing: Look.space4
             EmptyState { Layout.alignment: Qt.AlignHCenter; glyph: "box"; title: qsTr("No game open")
@@ -154,6 +155,7 @@ Item {
             objectName: "assetsEmpty"
             visible: root.has && root.assets.length === 0 && GameStudio.assetProposals.length === 0
             Layout.fillWidth: true
+            Layout.maximumWidth: page.columnWidth
             Layout.topMargin: Look.space6
             spacing: Look.space4
             EmptyState { Layout.alignment: Qt.AlignHCenter; glyph: "box"; title: qsTr("No assets yet")
@@ -170,6 +172,7 @@ Item {
             objectName: "assetsNoMatch"
             visible: root.has && root.assets.length > 0 && root.shown.length === 0
             Layout.fillWidth: true
+            Layout.maximumWidth: page.columnWidth
             Layout.topMargin: Look.space6
             spacing: Look.space4
             EmptyState { Layout.alignment: Qt.AlignHCenter; glyph: "search"; title: qsTr("Nothing matches")
