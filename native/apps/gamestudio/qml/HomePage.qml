@@ -82,7 +82,7 @@ Page {
         objectName: "homeContinue"
         visible: !page.loading && !!page.latest
         Layout.fillWidth: true
-        Layout.maximumWidth: 1040
+        Layout.maximumWidth: page.sideBySide ? 1040 : page.columnWidth
         Layout.alignment: Qt.AlignTop
         readonly property bool stacked: page.narrow || page.columnWidth < 720
         readonly property real coverWidth: stacked ? width - 2 : Math.min(480, Math.round(width * 0.42))

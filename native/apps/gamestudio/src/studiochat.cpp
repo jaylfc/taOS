@@ -280,6 +280,8 @@ void StudioChat::rebuild()
         } else {
             row.kind = u"message"_s;
         }
+        if (m.own && !m_agent.isEmpty() && text.startsWith(u'@' + m_agent + u' '))
+            text = text.mid(m_agent.size() + 2);
         row.text = text.trimmed();
         row.groupStart = row.author != lastAuthor;
         lastAuthor = row.author;
@@ -318,8 +320,12 @@ int StudioChat::openProposals() const
 
 void StudioChat::send(const QString &text)
 {
-    if (m_state == u"ready"_s)
-        m_engine->send(text);
+    if (m_state != u"ready"_s || text.trimmed().isEmpty())
+        return;
+    // The project's thread is a group channel, where a message reaches an agent by naming it. The person is talking
+    // to this project's agent, so the message is addressed to it; the address is not shown back in the thread.
+    const QString address = u'@' + m_agent;
+    m_engine->send(m_agent.isEmpty() || text.contains(address) ? text : address + u' ' + text);
 }
 
 void StudioChat::retry(const QString &localId) { m_engine->retry(localId); }

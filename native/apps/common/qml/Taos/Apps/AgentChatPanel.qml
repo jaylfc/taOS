@@ -207,14 +207,19 @@ ColumnLayout {
                                    text: row.body; wrapMode: Text.Wrap; lineHeight: 1.3
                                    Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: qsTr("You: %1").arg(row.body) }
                     }
-                    RowLayout {
-                        visible: row.own && row.sendState === "failed"
+                    // a message that did not go: why, and the two ways on (made only for such a row)
+                    Loader {
+                        active: row.own && row.sendState === "failed"
+                        visible: active
                         Layout.alignment: Qt.AlignRight
-                        spacing: Look.space2
-                        TaosText { text: row.errorText !== "" ? qsTr("Not sent: %1").arg(row.errorText) : qsTr("Not sent"); color: Look.danger; font.pixelSize: Look.small
-                                   Layout.maximumWidth: content.width * 0.6; wrapMode: Text.Wrap }
-                        TaosButton { compact: true; text: qsTr("Try again"); onClicked: root.chat.retry(row.localId) }
-                        TaosButton { compact: true; variant: "ghost"; glyph: "x"; accessibleName: qsTr("Discard the message"); onClicked: root.chat.discard(row.localId) }
+                        sourceComponent: RowLayout {
+                            objectName: "sendFailed"
+                            spacing: Look.space2
+                            TaosText { text: row.errorText !== "" ? qsTr("Not sent: %1").arg(row.errorText) : qsTr("Not sent"); color: Look.danger; font.pixelSize: Look.small
+                                       Layout.maximumWidth: content.width * 0.6; wrapMode: Text.Wrap }
+                            TaosButton { compact: true; text: qsTr("Try again"); onClicked: root.chat.retry(row.localId) }
+                            TaosButton { compact: true; variant: "ghost"; glyph: "x"; accessibleName: qsTr("Discard the message"); onClicked: root.chat.discard(row.localId) }
+                        }
                     }
                     // what the agent said
                     TaosText {
@@ -226,16 +231,19 @@ ColumnLayout {
                         lineHeight: 1.35
                         Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: row.author + ": " + row.body
                     }
-                    // what it proposes
-                    ProposalCard {
-                        visible: row.kind !== "message"
-                        objectName: "proposalCard"
+                    // what it proposes (made only for a row that carries a proposal: an ordinary message holds no card)
+                    Loader {
+                        active: row.kind !== "message"
+                        visible: active
                         Layout.fillWidth: true
                         Layout.maximumWidth: 640
-                        proposal: row.proposal
-                        errorText: root.cardErrors[row.proposal.id] || ""
-                        onAccept: root.decide(row.proposal, true)
-                        onReject: root.decide(row.proposal, false)
+                        sourceComponent: ProposalCard {
+                            objectName: "proposalCard"
+                            proposal: row.proposal
+                            errorText: root.cardErrors[row.proposal.id] || ""
+                            onAccept: root.decide(row.proposal, true)
+                            onReject: root.decide(row.proposal, false)
+                        }
                     }
                 }
             }

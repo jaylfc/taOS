@@ -267,10 +267,11 @@ private Q_SLOTS:
         QVERIFY(!s.createProject(u"Fox"_s, u"runner"_s, QString()).isEmpty());
         QVERIFY(waitFor([&] { return s.chat()->state() == u"ready"_s; }));
         s.chat()->send(u"Make the start easier"_s);
-        QVERIFY(waitFor([&] { return posted().contains(u"Make the start easier"_s); }));
+        QVERIFY(waitFor([&] { return posted().contains(u"@alpha Make the start easier"_s); }));   // addressed to the project's agent
         QVERIFY(waitFor([&] { return s.chat()->rows()->rowCount() == 1 && s.chat()->rows()->rows().at(0).state == u"complete"_s; }));
         QVERIFY(s.chat()->rows()->rows().at(0).own);
-        chatControl({{u"fail_send"_s, u"this one fails"_s}});
+        QCOMPARE(s.chat()->rows()->rows().at(0).text, u"Make the start easier"_s);       // the address is not shown back
+        chatControl({{u"fail_send"_s, u"@alpha this one fails"_s}});
         s.chat()->send(u"this one fails"_s);
         QVERIFY(waitFor([&] { return s.chat()->rows()->rowCount() == 2 && s.chat()->rows()->rows().at(1).state == u"failed"_s; }));
         QVERIFY(!s.chat()->sendError().isEmpty());
@@ -441,7 +442,7 @@ private Q_SLOTS:
         QCOMPARE(s->preview()->kind(), u"snapshot"_s);
         QCOMPARE(textOf(inShape(w, u"previewState"_s)), u"Still picture"_s);
         // the idea is the first message of the project's own conversation
-        QVERIFY(waitFor([&] { return posted().contains(u"A harbour race at dusk"_s); }));
+        QVERIFY(waitFor([&] { return posted().contains(u"@alpha A harbour race at dusk"_s); }));
         QCOMPARE(created().last().toObject().value(u"name"_s).toString(), u"game-harbour-race-dusk"_s);
     }
 
@@ -653,7 +654,7 @@ private Q_SLOTS:
         QVERIFY(composer->isEnabled());
         QVERIFY(QQmlProperty::write(composer, u"text"_s, u"Thanks, now a hazard"_s));
         click(w, byName(w, u"agentSend"_s));
-        QVERIFY(waitFor([&] { return posted().contains(u"Thanks, now a hazard"_s); }));
+        QVERIFY(waitFor([&] { return posted().contains(u"@alpha Thanks, now a hazard"_s); }));
         QCOMPARE(QQmlProperty::read(composer, u"text"_s).toString(), QString());
     }
 };
