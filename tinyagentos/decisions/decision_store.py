@@ -90,6 +90,14 @@ def _row_to_decision(row, description) -> dict:
 class DecisionStore(BaseStore):
     SCHEMA = DECISIONS_SCHEMA
 
+    def __init__(self, db_path) -> None:
+        super().__init__(db_path)
+        self._on_created_hook = None
+
+    def set_mirror_hook(self, *, on_created=None) -> None:
+        """Attach an optional async callback invoked after a pending decision is created."""
+        self._on_created_hook = on_created
+
     async def _post_init(self) -> None:
         # `metadata` was added after the initial decisions ship. Guarded ALTER
         # so existing databases gain it without a destructive migration (SQLite
@@ -273,7 +281,13 @@ class DecisionStore(BaseStore):
             new_id_fn=lambda: new_id("dec"),
         )
         await self._db.commit()
-        return await self.get(did)
+        created = await self.get(did)
+        if created is not None and self._on_created_hook is not None:
+            try:
+                await self._on_created_hook(created)
+            except Exception:
+                pass
+        return created
 
     async def find_by_key(self, from_agent: str, user_id: str, key: str) -> dict | None:
         """The decision this asker already created for this decider with this
@@ -370,7 +384,7 @@ class DecisionStore(BaseStore):
                 d["notes"] = []
         return decisions
 
-    async def answer(self, decision_id: str, value, answered_by: str, source: str = "in_app", *, other_value: str | None = None, note: str | None = None, reported_by: str | None = None) -> dict | None:
+    async def answer(self, decision_id: str, value, answered_by: str, source: str = "in_app", *, other_value: str | None = None, note: str | None = None, reported_by: str | None = None, answered_via: str | None = None, answering_did: str | None = None) -> dict | None:
         """Record an answer. Returns the updated decision, or None if the
         decision does not exist or is not pending (already answered or
         superseded). The *source* field distinguishes mirrored_from_chat
@@ -379,6 +393,10 @@ class DecisionStore(BaseStore):
         record = {"value": value, "answered_by": answered_by, "answered_at": now, "source": source, "other_value": other_value, "note": note}
         if reported_by:
             record["reported_by"] = reported_by
+        if answered_via:
+            record["answered_via"] = answered_via
+        if answering_did:
+            record["answering_did"] = answering_did
         ans = json.dumps(record)
         cur = await self._db.execute(
             """UPDATE decisions

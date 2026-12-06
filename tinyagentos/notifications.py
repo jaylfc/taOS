@@ -951,8 +951,27 @@ class NotificationStore(BaseStore):
         if effective_state == "read":
             affected = await self.mark_read(target_id, user_id=user_id, _from_mirror=True)
         else:
+            # Both "dismissed" and "answered" archive/clear the notification row.
             affected = await self.archive(target_id, user_id=user_id, _from_mirror=True)
         return effective_state, affected
+
+    async def archive_mirrored_by_origin_item(
+        self,
+        *,
+        origin_did: str,
+        origin_id: str,
+        user_id: str | None,
+    ) -> int:
+        """Archive a specific mirrored notification on a receiver controller."""
+        uid = user_id or ""
+        async with self._db.execute(
+            "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
+            (origin_did, str(origin_id), uid),
+        ) as cur:
+            found = await cur.fetchone()
+        if found is None:
+            return 0
+        return await self.archive(int(found[0]), user_id=user_id, _from_mirror=True)
 
     async def auto_archive_mirrored(self, days: int = 7) -> int:
         """Archive unarchived mirrored rows older than *days* (default 7)."""

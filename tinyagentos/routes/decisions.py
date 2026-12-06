@@ -776,6 +776,214 @@ async def decision_history(decision_id: str, request: Request, user: CurrentUser
     return {"items": chain}
 
 
+def _validate_and_normalize_answer(
+    existing: dict,
+    value: object,
+    other_value: str | None = None,
+    *,
+    strict_approve_deny: bool = False,
+) -> tuple[object, str | None]:
+    """Validate an answer against *existing*'s type and declared options.
+
+    Returns ``(stored_value, None)`` on success or ``(None, error_message)`` on
+    validation failure. Shared by the human route and device-link answer route.
+    """
+    dtype = existing.get("type")
+    if dtype in ("single_select", "multi_select"):
+        if other_value is not None:
+            if dtype == "single_select":
+                if value is not None and isinstance(value, str) and value.strip():
+                    return None, "cannot combine value with other_value"
+            else:
+                vals = value if isinstance(value, list) else None
+                if vals is None:
+                    return None, "invalid answer value shape"
+                valid = {
+                    o.get("value")
+                    for o in (existing.get("options") or [])
+                    if o.get("value") is not None
+                }
+                if not vals and not (other_value or "").strip():
+                    return None, "answer requires at least one option or other_value"
+                if valid and any(v not in valid for v in vals):
+                    return None, "answer must be a subset of the options"
+        else:
+            valid = {
+                o.get("value")
+                for o in (existing.get("options") or [])
+                if o.get("value") is not None
+            }
+            if valid:
+                try:
+                    if dtype == "single_select":
+                        if value not in valid:
+                            return None, "answer is not one of the options"
+                    else:
+                        vals = value if isinstance(value, list) else None
+                        if not vals or any(v not in valid for v in vals):
+                            return None, "answer must be a subset of the options"
+                except TypeError:
+                    return None, "invalid answer value shape"
+    elif strict_approve_deny and dtype == "approve_deny":
+        valid = {
+            o.get("value")
+            for o in (existing.get("options") or [])
+            if o.get("value") is not None
+        } or {"approve", "deny"}
+        if value not in valid:
+            return None, "answer is not one of the options"
+
+    if dtype == "single_select" and other_value is not None:
+        return other_value.strip(), None
+    if dtype == "multi_select" and other_value is not None:
+        vals = list(value) if isinstance(value, list) else []
+        return [*vals, other_value.strip()], None
+    return value, None
+
+
+async def _fanout_decision_state(
+    request: Request,
+    decision: dict,
+    state: str,
+    *,
+    exclude_peer_did: str | None = None,
+) -> None:
+    """Best-effort: clear mirrored decision cards across all opted-in peers."""
+    dl = getattr(request.app.state, "device_link", None)
+    dec_id = decision.get("id")
+    if dl is None or not dec_id:
+        return
+    try:
+        await dl.enqueue_state_sync(
+            origin_did=dl.device_id,
+            origin_id=f"decision:{dec_id}",
+            state=state,
+            user_id=decision.get("user_id") or None,
+            exclude_peer_did=exclude_peer_did,
+        )
+    except Exception:
+        logger.warning("device_link: decision state fan-out failed for %s", dec_id, exc_info=True)
+
+
+async def _finalize_answered_decision(
+    request: Request,
+    updated: dict,
+    stored_value,
+    *,
+    note: str | None = None,
+    answering_did: str | None = None,
+) -> None:
+    """Broadcast live updates, close local/mirrored bells, apply grants, and route A2A reply."""
+    await _publish_answer_event(request, updated)
+    await _close_decision_notification(request, updated)
+    await _fanout_decision_state(request, updated, "answered", exclude_peer_did=answering_did)
+    routed_app = await _apply_app_grant(request, updated, stored_value)
+    routed_exec = await _apply_execution_grant(request, updated, stored_value)
+    routed_deleg = await _apply_delegation_grant(request, updated, stored_value)
+    routed_pair = await _apply_device_pairing_grant(request, updated, stored_value)
+    routed_project_create = await _apply_project_create_grant(request, updated, stored_value)
+    routed_collab = await _apply_collab_delegation_grant(request, updated, stored_value)
+    routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
+    routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
+    if answering_did:
+        meta = updated.get("metadata") or {}
+        kind = meta.get("kind") if isinstance(meta, dict) else None
+        if kind in GATE_DECISION_KINDS or kind in SERVER_OWNED_KINDS:
+            try:
+                from tinyagentos.routes.agent_registry import _audit_governance
+
+                await _audit_governance(
+                    request,
+                    action="decision-gate-answer",
+                    canonical_id=updated.get("from_agent") or "",
+                    actor_user_id=updated.get("user_id") or "",
+                    before_status="pending",
+                    after_status="answered",
+                    decision_id=updated.get("id") or "",
+                    kind=kind or "",
+                    answered_via="device-link",
+                    answering_did=answering_did,
+                )
+            except Exception:
+                logger.warning("governance audit failed for device-link gate answer %s", updated.get("id"), exc_info=True)
+    if not (
+        routed_app
+        or routed_exec
+        or routed_deleg
+        or routed_pair
+        or routed_project_create
+        or routed_collab
+        or routed_shell
+        or routed_memory_store
+    ):
+        await _route_answer_to_agent(updated, stored_value, note=note)
+
+
+async def apply_device_link_decision_answer(
+    request: Request,
+    *,
+    peer: dict,
+    decision_id: str,
+    answer: object,
+    other_value: str | None = None,
+    note: str | None = None,
+) -> tuple[int, dict, str | None]:
+    """Validate and apply a verified device-link decision answer on the origin controller.
+
+    Returns ``(status_code, response_body, refusal_code)``.
+    """
+    token = _CURRENT_REQUEST.set(request)
+    try:
+        store = request.app.state.decision_store
+        existing = await store.get(decision_id)
+        if existing is None:
+            return 404, {"error": "decision_not_found", "detail": "decision not found"}, "decision_not_found"
+        if existing.get("user_id") != peer["local_user_id"]:
+            return (
+                403,
+                {"error": "other_persons_device", "detail": "device is linked to a different user"},
+                "other_persons_device",
+            )
+        if existing.get("status") != "pending":
+            return (
+                409,
+                {"error": "already_answered", "detail": "decision is already answered or not pending"},
+                "already_answered",
+            )
+        stored_value, err = _validate_and_normalize_answer(
+            existing, answer, other_value, strict_approve_deny=True
+        )
+        if err is not None:
+            return 400, {"error": "invalid_answer", "detail": err}, "invalid_answer"
+
+        updated = await store.answer(
+            decision_id,
+            stored_value,
+            peer["local_user_id"] or "user",
+            source="device-link",
+            other_value=other_value,
+            note=note,
+            answered_via="device-link",
+            answering_did=peer["peer_did"],
+        )
+        if updated is None:
+            return (
+                409,
+                {"error": "already_answered", "detail": "decision is already answered or not pending"},
+                "already_answered",
+            )
+        await _finalize_answered_decision(
+            request,
+            updated,
+            stored_value,
+            note=note,
+            answering_did=peer["peer_did"],
+        )
+        return 200, {"ok": True, "decision": updated}, None
+    finally:
+        _CURRENT_REQUEST.reset(token)
+
+
 @router.post("/api/decisions/{decision_id}/answer")
 async def answer_decision(
     decision_id: str, body: AnswerIn, request: Request, user: CurrentUser = Depends(current_user_or_device)
@@ -817,53 +1025,9 @@ async def answer_decision(
                 status_code=409,
             )
 
-    # For select types, the answer may reference the declared options or use
-    # the free-text Other path.  A stale or malformed client cannot record an
-    # arbitrary value: explicit option values are still validated against the
-    # declared list so a typo is rejected; the free-text path is accepted only
-    # when flagged via other_value.
-    dtype = existing.get("type")
-    if dtype in ("single_select", "multi_select"):
-        if body.other_value is not None:
-            # Other / free-text path: validate any explicit option values but
-            # accept the free-text value as-is.
-            if dtype == "single_select":
-                if body.value is not None and isinstance(body.value, str) and body.value.strip():
-                    return JSONResponse(
-                        {"error": "cannot combine value with other_value"},
-                        status_code=400,
-                    )
-            else:
-                vals = body.value if isinstance(body.value, list) else None
-                if vals is None:
-                    return JSONResponse({"error": "invalid answer value shape"}, status_code=400)
-                valid = {
-                    o.get("value")
-                    for o in (existing.get("options") or [])
-                    if o.get("value") is not None
-                }
-                if not vals and not (body.other_value or "").strip():
-                    return JSONResponse({"error": "answer requires at least one option or other_value"}, status_code=400)
-                if valid and any(v not in valid for v in vals):
-                    return JSONResponse({"error": "answer must be a subset of the options"}, status_code=400)
-        else:
-            # Option-only path: existing strict validation.
-            valid = {
-                o.get("value")
-                for o in (existing.get("options") or [])
-                if o.get("value") is not None
-            }
-            if valid:
-                try:
-                    if dtype == "single_select":
-                        if body.value not in valid:
-                            return JSONResponse({"error": "answer is not one of the options"}, status_code=400)
-                    else:
-                        vals = body.value if isinstance(body.value, list) else None
-                        if not vals or any(v not in valid for v in vals):
-                            return JSONResponse({"error": "answer must be a subset of the options"}, status_code=400)
-                except TypeError:
-                    return JSONResponse({"error": "invalid answer value shape"}, status_code=400)
+    stored_value, err = _validate_and_normalize_answer(existing, body.value, body.other_value)
+    if err is not None:
+        return JSONResponse({"error": err}, status_code=400)
 
     # Source is derived server-side from the authenticated route, never trusted
     # from the request body.  The human path always records in_app; the agent
@@ -877,14 +1041,6 @@ async def answer_decision(
         )
     source = "in_app"
     answered_by = body.answered_by or user.user_id or "user"
-    dtype = existing.get("type")
-    if dtype == "single_select" and body.other_value is not None:
-        stored_value = body.other_value.strip()
-    elif dtype == "multi_select" and body.other_value is not None:
-        vals = list(body.value) if isinstance(body.value, list) else []
-        stored_value = [*vals, body.other_value.strip()]
-    else:
-        stored_value = body.value
     updated = await store.answer(
         decision_id, stored_value, answered_by, source=source,
         other_value=body.other_value, note=body.note,
@@ -903,26 +1059,7 @@ async def answer_decision(
                 status_code=409,
             )
         return JSONResponse({"error": "already answered or not pending"}, status_code=409)
-    # Broadcast a live event so open chat threads and the Decisions app resolve
-    # the card in place. Best-effort: never break the recorded answer on a
-    # notification hiccup.
-    await _publish_answer_event(request, updated)
-    await _close_decision_notification(request, updated)
-    # Each kind-specific handler runs its side effect and returns True if it
-    # already routed a reply to the asking agent (a more informative,
-    # kind-specific message). Only route the generic answer when none did, so
-    # a gated decision does not send the agent two messages.
-    routed_app = await _apply_app_grant(request, updated, stored_value)
-    routed_exec = await _apply_execution_grant(request, updated, stored_value)
-    routed_deleg = await _apply_delegation_grant(request, updated, stored_value)
-    routed_pair = await _apply_device_pairing_grant(request, updated, stored_value)
-    routed_project_create = await _apply_project_create_grant(request, updated, stored_value)
-    routed_collab = await _apply_collab_delegation_grant(request, updated, stored_value)
-    routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
-    routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
-    if not (routed_app or routed_exec or routed_deleg or routed_pair or routed_project_create
-            or routed_collab or routed_shell or routed_memory_store):
-        await _route_answer_to_agent(updated, stored_value, note=body.note)
+    await _finalize_answered_decision(request, updated, stored_value, note=body.note)
     return updated
 
 
@@ -1133,6 +1270,7 @@ async def withdraw_decision(
     )
     await _publish_withdraw_event(request, updated)
     await _close_decision_notification(request, updated)
+    await _fanout_decision_state(request, updated, "dismissed")
     return updated
 
 
