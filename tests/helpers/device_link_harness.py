@@ -7,7 +7,6 @@ plaintext http is only accepted for tailnet hosts.
 """
 from __future__ import annotations
 
-import secrets
 from pathlib import Path
 from typing import Any
 
@@ -123,22 +122,12 @@ async def link(origin, peer, *, send: bool = True, receive: bool = True, answer:
         ida = (await ca.get("/api/settings/device-link/identity")).json()
         idb = (await cb.get("/api/settings/device-link/identity")).json()
         rb = await ca.post("/api/settings/device-link/bundles", json={"base_url": url_of(origin)})
-        if rb.status_code in (404, 405):  # RED-PHASE-ONLY legacy fallback
-            ab, ba = f"dl-tok-{secrets.token_hex(16)}", f"dl-tok-{secrets.token_hex(16)}"
-            for c, own, other, i_tok, o_tok in ((ca, origin, peer, ba, ab), (cb, peer, origin, ab, ba)):
-                oid = idb if other is peer else ida
-                r = await c.post("/api/settings/device-link/peers", json={
-                    "peer_did": oid["device_id"], "name": other.name, "base_url": url_of(other),
-                    "pubkey_pem": oid["pubkey_pem"], "inbound_token": i_tok, "outbound_token": o_tok,
-                    "local_user_id": own.owner_user_id})
-                assert r.status_code == 201, r.text
-        else:
-            assert rb.status_code == 200, rb.text
-            rr = await cb.post(
-                "/api/settings/device-link/peers",
-                json={"bundle": rb.json()["bundle"], "my_base_url": url_of(peer), "name": origin.name},
-            )
-            assert rr.status_code == 201, rr.text
+        assert rb.status_code == 200, rb.text
+        rr = await cb.post(
+            "/api/settings/device-link/peers",
+            json={"bundle": rb.json()["bundle"], "my_base_url": url_of(peer), "name": origin.name},
+        )
+        assert rr.status_code == 201, rr.text
         patch: dict[str, Any] = {"send_enabled": send, "receive_enabled": receive}
         if answer:
             patch["answer_enabled"] = True
