@@ -12,7 +12,10 @@ from pydantic import BaseModel
 
 from tinyagentos import license_gate
 from tinyagentos.auth_context import require_admin
-from tinyagentos.installers.model_paths import models_root
+from tinyagentos.installers.model_paths import (
+    legacy_install_tree_models_dir,
+    models_root,
+)
 from tinyagentos.model_sources import (
     estimate_ram_mb,
     get_compatibility,
@@ -107,6 +110,14 @@ def _scan_roots(request: Request) -> list[Path]:
     roots = [primary]
     if extra is not None and Path(extra) != primary:
         roots.append(Path(extra))
+    # Read-only legacy location: the old install-tree models dir
+    # (<tree>/models, the pre-migration models_root() default). Scanned only
+    # when it exists and is non-empty so models placed there before the
+    # models_root move still surface in /api/models. Never created, never
+    # written to, so read-only release trees stay untouched.
+    legacy = legacy_install_tree_models_dir()
+    if legacy not in roots and legacy.is_dir() and any(legacy.iterdir()):
+        roots.append(legacy)
     from tinyagentos.installers.rkllama_installer import rkllama_service_models_dir
     rkllama_dir = rkllama_service_models_dir()
     if rkllama_dir is not None and rkllama_dir not in roots:

@@ -53,6 +53,18 @@ def models_root(data_dir: Path | None = None) -> Path:
     return Path.home() / "models"
 
 
+def legacy_install_tree_models_dir() -> Path:
+    """Pre-migration models root under the install tree (<tree>/models).
+
+    The old models_root() default derived the root from where this file is
+    installed (parents[2] of tinyagentos/installers/model_paths.py). Reads are
+    safe, but this helper must never create or write to the directory: release
+    trees are read-only and the directory may not exist at all on fresh
+    installs. Callers check exists() (and non-empty) before scanning it.
+    """
+    return Path(__file__).parents[2] / "models"
+
+
 _FAMILY_FALLBACK = "uncategorised"
 
 
