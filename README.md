@@ -282,8 +282,9 @@ Most agent frameworks force you to wire up Telegram, Discord, or Slack directly 
 - **Rich responses.** Buttons, images, cards via universal format with inline hint fallback for any framework
 - **Per-agent or shared bots.** Each agent gets its own bot, or share one across a group
 
-### LLM Proxy (LiteLLM)
-Hidden internal gateway that unifies all inference providers behind a single OpenAI-compatible API. Each agent gets a virtual API key with budget and rate limits. The proxy is auto-configured from your backend list. Switch from a local Ollama backend to a cloud provider (or add both as fallbacks) and no agent config changes. The agent just calls its local API key and taOS routes to the best available backend.
+### LLM Gateway (in-process, OpenAI-compatible)
+
+Hidden internal gateway that unifies all inference providers behind a single OpenAI-compatible API, served by the controller itself (it replaced the former LiteLLM proxy process, removed in #3313). Each agent gets a virtual API key with budget and rate limits. The gateway is auto-configured from your backend list. Switch from a local Ollama backend to a cloud provider (or add both as fallbacks) and no agent config changes. The agent just calls its local API key and taOS routes to the best available backend.
 
 ### Dynamic Capabilities
 Features unlock automatically based on your hardware and cluster. Solo Pi sees core features. Add a GPU worker and image generation, video, and training appear. No configuration, the platform just knows what's possible.
@@ -339,7 +340,7 @@ taOS wraps taOSmd with platform-specific scheduling (job queue, resource manager
 - **Framework-independent.** Memory lives on the host, not in the framework or the container. Switch frameworks and the agent's entire knowledge base stays intact.
 - **Portable.** Export an agent's config, channels, and memory. Import on another taOS instance.
 
-The embedding backend (`qmd.service`, port 7832) provides an Ollama-compatible embedding API with batch embedding and retry logic, backed by rkllama on RK3588 or node-llama-cpp elsewhere. LiteLLM also exposes a `/v1/embeddings` endpoint that routes to the same backends so frameworks using the OpenAI embeddings API work without any shim.
+The embedding backend (`qmd.service`, port 7832) provides an Ollama-compatible embedding API with batch embedding and retry logic, backed by rkllama on RK3588 or node-llama-cpp elsewhere. The in-process LLM gateway also serves an OpenAI-compatible `/v1/embeddings` endpoint that routes to the same backends, so frameworks using the OpenAI embeddings API work without any shim.
 
 ### Agent Workspace
 Click on any agent to enter their "virtual computer", a tablet-like interface with app icons: Messages, Memory, Files, Tasks, Channels, Logs. Browse their conversations, search their knowledge, manage their files. Like logging into their personal device.
@@ -465,7 +466,7 @@ taOS Controller (FastAPI + htmx + React Desktop Shell)
 ├── Channel Hub (7 connectors, 20 framework adapters)
 │   ├── Telegram, Discord, Slack, Matrix, Email, Web Chat, Webhooks
 │   └── Universal message format → framework-specific translation
-├── LLM Proxy (LiteLLM, per-agent virtual keys)
+├── LLM Gateway (in-process OpenAI-compatible API, per-agent virtual keys)
 ├── Cluster Manager (worker registration, task routing)
 ├── App Streaming (13 apps, KasmVNC, split-view + agent chat sidebar)
 ├── App Orchestrator (worker selection, container lifecycle)
@@ -767,7 +768,7 @@ CI runs automatically on every push (Python 3.12 and 3.13 on every PR; Python 3.
 - [x] Shared folders for agent groups
 - [x] Training page with LoRA presets
 - [x] Dynamic capability system (features unlock by hardware)
-- [x] LLM Proxy (LiteLLM) with per-agent keys
+- [x] LLM Gateway (in-process, OpenAI-compatible) with per-agent keys
 - [x] Webhook notifications (Slack/Discord/Telegram)
 - [x] Health debug page
 - [x] Channel Hub, framework-agnostic messaging (6 connectors, 20 adapters)
