@@ -19,7 +19,7 @@ Procedures and architecture for contributing to
   tinyagentos/                 ← server package
     app.py                     ← FastAPI app factory: lifespan, route registration
     config.py                  ← Platform config, hardware detection
-    routes/                    ← one APIRouter module per feature area (~127 modules)
+    routes/                    ← one APIRouter module per feature area (~170 modules)
     templates/                 ← minimal: agent_debugger.html only (frontend is React SPA)
     channel_hub/               ← framework-agnostic messaging: connectors + MessageRouter
     adapters/                  ← per-framework agent adapters (generic ~20 lines, acp ~500); each declares verification_status
