@@ -134,6 +134,10 @@
         "gitea_version": {
           "type": "string",
           "description": "Gitea version for Gitea-specific LXC installs."
+        },
+        "proxy_bind_address": {
+          "type": "string",
+          "description": "Bind address for the incus proxy device (default: \"0.0.0.0\"). Set to \"127.0.0.1\" for localhost-only, or a tailnet IP for Tailscale-only access."
         }
       },
       "additionalProperties": true
@@ -164,9 +168,35 @@
       "type": "array"
     },
     "lifecycle": {
-      "additionalProperties": true,
+      "type": "object",
       "title": "Lifecycle",
-      "type": "object"
+      "properties": {
+        "backend_type": {
+          "type": "string",
+          "description": "Backend type for LLM gateway registration (e.g., 'openai-compatible', 'ollama'). When set, the service is registered as a backend on install."
+        },
+        "default_url": {
+          "type": "string",
+          "description": "Default URL for the backend (used as fallback if real URL cannot be determined)."
+        },
+        "health_path": {
+          "type": "string",
+          "description": "Health check endpoint path (default: '/v1/models' for openai-compatible)."
+        },
+        "startup_timeout_seconds": {
+          "type": "integer",
+          "description": "Maximum time to wait for service to become healthy (default: 300 for LLM cold starts)."
+        },
+        "auto_manage": {
+          "type": "boolean",
+          "description": "Whether the service lifecycle is managed by taOS (start/stop on demand)."
+        },
+        "keep_alive_minutes": {
+          "type": "integer",
+          "description": "Minutes to keep service running after last request (0 = never auto-stop)."
+        }
+      },
+      "additionalProperties": true
     },
     "manifest_dir": {
       "anyOf": [
