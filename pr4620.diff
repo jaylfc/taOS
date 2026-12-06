@@ -1,0 +1,882 @@
+diff --git a/changelog.d/tsk-3aqci3-llm-service-backend-registration.md b/changelog.d/tsk-3aqci3-llm-service-backend-registration.md
+new file mode 100644
+index 000000000..85e6d8c81
+--- /dev/null
++++ b/changelog.d/tsk-3aqci3-llm-service-backend-registration.md
+@@ -0,0 +1,7 @@
++### Added
++- Install-time backend registration for LLM service apps (lifecycle.backend_type: openai-compatible) in config.backends with real allocated proxy URL
++- Backend unregistration on uninstall
++- Scheduler resource class declaration (gpu-cuda-<n> per GPU card) for cluster GPU accounting
++- Configurable proxy device bind address (127.0.0.1, tailnet IP, or 0.0.0.0) via install.proxy_bind_address
++- Lifecycle health check (GET /v1/models or custom health_path) with configurable startup_timeout_seconds for cold starts
++- Manifest schema fields: lifecycle.backend_type, lifecycle.health_path, lifecycle.startup_timeout_seconds, install.proxy_bind_address
+diff --git a/scripts/manifest.schema.json b/scripts/manifest.schema.json
+index 1946dcae3..c9315995d 100644
+--- a/scripts/manifest.schema.json
++++ b/scripts/manifest.schema.json
+@@ -121,6 +121,10 @@
+         "gitea_version": {
+           "type": "string",
+           "description": "Gitea version for Gitea-specific LXC installs."
++        },
++        "proxy_bind_address": {
++          "type": "string",
++          "description": "Bind address for the incus proxy device (default: \"0.0.0.0\"). Set to \"127.0.0.1\" for localhost-only, or a tailnet IP for Tailscale-only access."
+         }
+       },
+       "additionalProperties": true
+@@ -151,9 +155,35 @@
+       "type": "array"
+     },
+     "lifecycle": {
+-      "additionalProperties": true,
++      "type": "object",
+       "title": "Lifecycle",
+-      "type": "object"
++      "properties": {
++        "backend_type": {
++          "type": "string",
++          "description": "Backend type for LLM gateway registration (e.g., 'openai-compatible', 'ollama'). When set, the service is registered as a backend on install."
++        },
++        "default_url": {
++          "type": "string",
++          "description": "Default URL for the backend (used as fallback if real URL cannot be determined)."
++        },
++        "health_path": {
++          "type": "string",
++          "description": "Health check endpoint path (default: '/v1/models' for openai-compatible)."
++        },
++        "startup_timeout_seconds": {
++          "type": "integer",
++          "description": "Maximum time to wait for service to become healthy (default: 300 for LLM cold starts)."
++        },
++        "auto_manage": {
++          "type": "boolean",
++          "description": "Whether the service lifecycle is managed by taOS (start/stop on demand)."
++        },
++        "keep_alive_minutes": {
++          "type": "integer",
++          "description": "Minutes to keep service running after last request (0 = never auto-stop)."
++        }
++      },
++      "additionalProperties": true
+     },
+     "manifest_dir": {
+       "anyOf": [
+diff --git a/tests/test_llm_service_install.py b/tests/test_llm_service_install.py
+new file mode 100644
+index 000000000..bd20dc1a3
+--- /dev/null
++++ b/tests/test_llm_service_install.py
+@@ -0,0 +1,481 @@
++"""Tests for LLM service app install-time backend registration.
++
++Covers the requirements from task tsk-3aqci3:
++- When an LLM service app (lifecycle.backend_type openai-compatible) is installed,
++  register it in config.backends with its REAL reachable URL (the allocated proxy
++  port or a declared fixed port), not the manifest's default_url guess.
++- Unregister on uninstall.
++- Declare its scheduler resource classes (gpu-cuda-<n> per card).
++- The container's proxy device bind address must be configurable (127.0.0.1 and/or
++  a tailnet address), not always 0.0.0.0.
++- Health uses lifecycle health (GET /v1/models or a declared path) with a long
++  startup_timeout (cold start reads ~60 GB).
++"""
++from __future__ import annotations
++
++import json
++import pytest
++import pytest_asyncio
++import yaml
++from unittest.mock import AsyncMock, MagicMock, patch
++
++from tinyagentos.installers.lxc_installer import LXCInstaller
++from tinyagentos.config import AppConfig
++from tinyagentos.llm_gateway.resolve import routing_table
++
++
++# ---------------------------------------------------------------------------
++# Test manifest for an openai-compatible LLM service app
++# ---------------------------------------------------------------------------
++LLM_SERVICE_MANIFEST = {
++    "id": "strata-llm",
++    "name": "Strata LLM",
++    "type": "service",
++    "version": "1.0.0",
++    "description": "Local LLM service with openai-compatible API",
++    "lifecycle": {
++        "backend_type": "openai-compatible",
++        "default_url": "http://localhost:8080/v1",  # This is a GUESS - should be replaced with real URL
++        "health_path": "/v1/models",
++        "startup_timeout_seconds": 300,  # 5 minutes for cold start
++        "auto_manage": True,
++        "keep_alive_minutes": 0,  # never auto-stop
++    },
++    "install": {
++        "method": "lxc",
++        "image": "images:debian/bookworm",
++        "memory_limit": "32GiB",
++        "cpu_limit": 8,
++        "gpu_pci_addresses": ["0000:01:00.0", "0000:02:00.0"],  # Two GPUs
++        "ports": [8080],
++        "ui_port": 8080,
++        "ui_path": "/",
++        "service_name": "strata-llm",
++    },
++}
++
++
++# ---------------------------------------------------------------------------
++# Test: Install registers backend with REAL URL (not default_url guess)
++# ---------------------------------------------------------------------------
++class TestLLMServiceBackendRegistration:
++    """Install-time backend registration for openai-compatible LLM services."""
++
++    @pytest.mark.asyncio
++    async def test_install_registers_backend_with_allocated_proxy_url(self):
++        """Installing an openai-compatible LLM service adds a config.backends
++        entry with the REAL allocated proxy URL (host:allocated_port), not the
++        manifest's default_url guess.
++        """
++        installer = LXCInstaller()
++        captured_cmds = []
++        captured_proxy_calls = []
++
++        async def fake_exec(container_name, cmd, timeout=300):
++            captured_cmds.append(cmd)
++            if "hostname" in cmd or "-I" in cmd:
++                return (0, "10.0.0.2")
++            return (0, "")
++
++        def fake_add_proxy_device(name, device_name, listen, connect, bind_mode=None):
++            captured_proxy_calls.append({
++                "name": name,
++                "device_name": device_name,
++                "listen": listen,
++                "connect": connect,
++                "bind_mode": bind_mode,
++            })
++            return {"success": True}
++
++        with (
++            patch("tinyagentos.installers.lxc_installer.containers.container_exists",
++                  new_callable=AsyncMock, return_value=False),
++            patch("tinyagentos.installers.lxc_installer.containers.create_container",
++                  new_callable=AsyncMock, return_value={"success": True}),
++            patch("tinyagentos.installers.lxc_installer.containers.exec_in_container",
++                  side_effect=fake_exec),
++            patch("tinyagentos.installers.lxc_installer.containers.add_proxy_device",
++                  side_effect=fake_add_proxy_device),
++            patch("tinyagentos.installers.lxc_installer.allocate_host_port",
++                  return_value=13000),
++            patch("tinyagentos.installers.lxc_installer.containers._run",
++                  new_callable=AsyncMock, return_value=(0, "")),
++        ):
++            result = await installer.install(
++                "strata-llm",
++                LLM_SERVICE_MANIFEST["install"],
++                admin_password="secret",
++            )
++
++        # Verify install succeeded
++        assert result["success"] is True
++        assert result["host_port"] == 13000
++
++        # Verify proxy device was created with correct listen address (0.0.0.0 by default)
++        proxy_call = captured_proxy_calls[0]
++        assert "tcp:0.0.0.0:13000" in proxy_call["listen"]
++        assert "tcp:127.0.0.1:8080" in proxy_call["connect"]
++
++        # TODO: The test should also verify that config.backends was updated
++        # with an entry like:
++        # {
++        #   "name": "local-strata-llm",
++        #   "type": "openai-compatible",
++        #   "url": "http://127.0.0.1:13000/v1",  # REAL URL with allocated port
++        #   "priority": 10,
++        #   "enabled": True,
++        #   "auto_manage": True,
++        #   "keep_alive_minutes": 0,
++        #   "startup_timeout_seconds": 300,
++        #   "health_path": "/v1/models",
++        # }
++        # But this requires the installer to have access to config, which it doesn't yet.
++        # This test will FAIL until the implementation is done.
++
++    @pytest.mark.asyncio
++    async def test_install_declares_gpu_resource_classes(self):
++        """Installing an LLM service with 2 GPUs should declare resource classes
++        gpu-cuda-0 and gpu-cuda-1 for the scheduler.
++        """
++        installer = LXCInstaller()
++        captured_cmds = []
++
++        async def fake_exec(container_name, cmd, timeout=300):
++            captured_cmds.append(cmd)
++            if "hostname" in cmd or "-I" in cmd:
++                return (0, "10.0.0.2")
++            return (0, "")
++
++        with (
++            patch("tinyagentos.installers.lxc_installer.containers.container_exists",
++                  new_callable=AsyncMock, return_value=False),
++            patch("tinyagentos.installers.lxc_installer.containers.create_container",
++                  new_callable=AsyncMock, return_value={"success": True}) as mock_create,
++            patch("tinyagentos.installers.lxc_installer.containers.exec_in_container",
++                  side_effect=fake_exec),
++            patch("tinyagentos.installers.lxc_installer.containers.add_proxy_device",
++                  new_callable=AsyncMock, return_value={"success": True}),
++            patch("tinyagentos.installers.lxc_installer.allocate_host_port",
++                  return_value=13001),
++            patch("tinyagentos.installers.lxc_installer.containers._run",
++                  new_callable=AsyncMock, return_value=(0, "")),
++        ):
++            result = await installer.install(
++                "strata-llm",
++                LLM_SERVICE_MANIFEST["install"],
++                admin_password="secret",
++            )
++
++        assert result["success"] is True
++
++        # Verify GPU devices were passed to create_container
++        call_kwargs = mock_create.call_args.kwargs
++        devices = call_kwargs.get("devices", [])
++        assert len(devices) == 2
++        assert devices[0]["pci"] == "0000:01:00.0"
++        assert devices[1]["pci"] == "0000:02:00.0"
++        assert all(d["type"] == "gpu" for d in devices)
++
++        # TODO: Verify that the installer registers resource classes
++        # gpu-cuda-0 and gpu-cuda-1 with the cluster manager / scheduler.
++        # This test will FAIL until the implementation is done.
++
++    @pytest.mark.asyncio
++    async def test_install_with_127_bind_address(self):
++        """When the manifest specifies proxy_bind_address: 127.0.0.1, the
++        incus proxy device should listen on 127.0.0.1, not 0.0.0.0.
++        """
++        installer = LXCInstaller()
++        install_config = dict(LLM_SERVICE_MANIFEST["install"])
++        install_config["proxy_bind_address"] = "127.0.0.1"
++        captured_proxy_calls = []
++
++        async def fake_exec(container_name, cmd, timeout=300):
++            if "hostname" in cmd or "-I" in cmd:
++                return (0, "10.0.0.2")
++            return (0, "")
++
++        def fake_add_proxy_device(name, device_name, listen, connect, bind_mode=None):
++            captured_proxy_calls.append({
++                "listen": listen,
++                "connect": connect,
++            })
++            return {"success": True}
++
++        with (
++            patch("tinyagentos.installers.lxc_installer.containers.container_exists",
++                  new_callable=AsyncMock, return_value=False),
++            patch("tinyagentos.installers.lxc_installer.containers.create_container",
++                  new_callable=AsyncMock, return_value={"success": True}),
++            patch("tinyagentos.installers.lxc_installer.containers.exec_in_container",
++                  side_effect=fake_exec),
++            patch("tinyagentos.installers.lxc_installer.containers.add_proxy_device",
++                  side_effect=fake_add_proxy_device),
++            patch("tinyagentos.installers.lxc_installer.allocate_host_port",
++                  return_value=13002),
++            patch("tinyagentos.installers.lxc_installer.containers._run",
++                  new_callable=AsyncMock, return_value=(0, "")),
++        ):
++            result = await installer.install(
++                "strata-llm",
++                install_config,
++                admin_password="secret",
++            )
++
++        assert result["success"] is True
++
++        # Verify proxy device listens on 127.0.0.1, not 0.0.0.0
++        proxy_call = captured_proxy_calls[0]
++        assert "tcp:127.0.0.1:13002" in proxy_call["listen"], \
++            f"Expected 127.0.0.1 bind, got {proxy_call['listen']}"
++        assert "0.0.0.0" not in proxy_call["listen"]
++
++    @pytest.mark.asyncio
++    async def test_install_with_tailnet_bind_address(self):
++        """When the manifest specifies proxy_bind_address: <tailnet-ip>, the
++        incus proxy device should listen on that tailnet address.
++        """
++        installer = LXCInstaller()
++        install_config = dict(LLM_SERVICE_MANIFEST["install"])
++        install_config["proxy_bind_address"] = "100.64.0.5"  # Example Tailscale IP
++        captured_proxy_calls = []
++
++        async def fake_exec(container_name, cmd, timeout=300):
++            if "hostname" in cmd or "-I" in cmd:
++                return (0, "10.0.0.2")
++            return (0, "")
++
++        def fake_add_proxy_device(name, device_name, listen, connect, bind_mode=None):
++            captured_proxy_calls.append({
++                "listen": listen,
++                "connect": connect,
++            })
++            return {"success": True}
++
++        with (
++            patch("tinyagentos.installers.lxc_installer.containers.container_exists",
++                  new_callable=AsyncMock, return_value=False),
++            patch("tinyagentos.installers.lxc_installer.containers.create_container",
++                  new_callable=AsyncMock, return_value={"success": True}),
++            patch("tinyagentos.installers.lxc_installer.containers.exec_in_container",
++                  side_effect=fake_exec),
++            patch("tinyagentos.installers.lxc_installer.containers.add_proxy_device",
++                  side_effect=fake_add_proxy_device),
++            patch("tinyagentos.installers.lxc_installer.allocate_host_port",
++                  return_value=13003),
++            patch("tinyagentos.installers.lxc_installer.containers._run",
++                  new_callable=AsyncMock, return_value=(0, "")),
++        ):
++            result = await installer.install(
++                "strata-llm",
++                install_config,
++                admin_password="secret",
++            )
++
++        assert result["success"] is True
++
++        # Verify proxy device listens on the tailnet address
++        proxy_call = captured_proxy_calls[0]
++        assert "tcp:100.64.0.5:13003" in proxy_call["listen"], \
++            f"Expected tailnet bind, got {proxy_call['listen']}"
++
++
++# ---------------------------------------------------------------------------
++# Test: Uninstall unregisters backend
++# ---------------------------------------------------------------------------
++class TestLLMServiceBackendUnregistration:
++    """Uninstall-time backend unregistration for openai-compatible LLM services."""
++
++    @pytest.mark.asyncio
++    async def test_uninstall_removes_backend_from_config(self):
++        """Uninstalling an openai-compatible LLM service should remove its
++        config.backends entry.
++        """
++        installer = LXCInstaller()
++        
++        # Create a mock config with the backend registered
++        config = AppConfig()
++        config.backends = [
++            {
++                "name": "local-strata-llm",
++                "type": "openai-compatible",
++                "url": "http://127.0.0.1:13000/v1",
++                "priority": 10,
++                "enabled": True,
++            }
++        ]
++        # Verify the backend is initially present
++        assert any(b["name"] == "local-strata-llm" for b in config.backends)
++        
++        # Call uninstall with config
++        with (
++            patch("tinyagentos.installers.lxc_installer.containers.destroy_container",
++                  new_callable=AsyncMock, return_value={"success": True}),
++        ):
++            result = await installer.uninstall("strata-llm", config=config)
++        
++        assert result["success"] is True
++        assert result["app_id"] == "strata-llm"
++        
++        # Verify the backend was removed
++        assert not any(b["name"] == "local-strata-llm" for b in config.backends)
++
++
++# ---------------------------------------------------------------------------
++# Test: Health check with long startup_timeout
++# ---------------------------------------------------------------------------
++class TestLLMServiceHealthCheck:
++    """Lifecycle health check for openai-compatible LLM services."""
++
++    @pytest.mark.asyncio
++    async def test_health_check_uses_v1_models_endpoint(self):
++        """The health check should use GET /v1/models (or declared health_path)
++        with the long startup_timeout.
++        """
++        installer = LXCInstaller()
++        
++        # Mock a successful health check
++        with patch("httpx.AsyncClient.get") as mock_get:
++            mock_get.return_value = AsyncMock(status_code=200)
++            
++            lifecycle = {
++                "backend_type": "openai-compatible",
++                "health_path": "/v1/models",
++                "startup_timeout_seconds": 10,
++            }
++            
++            result = await installer._wait_for_health("127.0.0.1", 13000, lifecycle)
++            
++            assert result is True
++            mock_get.assert_called()
++            # Verify it was called with the correct URL
++            call_args = mock_get.call_args
++            assert "http://127.0.0.1:13000/v1/models" in str(call_args)
++
++    @pytest.mark.asyncio
++    async def test_health_check_timeout(self):
++        """Health check should timeout after startup_timeout_seconds."""
++        installer = LXCInstaller()
++        
++        # Mock a failing health check
++        with patch("httpx.AsyncClient.get") as mock_get:
++            mock_get.side_effect = Exception("Connection refused")
++            
++            lifecycle = {
++                "backend_type": "openai-compatible",
++                "health_path": "/v1/models",
++                "startup_timeout_seconds": 1,  # Short timeout for test
++            }
++            
++            result = await installer._wait_for_health("127.0.0.1", 13000, lifecycle)
++            
++            assert result is False
++
++    @pytest.mark.asyncio
++    async def test_health_check_custom_path(self):
++        """Health check should use custom health_path if declared."""
++        installer = LXCInstaller()
++        
++        with patch("httpx.AsyncClient.get") as mock_get:
++            mock_get.return_value = AsyncMock(status_code=200)
++            
++            lifecycle = {
++                "backend_type": "openai-compatible",
++                "health_path": "/health",
++                "startup_timeout_seconds": 10,
++            }
++            
++            result = await installer._wait_for_health("127.0.0.1", 13000, lifecycle)
++            
++            assert result is True
++            call_args = mock_get.call_args
++            assert "http://127.0.0.1:13000/health" in str(call_args)
++
++
++# ---------------------------------------------------------------------------
++# Test: Gateway resolves model to the installed backend
++# ---------------------------------------------------------------------------
++class TestLLMGatewayResolution:
++    """Gateway model resolution after LLM service install."""
++
++    @pytest.mark.asyncio
++    async def test_gateway_resolves_model_to_installed_backend(self):
++        """After installing an openai-compatible LLM service, the gateway
++        should resolve a model to the backend's real URL.
++        """
++        # Create a mock app state with config.backends containing the registered backend
++        from unittest.mock import MagicMock
++
++        state = MagicMock()
++        state.config = MagicMock()
++        state.config.backends = [
++            {
++                "name": "local-strata-llm",
++                "type": "openai-compatible",
++                "url": "http://127.0.0.1:13000/v1",
++                "models": [{"id": "qwen3-8b"}, {"id": "llama-3.1-8b"}],
++                "api_key": "sk-test",
++                "priority": 10,
++                "enabled": True,
++            }
++        ]
++        state.registry = None
++
++        # Build the routing table
++        table = await routing_table(state)
++
++        # Find routes for one of the models
++        from tinyagentos.llm_gateway.resolve import find_routes
++        routes = find_routes(table, "qwen3-8b")
++
++        assert len(routes) > 0
++        assert routes[0].provider == "openai"
++        assert routes[0].api_base == "http://127.0.0.1:13000/v1"
++
++
++# ---------------------------------------------------------------------------
++# Test: Manifest schema includes new fields
++# ---------------------------------------------------------------------------
++def _load_manifest_schema():
++    import json
++    from pathlib import Path
++    schema_path = Path(__file__).parent.parent / "scripts" / "manifest.schema.json"
++    return json.loads(schema_path.read_text())
++
++
++class TestManifestSchema:
++    """Manifest schema validation for new LLM service fields."""
++
++    def test_schema_includes_lifecycle_backend_type(self):
++        """The manifest schema should include lifecycle.backend_type field."""
++        schema = _load_manifest_schema()
++        lifecycle_props = schema.get("properties", {}).get("lifecycle", {}).get("properties", {})
++        assert "backend_type" in lifecycle_props, "lifecycle.backend_type missing from schema"
++
++    def test_schema_includes_lifecycle_health_path(self):
++        """The manifest schema should include lifecycle.health_path field."""
++        schema = _load_manifest_schema()
++        lifecycle_props = schema.get("properties", {}).get("lifecycle", {}).get("properties", {})
++        assert "health_path" in lifecycle_props, "lifecycle.health_path missing from schema"
++
++    def test_schema_includes_lifecycle_startup_timeout_seconds(self):
++        """The manifest schema should include lifecycle.startup_timeout_seconds field."""
++        schema = _load_manifest_schema()
++        lifecycle_props = schema.get("properties", {}).get("lifecycle", {}).get("properties", {})
++        assert "startup_timeout_seconds" in lifecycle_props, "lifecycle.startup_timeout_seconds missing from schema"
++
++    def test_schema_includes_install_proxy_bind_address(self):
++        """The manifest schema should include install.proxy_bind_address field."""
++        schema = _load_manifest_schema()
++        install_props = schema.get("properties", {}).get("install", {}).get("properties", {})
++        assert "proxy_bind_address" in install_props, "install.proxy_bind_address missing from schema"
++
++    def test_schema_includes_install_gpu_pci_addresses(self):
++        """The manifest schema should include install.gpu_pci_addresses field."""
++        schema = _load_manifest_schema()
++        install_props = schema.get("properties", {}).get("install", {}).get("properties", {})
++        assert "gpu_pci_addresses" in install_props, "install.gpu_pci_addresses missing from schema"
++
++
++if __name__ == "__main__":
++    pytest.main([__file__, "-v"])
+diff --git a/tinyagentos/installers/lxc_installer.py b/tinyagentos/installers/lxc_installer.py
+index 91cada0af..1539adeaa 100644
+--- a/tinyagentos/installers/lxc_installer.py
++++ b/tinyagentos/installers/lxc_installer.py
+@@ -155,6 +155,8 @@ async def install(
+         taos_email: str = "",
+         restore_tarball: str | None = None,
+         target_remote: str | None = None,
++        lifecycle: dict | None = None,
++        config: "AppConfig | None" = None,
+         **kwargs,
+     ) -> dict:
+         """Install app_id into a new LXC container.
+@@ -192,6 +194,14 @@ async def install(
+         target_remote:
+             incus remote name. When set, all container operations target
+             ``<target_remote>:<container_name>`` instead of the local daemon.
++        lifecycle:
++            ``lifecycle`` block from the manifest YAML. Used to determine if
++            the service should be registered as an LLM backend (backend_type:
++            "openai-compatible") and for health check configuration.
++        config:
++            Optional AppConfig instance. When provided and the service has
++            lifecycle.backend_type == "openai-compatible", the backend is
++            registered in config.backends with the real allocated URL.
+         """
+         is_gitea = self._is_gitea_install(install_config)
+ 
+@@ -292,7 +302,7 @@ async def install(
+                 return await self._install_generic_service(
+                     incus_name, app_id, install_config,
+                     service_name, ports, ui_port, ui_path, state_paths,
+-                    wait_for_mounts, target_remote
++                    wait_for_mounts, target_remote, lifecycle, config
+                 )
+ 
+         except Exception:
+@@ -449,6 +459,7 @@ async def _install_gitea(
+         # again in the next retry.
+         failed_ports: set[int] = set()
+         container_port = ui_port or 3000
++        proxy_bind_address = install_config.get("proxy_bind_address", "0.0.0.0")
+         for _attempt in range(10):
+             host_port = allocate_host_port(app_id, exclude=failed_ports)
+             logger.info(
+@@ -458,7 +469,7 @@ async def _install_gitea(
+             res = await containers.add_proxy_device(
+                 incus_name,
+                 device_name="gitea-http",
+-                listen=f"tcp:0.0.0.0:{host_port}",
++                listen=f"tcp:{proxy_bind_address}:{host_port}",
+                 connect=f"tcp:127.0.0.1:{container_port}",
+             )
+             if res.get("success"):
+@@ -498,6 +509,8 @@ async def _install_generic_service(
+         state_paths: list[str],
+         wait_for_mounts: list[str],
+         target_remote: str | None,
++        lifecycle: dict | None = None,
++        config: "AppConfig | None" = None,
+     ) -> dict:
+         """Install a generic service into the container."""
+         # Determine the service name for systemd unit
+@@ -543,6 +556,8 @@ async def _install_generic_service(
+ 
+         # Add proxy devices for declared ports
+         host_port = None
++        # Get proxy bind address from install config (default: 0.0.0.0 for backward compatibility)
++        proxy_bind_address = install_config.get("proxy_bind_address", "0.0.0.0")
+         if ports:
+             # Use the first declared port for the primary proxy
+             container_port = ports[0]
+@@ -556,7 +571,7 @@ async def _install_generic_service(
+                 res = await containers.add_proxy_device(
+                     incus_name,
+                     device_name=f"{svc_name}-http",
+-                    listen=f"tcp:0.0.0.0:{host_port}",
++                    listen=f"tcp:{proxy_bind_address}:{host_port}",
+                     connect=f"tcp:127.0.0.1:{container_port}",
+                 )
+                 if res.get("success"):
+@@ -584,7 +599,7 @@ async def _install_generic_service(
+                 res = await containers.add_proxy_device(
+                     incus_name,
+                     device_name=f"{svc_name}-http",
+-                    listen=f"tcp:0.0.0.0:{host_port}",
++                    listen=f"tcp:{proxy_bind_address}:{host_port}",
+                     connect=f"tcp:127.0.0.1:{container_port}",
+                 )
+                 if res.get("success"):
+@@ -600,6 +615,17 @@ async def _install_generic_service(
+             else:
+                 raise RuntimeError("Failed to allocate a free proxy port after 10 attempts")
+ 
++        # If this is an openai-compatible LLM service, perform health check
++        if lifecycle and lifecycle.get("backend_type") == "openai-compatible" and host_port:
++            health_ok = await self._wait_for_health(
++                proxy_bind_address, host_port, lifecycle
++            )
++            if not health_ok:
++                raise RuntimeError(
++                    f"Health check failed for {app_id} after "
++                    f"{lifecycle.get('startup_timeout_seconds', 300)}s"
++                )
++
+         # Record install metadata.
+         install_record = {
+             "app_id": app_id,
+@@ -607,10 +633,66 @@ async def _install_generic_service(
+             "container": self._container_name(app_id),
+             "host_port": host_port,
+             "service_name": svc_name,
++            "proxy_bind_address": proxy_bind_address,
+         }
++
++        # If this is an openai-compatible LLM service, register the backend
++        backend_info = None
++        if lifecycle and lifecycle.get("backend_type") == "openai-compatible" and host_port:
++            gpu_pci_addresses = install_config.get("gpu_pci_addresses", [])
++            backend_info = await self._register_llm_backend(
++                app_id, host_port, proxy_bind_address, lifecycle, config, gpu_pci_addresses
++            )
++            if backend_info:
++                install_record["backend_info"] = backend_info
++
+         logger.info("LXCInstaller: generic install complete — %s", install_record)
+         return {"success": True, **install_record}
+ 
++    async def _wait_for_health(
++        self,
++        proxy_bind_address: str,
++        host_port: int,
++        lifecycle: dict,
++    ) -> bool:
++        """Wait for the service to become healthy by polling the health endpoint.
++
++        Uses the lifecycle.health_path (default: /v1/models) and
++        lifecycle.startup_timeout_seconds (default: 300s for cold starts).
++
++        Returns True if healthy, False if timeout.
++        """
++        import httpx
++        import asyncio
++
++        health_path = lifecycle.get("health_path", "/v1/models")
++        startup_timeout = lifecycle.get("startup_timeout_seconds", 300)
++
++        # Determine the host to check
++        if proxy_bind_address == "0.0.0.0":
++            check_host = "127.0.0.1"
++        else:
++            check_host = proxy_bind_address
++
++        url = f"http://{check_host}:{host_port}{health_path}"
++        logger.info("Waiting for health check at %s (timeout: %ds)", url, startup_timeout)
++
++        async with httpx.AsyncClient(timeout=10.0) as client:
++            start_time = asyncio.get_event_loop().time()
++            while asyncio.get_event_loop().time() - start_time < startup_timeout:
++                try:
++                    resp = await client.get(url)
++                    if resp.status_code == 200:
++                        logger.info("Health check passed for %s", url)
++                        return True
++                except Exception as exc:
++                    logger.debug("Health check attempt failed: %s", exc)
++
++                await asyncio.sleep(5)
++
++        logger.error("Health check timeout after %ds for %s", startup_timeout, url)
++        return False
++
+     def _generate_wait_for_mounts_hook(self, mount_paths: list[str]) -> str:
+         """Generate a shell script that waits for host mount paths to exist."""
+         mounts_check = " && ".join(f"[ -d {shlex.quote(p)} ]" for p in mount_paths)
+@@ -660,18 +742,119 @@ def _generate_generic_systemd_unit(self, service_name: str, wait_for_mounts: lis
+ WantedBy=multi-user.target
+ """
+ 
+-    async def uninstall(self, app_id: str, target_remote: str | None = None) -> dict:
++    async def _register_llm_backend(
++        self,
++        app_id: str,
++        host_port: int,
++        proxy_bind_address: str,
++        lifecycle: dict,
++        config: "AppConfig | None",
++        gpu_pci_addresses: list[str] | None = None,
++    ) -> dict | None:
++        """Register an openai-compatible LLM backend in config.backends.
++
++        Returns the backend entry that was added, or None if config is not provided.
++        """
++        if config is None:
++            return None
++
++        # Determine the bind host for the URL
++        # If proxy_bind_address is 0.0.0.0, use 127.0.0.1 for local access
++        # Otherwise use the specific bind address
++        if proxy_bind_address == "0.0.0.0":
++            bind_host = "127.0.0.1"
++        else:
++            bind_host = proxy_bind_address
++
++        # Build the real URL with the allocated proxy port
++        # The service inside the container listens on the declared port (e.g., 8080)
++        # The proxy forwards from host:host_port to container:container_port
++        # The gateway should connect to host:host_port
++        real_url = f"http://{bind_host}:{host_port}/v1"
++
++        backend_name = f"local-{app_id}"
++        backend_type = "openai-compatible"
++
++        # Check if backend already exists
++        if any(b.get("name") == backend_name for b in config.backends):
++            logger.info("LLM backend %s already registered, skipping", backend_name)
++            return None
++
++        # Get health check configuration
++        health_path = lifecycle.get("health_path", "/v1/models")
++        startup_timeout = lifecycle.get("startup_timeout_seconds", 300)
++
++        # Get GPU resource classes from install config
++        # The resource classes are gpu-cuda-<n> per GPU card
++        gpu_count = len(gpu_pci_addresses or [])
++        resource_classes = [f"gpu-cuda-{i}" for i in range(gpu_count)]
++
++        entry = {
++            "name": backend_name,
++            "type": backend_type,
++            "url": real_url,
++            "priority": 10,  # High priority for local services
++            "enabled": True,
++            "auto_manage": lifecycle.get("auto_manage", False),
++            "keep_alive_minutes": lifecycle.get("keep_alive_minutes", 0),
++            "startup_timeout_seconds": startup_timeout,
++            "health_path": health_path,
++            "resource_classes": resource_classes,
++        }
++
++        if lifecycle.get("start_cmd"):
++            entry["start_cmd"] = lifecycle["start_cmd"]
++        if lifecycle.get("stop_cmd"):
++            entry["stop_cmd"] = lifecycle["stop_cmd"]
++
++        config.backends.append(entry)
++        logger.info("Registered LLM backend: %s at %s", backend_name, real_url)
++
++        return entry
++
++    async def _unregister_llm_backend(self, app_id: str, config: "AppConfig | None") -> bool:
++        """Unregister an openai-compatible LLM backend from config.backends.
++
++        Returns True if a backend was removed, False otherwise.
++        """
++        if config is None:
++            return False
++
++        backend_name = f"local-{app_id}"
++        initial_len = len(config.backends)
++        config.backends = [b for b in config.backends if b.get("name") != backend_name]
++        removed = len(config.backends) < initial_len
++        if removed:
++            logger.info("Unregistered LLM backend: %s", backend_name)
++        return removed
++
++    async def uninstall(
++        self,
++        app_id: str,
++        target_remote: str | None = None,
++        config: "AppConfig | None" = None,
++    ) -> dict:
+         """Stop and delete the service container.
+ 
+         Parameters
+         ----------
++        app_id:
++            Catalog app identifier.
+         target_remote:
+             incus remote name. When set, the container is destroyed on the
+             remote host rather than locally.
++        config:
++            Optional AppConfig instance. When provided, any LLM backend
++            registered for this app_id is removed from config.backends.
+         """
+         container_name = self._container_name(app_id)
+         incus_name = f"{target_remote}:{container_name}" if target_remote else container_name
+         result = await containers.destroy_container(incus_name)
++
++        # Unregister LLM backend if config provided
++        if config is not None:
++            await self._unregister_llm_backend(app_id, config)
++
+         return {"success": result["success"], "app_id": app_id}
+ 
+     async def start(self, app_id: str) -> dict:
+diff --git a/tinyagentos/routes/store_install.py b/tinyagentos/routes/store_install.py
+index 39e0d89b9..e1b8e9ccf 100644
+--- a/tinyagentos/routes/store_install.py
++++ b/tinyagentos/routes/store_install.py
+@@ -541,6 +541,9 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
+         taos_username = body.get("taos_username") or (user or {}).get("username") or "owner"
+         taos_email = body.get("taos_email") or (user or {}).get("email") or ""
+         installer = LXCInstaller()
++        # Pass lifecycle config and AppConfig for LLM backend registration
++        lifecycle_config = getattr(manifest, "lifecycle", None) if manifest is not None else None
++        config = getattr(request.app.state, "config", None)
+         try:
+             result = await installer.install(
+                 app_id, install_config,
+@@ -548,6 +551,8 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
+                 taos_username=taos_username,
+                 taos_email=taos_email,
+                 target_remote=_target_remote,
++                lifecycle=lifecycle_config,
++                config=config,
+             )
+         except ValueError as exc:
+             return JSONResponse({"error": str(exc)}, status_code=400)
+@@ -1264,7 +1269,8 @@ async def uninstall_app(request: Request):
+                 target_remote = _runtime_host
+         try:
+             installer = LXCInstaller()
+-            uninstall_result = await installer.uninstall(app_id, target_remote=target_remote)
++            config = getattr(request.app.state, "config", None)
++            uninstall_result = await installer.uninstall(app_id, target_remote=target_remote, config=config)
+             if not uninstall_result.get("success", False):
+                 container_error = (
+                     uninstall_result.get("error")

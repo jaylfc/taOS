@@ -4,6 +4,7 @@ import logging
 import re
 import secrets
 import shlex
+import time
 from pathlib import Path
 
 import tinyagentos.containers as containers
@@ -388,7 +389,8 @@ class LXCInstaller(AppInstaller):
                 return await self._install_generic_service(
                     incus_name, app_id, install_config,
                     service_name, ports, ui_port, ui_path, state_paths,
-                    wait_for_mounts, target_remote, lifecycle, config
+                    wait_for_mounts, target_remote, lifecycle, config,
+                    gpu_pci_addresses=gpu_pci_addresses,
                 )
 
         except Exception:
@@ -597,6 +599,7 @@ class LXCInstaller(AppInstaller):
         target_remote: str | None,
         lifecycle: dict | None = None,
         config: "AppConfig | None" = None,
+        gpu_pci_addresses: list[str] | None = None,
     ) -> dict:
         """Install a generic service into the container."""
         # Determine the service name for systemd unit
@@ -725,7 +728,6 @@ class LXCInstaller(AppInstaller):
         # If this is an openai-compatible LLM service, register the backend
         backend_info = None
         if lifecycle and lifecycle.get("backend_type") == "openai-compatible" and host_port:
-            gpu_pci_addresses = install_config.get("gpu_pci_addresses", [])
             backend_info = await self._register_llm_backend(
                 app_id, host_port, proxy_bind_address, lifecycle, config, gpu_pci_addresses
             )
@@ -814,8 +816,8 @@ WantedBy=multi-user.target
         logger.info("Waiting for health check at %s (timeout: %ds)", url, startup_timeout)
 
         async with httpx.AsyncClient(timeout=10.0) as client:
-            start_time = asyncio.get_event_loop().time()
-            while asyncio.get_event_loop().time() - start_time < startup_timeout:
+            start_time = time.monotonic()
+            while time.monotonic() - start_time < startup_timeout:
                 try:
                     resp = await client.get(url)
                     if resp.status_code == 200:

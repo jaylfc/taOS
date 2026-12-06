@@ -68,11 +68,10 @@ class TestLLMServiceBackendRegistration:
         manifest's default_url guess.
         """
         installer = LXCInstaller()
-        captured_cmds = []
+        config = AppConfig()
         captured_proxy_calls = []
 
         async def fake_exec(container_name, cmd, timeout=300):
-            captured_cmds.append(cmd)
             if "hostname" in cmd or "-I" in cmd:
                 return (0, "10.0.0.2")
             return (0, "")
@@ -102,12 +101,16 @@ class TestLLMServiceBackendRegistration:
                   new_callable=AsyncMock, return_value=(0, "")),
             patch("tinyagentos.installers.lxc_installer._is_gpu_pci_address",
                   new_callable=AsyncMock, return_value=(True, "")),
+            patch("httpx.AsyncClient.get",
+                  new_callable=AsyncMock, return_value=AsyncMock(status_code=200)),
         ):
             result = await installer.install(
                 "strata-llm",
                 LLM_SERVICE_MANIFEST["install"],
                 admin_password="secret",
                 gpu_pci_addresses=["0000:01:00.0", "0000:02:00.0"],
+                lifecycle=LLM_SERVICE_MANIFEST["lifecycle"],
+                config=config,
             )
 
         # Verify install succeeded
@@ -118,6 +121,18 @@ class TestLLMServiceBackendRegistration:
         proxy_call = captured_proxy_calls[0]
         assert "tcp:0.0.0.0:13000" in proxy_call["listen"]
         assert "tcp:127.0.0.1:8080" in proxy_call["connect"]
+
+        # Verify backend registration in config.backends with the REAL URL
+        backends = [b for b in config.backends if b.get("name") == "local-strata-llm"]
+        assert len(backends) == 1, f"expected 1 backend, got {config.backends}"
+        entry = backends[0]
+        assert entry["type"] == "openai-compatible"
+        assert entry["url"] == "http://127.0.0.1:13000/v1", entry.get("url")
+        assert entry["priority"] == 10
+        assert entry["enabled"] is True
+        assert entry["startup_timeout_seconds"] == 300
+        assert entry["health_path"] == "/v1/models"
+        assert entry["resource_classes"] == ["gpu-cuda-0", "gpu-cuda-1"], entry.get("resource_classes")
 
     @pytest.mark.asyncio
     async def test_install_declares_gpu_resource_classes(self):
