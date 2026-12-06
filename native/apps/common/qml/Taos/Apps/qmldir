@@ -34,3 +34,8 @@ BottomTabBar 1.0 BottomTabBar.qml
 ListRow 1.0 ListRow.qml
 StudioAgentPanel 1.0 StudioAgentPanel.qml
 StableModel 1.0 StableModel.qml
+CoverCard 1.0 CoverCard.qml
+LicenceChip 1.0 LicenceChip.qml
+PreviewPane 1.0 PreviewPane.qml
+ProposalCard 1.0 ProposalCard.qml
+AgentChatPanel 1.0 AgentChatPanel.qml

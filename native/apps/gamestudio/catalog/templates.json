@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "id": "platformer", "title": "Platformer", "genre": "Platformer", "dimension": "2D",
+      "summary": "Run, jump and collect across floating ledges. Gravity, a follow camera and a finish flag are set up.",
+      "starter": "A platformer where a small frog climbs a clock tower of moving ledges and collects springs to wind the clock at the top.",
+      "level": {"width": 32, "height": 18, "view": "side", "items": [
+        {"kind": "ground", "x": 0, "y": 16, "w": 12, "h": 2}, {"kind": "ground", "x": 15, "y": 16, "w": 17, "h": 2},
+        {"kind": "block", "x": 5, "y": 12, "w": 5, "h": 1}, {"kind": "block", "x": 12, "y": 9, "w": 5, "h": 1},
+        {"kind": "block", "x": 19, "y": 6, "w": 5, "h": 1}, {"kind": "block", "x": 25, "y": 11, "w": 4, "h": 1},
+        {"kind": "hazard", "x": 12, "y": 17, "w": 3, "h": 1},
+        {"kind": "pickup", "x": 7, "y": 10, "w": 1, "h": 1}, {"kind": "pickup", "x": 14, "y": 7, "w": 1, "h": 1},
+        {"kind": "pickup", "x": 21, "y": 4, "w": 1, "h": 1}, {"kind": "pickup", "x": 26, "y": 9, "w": 1, "h": 1},
+        {"kind": "player", "x": 2, "y": 14, "w": 1, "h": 2}, {"kind": "goal", "x": 29, "y": 13, "w": 1, "h": 3}]}
+    },
+    {
+      "id": "top-down", "title": "Top-down Collector", "genre": "Top-down", "dimension": "2D",
+      "summary": "Move around a walled arena, pick up every gem and stay clear of the hazards. Eight-way movement is set up.",
+      "starter": "A top-down game where a courier on a scooter collects parcels in a warehouse while forklifts patrol the aisles.",
+      "level": {"width": 32, "height": 18, "view": "top", "items": [
+        {"kind": "block", "x": 0, "y": 0, "w": 32, "h": 1}, {"kind": "block", "x": 0, "y": 17, "w": 32, "h": 1},
+        {"kind": "block", "x": 0, "y": 1, "w": 1, "h": 16}, {"kind": "block", "x": 31, "y": 1, "w": 1, "h": 16},
+        {"kind": "block", "x": 8, "y": 4, "w": 2, "h": 6}, {"kind": "block", "x": 15, "y": 8, "w": 2, "h": 6},
+        {"kind": "block", "x": 22, "y": 4, "w": 2, "h": 6},
+        {"kind": "hazard", "x": 12, "y": 5, "w": 1, "h": 1}, {"kind": "hazard", "x": 19, "y": 12, "w": 1, "h": 1},
+        {"kind": "hazard", "x": 26, "y": 6, "w": 1, "h": 1},
+        {"kind": "pickup", "x": 5, "y": 3, "w": 1, "h": 1}, {"kind": "pickup", "x": 12, "y": 13, "w": 1, "h": 1},
+        {"kind": "pickup", "x": 19, "y": 4, "w": 1, "h": 1}, {"kind": "pickup", "x": 27, "y": 13, "w": 1, "h": 1},
+        {"kind": "pickup", "x": 5, "y": 13, "w": 1, "h": 1},
+        {"kind": "player", "x": 3, "y": 8, "w": 1, "h": 1}, {"kind": "goal", "x": 28, "y": 8, "w": 2, "h": 2}]}
+    },
+    {
+      "id": "runner", "title": "Endless Runner", "genre": "Runner", "dimension": "2D",
+      "summary": "The ground scrolls, the pace climbs, one button jumps. Score and restart are set up.",
+      "starter": "An endless runner where a fox crosses rooftops at night, with a double jump and a combo for near misses.",
+      "level": {"width": 32, "height": 18, "view": "side", "items": [
+        {"kind": "ground", "x": 0, "y": 14, "w": 9, "h": 4}, {"kind": "ground", "x": 11, "y": 12, "w": 7, "h": 6},
+        {"kind": "ground", "x": 20, "y": 14, "w": 12, "h": 4},
+        {"kind": "hazard", "x": 6, "y": 13, "w": 1, "h": 1}, {"kind": "hazard", "x": 15, "y": 11, "w": 1, "h": 1},
+        {"kind": "hazard", "x": 25, "y": 13, "w": 2, "h": 1},
+        {"kind": "pickup", "x": 9, "y": 9, "w": 1, "h": 1}, {"kind": "pickup", "x": 18, "y": 8, "w": 1, "h": 1},
+        {"kind": "pickup", "x": 22, "y": 11, "w": 1, "h": 1},
+        {"kind": "player", "x": 2, "y": 12, "w": 1, "h": 2}]}
+    },
+    {
+      "id": "brick-breaker", "title": "Brick Breaker", "genre": "Arcade", "dimension": "2D",
+      "summary": "A paddle, a ball and rows of bricks. Bounces, lives and a win and lose screen are set up.",
+      "starter": "A brick breaker where some bricks drop power-ups: a wider paddle, a slower ball, a second ball.",
+      "level": {"width": 32, "height": 18, "view": "top", "items": [
+        {"kind": "block", "x": 2, "y": 2, "w": 4, "h": 1}, {"kind": "block", "x": 7, "y": 2, "w": 4, "h": 1},
+        {"kind": "block", "x": 12, "y": 2, "w": 4, "h": 1}, {"kind": "block", "x": 17, "y": 2, "w": 4, "h": 1},
+        {"kind": "block", "x": 22, "y": 2, "w": 4, "h": 1}, {"kind": "block", "x": 27, "y": 2, "w": 3, "h": 1},
+        {"kind": "block", "x": 2, "y": 4, "w": 3, "h": 1}, {"kind": "block", "x": 6, "y": 4, "w": 4, "h": 1},
+        {"kind": "block", "x": 11, "y": 4, "w": 4, "h": 1}, {"kind": "block", "x": 16, "y": 4, "w": 4, "h": 1},
+        {"kind": "block", "x": 21, "y": 4, "w": 4, "h": 1}, {"kind": "block", "x": 26, "y": 4, "w": 4, "h": 1},
+        {"kind": "block", "x": 4, "y": 6, "w": 4, "h": 1}, {"kind": "block", "x": 9, "y": 6, "w": 4, "h": 1},
+        {"kind": "block", "x": 19, "y": 6, "w": 4, "h": 1}, {"kind": "block", "x": 24, "y": 6, "w": 4, "h": 1},
+        {"kind": "pickup", "x": 15, "y": 6, "w": 2, "h": 1},
+        {"kind": "goal", "x": 18, "y": 11, "w": 1, "h": 1}, {"kind": "player", "x": 13, "y": 16, "w": 6, "h": 1}]}
+    },
+    {
+      "id": "puzzle", "title": "Sliding Puzzle", "genre": "Puzzle", "dimension": "2D",
+      "summary": "Push crates onto their marks in as few moves as you can. Undo, move count and level order are set up.",
+      "starter": "A puzzle where a gardener pushes planters onto sunlit tiles, and some planters only slide until they hit a wall.",
+      "level": {"width": 32, "height": 18, "view": "top", "items": [
+        {"kind": "block", "x": 8, "y": 3, "w": 16, "h": 1}, {"kind": "block", "x": 8, "y": 14, "w": 16, "h": 1},
+        {"kind": "block", "x": 8, "y": 4, "w": 1, "h": 10}, {"kind": "block", "x": 23, "y": 4, "w": 1, "h": 10},
+        {"kind": "block", "x": 13, "y": 4, "w": 1, "h": 4}, {"kind": "block", "x": 18, "y": 10, "w": 1, "h": 4},
+        {"kind": "pickup", "x": 11, "y": 9, "w": 2, "h": 2}, {"kind": "pickup", "x": 15, "y": 6, "w": 2, "h": 2},
+        {"kind": "pickup", "x": 19, "y": 7, "w": 2, "h": 2},
+        {"kind": "goal", "x": 10, "y": 5, "w": 2, "h": 2}, {"kind": "goal", "x": 20, "y": 11, "w": 2, "h": 2},
+        {"kind": "goal", "x": 15, "y": 11, "w": 2, "h": 2},
+        {"kind": "player", "x": 15, "y": 9, "w": 1, "h": 1}]}
+    },
+    {
+      "id": "racing", "title": "Circuit Racer", "genre": "Racing", "dimension": "2D",
+      "summary": "A closed track seen from above, steering with drift, lap timing and a ghost of your best lap.",
+      "starter": "A top-down racer on a harbour circuit at dusk, with a boost that recharges while you drift.",
+      "level": {"width": 32, "height": 18, "view": "top", "items": [
+        {"kind": "track", "x": 3, "y": 2, "w": 26, "h": 3}, {"kind": "track", "x": 3, "y": 13, "w": 26, "h": 3},
+        {"kind": "track", "x": 3, "y": 5, "w": 3, "h": 8}, {"kind": "track", "x": 26, "y": 5, "w": 3, "h": 8},
+        {"kind": "track", "x": 13, "y": 5, "w": 3, "h": 4}, {"kind": "track", "x": 13, "y": 8, "w": 8, "h": 3},
+        {"kind": "block", "x": 8, "y": 7, "w": 3, "h": 4}, {"kind": "block", "x": 22, "y": 7, "w": 2, "h": 4},
+        {"kind": "pickup", "x": 20, "y": 3, "w": 1, "h": 1}, {"kind": "pickup", "x": 4, "y": 9, "w": 1, "h": 1},
+        {"kind": "goal", "x": 9, "y": 13, "w": 1, "h": 3}, {"kind": "player", "x": 11, "y": 14, "w": 2, "h": 1}]}
+    },
+    {
+      "id": "first-person", "title": "First-person Rooms", "genre": "First person", "dimension": "3D",
+      "summary": "Three rooms and a corridor to walk through, shown here as a floor plan. Look, move and a door trigger are set up.",
+      "starter": "A first-person walk through a lighthouse keeper's rooms, where each room hides one object that opens the next door.",
+      "level": {"width": 32, "height": 18, "view": "top", "items": [
+        {"kind": "block", "x": 2, "y": 2, "w": 10, "h": 1}, {"kind": "block", "x": 2, "y": 9, "w": 10, "h": 1},
+        {"kind": "block", "x": 2, "y": 3, "w": 1, "h": 6}, {"kind": "block", "x": 11, "y": 3, "w": 1, "h": 2},
+        {"kind": "block", "x": 11, "y": 7, "w": 1, "h": 2},
+        {"kind": "block", "x": 12, "y": 4, "w": 8, "h": 1}, {"kind": "block", "x": 12, "y": 7, "w": 8, "h": 1},
+        {"kind": "block", "x": 20, "y": 2, "w": 10, "h": 1}, {"kind": "block", "x": 20, "y": 3, "w": 1, "h": 2},
+        {"kind": "block", "x": 20, "y": 7, "w": 1, "h": 3}, {"kind": "block", "x": 29, "y": 3, "w": 1, "h": 13},
+        {"kind": "block", "x": 20, "y": 9, "w": 4, "h": 1}, {"kind": "block", "x": 26, "y": 9, "w": 3, "h": 1},
+        {"kind": "block", "x": 20, "y": 15, "w": 9, "h": 1}, {"kind": "block", "x": 20, "y": 10, "w": 1, "h": 5},
+        {"kind": "pickup", "x": 26, "y": 4, "w": 1, "h": 1}, {"kind": "pickup", "x": 22, "y": 12, "w": 1, "h": 1},
+        {"kind": "player", "x": 5, "y": 5, "w": 1, "h": 1}, {"kind": "goal", "x": 26, "y": 13, "w": 2, "h": 1}]}
+    },
+    {
+      "id": "arena", "title": "Arena", "genre": "Arena", "dimension": "3D",
+      "summary": "A symmetric arena with cover and a start on each side, shown here as a floor plan. Movement and a round timer are set up.",
+      "starter": "A snowball fight in a village square: two teams, three forts to hold, and a thaw that melts the snow walls as the clock runs down.",
+      "level": {"width": 32, "height": 18, "view": "top", "items": [
+        {"kind": "block", "x": 0, "y": 0, "w": 32, "h": 1}, {"kind": "block", "x": 0, "y": 17, "w": 32, "h": 1},
+        {"kind": "block", "x": 0, "y": 1, "w": 1, "h": 16}, {"kind": "block", "x": 31, "y": 1, "w": 1, "h": 16},
+        {"kind": "block", "x": 7, "y": 4, "w": 3, "h": 2}, {"kind": "block", "x": 22, "y": 4, "w": 3, "h": 2},
+        {"kind": "block", "x": 7, "y": 12, "w": 3, "h": 2}, {"kind": "block", "x": 22, "y": 12, "w": 3, "h": 2},
+        {"kind": "block", "x": 14, "y": 7, "w": 4, "h": 4},
+        {"kind": "pickup", "x": 15, "y": 3, "w": 2, "h": 1}, {"kind": "pickup", "x": 15, "y": 14, "w": 2, "h": 1},
+        {"kind": "pickup", "x": 11, "y": 8, "w": 1, "h": 2}, {"kind": "pickup", "x": 20, "y": 8, "w": 1, "h": 2},
+        {"kind": "player", "x": 3, "y": 8, "w": 1, "h": 2}, {"kind": "goal", "x": 28, "y": 8, "w": 1, "h": 2}]}
+    }
+  ]
+}

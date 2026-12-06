@@ -12,6 +12,9 @@ Item {
     property string accessibleName: placeholderText
     property int rows: 3
     signal edited()
+    // With submitOnReturn, Return sends (submitted) and Shift+Return starts a new line: a chat composer.
+    property bool submitOnReturn: false
+    signal submitted()
     implicitHeight: rows * (Look.body + 6) + 16
     implicitWidth: 200
     function forceFocus() { area.forceActiveFocus() }
@@ -49,6 +52,14 @@ Item {
             }
             // Tab moves on; it is not a character of the answer.
             KeyNavigation.priority: KeyNavigation.BeforeItem
+            Keys.onReturnPressed: (e) => {
+                if (root.submitOnReturn && !(e.modifiers & Qt.ShiftModifier)) { root.submitted(); e.accepted = true }
+                else e.accepted = false
+            }
+            Keys.onEnterPressed: (e) => {
+                if (root.submitOnReturn && !(e.modifiers & Qt.ShiftModifier)) { root.submitted(); e.accepted = true }
+                else e.accepted = false
+            }
             Keys.onTabPressed: (e) => { nextItemInFocusChain(true).forceActiveFocus(); e.accepted = true }
             Keys.onBacktabPressed: (e) => { nextItemInFocusChain(false).forceActiveFocus(); e.accepted = true }
         }

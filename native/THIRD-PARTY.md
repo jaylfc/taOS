@@ -36,6 +36,9 @@ into the tree.
 * Icons: the SVG application icons under `apps/icons/` and `apps/settings/icons/` were drawn for taOS from
   plain shapes (rectangles, paths, strokes) and are AGPL-3.0-or-later like the rest of the tree. They
   are not derived from any third-party icon set.
+* Game Studio (`apps/gamestudio`) can use Godot (MIT), Blender (GPL-2.0-or-later) and a community Blender bridge
+  (GPL-3.0) when they are on the computer. Each runs as a separate program; none is bundled, linked or installed by
+  taOS, and the bridge starts only after the person accepts its licence. See `apps/gamestudio/NOTICE`.
 * Line icons: `apps/common/qml/Taos/Apps/Glyph.qml` holds path data from the Lucide icon set (ISC), itself a fork of
   Feather (MIT); these shapes ARE derived from third-party work. The two permission notices follow.
 * Store artwork (`apps/store/assets/`, details in `apps/store/assets/NOTICE`):
