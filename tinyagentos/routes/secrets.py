@@ -13,6 +13,7 @@ from tinyagentos.auth_context import (
     require_admin,
     require_agent_owner_or_admin,
 )
+from tinyagentos.kilo_agent.secret_rotation import rotate_for_secret_update
 from tinyagentos.secrets import WriteOnceError
 
 # The keystore is system-global (one store, plaintext values on read), so every
@@ -142,7 +143,17 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
         )
     if not updated:
         return JSONResponse({"error": "Secret not found"}, status_code=404)
-    return {"status": "updated"}
+    out = {"status": "updated"}
+    if name == "KILO_API_KEY" and body.value:
+        # Rewrite kilo.env and restart kilo-serve only, in each Kilo agent
+        # holding the secret (the value is never echoed back).
+        rec = await store.get(name)
+        rotated = await rotate_for_secret_update(
+            name, body.value, (rec or {}).get("agents", []), request.app.state.config.agents
+        )
+        if rotated:
+            out["kilo_rotation"] = rotated
+    return out
 
 
 @router.delete("/api/secrets/{name:path}", dependencies=[Depends(require_admin)])
