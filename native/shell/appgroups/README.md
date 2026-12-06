@@ -132,3 +132,7 @@ to pass. Everything is removed after the callback was relayed or after `TAOS_APP
 A move also compares the copy by content (file count, bytes and a SHA-256 over every file's path and content) and holds a
 per-app lock from before its running check until the switch, so a launch cannot slip in between. Not built yet: the shim inside each group that sends `xdg-open`,
 `$BROWSER` and the portal's OpenURI to `open-url`, and the Store/Settings screens for the choices.
+
+## Session socket devices
+
+Each launch gives the group container proxy devices for its own session sockets (`wl-<id>`, `pa-<id>`). The creating session and its runtime dir are recorded in a per-container file under `sessions/` in the data dir. A launch removes a device only if its own session made it and the socket is verifiably missing from that runtime dir; it never touches another session's devices or devices without a record. Every removal is written to the devices log under `logs/`. `taos-appgroups devices prune` lists devices whose socket this caller cannot see; `--force` removes them (owner only).

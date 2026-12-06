@@ -94,6 +94,8 @@ public:
     Result status();
     // Rewrites the launcher entry and icon of every installed app (after a binary moved, or into another data home).
     Result syncLaunchers();
+    // Session socket devices whose socket the caller cannot see: listed, and removed only with force (never automatic).
+    Result devicesPrune(bool force);
     // Blocks until the app exits; the Result exit is the app's own exit code on success.
     Result run(const QString &appId, const QStringList &extraArgs);
 
