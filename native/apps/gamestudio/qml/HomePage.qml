@@ -81,7 +81,9 @@ Page {
         id: resume
         objectName: "homeContinue"
         visible: !page.loading && !!page.latest
-        Layout.fillWidth: true
+        // sharing the row it keeps a fixed, comfortable width; alone it takes the row
+        Layout.fillWidth: !page.sideBySide
+        Layout.preferredWidth: page.sideBySide ? 1040 : -1
         Layout.maximumWidth: page.sideBySide ? 1040 : page.columnWidth
         Layout.alignment: Qt.AlignTop
         readonly property bool stacked: page.narrow || page.columnWidth < 720

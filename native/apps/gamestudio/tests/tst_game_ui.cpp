@@ -379,7 +379,8 @@ private Q_SLOTS:
         QVERIFY2(inFirstRow >= 7, qPrintable(QString::number(inFirstRow)));
         // the last game and the other projects share the row instead of one panel stretched across it
         QQuickItem *resume = byName(w, u"homeContinue"_s), *recent = byName(w, u"homeProjects"_s);
-        QVERIFY2(resume->width() <= 1040, qPrintable(QString::number(resume->width())));
+        QVERIFY2(resume->width() >= 900 && resume->width() <= 1040, qPrintable(QString::number(resume->width())));
+        QVERIFY2(recent->width() >= 900, qPrintable(QString::number(recent->width())));
         QVERIFY(recent->mapToScene(QPointF(0, 0)).x() >= resume->mapToScene(QPointF(resume->width(), 0)).x());
         // height is the scarce side: the preview and its controls fit the room without scrolling
         QVERIFY(studio(w)->openProject(u"one"_s));
