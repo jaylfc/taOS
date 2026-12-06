@@ -30,7 +30,8 @@ export function isTextEntryTarget(target: EventTarget | null): boolean {
   const tag = target.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   if ((target as HTMLElement).isContentEditable) return true;
-  return target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
 }
 
 export type ShortcutScope = "system" | "app" | "overlay";

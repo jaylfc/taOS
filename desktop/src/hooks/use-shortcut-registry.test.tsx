@@ -224,13 +224,22 @@ describe("shortcuts while typing in a text field", () => {
     ["textarea", <textarea data-testid="field" />],
     ["select", <select data-testid="field"><option>a</option></select>],
     ["contenteditable", <div data-testid="field" contentEditable>text</div>],
-    ["contenteditable descendant", <div data-testid="field" contentEditable><span>text</span></div>],
+    ["contenteditable descendant", <div contentEditable><span data-testid="field">text</span></div>],
   ])("does not fire a combo pressed in a %s", (_name, field) => {
     const { maximize } = renderWithMaximizeShortcuts(field);
     const el = screen.getByTestId("field");
     el.focus();
     fireEvent.keyDown(el, { key: "f", ctrlKey: true });
     expect(maximize).not.toHaveBeenCalled();
+  });
+
+  it("still fires inside a contenteditable=false island of an editable region", () => {
+    const { maximize } = renderWithMaximizeShortcuts(
+      <div contentEditable><span contentEditable={false} data-testid="field">chip</span></div>,
+    );
+    const el = screen.getByTestId("field");
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(maximize).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the browser default alone while typing in a field", () => {
