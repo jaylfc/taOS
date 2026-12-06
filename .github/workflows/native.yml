@@ -107,7 +107,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-pytest python3-yaml
-          python3 -m pytest tests/test_distro_*.py -q -p no:cacheprovider
+          python3 -m pytest tests/test_distro_*.py -q -p no:cacheprovider --noconftest
 
   rust:
     runs-on: ubuntu-24.04
