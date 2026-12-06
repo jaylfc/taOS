@@ -429,7 +429,8 @@ class TestLimiterClock:
 class TestIdleExpiry:
     def test_console_sessions_expire_when_idle(self, app):
         mgr = app.state.auth
-        uid = mgr.get_user_by_username("owner")["id"] if hasattr(mgr, "get_user_by_username") else ""
+        # A real account id: a session naming no account is refused once accounts exist.
+        uid = mgr.find_user("owner")["id"]
         tok = mgr.create_session(user_id=uid, console=True)
         other = mgr.create_session(user_id=uid)
         assert mgr.validate_session(tok) is not None

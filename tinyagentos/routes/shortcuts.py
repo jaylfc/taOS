@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from tinyagentos.auth import get_current_user
+from tinyagentos.auth_context import current_user as stamped_user, require_agent_owner_or_admin
 from tinyagentos.shortcuts.capabilities import user_has_capability
 from tinyagentos.shortcuts.tickets import mint_ticket, _GLOBAL_JTI_TRACKER
 from tinyagentos.cluster.worker_registry import get_local_worker
@@ -51,6 +52,13 @@ async def list_shortcuts(
     requires_capability is not exposed to the frontend.
     """
     agent = _get_agent_by_name_or_id(request, agent_id)
+    # Only the agent's owner (or an admin) is offered its shortcuts.
+    try:
+        await require_agent_owner_or_admin(
+            request, stamped_user(request), agent.get("name") or agent_id
+        )
+    except HTTPException:
+        return []
     all_shortcuts = _get_framework_shortcuts(agent)
 
     result = []
@@ -95,6 +103,15 @@ async def launch_shortcut(
             detail=f"Capability '{cap}' required",
         )
 
+    # The capability says what a person may do on agents; it does not make every
+    # agent theirs. The ticket is the only gate in front of the container PTY,
+    # so it is minted for the agent's owner or an admin only.
+    await require_agent_owner_or_admin(
+        request,
+        stamped_user(request),
+        agent.get("name") or agent_id,
+    )
+
     worker = get_local_worker()
     worker_url: str = worker["worker_url"]
     signing_key: bytes = worker["signing_key"]
@@ -107,6 +124,7 @@ async def launch_shortcut(
         signing_key=signing_key,
         worker_url=worker_url,
         ttl=30,
+        user_id=stamped_user(request).user_id,
     )
 
     # The browser must reach /redeem (and the follow-up PTY/dashboard WebSocket,

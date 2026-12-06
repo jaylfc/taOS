@@ -23,9 +23,10 @@ import asyncio
 import json
 import logging
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from tinyagentos.auth_context import require_admin
 from tinyagentos.agent_image import (
     FRAMEWORKS_WITH_DEDICATED_BASE,
     GENERIC_BASE_ALIAS,
@@ -178,7 +179,7 @@ async def list_agent_images(request: Request):
     }
 
 
-@router.post("/api/agent-images/{alias}/import")
+@router.post("/api/agent-images/{alias}/import", dependencies=[Depends(require_admin)])
 async def import_agent_image(alias: str):
     """Ensure a known taos base image is present locally.
 
@@ -193,7 +194,7 @@ async def import_agent_image(alias: str):
     return {"alias": alias, "present": ok}
 
 
-@router.delete("/api/agent-images/{alias}")
+@router.delete("/api/agent-images/{alias}", dependencies=[Depends(require_admin)])
 async def delete_agent_image(alias: str):
     """Prune (hard-delete) a taos base image to reclaim disk.
 
@@ -225,7 +226,7 @@ class PrefetchToggle(BaseModel):
     enabled: bool
 
 
-@router.post("/api/agent-images/prefetch")
+@router.post("/api/agent-images/prefetch", dependencies=[Depends(require_admin)])
 async def set_prefetch(body: PrefetchToggle, request: Request):
     """Persist the base-image prefetch preference.
 

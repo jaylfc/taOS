@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse, Response
 from lxml import html as lxml_html
 from pydantic import BaseModel
 
+from tinyagentos.auth_context import is_human_admin
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -88,11 +90,30 @@ def _resolve_jailed(root: Path, rel: str, *, allow_root: bool = False) -> Path |
     return target
 
 
+def _may_use_workspace(request: Request, row: dict) -> bool:
+    """True for an admin / the host, or the person (or their agent) who created it.
+
+    A workspace with no recorded creator (made before owners were stored) is
+    admin-only: nobody can be shown to own it.
+    """
+    if is_human_admin(request):
+        return True
+    uid = getattr(request.state, "user_id", None)
+    creator = row.get("user_id") or ""
+    return bool(uid) and bool(creator) and uid == creator
+
+
+def _forbidden() -> JSONResponse:
+    return JSONResponse({"error": "forbidden"}, status_code=403)
+
+
 async def _workspace_root(request: Request, workspace_id: str) -> tuple[Path | None, JSONResponse | None]:
     store = request.app.state.coding_workspaces
     row = await store.get(workspace_id)
     if row is None:
         return None, JSONResponse({"error": "workspace not found"}, status_code=404)
+    if not _may_use_workspace(request, row):
+        return None, _forbidden()
     root = store.workspaces_root.resolve()
     workspace = Path(row["path"]).resolve()
     if not workspace.is_relative_to(root) or workspace == root:
@@ -107,7 +128,7 @@ async def create_workspace(request: Request, body: CreateWorkspaceBody):
         return JSONResponse({"error": "name is required"}, status_code=400)
     store = request.app.state.coding_workspaces
     try:
-        row = await store.create(name)
+        row = await store.create(name, user_id=getattr(request.state, "user_id", None) or "")
     except RuntimeError as exc:
         # workspace creation (git init / id allocation) failed. Log the detail
         # (may contain git stderr / internal paths) server-side and return a
@@ -120,7 +141,8 @@ async def create_workspace(request: Request, body: CreateWorkspaceBody):
 @router.get("/api/coding/workspaces")
 async def list_workspaces(request: Request):
     store = request.app.state.coding_workspaces
-    return await store.list()
+    rows = await store.list()
+    return [row for row in rows if _may_use_workspace(request, row)]
 
 
 @router.get("/api/coding/workspaces/{workspace_id}/files")
@@ -177,6 +199,9 @@ async def write_file(request: Request, workspace_id: str, body: WriteFileBody):
 @router.delete("/api/coding/workspaces/{workspace_id}")
 async def delete_workspace(request: Request, workspace_id: str):
     store = request.app.state.coding_workspaces
+    row = await store.get(workspace_id)
+    if row is not None and not _may_use_workspace(request, row):
+        return _forbidden()
     removed = await store.delete(workspace_id)
     if not removed:
         return JSONResponse({"error": "workspace not found"}, status_code=404)

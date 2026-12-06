@@ -14,7 +14,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from tinyagentos.agent_registry_store import _slugify, agent_slug_or_fallback
-from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
+from tinyagentos.auth_context import (
+    CurrentUser,
+    current_user,
+    is_agent_token,
+    require_owner_or_admin,
+)
 from tinyagentos.auth_middleware import rate_limit_ok, rate_limit_retry_after
 from tinyagentos.projects.invite_store import (
     InviteAlreadyRedeemedError,
@@ -817,6 +822,9 @@ async def mint_invite(
     if project is None:
         return JSONResponse({"error": "project not found"}, status_code=404)
     require_owner_or_admin(user, project["user_id"])
+    # Invites are made by a signed-in person, never by an agent's own token.
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
     # Reject unknown scopes at mint so an owner can never create an auto-invite
     # whose scopes can never redeem successfully (issue #1993).
     unknown = sorted(set(payload.scopes) - VALID_SCOPES)
@@ -859,6 +867,9 @@ async def list_invites(
     if project is None:
         return JSONResponse({"error": "project not found"}, status_code=404)
     require_owner_or_admin(user, project["user_id"])
+    # The rows carry redeemable invite ids: a person's session only.
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
     items = await store.list_for_project(project_id)
     return [
         {
@@ -1062,6 +1073,8 @@ async def mint_collab_invite(
     if project is None:
         return JSONResponse({"error": "project not found"}, status_code=404)
     require_owner_or_admin(user, project["user_id"])
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
 
     # ---- validate contact exists and is active ----
     if contacts_store is None:
