@@ -15,7 +15,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `wallpaper/` | the wallpaper launcher for the "desktop" layer |
 | `swaybg/` | recipe, patch and licence of the wallpaper layer binary. The binary is never committed: `swaybg/build.sh` builds it |
 | `manifest/` | `host-listing.tsv`: the read-only listing (mode, sha256, link targets) of the hand-placed tree; `deliberate-differences.tsv`: every way the repo install differs, with the reason |
-| `layout.tsv`, `install.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin` |
+| `layout.tsv`, `install.sh`, `check-static.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin`; `check-static.sh` is the check `native/install-desktop.sh` runs before installing |
 | `tests/` | the manifest test, the grants test, the hygiene test |
 
 ## Tests
@@ -23,6 +23,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
     native/kwin/tests/check-manifest.sh     install into an empty root; must equal the host listing minus the written differences
     native/kwin/tests/test_grants.sh        no restricted KWin interface is granted to an interpreter, shell or relative path
     native/kwin/tests/test_repo_hygiene.sh  no compiled binary, backup, home path, address or private name in the tree
+    native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
 
 Not here yet (spec tasks T1 and T5): the headless KWin harness and the session smoke test that needs it.
 

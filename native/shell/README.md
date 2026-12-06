@@ -626,15 +626,14 @@ whatever `autohide` says, unless `hideInTiling` is false; in desktop mode `autoh
 
 ## Installing the whole desktop
 
-`native/install-desktop.sh --sway <compositor> --shell-build <dir> --apps-build <dir>... [--root <fake root>]`
-(run by root; idempotent) validates the complete sway config in a temp copy, backs up `/opt/taos/shell/bin`,
-`/opt/taos/apps/bin` and `/etc/taos/sway.d`, installs the shell pieces, apps, themes and snippets, moves
-`$mod+space floating toggle` to `$mod+Shift+space` (the launcher owns Super+Space), adds `taos-launcher` to
-`TAOS_SHELL_COMPONENTS`, and prints a rollback command. It restarts nothing. `native/restart-desktop-pieces.sh`
-(as the logged-in user, inside the session) restarts the shell components through `taos-shell-session`, starts
-`taos-window mode-daemon` if it is not running, and runs `swaymsg reload` only with `--reload`.
-swayfx creates its GL renderer before it reads the config, so `sway -C` needs a GPU with it; on a machine without
-one, pass `--validate-with <plain sway>`.
+`native/install-desktop.sh --shell-build <dir> --apps-build <dir>... [--root <fake root>]`
+(run by root; idempotent) checks the KWin component statically (`native/kwin/check-static.sh`) in place of the old
+compositor config validation, backs up `/opt/taos/shell/bin`, `/opt/taos/apps/bin` and `/opt/taos/kwin`, installs the
+shell pieces, apps, themes and the KWin session files (`native/kwin/install.sh`), sets `TAOS_SHELL_COMPONENTS`, and
+prints a rollback command. There is no compositor argument: the desktop runs on KWin. A build directory name may
+contain spaces. It restarts nothing. `native/restart-desktop-pieces.sh` (as the logged-in user, inside the session)
+restarts the shell components through `taos-shell-session` (the KWin session's component list, which includes the
+window bridge) and asks KWin to reconfigure only with `--reload`. KWin itself is never restarted.
 
 ## Session packages other toolkits depend on
 
