@@ -7,7 +7,7 @@ Versions follow semver beta: `1.0.0-beta.N`, bumped on each dev->master promotio
 
 ## [Unreleased]
 
-## [1.0.0-beta.62] - 2026-MM-DD
+## [1.0.0-beta.62] - 2026-12-06
 
 Security release cut from beta.61.
 
