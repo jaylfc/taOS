@@ -21,7 +21,7 @@ done
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/apps with space/$a"; chmod 755 "$tmp/apps with space/$a"
 done
-for a in taos-messages taos-store; do
+for a in taos-messages taos-projects taos-store; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/second apps/$a"; chmod 755 "$tmp/second apps/$a"
 done
 printf '#!/bin/sh\nexit 0\n' >"$tmp/root/usr/bin/spectacle"; chmod 755 "$tmp/root/usr/bin/spectacle"
@@ -34,7 +34,7 @@ no_sway_argument_needed() {
 }
 apps_build_dirs_with_spaces_are_whole() {
     # both directories, one with spaces in its name, supplied the apps; none was split into words
-    for a in taos-dashboard taos-agents taos-messages taos-store; do
+    for a in taos-dashboard taos-agents taos-messages taos-projects taos-store; do
         [ -x "$tmp/root/opt/taos/apps/bin/$a" ] || { echo "$a not installed"; cat "$tmp/out"; return 1; }
     done
     ! grep -q "^install-desktop: .* not found under" "$tmp/out"
