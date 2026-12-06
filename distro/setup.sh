@@ -126,9 +126,20 @@ apt-get install -y --reinstall "$here"/dist/taos-wallpapers_*_all.deb
 taos-wallpaper list
 
 # Step 8: desktop session (taos-desktop-session): the graphical login screen
-# (greetd + gtkgreet on VT 7) and the taOS sway session. Installing it does not
-# start greetd, change the default target or activate the taOS login config.
-apt-get install -y --reinstall "$here"/dist/taos-desktop-session_*_all.deb
+# (greetd on VT 7) and the taOS desktop session on KWin, installed under /opt/taos/kwin from
+# native/kwin. Installing it does not start greetd, change the default target, touch the greetd
+# drop-in or activate the taOS login config. Never prompts: a machine whose session files were put
+# back by hand has modified conffiles, and what is there is kept.
+apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --reinstall "$here"/dist/taos-desktop-session_*_all.deb
+
+# Step 8b: the wallpaper layer of the KWin session (a patched swaybg, built here, never packaged and
+# never committed as a binary). Skipped when it is already built. A failed build leaves the desktop
+# working without a wallpaper picture; it does not stop the install.
+if [ ! -x /opt/taos/kwin/bin/taos-kwin-swaybg ]; then
+    apt-get install -y build-essential meson ninja-build pkg-config curl patch libwayland-dev wayland-protocols libcairo2-dev libgdk-pixbuf-2.0-dev \
+        && sh "$here/../native/kwin/swaybg/build.sh" --out /opt/taos/kwin \
+        || echo "setup.sh: the wallpaper layer was not built; the desktop starts without a wallpaper picture" >&2
+fi
 taos-desktop status
 echo "setup.sh: optional last step, not run: 'sudo taos-desktop enable' turns the graphical login on"
 echo "setup.sh: (then reboot, or: systemctl start greetd). Text consoles stay on Ctrl+Alt+F1..F6."

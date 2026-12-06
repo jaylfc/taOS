@@ -162,7 +162,8 @@ def assert_login_path(root: Root) -> None:
     ex = [l for l in (root / "usr/share/wayland-sessions/taos-kwin.desktop").read_text().splitlines() if l.startswith("Exec=")]
     assert ex == [f"Exec={KWIN_SESSION}"], ex
     stray = [str(p.relative_to(root.path)) for p in root.path.rglob("*")
-             if "sway" in p.name.lower() and "var/lib/dpkg" not in str(p) and "var/backups" not in str(p)]
+             if "sway" in p.name.lower() and "var/lib/dpkg" not in str(p) and "var/backups" not in str(p)
+             and "opt/taos/kwin" not in str(p)]   # the imported session still ships its swaymsg stand-in and the wallpaper layer notes
     assert stray == [], f"sway files left behind: {stray}"
     swayish_cfg = [p for p in (root / "etc/taos").rglob("*") if p.is_file() and re.search(r"\bsway(msg)?\b", p.read_text(errors="ignore"))]
     assert swayish_cfg == [], swayish_cfg
@@ -340,6 +341,7 @@ def seed_b(root: Root, old_deb: Path) -> dict[str, str]:
     # the hand-edited greetd files
     (root / "etc/taos/greetd/config.toml").write_bytes((HOST_RESTORED / "config.toml").read_bytes())
     (root / "etc/taos/greetd/greetd.service-dropin.conf").write_bytes((HOST_RESTORED / "greetd.service-dropin.conf").read_bytes())
+    (root / "usr/share/wayland-sessions").mkdir(parents=True, exist_ok=True)
     (root / "usr/share/wayland-sessions/taos-kwin.desktop").write_text(
         "[Desktop Entry]\nName=taOS (KWin)\nComment=taOS desktop on the KWin window manager\n"
         f"Exec={KWIN_SESSION}\nType=Application\nDesktopNames=taOS\n")
@@ -413,9 +415,27 @@ def test_session_wrapper_has_no_sway_and_is_posix(debs, root):
     root.install(debs["new"])
     text = (root / "usr/bin/taos-desktop-session").read_text()
     assert "sway" not in text.lower()
-    assert KWIN_SESSION in text
+    assert "/opt/taos/kwin" in text and "taos-kwin-session" in text
     for s in ("usr/bin/taos-desktop-session", "usr/lib/taos/desktop-session/greeter-native", "usr/bin/taos-desktop"):
         for sh in ("sh", "/bin/dash"):
             if sh == "/bin/dash" and not Path(sh).exists():
                 continue
             assert subprocess.run([sh, "-n", str(root / s)]).returncode == 0, (sh, s)
+
+
+# ---------------------------------------------------------------- the one install script
+
+def test_setup_sh_installs_the_kwin_session_without_prompts_or_sway():
+    setup = (REPO / "distro/setup.sh").read_text()
+    code = [l for l in setup.splitlines() if not l.lstrip().startswith("#")]
+    step8 = [l for l in code if "taos-desktop-session_" in l]
+    assert step8, "setup.sh no longer installs the session package"
+    # a hand-restored machine has modified conffiles: never ask, keep what is there
+    assert all("--force-confold" in l and "--force-confdef" in l for l in step8), step8
+    assert not [l for l in code if re.search(r"(?<![-\w/])(sway|swaybg|foot)\b", l)], "setup.sh still names sway"
+    text = "\n".join(code)
+    # the compiled wallpaper layer is built when it is missing, and a failed build never stops the install
+    assert "native/kwin/swaybg/build.sh" in text
+    assert "/opt/taos/kwin/bin/taos-kwin-swaybg" in text
+    block = text.split("taos-kwin-swaybg ]", 1)[1].split("\nfi", 1)[0]
+    assert "|| echo" in block, "a failed wallpaper build must not abort the install"

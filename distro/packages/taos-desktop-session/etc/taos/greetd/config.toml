@@ -6,5 +6,5 @@ vt = 7
 
 [default_session]
 # The wrapper limits cage and the greeter to the display GPU (taos-gpu).
-command = "/usr/lib/taos/desktop-session/greeter"
+command = "/usr/lib/taos/desktop-session/greeter-native"
 user = "_greetd"

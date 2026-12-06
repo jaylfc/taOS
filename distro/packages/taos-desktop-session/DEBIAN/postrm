@@ -1,10 +1,26 @@
 #!/bin/sh
 set -e
+root=${DPKG_ROOT:-${TAOS_ROOT:-}}
+dpkg-maintscript-helper rm_conffile /etc/taos/sway/config 0.2.0~ -- "$@"
+dpkg-maintscript-helper rm_conffile /etc/taos/sway/config-effects 0.2.0~ -- "$@"
+dpkg-maintscript-helper rm_conffile /etc/taos/sway.d/00-taos.conf 0.2.0~ -- "$@"
 case "$1" in
     purge)
-        root=${TAOS_ROOT:-}
-        rm -f "$root/etc/taos/sway.d/10-keyboard.conf" "$root/etc/taos/sway.d/10-keyboard.conf.new"
-        rmdir "$root/etc/taos/sway.d" "$root/etc/taos/sway" "$root/etc/taos/greetd" 2>/dev/null || true
+        # The drop-in is a link to a conffile this purge has just removed: a link that points at nothing is
+        # ours to clear, so greetd does not start from a config that is gone. A drop-in that still resolves,
+        # or any other file in that directory, is left alone.
+        dropin="$root/etc/systemd/system/greetd.service.d/10-taos.conf"
+        if [ -L "$dropin" ]; then
+            target=$(readlink "$dropin")
+            if [ ! -e "$root$target" ]; then
+                rm -f "$dropin"
+                rmdir "$root/etc/systemd/system/greetd.service.d" 2>/dev/null || true
+                if [ -z "$root" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+                    systemctl daemon-reload >/dev/null 2>&1 || true
+                fi
+            fi
+        fi
+        rmdir "$root/etc/taos/greetd" 2>/dev/null || true
         ;;
 esac
 exit 0

@@ -1,6 +1,0 @@
-[Desktop Entry]
-Name=taOS
-Comment=taOS desktop session
-Exec=taos-desktop-session
-Type=Application
-DesktopNames=taOS
