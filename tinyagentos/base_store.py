@@ -96,6 +96,14 @@ class BaseStore:
         # store must queue rather than hit "cannot start a transaction within a
         # transaction" (same rule as tinyagentos/projects/tx.py).
         self._tx_lock = asyncio.Lock()
+        try:
+            from tinyagentos.store_lifecycle import get_current_store_registry
+
+            _reg = get_current_store_registry()
+            if _reg is not None:
+                _reg.register(self)
+        except Exception:  # noqa: BLE001
+            pass
 
     async def init(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,6 +141,18 @@ class BaseStore:
         if self._db:
             await self._db.close()
             self._db = None
+        try:
+            from tinyagentos.store_lifecycle import get_current_store_registry
+
+            _reg = get_current_store_registry()
+            if _reg is not None and self in getattr(_reg, "_stores", []):
+                _reg._stores.remove(self)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            _REGISTERED_STORES.discard(self)
+        except Exception:  # noqa: BLE001
+            pass
 
     async def _immediate_write(self, work, *, what: str, attempts: int = 5):
         """Run *work* inside an explicit ``BEGIN IMMEDIATE`` transaction.
@@ -222,3 +242,9 @@ class BaseStore:
                     continue
                 raise
         raise sqlite3.IntegrityError("unique id collision after max retries")
+
+
+try:
+    from tinyagentos.store_lifecycle import StoreRegistry as StoreRegistry
+except Exception:  # noqa: BLE001
+    pass
