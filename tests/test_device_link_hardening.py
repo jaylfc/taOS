@@ -35,10 +35,7 @@ async def mesh3(tmp_path):
 
 
 def _sign(dl, *, domain, payload, recipient_did, **kw):
-    try:
-        return dl.sign_envelope(domain=domain, payload=payload, recipient_did=recipient_did, **kw)
-    except TypeError:  # RED-PHASE-ONLY: pre-hardening signature
-        return dl.sign_envelope(domain=domain, payload=payload, **kw)
+    return dl.sign_envelope(domain=domain, payload=payload, recipient_did=recipient_did, **kw)
 
 
 async def _outbound_token(sender, peer_did) -> str:
