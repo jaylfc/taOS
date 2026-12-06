@@ -13513,6 +13513,12 @@ async def auth_setup(request: Request):
     Form body: legacy single-password setup (kept for backward compat).
     """
     auth_mgr = request.app.state.auth
+    from tinyagentos.auth_context import is_cross_site_post
+
+    # Both body shapes: a page on another site must not create the first
+    # account, whichever content type it sends.
+    if is_cross_site_post(request):
+        return JSONResponse({"error": "cross-site request refused"}, status_code=403)
 
     content_type = request.headers.get("content-type", "")
     user_agent = request.headers.get("user-agent", "")
@@ -13567,7 +13573,7 @@ async def auth_setup(request: Request):
             resp.set_cookie("taos_session", token, httponly=True, samesite="strict")
         return resp
 
-    # Form-encoded path — used by the no-JS HTML setup page.
+    # Form-encoded path, used by the no-JS HTML setup page.
     if auth_mgr.is_configured():
         return RedirectResponse("/auth/login", status_code=303)
     form = await request.form()

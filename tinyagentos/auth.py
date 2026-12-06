@@ -541,6 +541,39 @@ class AuthManager:
         self.max_sessions_per_user = 50
         self._prune_sessions_on_startup()
 
+    def _drop_empty_id_sessions_once(self) -> None:
+        """First start of a release that stopped honouring empty-id sessions:
+        end every stored one, once (a marker file records it). Anyone on a
+        legacy single-password install signs in again; sessions minted after
+        this point are left alone."""
+        marker = self.data_dir / ".sessions_emptyid_dropped"
+        if marker.exists():
+            return
+        if self._sessions_file.exists():
+            # Read the file directly: _load() answers {} for an unreadable
+            # file, and writing the marker after that would skip the cleanup
+            # for good. Leave the marker unwritten so the next start retries.
+            try:
+                data = json.loads(self._sessions_file.read_text())
+            except (json.JSONDecodeError, OSError) as exc:
+                logger.warning("Session store unreadable, empty-id cleanup postponed: %s", exc)
+                return
+            if not isinstance(data, dict):
+                logger.warning("Session store is not a mapping, empty-id cleanup postponed")
+                return
+            keep = {
+                t: e for t, e in data.items()
+                if isinstance(e, dict) and e.get("user_id")
+            }
+            if len(keep) != len(data):
+                try:
+                    self._sessions._save(keep)
+                except OSError as exc:
+                    logger.warning("Could not rewrite the session store, empty-id cleanup postponed: %s", exc)
+                    return
+                logger.info("Ended %s legacy sessions with no user id", len(data) - len(keep))
+        atomic_write_text(marker, "1\n", mode=0o600)
+
     def _prune_sessions_on_startup(self) -> None:
         """Prune expired sessions at startup AND persist the shrunk file.
 
@@ -548,6 +581,7 @@ class AuthManager:
         write, so correctness never depends on this -- but without a write-back
         here, a grown sessions file only shrinks on the next session mint.
         Load (which prunes) then save once, so startup leaves the file small."""
+        self._drop_empty_id_sessions_once()
         if not self._sessions_file.exists():
             return
         try:
@@ -1356,7 +1390,20 @@ class AuthManager:
                 stored_ua, hashlib.sha256(user_agent.encode()).hexdigest()
             ):
                 return None
-        return entry.get("user_id", "") or ""
+        uid = entry.get("user_id", "") or ""
+        if not uid and self._accounts_exist():
+            # An empty-id session belongs to the legacy single-password mode.
+            # Once accounts exist it names nobody, and must never be read as
+            # the first (admin) user.
+            return None
+        return uid
+
+    def _accounts_exist(self) -> bool:
+        """True when any account exists; an unreadable store counts as yes."""
+        try:
+            return bool(self._read_users().get("users"))
+        except Exception:
+            return True
 
     def revoke_session(self, token: str) -> None:
         self._sessions.pop(token, None)
@@ -1398,7 +1445,10 @@ class AuthManager:
             record = self._find_user_by_id(user_id)
             if record:
                 return self._public_user(record)
-        # Legacy or no user_id — return first user
+        # Legacy single-password session (no user_id): only valid while no
+        # account exists; with accounts it names nobody.
+        if self._accounts_exist():
+            return None
         return self.get_user()
 
     def session_user_for_request(self, request: Request) -> dict | None:
