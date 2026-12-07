@@ -16,6 +16,8 @@ from tinyagentos.auth_context import (
     require_agent_owner_or_admin,
     resolve_agent_owner,
 )
+from tinyagentos.chat.channel_store import NOTIFICATION_LEVELS
+from tinyagentos.chat.message_store import mentions_user
 from tinyagentos.chat.reactions import maybe_trigger_semantic
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.session_turns import UNKNOWN, session_date, stamp_turn
@@ -179,6 +181,72 @@ async def _beads_on_chat_message(app, channel: dict, message: dict) -> None:
         logger.warning("beads on_chat_message failed", exc_info=True)
 
 
+def _user_can_read_channel(channel: dict, user_id: str, is_admin: bool = False) -> bool:
+    """Per-user mirror of caller_can_read_channel for background fanout (taOStalk P1a).
+
+    Same rules, parameterised by user id instead of request.state: admins,
+    listed members, and the registry owner of a legacy "user"-membered DM.
+    """
+    if is_admin:
+        return True
+    members = [str(m) for m in (channel.get("members") or [])]
+    if str(user_id) in members:
+        return True
+    owner = (channel.get("settings") or {}).get("owner_user_id")
+    return bool(owner) and "user" in members and str(owner) == str(user_id)
+
+
+async def _fan_out_unread_tick(app, channel_id: str, message: dict) -> None:
+    """Emit lightweight unread_tick frames to user sockets that can read the channel.
+
+    Background, best-effort: never raises into the message path. A socket
+    whose user cannot read the channel (private channels) gets nothing, so
+    the frame never leaks channel existence or content. ``mention`` is True
+    when the new message @-mentions that user.
+
+    Only users whose read cursor is behind the new message get a tick: the
+    frame means "something newer than what you have read", so the author
+    (whose own message just landed) and anyone already caught up are silent.
+    """
+    ch_store = getattr(app.state, "chat_channels", None)
+    hub = getattr(app.state, "chat_hub", None)
+    if ch_store is None or hub is None:
+        return
+    try:
+        channel = await ch_store.get_channel(channel_id)
+        if channel is None:
+            return
+        content = message.get("content") or ""
+        created_at = float(message.get("created_at") or 0.0)
+        author_id = str(message.get("author_id") or "")
+        auth = getattr(app.state, "auth", None)
+        for uid in hub.channel_owner_ids(channel_id):
+            if uid == author_id:
+                continue
+            is_admin = False
+            username = ""
+            if auth is not None:
+                try:
+                    profile = auth.get_user_by_id(uid)
+                except Exception:
+                    profile = None
+                if profile:
+                    is_admin = bool(profile.get("is_admin"))
+                    username = profile.get("username", "")
+            if not _user_can_read_channel(channel, uid, is_admin):
+                continue
+            last_read = await ch_store.get_last_read_at(uid, channel_id)
+            if last_read >= created_at:
+                continue  # already read past this message
+            await hub.send_to_user(uid, {
+                "type": "unread_tick",
+                "channel_id": channel_id,
+                "mention": mentions_user(content, uid, username),
+            })
+    except Exception:
+        logger.debug("unread_tick fanout failed for %s", channel_id, exc_info=True)
+
+
 @router.get("/api/docs/chat-guide")
 async def get_chat_guide():
     from pathlib import Path as _Path
@@ -258,6 +326,10 @@ async def chat_ws(websocket: WebSocket):
                 _ws_turn["session_date"] = session_date(message.get("created_at"))
                 await ch_store.update_last_message_at(data["channel_id"])
                 await hub.broadcast(data["channel_id"], {"type": "message", "seq": hub.next_seq(), **message})
+                # Per-user unread tick fanout (taOStalk P1a): background, never
+                # blocks or fails the message path.
+                _spawn_background(_fan_out_unread_tick(
+                    websocket.app, data["channel_id"], message))
 
                 router_svc = getattr(websocket.app.state, "agent_chat_router", None)
                 if _ws_channel is not None:
@@ -534,6 +606,9 @@ async def post_message(request: Request, user: CurrentUser = Depends(current_use
     _http_turn["session_date"] = session_date(message.get("created_at"))
     await ch_store.update_last_message_at(channel_id)
     await hub.broadcast(channel_id, {"type": "message", "seq": hub.next_seq(), **message})
+    # Per-user unread tick fanout (taOStalk P1a): background, never blocks or
+    # fails the message path.
+    _spawn_background(_fan_out_unread_tick(request.app, channel_id, message))
 
     _spawn_background(_ingest_chat_turn(
         request.app, _http_channel, message, dict(_http_turn)))
@@ -702,6 +777,19 @@ def _find_config_agent(request: Request, slug: str) -> dict | None:
 
 
 def _caller_human_id(request: Request) -> str:
+    uid = getattr(request.state, "user_id", None)
+    return str(uid) if uid else "user"
+
+
+def _chat_caller_id(request: Request) -> str:
+    """The caller's user id for per-user read state (taOStalk P1a).
+
+    get_unread/mark_read used the hardcoded literal "user" for every caller,
+    so all users shared one read cursor. This returns the authenticated
+    caller's own id (the same signal rewind_read_cursor_endpoint reads), and
+    falls back to "user" only when no user id is present: auth disabled
+    (no accounts yet) or an id-less legacy caller.
+    """
     uid = getattr(request.state, "user_id", None)
     return str(uid) if uid else "user"
 
@@ -1197,13 +1285,78 @@ async def search_messages(
 @router.get("/api/chat/unread")
 async def get_unread(request: Request):
     ch_store = request.app.state.chat_channels
-    counts = await ch_store.get_unread_counts("user")
+    caller_id = _chat_caller_id(request)
+    # Legacy channels created before per-user ids carry the literal "user"
+    # member token; they belong to the install owner (or the DM's recorded
+    # owner). Include them in the candidate set for id-bearing callers; the
+    # caller_can_read_channel filter below decides who may actually see them.
+    legacy = "" if caller_id == "user" else "user"
+    counts = await ch_store.get_unread_counts(caller_id, legacy_member_id=legacy)
     visible: dict[str, int] = {}
+    mentions: dict[str, int] = {}
+    levels: dict[str, str] = {}
+    username = ""
+    auth = getattr(request.app.state, "auth", None)
+    if auth is not None and caller_id != "user":
+        try:
+            profile = auth.get_user_by_id(caller_id)
+        except Exception:
+            profile = None
+        if profile:
+            username = profile.get("username", "")
     for cid, n in counts.items():
         ch = await ch_store.get_channel(cid)
-        if caller_can_read_channel(request, ch or {}):
-            visible[cid] = n
-    return {"unread": visible}
+        if not caller_can_read_channel(request, ch or {}):
+            continue
+        visible[cid] = n
+        unread_msgs = await ch_store.messages_since(caller_id, cid)
+        mention_count = sum(
+            1 for m in unread_msgs if mentions_user(m.get("content") or "", caller_id, username)
+        )
+        if mention_count:
+            mentions[cid] = mention_count
+        levels[cid] = await ch_store.get_notification_level(caller_id, cid)
+    return {"unread": visible, "mentions": mentions, "notification_levels": levels}
+
+
+@router.get("/api/chat/channels/{channel_id}/notification-level")
+async def get_notification_level(request: Request, channel_id: str):
+    """Per-user notification level for a channel (taOStalk P1a); 'all' when unset."""
+    ch_store = request.app.state.chat_channels
+    ch = await ch_store.get_channel(channel_id)
+    if ch is None:
+        return JSONResponse({"error": "channel not found"}, status_code=404)
+    denied = channel_read_denied(request, ch)
+    if denied is not None:
+        return denied
+    level = await ch_store.get_notification_level(_chat_caller_id(request), channel_id)
+    return {"level": level}
+
+
+@router.put("/api/chat/channels/{channel_id}/notification-level")
+async def set_notification_level(request: Request, channel_id: str):
+    """Set the caller's notification level: 'all' | 'mentions' | 'muted'."""
+    ch_store = request.app.state.chat_channels
+    ch = await ch_store.get_channel(channel_id)
+    if ch is None:
+        return JSONResponse({"error": "channel not found"}, status_code=404)
+    denied = channel_read_denied(request, ch)
+    if denied is not None:
+        return denied
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    level = body.get("level")
+    if not isinstance(level, str) or level not in NOTIFICATION_LEVELS:
+        return JSONResponse(
+            {"error": f"level must be one of: {', '.join(NOTIFICATION_LEVELS)}"},
+            status_code=400,
+        )
+    await ch_store.set_notification_level(_chat_caller_id(request), channel_id, level)
+    return {"level": level}
 
 
 @router.post("/api/chat/channels/{channel_id}/read-cursor/rewind")
@@ -1242,7 +1395,11 @@ async def mark_read(request: Request, channel_id: str):
     if not isinstance(body, dict):
         body = {}
     ch_store = request.app.state.chat_channels
-    await ch_store.update_read_position("user", channel_id, body.get("message_id", ""))
+    # Per-user cursor (taOStalk P1a): was the hardcoded "user", which shared
+    # one read cursor across every caller.
+    await ch_store.update_read_position(
+        _chat_caller_id(request), channel_id, body.get("message_id", "")
+    )
     return {"status": "marked"}
 
 

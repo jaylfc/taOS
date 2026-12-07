@@ -2931,6 +2931,14 @@ Device bearers: the author is forced to the device's user (author_id=user_id,
     local token with `via == "local_token"`, loopback, registry JWT variants)
     keeps today's dev behaviour: the body author is stored as sent.
 
+## Per-user unread, notification levels and unread ticks (taOStalk P1a)
+
+`GET /api/chat/unread` and `POST /api/chat/channels/{id}/mark-read` (`tinyagentos/routes/chat.py`) now track the AUTHENTICATED CALLER'S read cursor (`_chat_caller_id`: the session's user id, falling back to the literal `user` only when no user id is present, i.e. auth disabled or an id-less legacy caller) instead of the hardcoded `user` every caller shared. Channels carrying the legacy `user` member token stay in the candidate set for id-bearing callers (they belong to the install owner or the DM's recorded owner); `caller_can_read_channel` still decides visibility, so non-readers never see a row.
+
+- The unread response keeps `unread: {channel_id: n}` and adds `mentions: {channel_id: n}` (unread messages that @-mention the caller, matched by user id or username, boundary-guarded) and `notification_levels: {channel_id: level}` for every visible channel.
+- `GET/PUT /api/chat/channels/{id}/notification-level` stores a per-user level in `channel_notification_prefs` (`all` | `mentions` | `muted`, default `all`). Both routes 404 on an unknown channel, 403 when the caller cannot read the channel, and PUT 400s on a level outside the three values.
+- After every chat message (WebSocket or HTTP `POST /api/chat/messages`), the controller emits a lightweight `unread_tick` frame `{type, channel_id, mention}` on each connected user socket whose user satisfies `caller_can_read_channel` for that channel (`_fan_out_unread_tick`, background, best-effort). Sockets whose user cannot read the channel get nothing, so a private channel's existence never leaks.
+
 ## Self-only chat session routes (`chat_session` scope)
 
 A registry agent (for example a self-joined external CLI) can take part in chat

@@ -19,6 +19,8 @@ class ChatHub:
     ):
         self._channels: dict[str, set[WebSocket]] = {}
         self._user_sockets: dict[str, set[WebSocket]] = {}
+        # channel_id -> {id(ws): user_id} for joined sockets (unread_tick fanout).
+        self._channel_owners: dict[str, dict[int, str]] = {}
         self._presence: dict[str, dict] = {}
         self._typing: dict[str, dict[str, float]] = {}
         self._seq = 0
@@ -44,6 +46,12 @@ class ChatHub:
             self._ip_counts[ip] = count + 1
         self._user_sockets.setdefault(user_id, set()).add(ws)
         self._presence[user_id] = {"status": "online", "last_seen": time.time()}
+        # Stamp the owner so join() can track per-channel membership for the
+        # unread_tick fanout (taOStalk P1a).
+        try:
+            ws.taos_user_id = user_id
+        except Exception:
+            pass
         return True
 
     def disconnect(self, ws: WebSocket, user_id: str) -> None:
@@ -54,6 +62,13 @@ class ChatHub:
         # Remove from all channels
         for channel_sockets in self._channels.values():
             channel_sockets.discard(ws)
+        # Drop this socket's per-channel owner records (id(ws) is reused after
+        # GC, so stale entries would misattribute ticks).
+        for owners in self._channel_owners.values():
+            owners.pop(id(ws), None)
+        self._channel_owners = {
+            cid: owners for cid, owners in self._channel_owners.items() if owners
+        }
         # Release IP slot
         ip = self._ip_of(ws)
         if ip is not None and ip in self._ip_counts:
@@ -63,11 +78,28 @@ class ChatHub:
 
     def join(self, ws: WebSocket, channel_id: str) -> None:
         self._channels.setdefault(channel_id, set()).add(ws)
+        # Track which user each channel socket belongs to, so the unread_tick
+        # fanout can re-check read access per socket (taOStalk P1a).
+        user_id = getattr(ws, "taos_user_id", None)
+        if user_id is not None:
+            self._channel_owners.setdefault(channel_id, {})[id(ws)] = user_id
 
     def leave(self, ws: WebSocket, channel_id: str) -> None:
         channel_sockets = self._channels.get(channel_id)
         if channel_sockets:
             channel_sockets.discard(ws)
+            owners = self._channel_owners.get(channel_id)
+            if owners is not None:
+                owners.pop(id(ws), None)
+                if not owners:
+                    self._channel_owners.pop(channel_id, None)
+
+    def channel_owner_ids(self, channel_id: str) -> list[str]:
+        """Distinct user ids with a socket joined to *channel_id* (taOStalk P1a)."""
+        owners = self._channel_owners.get(channel_id)
+        if not owners:
+            return []
+        return sorted(set(owners.values()))
 
     def _release_ip_slot(self, ws) -> None:
         """Decrement the per-IP counter for *ws*, removing the key when it hits zero.
