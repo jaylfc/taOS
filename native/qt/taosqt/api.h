@@ -78,4 +78,51 @@ private:
     Client *m_c;
 };
 
+/// Projects and kanban cards (`/api/projects/...`, routes of tinyagentos/routes/projects.py). Session callers
+/// name the actor in claim, release, close and comment (`claimer_id` and friends: the person's id from
+/// `auth.me`). Cards are the controller's JSON (see taos-client `projects::Task`).
+class TAOSQT_EXPORT Projects
+{
+public:
+    explicit Projects(Client *c) : m_c(c) {}
+    /// `GET /api/projects?status=` -> [project]
+    Reply *list(const QString &status = {}) const;
+    /// `GET /api/projects/{id}`
+    Reply *get(const QString &id) const;
+    /// `GET /api/projects/{pid}/tasks?status=` -> [task]; every row (paging comes with the controller route)
+    Reply *tasks(const QString &projectId, const QString &status = {}) const;
+    /// `GET /api/projects/{pid}/tasks/ready?limit=`
+    Reply *ready(const QString &projectId, int limit = 0) const;
+    /// `GET /api/projects/{pid}/tasks/{tid}`
+    Reply *task(const QString &projectId, const QString &taskId) const;
+    /// `GET /api/projects/tasks/{tid}/context` -> {goal, ancestry, blockers}
+    Reply *context(const QString &taskId) const;
+    /// `GET /api/projects/tasks/aggregate?status=` -> [{project_id, name, slug, tasks}]  ("My work")
+    Reply *aggregate(const QString &status = {}) const;
+    /// `POST /api/projects/{pid}/tasks`
+    Reply *create(const QString &projectId, const QJsonObject &fields) const;
+    /// `PATCH /api/projects/{pid}/tasks/{tid}` with `patch` as the body
+    Reply *update(const QString &projectId, const QString &taskId, const QJsonObject &patch) const;
+    /// `POST .../claim`, `.../release`, `.../close`, `.../reopen`, `.../unquarantine`
+    Reply *claim(const QString &projectId, const QString &taskId, const QString &actor) const;
+    Reply *release(const QString &projectId, const QString &taskId, const QString &actor, bool strike = true) const;
+    Reply *close(const QString &projectId, const QString &taskId, const QString &actor, const QString &reason = {}) const;
+    Reply *reopen(const QString &projectId, const QString &taskId, const QString &actor) const;
+    Reply *unquarantine(const QString &projectId, const QString &taskId) const;
+    /// `GET/POST .../comments`
+    Reply *comments(const QString &projectId, const QString &taskId) const;
+    Reply *addComment(const QString &projectId, const QString &taskId, const QString &author, const QString &body) const;
+    /// `GET/POST .../checklist-items`
+    Reply *checklist(const QString &projectId, const QString &taskId) const;
+    Reply *addChecklistItem(const QString &projectId, const QString &taskId, const QString &text) const;
+    /// `GET/POST .../relationships`
+    Reply *relationships(const QString &projectId, const QString &taskId, const QString &direction = {}) const;
+    Reply *addRelationship(const QString &projectId, const QString &taskId, const QString &toTaskId, const QString &kind) const;
+    /// `GET /api/projects/{pid}/activity?limit=`
+    Reply *activity(const QString &projectId, int limit = 0) const;
+private:
+    Reply *task_(const char *op, const QString &p, const QString &t, QJsonObject extra = {}) const;
+    Client *m_c;
+};
+
 } // namespace Taos

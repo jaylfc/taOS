@@ -115,7 +115,7 @@ done
 cp "$here/shell/taos-shell-session" "$stage/bin/taos-shell-session"
 cp "$here/shell/window/session/taos-window-session-hook" "$stage/bin/taos-window-session-hook"
 chmod 0755 "$stage"/bin/*
-for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages; do
+for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects; do
     ok=0
     while IFS= read -r d; do
         [ -z "$d" ] || [ -z "$(find_exe "$d" "$a")" ] || ok=1
