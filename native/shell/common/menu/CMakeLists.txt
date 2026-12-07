@@ -19,4 +19,3 @@ if(TARGET Qt6::Test)
     taos_menu_test(tst_dbusmenuclient)
     taos_menu_test(tst_menucaps)
 endif()
-PY
