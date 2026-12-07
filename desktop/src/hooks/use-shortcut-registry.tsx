@@ -25,10 +25,18 @@ export function matchesEvent(parsed: ParsedCombo, e: KeyboardEvent): boolean {
   return e.key.toLowerCase() === parsed.key;
 }
 
+// Only these input types accept typed text, so only they should suppress
+// global shortcuts. Missing or unknown types normalize to "text" in the DOM.
+const TEXT_LIKE_INPUT_TYPES = new Set([
+  "text", "search", "email", "url", "tel", "password",
+  "number", "date", "time", "datetime-local", "month", "week",
+]);
+
 export function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const tag = target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") return TEXT_LIKE_INPUT_TYPES.has((target as HTMLInputElement).type);
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
   if ((target as HTMLElement).isContentEditable) return true;
   const editable = target.closest("[contenteditable]");
   return editable !== null && editable.getAttribute("contenteditable") !== "false";

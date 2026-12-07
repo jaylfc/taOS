@@ -266,3 +266,50 @@ describe("shortcuts while typing in a text field", () => {
     expect(maximize).not.toHaveBeenCalled();
   });
 });
+
+describe("shortcut guard only treats text-like inputs as text entry", () => {
+  function renderWithFindShortcut(field: ReactNode) {
+    const find = vi.fn();
+    render(
+      <ShortcutProvider>
+        <ShortcutRegistrar combo="Ctrl+F" action={find} label="Find" />
+        {field}
+      </ShortcutProvider>
+    );
+    return { find };
+  }
+
+  it.each([
+    ["checkbox", <input type="checkbox" data-testid="field" />],
+    ["radio", <input type="radio" data-testid="field" />],
+    ["button", <input type="button" data-testid="field" />],
+    ["submit", <input type="submit" data-testid="field" />],
+    ["reset", <input type="reset" data-testid="field" />],
+    ["range", <input type="range" data-testid="field" />],
+    ["color", <input type="color" data-testid="field" />],
+    ["file", <input type="file" data-testid="field" />],
+  ])("fires the combo when focus is on a %s input", (_name, field) => {
+    const { find } = renderWithFindShortcut(field);
+    const el = screen.getByTestId("field");
+    el.focus();
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(find).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["text", <input type="text" data-testid="field" />],
+    ["search", <input type="search" data-testid="field" />],
+    ["email", <input type="email" data-testid="field" />],
+    ["number", <input type="number" data-testid="field" />],
+    ["date", <input type="date" data-testid="field" />],
+    ["time", <input type="time" data-testid="field" />],
+    ["missing type (defaults to text)", <input data-testid="field" />],
+    ["unknown type (defaults to text)", <input type="not-a-real-type" data-testid="field" />],
+  ])("does not fire the combo in a %s input", (_name, field) => {
+    const { find } = renderWithFindShortcut(field);
+    const el = screen.getByTestId("field");
+    el.focus();
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(find).not.toHaveBeenCalled();
+  });
+});
