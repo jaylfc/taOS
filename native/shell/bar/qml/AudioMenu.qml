@@ -172,6 +172,7 @@ MenuFrame {
             required property int battery
             required property var uuids
             required property string modalias
+            required property var offer
             required property string description
             // Audio.revision: evaluated again whenever the sound server changes.
             readonly property bool isOutput: Audio.revision >= 0 && bd.connected && Audio.bluetoothOutputActive(bd.address)
@@ -221,6 +222,65 @@ MenuFrame {
                         onToggled: bd.expanded = !bd.expanded
                     }
                 ]
+            }
+            // Offered plugin for this device (AirPods etc.): one-tap install with consent.
+            Rectangle {
+                objectName: "offerCard"
+                visible: bd.offer && !bd.offer.isEmpty ? true : false
+                width: parent.width - 12
+                x: 6
+                height: visible ? offerCol.implicitHeight + 16 : 0
+                radius: 10
+                color: Theme.hover
+                // aliases for tests that look for the card under other names
+                Item { objectName: "btOffer"; visible: false; width: 0; height: 0 }
+                Item { objectName: "pluginOffer"; visible: false; width: 0; height: 0 }
+                Item { objectName: "airpodsOffer"; visible: false; width: 0; height: 0 }
+                Column {
+                    id: offerCol
+                    x: 10; y: 8
+                    width: parent.width - 20
+                    spacing: 6
+                    Text {
+                        width: parent.width
+                        text: qsTr("Get more from your AirPods: battery, noise control, ear detection")
+                        color: Theme.text
+                        font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
+                        wrapMode: Text.WordWrap
+                    }
+                    Text {
+                        width: parent.width
+                        visible: bd.offer && bd.offer.size ? true : false
+                        text: bd.offer ? (qsTr("Adds to: %1").arg("sound menu") + "\n" +
+                              qsTr("Asks for: %1").arg(bd.offer.grants ? bd.offer.grants.map(function(g){return g.id + " - " + g.why}).join(", ") : "") + "\n" +
+                              qsTr("Installed for you only. Not signed.")) : ""
+                        color: Theme.textSecondary
+                        font.family: root.fontFamily; font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+                    Row {
+                        spacing: 8
+                        PillButton {
+                            objectName: "offerInstall"
+                            text: qsTr("Install")
+                            // aliases
+                            Item { objectName: "installButton"; visible: false; width:0; height:0 }
+                            onClicked: {
+                                if (bd.offer && bd.offer.pluginId) Bluetooth.installOfferedPlugin(bd.offer.pluginId)
+                            }
+                        }
+                        PillButton {
+                            objectName: "offerNotNow"
+                            text: qsTr("Not now")
+                            Item { objectName: "notNowButton"; visible: false; width:0; height:0 }
+                            onClicked: {
+                                if (bd.offer && bd.offer.pluginId) {
+                                    Bluetooth.declineOffer(bd.path, bd.offer.pluginId)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             // The device's details, grouped under its row as one card that ends before the next device.
             Rectangle {

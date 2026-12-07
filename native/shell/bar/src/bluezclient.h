@@ -11,10 +11,13 @@
 #include <QTimer>
 
 #include "dbusutil.h"
+#include "pluginmanifest.h"
+#include "pluginregistry.h"
 
 struct BtEntry {
     QString path, name, address, icon, modalias;
     QStringList uuids;
+    QVariantMap offer;   // an offered-but-not-installed plugin matching this device, if any
     bool hasName = false, paired = false, connected = false, trusted = false, busy = false;
     int battery = -1;   // percent, -1 when the device does not report one
     int rssi = -127;
@@ -118,6 +121,7 @@ class BluezClient : public QObject {
     Q_PROPERTY(QString requestPath READ requestPath NOTIFY requestChanged)  // the BlueZ object of the asking device
     Q_PROPERTY(QString requestCode READ requestCode NOTIFY requestChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
+    Q_PROPERTY(QVariantList offers READ offers NOTIFY offersChanged)
 public:
     explicit BluezClient(const QDBusConnection &bus, QObject *parent = nullptr);
     void start();
@@ -155,12 +159,19 @@ public:
     Q_INVOKABLE void cancelPairing();
     Q_INVOKABLE void respond(bool accept, const QString &value = QString());
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE QVariantList offers() const;
+    Q_INVOKABLE QVariantMap offerForDevice(const QString &path) const;
+    Q_INVOKABLE QVariantMap offerFor(const QStringList &uuids, const QString &modalias) const;
+    Q_INVOKABLE QVariant offer(const QString &path) const;
+    Q_INVOKABLE void declineOffer(const QString &device, const QString &pluginId = QString());
+    Q_INVOKABLE void installOfferedPlugin(const QString &pluginId);
 
 signals:
     void changed();
     void requestChanged();
     void countsChanged();
     void errorChanged();
+    void offersChanged();
     void announcement(const QString &text);
     void attention();  // a request arrived while the menu is closed
 
@@ -193,4 +204,11 @@ private:
     QString m_agentPath = QStringLiteral("/org/taos/bar/Agent");
     int m_reqKind = 0;
     QString m_reqDevice, m_reqPath, m_reqCode, m_error;
-};
+    PluginRegistry m_registry;
+    QVariantMap computeOffer(const BtEntry &e) const;
+    void recomputeOffers();
+    void recomputeOfferForPath(const QString &path);
+    bool isDeclined(const QString &deviceKey, const QString &pluginId) const;
+    QVariantMap readStateFile(const QString &path) const;
+    void writeDecline(const QString &deviceKey, const QString &pluginId);
+

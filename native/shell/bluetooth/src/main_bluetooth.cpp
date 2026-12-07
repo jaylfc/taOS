@@ -72,6 +72,10 @@ QJsonObject toJson(const BtEntry &e) {
     o[QStringLiteral("connected")] = e.connected;
     o[QStringLiteral("battery")] = e.battery >= 0 ? QJsonValue(e.battery) : QJsonValue();
     o[QStringLiteral("audio")] = e.isAudio();
+    // Offered plugin for this device, if any (null when none).
+    // Reuse BluezClient? toJson only has entry; compute via manifest scan not here. Instead store offer in? BtEntry has no offer serialized? It does now.
+    if (!e.offer.isEmpty()) o[QStringLiteral("offer")] = QJsonValue::fromVariant(e.offer);
+    else o[QStringLiteral("offer")] = QJsonValue::Null;
     return o;
 }
 

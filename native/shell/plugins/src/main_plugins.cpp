@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "pluginregistry.h"
+#include <QDirIterator>
 #include "pluginsupervisor.h"
 
 namespace {
@@ -37,6 +38,13 @@ QString grantText(const PluginManifest &m) {
     QStringList g;
     for (const QVariant &v : m.grants) g << QStringLiteral("  - %1: %2").arg(v.toMap().value(QStringLiteral("id")).toString(), v.toMap().value(QStringLiteral("why")).toString());
     return g.isEmpty() ? QStringLiteral("  (nothing)") : g.join(QLatin1Char('\n'));
+}
+
+qint64 dirSize(const QString &root) {
+    qint64 total = 0;
+    QDirIterator it(root, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) { it.next(); total += it.fileInfo().size(); }
+    return total;
 }
 
 // Through the host when it runs (so an engine is stopped before its files go); straight on the files otherwise.
@@ -114,6 +122,39 @@ int main(int argc, char **argv) {
         }
         if (json) out(QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
         else if (reg.entries().isEmpty()) out(QStringLiteral("No plugins installed."));
+        return 0;
+    }
+    if (cmd == QLatin1String("offers")) {
+        QJsonArray arr;
+        for (const QString &dir : PluginApi::systemPackageDirs()) {
+            QDir d(dir);
+            if (!d.exists()) continue;
+            for (const QFileInfo &fi : d.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+                const PluginManifest m = PluginManifest::load(fi.absoluteFilePath());
+                if (!m.valid() || !m.hasPoint(QStringLiteral("audio.device"))) continue;
+                const bool installed = reg.find(m.id) != nullptr;
+                if (json) {
+                    QJsonObject o;
+                    o[QStringLiteral("id")] = m.id;
+                    o[QStringLiteral("pluginId")] = m.id;
+                    o[QStringLiteral("name")] = m.name;
+                    o[QStringLiteral("version")] = m.version;
+                    o[QStringLiteral("size")] = dirSize(fi.absoluteFilePath());
+                    o[QStringLiteral("sizeBytes")] = dirSize(fi.absoluteFilePath());
+                    o[QStringLiteral("grants")] = QJsonArray::fromVariantList(m.grants);
+                    o[QStringLiteral("installed")] = installed;
+                    o[QStringLiteral("packageDir")] = fi.absoluteFilePath();
+                    arr.append(o);
+                } else {
+                    out(QStringLiteral("%1  %2 %3  %4  (%5 bytes)%6").arg(m.id, m.name, m.version,
+                        installed ? QStringLiteral("installed") : QStringLiteral("offered"),
+                        QString::number(dirSize(fi.absoluteFilePath())),
+                        m.grants.isEmpty() ? QString() : QStringLiteral("  asks: ") + m.grants.first().toMap().value(QStringLiteral("id")).toString()));
+                }
+            }
+        }
+        if (json) out(QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+        else if (arr.isEmpty()) out(QStringLiteral("No plugin packages offered."));
         return 0;
     }
     const QString target = a.value(1);

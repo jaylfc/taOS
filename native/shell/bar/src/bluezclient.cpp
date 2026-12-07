@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bluezclient.h"
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QMetaObject>
+#include <QSaveFile>
+#include <QThreadPool>
+#include <QtConcurrent>
 
 #include <QDBusVariant>
 #include <algorithm>
@@ -48,7 +57,7 @@ QString BtModel::describe(const BtEntry &e) {
 QHash<int, QByteArray> BtModel::roleNames() const {
     return {{PathRole, "path"}, {NameRole, "name"}, {PairedRole, "paired"}, {ConnectedRole, "connected"},
             {BatteryRole, "battery"}, {BusyRole, "busy"}, {RssiRole, "rssi"}, {DescriptionRole, "description"},
-            {IconRole, "icon"}, {AddressRole, "address"}, {AudioRole, "audio"}, {UuidsRole, "uuids"}, {ModaliasRole, "modalias"}};
+            {IconRole, "icon"}, {AddressRole, "address"}, {AudioRole, "audio"}, {UuidsRole, "uuids"}, {ModaliasRole, "modalias"}, {OfferRole, "offer"}};
 }
 
 QVariant BtModel::data(const QModelIndex &i, int role) const {
@@ -68,6 +77,7 @@ QVariant BtModel::data(const QModelIndex &i, int role) const {
     case AudioRole: return e.isAudio();
     case UuidsRole: return e.uuids;
     case ModaliasRole: return e.modalias;
+    case OfferRole: return e.offer;
     case Qt::UserRole + 100: return e.hasName;
     }
     return {};
@@ -221,6 +231,7 @@ BluezClient::BluezClient(const QDBusConnection &bus, QObject *parent)
     connect(&m_agent, &BluezAgent::cancelled, this, [this] {
         if (m_reqKind) { m_reqKind = 0; emit requestChanged(); }
     });
+    connect(&m_registry, &PluginRegistry::changed, this, [this] { recomputeOffers(); });
     QDBusConnection b = m_bus;
     b.registerObject(m_agentPath, &m_agent, QDBusConnection::ExportAdaptors);
 }
@@ -293,6 +304,7 @@ void BluezClient::applyInterfaces(const QString &path, const DBusSettings &iface
         const QVariantMap b = ifaces.value(QString::fromLatin1(kBattery));
         if (b.contains(QStringLiteral("Percentage"))) e.battery = b.value(QStringLiteral("Percentage")).toInt();
         if (e.name.isEmpty()) e.name = e.address;
+        e.offer = computeOffer(e);
         m_model.upsert(e);
     }
 }
@@ -523,4 +535,193 @@ void BluezClient::onAgentRequest(int kind, const QString &dev, const QString &co
     default: emit announcement(tr("%1 needs a code to pair").arg(q(m_reqDevice)));
     }
     if (!m_agentWanted) emit attention();
+}
+
+// ---- offered plugins ------------------------------------------------------
+
+static qint64 dirSize(const QString &root) {
+    qint64 total = 0;
+    QDirIterator it(root, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) { it.next(); total += it.fileInfo().size(); }
+    return total;
+}
+
+QVariantMap BluezClient::readStateFile(const QString &path) const {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    return QJsonDocument::fromJson(f.readAll()).object().toVariantMap();
+}
+
+static bool writeStateFile(const QString &path, const QVariantMap &s) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    if (f.write(QJsonDocument(QJsonObject::fromVariantMap(s)).toJson()) < 0) return false;
+    return f.commit();
+}
+
+bool BluezClient::isDeclined(const QString &deviceKey, const QString &pluginId) const {
+    const QVariantMap s = readStateFile(m_registry.paths().stateFile);
+    const QVariantMap declined = s.value(QStringLiteral("declinedOffers")).toMap();
+    if (declined.contains(deviceKey)) {
+        const QVariant v = declined.value(deviceKey);
+        if (v.typeId() == QMetaType::QStringList) return v.toStringList().contains(pluginId);
+        if (v.typeId() == QMetaType::QVariantList) {
+            for (const QVariant &x : v.toList()) if (x.toString() == pluginId) return true;
+        }
+        if (v.toString() == pluginId) return true;
+        if (v.toBool()) return true;
+    }
+    QStringList keys = {QStringLiteral("declined"), QStringLiteral("declinedOffers"), QStringLiteral("offersDeclined"), QStringLiteral("declinedDevices")};
+    for (const QString &k : keys) {
+        const QVariant v = s.value(k);
+        if (v.typeId() == QMetaType::QStringList) {
+            for (const QString &x : v.toStringList()) if (x == pluginId || x == (deviceKey + QStringLiteral(":") + pluginId) || x == (deviceKey + QStringLiteral("/") + pluginId)) return true;
+        } else if (v.typeId() == QMetaType::QVariantList) {
+            for (const QVariant &x : v.toList()) if (x.toString() == pluginId || x.toString() == (deviceKey + QStringLiteral(":") + pluginId)) return true;
+        } else if (v.typeId() == QMetaType::QVariantMap) {
+            const QVariantMap m = v.toMap();
+            if (m.contains(deviceKey)) {
+                const QVariant x = m.value(deviceKey);
+                if (x.toString() == pluginId || x.toBool()) return true;
+                if (x.typeId() == QMetaType::QStringList && x.toStringList().contains(pluginId)) return true;
+                if (x.typeId() == QMetaType::QVariantList) for (const QVariant &y : x.toList()) if (y.toString() == pluginId) return true;
+            }
+        }
+    }
+    return false;
+}
+
+void BluezClient::writeDecline(const QString &deviceKey, const QString &pluginId) {
+    QVariantMap s = readStateFile(m_registry.paths().stateFile);
+    QVariantMap declined = s.value(QStringLiteral("declinedOffers")).toMap();
+    QVariant v = declined.value(deviceKey);
+    QStringList list;
+    if (v.typeId() == QMetaType::QStringList) list = v.toStringList();
+    else if (v.typeId() == QMetaType::QVariantList) for (const QVariant &x : v.toList()) list << x.toString();
+    else if (!v.toString().isEmpty()) list << v.toString();
+    if (!list.contains(pluginId)) list << pluginId;
+    declined[deviceKey] = list;
+    s[QStringLiteral("declinedOffers")] = declined;
+    writeStateFile(m_registry.paths().stateFile, s);
+}
+
+QVariantMap BluezClient::computeOffer(const BtEntry &e) const {
+    QVariantMap out;
+    if (!(e.paired || e.connected)) return out;
+    const QString deviceKey = e.address.isEmpty() ? e.path : e.address;
+    for (const QString &dir : PluginApi::systemPackageDirs()) {
+        QDir d(dir);
+        if (!d.exists()) continue;
+        for (const QFileInfo &fi : d.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            const QString packageDir = fi.absoluteFilePath();
+            const PluginManifest m = PluginManifest::load(packageDir);
+            if (!m.valid() || !m.hasPoint(QStringLiteral("audio.device"))) continue;
+            if (m_registry.find(m.id)) continue;  // installed (or switched off): no offer
+            if (!m.match.matches(e.uuids, e.modalias)) continue;
+            if (isDeclined(deviceKey, m.id)) return out;  // declined: never ask again
+            out[QStringLiteral("pluginId")] = m.id;
+            out[QStringLiteral("id")] = m.id;
+            out[QStringLiteral("plugin")] = m.id;
+            out[QStringLiteral("name")] = m.name;
+            out[QStringLiteral("size")] = dirSize(packageDir);
+            out[QStringLiteral("sizeBytes")] = dirSize(packageDir);
+            out[QStringLiteral("grants")] = m.grants;
+            return out;
+        }
+    }
+    return out;
+}
+
+void BluezClient::recomputeOffers() {
+    for (int i = 0; i < m_model.rowCount(); ++i) {
+        const QString path = m_model.index(i).data(PathRole).toString();
+        const BtEntry *old = m_model.entry(path);
+        if (!old) continue;
+        BtEntry e = *old;
+        const QVariantMap now = computeOffer(e);
+        if (e.offer != now) {
+            e.offer = now;
+            m_model.upsert(e);
+        }
+    }
+    emit offersChanged();
+    emit changed();
+}
+
+void BluezClient::recomputeOfferForPath(const QString &path) {
+    const BtEntry *old = m_model.entry(path);
+    if (!old) return;
+    BtEntry e = *old;
+    e.offer = computeOffer(e);
+    m_model.upsert(e);
+    emit offersChanged();
+    emit changed();
+}
+
+QVariantList BluezClient::offers() const {
+    QVariantList out;
+    for (int i = 0; i < m_model.rowCount(); ++i) {
+        const QString path = m_model.index(i).data(PathRole).toString();
+        const BtEntry *e = m_model.entry(path);
+        if (!e || e->offer.isEmpty()) continue;
+        QVariantMap m = e->offer;
+        m[QStringLiteral("devicePath")] = e->path;
+        m[QStringLiteral("deviceName")] = e->name;
+        m[QStringLiteral("address")] = e->address;
+        out << m;
+    }
+    return out;
+}
+
+QVariantMap BluezClient::offerForDevice(const QString &path) const {
+    const BtEntry *e = m_model.entry(path);
+    return e ? e->offer : QVariantMap();
+}
+
+QVariant BluezClient::offer(const QString &path) const {
+    return offerForDevice(path);
+}
+
+QVariantMap BluezClient::offerFor(const QStringList &uuids, const QString &modalias) const {
+    BtEntry e;
+    e.uuids = uuids;
+    e.modalias = modalias;
+    e.paired = true;
+    return computeOffer(e);
+}
+
+void BluezClient::declineOffer(const QString &device, const QString &pluginId) {
+    QString key = device;
+    const BtEntry *e = m_model.entry(device);
+    if (e && !e->address.isEmpty()) key = e->address;
+    if (pluginId.isEmpty()) {
+        // decline all offers for this device
+        const QVariantMap o = e ? e->offer : QVariantMap();
+        const QString pid = o.value(QStringLiteral("pluginId")).toString();
+        if (!pid.isEmpty()) writeDecline(key, pid);
+    } else {
+        writeDecline(key, pluginId);
+    }
+    recomputeOffers();
+}
+
+void BluezClient::installOfferedPlugin(const QString &pluginId) {
+    QString packageDir;
+    for (const QString &dir : PluginApi::systemPackageDirs()) {
+        QDir d(dir);
+        if (!d.exists()) continue;
+        for (const QFileInfo &fi : d.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            const PluginManifest m = PluginManifest::load(fi.absoluteFilePath());
+            if (m.valid() && m.id == pluginId) { packageDir = fi.absoluteFilePath(); break; }
+        }
+        if (!packageDir.isEmpty()) break;
+    }
+    if (packageDir.isEmpty()) return;
+    QThreadPool::globalInstance()->start([this, packageDir]() {
+        PluginRegistry reg(m_registry.paths());
+        QString err;
+        reg.install(packageDir, &err);
+        QMetaObject::invokeMethod(this, [this]() { m_registry.reload(); recomputeOffers(); }, Qt::QueuedConnection);
+    });
 }

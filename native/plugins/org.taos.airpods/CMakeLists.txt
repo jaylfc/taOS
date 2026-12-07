@@ -20,6 +20,7 @@ set(_pkg_files ${CMAKE_CURRENT_SOURCE_DIR}/manifest.json ${CMAKE_CURRENT_SOURCE_
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/airpods_package.stamp
     COMMAND ${CMAKE_COMMAND} -E make_directory ${TAOS_AIRPODS_PKG}/bin
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:taos-airpods> ${TAOS_AIRPODS_PKG}/bin/taos-airpods
+    COMMAND ${CMAKE_STRIP} --strip-unneeded ${TAOS_AIRPODS_PKG}/bin/taos-airpods
     COMMAND ${CMAKE_COMMAND} -E copy ${_pkg_files} ${TAOS_AIRPODS_PKG}/
     COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_CURRENT_BINARY_DIR}/airpods_package.stamp
     DEPENDS taos-airpods ${_pkg_files}
@@ -29,6 +30,9 @@ add_custom_target(airpods_package ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/airpod
 install(DIRECTORY ${TAOS_AIRPODS_PKG} DESTINATION share/taos/plugin-packages USE_SOURCE_PERMISSIONS)
 
 find_program(TAOS_DBUS_DAEMON dbus-daemon)
+if(NOT CMAKE_STRIP)
+    find_program(CMAKE_STRIP strip)
+endif()
 set(BAR_TESTS ${CMAKE_CURRENT_SOURCE_DIR}/../../shell/bar/tests)
 function(taos_airpods_test name)
     qt_add_executable(${name} tests/${name}.cpp tests/fakeaap.h ${BAR_TESTS}/fakeaudio.h)

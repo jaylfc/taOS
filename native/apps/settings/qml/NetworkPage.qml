@@ -181,6 +181,33 @@ PageBase {
                 }
             }
         }
+
+        Repeater {
+            model: page.bt.powered ? page.bt.pairedAudio : null
+            delegate: Item {
+                required property string path
+                required property var offer
+                visible: offer && !offer.isEmpty ? true : false
+                width: parent.width
+                height: visible ? 70 : 0
+                Rectangle {
+                    objectName: "offerCard"
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    radius: 8
+                    color: TaosStyle.raised
+                    Column {
+                        x: 12; y: 8; width: parent.width - 24; spacing: 4
+                        Text { text: qsTr("Get more from your AirPods: battery, noise control, ear detection"); font.weight: Font.DemiBold; color: TaosStyle.text }
+                        Row {
+                            spacing: 8
+                            Btn { text: qsTr("Install"); onClicked: if (offer && offer.pluginId) page.bt.installOfferedPlugin(offer.pluginId) }
+                            Btn { text: qsTr("Not now"); onClicked: if (offer && offer.pluginId) page.bt.declineOffer(path, offer.pluginId) }
+                        }
+                    }
+                }
+            }
+        }
     }
     // Plugins' own panels for this page (declarative: drawn here in Settings' style).
     Repeater {
