@@ -74,6 +74,18 @@ if [ -d /tmp/kilo_bridge ]; then
     mkdir -p /opt/taos/kilo_bridge
     cp /tmp/kilo_bridge/*.py /opt/taos/kilo_bridge/
 
+    # The bridge unit reads the bus identity (registry token, canonical id)
+    # from a 0600 env file, never from the unit file. Missing values are
+    # fine: the gate then reports no_credentials and the bridge stays
+    # offline with a status. The token is never echoed or logged.
+    log "writing the bridge identity env file (0600)"
+    install -d -m 700 /root/.config/taos
+    (umask 077
+     printf 'TAOS_AGENT_TOKEN=%s\nTAOS_AGENT_CANONICAL_ID=%s\n' \
+         "${TAOS_AGENT_TOKEN:-}" "${TAOS_AGENT_CANONICAL_ID:-}" \
+         > /root/.config/taos/bridge.env)
+    chmod 600 /root/.config/taos/bridge.env
+
     log "writing taos-kilo-bridge.service"
     cat > /etc/systemd/system/taos-kilo-bridge.service <<UNIT
 [Unit]
@@ -85,6 +97,7 @@ Wants=kilo-serve.service
 Type=simple
 WorkingDirectory=/opt/taos
 Environment=PYTHONPATH=/opt/taos
+EnvironmentFile=-/root/.config/taos/bridge.env
 Environment=TAOS_BRIDGE_URL=${TAOS_BRIDGE_URL:?TAOS_BRIDGE_URL required}
 Environment=TAOS_AGENT_NAME=${TAOS_AGENT_NAME:?TAOS_AGENT_NAME required}
 Environment=TAOS_LOCAL_TOKEN=${TAOS_LOCAL_TOKEN:?TAOS_LOCAL_TOKEN required}
