@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 export interface ParsedCombo {
   ctrl: boolean;
@@ -48,7 +48,7 @@ export interface ShortcutEntry {
 interface ShortcutRegistryContext {
   register: (id: string, combo: string, action: () => void, label: string, scope?: ShortcutScope) => void;
   unregister: (id: string) => void;
-  getAll: () => { combo: string; label: string; scope: ShortcutScope }[];
+  getAll: () => { id: string; combo: string; label: string; scope: ShortcutScope }[];
   keyboardLockActive: boolean;
 }
 
@@ -117,6 +117,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
   const getAll = useCallback(() => {
     return Array.from(entriesRef.current.values()).map((e) => ({
+      id: e.id,
       combo: formatCombo(e.combo),
       label: e.label,
       scope: e.scope,
@@ -128,12 +129,12 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
 export function useShortcut(combo: string, action: () => void, label: string, scope: ShortcutScope = "system") {
   const ctx = useContext(Ctx);
-  const idRef = useRef(`shortcut-${combo}-${Math.random().toString(36).slice(2, 8)}`);
+  const id = `shortcut-${useId()}`;
 
   useEffect(() => {
-    ctx?.register(idRef.current, combo, action, label, scope);
-    return () => ctx?.unregister(idRef.current);
-  }, [ctx, combo, action, label, scope]);
+    ctx?.register(id, combo, action, label, scope);
+    return () => ctx?.unregister(id);
+  }, [ctx, id, combo, action, label, scope]);
 }
 
 export function useShortcuts() {

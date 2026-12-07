@@ -129,6 +129,43 @@ describe("shortcut registration", () => {
     expect(all[0].scope).toBe("app");
   });
 
+  it("keeps one stable registration with a stable id across re-renders", () => {
+    const randomSpy = vi.spyOn(Math, "random");
+    let shortcutsRef: ReturnType<typeof useShortcuts> | null = null;
+
+    function CaptureShortcuts() {
+      shortcutsRef = useShortcuts();
+      return null;
+    }
+
+    const tree = (action: () => void) => (
+      <ShortcutProvider>
+        <CaptureShortcuts />
+        <ShortcutRegistrar combo="Ctrl+K" action={action} label="Test shortcut" scope="app" />
+      </ShortcutProvider>
+    );
+
+    const { rerender } = render(tree(vi.fn()));
+    const first = shortcutsRef!.getAll();
+    // The registry must hold a real, stable string id, not undefined and not
+    // a per-render random suffix.
+    expect(typeof first[0].id).toBe("string");
+    expect(first[0].id.length).toBeGreaterThan(0);
+    const firstId = first[0].id;
+    for (let i = 0; i < 3; i++) {
+      act(() => rerender(tree(vi.fn())));
+    }
+
+    const all = shortcutsRef!.getAll();
+    expect(all).toHaveLength(1);
+    // The id the registry holds is the same string across re-renders.
+    expect(all[0].id).toBe(firstId);
+    // The id must not be rebuilt from Math.random(): random is never called
+    // while the provider lives (a per-render id would call it every render).
+    expect(randomSpy).not.toHaveBeenCalled();
+    randomSpy.mockRestore();
+  });
+
   it("unregisters a shortcut on unmount", () => {
     const action = vi.fn();
     let shortcutsRef: ReturnType<typeof useShortcuts> | null = null;
