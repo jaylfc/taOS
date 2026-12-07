@@ -553,6 +553,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     project_list_entries_store = ProjectListEntriesStore(data_dir / "projects.db")
     from tinyagentos.decisions.decision_store import DecisionStore
     decision_store = DecisionStore(data_dir / "decisions.db")
+    decision_store.set_mirror_hook(on_created=device_link_store.enqueue_decision_mirror)
     from tinyagentos.governance.policy_store import ExecutionPolicyStore
     execution_policy_store = ExecutionPolicyStore(data_dir / "execution_policies.db")
     from tinyagentos.notes.shared_docs_store import SharedDocsStore

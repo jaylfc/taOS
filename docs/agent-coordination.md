@@ -3382,3 +3382,7 @@ other. A person can read an agent they own by opting in with
 ## Device link (controller-to-controller mirroring)
 
 Link management (`/api/settings/device-link/*`) is a person-only surface: it needs a signed-in owner session. Per-agent local tokens, the host local token, registry tokens and device bearers get 403 on every route, so an agent has no path to create, enable, repoint or remove a link. Details, the link-bundle flow and the wire routes are in [docs/device-link.md](device-link.md).
+
+Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`) are refused. See [docs/device-link.md](device-link.md).
+
+A successful sign-in at an unlocked screen counts as the fresh unlock that answering over a device link requires (60 seconds).
