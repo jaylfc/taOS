@@ -22,6 +22,7 @@ import signal
 import sys
 
 from .config import BridgeConfig
+from .dedup import SeenGuard
 from .events import map_server_event
 from .kilo_client import KiloClient
 from .taos_client import TaosClient
@@ -33,9 +34,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger("kilo-bridge")
 
-#: Maximum bounded set of processed message ids (dedup guard).
-MAX_SEEN = 1000
-
 
 class KiloBridge:
     """One bridge instance per agent container."""
@@ -46,8 +44,7 @@ class KiloBridge:
                                 max_retries=cfg.max_retries)
         self._kilo = KiloClient(cfg.kilo_url, turn_timeout=cfg.turn_timeout)
         self._sessions: dict[str, str] = {}  # taOS conversation -> kilo session
-        self._seen: set[str] = set()
-        self._seen_order: list[str] = []
+        self._seen = SeenGuard()
 
     # ---------------------------------------------------------------- session
 
@@ -65,14 +62,7 @@ class KiloBridge:
     # ---------------------------------------------------------------- replies
 
     def _mark_seen(self, msg_id: str) -> None:
-        if msg_id in self._seen:
-            return
-        if len(self._seen) >= MAX_SEEN:
-            for old in self._seen_order[: MAX_SEEN // 2]:
-                self._seen.discard(old)
-            self._seen_order = self._seen_order[MAX_SEEN // 2:]
-        self._seen.add(msg_id)
-        self._seen_order.append(msg_id)
+        self._seen.mark(msg_id)
 
     async def _post(self, channel: dict, evt: dict, kind: str, **fields) -> None:
         await self._taos.post_reply(
