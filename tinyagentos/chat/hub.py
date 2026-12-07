@@ -101,6 +101,15 @@ class ChatHub:
             return []
         return sorted(set(owners.values()))
 
+    def connected_user_ids(self) -> list[str]:
+        """Every user id with at least one live socket (taOStalk P1a fanout).
+
+        The unread_tick fanout walks this list and skips users already joined
+        to the channel (their joined sockets get the message frame itself), so
+        background channels update their badges live.
+        """
+        return sorted(uid for uid, sockets in self._user_sockets.items() if sockets)
+
     def _release_ip_slot(self, ws) -> None:
         """Decrement the per-IP counter for *ws*, removing the key when it hits zero.
 

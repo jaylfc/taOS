@@ -4,4 +4,4 @@
 
 ### Changed
 
-- New per-channel notification levels (`all`, `mentions`, `muted`) via `GET/PUT /api/chat/channels/{id}/notification-level`, and connected chat sockets now receive lightweight `unread_tick` frames only for channels they can read.
+- New per-channel notification levels (`all`, `mentions`, `muted`) via `GET/PUT /api/chat/channels/{id}/notification-level`, and connected chat sockets now receive lightweight `unread_tick` frames for channels they can read but are not joined to (background sidebar badges update live; joined sockets already get the message itself).

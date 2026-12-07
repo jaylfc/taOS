@@ -27,7 +27,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
-from taos_test_csrf import csrf_event_hooks
+from taos_test_csrf import arm_test_client, csrf_event_hooks
 
 
 def _make_app(tmp_path):
@@ -360,71 +360,93 @@ def _collect_frames(ws, seconds=3.0):
     return frames
 
 
-@pytest.mark.parametrize("as_member", [True, False])
-def test_unread_tick_only_to_readers(tmp_path, as_member):
-    """unread_tick goes to a socket that can read the channel, never otherwise.
+def test_unread_tick_background_case(tmp_path):
+    """The lead's spec (bus msg 9073): B not joined gets the tick, B joined gets
+    the message and no tick, a user who can't read C gets nothing.
 
-    Driven through the real product path: bob posts a mention over his own WS
-    frame, the server handler fans the tick out; alice's socket (joined before
-    the post) is the only watcher. Membership uses real user ids.
+    The message frame goes to JOINED sockets via broadcast, so the tick's job is
+    the background case: a user connected to /ws/chat but with no socket joined
+    to channel C must get {unread_tick, channel_id: C} when anyone posts in C
+    (their sidebar badge updates live). A joined member already has the message
+    frame and must NOT also get a tick for it. A user who cannot read C gets
+    nothing at all (private channels never leak). Driven through the real product
+    path: dana posts over HTTP, the handler fans the tick out; membership uses
+    real user ids.
     """
     app = _make_app(tmp_path)
     auth = app.state.auth
-    alice = _invite(auth, "alice")
-    bob = _invite(auth, "bob")
-    alice_token = auth.create_session(user_id=alice["id"], long_lived=True)
-    bob_token = auth.create_session(user_id=bob["id"], long_lived=True)
+    dana = _invite(auth, "dana")    # the poster (A)
+    bea = _invite(auth, "bea")      # member, socket JOINED to C
+    erin = _invite(auth, "erin")    # member, socket connected but NOT joined
+    carol = _invite(auth, "carol")  # cannot read the channel
+    dana_token = auth.create_session(user_id=dana["id"], long_lived=True)
+    bea_token = auth.create_session(user_id=bea["id"], long_lived=True)
+    erin_token = auth.create_session(user_id=erin["id"], long_lived=True)
+    carol_token = auth.create_session(user_id=carol["id"], long_lived=True)
 
     with TestClient(app, raise_server_exceptions=False) as c:
+        # CSRF hook so the HTTP post in this test carries a token (the repo's
+        # established pattern; without it the post 403s before the fanout runs).
+        arm_test_client(c)
         # Entering the TestClient context runs the lifespan, which initialises
         # the chat stores on the app's own event loop (no pre-init here: a store
         # opened on another loop breaks aiosqlite's thread affinity). Channel
         # creation goes through the store via the portal on that loop
         # (POST /api/chat/channels is admin-only; the sockets are regular users).
+        # bea and erin are members; dana posts without joining (the HTTP route
+        # checks membership only for device bearers); carol is in neither list.
         async def _mk():
-            members = ["user", bob["id"]]
-            if as_member:
-                members.append(alice["id"])
             ch = await app.state.chat_channels.create_channel(
                 name="g", type="group", description="", topic="",
-                members=members, created_by="user",
+                members=["user", bea["id"], erin["id"]], created_by="user",
             )
             return ch["id"]
         ch_id = c.portal.call(_mk)
 
-        # alice connects and joins FIRST (cookie per-connection via headers,
-        # the pattern tests/test_console_hardening.py uses), so the tick fires
-        # while her socket is connected.
-        with c.websocket_connect(
-            "/ws/chat", headers={"cookie": f"taos_session={alice_token}"}
-        ) as aws:
-            aws.send_json({"type": "join", "channel_id": ch_id})
-
-            # bob (a member either way) posts a mention of alice over his own
-            # WS frame: the real handler path (store write + broadcast + tick).
-            with c.websocket_connect(
-                "/ws/chat", headers={"cookie": f"taos_session={bob_token}"}
-            ) as bws:
+        # Four live sockets, each with its own session cookie per-connection
+        # (the pattern tests/test_console_hardening.py uses). Only bea's socket
+        # joins the channel; the others stay connected but unjoined.
+        with c.websocket_connect("/ws/chat", headers={"cookie": f"taos_session={dana_token}"}) as dws:
+            with c.websocket_connect("/ws/chat", headers={"cookie": f"taos_session={bea_token}"}) as bws:
                 bws.send_json({"type": "join", "channel_id": ch_id})
-                bws.send_json({
-                    "type": "message", "channel_id": ch_id,
-                    "content": "hello @alice",
-                })
-                # drain bob's frames until his own message echo lands (bounded:
-                # the broadcast to joined sockets is guaranteed).
-                echo = False
-                for frame in _collect_frames(bws, seconds=2.0):
-                    if frame.get("type") == "message":
-                        echo = True
-                        break
-                assert echo, "bob never got his message echo: frames seen"
+                with c.websocket_connect("/ws/chat", headers={"cookie": f"taos_session={erin_token}"}) as eks:
+                    with c.websocket_connect("/ws/chat", headers={"cookie": f"taos_session={carol_token}"}) as cws:
+                        # dana posts over HTTP with her session cookie on the
+                        # client jar (the WS sockets carry per-connection header
+                        # cookies); the mention targets erin, so her background
+                        # tick carries mention=True.
+                        c.cookies.set("taos_session", dana_token)
+                        r = c.post(
+                            "/api/chat/messages",
+                            json={"channel_id": ch_id, "content": "hello @erin"},
+                        )
+                        assert r.status_code == 200, r.text
 
-            frames = _collect_frames(aws, seconds=3.0)
-            ticks = [f for f in frames if f.get("type") == "unread_tick"]
-            if as_member:
-                assert ticks, f"member socket never received unread_tick: {frames}"
-                tick = ticks[0]
-                assert tick.get("channel_id") == ch_id, tick
-                assert "mention" in tick, tick
-            else:
-                assert not ticks, f"non-member socket leaked unread_tick: {frames}"
+                        # erin: connected but NOT joined -> exactly the tick.
+                        # (Checked first: this is the lead's core complaint -
+                        # the background case never fired in the old fanout.)
+                        e_frames = _collect_frames(eks, seconds=3.0)
+                        e_ticks = [f for f in e_frames if f.get("type") == "unread_tick"]
+                        assert e_ticks, f"background socket never got unread_tick: {e_frames}"
+                        assert e_ticks[0].get("channel_id") == ch_id, e_ticks[0]
+                        assert e_ticks[0].get("mention") is True, e_ticks[0]
+
+                        # bea: joined, so she gets her message echo and NO tick.
+                        b_frames = _collect_frames(bws, seconds=2.0)
+                        assert any(
+                            f.get("type") == "message" for f in b_frames
+                        ), f"bea (joined) never got the message: {b_frames}"
+                        assert not any(
+                            f.get("type") == "unread_tick" for f in b_frames
+                        ), f"bea (joined) leaked a tick: {b_frames}"
+
+                        # dana: connected, not a member, but the poster is
+                        # skipped; she must not get a tick for her own message.
+                        d_frames = _collect_frames(dws, seconds=2.0)
+                        assert not any(
+                            f.get("type") == "unread_tick" for f in d_frames
+                        ), f"poster leaked a tick for her own message: {d_frames}"
+
+                        # carol: cannot read the channel -> silence (bounded wait).
+                        c_frames = _collect_frames(cws, seconds=2.0)
+                        assert not c_frames, f"non-reader leaked frames: {c_frames}"

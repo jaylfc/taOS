@@ -182,31 +182,40 @@ async def _beads_on_chat_message(app, channel: dict, message: dict) -> None:
 
 
 def _user_can_read_channel(channel: dict, user_id: str, is_admin: bool = False) -> bool:
-    """Per-user mirror of caller_can_read_channel for background fanout (taOStalk P1a).
+    """Shared channel-read rule (taOStalk P1a): one implementation, two callers.
 
-    Same rules, parameterised by user id instead of request.state: admins,
-    listed members, and the registry owner of a legacy "user"-membered DM.
+    ``caller_can_read_channel`` (request-based) and the background unread_tick
+    fanout (user-id-based) both delegate here, so the membership and legacy-DM
+    owner rules cannot drift between the HTTP path and the tick path.
+
+    ``user_id`` may be ``None``/empty (an id-less caller): only admins and the
+    legacy ``"user"`` member token pass for such callers.
     """
     if is_admin:
         return True
     members = [str(m) for m in (channel.get("members") or [])]
-    if str(user_id) in members:
+    if user_id is not None and str(user_id) in members:
         return True
+    # An agent DM lists the literal "user" as a member; the agent's registry
+    # owner is recorded on the channel (migrations/agent_dm_owner.py).
     owner = (channel.get("settings") or {}).get("owner_user_id")
     return bool(owner) and "user" in members and str(owner) == str(user_id)
 
 
 async def _fan_out_unread_tick(app, channel_id: str, message: dict) -> None:
-    """Emit lightweight unread_tick frames to user sockets that can read the channel.
+    """Emit lightweight unread_tick frames to BACKGROUND readers of *channel_id*.
 
-    Background, best-effort: never raises into the message path. A socket
-    whose user cannot read the channel (private channels) gets nothing, so
-    the frame never leaks channel existence or content. ``mention`` is True
-    when the new message @-mentions that user.
+    Background, best-effort: never raises into the message path. A user whose
+    socket is JOINED to the channel already receives the message frame via the
+    hub broadcast and is skipped; the tick exists for users who are connected
+    but not joined (background sidebar channels), so their badges update live.
+    A user who cannot read the channel (private channels) gets nothing, so the
+    frame never leaks channel existence or content. ``mention`` is True when
+    the new message @-mentions that user.
 
-    Only users whose read cursor is behind the new message get a tick: the
-    frame means "something newer than what you have read", so the author
-    (whose own message just landed) and anyone already caught up are silent.
+    The author of the message is skipped (their own post is not news to them),
+    and so is anyone whose read cursor is already past the new message: the
+    frame means "something newer than what you have read".
     """
     ch_store = getattr(app.state, "chat_channels", None)
     hub = getattr(app.state, "chat_hub", None)
@@ -220,7 +229,10 @@ async def _fan_out_unread_tick(app, channel_id: str, message: dict) -> None:
         created_at = float(message.get("created_at") or 0.0)
         author_id = str(message.get("author_id") or "")
         auth = getattr(app.state, "auth", None)
-        for uid in hub.channel_owner_ids(channel_id):
+        joined = set(hub.channel_owner_ids(channel_id))
+        for uid in hub.connected_user_ids():
+            if uid in joined:
+                continue  # joined sockets get the message frame itself
             if uid == author_id:
                 continue
             is_admin = False
@@ -721,7 +733,9 @@ def caller_can_read_channel(request: Request, channel: dict) -> bool:
     """True for an admin, the host local token, or a listed channel member.
 
     Membership compares ``str(user_id)`` against ``channel['members']``, the
-    same comparison post_message uses for device bearers.
+    same comparison post_message uses for device bearers. The user/member/owner
+    portion delegates to ``_user_can_read_channel``, so the HTTP path and the
+    background unread_tick fanout share ONE rule and cannot drift.
     """
     if getattr(request.state, "is_admin", False):
         return True
@@ -735,12 +749,7 @@ def caller_can_read_channel(request: Request, channel: dict) -> bool:
     uid = getattr(request.state, "user_id", None)
     if not uid:
         return False
-    if str(uid) in members:
-        return True
-    # An agent DM lists the literal "user" as a member; the agent's registry
-    # owner is recorded on the channel (migrations/agent_dm_owner.py).
-    owner = (channel.get("settings") or {}).get("owner_user_id")
-    return bool(owner) and "user" in members and str(owner) == str(uid)
+    return _user_can_read_channel(channel, uid)
 
 
 def channel_read_denied(request: Request, channel: dict) -> JSONResponse | None:
