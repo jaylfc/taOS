@@ -165,14 +165,21 @@ Item {
         if (!root.auth || root.authBusy || pin.length === 0) return
         root.authBusy = true
         root.pinMessage = ""
+        pad.clear()                               // the digits leave the pad as they go to respond()
         root.auth.startAuthenticating()
         root.auth.respond(pin)
     }
+    // Every exit from an attempt other than success and failure (those clear the pad in their handlers):
+    // the greeter hiding or the screen turning off. The PIN is dropped and the keypad closed.
+    property int appState: Qt.application.state
+    onAppStateChanged: { if (appState !== Qt.ApplicationActive) root.closeKeypad() }
+    onVisibleChanged: { if (!visible) root.closeKeypad() }
     Connections {
         target: root.auth
         ignoreUnknownSignals: true
         function onSucceeded() {
             root.authBusy = false
+            pad.clear()
             root._unlocked = true
             if (root.quitOnUnlock) Qt.quit()
         }

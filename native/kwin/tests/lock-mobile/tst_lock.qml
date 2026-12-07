@@ -204,6 +204,113 @@ TestCase {
         compare(l.auth.responds().length, 0)
     }
 
+    // ---- the PIN never outlives an attempt; one respond() per attempt; only success unlocks -------------------------
+    function submitted(l, digits) {          // open, type, tap Unlock: the attempt is now in flight
+        l.openKeypad(); press(l, digits); mouseClick(one(l, "key-submit"))
+        compare(l.authBusy, true)
+    }
+    function test_pin_is_cleared_from_the_pad_when_it_is_handed_to_respond() {
+        var l = make({})
+        submitted(l, "4826")
+        compare(l.auth.responds()[0], "4826")
+        compare(one(l, "keypad").pin, "")
+        compare(l.authBusy, true)
+    }
+    function test_pin_is_cleared_when_the_authenticator_succeeds() {
+        var l = make({})
+        submitted(l, "4826")
+        one(l, "keypad").pin = "7777"             // whatever is on the pad at the moment of success
+        l.auth.succeeded()
+        compare(one(l, "keypad").pin, "")
+        compare(l.authBusy, false)
+        compare(l.unlocked, true)
+    }
+    function test_pin_is_cleared_when_the_authenticator_fails() {
+        var l = make({})
+        submitted(l, "4826")
+        one(l, "keypad").pin = "7777"
+        l.auth.failed(0)
+        compare(one(l, "keypad").pin, "")
+        compare(l.authBusy, false)
+    }
+    function test_pin_is_cleared_when_the_keypad_is_cancelled() {
+        var l = make({})
+        l.openKeypad(); press(l, "4826")
+        compare(one(l, "keypad").pin, "4826")
+        mouseClick(one(l, "key-cancel"))
+        compare(one(l, "keypad").pin, "")
+        compare(l.keypadOpen, false)
+    }
+    function test_pin_is_cleared_and_the_keypad_closed_when_the_greeter_hides() {
+        var l = make({})
+        submitted(l, "4826")
+        one(l, "keypad").pin = "7777"
+        l.visible = false
+        compare(one(l, "keypad").pin, "")
+        compare(l.keypadOpen, false)
+        compare(l.authBusy, false)
+        compare(l.unlocked, false)
+        l.visible = true
+        l.openKeypad(); press(l, "12")           // a fresh attempt works after the reset
+        compare(one(l, "keypad").pin, "12")
+    }
+    function test_pin_is_cleared_and_the_keypad_closed_when_the_app_leaves_active() {
+        var l = make({})
+        l.appState = Qt.ApplicationActive
+        l.openKeypad(); press(l, "4826")
+        compare(one(l, "keypad").pin, "4826")
+        l.appState = Qt.ApplicationInactive
+        compare(one(l, "keypad").pin, "")
+        compare(l.keypadOpen, false)
+        compare(l.authBusy, false)
+        compare(l.unlocked, false)
+    }
+    function test_a_second_unlock_tap_while_busy_does_not_call_respond_again() {
+        var l = make({})
+        l.openKeypad(); press(l, "4826")
+        mouseClick(one(l, "key-submit"))
+        mouseClick(one(l, "key-submit"))
+        compare(l.auth.responds().length, 1)
+        l.submitPin("4826")                       // and the root guard on its own, past the pad's
+        l.submitPin("4826")
+        compare(l.auth.responds().length, 1)
+        l.auth.failed(0)                          // control: once the attempt ends a new one is accepted
+        l.submitPin("1111")
+        compare(l.auth.responds().length, 2)
+        compare(l.auth.responds()[1], "1111")
+    }
+    function test_nothing_but_succeeded_unlocks_failed_wrong_pin() {
+        var l = make({}); l.openKeypad(); l.auth.failed(0)
+        compare(l.unlocked, false)
+        l.auth.succeeded(); compare(l.unlocked, true)       // control: the stub is live
+    }
+    function test_nothing_but_succeeded_unlocks_failed_other_kinds() {
+        var l = make({}); l.openKeypad()
+        l.auth.failed(1); compare(l.unlocked, false)
+        l.auth.failed(2); compare(l.unlocked, false)
+        l.auth.failed(7); compare(l.unlocked, false)
+        l.auth.succeeded(); compare(l.unlocked, true)
+    }
+    function test_nothing_but_succeeded_unlocks_message_changes() {
+        var l = make({}); l.openKeypad()
+        l.auth.errorMessage = "Authentication error"; compare(l.unlocked, false)
+        l.auth.infoMessage = "Place your finger on the reader"; compare(l.unlocked, false)
+        l.auth.succeeded(); compare(l.unlocked, true)
+    }
+    function test_nothing_but_succeeded_unlocks_failed_data_fetches() {
+        var routes = ["widgets", "weather", "notifications", "stats", "torch"]
+        var modes = ["500", "500body", "garbage", "timeout"]
+        var l = make({})
+        for (var m = 0; m < modes.length; m++) {
+            for (var i = 0; i < routes.length; i++) mode(routes[i], modes[m])
+            l.currentView = "stats"
+            l.refreshAll(); wait(modes[m] === "timeout" ? 700 : 300)
+            compare(l.unlocked, false)
+        }
+        verify(log().length >= 5, "the stub was reached")
+        l.auth.succeeded(); compare(l.unlocked, true)
+    }
+
     // ---- gestures (latched where the touch STARTS) ----------------------------------------------------------------
     function test_gesture_long_drag_that_starts_in_the_feed_does_not_open_the_keypad() {
         var l = make({}); l.refreshAgents()
