@@ -1,43 +1,43 @@
 {
   "id": "graphite",
   "name": "Graphite",
-  "description": "Neutral graphite with a monochrome accent. The taOS default.",
+  "description": "Neutral graphite with a cool blue accent. The taOS default.",
   "variants": [
     "dark",
     "light"
   ],
   "swatches": {
     "dark": [
-      "#0B0B0C",
-      "#131314",
-      "#F4F4F5"
+      "#181A1F",
+      "#21242B",
+      "#6EA8FE"
     ],
     "light": [
       "#EBEBEC",
       "#F5F5F6",
-      "#161617"
+      "#1F5FD1"
     ]
   },
   "colors": {
     "dark": {
-      "ground": "#0B0B0C",
-      "surface": "#131314",
-      "raised": "#1A1A1C",
+      "ground": "#181A1F",
+      "surface": "#21242B",
+      "raised": "#2A2E37",
       "stroke": "#FFFFFF14",
       "hairline": "#FFFFFF14",
-      "text": "#EDEDEE",
-      "textSecondary": "#A3A3A8",
-      "textTertiary": "#8F8F94",
-      "accent": "#F4F4F5",
-      "accentText": "#0B0B0C",
-      "warning": "#D1A257",
-      "danger": "#E0786F",
-      "ok": "#6FBF8E",
-      "series1": "#F4F4F5B3",
-      "series2": "#F4F4F559",
-      "selection": "#FFFFFF1A",
-      "focusRing": "#F4F4F5",
-      "live": "#F4F4F5",
+      "text": "#ECEEF2",
+      "textSecondary": "#A6ACB8",
+      "textTertiary": "#89909E",
+      "accent": "#6EA8FE",
+      "accentText": "#111318",
+      "warning": "#E2B15B",
+      "danger": "#EB7B73",
+      "ok": "#62C58E",
+      "series1": "#ECEEF2B3",
+      "series2": "#ECEEF259",
+      "selection": "#6EA8FE29",
+      "focusRing": "#6EA8FE",
+      "live": "#6EA8FE",
       "track": "#FFFFFF14",
       "scrollbar": "#FFFFFF38"
     },
@@ -50,16 +50,16 @@
       "text": "#161617",
       "textSecondary": "#55555A",
       "textTertiary": "#606065",
-      "accent": "#161617",
+      "accent": "#1F5FD1",
       "accentText": "#F5F5F6",
       "warning": "#8A5E00",
       "danger": "#B3392F",
       "ok": "#2B7650",
       "series1": "#161617B3",
       "series2": "#16161759",
-      "selection": "#0000000F",
-      "focusRing": "#161617",
-      "live": "#161617",
+      "selection": "#1F5FD11A",
+      "focusRing": "#1F5FD1",
+      "live": "#1F5FD1",
       "track": "#0000000F",
       "scrollbar": "#00000038"
     }

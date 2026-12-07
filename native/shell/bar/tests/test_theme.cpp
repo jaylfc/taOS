@@ -12,7 +12,10 @@ private slots:
         Theme t;
         QVERIFY(t.load("graphite", "dark", {}, kBuiltin, false));
         QCOMPARE(t.variant(), QStringLiteral("dark"));
-        QCOMPARE(t.ground().name().toUpper(), QStringLiteral("#0B0B0C"));
+        QCOMPARE(t.ground().name().toUpper(), QStringLiteral("#181A1F"));
+        QCOMPARE(t.surface().name().toUpper(), QStringLiteral("#21242B"));
+        QCOMPARE(t.raised().name().toUpper(), QStringLiteral("#2A2E37"));
+        QCOMPARE(t.text().name().toUpper(), QStringLiteral("#ECEEF2"));
         QCOMPARE(t.barBackground().alpha(), 184);  // 72% of 255
         QVERIFY(!t.reduceMotion());
     }

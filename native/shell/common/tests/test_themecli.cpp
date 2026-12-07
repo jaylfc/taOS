@@ -26,6 +26,7 @@ private slots:
         QCOMPARE(run({"list"}, &o, &e), 0);
         QVERIFY(o.contains("graphite-ice"));
         QVERIFY(o.contains("Graphite + Ice"));
+        QVERIFY(o.contains("Graphite Mono"));
         QVERIFY(o.contains("Warm Graphite"));
         QVERIFY(!o.contains("taos-default"));
         QVERIFY(o.startsWith("* graphite "));  // the default is marked current
@@ -35,9 +36,11 @@ private slots:
         QString o, e;
         QCOMPARE(run({"list", "--json"}, &o, &e), 0);
         const QJsonObject r = QJsonDocument::fromJson(o.toUtf8()).object();
-        QCOMPARE(r["themes"].toArray().size(), 3);
+        QCOMPARE(r["themes"].toArray().size(), 4);
         const QJsonObject t1 = r["themes"].toArray()[1].toObject();
         QCOMPARE(t1["id"].toString(), QStringLiteral("graphite-ice"));
+        const QJsonObject t2 = r["themes"].toArray()[2].toObject();
+        QCOMPARE(t2["id"].toString(), QStringLiteral("graphite-mono"));
         QCOMPARE(t1["swatches"].toObject()["dark"].toArray().size(), 3);
         QCOMPARE(r["current"].toObject()["theme"].toString(), QStringLiteral("graphite"));
         QVERIFY(r["refused"].toArray().isEmpty());
@@ -78,11 +81,11 @@ private slots:
         QCOMPARE(run({"export", "foot"}, &o, &e), 0);
         QVERIFY2(o.contains("[csd]\npreferred=server\n"), "foot asks for the compositor's title bar (taos-frame draws the buttons)");
         QVERIFY(!o.contains("preferred=client"));
-        QVERIFY(o.contains("\ncolor=ff131314\n"));          // graphite dark: the surface token
+        QVERIFY(o.contains("\ncolor=ff21242b\n"));          // graphite dark: the surface token
         QVERIFY(o.contains("\nbutton-close-color=ffe0786f\n"));   // the danger token
         QCOMPARE(run({"set", "graphite-ice", "--mode", "light"}, &o, &e), 0);
         QCOMPARE(run({"export", "foot"}, &o, &e), 0);
-        QVERIFY(!o.contains("color=ff131314"));                // follows the theme and mode
+        QVERIFY(!o.contains("color=ff21242b"));                // follows the theme and mode
         QCOMPARE(run({"export", "nothing"}, &o, &e), 2);
     }
     void getAndSet() {
