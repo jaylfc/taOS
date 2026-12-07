@@ -20,6 +20,12 @@ f	644	decoration/taos/metadata.json	share/kwin/decorations/taos/metadata.json
 f	644	decoration/taos/contents/ui/main.qml	share/kwin/decorations/taos/contents/ui/main.qml
 f	644	lock/org.kde.plasma.desktop/metadata.json	share/plasma/shells/org.kde.plasma.desktop/metadata.json
 f	644	lock/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml	share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml
+f	644	lock/mobile/org.taos.mobileshell/metadata.json	share/plasma/shells/org.taos.mobileshell/metadata.json
+f	644	lock/mobile/org.taos.mobileshell/contents/lockscreen/LockScreen.qml	share/plasma/shells/org.taos.mobileshell/contents/lockscreen/LockScreen.qml
+f	644	lock/mobile/org.taos.mobileshell/contents/lockscreen/Keypad.qml	share/plasma/shells/org.taos.mobileshell/contents/lockscreen/Keypad.qml
+f	644	lock/mobile/org.taos.mobileshell/contents/lockscreen/Glyph.qml	share/plasma/shells/org.taos.mobileshell/contents/lockscreen/Glyph.qml
+f	644	lock/mobile/org.taos.mobileshell/contents/lockscreen/icons.js	share/plasma/shells/org.taos.mobileshell/contents/lockscreen/icons.js
+f	644	profiles/mobile/plasmashellrc	share/profiles/mobile/plasmashellrc
 f	644	grants/applications.menu	etc/xdg/menus/applications.menu
 f	644	grants/org.kde.spectacle.desktop	share/kglobalaccel/org.kde.spectacle.desktop
 f	644	grants/spectaclerc	share/defaults/spectaclerc
