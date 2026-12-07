@@ -7,7 +7,8 @@
 bool DockItem::operator==(const DockItem &o) const {
     return kind == o.kind && key == o.key && desktopId == o.desktopId && name == o.name && icon == o.icon && title == o.title
         && pinned == o.pinned && running == o.running && focused == o.focused && launching == o.launching
-        && canNewWindow == o.canNewWindow && windows == o.windows && minimisedCount == o.minimisedCount && windowId == o.windowId;
+        && canNewWindow == o.canNewWindow && windows == o.windows && minimisedCount == o.minimisedCount && windowId == o.windowId
+        && location == o.location;
 }
 
 DockModel::DockModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -49,15 +50,26 @@ QVector<int> DockModel::mruOf(const DockItem &it) const {
 }
 
 void DockModel::rebuild() {
-    // Group windows by application.
-    struct Group { QVector<WindowInfo> w; QString appId; const DesktopEntry *e = nullptr; };
+    // Group windows by application identity (taosAppId / desktop file id).
+    // Location is tracked per-group but the icon represents the app as a whole.
+    struct Group { QVector<WindowInfo> w; QString appId; QString location; const DesktopEntry *e = nullptr; };
     QMap<QString, Group> groups;
     for (const WindowInfo &w : std::as_const(m_windows)) {
         const DesktopEntry *e = m_idx ? m_idx->matchWindow(w.appId) : nullptr;
-        const QString key = e ? e->id : QStringLiteral("app:") + w.appId.toLower();
+        QString key;
+        QString loc;
+        if (e) {
+            // Use the entry's own location to identify the group.
+            // If the entry has a location, key is just the id; locations are collected separately.
+            key = e->id;
+            loc = e->location;
+        } else {
+            key = QStringLiteral("app:%1").arg(w.appId.toLower());
+        }
         Group &g = groups[key];
-        if (g.w.isEmpty()) { g.appId = w.appId; g.e = e; }
+        if (g.w.isEmpty()) { g.appId = key; g.e = e; }
         g.w << w;
+        if (!loc.isEmpty() && !g.location.contains(loc)) g.location += (g.location.isEmpty() ? QString() : QStringLiteral(" ")) + loc;
     }
     auto fill = [&](DockItem &it, const Group *g) {
         if (!g) return;
@@ -82,6 +94,18 @@ void DockModel::rebuild() {
         it.icon = e->icon;
         it.pinned = true;
         it.canNewWindow = e->newWindowAction() || !e->singleMainWindow;
+        // Collect all locations for this app across all groups.
+        QString allLoc;
+        for (auto gg = groups.constBegin(); gg != groups.constEnd(); ++gg) {
+            if (gg->appId == e->id && gg.location.isEmpty()) {
+                // first location wins as the displayed one
+                if (allLoc.isEmpty()) allLoc = gg->location;
+            } else if (gg->appId == e->id && !gg->location.isEmpty()) {
+                if (allLoc.isEmpty()) allLoc = gg->location;
+                else allLoc += QStringLiteral(" ") + gg->location;
+            }
+        }
+        it.location = allLoc;
         fill(it, groups.contains(e->id) ? &groups[e->id] : nullptr);
         out << it;
     }
@@ -99,6 +123,17 @@ void DockModel::rebuild() {
             it.name = g->appId;
             it.icon = g->appId;
         }
+        // Collect locations for extra groups too
+        QString allLoc;
+        for (auto gg = groups.constBegin(); gg != groups.constEnd(); ++gg) {
+            if (gg->appId == g->appId && gg.location.isEmpty()) {
+                if (allLoc.isEmpty()) allLoc = gg->location;
+            } else if (gg->appId == g->appId && !gg->location.isEmpty()) {
+                if (allLoc.isEmpty()) allLoc = gg->location;
+                else allLoc += QStringLiteral(" ") + gg->location;
+            }
+        }
+        it.location = allLoc;
         fill(it, &*g);
         extra << it;
     }
@@ -207,6 +242,7 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     case WindowCountRole: return it.windows.size();
     case MinimisedCountRole: return it.minimisedCount;
     case AccessibleRole: return accessibleName(it);
+    case LocationRole: return it.location;
     case TooltipRole: return it.kind == DockItem::Minimised ? (it.title.isEmpty() ? it.name : it.title) : it.name;
     case WindowIdRole: return it.windowId;
     case TitleRole: return it.title;
@@ -218,7 +254,7 @@ QHash<int, QByteArray> DockModel::roleNames() const {
     return {{KindRole, "kind"}, {KeyRole, "key"}, {NameRole, "name"}, {IconRole, "icon"}, {PinnedRole, "pinned"},
             {RunningRole, "running"}, {FocusedRole, "focused"}, {LaunchingRole, "launching"},
             {WindowCountRole, "windowCount"}, {MinimisedCountRole, "minimisedCount"}, {AccessibleRole, "accessibleText"},
-            {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}};
+            {LocationRole, "location"}, {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}};
 }
 
 DockAction DockModel::primaryAction(int row) const {
@@ -367,6 +403,42 @@ QVector<DockMenuRow> DockModel::menuFor(int row) const {
             if (e && e->newWindowAction()) rows << entry(QStringLiteral("new-window"), QStringLiteral("New window"));
             if (it.pinned) rows << entry(QStringLiteral("unpin"), QStringLiteral("Remove from Dock"));
             else rows << entry(QStringLiteral("pin"), QStringLiteral("Keep in Dock"), !it.desktopId.isEmpty());
+            // 'Open from' submenu with every location
+            if (!it.location.isEmpty()) {
+                rows << sep();
+                rows << entry(QStringLiteral("open-from"), QStringLiteral("Open from"));
+                DockMenuRow &openFrom = rows.last();
+                openFrom.children << sep();
+                // Collect unique locations from windows
+                QStringList locs;
+                QStringList seen;
+                for (int id : it.windows) {
+                    const WindowInfo *w = window(id);
+                    if (w && !w->appId.isEmpty()) {
+                        const DesktopEntry *we = m_idx ? m_idx->matchWindow(w->appId) : nullptr;
+                        if (we && !we->location.isEmpty() && !seen.contains(we->location)) {
+                            seen << we->location;
+                            locs << we->location;
+                        }
+                    }
+                }
+                // Also add from the item's collected location
+                if (!locs.contains(it.location.section(' ', 0, 0))) {
+                    locs << it.location.section(' ', 0, 0);
+                }
+                for (const QString &l : locs) {
+                    DockMenuRow r = entry(QStringLiteral("open-from-%1").arg(l), QStringLiteral("Open from %1").arg(l));
+                    r.accessible = QStringLiteral("Open from %1").arg(l);
+                    r.id = QStringLiteral("open-from-%1").arg(l);
+                    openFrom.children << r;
+                }
+            }
+            // 'Show in Cluster' item (when Cluster app exists)
+            if (it.appId == QStringLiteral("cluster") || it.name == QStringLiteral("Cluster")) {
+                rows << sep();
+                rows << entry(QStringLiteral("show-in-cluster"), QStringLiteral("Show in Cluster"));
+                rows.last().accessible = QStringLiteral("Show in Cluster");
+            }
             if (it.windows.size() > 1) {
                 rows << entry(QStringLiteral("quit"), QStringLiteral("Close all (%1 windows)").arg(it.windows.size()), true, true);
                 rows.last().accessible = QStringLiteral("Close all windows of ") + it.name;

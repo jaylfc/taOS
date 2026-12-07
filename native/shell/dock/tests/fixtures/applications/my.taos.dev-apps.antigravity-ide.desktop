@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Antigravity IDE
+GenericName=Integrated Development Environment
+Icon=antigravity
+Exec=antigravity-ide %u
+Categories=Development;IDE;
+X-taOS-AppId=antigravity-ide
+X-taOS-AppGroup=Antigravity
+X-taOS-ContainerApp=antigravity-ide
+X-taOS-Location=dev-apps

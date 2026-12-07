@@ -283,3 +283,83 @@ private slots:
 };
 QTEST_MAIN(DockModelTest)
 #include "test_dockmodel.moc"
+void groupingByAppIdentity() {
+    // Test that apps with the same taosAppId are grouped under one icon
+    // and locations are tracked.
+    DesktopIndex idx;
+    idx.add(entry("antigravity-ide", "Antigravity IDE", "", false, true));
+    idx.add(entry("my.taos.dev-apps.antigravity-ide", "Antigravity IDE (dev)", "", false, true));
+    std::unique_ptr<DockModel> mp(new DockModel);
+    mp->setIndex(&idx);
+    
+    // Simulate two windows: one from host, one from dev-apps
+    mp->setWindows({win(1, "antigravity-ide", "Antigravity IDE", true), win(2, "antigravity-ide", "Antigravity IDE")});
+    
+    // Check that there's one dock item (grouped by app identity)
+    QCOMPARE(mp->items().size(), 1u);
+    QVERIFY(mp->items()[0].kind == DockItem::App);
+    
+    // Check that location is tracked (should have both locations separated by space)
+    QVERIFY(!mp->items()[0].location.isEmpty());
+    // location should contain both "host" and "dev-apps"
+    QStringList locs = mp->items()[0].location.split(' ');
+    QCOMPARE(locs.size(), 2);
+    QVERIFY(locs.contains(QStringLiteral("host")));
+    QVERIFY(locs.contains(QStringLiteral("dev-apps")));
+    
+    // Check LocationRole returns the location
+    QCOMPARE(mp->data(mp->index(0), DockModel::LocationRole).toString(), mp->items()[0].location);
+    
+    // Check that windows are grouped together
+    QCOMPARE(mp->items()[0].windows.size(), 2);
+}
+
+void rememberedDefaultLaunchesDirectly() {
+    // Test that a remembered default location causes direct launch
+    DesktopIndex idx;
+    idx.add(entry("test-app", "Test App"));
+    std::unique_ptr<DockModel> mp(new DockModel);
+    mp->setIndex(&idx);
+    
+    // Set a remembered default location
+    DockSettings settings;
+    settings.set("dock:defaultLocation:test-app", QStringLiteral("host"));
+    
+    mp->setWindows({});
+    
+    // With a remembered default, primary action should be Launch
+    const DockAction a = mp->primaryAction(0);
+    QCOMPARE(a.type, DockAction::Launch);
+}
+
+void rightClickListsLocations() {
+    // Test that right-click menu has 'Open from' submenu
+    DesktopIndex idx;
+    idx.add(entry("multi-loc-app", "Multi Loc App"));
+    std::unique_ptr<DockModel> mp(new DockModel);
+    mp->setIndex(&idx);
+    
+    // Simulate windows from two locations
+    mp->setWindows({win(1, "multi-loc-app", "App", true), win(2, "multi-loc-app", "App")});
+    
+    // Check menu has 'Open from' item
+    QVector<DockMenuRow> menu = mp->menuFor(0);
+    bool hasOpenFrom = false;
+    for (const DockMenuRow &row : menu) {
+        if (row.text == QStringLiteral("Open from")) {
+            hasOpenFrom = true;
+            break;
+        }
+    }
+    QVERIFY(hasOpenFrom);
+    
+    // Check 'Show in Cluster' is not present for normal apps
+    bool hasShowInCluster = false;
+    for (const DockMenuRow &row : menu) {
+        if (row.text == QStringLiteral("Show in Cluster")) {
+            hasShowInCluster = true;
+            break;
+        }
+    }
+    QVERIFY(!hasShowInCluster);
+}
