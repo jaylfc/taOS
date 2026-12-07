@@ -168,16 +168,6 @@ supervise() {
         child=""
         rm -f "$STATE_DIR/$name.pid"
         [ "$stopping" -eq 1 ] && break
-        if [ "$rc" -eq 0 ]; then
-            case " $ONESHOT " in
-                *" $name "*)
-                    log "$name exited cleanly; not restarting"
-                    break ;;
-                *)
-                    # clean exit for a non‑ONESHOT component: fall through to restart
-                    ;;
-            esac
-        fi
         now=$(date +%s)
         [ $((now - started)) -ge "$HEALTHY_AFTER" ] && { idx=0; fails=""; }
         keep=""
