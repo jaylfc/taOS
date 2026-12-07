@@ -215,7 +215,7 @@ class TestRootLoggerRestoredBetweenTests:
         """The _restore_root_logger autouse fixture is present in fixturenames."""
         assert "_restore_root_logger" in request.fixturenames
 
-    def test_root_logger_state_restored_after_create_app(self, tmp_data_dir):
+    def test_root_logger_state_restored_after_create_app(self, tmp_data_dir, save_root_logger_state, restore_root_logger_state):
         """Root logger level and handlers are restored after create_app() runs.
 
         This test is self-contained and order-independent: it snapshots the
@@ -223,12 +223,11 @@ class TestRootLoggerRestoredBetweenTests:
         then calls the same restore helper the fixture uses, and asserts the
         state matches the snapshot.
         """
-        from tests.conftest import _save_root_logger_state, _restore_root_logger_state
         from tinyagentos.app import create_app
 
         root = logging.getLogger()
         # Snapshot state before any mutation
-        before_state = _save_root_logger_state()
+        before_state = save_root_logger_state()
         before_level, before_handlers = before_state
 
         # Call create_app which will set root level to INFO
@@ -238,21 +237,19 @@ class TestRootLoggerRestoredBetweenTests:
         assert root.level == logging.INFO
 
         # Restore using the same helper the fixture uses
-        _restore_root_logger_state(before_state)
+        restore_root_logger_state(before_state)
 
         # Assert level and handlers match the snapshot
         assert root.level == before_level, f"Expected level {before_level}, got {root.level}"
         assert list(root.handlers) == before_handlers, f"Handlers mismatch: {root.handlers} != {before_handlers}"
 
-    def test_restore_clears_child_logger_level_cache(self):
+    def test_restore_clears_child_logger_level_cache(self, save_root_logger_state, restore_root_logger_state):
         """Restoring root level with setLevel() clears child logger isEnabledFor cache.
 
         When root is INFO, a child logger caches isEnabledFor(INFO) == True.
         After restoring root to WARNING via setLevel(), the child's cache
         must be invalidated so isEnabledFor(INFO) returns False.
         """
-        from tests.conftest import _save_root_logger_state, _restore_root_logger_state
-
         root = logging.getLogger()
         # Ensure root starts at INFO so child caches INFO as enabled
         root.setLevel(logging.INFO)
@@ -262,13 +259,13 @@ class TestRootLoggerRestoredBetweenTests:
         assert child.isEnabledFor(logging.INFO) is True, "Child should have INFO enabled when root is INFO"
 
         # Snapshot state (root at INFO)
-        state_at_info = _save_root_logger_state()
+        state_at_info = save_root_logger_state()
 
         # Change root to WARNING and restore back to the saved state (INFO)
         # This simulates what happens when a test runs with root at WARNING,
         # create_app sets it to INFO, then fixture restores to WARNING
         root.setLevel(logging.WARNING)
-        _restore_root_logger_state(state_at_info)
+        restore_root_logger_state(state_at_info)
 
         # Root should be back at INFO
         assert root.level == logging.INFO
@@ -279,14 +276,14 @@ class TestRootLoggerRestoredBetweenTests:
         assert child.isEnabledFor(logging.INFO) is False, "Child should have INFO disabled when root is WARNING"
 
         # Snapshot state at WARNING
-        state_at_warning = _save_root_logger_state()
+        state_at_warning = save_root_logger_state()
 
         # Change root to INFO (simulating create_app)
         root.setLevel(logging.INFO)
         assert child.isEnabledFor(logging.INFO) is True, "Child should have INFO enabled when root is INFO"
 
         # Restore to WARNING using the helper (uses setLevel)
-        _restore_root_logger_state(state_at_warning)
+        restore_root_logger_state(state_at_warning)
 
         # Root should be WARNING
         assert root.level == logging.WARNING

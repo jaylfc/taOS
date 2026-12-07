@@ -1120,3 +1120,19 @@ def _restore_root_logger():
         yield
     finally:
         _restore_root_logger_state(state)
+
+
+@pytest.fixture
+def save_root_logger_state():
+    """Function fixture so tests can snapshot root logger state without importing
+    from conftest (tests/ is not a package, so ``from tests.conftest import ...``
+    breaks under CI's import mode)."""
+    return _save_root_logger_state
+
+
+@pytest.fixture
+def restore_root_logger_state():
+    """Function fixture so tests can restore root logger state without importing
+    from conftest (tests/ is not a package, so ``from tests.conftest import ...``
+    breaks under CI's import mode)."""
+    return _restore_root_logger_state
