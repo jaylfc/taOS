@@ -733,7 +733,7 @@ still fails. Local actions (`./...`) pass; `docker://` refs need an `@sha256:` d
 - Python 3.11+ floor (pyproject.toml: `>=3.11,<3.15`). `match`/`case` and `X | None` union syntax
   are available. Most modules use `from __future__ import annotations`.
 - Code style: match surrounding code, one concern per module
-- Use `uv` for dependency management and test running: `uv sync --extra dev`, `uv run pytest`
+- Use `uv` for dependency management and test running: `uv sync --group dev`, `uv run pytest`
 - **Read `CONTRIBUTING.md` sections "Verifying your work" and "Avoiding collisions with
   other contributors".** They are the canonical statement of both; this file does not
   restate them so the two cannot drift. What follows is only the part specific to
@@ -859,8 +859,7 @@ controls which hardware profiles see the app as recommended.
 - **Secrets have a dedicated store.** `tinyagentos/secrets.py` (routes in
   `tinyagentos/routes/secrets.py`, attached as `app.state.secrets`) is the credential store. Store
   credentials there - never in config or in code.
-- **CONTRIBUTING.md** says Python 3.10+, but `pyproject.toml` requires `>=3.11,<3.15`.
-  Python 3.11 is the effective floor.
+- **Python floor** is 3.11 (`pyproject.toml` requires `>=3.11,<3.15`); CONTRIBUTING.md states the same.
 - **Routes do not import stores directly.** They access them via `request.app.state`.
   This is a common mistake - check existing routes for the pattern.
 - **`static/desktop/` is gitignored.** The SPA build output is a generated artifact.
@@ -903,7 +902,7 @@ taOS-specific rules only: verify the issue is still open and **unassigned**, com
 ```bash
 git clone https://github.com/jaylfc/taOS.git
 cd taOS
-uv sync --extra dev
+uv sync --group dev
 cd desktop && npm install && npm run build && cd ..
 uv run pytest tests/ --ignore=tests/e2e -n auto
 ```
