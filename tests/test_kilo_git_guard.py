@@ -84,3 +84,20 @@ def test_push_of_owner_commits_is_allowed(repo, tmp_path):
     _git(repo, "remote", "add", "origin", str(bare))
     _git(repo, "commit", "-qm", "ok", env=GOOD)
     assert _git(repo, "push", "origin", "main", env=GOOD, check=False).returncode == 0
+
+
+@pytest.mark.parametrize("key,val", [
+    ("GIT_COMMITTER_NAME", "model"), ("GIT_COMMITTER_EMAIL", "m@example.com")])
+def test_committer_override_is_rejected(repo, key, val):
+    r = _git(repo, "commit", "-qm", "x", env={**GOOD, key: val}, check=False)
+    assert r.returncode != 0 and "committer" in r.stderr.lower()
+
+
+def test_no_verify_commit_with_bad_committer_is_caught_at_push(repo, tmp_path):
+    bare = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(bare))
+    _git(repo, "remote", "add", "origin", str(bare))
+    bad = {**GOOD, "GIT_COMMITTER_NAME": "model"}
+    assert _git(repo, "commit", "-qm", "x", "--no-verify", env=bad, check=False).returncode == 0
+    r = _git(repo, "push", "origin", "main", env=GOOD, check=False)
+    assert r.returncode != 0 and "committer" in r.stderr.lower()

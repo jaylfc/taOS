@@ -44,8 +44,8 @@ from tinyagentos.containers import (
     exec_in_container,
     push_file,
 )
-from tinyagentos.llm_proxy import EMBEDDING_ALIAS
 from tinyagentos.kilo_agent.provision import provision_kilo_agent, split_kilo_secret
+from tinyagentos.llm_proxy import EMBEDDING_ALIAS
 
 logger = logging.getLogger(__name__)
 

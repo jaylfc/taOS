@@ -3,7 +3,7 @@
 Two root-owned hooks, wired in through the system gitconfig
 (``core.hooksPath``), so a repo the model creates inherits them:
 
-* pre-commit refuses unless the effective author (``git var GIT_AUTHOR_IDENT``,
+* pre-commit refuses unless the effective author and committer (``git var GIT_AUTHOR_IDENT`` / ``GIT_COMMITTER_IDENT``,
   which already folds in env vars, ``--author`` and any repo/user config) is
   the owner. This stops the ordinary mistake and the casual override.
 * pre-push re-checks every outgoing commit, so a commit made with
@@ -31,9 +31,14 @@ _PRE_COMMIT = f"""#!/bin/sh
 # taOS kilo guard: commits in this container must be authored by the owner.
 ident=$(git var GIT_AUTHOR_IDENT) || exit 1
 case "$ident" in
+  "{OWNER_IDENT} "*) ;;
+  *) echo "commit refused: author must be {OWNER_IDENT} (taOS kilo guard)" >&2; exit 1 ;;
+esac
+cident=$(git var GIT_COMMITTER_IDENT) || exit 1
+case "$cident" in
   "{OWNER_IDENT} "*) exit 0 ;;
 esac
-echo "commit refused: author must be {OWNER_IDENT} (taOS kilo guard)" >&2
+echo "commit refused: committer must be {OWNER_IDENT} (taOS kilo guard)" >&2
 exit 1
 """
 
@@ -50,6 +55,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   bad=$(git log --format='%an <%ae>' $range | grep -vxF '{OWNER_IDENT}' | head -n 1)
   if [ -n "$bad" ]; then
     echo "push refused: commit author '$bad' is not {OWNER_IDENT} (taOS kilo guard)" >&2
+    exit 1
+  fi
+  bad=$(git log --format='%cn <%ce>' $range | grep -vxF '{OWNER_IDENT}' | head -n 1)
+  if [ -n "$bad" ]; then
+    echo "push refused: commit committer '$bad' is not {OWNER_IDENT} (taOS kilo guard)" >&2
     exit 1
   fi
 done

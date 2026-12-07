@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from kilo_fake_container import FakeContainer
+
 from tinyagentos.kilo_agent.bridge_env import scrub_bridge_env
 from tinyagentos.kilo_agent.env_file import (
     KILO_ENV_PATH,

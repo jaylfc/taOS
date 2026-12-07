@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
+
+from ._atomic import atomic_write
 
 TOKEN_FILE = "bus.token"
 ENV_NAME = "TAOS_AGENT_TOKEN"
@@ -11,20 +12,9 @@ DEFAULT_DIR = Path("/root/.config/taos")
 
 
 def save_token(state_dir: Path, token: str) -> Path:
-    """Write the token atomically with mode 0600 (mkstemp is 0600 from birth)."""
-    state_dir = Path(state_dir)
-    state_dir.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=state_dir, prefix=".bus-token-")
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(token)
-        os.chmod(tmp, 0o600)
-        dest = state_dir / TOKEN_FILE
-        os.replace(tmp, dest)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    """Write the token durably and atomically with mode 0600."""
+    dest = Path(state_dir) / TOKEN_FILE
+    atomic_write(dest, token, 0o600)
     return dest
 
 

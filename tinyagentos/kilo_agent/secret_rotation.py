@@ -4,7 +4,8 @@ from __future__ import annotations
 import logging
 
 from tinyagentos.containers import exec_in_container, push_file
-from tinyagentos.kilo_agent.rotation import KILO_SECRET_NAME, rotate_kilo_key
+from tinyagentos.kilo_agent.bridge_env import is_kilo_key_name
+from tinyagentos.kilo_agent.rotation import rotate_kilo_key
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ async def rotate_for_secret_update(
     A failure for one agent is reported, not raised, so the secret update that
     already succeeded is not rolled back and the other agents still rotate.
     """
-    if secret_name != KILO_SECRET_NAME or not new_value:
+    if not is_kilo_key_name(secret_name) or not new_value:
         return {}
     kilo_names = {_name(a) for a in config_agents if _is_kilo_agent(a)}
     results: dict[str, str] = {}
