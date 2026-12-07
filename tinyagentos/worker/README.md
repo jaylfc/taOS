@@ -9,7 +9,7 @@ Cross-platform worker app that connects a machine's compute resources to a TinyA
 pip install tinyagentos[worker]
 
 # From source
-cd tinyagentos
+cd taOS
 pip install -e ".[worker]"
 ```
 
@@ -44,7 +44,7 @@ Default name is the machine's hostname.
 ## What it does
 
 1. **Detects hardware** — CPU, GPU, NPU, RAM via `tinyagentos.hardware`
-2. **Discovers backends** — probes standard ports for Ollama (11434), rkllama (8080), llama.cpp (8080), vLLM (8000)
+2. **Discovers backends**: probes standard ports for Ollama (11434), rkllama (7833; 8080 legacy), llama.cpp (8080), vLLM (8000)
 3. **Registers** with the controller via `POST /api/cluster/workers`
 4. **Heartbeats** every 5 seconds via `POST /api/cluster/heartbeat` with CPU load
 5. **Self-updates** — installs a new version, restart, health-checks, and rolls back on failure (see below)
@@ -162,7 +162,7 @@ worker script:
 
 ```bash
 # In Termux:
-curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/tinyagentos/worker/android_setup.sh | bash
+curl -sL https://raw.githubusercontent.com/jaylfc/taOS/master/tinyagentos/worker/android_setup.sh | bash
 
 # Download a small model:
 wget -O ~/model.gguf https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/qwen3-1.7b-q4_k_m.gguf
