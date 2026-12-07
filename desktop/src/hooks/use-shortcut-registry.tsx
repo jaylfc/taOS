@@ -25,6 +25,15 @@ export function matchesEvent(parsed: ParsedCombo, e: KeyboardEvent): boolean {
   return e.key.toLowerCase() === parsed.key;
 }
 
+export function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if ((target as HTMLElement).isContentEditable) return true;
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
+}
+
 export type ShortcutScope = "system" | "app" | "overlay";
 
 export interface ShortcutEntry {
@@ -77,6 +86,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "escape" && isTextEntryTarget(e.target)) return;
       const entries = Array.from(entriesRef.current.values())
         .filter((s) => s.enabled)
         .sort((a, b) => SCOPE_PRIORITY[a.scope] - SCOPE_PRIORITY[b.scope]);
