@@ -2,8 +2,10 @@
 #include <QtTest>
 
 #include "desktopentry.h"
+#include "location.h"
 
 using namespace taos::search;
+using namespace taos;
 
 static const char *kFx = R"([Desktop Entry]
 Type=Application
@@ -108,6 +110,45 @@ private slots:
         for (const auto &e : l) names << e.name;
         names.sort();
         QCOMPARE(names, QStringList({ "FromA", "OnlyB" }));
+    }
+    void parsesTaosLocationField() {
+        const DesktopEntry e = parseDesktopEntry("[Desktop Entry]\nType=Application\nName=Chromium\nExec=chromium\nX-taOS-Location=app-group:My apps\n", "chromium.desktop", "/x", "C");
+        QCOMPARE(e.location, QString("app-group:My apps"));
+    }
+    void locationNormalisesAllSixKinds() {
+        const LocationInfo h = locationFrom("host", QString(), QString(), QString());
+        QCOMPARE(QString(locationKindName(h.kind)), QString("host"));
+        QCOMPARE(h.label, QString("This computer"));
+        QVERIFY(h.unsandboxed);
+        const LocationInfo g = locationFrom("app-group:My apps", QString(), QString(), QString());
+        QCOMPARE(QString(locationKindName(g.kind)), QString("group"));
+        QCOMPARE(g.label, QString("My apps"));
+        QVERIFY(!g.unsandboxed);
+        const LocationInfo c = locationFrom("container:abc", QString(), QString(), QString());
+        QCOMPARE(QString(locationKindName(c.kind)), QString("container"));
+        QCOMPARE(c.label, QString("abc"));
+        const LocationInfo v = locationFrom("vm:dev", QString(), QString(), QString());
+        QCOMPARE(QString(locationKindName(v.kind)), QString("vm"));
+        const LocationInfo r = locationFrom("remote:cluster1", QString(), QString(), QString());
+        QCOMPARE(QString(locationKindName(r.kind)), QString("remote"));
+        const LocationInfo w = locationFrom("web:https://example.com", QString(), QString(), QString());
+        QCOMPARE(QString(locationKindName(w.kind)), QString("web"));
+        QCOMPARE(w.label, QString("Web"));
+    }
+    void locationIsDerivedFromTheTaosKeysWhenNoExplicitLocation() {
+        const LocationInfo g = locationFrom(QString(), "My apps", QString(), QString());
+        QCOMPARE(QString(locationKindName(g.kind)), QString("group"));
+        QCOMPARE(g.label, QString("My apps"));
+        const LocationInfo c = locationFrom(QString(), QString(), "blender", QString());
+        QCOMPARE(QString(locationKindName(c.kind)), QString("container"));
+        QCOMPARE(c.label, QString("blender"));
+        const LocationInfo w = locationFrom(QString(), QString(), QString(), "gh1");
+        QCOMPARE(QString(locationKindName(w.kind)), QString("web"));
+        QCOMPARE(w.label, QString("Web"));
+        const LocationInfo h = locationFrom(QString(), QString(), QString(), QString());
+        QCOMPARE(QString(locationKindName(h.kind)), QString("host"));
+        QCOMPARE(h.label, QString("This computer"));
+        QVERIFY(h.unsandboxed);
     }
 };
 QTEST_APPLESS_MAIN(TestDesktopEntry)

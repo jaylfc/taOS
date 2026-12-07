@@ -133,6 +133,8 @@ Item {
                 accessibleText: qsTr("Apps: open the app menu")
                 tooltip: qsTr("Apps")
                 minimisedCount: 0
+                location: ""
+                showLocationMark: false
             }
             Repeater {
                 id: items

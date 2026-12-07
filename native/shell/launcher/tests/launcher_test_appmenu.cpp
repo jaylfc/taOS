@@ -4,6 +4,7 @@
 #include <QtTest>
 
 #include "appmenu.h"
+#include "location.h"
 
 using namespace taos::search;
 
@@ -332,6 +333,23 @@ private slots:
         QCOMPARE(b.value("group").toString(), QString("My apps"));
         QCOMPARE(b.value("kind").toString(), QString("group"));
         QCOMPARE(b.value("category").toString(), QString("Graphics"));
+    }
+    void menuAppCarriesLocationKindAndLabel() {
+        auto m = menu();
+        const MenuApp host = m->find("firefox");
+        QVERIFY(host.valid());
+        QCOMPARE(QString(locationKindName(host.locationKind)), QString("host"));
+        QCOMPARE(host.locationLabel, QString("This computer"));
+        QVERIFY(host.unsandboxed);
+        const MenuApp grp = m->find("taos-appgroups-blender");
+        QVERIFY(grp.valid());
+        QCOMPARE(QString(locationKindName(grp.locationKind)), QString("group"));
+        QCOMPARE(grp.locationLabel, QString("My apps"));
+        QVERIFY(!grp.unsandboxed);
+        const MenuApp web = m->find("taos-webapp-gh1");
+        QVERIFY(web.valid());
+        QCOMPARE(QString(locationKindName(web.locationKind)), QString("web"));
+        QCOMPARE(web.locationLabel, QString("Web"));
     }
 };
 

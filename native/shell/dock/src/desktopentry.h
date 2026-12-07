@@ -15,6 +15,9 @@ struct DesktopEntry {
     QString path;
     QString name, icon, exec, startupWMClass, taosAppId;
     QString containerApp;     // X-taOS-ContainerApp: an app installed in an app group (its launcher, not a host copy of the same program)
+    QString appGroup;         // X-taOS-AppGroup: the app group this entry belongs to (empty for a host app)
+    QString webApp;           // X-taOS-WebApp: id of a web app this entry launches
+    QString location;         // X-taOS-Location: "host", "app-group:<name>", "container:<id>", "vm:<name>", "remote:<cluster>", "web:<origin>"
     bool noDisplay = false, hidden = false, terminal = false, singleMainWindow = false;
     QVector<DesktopAction> actions;
     // The action that opens a new window (new-window / NewWindow / a name "New Window"), or null.
@@ -41,6 +44,11 @@ public:
     // The entry a window with this app_id belongs to: id, case-insensitive id, StartupWMClass,
     // the last segment of a reverse-DNS id, then Exec's program name. Null when none.
     const DesktopEntry *matchWindow(const QString &appId) const;
+    // The entry a window with this app_id belongs to, preferring the copy that lives in `location`
+    // (the sandbox identity the window engine reports). Falls back to matchWindow when no entry
+    // carries that location, so a host window and an app-group window of the same program resolve
+    // to their own copies instead of folding into one.
+    const DesktopEntry *matchWindowWithSandbox(const QString &appId, const QString &location) const;
     const QVector<DesktopEntry> &all() const { return m_entries; }
 private:
     QVector<DesktopEntry> m_entries;
