@@ -1,0 +1,30 @@
+#!/bin/sh
+# The taOS wallpaper on the KWin session: one swaybg (layer-shell) for every output, sized for the first one.
+# taos-kwin-swaybg is swaybg 1.2.1 with one change (SWAYBG_NAMESPACE): its layer is named "desktop", so KWin
+# treats it as the desktop and draws it behind the Overview, the desktop grid and desktop switching.
+set -u
+here=$(dirname "$(readlink -f "$0")")
+# kscreen-doctor uses the system Qt: the shell's private Qt settings (inherited from the supervisor) crash it.
+size=$(env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QT_WAYLAND_SHELL_INTEGRATION \
+    QT_QPA_PLATFORM=wayland kscreen-doctor -j 2>/dev/null | python3 -I -c '
+import json,sys
+d=json.load(sys.stdin)
+for o in d.get("outputs",[]):
+    if o.get("enabled"):
+        m=next((m for m in o.get("modes",[]) if m.get("id")==o.get("currentModeId")),None)
+        if m: print("%dx%d"%(m["size"]["width"],m["size"]["height"])); break
+' 2>/dev/null)
+variant=$(taos-theme get --json 2>/dev/null | sed -n 's/.*"variant": *"\([a-z]*\)".*/\1/p' | head -n 1)
+[ -n "$variant" ] || variant=dark
+f=
+if command -v taos-wallpaper >/dev/null 2>&1; then
+    [ -n "$size" ] && f=$(taos-wallpaper path --variant "$variant" --size "$size" 2>/dev/null)
+    [ -n "$f" ] || f=$(taos-wallpaper path --variant "$variant" --size 3840x2160 2>/dev/null)
+fi
+bg=swaybg
+[ -x "$here/taos-kwin-swaybg" ] && bg=$here/taos-kwin-swaybg
+export SWAYBG_NAMESPACE=desktop
+if [ -n "$f" ] && [ -r "$f" ]; then
+    exec "$bg" -o '*' -m fill -i "$f"
+fi
+exec "$bg" -o '*' -c '#141415'

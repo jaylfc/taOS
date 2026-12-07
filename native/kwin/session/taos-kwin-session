@@ -1,0 +1,135 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# taos-kwin-session: the taOS desktop on KWin (the greeter starts it through taos-session-select).
+#
+#   taos-kwin-session            start the desktop (what the login runs)
+#   taos-kwin-session logout     end this desktop session (the launcher's Log out, Meta+Shift+E)
+#   taos-kwin-session inner      (internal) run by KWin once it is up: starts the taOS shell, waits
+#
+# Falls back to the sway desktop (taos-desktop-session) when KWin fails at once, so a broken KWin
+# never leaves the person at the login screen.
+# Env: TAOS_KWIN_PREFIX (default /opt/taos/kwin); TAOS_KWIN_TEST=1 (test harness: no changes to the
+# user manager's environment, virtual output, no fallback unless TAOS_KWIN_FALLBACK_CMD is set);
+# TAOS_KWIN_TEST_SIZE=WxH; TAOS_KWIN_FALLBACK_CMD (default taos-desktop-session): the sway desktop
+# the fallback starts. Setting it in a test turns the fallback on, so the test can prove it.
+set -u
+PREFIX=${TAOS_KWIN_PREFIX:-/opt/taos/kwin}
+TEST=${TAOS_KWIN_TEST:-0}
+STATE=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/taos-kwin
+log() { printf 'taos-kwin-session: %s\n' "$*" >&2; }
+
+case ${1:-start} in
+logout)
+    mkdir -p "$STATE"
+    : >"$STATE/logout-requested"
+    p=$(cat "$STATE/inner.pid" 2>/dev/null)
+    if [ -n "$p" ] && tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q 'taos-kwin-session inner'; then
+        kill "$p"
+        exit 0
+    fi
+    log "no running KWin session found"
+    exit 1 ;;
+inner)
+    # Started by KWin (--exit-with-session): WAYLAND_DISPLAY and DISPLAY are set. KWin quits when this exits.
+    mkdir -p "$STATE" && chmod 700 "$STATE"
+    echo $$ >"$STATE/inner.pid"
+    if [ "$TEST" != 1 ]; then
+        # The portals and other D-Bus activated services start with this environment.
+        dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP \
+            || log "could not hand the session environment to D-Bus"
+        # Portals left over from an earlier (sway) session hold that session's environment: let them start again on demand.
+        systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-kde.service 2>/dev/null
+    fi
+    "$PREFIX/bin/taos-kwin-display" apply || log "display setup failed (see above)"
+    TAOS_SHELL_ENV_FILE="$PREFIX/shell.env"
+    TAOS_SHELL_SESSION_PID=$PPID
+    export TAOS_SHELL_ENV_FILE TAOS_SHELL_SESSION_PID
+    taos-shell-session start
+    if [ "$TEST" != 1 ]; then
+        # Display sleep (15 min, any input wakes): the same user service as on sway, pointed at this session.
+        systemctl --user unset-environment SWAYSOCK 2>/dev/null
+        systemctl --user restart taos-display-sleep-stopgap.service 2>/dev/null || log "display sleep service did not start"
+    fi
+    trap 'log "logging out"; taos-shell-session stop; exit 0' TERM INT HUP
+    while :; do sleep 3600 & wait $!; done ;;
+start) ;;
+*) echo "usage: taos-kwin-session [start|logout]" >&2; exit 2 ;;
+esac
+
+# ---- start: before KWin ------------------------------------------------------------------------
+if [ -z "${TAOS_SESSION_LOGGED:-}" ] && [ "$TEST" != 1 ] && [ -t 1 ]; then
+    printf '\033[?25l\033[2J\033[3J\033[H' 2>/dev/null || true
+fi
+if [ -z "${TAOS_SESSION_LOGGED:-}" ] && [ "$TEST" != 1 ] && command -v systemd-cat >/dev/null 2>&1 \
+        && systemd-cat -t taos-kwin-session true >/dev/null 2>&1; then
+    TAOS_SESSION_LOGGED=1 exec systemd-cat -t taos-kwin-session "$0" "$@"
+fi
+
+mkdir -p "$STATE" && chmod 700 "$STATE"
+rm -f "$STATE/logout-requested"
+
+XDG_CURRENT_DESKTOP=taOS
+XDG_SESSION_DESKTOP=taos-kwin
+XDG_SESSION_TYPE=wayland
+MOZ_ENABLE_WAYLAND=1
+QT_QPA_PLATFORM=wayland
+XDG_DATA_DIRS=$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+# menus/applications.menu: without it the KDE service cache lists no apps, so KWin cannot see that
+# Spectacle may take screenshots (X-KDE-DBUS-Restricted-Interfaces) and refuses the Print key.
+XDG_CONFIG_DIRS=$PREFIX/etc/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}
+PATH=$PREFIX/session-bin:$HOME/.local/bin:$PATH
+export XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE MOZ_ENABLE_WAYLAND QT_QPA_PLATFORM XDG_DATA_DIRS XDG_CONFIG_DIRS PATH
+# KWin and the KDE tools use the system Qt: never the shell's private Qt.
+unset LD_LIBRARY_PATH QT_PLUGIN_PATH QML_IMPORT_PATH QT_WAYLAND_SHELL_INTEGRATION
+# Prefer Mesa (the display GPU is Intel; the NVIDIA cards are compute only).
+[ -r /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
+    && export __EGL_VENDOR_LIBRARY_FILENAMES
+
+if [ "$TEST" = 1 ]; then
+    size=${TAOS_KWIN_TEST_SIZE:-3840x1200}
+    backend="--virtual --width ${size%x*} --height ${size#*x}"
+else
+    node=${TAOS_DISPLAY_NODE:-/dev/dri/taos-display}
+    if [ -e "$node" ]; then
+        KWIN_DRM_DEVICES=$(readlink -f "$node")
+        export KWIN_DRM_DEVICES
+        log "display GPU $KWIN_DRM_DEVICES"
+    else
+        log "$node missing; KWin picks its own GPU"
+    fi
+    backend="--drm"
+fi
+
+# taOS defaults for KWin (kwinrc, shortcuts, keyboard, fonts): missing keys only, the person's own settings win.
+TAOS_KWIN_PREFIX=$PREFIX "$PREFIX/bin/taos-kwin-seed" || log "could not seed the KWin defaults"
+# Rebuild the KDE service cache with the menu above (a cache from a login without it lists no apps).
+command -v kbuildsycoca6 >/dev/null 2>&1 && { kbuildsycoca6 --noincremental >/dev/null 2>&1 || log "could not rebuild the KDE service cache"; }
+log "starting kwin_wayland ($backend)"
+start=$(date +%s)
+# shellcheck disable=SC2086
+kwin_wayland $backend --socket wayland-1 --xwayland \
+    --exit-with-session "$PREFIX/bin/taos-kwin-session-inner" &
+kpid=$!
+echo "$kpid" >"$STATE/kwin.pid"
+wait "$kpid"
+rc=$?
+elapsed=$(( $(date +%s) - start ))
+log "kwin_wayland ended with status $rc after ${elapsed}s"
+TAOS_SHELL_ENV_FILE="$PREFIX/shell.env" taos-shell-session stop >/dev/null 2>&1
+[ "$TEST" != 1 ] && systemctl --user stop taos-display-sleep-stopgap.service 2>/dev/null
+rm -f "$STATE/kwin.pid" "$STATE/inner.pid"
+
+FALLBACK=${TAOS_KWIN_FALLBACK_CMD:-none}  # sway is removed from the taOS desktop: no fallback unless a test sets one
+if { [ "$TEST" != 1 ] || [ -n "${TAOS_KWIN_FALLBACK_CMD:-}" ]; } && [ ! -e "$STATE/logout-requested" ] \
+        && [ "$rc" -ne 0 ] && [ "$elapsed" -lt 20 ] && command -v "$FALLBACK" >/dev/null 2>&1; then
+    log "KWin did not start; starting the sway desktop instead ($FALLBACK)"
+    : >"$STATE/fell-back-to-sway"
+    # Hand sway a clean environment: nothing of this KWin session (its desktop name, its share and config
+    # folders, its shims in PATH) may leak into the sway desktop.
+    XDG_DATA_DIRS=${XDG_DATA_DIRS#"$PREFIX/share:"}
+    XDG_CONFIG_DIRS=${XDG_CONFIG_DIRS#"$PREFIX/etc/xdg:"}
+    export XDG_DATA_DIRS XDG_CONFIG_DIRS
+    exec env -u TAOS_SESSION_LOGGED -u XDG_SESSION_DESKTOP PATH=/usr/local/bin:/usr/bin:/bin "$FALLBACK"
+fi
+rm -f "$STATE/logout-requested"
+exit "$rc"

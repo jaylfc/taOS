@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>taOS stream</title>
+<link rel="stylesheet" href="/stream.css">
+</head>
+<body>
+<main id="app" data-view="connecting">
+  <section id="pair" class="view">
+    <h1>Pair this device</h1>
+    <p>Enter the six digit code shown by <code>taos-stream pair</code> on the desktop.</p>
+    <form id="pair-form" autocomplete="off">
+      <input id="code" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="Pairing code">
+      <input id="name" placeholder="Device name" aria-label="Device name" value="Phone">
+      <button id="pair-go" type="submit">Pair</button>
+    </form>
+    <p id="pair-error" role="alert"></p>
+  </section>
+  <section id="watch" class="view">
+    <video id="video" autoplay muted playsinline></video>
+    <div id="hud">
+      <span id="status">connecting</span>
+      <span>frames <b id="frames">0</b></span>
+      <span>audio <b id="rms">0.000</b></span>
+      <button id="sound" type="button">Tap for sound</button>
+      <button id="leave" type="button">Disconnect</button>
+    </div>
+  </section>
+</main>
+<script src="/vendor/noble.js"></script>
+<script src="/crypto.js"></script>
+<script src="/stream.js"></script>
+</body>
+</html>

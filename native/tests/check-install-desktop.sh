@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# install-desktop.sh and install-update.sh on KWin: no compositor binary argument, no sway files, a
+# static check of the KWin component instead of the old compositor config validation, and build
+# directories with spaces in their names. Runs the real scripts into a fake root with fake binaries.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+native=$(cd "$here/.." && pwd)
+installer=${TAOS_INSTALLER:-$native/install-desktop.sh}
+updater=${TAOS_UPDATER:-$native/install-update.sh}
+restart=${TAOS_RESTART:-$native/restart-desktop-pieces.sh}
+. "$native/kwin/tests/lib.sh"
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-desktop.XXXXXX")
+trap '[ -n "${KEEP:-}" ] || rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/shell" "$tmp/apps with space" "$tmp/second apps" "$tmp/root/usr/bin"
+# the pieces the installer needs; taos-overview and taos-frame (sway only) are deliberately not built
+for p in taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups; do
+    printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"
+done
+for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents; do
+    printf '#!/bin/sh\nexit 0\n' >"$tmp/apps with space/$a"; chmod 755 "$tmp/apps with space/$a"
+done
+for a in taos-messages taos-projects taos-store; do
+    printf '#!/bin/sh\nexit 0\n' >"$tmp/second apps/$a"; chmod 755 "$tmp/second apps/$a"
+done
+printf '#!/bin/sh\nexit 0\n' >"$tmp/root/usr/bin/spectacle"; chmod 755 "$tmp/root/usr/bin/spectacle"
+
+run_installer() { sh "$installer" --root "$tmp/root" --shell-build "$tmp/shell" "$@" >"$tmp/out" 2>&1; }
+
+no_sway_argument_needed() {
+    run_installer --apps-build "$tmp/apps with space" --apps-build "$tmp/apps with space" --apps-build "$tmp/second apps" || { cat "$tmp/out"; return 1; }
+    [ -x "$tmp/root/opt/taos/shell/bin/taos-bar" ]
+}
+apps_build_dirs_with_spaces_are_whole() {
+    # both directories, one with spaces in its name, supplied the apps; none was split into words
+    for a in taos-dashboard taos-agents taos-messages taos-projects taos-store; do
+        [ -x "$tmp/root/opt/taos/apps/bin/$a" ] || { echo "$a not installed"; cat "$tmp/out"; return 1; }
+    done
+    ! grep -q "^install-desktop: .* not found under" "$tmp/out"
+}
+no_sway_files_are_installed() {
+    [ ! -e "$tmp/root/etc/taos/sway.d" ] && [ ! -e "$tmp/root/etc/taos/sway" ] || { echo "sway files in the root"; return 1; }
+    ! grep -q 'sway -C\|sway\.d\|validates with' "$tmp/out"
+}
+sway_only_pieces_are_not_started() {
+    local line; line=$(grep -E '^TAOS_SHELL_COMPONENTS=' "$tmp/root/etc/taos/shell.env" | tail -n 1)
+    case $line in *taos-overview*|*taos-frame*) echo "$line"; return 1 ;; esac
+}
+old_sway_argument_is_refused_with_a_reason() {
+    sh "$installer" --root "$tmp/root" --sway /nonexistent --shell-build "$tmp/shell" --apps-build "$tmp/apps with space" --apps-build "$tmp/second apps" >"$tmp/out2" 2>&1 && return 1
+    grep -qi 'sway' "$tmp/out2" && grep -qi 'removed\|no longer' "$tmp/out2"
+}
+a_failing_static_check_stops_the_install() {
+    local r="$tmp/blocked"; mkdir -p "$r"
+    printf '#!/bin/sh\necho "check-static: planted defect" >&2\nexit 1\n' >"$tmp/failing-check"
+    TAOS_KWIN_CHECK="$tmp/failing-check" sh "$installer" --root "$r" --shell-build "$tmp/shell" --apps-build "$tmp/apps with space" --apps-build "$tmp/second apps" >"$tmp/out3" 2>&1 && return 1
+    grep -q 'planted defect' "$tmp/out3" && [ ! -e "$r/opt/taos/shell/bin/taos-bar" ]
+}
+check_only_installs_nothing() {
+    local r="$tmp/dry"; mkdir -p "$r/usr/bin"; cp "$tmp/root/usr/bin/spectacle" "$r/usr/bin/"
+    sh "$installer" --root "$r" --shell-build "$tmp/shell" --apps-build "$tmp/apps with space" --apps-build "$tmp/second apps" --check-only >"$tmp/out4" 2>&1 || { cat "$tmp/out4"; return 1; }
+    [ ! -e "$r/opt/taos/shell/bin/taos-bar" ] && grep -q 'check only' "$tmp/out4"
+}
+kwin_component_is_installed_and_reported() {
+    [ -x "$tmp/root/opt/taos/kwin/bin/taos-kwin-session" ] && [ -f "$tmp/root/opt/taos/kwin/share/kwin-scripts/bridge.js" ]
+}
+update_script_dry_run_needs_no_sway() {
+    local r="$tmp/upd"; mkdir -p "$r/usr/bin"; cp "$tmp/root/usr/bin/spectacle" "$r/usr/bin/"
+    sh "$updater" --root "$r" --shell-build "$tmp/shell" --apps-build "$tmp/apps with space" --apps-build "$tmp/second apps" >"$tmp/out5" 2>&1 || { cat "$tmp/out5"; return 1; }
+    [ -x "$r/opt/taos/shell/bin/taos-bar" ]
+}
+restart_script_does_not_need_sway() {
+    ! grep -q 'SWAYSOCK\|swaymsg' "$restart"
+}
+apps_installer_keeps_directories_whole() {
+    local r="$tmp/apps-only"
+    sh "$native/apps/install-apps.sh" "$r/usr/local" --app-dir "$r/opt/taos/apps" --no-icon-cache \
+        --bin-dir "$tmp/apps with space" --bin-dir "$tmp/second apps" >"$tmp/out6" 2>&1 || { cat "$tmp/out6"; return 1; }
+    [ -x "$r/opt/taos/apps/bin/taos-dashboard" ] && [ -x "$r/opt/taos/apps/bin/taos-store" ]
+}
+
+check no_sway_argument_needed no_sway_argument_needed
+check apps_build_dirs_with_spaces_are_whole apps_build_dirs_with_spaces_are_whole
+check no_sway_files_are_installed no_sway_files_are_installed
+check sway_only_pieces_are_not_started sway_only_pieces_are_not_started
+check old_sway_argument_is_refused_with_a_reason old_sway_argument_is_refused_with_a_reason
+check a_failing_static_check_stops_the_install a_failing_static_check_stops_the_install
+check check_only_installs_nothing check_only_installs_nothing
+check kwin_component_is_installed_and_reported kwin_component_is_installed_and_reported
+check update_script_dry_run_needs_no_sway update_script_dry_run_needs_no_sway
+check restart_script_does_not_need_sway restart_script_does_not_need_sway
+check apps_installer_keeps_directories_whole apps_installer_keeps_directories_whole
+finish

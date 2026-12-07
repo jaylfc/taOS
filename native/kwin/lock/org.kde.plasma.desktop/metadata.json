@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/Shell",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "taOS"
+            }
+        ],
+        "Description": "taOS lock screen for the KWin session (only the lock screen part of a shell package is used)",
+        "Id": "org.kde.plasma.desktop",
+        "License": "AGPL-3.0-or-later",
+        "Name": "taOS"
+    },
+    "X-Plasma-APIVersion": "2"
+}

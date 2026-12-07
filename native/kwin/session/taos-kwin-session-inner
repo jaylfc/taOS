@@ -1,0 +1,3 @@
+#!/bin/sh
+# KWin's --exit-with-session program: the taOS shell for this KWin (see taos-kwin-session).
+exec "$(dirname "$(readlink -f "$0")")/taos-kwin-session" inner

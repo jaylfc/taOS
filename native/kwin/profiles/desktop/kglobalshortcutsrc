@@ -1,0 +1,23 @@
+# taOS key bindings on KWin (defaults; the person's own changes go to ~/.config/kglobalshortcutsrc).
+[kwin]
+Window Close=Alt+F4	Meta+Q,Alt+F4,Close Window
+Window Minimize=Meta+M	Meta+PgDown,Meta+PgDown,Minimize Window
+Window Maximize=Meta+Ctrl+Up	Meta+PgUp,Meta+PgUp,Maximize Window
+Window Fullscreen=Meta+F	Meta+Ctrl+Shift+Up,none,Make Window Fullscreen
+Overview=Meta	Meta+Tab	Meta+W,Meta+W,Toggle Overview
+Show Desktop=none,Meta+D,Peek at Desktop
+Edit Tiles=Meta+T,Meta+T,Toggle Tiles Editor
+Window Quick Tile Left=Meta+Left,Meta+Left,Quick Tile Window to the Left
+Window Quick Tile Right=Meta+Right,Meta+Right,Quick Tile Window to the Right
+Window Quick Tile Top=Meta+Up,Meta+Up,Quick Tile Window to the Top
+Window Quick Tile Bottom=Meta+Down,Meta+Down,Quick Tile Window to the Bottom
+Walk Through Windows=Alt+Tab,Alt+Tab,Walk Through Windows
+Walk Through Windows (Reverse)=Alt+Shift+Tab,Alt+Shift+Tab,Walk Through Windows (Reverse)
+Switch to Desktop 1=Meta+1,Ctrl+F1,Switch to Desktop 1
+Window to Desktop 1=Meta+Shift+1	Meta+!	Meta+Shift+!,none,Window to Desktop 1
+Switch to Desktop 2=Meta+2,Ctrl+F2,Switch to Desktop 2
+Window to Desktop 2=Meta+Shift+2	Meta+"	Meta+Shift+",none,Window to Desktop 2
+Switch to Desktop 3=Meta+3,Ctrl+F3,Switch to Desktop 3
+Window to Desktop 3=Meta+Shift+3	Meta+£	Meta+Shift+£,none,Window to Desktop 3
+Switch to Desktop 4=Meta+4,Ctrl+F4,Switch to Desktop 4
+Window to Desktop 4=Meta+Shift+4	Meta+$	Meta+Shift+$,none,Window to Desktop 4

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="taOS check">
+<link rel="manifest" href="manifest.webmanifest">
+<title>taOS iPhone check</title>
+<style>
+  :root { --bg: #0d0f12; --fg: #e8eaed; --muted: #9aa0a6; --ok: #6fcf97; --bad: #eb5757; --mid: #f2c94c; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px -apple-system, system-ui, sans-serif; }
+  body { padding: calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px)
+                 calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 16px); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { color: var(--muted); margin: 0 0 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 7px 4px; border-bottom: 1px solid #22262b; vertical-align: top; }
+  td.r { text-align: right; white-space: nowrap; font-weight: 600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .mid { color: var(--mid); }
+  button, input { font: inherit; padding: 10px 14px; border-radius: 10px; border: 0; margin: 6px 6px 0 0; }
+  button { background: #2b6cb0; color: #fff; }
+  input { background: #1b1f24; color: var(--fg); width: 60%; }
+  pre { white-space: pre-wrap; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>taOS iPhone check</h1>
+<p>Add this page to your Home Screen, open it from there, then tap through the buttons. Nothing leaves this page except the final report you send.</p>
+<table id="t"></table>
+<div>
+  <button id="kb">Raise keyboard</button><input id="field" placeholder="tap here to type">
+</div>
+<div>
+  <button id="audio">Play test tone</button>
+  <button id="send">Send report</button>
+</div>
+<pre id="log"></pre>
+<script>
+"use strict";
+const rows = {};
+function set(key, label, value, cls) {
+  let tr = rows[key];
+  if (!tr) {
+    tr = document.createElement("tr");
+    tr.innerHTML = "<td></td><td class='r'></td>";
+    document.getElementById("t").appendChild(tr);
+    rows[key] = tr;
+  }
+  tr.children[0].textContent = label;
+  tr.children[1].textContent = value;
+  tr.children[1].className = "r " + (cls || "");
+}
+const report = {};
+function rec(key, label, value, cls) { report[key] = value; set(key, label, String(value), cls); }
+
+const standalone = window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+rec("standalone", "Opened from Home Screen", standalone, standalone ? "ok" : "mid");
+rec("secure", "Secure context", window.isSecureContext, window.isSecureContext ? "ok" : "mid");
+rec("ua", "Browser", navigator.userAgent.replace(/^.*?\) /, ""), "");
+
+// Safe areas, read from CSS env() through a probe element.
+const probe = document.createElement("div");
+probe.style.cssText = "position:fixed;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);visibility:hidden";
+document.body.appendChild(probe);
+function safeAreas() {
+  const cs = getComputedStyle(probe);
+  const v = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(x => parseFloat(x) || 0);
+  rec("safe", "Safe areas t/r/b/l (px)", v.join(" / "), v.some(x => x > 0) ? "ok" : "mid");
+  rec("size", "Viewport (CSS px) and DPR", innerWidth + "x" + innerHeight + " @" + devicePixelRatio, "");
+}
+safeAreas();
+addEventListener("resize", safeAreas);
+addEventListener("orientationchange", () => setTimeout(safeAreas, 300));
+
+// WebRTC: can this browser receive H.264 in the form a desktop stream sends (packetization-mode 1)?
+try {
+  const caps = RTCRtpReceiver.getCapabilities("video");
+  const h264 = (caps.codecs || []).filter(c => /h264/i.test(c.mimeType));
+  const pm1 = h264.filter(c => /packetization-mode=1/.test(c.sdpFmtpLine || ""));
+  const profiles = [...new Set(pm1.map(c => ((c.sdpFmtpLine || "").match(/profile-level-id=([0-9a-f]+)/i) || [])[1]))].filter(Boolean);
+  rec("webrtc_h264", "WebRTC H.264 receive (pm1)", pm1.length ? "yes: " + profiles.join(",") : "no", pm1.length ? "ok" : "bad");
+  const ac = RTCRtpReceiver.getCapabilities("audio");
+  const opus = (ac.codecs || []).some(c => /opus/i.test(c.mimeType));
+  rec("webrtc_opus", "WebRTC Opus receive", opus, opus ? "ok" : "bad");
+} catch (e) { rec("webrtc_h264", "WebRTC", "unavailable: " + e.message, "bad"); }
+
+// WebCodecs (lets the page decode H.264 itself if WebRTC is ruled out).
+(async () => {
+  if (!("VideoDecoder" in window)) { rec("webcodecs", "WebCodecs H.264 decode", "no VideoDecoder", "mid"); return; }
+  const tries = { "baseline 3.1": "avc1.42E01F", "main 3.1": "avc1.4D401F", "high 4.0": "avc1.640028" };
+  const out = [];
+  for (const [n, c] of Object.entries(tries)) {
+    try { const r = await VideoDecoder.isConfigSupported({ codec: c, hardwareAcceleration: "prefer-hardware" }); if (r.supported) out.push(n); }
+    catch (e) {}
+  }
+  rec("webcodecs", "WebCodecs H.264 decode", out.length ? out.join(", ") : "none", out.length ? "ok" : "mid");
+})();
+
+// Per-frame encryption support. The API is probed on the page only; nothing is sent or paired.
+const scriptTransform = "RTCRtpScriptTransform" in window;
+const receiverTransform = "RTCRtpReceiver" in window && "transform" in RTCRtpReceiver.prototype;
+rec("rtc_script_transform", "RTCRtpScriptTransform (frame encryption)",
+    scriptTransform && receiverTransform ? "yes" : "constructor " + scriptTransform + ", receiver.transform " + receiverTransform,
+    scriptTransform && receiverTransform ? "ok" : "mid");
+rec("webcodecs_api", "WebCodecs API (video / audio decoder)",
+    ("VideoDecoder" in window) + " / " + ("AudioDecoder" in window), "VideoDecoder" in window ? "ok" : "mid");
+
+rec("audioworklet", "AudioWorklet", typeof AudioWorkletNode !== "undefined", typeof AudioWorkletNode !== "undefined" ? "ok" : "mid");
+rec("touch", "Touch points", navigator.maxTouchPoints, navigator.maxTouchPoints > 0 ? "ok" : "mid");
+rec("websocket", "WebSocket", "WebSocket" in window, "ok");
+rec("idb", "IndexedDB", "indexedDB" in window, "ok");
+rec("subtle", "WebCrypto (non-extractable keys)", !!(window.crypto && crypto.subtle), (window.crypto && crypto.subtle) ? "ok" : "mid");
+
+// Keyboard: does focusing a field from a tap raise it, and how much does it cover?
+document.getElementById("kb").onclick = () => {
+  const f = document.getElementById("field");
+  const before = window.visualViewport ? visualViewport.height : innerHeight;
+  f.focus();
+  setTimeout(() => {
+    const after = window.visualViewport ? visualViewport.height : innerHeight;
+    rec("keyboard", "Keyboard raised (viewport shrank px)", Math.round(before - after), before - after > 50 ? "ok" : "bad");
+  }, 900);
+};
+
+// Audio: can a tap start sound (autoplay policy), through an AudioContext?
+document.getElementById("audio").onclick = async () => {
+  try {
+    const ac = new AudioContext();
+    const o = ac.createOscillator(); o.frequency.value = 440; o.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.5);
+    rec("audio", "Tone after a tap", ac.state, ac.state === "running" ? "ok" : "bad");
+  } catch (e) { rec("audio", "Tone after a tap", "error: " + e.message, "bad"); }
+};
+
+// Resume: count how often the app comes back from the background, and how long it was away.
+let hiddenAt = 0, resumes = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { hiddenAt = Date.now(); }
+  else if (hiddenAt) { resumes++; rec("resume", "Resumed from background (count, last s away)", resumes + ", " + Math.round((Date.now() - hiddenAt) / 1000), "ok"); }
+});
+rec("resume", "Resumed from background (count, last s away)", "switch away and back to test", "mid");
+
+// Report: POST to the page's own origin (the test box logs it), and show it for copying.
+document.getElementById("send").onclick = async () => {
+  const body = JSON.stringify({ at: new Date().toISOString(), report });
+  document.getElementById("log").textContent = body;
+  try { const r = await fetch("report", { method: "POST", headers: { "Content-Type": "application/json" }, body }); set("sent", "Report sent", r.ok ? "ok" : "HTTP " + r.status, r.ok ? "ok" : "bad"); }
+  catch (e) { set("sent", "Report sent", "not reachable: copy the text below", "mid"); }
+};
+</script>
+</body>
+</html>
