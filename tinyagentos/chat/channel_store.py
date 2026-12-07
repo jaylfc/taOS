@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS chat_read_positions (
     PRIMARY KEY (user_id, channel_id)
 );
 
+CREATE TABLE IF NOT EXISTS channel_notification_prefs (
+    user_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    level TEXT NOT NULL DEFAULT 'all',
+    PRIMARY KEY (user_id, channel_id)
+);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id TEXT PRIMARY KEY,
     channel_id TEXT NOT NULL,
@@ -61,6 +68,10 @@ PHASE1_DEFAULT_SETTINGS = {
 }
 
 _CHANNEL_JSON_FIELDS = ("members", "settings")
+
+#: Per-user channel notification levels (taOStalk P1a). Default 'all'.
+NOTIFICATION_LEVELS = ("all", "mentions", "muted")
+DEFAULT_NOTIFICATION_LEVEL = "all"
 
 
 def _parse_channel(row: tuple, description) -> dict:
@@ -318,12 +329,31 @@ class ChatChannelStore(BaseStore):
         )
         await self._db.commit()
 
-    async def get_unread_counts(self, user_id: str) -> dict[str, int]:
+    async def get_unread_counts(
+        self, user_id: str, legacy_member_id: str = ""
+    ) -> dict[str, int]:
+        """Unread counts against *user_id*'s OWN read cursor (taOStalk P1a).
+
+        Channels are selected by membership of *user_id*. When
+        *legacy_member_id* is given (the literal "user" for per-user callers),
+        channels carrying that legacy member token are included too, still
+        counted against *user_id*'s own cursor: legacy tokens mark pre-per-user
+        channels (deploy/import-created DMs) that belong to the install owner,
+        and without this the owner would lose unread visibility on their own
+        DMs once the hardcoded-"user" cursor is fixed. Read filtering stays at
+        the route (caller_can_read_channel), so non-readers never see the rows.
+        """
         # Get all channels where the user is a member
         pattern = f'%"{user_id}"%'
-        async with self._db.execute(
-            "SELECT id FROM chat_channels WHERE members LIKE ?", (pattern,)
-        ) as cursor:
+        if legacy_member_id and legacy_member_id != user_id:
+            query = (
+                "SELECT id FROM chat_channels WHERE members LIKE ? OR members LIKE ?"
+            )
+            params = (pattern, f'%"{legacy_member_id}"%')
+        else:
+            query = "SELECT id FROM chat_channels WHERE members LIKE ?"
+            params = (pattern,)
+        async with self._db.execute(query, params) as cursor:
             channel_rows = await cursor.fetchall()
         channel_ids = [r[0] for r in channel_rows]
         if not channel_ids:
@@ -331,21 +361,64 @@ class ChatChannelStore(BaseStore):
 
         result: dict[str, int] = {}
         for ch_id in channel_ids:
-            # Get user's last read time for this channel
-            async with self._db.execute(
-                "SELECT last_read_at FROM chat_read_positions WHERE user_id = ? AND channel_id = ?",
-                (user_id, ch_id),
-            ) as cursor:
-                pos_row = await cursor.fetchone()
-            last_read_at = pos_row[0] if pos_row else 0.0
-
-            async with self._db.execute(
-                "SELECT COUNT(*) FROM chat_messages WHERE channel_id = ? AND created_at > ?",
-                (ch_id, last_read_at),
-            ) as cursor:
-                count_row = await cursor.fetchone()
-            result[ch_id] = count_row[0] if count_row else 0
+            result[ch_id] = await self.unread_count_for(user_id, ch_id)
         return result
+
+    async def get_last_read_at(self, user_id: str, channel_id: str) -> float:
+        """The caller's read cursor for one channel (0.0 when never read)."""
+        async with self._db.execute(
+            "SELECT last_read_at FROM chat_read_positions WHERE user_id = ? AND channel_id = ?",
+            (user_id, channel_id),
+        ) as cursor:
+            pos_row = await cursor.fetchone()
+        return pos_row[0] if pos_row else 0.0
+
+    async def unread_count_for(self, user_id: str, channel_id: str) -> int:
+        """Messages in *channel_id* newer than *user_id*'s read cursor."""
+        last_read_at = await self.get_last_read_at(user_id, channel_id)
+        async with self._db.execute(
+            "SELECT COUNT(*) FROM chat_messages WHERE channel_id = ? AND created_at > ?",
+            (channel_id, last_read_at),
+        ) as cursor:
+            count_row = await cursor.fetchone()
+        return count_row[0] if count_row else 0
+
+    async def messages_since(self, user_id: str, channel_id: str) -> list[dict]:
+        """Messages in *channel_id* newer than *user_id*'s read cursor.
+
+        Used for mention counting: the route filters contents with
+        mentions_user() instead of SQL LIKE, so boundary rules match the
+        agent mention parser exactly.
+        """
+        last_read_at = await self.get_last_read_at(user_id, channel_id)
+        async with self._db.execute(
+            """SELECT id, content FROM chat_messages
+               WHERE channel_id = ? AND created_at > ? ORDER BY created_at""",
+            (channel_id, last_read_at),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [{"id": r[0], "content": r[1]} for r in rows]
+
+    async def get_notification_level(self, user_id: str, channel_id: str) -> str:
+        """Per-user notification level for a channel; 'all' when unset."""
+        async with self._db.execute(
+            "SELECT level FROM channel_notification_prefs WHERE user_id = ? AND channel_id = ?",
+            (user_id, channel_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None or row[0] not in NOTIFICATION_LEVELS:
+            return DEFAULT_NOTIFICATION_LEVEL
+        return row[0]
+
+    async def set_notification_level(self, user_id: str, channel_id: str, level: str) -> None:
+        if level not in NOTIFICATION_LEVELS:
+            raise ValueError(f"invalid notification level: {level!r}")
+        await self._db.execute(
+            """INSERT OR REPLACE INTO channel_notification_prefs
+               (user_id, channel_id, level) VALUES (?, ?, ?)""",
+            (user_id, channel_id, level),
+        )
+        await self._db.commit()
 
     async def update_last_message_at(self, channel_id: str) -> None:
         now = time.time()

@@ -2,10 +2,29 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 
 from tinyagentos.base_store import BaseStore
+
+_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_.-]+)(?![A-Za-z0-9_])")
+
+
+def mentions_user(content: str, user_id: str, username: str = "") -> bool:
+    """True when *content* @-mentions the user identified by *user_id*/*username*.
+
+    Channel members are stored as id strings (usernames for agents), so a
+    mention counts when the tagged token equals either, case-insensitively.
+    Boundary-guarded like the agent mention parser: "@alice2" does not mention
+    "alice", and an email-like "a@b" does not mention "b".
+    """
+    if not content:
+        return False
+    targets = {t.lower() for t in (user_id, username) if t}
+    if not targets:
+        return False
+    return any(m.group(1).lower() in targets for m in _MENTION_RE.finditer(content))
 
 MESSAGES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_messages (
