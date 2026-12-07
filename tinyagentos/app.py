@@ -684,6 +684,20 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.agent_grants = agent_grants_store
         app.state.x_watch_store = x_watch_store
 
+        # user_personas is NOT a BaseStore (plain class, own sync init()); keep
+        # its init explicit and AFTER the registry block, the device_link_store
+        # convention from #4688: a bad user-persona db degrades this store's
+        # features instead of failing the whole boot. Idempotent (init() guards
+        # on _initialized) and failure-tolerant.
+        try:
+            user_personas.init()
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "user_personas: initialization failed; user-persona features"
+                " disabled for this boot",
+                exc_info=True,
+            )
+
         # First-boot identity for the OS-native agent.  Runs on EVERY start, not
         # only on a fresh install: it is how an install that upgraded into this
         # code gets an identity without the owner doing anything, and it is
