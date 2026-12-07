@@ -190,6 +190,10 @@ def _validate_config(config: dict) -> None:
             raise ValueError(f"rules[{i}].hint must be a string")
         if "on_modify" in rule and not isinstance(rule["on_modify"], bool):
             raise ValueError(f"rules[{i}].on_modify must be a boolean")
+        if "optional_tree" in rule and not isinstance(rule["optional_tree"], str):
+            raise ValueError(f"rules[{i}].optional_tree must be a string")
+        if "optional_tree" in rule and not rule["optional_tree"]:
+            raise ValueError(f"rules[{i}].optional_tree must not be empty")
     gate = config.get("gate", {})
     if not isinstance(gate, dict):
         raise ValueError("'gate' must be a table")
@@ -296,6 +300,28 @@ def _rule_trigger_resolves(repo_root: Path, pattern: str) -> bool:
     return (repo_root / pattern).parent.is_dir()
 
 
+def _optional_tree_missing(repo_root: Path, config: dict, pattern: str) -> bool:
+    """True when a rule pattern hangs off a tree the rule declares optional
+    (``optional_tree``) and that tree is absent from this checkout.
+
+    The native rules in docs/doc-gate.toml trigger on ``native/**``, a tree
+    that exists on the ``native`` branch and not on ``dev``. Layer A0 must
+    still fail loudly on a genuinely missing name (tsk-s73zth), so the
+    exemption is explicit and per rule: only a pattern whose every glob
+    segment starts under the declared tree, with that tree absent, is let
+    through. A rule that declares no ``optional_tree`` is never exempt, and
+    a pattern that merely happens to contain the tree name is not exempt
+    either -- the leading segment has to BE the tree.
+    """
+    tree = config.get("optional_tree")
+    if not isinstance(tree, str) or not tree:
+        return False
+    if (repo_root / tree).exists():
+        return False
+    first = pattern.split("/", 1)[0]
+    return first == tree
+
+
 def check_config_targets_resolve(repo_root: Path, config: dict) -> list[str]:
     """Layer A0: every filesystem location the CONFIG names must resolve here.
 
@@ -357,6 +383,8 @@ def check_config_targets_resolve(repo_root: Path, config: dict) -> list[str]:
         for field, resolves in resolvers:
             for j, pattern in enumerate(rule.get(field, [])):
                 if resolves(repo_root, pattern):
+                    continue
+                if _optional_tree_missing(repo_root, rule, pattern):
                     continue
                 failures.append(
                     f"rules[{i}] ({name}).{field}[{j}] '{pattern}' does not "

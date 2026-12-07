@@ -287,6 +287,10 @@ for the following trees:
 | An installer under `tinyagentos/installers/` or `scripts/install*` is added, removed, or modified | `README.md` |
 | A manifest under `app-catalog/` is added, removed, or modified | `README.md` |
 | `tinyagentos/auth_middleware.py` is added, removed, or modified | `docs/agent-coordination.md` |
+| A file under `native/<component>/` (source, QML, CMake, Cargo) is added, removed, or modified (native branch) | `native/<component>/README.md` or `native/README.md` |
+| `native/Cargo.toml` or `native/*/Cargo.toml` (workspace members or a crate manifest) is added, removed, or modified (native branch) | `native/README.md` |
+| `pyproject.toml` (dependency groups, extras, or `requires-python`) is modified | `CONTRIBUTING.md` |
+| A file under `tinyagentos/llm_gateway/` is added, removed, or modified | `README.md` or `docs/agent-manual/*` |
 
 In addition, **any non-test change under `tinyagentos/` or `desktop/src/`**
 (docs and assets under those trees included, not only code) requires a
