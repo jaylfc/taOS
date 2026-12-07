@@ -2,7 +2,7 @@
 
 Cross-platform verification status for every app, model, and backend in `app-catalog/`.
 Each PR that adds, removes, or verifies an entry updates this doc in the same commit.
-The roadmap of what's planned lives in [#321](https://github.com/jaylfc/tinyagentos/issues/321);
+The roadmap of what's planned lives in [#321](https://github.com/jaylfc/taOS/issues/321);
 this doc records what's actually verified working.
 
 ## Status legend
@@ -217,4 +217,4 @@ GGUF-format models route through the resolver's `requires.backends` list — man
 - Demoting (✅ → ⚠️ / 🚫): always link the issue with the failure.
 - A — entry means the app/model is on the roadmap but no manifest exists yet.
 
-The truth source for "what's in the catalog right now" is `app-catalog/`. The truth source for "what's planned" is [#321](https://github.com/jaylfc/tinyagentos/issues/321). This doc is the truth source for "what's verified working on what".
+The truth source for "what's in the catalog right now" is `app-catalog/`. The truth source for "what's planned" is [#321](https://github.com/jaylfc/taOS/issues/321). This doc is the truth source for "what's verified working on what".
