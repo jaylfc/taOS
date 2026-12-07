@@ -9,7 +9,8 @@
 bool DockItem::operator==(const DockItem &o) const {
     return kind == o.kind && key == o.key && desktopId == o.desktopId && location == o.location && name == o.name && icon == o.icon && title == o.title
         && pinned == o.pinned && running == o.running && focused == o.focused && launching == o.launching
-        && canNewWindow == o.canNewWindow && windows == o.windows && minimisedCount == o.minimisedCount && windowId == o.windowId;
+        && canNewWindow == o.canNewWindow && windows == o.windows && minimisedCount == o.minimisedCount && windowId == o.windowId
+        && showLocationMark == o.showLocationMark;
 }
 
 DockModel::DockModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -58,8 +59,12 @@ void DockModel::rebuild() {
     QMap<QString, Group> groups;
     for (const WindowInfo &w : std::as_const(m_windows)) {
         const DesktopEntry *e = m_idx ? m_idx->matchWindowWithSandbox(w.appId, w.location) : nullptr;
-        const QString location = e ? e->location : QString();
-        const QString key = e ? e->id : QStringLiteral("app:") + w.appId.toLower();
+        const QString location = e ? e->location : w.location;
+        // An unmatched window keeps its own location in the key, so two of them from different
+        // locations do not fold together. An empty location keeps the plain "app:<id>" key.
+        const QString key = e ? e->id
+                              : (location.isEmpty() ? QStringLiteral("app:") + w.appId.toLower()
+                                                    : QStringLiteral("app:") + w.appId.toLower() + QLatin1Char('|') + location);
         Group &g = groups[key];
         if (g.w.isEmpty()) { g.appId = w.appId; g.e = e; g.location = location; }
         g.w << w;
@@ -113,6 +118,18 @@ void DockModel::rebuild() {
     }
     std::sort(extra.begin(), extra.end(), [](const DockItem &a, const DockItem &b) { return a.windows.first() < b.windows.first(); });
     out += extra;
+    // The corner mark only when it disambiguates: an item whose name is shared by 2+ dock items
+    // (host + app-group copies), or any non-host item. A solo host app gets no mark.
+    {
+        QHash<QString, int> nameCounts;
+        for (const DockItem &it : std::as_const(out))
+            if (it.kind == DockItem::App && !it.name.isEmpty()) nameCounts[it.name]++;
+        for (DockItem &it : out) {
+            if (it.kind != DockItem::App) continue;
+            const taos::LocationInfo loc = taos::locationFrom(it.location, QString(), QString(), QString());
+            if (loc.kind != taos::LocationKind::Host || nameCounts.value(it.name, 0) > 1) it.showLocationMark = true;
+        }
+    }
     // Launch pulse: ends as soon as the app has a window.
     QStringList cleared;
     for (DockItem &it : out) {
@@ -227,6 +244,7 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     case WindowIdRole: return it.windowId;
     case TitleRole: return it.title;
     case LocationRole: return it.location;
+    case ShowLocationMarkRole: return it.showLocationMark;
     default: return {};
     }
 }
@@ -235,7 +253,8 @@ QHash<int, QByteArray> DockModel::roleNames() const {
     return {{KindRole, "kind"}, {KeyRole, "key"}, {NameRole, "name"}, {IconRole, "icon"}, {PinnedRole, "pinned"},
             {RunningRole, "running"}, {FocusedRole, "focused"}, {LaunchingRole, "launching"},
             {WindowCountRole, "windowCount"}, {MinimisedCountRole, "minimisedCount"}, {AccessibleRole, "accessibleText"},
-            {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}, {LocationRole, "location"}};
+            {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}, {LocationRole, "location"},
+            {ShowLocationMarkRole, "showLocationMark"}};
 }
 
 DockAction DockModel::primaryAction(int row) const {

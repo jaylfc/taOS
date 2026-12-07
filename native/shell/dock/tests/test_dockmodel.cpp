@@ -310,6 +310,74 @@ private slots:
         const QVariant acc = m.data(m.index(0), DockModel::AccessibleRole);
         QVERIFY(acc.toString().contains(QStringLiteral("This computer")));
     }
+    // The corner mark shows only when it disambiguates: a duplicated name (host + app-group copies)
+    // or a non-host item. A solo host app gets no mark.
+    void locationCornerMarkShowsOnlyForDuplicatesAndNonHostItems() {
+        DesktopEntry host = entry("chromium", "Chromium", "chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        DesktopEntry group = entry("taos-appgroups-chromium", "Chromium", "chromium");
+        group.taosAppId = QStringLiteral("chromium"); group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+        DockModel m;
+        m.setIndex(&idx);
+        m.setPinned({ QStringLiteral("chromium"), QStringLiteral("taos-appgroups-chromium") });
+        m.setWindows({});
+        QCOMPARE(m.data(m.index(0), DockModel::ShowLocationMarkRole).toBool(), true);
+        QCOMPARE(m.data(m.index(1), DockModel::ShowLocationMarkRole).toBool(), true);
+        // one host app on its own: no mark
+        DockModel solo;
+        solo.setIndex(&idx);
+        solo.setPinned({ QStringLiteral("chromium") });
+        solo.setWindows({});
+        QCOMPARE(solo.data(solo.index(0), DockModel::ShowLocationMarkRole).toBool(), false);
+        // a non-host app on its own: mark
+        DesktopEntry container = entry("taos-containers-firefox", "Firefox", "firefox");
+        container.containerApp = QStringLiteral("firefox");
+        container.location = QStringLiteral("container:firefox");
+        idx.add(container);
+        DockModel soloNonHost;
+        soloNonHost.setIndex(&idx);
+        soloNonHost.setPinned({ QStringLiteral("taos-containers-firefox") });
+        soloNonHost.setWindows({});
+        QCOMPARE(soloNonHost.data(soloNonHost.index(0), DockModel::ShowLocationMarkRole).toBool(), true);
+    }
+    // The mark's letter, straight from the shared location model: H host, G app group, C container,
+    // V vm, R remote, W web.
+    void locationKindNamesMatchTheCornerMarkLetters() {
+        QCOMPARE(QString::fromLatin1(taos::locationKindName(taos::LocationKind::Host)), QStringLiteral("host"));
+        QCOMPARE(QString::fromLatin1(taos::locationKindName(taos::LocationKind::Group)), QStringLiteral("group"));
+        QCOMPARE(QString::fromLatin1(taos::locationKindName(taos::LocationKind::Container)), QStringLiteral("container"));
+        QCOMPARE(QString::fromLatin1(taos::locationKindName(taos::LocationKind::VM)), QStringLiteral("vm"));
+        QCOMPARE(QString::fromLatin1(taos::locationKindName(taos::LocationKind::Remote)), QStringLiteral("remote"));
+        QCOMPARE(QString::fromLatin1(taos::locationKindName(taos::LocationKind::Web)), QStringLiteral("web"));
+    }
+    // Two windows of the same program from two locations keep two dock icons, and the unmatched
+    // window carries its own location instead of folding into a plain app key.
+    void unmatchedWindowsFromDifferentLocationsKeepSeparateIcons() {
+        DockModel m;
+        m.setIndex(&idx);
+        m.setPinned({});
+        WindowInfo host = win(1, "mystery", "host window");
+        host.location = QStringLiteral("host");
+        WindowInfo grp = win(2, "mystery", "group window");
+        grp.location = QStringLiteral("app-group:mystery");
+        m.setWindows({host, grp});
+        int count = 0;
+        for (const DockItem &it : m.items()) if (it.name == QStringLiteral("mystery")) ++count;
+        QCOMPARE(count, 2);   // never folded by app id alone
+        QStringList keys;
+        for (const DockItem &it : m.items()) if (it.name == QStringLiteral("mystery")) keys << it.key;
+        QVERIFY(keys.contains(QStringLiteral("app:mystery|host")));
+        QVERIFY(keys.contains(QStringLiteral("app:mystery|app-group:mystery")));
+        // an empty-location window keeps the plain key
+        DockModel solo;
+        solo.setIndex(&idx);
+        solo.setPinned({});
+        solo.setWindows({win(9, "mystery", "x")});
+        QVERIFY(solo.items()[0].key == QStringLiteral("app:mystery"));
+    }
 };
 QTEST_MAIN(DockModelTest)
 #include "test_dockmodel.moc"

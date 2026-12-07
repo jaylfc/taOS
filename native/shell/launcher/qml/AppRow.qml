@@ -63,18 +63,19 @@ Item {
         anchors.right: grp.left
         anchors.rightMargin: Style.space(8)
         anchors.verticalCenter: parent.verticalCenter
-        visible: r.locationLabel.length > 0 && r.locationKind !== "host"
+        visible: r.locationLabel.length > 0
+        width: visible ? implicitWidth : 0
         implicitWidth: pillText.implicitWidth + Style.space(12)
         height: Style.fontSize + Style.space(4)
         radius: Style.radius(6)
-        color: Style.surface
+        color: r.locationKind === "host" ? "transparent" : Style.surface
         border.width: 1
         border.color: Style.hairline
         Text {
             id: pillText
             anchors.centerIn: parent
             text: r.locationLabel
-            color: Style.textTertiary
+            color: r.locationKind === "host" ? Style.textTertiary : Style.textSecondary
             font.family: Style.fontStack
             font.pixelSize: Style.fontSize - 3
         }
@@ -85,7 +86,7 @@ Item {
         anchors.rightMargin: Style.space(16)
         anchors.verticalCenter: parent.verticalCenter
         width: visible ? implicitWidth : 0
-        visible: r.group.length > 0
+        visible: r.group.length > 0 && r.locationLabel.length === 0
         text: r.group
         color: Style.textTertiary
         font.family: Style.fontStack

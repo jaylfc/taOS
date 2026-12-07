@@ -120,18 +120,19 @@ Item {
             // Location pill: a quiet chip that says where the app runs, so a host app and an app-group,
             // container or web copy of the same program are unmistakable. Tokens only, no hard-coded colour.
             Rectangle {
-                visible: row.locationLabel.length > 0 && row.locationKind !== "host"
+                visible: row.locationLabel.length > 0
+                width: visible ? implicitWidth : 0
                 implicitWidth: resultPillText.implicitWidth + Style.space(12)
                 height: Style.fontSize + Style.space(2)
                 radius: Style.radius(6)
-                color: Style.surface
+                color: row.locationKind === "host" ? "transparent" : Style.surface
                 border.width: 1
                 border.color: Style.hairline
                 Text {
                     id: resultPillText
                     anchors.centerIn: parent
                     text: row.locationLabel
-                    color: Style.textTertiary
+                    color: row.locationKind === "host" ? Style.textTertiary : Style.textSecondary
                     font.family: Style.fontStack
                     font.pixelSize: Style.fontSize - 4
                 }

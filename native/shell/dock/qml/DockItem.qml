@@ -19,6 +19,7 @@ Item {
     required property string tooltip
     required property int minimisedCount
     required property string location
+    required property bool showLocationMark   // the model says the corner mark disambiguates this item
     property Item host
     property Item flowItem
 
@@ -41,7 +42,7 @@ Item {
         if (location.startsWith("web")) return "W"
         return "H"
     }
-    readonly property bool showLocation: !isSep && !isMin && !isApps && locationLetter !== ""
+    readonly property bool showLocation: !isSep && !isMin && !isApps && locationLetter !== "" && showLocationMark
     width: Dock.vertical ? flowItem.width : (isSep ? (cells ? 10 : Dock.separatorWidth) : (cells ? cellW + 6 : Dock.cell))
     height: Dock.vertical ? (isSep ? Dock.separatorWidth : Dock.cell) : flowItem.height
 
@@ -217,7 +218,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     text: slot.locationLetter
-                    color: Theme.background
+                    color: slot.locationLetter === "H" ? Theme.text : Theme.accentText
                     font.family: slot.host.fontFamily
                     font.pixelSize: 9
                     font.weight: Font.DemiBold

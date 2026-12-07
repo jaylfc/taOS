@@ -134,6 +134,7 @@ Item {
                 tooltip: qsTr("Apps")
                 minimisedCount: 0
                 location: ""
+                showLocationMark: false
             }
             Repeater {
                 id: items

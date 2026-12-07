@@ -52,7 +52,7 @@ Item {
         }
         Text {
             width: parent.width
-            visible: t.showGroup && t.group.length > 0
+            visible: t.showGroup && t.group.length > 0 && t.locationLabel.length === 0
             horizontalAlignment: Text.AlignHCenter
             text: t.group
             color: Style.textTertiary
@@ -63,19 +63,20 @@ Item {
         // Location pill: a quiet chip that says where the app runs, so a host app and an app-group,
         // container or web copy of the same program are unmistakable. Tokens only, no hard-coded colour.
         Rectangle {
-            visible: t.locationLabel.length > 0 && t.locationKind !== "host"
+            visible: t.locationLabel.length > 0
+            width: visible ? implicitWidth : 0
             anchors.horizontalCenter: parent.horizontalCenter
             implicitWidth: tilePillText.implicitWidth + Style.space(12)
             height: Style.fontSize + Style.space(2)
             radius: Style.radius(6)
-            color: Style.surface
+            color: t.locationKind === "host" ? "transparent" : Style.surface
             border.width: 1
             border.color: Style.hairline
             Text {
                 id: tilePillText
                 anchors.centerIn: parent
                 text: t.locationLabel
-                color: Style.textTertiary
+                color: t.locationKind === "host" ? Style.textTertiary : Style.textSecondary
                 font.family: Style.fontStack
                 font.pixelSize: Style.fontSize - 4
             }

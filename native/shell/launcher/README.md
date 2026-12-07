@@ -50,9 +50,11 @@ drift apart. `taos::locationFrom(...)` reads the four X-taOS desktop keys an ent
 container or remote app, "Web" for a web app), and an `unsandboxed` flag that is true only for a host app.
 An explicit `X-taOS-Location` wins; otherwise the location is derived from the other keys, and an entry with
 none of them is a host app. Every app row, tile and search result carries the label and kind, the launcher
-draws a quiet location pill (Style tokens only) on every non-host app, and search matches the location label
+draws a quiet location pill (Style tokens only) on every app -- a host app's pill is subtle (tertiary text
+on the surface) and a non-host app's is clearly distinct -- and search matches the location label
 and kind, so a host copy and an app-group, container or web copy of the same program are never confused. The
-dock reads the same keys and marks a non-host dock icon with a corner letter (see `../README.md`).
+dock reads the same keys and gives a dock icon a corner letter only when it disambiguates: a duplicated name
+(host plus app-group copy) or a non-host app; a solo host app gets no mark (see `../README.md`).
 
 ## CLI contracts used
 
