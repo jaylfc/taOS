@@ -85,6 +85,9 @@ Result AppsProvider::makeResult(const DesktopEntry &e, double score) const {
     r.subtitle = !e.genericName.isEmpty() ? e.genericName : e.comment;
     r.icon = e.icon;
     r.score = score;
+    const taos::LocationInfo loc = taos::locationFrom(e.location, e.appGroup, e.containerApp, e.webApp);
+    r.locationKind = QString::fromLatin1(taos::locationKindName(loc.kind));
+    r.locationLabel = loc.label;
     const QStringList argv = execToArgv(e.exec, e);
     const QString term = e.terminal ? QStringLiteral("terminal") : QString();
     r.actions << Action{QStringLiteral("open"), QStringLiteral("Open"), QStringLiteral("launch"), argv, term};
@@ -121,6 +124,10 @@ QList<Result> AppsProvider::query(const QString &text, const CancelToken &cancel
         QString bin = e.exec.section(QLatin1Char(' '), 0, 0);
         bin = QFileInfo(bin).fileName();
         s = qMax(s, fuzzyScore(q, bin) * 0.6);
+        // A location label or kind is searchable too, so "My apps" or "container" finds that location's apps.
+        const taos::LocationInfo loc = taos::locationFrom(e.location, e.appGroup, e.containerApp, e.webApp);
+        s = qMax(s, fuzzyScore(q, loc.label) * 0.5);
+        s = qMax(s, fuzzyScore(q, QString::fromLatin1(taos::locationKindName(loc.kind))) * 0.5);
         if (s < 0.14) continue;
         const QString rid = QStringLiteral("app:") + e.id;
         s += 0.16 * m_frec->boost(rid);

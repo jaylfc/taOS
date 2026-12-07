@@ -17,6 +17,8 @@ struct WindowInfo {
     bool fullscreen = false;
     bool fullSize = false;    // maximised: the window fills the usable area (`full_size` in the engine's list)
     QString output;
+    QString sandboxId;        // the sandbox the window engine reports for this window (empty when it reports none)
+    QString location;         // X-taOS-Location of the app this window belongs to ("host", "app-group:<name>", ...); empty when unmatched
     bool operator==(const WindowInfo &o) const;
     bool operator!=(const WindowInfo &o) const { return !(*this == o); }
 };

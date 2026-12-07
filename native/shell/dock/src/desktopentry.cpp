@@ -78,6 +78,9 @@ bool parse(const QByteArray &data, const QString &id, DesktopEntry *out) {
             else if (key == QLatin1String("StartupWMClass")) e.startupWMClass = val;
             else if (key == QLatin1String("X-taOS-AppId")) e.taosAppId = val;
             else if (key == QLatin1String("X-taOS-ContainerApp")) e.containerApp = val;
+            else if (key == QLatin1String("X-taOS-AppGroup")) e.appGroup = val;
+            else if (key == QLatin1String("X-taOS-WebApp")) e.webApp = val;
+            else if (key == QLatin1String("X-taOS-Location")) e.location = val;
             else if (key == QLatin1String("NoDisplay")) e.noDisplay = val == QLatin1String("true");
             else if (key == QLatin1String("Hidden")) e.hidden = val == QLatin1String("true");
             else if (key == QLatin1String("Terminal")) e.terminal = val == QLatin1String("true");
@@ -194,4 +197,17 @@ const DesktopEntry *DesktopIndex::matchWindow(const QString &appId) const {
         if (e.taosAppId.contains(QLatin1Char('.')) && e.taosAppId.section(QLatin1Char('.'), -1).toLower() == lower) return &e;
     }
     return nullptr;
+}
+
+const DesktopEntry *DesktopIndex::matchWindowWithSandbox(const QString &appId, const QString &location) const {
+    if (appId.isEmpty()) return nullptr;
+    const QString lower = appId.toLower();
+    // Prefer the copy that lives in the reported location: a host window and an app-group window of the
+    // same program each resolve to their own entry instead of folding into one.
+    if (!location.isEmpty()) {
+        for (const DesktopEntry &e : m_entries)
+            if (e.location == location && (e.startupWMClass.toLower() == lower || e.taosAppId.toLower() == lower || e.id.toLower() == lower))
+                return &e;
+    }
+    return matchWindow(appId);
 }

@@ -173,6 +173,11 @@ MenuApp AppMenu::make(const DesktopEntry &e) const {
     a.webApp = e.webApp;
     a.terminal = e.terminal;
     a.argv = execToArgv(e.exec, e);
+    const taos::LocationInfo loc = taos::locationFrom(e.location, e.appGroup, e.containerApp, e.webApp);
+    a.location = e.location;
+    a.locationKind = loc.kind;
+    a.locationLabel = loc.label;
+    a.unsandboxed = loc.unsandboxed;
     if (!e.webApp.isEmpty()) a.kind = QStringLiteral("web");
     else if (!e.containerApp.isEmpty() || !e.appGroup.isEmpty()) a.kind = QStringLiteral("group");
     else if (e.id.startsWith(QLatin1String("my.taos."))) a.kind = QStringLiteral("taos");
