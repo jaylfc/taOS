@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <QMap>
 
+#include "location.h"
+
 bool DockItem::operator==(const DockItem &o) const {
-    return kind == o.kind && key == o.key && desktopId == o.desktopId && name == o.name && icon == o.icon && title == o.title
+    return kind == o.kind && key == o.key && desktopId == o.desktopId && location == o.location && name == o.name && icon == o.icon && title == o.title
         && pinned == o.pinned && running == o.running && focused == o.focused && launching == o.launching
         && canNewWindow == o.canNewWindow && windows == o.windows && minimisedCount == o.minimisedCount && windowId == o.windowId;
 }
@@ -49,19 +51,23 @@ QVector<int> DockModel::mruOf(const DockItem &it) const {
 }
 
 void DockModel::rebuild() {
-    // Group windows by application.
-    struct Group { QVector<WindowInfo> w; QString appId; const DesktopEntry *e = nullptr; };
+    // Group windows by application AND location: a host copy and an app-group copy of the same program
+    // are two icons, never one folded by app id alone. The window's sandbox location (when the engine
+    // reports one) picks which copy a window belongs to.
+    struct Group { QVector<WindowInfo> w; QString appId; const DesktopEntry *e = nullptr; QString location; };
     QMap<QString, Group> groups;
     for (const WindowInfo &w : std::as_const(m_windows)) {
-        const DesktopEntry *e = m_idx ? m_idx->matchWindow(w.appId) : nullptr;
+        const DesktopEntry *e = m_idx ? m_idx->matchWindowWithSandbox(w.appId, w.location) : nullptr;
+        const QString location = e ? e->location : QString();
         const QString key = e ? e->id : QStringLiteral("app:") + w.appId.toLower();
         Group &g = groups[key];
-        if (g.w.isEmpty()) { g.appId = w.appId; g.e = e; }
+        if (g.w.isEmpty()) { g.appId = w.appId; g.e = e; g.location = location; }
         g.w << w;
     }
     auto fill = [&](DockItem &it, const Group *g) {
         if (!g) return;
         it.running = !g->w.isEmpty();
+        it.location = g->location;
         for (const WindowInfo &w : g->w) {
             it.windows << w.id;
             if (w.focused && !w.minimised) it.focused = true;
@@ -78,6 +84,7 @@ void DockModel::rebuild() {
         used.insert(e->id);
         DockItem it;
         it.key = it.desktopId = e->id;
+        it.location = e->location;
         it.name = e->name;
         it.icon = e->icon;
         it.pinned = true;
@@ -92,12 +99,14 @@ void DockModel::rebuild() {
         it.key = g.key();
         if (g->e) {
             it.desktopId = g->e->id;
+            it.location = g->e->location;
             it.name = g->e->name;
             it.icon = g->e->icon;
             it.canNewWindow = g->e->newWindowAction() || !g->e->singleMainWindow;
         } else {
             it.name = g->appId;
             it.icon = g->appId;
+            it.location = g->location;
         }
         fill(it, &*g);
         extra << it;
@@ -117,7 +126,7 @@ void DockModel::rebuild() {
     QVector<DockItem> mins;
     for (const WindowInfo &w : std::as_const(m_windows)) {
         if (!w.minimised) continue;
-        const DesktopEntry *e = m_idx ? m_idx->matchWindow(w.appId) : nullptr;
+        const DesktopEntry *e = m_idx ? m_idx->matchWindowWithSandbox(w.appId, w.location) : nullptr;
         DockItem it;
         it.kind = DockItem::Minimised;
         it.key = QStringLiteral("win:%1").arg(w.id);
@@ -126,6 +135,7 @@ void DockModel::rebuild() {
         it.name = e ? e->name : w.appId;
         it.icon = e ? e->icon : w.appId;
         it.desktopId = e ? e->id : QString();
+        it.location = e ? e->location : QString();
         it.windows << w.id;
         it.running = true;
         it.minimisedCount = 1;
@@ -181,6 +191,7 @@ QString DockModel::accessibleName(const DockItem &it) {
     if (it.kind == DockItem::Minimised)
         return QStringLiteral("%1, minimised window of %2").arg(it.title.isEmpty() ? it.name : it.title, it.name);
     QString s = it.name;
+    if (!it.location.isEmpty()) s += QStringLiteral(" (%1)").arg(taos::locationFrom(it.location, QString(), QString(), QString()).label);
     if (!it.running) {
         s += it.launching ? QStringLiteral(", opening") : QStringLiteral(", not running");
     } else {
@@ -207,9 +218,15 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     case WindowCountRole: return it.windows.size();
     case MinimisedCountRole: return it.minimisedCount;
     case AccessibleRole: return accessibleName(it);
-    case TooltipRole: return it.kind == DockItem::Minimised ? (it.title.isEmpty() ? it.name : it.title) : it.name;
+    case TooltipRole: {
+        if (it.kind == DockItem::Minimised) return it.title.isEmpty() ? it.name : it.title;
+        if (it.location.isEmpty()) return it.name;
+        const QString label = taos::locationFrom(it.location, QString(), QString(), QString()).label;
+        return it.name + QStringLiteral(" - ") + label;
+    }
     case WindowIdRole: return it.windowId;
     case TitleRole: return it.title;
+    case LocationRole: return it.location;
     default: return {};
     }
 }
@@ -218,7 +235,7 @@ QHash<int, QByteArray> DockModel::roleNames() const {
     return {{KindRole, "kind"}, {KeyRole, "key"}, {NameRole, "name"}, {IconRole, "icon"}, {PinnedRole, "pinned"},
             {RunningRole, "running"}, {FocusedRole, "focused"}, {LaunchingRole, "launching"},
             {WindowCountRole, "windowCount"}, {MinimisedCountRole, "minimisedCount"}, {AccessibleRole, "accessibleText"},
-            {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}};
+            {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}, {LocationRole, "location"}};
 }
 
 DockAction DockModel::primaryAction(int row) const {

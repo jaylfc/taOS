@@ -5,6 +5,7 @@
 
 #include "desktopentry.h"
 #include "dockcontroller.h"
+#include "location.h"
 
 static void write(const QString &path, const QByteArray &d) {
     QDir().mkpath(QFileInfo(path).absolutePath());
@@ -133,6 +134,46 @@ private slots:
             QCOMPARE(e->startupWMClass, QString::fromLatin1(id));
             QCOMPARE(e->icon, QString::fromLatin1(id));
         }
+    }
+    void parsesLocationField() {
+        DesktopEntry e;
+        QVERIFY(Desktop::parse("[Desktop Entry]\nType=Application\nName=Chromium\nExec=chromium\n"
+                               "StartupWMClass=chromium\nX-taOS-Location=host\n", QStringLiteral("chromium"), &e));
+        QCOMPARE(e.location, QStringLiteral("host"));
+        QCOMPARE(QString(taos::locationKindName(taos::locationFrom(e.location, e.appGroup, e.containerApp, e.webApp).kind)),
+                 QStringLiteral("host"));
+    }
+    void hostAndAppGroupSameAppIdAreDistinct() {
+        DesktopIndex idx;
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium"); host.name = QStringLiteral("Chromium"); host.exec = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium"); host.location = QStringLiteral("host");
+        idx.add(host);
+        DesktopEntry group;
+        group.id = QStringLiteral("taos-appgroups-chromium"); group.name = QStringLiteral("Chromium");
+        group.exec = QStringLiteral("taos-appgroups run chromium"); group.startupWMClass = QStringLiteral("chromium");
+        group.taosAppId = QStringLiteral("chromium"); group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+        QCOMPARE(idx.byId(QStringLiteral("chromium"))->location, QStringLiteral("host"));
+        QCOMPARE(idx.byId(QStringLiteral("taos-appgroups-chromium"))->location, QStringLiteral("app-group:chromium"));
+    }
+    void matchWindowWithSandboxPicksTheLocationsCopy() {
+        DesktopIndex idx;
+        DesktopEntry host;
+        host.id = QStringLiteral("chromium"); host.name = QStringLiteral("Chromium"); host.exec = QStringLiteral("chromium");
+        host.startupWMClass = QStringLiteral("chromium"); host.location = QStringLiteral("host");
+        idx.add(host);
+        DesktopEntry group;
+        group.id = QStringLiteral("taos-appgroups-chromium"); group.name = QStringLiteral("Chromium");
+        group.exec = QStringLiteral("taos-appgroups run chromium"); group.startupWMClass = QStringLiteral("chromium");
+        group.taosAppId = QStringLiteral("chromium"); group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+        // The window engine reports a sandbox location; the dock routes through it.
+        QCOMPARE(idx.matchWindowWithSandbox(QStringLiteral("chromium"), QStringLiteral("app-group:chromium"))->id,
+                 QStringLiteral("taos-appgroups-chromium"));
+        QCOMPARE(idx.matchWindowWithSandbox(QStringLiteral("chromium"), QStringLiteral("host"))->id, QStringLiteral("chromium"));
     }
 };
 QTEST_MAIN(DesktopEntryTest)

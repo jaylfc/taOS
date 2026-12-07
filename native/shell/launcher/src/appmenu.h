@@ -24,6 +24,10 @@ struct MenuApp {
     QString group;                       // app group name ("My apps"); empty for apps on the host
     QString kind;                        // app | taos | group | web
     QString containerApp, webApp;        // ids for uninstall and move
+    QString location;                    // X-taOS-Location: "host", "app-group:<name>", "container:<id>", "vm:<name>", "remote:<cluster>", "web:<origin>"
+    taos::LocationKind locationKind = taos::LocationKind::Host;   // the normalised kind of `location`
+    QString locationLabel;               // "This computer", the group name, the container/cluster label, or "Web"
+    bool unsandboxed = true;             // true only for a host app
     QStringList argv;
     bool terminal = false;
     bool pinned = false;

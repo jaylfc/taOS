@@ -11,6 +11,8 @@ Item {
     property string icon: ""
     property bool hasIcon: false
     property string group: ""
+    property string locationLabel: ""
+    property string locationKind: ""
     property bool selected: false
     property real iconSize: Style.space(40)
     property bool showGroup: true
@@ -19,7 +21,7 @@ Item {
     signal hovered()
 
     Accessible.role: Accessible.Button
-    Accessible.name: group.length > 0 ? qsTr("%1, in %2").arg(name).arg(group) : name
+    Accessible.name: locationLabel.length > 0 ? qsTr("%1, %2").arg(name).arg(locationLabel) : (group.length > 0 ? qsTr("%1, in %2").arg(name).arg(group) : name)
     Accessible.focusable: true
     Accessible.onPressAction: t.activated()
 
@@ -57,6 +59,26 @@ Item {
             elide: Text.ElideRight
             font.family: Style.fontStack
             font.pixelSize: Style.fontSize - 3
+        }
+        // Location pill: a quiet chip that says where the app runs, so a host app and an app-group,
+        // container or web copy of the same program are unmistakable. Tokens only, no hard-coded colour.
+        Rectangle {
+            visible: t.locationLabel.length > 0 && t.locationKind !== "host"
+            anchors.horizontalCenter: parent.horizontalCenter
+            implicitWidth: tilePillText.implicitWidth + Style.space(12)
+            height: Style.fontSize + Style.space(2)
+            radius: Style.radius(6)
+            color: Style.surface
+            border.width: 1
+            border.color: Style.hairline
+            Text {
+                id: tilePillText
+                anchors.centerIn: parent
+                text: t.locationLabel
+                color: Style.textTertiary
+                font.family: Style.fontStack
+                font.pixelSize: Style.fontSize - 4
+            }
         }
     }
     MouseArea {

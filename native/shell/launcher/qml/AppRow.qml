@@ -10,6 +10,8 @@ Item {
     property string icon: ""
     property bool hasIcon: false
     property string group: ""
+    property string locationLabel: ""
+    property string locationKind: ""
     property bool selected: false
     property bool plain: false
     property real iconSize: Style.space(28)
@@ -19,7 +21,7 @@ Item {
     height: plain ? Style.space(44) : Style.space(40)
 
     Accessible.role: Accessible.ListItem
-    Accessible.name: group.length > 0 ? qsTr("%1, in %2").arg(name).arg(group) : name
+    Accessible.name: locationLabel.length > 0 ? qsTr("%1, %2").arg(name).arg(locationLabel) : (group.length > 0 ? qsTr("%1, in %2").arg(name).arg(group) : name)
     Accessible.selected: selected
     Accessible.focusable: true
     Accessible.onPressAction: r.activated()
@@ -44,7 +46,7 @@ Item {
     Text {
         anchors.left: r.plain ? parent.left : ic.right
         anchors.leftMargin: r.plain ? Style.space(12) : Style.space(12)
-        anchors.right: grp.left
+        anchors.right: pill.left
         anchors.rightMargin: Style.space(8)
         anchors.verticalCenter: parent.verticalCenter
         text: r.name
@@ -53,6 +55,29 @@ Item {
         font.family: r.plain ? Style.fontDisplayStack : Style.fontStack
         font.pixelSize: r.plain ? Style.fontSize + 8 : Style.fontSize + 1
         font.weight: r.plain ? Font.Normal : Font.Medium
+    }
+    // Location pill: a quiet chip that says where the app runs, so a host app and an app-group,
+    // container or web copy of the same program are unmistakable. Tokens only, no hard-coded colour.
+    Rectangle {
+        id: pill
+        anchors.right: grp.left
+        anchors.rightMargin: Style.space(8)
+        anchors.verticalCenter: parent.verticalCenter
+        visible: r.locationLabel.length > 0 && r.locationKind !== "host"
+        implicitWidth: pillText.implicitWidth + Style.space(12)
+        height: Style.fontSize + Style.space(4)
+        radius: Style.radius(6)
+        color: Style.surface
+        border.width: 1
+        border.color: Style.hairline
+        Text {
+            id: pillText
+            anchors.centerIn: parent
+            text: r.locationLabel
+            color: Style.textTertiary
+            font.family: Style.fontStack
+            font.pixelSize: Style.fontSize - 3
+        }
     }
     Text {
         id: grp

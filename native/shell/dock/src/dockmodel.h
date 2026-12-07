@@ -12,6 +12,7 @@ struct DockItem {
     Kind kind = App;
     QString key;              // desktop id; "app:<app_id>" for a window without an entry; "win:<id>" for a minimised window
     QString desktopId;        // empty when there is no .desktop entry
+    QString location;         // X-taOS-Location of this item's app ("host", "app-group:<name>", ...); empty when there is none
     QString name, icon, title;
     bool pinned = false, running = false, focused = false, launching = false;
     bool canNewWindow = false;   // a second window can be asked for (an action, or an app that allows several)
@@ -52,7 +53,7 @@ class DockModel : public QAbstractListModel {
     Q_PROPERTY(int separators READ separatorCount NOTIFY countChanged)
 public:
     enum Role { KindRole = Qt::UserRole + 1, KeyRole, NameRole, IconRole, PinnedRole, RunningRole, FocusedRole, LaunchingRole,
-                WindowCountRole, MinimisedCountRole, AccessibleRole, TooltipRole, WindowIdRole, TitleRole };
+                WindowCountRole, MinimisedCountRole, AccessibleRole, TooltipRole, WindowIdRole, TitleRole, LocationRole };
     explicit DockModel(QObject *parent = nullptr);
 
     void setIndex(const DesktopIndex *idx);

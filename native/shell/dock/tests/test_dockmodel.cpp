@@ -4,6 +4,7 @@
 
 #include "dockmodel.h"
 #include "swayengine.h"
+#include "location.h"
 
 static DesktopEntry entry(const char *id, const char *name, const char *wm = "", bool single = false, bool newWin = false) {
     DesktopEntry e;
@@ -279,6 +280,35 @@ private slots:
         QVERIFY(SwayEngine::minimiseCommand(7, true).contains(QStringLiteral("taos_float_7")));
         QVERIFY(SwayEngine::restoreCommand(7, false).contains(QStringLiteral("floating disable")));
         QVERIFY(!SwayEngine::restoreCommand(7, true).contains(QStringLiteral("floating disable")));
+    }
+    void hostAndAppGroupCopiesGetTwoDockIcons() {
+        DesktopEntry host = entry("chromium", "Chromium", "chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        DesktopEntry group = entry("taos-appgroups-chromium", "Chromium", "chromium");
+        group.taosAppId = QStringLiteral("chromium"); group.containerApp = QStringLiteral("chromium");
+        group.location = QStringLiteral("app-group:chromium");
+        idx.add(group);
+        DockModel m;
+        m.setIndex(&idx);
+        m.setPinned({ QStringLiteral("chromium"), QStringLiteral("taos-appgroups-chromium") });
+        m.setWindows({});
+        int chromium = 0;
+        for (const DockItem &it : m.items()) if (it.name == QStringLiteral("Chromium")) ++chromium;
+        QCOMPARE(chromium, 2);   // never folded into one icon by app id alone
+    }
+    void dockItemTooltipSaysThisComputerForHost() {
+        DesktopEntry host = entry("chromium", "Chromium", "chromium");
+        host.location = QStringLiteral("host");
+        idx.add(host);
+        DockModel m;
+        m.setIndex(&idx);
+        m.setPinned({ QStringLiteral("chromium") });
+        m.setWindows({ win(1, "chromium", "Host Chromium") });
+        const QVariant tip = m.data(m.index(0), DockModel::TooltipRole);
+        QCOMPARE(tip.toString(), QStringLiteral("Chromium - This computer"));
+        const QVariant acc = m.data(m.index(0), DockModel::AccessibleRole);
+        QVERIFY(acc.toString().contains(QStringLiteral("This computer")));
     }
 };
 QTEST_MAIN(DockModelTest)

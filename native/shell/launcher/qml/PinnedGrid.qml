@@ -29,6 +29,7 @@ Item {
             required property var model
             readonly property int index: model.index
             appId: model.appId; name: model.name; icon: model.icon; hasIcon: model.hasIcon; group: model.group
+            locationLabel: model.locationLabel; locationKind: model.locationKind
             width: grid.cellWidth
             height: grid.cellHeight
             selected: Launcher.menu.zone === "pinned" && Launcher.menu.index === index
