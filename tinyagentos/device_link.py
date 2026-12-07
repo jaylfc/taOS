@@ -256,14 +256,18 @@ class DeviceLinkStore(DecisionLinkMixin):
             + BOOTSTRAP_DDL
         )
         # Guarded migrations for databases created by earlier builds.
-        for table, column, ddl in (
-            ("device_link_peers", "last_lock_session_id", "INTEGER NOT NULL DEFAULT 0"),
-            ("device_link_peers", "answer_enabled", "INTEGER NOT NULL DEFAULT 0"),
-            ("device_link_audit", "claimed_did", "TEXT"),
-        ):
-            cols = {r[1] for r in await (await self._db.execute(f"PRAGMA table_info({table})")).fetchall()}
-            if column not in cols:
-                await self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        peer_cols = {r[1] for r in await (await self._db.execute("PRAGMA table_info(device_link_peers)")).fetchall()}
+        if "last_lock_session_id" not in peer_cols:
+            await self._db.execute(
+                "ALTER TABLE device_link_peers ADD COLUMN last_lock_session_id INTEGER NOT NULL DEFAULT 0"
+            )
+        if "answer_enabled" not in peer_cols:
+            await self._db.execute(
+                "ALTER TABLE device_link_peers ADD COLUMN answer_enabled INTEGER NOT NULL DEFAULT 0"
+            )
+        audit_cols = {r[1] for r in await (await self._db.execute("PRAGMA table_info(device_link_audit)")).fetchall()}
+        if "claimed_did" not in audit_cols:
+            await self._db.execute("ALTER TABLE device_link_audit ADD COLUMN claimed_did TEXT")
         await self._db.commit()
         for suffix in ("-wal", "-shm"):
             sidecar = Path(str(self.db_path) + suffix)

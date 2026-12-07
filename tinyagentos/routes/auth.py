@@ -12186,6 +12186,20 @@ def _set_console_locked(request: Request, locked: bool) -> None:
             auth_mgr = getattr(request.app.state, "auth", None)
             if auth_mgr is not None:
                 auth_mgr.revoke_console_sessions()
+    _stamp_signin_unlock(request, locked)
+
+
+def _stamp_signin_unlock(request: Request, locked: bool) -> None:
+    """A successful credential sign-in while the screen is unlocked is a fresh unlock.
+
+    Every sign-in path calls ``_set_console_locked(request, False)``; when that
+    request is not the console itself the lock state is left alone, but the
+    unlock time must still move so answers from an already-unlocked desktop
+    are not refused as stale.
+    """
+    global _CONSOLE_UNLOCKED_AT
+    if not locked and not _CONSOLE_LOCKED:
+        _CONSOLE_UNLOCKED_AT = time.time()
 
 
 @router.get("/lock-state")

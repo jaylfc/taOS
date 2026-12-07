@@ -199,6 +199,24 @@ async def test_forward_signs_the_controllers_lock_state_not_the_body(paired, mon
 
 
 @pytest.mark.asyncio
+async def test_a_fresh_sign_in_counts_as_the_unlock_for_answering(paired, monkeypatch):
+    a, b, _c, _m = paired
+    monkeypatch.setattr(auth_routes, "_CONSOLE_LOCKED", False)
+    monkeypatch.setattr(auth_routes, "_CONSOLE_SESSION", 1000)
+    monkeypatch.setattr(auth_routes, "_CONSOLE_UNLOCKED_AT", 0.0, raising=False)
+    dec = await _decision(a)
+    async with admin_client(b) as c:
+        before = await c.post(f"{SETTINGS}/decisions/answer", json=_forward_body(a, dec["id"]))
+        assert before.status_code == 403, before.text
+    async with httpx.AsyncClient(transport=ASGITransport(app=b.asgi), base_url="http://node-desktop") as anon:
+        login = await anon.post("/auth/login", json={"username": "admin", "password": "testpass"})
+        assert login.status_code == 200, login.text
+    async with admin_client(b) as c:
+        r = await c.post(f"{SETTINGS}/decisions/answer", json=_forward_body(a, dec["id"]))
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.asyncio
 async def test_origin_refuses_an_unlock_time_in_the_future(paired):
     a, b, _c, _m = paired
     dec = await _decision(a)

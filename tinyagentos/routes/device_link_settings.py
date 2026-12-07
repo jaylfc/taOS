@@ -26,8 +26,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from tinyagentos.device_link import DeviceLinkAuthError, DeviceLinkStore
-from tinyagentos.device_link_decisions import UNLOCK_FRESH_SECS
 from tinyagentos.device_link_bundle import LinkError, create_bundle, redeem_outbound
+from tinyagentos.device_link_decisions import UNLOCK_FRESH_SECS
 from tinyagentos.device_link_policy import require_owner_session
 
 logger = logging.getLogger(__name__)
