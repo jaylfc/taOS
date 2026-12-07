@@ -182,7 +182,11 @@ async def redeem_outbound(store, user_id: str, bundle: Any, my_base_url: str, na
 async def redeem_inbound(store, envelope: Any) -> dict[str, Any]:
     """Run on the offering device: burn the bootstrap token, store the redeemer."""
     from tinyagentos.device_link import (
-        CLOCK_SKEW_SECS, ENVELOPE_ALG, ENVELOPE_VERSION, PeerLinkError, _hash_token,
+        CLOCK_SKEW_SECS,
+        ENVELOPE_ALG,
+        ENVELOPE_VERSION,
+        PeerLinkError,
+        _hash_token,
         verify_envelope_signature,
     )
     from tinyagentos.device_link_policy import validate_peer_base_url
