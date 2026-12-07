@@ -12,6 +12,7 @@ untouched by this directory.
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
 | `common/` | theme loader and glass style shared by the bar, the greeter and the overview |
+| `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
 
