@@ -14,7 +14,7 @@ namespace TaosAppGroups {
 bool validMimeType(const QString &t);
 
 struct Step {
-    QString op;          // apt-source | apt-install | download-tar | download-deb | symlink | suid-helper
+    QString op;          // apt-source | apt-install | download-tar | download-deb | download-rpm | symlink | suid-helper
     QJsonObject args;
 };
 

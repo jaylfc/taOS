@@ -15,7 +15,8 @@ QStringList allowedHosts()
     return {u"edgedl.me.gvt1.com"_s,        u"us-central1-apt.pkg.dev"_s, u"packages.mozilla.org"_s,
             u"deb.opera.com"_s,             u"brave-browser-apt-release.s3.brave.com"_s,
             u"repo.vivaldi.com"_s,          u"deb.librewolf.net"_s,       u"dl.google.com"_s,
-            u"update.librewolf.net"_s,      u"downloads.claude.ai"_s,     u"autoupdate.desktop.anaconda.com"_s};
+            u"update.librewolf.net"_s,      u"downloads.claude.ai"_s,     u"autoupdate.desktop.anaconda.com"_s,
+            u"downloads.cursor.com"_s};
 }
 
 namespace {
@@ -100,6 +101,15 @@ bool parseStep(const QJsonObject &o, const QString &appId, Step *s, QString *e)
         }
         return true;
     }
+    if (op == u"download-rpm"_s) {
+        // An RPM the publisher ships: downloaded from an allowlisted host, checksum pinned, and extracted
+        // inside the group with rpm2cpio or bsdtar (never alien on the host) into /opt/<app-id>.
+        if (!okUrl(o.value(u"url"_s).toString(), e, u"download-rpm url"_s))
+            return false;
+        if (!QRegularExpression(u"^[0-9a-f]{64}$"_s).match(o.value(u"sha256"_s).toString()).hasMatch())
+            return fail(e, u"download-rpm needs a sha256 (64 lower case hex characters)"_s);
+        return true;
+    }
     if (op == u"symlink"_s) {
         const QString t = o.value(u"target"_s).toString(), l = o.value(u"link"_s).toString();
         if (!t.startsWith(u"/opt/"_s + appId + u"/"_s) || t.contains(u".."_s) || t.contains(u' '))
@@ -128,7 +138,7 @@ bool parseStep(const QJsonObject &o, const QString &appId, Step *s, QString *e)
             return fail(e, u"suid-helper path must be inside /opt/%1 and have no spaces"_s.arg(appId));
         return true;
     }
-    return fail(e, u"unknown recipe step \"%1\" (allowed: apt-source, apt-install, download-tar, download-deb, etc-default, symlink, suid-helper)"_s.arg(op));
+    return fail(e, u"unknown recipe step \"%1\" (allowed: apt-source, apt-install, download-tar, download-deb, download-rpm, etc-default, symlink, suid-helper)"_s.arg(op));
 }
 
 } // namespace
