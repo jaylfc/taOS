@@ -56,10 +56,7 @@ async def paired(mesh):
 
 
 def _sign(dl, *, domain, payload, recipient_did, **kw):
-    try:
-        return dl.sign_envelope(domain=domain, payload=payload, recipient_did=recipient_did, **kw)
-    except TypeError:  # RED-PHASE-ONLY: pre-hardening signature
-        return dl.sign_envelope(domain=domain, payload=payload, **kw)
+    return dl.sign_envelope(domain=domain, payload=payload, recipient_did=recipient_did, **kw)
 
 
 def _unlock(monkeypatch, *, session: int = 1000, age: float = 0.0, locked: bool = False) -> None:
