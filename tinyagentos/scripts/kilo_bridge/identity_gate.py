@@ -69,10 +69,13 @@ async def wait_for_bus_approval(
     from an injected sleep also returns False instead of propagating.
     """
     state_dir = STATE_DIR if state_dir is None else Path(state_dir)
-    token, cid = resolve_identity(env)
     # The stored 0600 bus.token wins (a restart must not re-file); the
-    # deploy-time env token is persisted there on the first run.
-    token = load_token(state_dir, env) or token
+    # deploy-time env token is persisted there on the first run. The
+    # canonical id is derived from the token the gate ACTUALLY authenticates
+    # with, so a rotated file token can never file under a mismatched id.
+    token = load_token(state_dir, env)
+    source = os.environ if env is None else env
+    cid = (source.get(CANONICAL_ENV) or "").strip() or canonical_id_from_token(token)
     overrides = {}
     if http is not None:
         overrides["http"] = http

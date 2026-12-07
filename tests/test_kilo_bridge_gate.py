@@ -154,6 +154,41 @@ def test_resolve_identity_non_jwt_token_has_no_cid():
     assert token == "plain-opaque-token" and cid == ""
 
 
+def _jwt(sub: str) -> str:
+    payload = base64.urlsafe_b64encode(json.dumps({"sub": sub}).encode()).decode().rstrip("=")
+    return f"eyJhbGciOiJFRFBTQSJ9.{payload}.sig"
+
+
+@pytest.mark.asyncio
+async def test_gate_derives_cid_from_the_token_it_authenticates_with(tmp_path):
+    """A persisted bus.token whose sub differs from the env token: the gate
+    must file the scope request under the canonical id of the token it will
+    actually authenticate with (the persisted one), never a mismatched id."""
+    from kilo_bridge.identity_gate import wait_for_bus_approval
+    from kilo_identity.token_store import save_token
+
+    save_token(tmp_path, _jwt("file-id"))
+    seen_urls: list[str] = []
+
+    def capturing_bus(method, url, headers, body):
+        seen_urls.append(url)
+        if method == "POST":
+            return 200, {"request_id": "req-1", "status": "pending"}
+        return 200, {"id": "req-1", "status": "pending"}
+
+    env = {"TAOS_AGENT_TOKEN": _jwt("env-id")}  # no TAOS_AGENT_CANONICAL_ID
+    result = await wait_for_bus_approval(
+        bridge_url="http://taos.test", state_dir=tmp_path, env=env,
+        http=capturing_bus, sleep=_stopper(1),
+    )
+    assert result is False
+    assert seen_urls, "the gate never called the controller"
+    assert any("/registry/file-id/" in u for u in seen_urls), (
+        f"scope request filed under the wrong canonical id: {seen_urls}"
+    )
+    assert not any("/registry/env-id/" in u for u in seen_urls)
+
+
 # ---------------------------------------------------------------------------
 # Installer: the identity reaches the bridge unit without leaking
 # ---------------------------------------------------------------------------
