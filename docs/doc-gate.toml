@@ -67,7 +67,7 @@ headings = [
 
 [[rules]]
 name = "apps"
-when_changed = ["desktop/src/apps/*/**"]
+when_changed = ["desktop/src/registry/app-registry.ts"]
 require_doc = ["README.md"]
 hint = "a desktop app was added or removed"
 

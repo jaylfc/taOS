@@ -29,7 +29,7 @@ APPS_RULE_CONFIG = {
     "rules": [
         {
             "name": "apps",
-            "when_changed": ["desktop/src/apps/*/**"],
+            "when_changed": ["desktop/src/registry/app-registry.ts"],
             "require_doc": ["README.md"],
             "hint": "a desktop app was added or removed",
         },
@@ -48,25 +48,25 @@ class TestEvaluateRules:
         assert dg.evaluate_rules([], [], APPS_RULE_CONFIG) == []
 
     def test_added_app_file_no_doc_no_trailer_fails(self):
-        changed = [("A", "desktop/src/apps/Foo/Foo.tsx")]
+        changed = [("A", "desktop/src/registry/app-registry.ts")]
         failures = dg.evaluate_rules(changed, [], APPS_RULE_CONFIG)
         assert len(failures) == 1
         assert failures[0].startswith("apps -- ")
 
     def test_added_app_file_with_readme_edit_passes(self):
         changed = [
-            ("A", "desktop/src/apps/Foo/Foo.tsx"),
+            ("A", "desktop/src/registry/app-registry.ts"),
             ("M", "README.md"),
         ]
         assert dg.evaluate_rules(changed, [], APPS_RULE_CONFIG) == []
 
     def test_added_app_file_with_trailer_passes(self):
-        changed = [("A", "desktop/src/apps/Foo/Foo.tsx")]
+        changed = [("A", "desktop/src/registry/app-registry.ts")]
         messages = ["feat: add Foo app\n\nDocs-Reviewed: reworded the apps table\n"]
         assert dg.evaluate_rules(changed, messages, APPS_RULE_CONFIG) == []
 
     def test_trailer_with_no_text_after_it_does_not_satisfy(self):
-        changed = [("A", "desktop/src/apps/Foo/Foo.tsx")]
+        changed = [("A", "desktop/src/registry/app-registry.ts")]
         messages = ["feat: add Foo app\n\nDocs-Reviewed:\n"]
         failures = dg.evaluate_rules(changed, messages, APPS_RULE_CONFIG)
         assert len(failures) == 1
@@ -100,7 +100,7 @@ class TestEvaluateRules:
         doc edit that doesn't match the other rule's require_doc) still
         leaves the other rule failing."""
         changed = [
-            ("A", "desktop/src/apps/Foo/Foo.tsx"),
+            ("A", "desktop/src/registry/app-registry.ts"),
             ("A", "tinyagentos/routes/new_routes.py"),
             ("M", "README.md"),
         ]
@@ -110,23 +110,26 @@ class TestEvaluateRules:
 
     def test_new_file_inside_existing_app_dir_does_not_fire_apps_rule(self):
         """A new file inside an already-tracked desktop app directory must not
-        trip the apps-added rule -- only a brand-new top-level app directory
-        counts."""
+        trip the apps-added rule -- only a change to the app registry counts."""
         changed = [("A", "desktop/src/apps/Foo/components/Bar.tsx")]
-        failures = dg.evaluate_rules(
-            changed, [], APPS_RULE_CONFIG, existing_toplevel_dirs={"Foo"},
-        )
-        assert failures == []
+        # The rule now watches the registry, not the app source tree.
+        assert dg.evaluate_rules(changed, [], APPS_RULE_CONFIG) == []
 
     def test_brand_new_app_directory_does_fire_apps_rule(self):
-        """A new app directory (not in the existing set) must fire the
-        apps-added rule."""
-        changed = [("A", "desktop/src/apps/NewApp/NewApp.tsx")]
-        failures = dg.evaluate_rules(
-            changed, [], APPS_RULE_CONFIG, existing_toplevel_dirs=set(),
-        )
+        """A new app added to the registry must fire the apps-added rule."""
+        changed = [("A", "desktop/src/registry/app-registry.ts")]
+        failures = dg.evaluate_rules(changed, [], APPS_RULE_CONFIG)
         assert len(failures) == 1
         assert failures[0].startswith("apps -- ")
+
+    def test_new_file_inside_existing_app_dir_without_workaround_fails_red(self):
+        """GREEN TEST: Adding a file inside an existing app directory must NOT
+        trip the apps rule -- the rule now watches the canonical app registry
+        (desktop/src/registry/app-registry.ts), not the app source tree."""
+        changed = [("A", "desktop/src/apps/ProjectsApp/components/NewComponent.tsx")]
+        # The rule no longer matches nested app files, so this should pass.
+        failures = dg.evaluate_rules(changed, [], APPS_RULE_CONFIG)
+        assert failures == []
 
 
 class TestGlobMatch:
@@ -147,6 +150,18 @@ class TestGlobMatch:
 
     def test_double_star_matches_nested_manifest(self):
         assert dg._glob_match("app-catalog/foo/bar.json", "app-catalog/**")
+
+    def test_app_registry_glob_matches_registry_file(self):
+        """The new apps rule glob matches the registry file exactly."""
+        assert dg._glob_match(
+            "desktop/src/registry/app-registry.ts",
+            "desktop/src/registry/app-registry.ts",
+        )
+        # It should NOT match nested app source files
+        assert not dg._glob_match(
+            "desktop/src/apps/ProjectsApp/components/NewComponent.tsx",
+            "desktop/src/registry/app-registry.ts",
+        )
 
 
 class TestEvaluateRulesRoutesGlobPrecision:
