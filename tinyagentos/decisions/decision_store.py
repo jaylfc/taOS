@@ -9,9 +9,8 @@ fork-and-replay can be added later without a schema rewrite.
 
 from __future__ import annotations
 
-import logging
-
 import json
+import logging
 import time
 
 from tinyagentos.base_store import BaseStore
