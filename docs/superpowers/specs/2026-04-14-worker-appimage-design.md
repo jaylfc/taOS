@@ -59,7 +59,7 @@ Release cadence: tagged with the controller version (`v1.0.0-worker-x86_64.AppIm
 # install-worker.sh (new)
 set -e
 ARCH=$(uname -m)
-URL="https://github.com/jaylfc/tinyagentos/releases/latest/download/taos-worker-${ARCH}.AppImage"
+URL="https://github.com/jaylfc/taOS/releases/latest/download/taos-worker-${ARCH}.AppImage"
 INSTALL_DIR=/opt/taos-worker
 sudo mkdir -p "$INSTALL_DIR"
 sudo curl -fsSL "$URL" -o "$INSTALL_DIR/taos-worker.AppImage"

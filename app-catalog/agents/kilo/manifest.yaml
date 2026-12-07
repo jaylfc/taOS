@@ -1,0 +1,32 @@
+id: kilo
+name: Kilo
+type: agent-framework
+verification_status: experimental
+version: 1.0.0
+description: "Kilo CLI agent (Kilo-Org/kilocode): a per-agent container running the Kilo CLI with its own Kilo account, driven by the taOS SSE bridge (kilo_bridge)."
+homepage: https://github.com/Kilo-Org/kilocode
+license: MIT
+
+requires:
+  ram_mb: 512
+  disk_mb: 1000
+
+install:
+  method: script
+  note: |
+    In-repo installer: tinyagentos/scripts/install_kilo.sh (the deployer
+    prefers it over the generic pip path when present). Installs the Kilo
+    CLI from npm (@kilocode/cli, pinned), runs `kilo serve` headless on
+    127.0.0.1:5899 under kilo-serve.service, and wires the taOS SSE bridge
+    (tinyagentos/scripts/kilo_bridge, pushed to /tmp/kilo_bridge before this
+    script runs). Credentials are NOT handled here: the owner signs in with
+    `kilo auth login` in the container shell, or provides a kilo_api_key
+    secret. Requires npm/node (the installer installs Node 22 when missing
+    or older than 20).
+
+hardware_tiers:
+  arm-npu-16gb: full
+  arm-npu-32gb: full
+  x86-cuda-12gb: full
+  x86-vulkan-8gb: full
+  cpu-only: degraded

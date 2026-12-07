@@ -47,7 +47,7 @@ def _controller_ip() -> str:
 def _install_worker_lxc(vm_ip: str, controller_ip: str) -> None:
     """Run install-worker.sh from the current feature branch."""
     install_cmd = (
-        "curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/"
+        "curl -sL https://raw.githubusercontent.com/jaylfc/taOS/"
         "feat/worker-as-lxc/scripts/install-worker.sh | "
         f"sudo bash -s -- http://{controller_ip}:6969"
     )

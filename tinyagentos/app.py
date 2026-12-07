@@ -9,6 +9,8 @@ from pathlib import Path
 import httpx
 import yaml
 
+import tinyagentos
+
 logger = logging.getLogger(__name__)
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -469,6 +471,27 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     auth_manager = AuthManager(data_dir)
     webhook_notifier = WebhookNotifier(config.to_dict())
     notif_store.set_webhook_notifier(webhook_notifier)
+    from tinyagentos.device_link import DeviceLinkStore
+    device_link_store = DeviceLinkStore(data_dir)
+
+    async def _on_mirror_add(row: dict) -> None:
+        await device_link_store.enqueue_notification(row)
+
+    async def _on_mirror_state(row: dict, state: str) -> None:
+        provenance = await notif_store.get_mirror_origin(int(row["id"]))
+        if provenance is not None:
+            origin_did, origin_id = provenance
+        else:
+            origin_did = device_link_store.device_id
+            origin_id = str(row["id"])
+        await device_link_store.enqueue_state_sync(
+            origin_did=origin_did,
+            origin_id=origin_id,
+            state=state,
+            user_id=row.get("user_id"),
+        )
+
+    notif_store.set_mirror_hooks(on_add=_on_mirror_add, on_state=_on_mirror_state)
     # Per-agent key admin over the local key and budget stores. There is no
     # LiteLLM process any more (removal stage 2b-2a); ``port`` is the old
     # LiteLLM host port, kept only so the startup cutover can recognise proxy
@@ -530,6 +553,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     project_list_entries_store = ProjectListEntriesStore(data_dir / "projects.db")
     from tinyagentos.decisions.decision_store import DecisionStore
     decision_store = DecisionStore(data_dir / "decisions.db")
+    decision_store.set_mirror_hook(on_created=device_link_store.enqueue_decision_mirror)
     from tinyagentos.governance.policy_store import ExecutionPolicyStore
     execution_policy_store = ExecutionPolicyStore(data_dir / "execution_policies.db")
     from tinyagentos.notes.shared_docs_store import SharedDocsStore
@@ -776,6 +800,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await capability_map_store.init()
         await metrics_store.init()
         await notif_store.init()
+        try:
+            await device_link_store.init()
+        except Exception:
+            logger.warning("device_link: initialization failed; device-link disabled for this boot", exc_info=True)
+            app.state.device_link = None
         await notif_push_store.init()
         await qmd_client.init()
         await secrets_store.init()
@@ -1508,9 +1537,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.exception("GPU arbiter failed to start — GPU tasks will use vanilla scheduler")
             app.state.gpu_arbiter = None
 
-        # Detect and set container runtime
-        from tinyagentos.containers.backend import configure_container_runtime
-        configure_container_runtime(config)
+        # Container runtime was configured eagerly in create_app (so tests
+        # that never enter the lifespan still get a backend); the settings
+        # route re-applies it immediately on change, so no re-detect here.
 
         # Disk quota monitor — build and attach to app state so the route
         # handler can reuse the same instance (preserves in-memory last_state).
@@ -2062,6 +2091,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await broker_store.close()
         await mail_store.close()
         await notif_store.close()
+        await device_link_store.close()
         await notif_push_store.close()
         await app.state.system_events.close()
         await metrics_store.close()
@@ -2105,7 +2135,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             if held is not None:
                 await release_archive_writer(held)
 
-    app = FastAPI(title="TinyAgentOS", version="0.1.0", lifespan=_lifespan_releasing_archive)
+    app = FastAPI(title="TinyAgentOS", version=tinyagentos.__version__, lifespan=_lifespan_releasing_archive)
 
     # An unreadable account store must never be answered with a plausible
     # empty result — "no such user" and "cannot read the users" are different
@@ -2210,6 +2240,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.agent_memory_dir.mkdir(parents=True, exist_ok=True)
     app.state.metrics = metrics_store
     app.state.notifications = notif_store
+    app.state.device_link = device_link_store
     app.state.notif_push_store = notif_push_store
     app.state.notif_vapid_keypair = None
     app.state.qmd_client = qmd_client

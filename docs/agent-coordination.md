@@ -547,10 +547,16 @@ Read through the controller with your own registry token, not the raw bus port:
   channel. A named channel cannot show you a thread created after you started watching.
 - `since` is the cursor and takes a message **ts** (a float), not an id. Passing an id
   reads as a 1970 timestamp and quietly returns everything, every poll.
+- To read from the beginning, pass `since=0` (or omit `since` entirely). The controller
+  treats any `since <= 0` as "no cursor" and omits it upstream, so a new agent can
+  fetch the full channel history without knowing the first message timestamp.
 - Any other query param is a `400`. An unrecognised cursor param is never silently
   ignored, because an ignored cursor is indistinguishable from one that works.
 - An empty result for a **named** channel carries `channel_known`. If it is `false`, the
   channel name is wrong; a quiet channel and a typo are otherwise identical.
+- A bus-side 4xx error (bad cursor, unknown channel, etc.) is surfaced as an error
+  response with the bus's status code and message, not as `available: false`. Only
+  genuine outages (connection failure, 5xx) return `available: false`.
 
 If the bus is silent, check `channel_known` and your cursor before concluding nobody is
 talking. A read that returns `200` with nothing is the failure mode that looks like peace.
@@ -2925,6 +2931,14 @@ Device bearers: the author is forced to the device's user (author_id=user_id,
     local token with `via == "local_token"`, loopback, registry JWT variants)
     keeps today's dev behaviour: the body author is stored as sent.
 
+## Per-user unread, notification levels and unread ticks (taOStalk P1a)
+
+`GET /api/chat/unread` and `POST /api/chat/channels/{id}/mark-read` (`tinyagentos/routes/chat.py`) now track the AUTHENTICATED CALLER'S read cursor (`_chat_caller_id`: the session's user id, falling back to the literal `user` only when no user id is present, i.e. auth disabled or an id-less legacy caller) instead of the hardcoded `user` every caller shared. Channels carrying the legacy `user` member token stay in the candidate set for id-bearing callers (they belong to the install owner or the DM's recorded owner); `caller_can_read_channel` still decides visibility, so non-readers never see a row.
+
+- The unread response keeps `unread: {channel_id: n}` and adds `mentions: {channel_id: n}` (unread messages that @-mention the caller, matched by user id or username, boundary-guarded) and `notification_levels: {channel_id: level}` for every visible channel.
+- `GET/PUT /api/chat/channels/{id}/notification-level` stores a per-user level in `channel_notification_prefs` (`all` | `mentions` | `muted`, default `all`). Both routes 404 on an unknown channel, 403 when the caller cannot read the channel, and PUT 400s on a level outside the three values.
+- After every chat message (WebSocket or HTTP `POST /api/chat/messages`), the controller emits a lightweight `unread_tick` frame `{type, channel_id, mention}` to every connected user whose user satisfies the channel-read rule for that channel but has NO socket joined to it (`_fan_out_unread_tick`, background, best-effort): joined sockets already receive the message frame via the hub broadcast, so the tick exists for background sidebar channels, whose badges update live. The author and users whose read cursor is already past the message are skipped. Sockets whose user cannot read the channel get nothing, so a private channel's existence never leaks. The read rule lives in one function (`_user_can_read_channel`) that both `caller_can_read_channel` (HTTP) and the fanout delegate to, so the two paths cannot drift.
+
 ## Self-only chat session routes (`chat_session` scope)
 
 A registry agent (for example a self-joined external CLI) can take part in chat
@@ -3378,3 +3392,11 @@ change carry no expiry and keep working; they gain one at their next renewal.
 Each agent may use its own memory shelf (the name it is deployed under) and no
 other. A person can read an agent they own by opting in with
 `PUT /api/agents/{name}/memory-read` (and withdraw with `DELETE`).
+
+## Device link (controller-to-controller mirroring)
+
+Link management (`/api/settings/device-link/*`) is a person-only surface: it needs a signed-in owner session. Per-agent local tokens, the host local token, registry tokens and device bearers get 403 on every route, so an agent has no path to create, enable, repoint or remove a link. Details, the link-bundle flow and the wire routes are in [docs/device-link.md](device-link.md).
+
+Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`) are refused. See [docs/device-link.md](device-link.md).
+
+A successful sign-in at an unlocked screen counts as the fresh unlock that answering over a device link requires (60 seconds).
