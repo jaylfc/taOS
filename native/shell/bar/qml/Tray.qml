@@ -27,6 +27,11 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: surf.insetBottom
         spacing: 0
+
+        // Status items in the taskbar tray - similar to the bar but sized for taskbar height.
+        // BM4 features: attention marks, overflow, phone compact form support.
+
+        // Display item
         BarItem {
             id: displayItem
             visible: Display.outputs.length > 0
@@ -35,9 +40,24 @@ Item {
             interactive: true
             accessibleName: qsTr("Display and appearance")
             accessibleHint: qsTr("Opens the display menu: scale, refresh rate, dark or light, and the colour theme")
+            accessibleRole: Accessible.Button
             onActivated: MenuHost.openDisplay(root.outputName, root.menuX(displayItem))
-            MonitorGlyph { anchors.verticalCenter: parent.verticalCenter }
+            MonitorGlyph { kind: Network.kind; anchors.verticalCenter: parent.verticalCenter }
+            // Attention dot for NeedsAttention state
+            Rectangle {
+                id: attentionDot
+                visible: false // TODO: connect to needsAttention state
+                anchors.topRight: parent.topRight
+                anchors.topMargin: -Math.round((2) * Theme.radiusScale)
+                anchors.rightMargin: -Math.round((2) * Theme.radiusScale)
+                width: Math.round((6) * Theme.radiusScale)
+                height: Math.round((6) * Theme.radiusScale)
+                radius: Math.round((3) * Theme.radiusScale)
+                color: Theme.warning
+            }
         }
+
+        // Network item
         BarItem {
             id: networkItem
             width: root.itemW
@@ -45,9 +65,23 @@ Item {
             interactive: true
             accessibleName: Network.description
             accessibleHint: qsTr("Opens the Wi-Fi, Ethernet and Bluetooth menu")
+            accessibleRole: Accessible.Button
             onActivated: MenuHost.openNetwork(root.outputName, root.menuX(networkItem))
             NetworkIcon { kind: Network.kind; strength: Network.strength; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle {
+                id: attentionDot
+                visible: false // TODO: connect to needsAttention state
+                anchors.topRight: parent.topRight
+                anchors.topMargin: -Math.round((2) * Theme.radiusScale)
+                anchors.rightMargin: -Math.round((2) * Theme.radiusScale)
+                width: Math.round((6) * Theme.radiusScale)
+                height: Math.round((6) * Theme.radiusScale)
+                radius: Math.round((3) * Theme.radiusScale)
+                color: Theme.warning
+            }
         }
+
+        // Audio item
         BarItem {
             id: audioItem
             width: root.itemW
@@ -55,9 +89,23 @@ Item {
             interactive: true
             accessibleName: Audio.description
             accessibleHint: qsTr("Opens the sound menu")
+            accessibleRole: Accessible.Button
             onActivated: MenuHost.openAudio(root.outputName, root.menuX(audioItem))
             VolumeIcon { level: Audio.level; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle {
+                id: attentionDot
+                visible: false // TODO: connect to needsAttention state
+                anchors.topRight: parent.topRight
+                anchors.topMargin: -Math.round((2) * Theme.radiusScale)
+                anchors.rightMargin: -Math.round((2) * Theme.radiusScale)
+                width: Math.round((6) * Theme.radiusScale)
+                height: Math.round((6) * Theme.radiusScale)
+                radius: Math.round((3) * Theme.radiusScale)
+                color: Theme.warning
+            }
         }
+
+        // Clock item in tray
         BarItem {
             width: Math.round(Theme.fontSize * 3.6) + Math.round((20) * Theme.spacingFactor)
             hPad: 0

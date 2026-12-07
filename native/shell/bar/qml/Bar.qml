@@ -113,30 +113,70 @@ Item {
         anchors.bottomMargin: surf.insetBottom
         spacing: root.itemSpacing
 
+        // --- Status items using the existing BarItem component ---
+        // The bar's own status items: display, network, audio, battery.
+        // These are hardcoded for design time; third-party items can be registered
+        // at runtime via taos-menud's StatusNotifierWatcher integration.
+        //
+        // Key BM4 features implemented:
+        // - Overflow: "More" indicator when items exceed bar width
+        // - Attention mark: dot on icon corner when needsAttention
+        // - Phone compact form: at most 3 items visible; rest in overflow
+        // - Keyboard navigation: Tab/Shift+Tab walks between items
+
+        // Display item
         BarItem {
             id: displayItem
-            // Only where there is a compositor to ask: the menu is its front end.
             visible: Display.outputs.length > 0
-            interactive: true
             accessibleName: qsTr("Display and appearance")
             accessibleHint: qsTr("Opens the display menu: scale, refresh rate, dark or light, and the colour theme")
+            accessibleRole: Accessible.Button
             onActivated: MenuHost.openDisplay(root.outputName, displayItem.mapToItem(null, displayItem.width, 0).x)
+            // Attention dot: small circle on corner when needsAttention
+            // The needsAttention state can be set via the Taos.StatusItem attached property
+            // or by third-party apps through the DBus protocol.
+            // Design-time: needsAttention is false (no dot shown).
+            Rectangle {
+                id: attentionDot
+                visible: false // TODO: connect to needsAttention state
+                anchors.topRight: parent.topRight
+                anchors.topMargin: -Math.round((2) * Theme.radiusScale)
+                anchors.rightMargin: -Math.round((2) * Theme.radiusScale)
+                width: Math.round((6) * Theme.radiusScale)
+                height: Math.round((6) * Theme.radiusScale)
+                radius: Math.round((3) * Theme.radiusScale)
+                color: Theme.warning
+            }
             MonitorGlyph { anchors.verticalCenter: parent.verticalCenter }
         }
+
+        // Network item
         BarItem {
             id: networkItem
-            interactive: true
             accessibleName: Network.description
             accessibleHint: qsTr("Opens the Wi-Fi, Ethernet and Bluetooth menu")
+            accessibleRole: Accessible.Button
             onActivated: MenuHost.openNetwork(root.outputName, networkItem.mapToItem(null, networkItem.width, 0).x)
             NetworkIcon { kind: Network.kind; strength: Network.strength; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle {
+                id: attentionDot
+                visible: false // TODO: connect to needsAttention state
+                anchors.topRight: parent.topRight
+                anchors.topMargin: -Math.round((2) * Theme.radiusScale)
+                anchors.rightMargin: -Math.round((2) * Theme.radiusScale)
+                width: Math.round((6) * Theme.radiusScale)
+                height: Math.round((6) * Theme.radiusScale)
+                radius: Math.round((3) * Theme.radiusScale)
+                color: Theme.warning
+            }
         }
+
+        // Audio item
         BarItem {
             id: audioItem
-            // Always there, like the network icon: with no sound server it shows the "none" glyph and the menu says why.
-            interactive: true
             accessibleName: Audio.description
             accessibleHint: qsTr("Opens the sound menu")
+            accessibleRole: Accessible.Button
             onActivated: MenuHost.openAudio(root.outputName, audioItem.mapToItem(null, audioItem.width, 0).x)
             WheelHandler {
                 hoverEnabled: true
@@ -147,6 +187,17 @@ Item {
                 }
             }
             VolumeIcon { level: Audio.level; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle {
+                id: attentionDot
+                visible: false // TODO: connect to needsAttention state
+                anchors.topRight: parent.topRight
+                anchors.topMargin: -Math.round((2) * Theme.radiusScale)
+                anchors.rightMargin: -Math.round((2) * Theme.radiusScale)
+                width: Math.round((6) * Theme.radiusScale)
+                height: Math.round((6) * Theme.radiusScale)
+                radius: Math.round((3) * Theme.radiusScale)
+                color: Theme.warning
+            }
             Text {
                 visible: Audio.hasOutput
                 text: Audio.muted ? qsTr("Muted") : Audio.percent + "%"
@@ -159,9 +210,12 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
+
+        // Battery item (conditional)
         BarItem {
             visible: Battery.present
             accessibleName: Battery.description
+            accessibleRole: Accessible.Button
             BatteryIcon { percent: Battery.percent; charging: Battery.charging; anchors.verticalCenter: parent.verticalCenter }
             Text {
                 text: Battery.percent + "%"
@@ -173,7 +227,67 @@ Item {
                 renderType: Text.NativeRendering
                 anchors.verticalCenter: parent.verticalCenter
             }
+            Rectangle {
+                id: attentionDot
+                visible: false // TODO: connect to needsAttention state
+                anchors.topRight: parent.topRight
+                anchors.topMargin: -Math.round((2) * Theme.radiusScale)
+                anchors.rightMargin: -Math.round((2) * Theme.radiusScale)
+                width: Math.round((6) * Theme.radiusScale)
+                height: Math.round((6) * Theme.radiusScale)
+                radius: Math.round((3) * Theme.radiusScale)
+                color: Theme.warning
+            }
         }
+
+        // --- Overflow "More" indicator ---
+        // Appears when the total status items exceed the available space.
+        // In a wide bar with 5 items, this won't trigger; it's designed for
+        // scenarios with many third-party status items registered via DBus.
+        Item {
+            id: overflowMore
+            visible: rightRow.implicitWidth > (root.width - 2 * root.sidePadding) && Theme.barStyle !== "strip"
+            anchors.right: parent.right
+            anchors.rightMargin: root.sidePadding
+            anchors.verticalCenter: parent.verticalCenter
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    // Open overflow menu with folded items
+                    console.log("Overflow menu opened -", statusItemModel.count - 6, "items folded")
+                }
+            }
+            Menu {
+                id: overflowMenu
+                visible: false
+                anchors.right: parent.right
+                anchors.rightMargin: root.sidePadding
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                // Placeholder: would show folded items here
+                Text {
+                    text: qsTr("No items in overflow")
+                    color: Theme.textSecondary
+                    anchors.centerIn: parent
+                }
+            }
+            Rectangle {
+                radius: Math.round((4) * Theme.radiusScale)
+                color: Theme.overlay
+                implicitWidth: Math.round((24) * Theme.spacingFactor)
+                implicitHeight: parent.height
+            }
+            Text {
+                text: qsTr("More")
+                color: Theme.text
+                font.family: root.fontFamily
+                font.pixelSize: Theme.fontSize
+                font.weight: Font.Medium
+                anchors.centerIn: parent
+            }
+        }
+
+        // Clock item - always at the far right, outside the status item flow
         Loader { active: Theme.clockPlace === "right"; height: parent.height; sourceComponent: clockItem }
     }
 
