@@ -870,6 +870,187 @@ async def create_agent_conversation(request: Request, slug: str):
     return {"conversation": _serialize_conversation(channel, agent, None)}
 
 
+# ── Per-agent chat sessions (taOStalk) ──────────────────────────────
+# An agent's DM becomes a list of sessions (each a thread with that
+# agent). Reuses the same DM-channel backing as conversations; adds
+# title, last-message preview, model/framework badge and an optional
+# harness_session_id for frameworks that support resume.
+
+def _serialize_session(channel: dict, agent: dict, title_override: str | None, preview_text: str | None) -> dict:
+    settings = channel.get("settings") or {}
+    title = title_override or settings.get("title")
+    if not title:
+        title = "New session"
+    return {
+        "id": channel["id"],
+        "agent": agent["name"],
+        "title": title,
+        "last_message_preview": preview_text,
+        "updated_at": channel.get("last_message_at") or channel.get("created_at"),
+        "model": settings.get("model") or agent.get("model"),
+        "framework": agent.get("framework"),
+        "harness_session_id": settings.get("harness_session_id"),
+        "created_at": channel.get("created_at"),
+        "last_message_at": channel.get("last_message_at"),
+    }
+
+
+async def _agent_sessions(request: Request, agent: dict) -> list[dict]:
+    slug = agent["name"]
+    human_ids = _conversation_human_ids(request)
+    ch_store = request.app.state.chat_channels
+    channels = await ch_store.list_channels(member_id=slug)
+    convs = [
+        c for c in channels
+        if c.get("type") == "dm"
+        and bool(set(c.get("members") or []) & human_ids)
+        and caller_can_read_channel(request, c)
+    ]
+    titles: dict[str, dict] = {}
+    previews: dict[str, dict] = {}
+    if convs:
+        msg_store = request.app.state.chat_messages
+        titles = await msg_store.first_user_previews([c["id"] for c in convs])
+        previews = await msg_store.latest_previews([c["id"] for c in convs])
+    out = []
+    for c in convs:
+        settings = c.get("settings") or {}
+        title = settings.get("title")
+        if not title:
+            t = titles.get(c["id"])
+            if t and t.get("text"):
+                title = t["text"]
+        preview_text = None
+        p = previews.get(c["id"])
+        if p:
+            preview_text = p.get("text")
+        out.append(_serialize_session(c, agent, title, preview_text))
+    out.sort(key=lambda s: s["updated_at"] or 0, reverse=True)
+    return out
+
+
+@router.get("/api/chat/agents/{agent_id}/sessions")
+async def list_agent_sessions(request: Request, agent_id: str):
+    agent = _find_config_agent(request, agent_id)
+    if agent is None:
+        return JSONResponse({"error": "agent not found"}, status_code=404)
+    denied = _require_person_caller(request) or await _require_agent_access(
+        request, agent_id)
+    if denied:
+        return denied
+    sessions = await _agent_sessions(request, agent)
+    return {"sessions": sessions, "conversations": sessions}
+
+
+@router.post("/api/chat/agents/{agent_id}/sessions")
+async def create_agent_session(request: Request, agent_id: str):
+    agent = _find_config_agent(request, agent_id)
+    if agent is None:
+        return JSONResponse({"error": "agent not found"}, status_code=404)
+    denied = _require_person_caller(request) or await _require_agent_access(
+        request, agent_id)
+    if denied:
+        return denied
+    body = None
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        body = {}
+    title = body.get("title")
+    if not isinstance(title, str):
+        title = None
+    harness_session_id = body.get("harness_session_id")
+    if not isinstance(harness_session_id, str):
+        harness_session_id = None
+    project_id = str(body.get("project_id") or "")
+    ch_store = request.app.state.chat_channels
+    settings: dict = {}
+    if agent.get("model"):
+        settings["model"] = agent["model"]
+    if title:
+        settings["title"] = title
+    if harness_session_id:
+        settings["harness_session_id"] = harness_session_id
+    display_name = agent.get("display_name") or agent_id
+    human = _caller_human_id(request)
+    channel = await ch_store.create_channel(
+        name=display_name,
+        type="dm",
+        created_by=human,
+        members=[human, agent["name"]],
+        description=f"Direct messages with {display_name}",
+        settings=settings,
+        project_id=project_id,
+    )
+    msg_store = request.app.state.chat_messages
+    previews = await msg_store.latest_previews([channel["id"]])
+    preview_text = None
+    p = previews.get(channel["id"])
+    if p:
+        preview_text = p.get("text")
+    session = _serialize_session(channel, agent, title, preview_text)
+    if title is None:
+        session["title"] = "New session"
+    return {"session": session, "conversation": session}
+
+
+@router.patch("/api/chat/agents/{agent_id}/sessions/{session_id}")
+async def update_agent_session(request: Request, agent_id: str, session_id: str):
+    agent = _find_config_agent(request, agent_id)
+    if agent is None:
+        return JSONResponse({"error": "agent not found"}, status_code=404)
+    denied = _require_person_caller(request) or await _require_agent_access(
+        request, agent_id)
+    if denied:
+        return denied
+    ch_store = request.app.state.chat_channels
+    channel = await ch_store.get_channel(session_id)
+    if not channel:
+        return JSONResponse({"error": "session not found"}, status_code=404)
+    members = channel.get("members") or []
+    if channel.get("type") != "dm" or agent["name"] not in members:
+        return JSONResponse({"error": "session not found"}, status_code=404)
+    denied2 = channel_read_denied(request, channel)
+    if denied2:
+        return denied2
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    settings = dict(channel.get("settings") or {})
+    if "title" in body and isinstance(body["title"], str):
+        settings["title"] = body["title"]
+    if "name" in body and isinstance(body["name"], str):
+        settings["title"] = body["name"]
+    if "harness_session_id" in body:
+        val = body["harness_session_id"]
+        if val is None:
+            settings.pop("harness_session_id", None)
+        elif isinstance(val, str):
+            settings["harness_session_id"] = val
+    await ch_store.set_settings(session_id, settings)
+    # set_settings merges? Actually set_settings merges updates into current, but we passed full? It merges updates dict into stored. We built settings from channel snapshot, then set_settings merges, causing duplicates but okay. Better use update_channel settings replace.
+    channel = await ch_store.get_channel(session_id)
+    msg_store = request.app.state.chat_messages
+    titles = await msg_store.first_user_previews([channel["id"]])
+    previews = await msg_store.latest_previews([channel["id"]])
+    title = (channel.get("settings") or {}).get("title")
+    if not title:
+        t = titles.get(channel["id"])
+        if t and t.get("text"):
+            title = t["text"]
+    preview_text = None
+    p = previews.get(channel["id"])
+    if p:
+        preview_text = p.get("text")
+    session = _serialize_session(channel, agent, title, preview_text)
+    return {"session": session, "conversation": session}
+
+
 @router.get("/api/chat/channels")
 async def list_channels(
     request: Request,

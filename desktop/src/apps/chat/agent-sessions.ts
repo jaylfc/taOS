@@ -65,3 +65,87 @@ export async function createConversation(
   const data = await res.json();
   return data.conversation as AgentConversation;
 }
+
+/* ── Per-agent chat sessions (taOStalk) ─────────────────────────── */
+
+export interface AgentSession {
+  id: string;
+  agent?: string;
+  title: string;
+  last_message_preview?: string | null;
+  updated_at?: number | string | null;
+  model?: string | null;
+  framework?: string | null;
+  harness_session_id?: string | null;
+  created_at?: number | string | null;
+  last_message_at?: number | string | null;
+}
+
+function sessionActivityKey(s: AgentSession): number {
+  const ts = s.updated_at ?? s.last_message_at ?? s.created_at;
+  if (ts == null) return 0;
+  const ms = toMs(ts);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+export function sortSessions(list: AgentSession[]): AgentSession[] {
+  return [...list].sort((a, b) => sessionActivityKey(b) - sessionActivityKey(a));
+}
+
+export async function fetchSessions(slug: string): Promise<AgentSession[]> {
+  const res = await fetch(
+    `/api/chat/agents/${encodeURIComponent(slug)}/sessions`,
+  );
+  if (!res.ok) throw new Error(`sessions fetch failed: ${res.status}`);
+  const data = await res.json();
+  return sortSessions(data.sessions ?? data.conversations ?? []);
+}
+
+export async function createSession(
+  slug: string,
+  opts?: { title?: string; harness_session_id?: string; projectId?: string },
+): Promise<AgentSession> {
+  const res = await fetch(
+    `/api/chat/agents/${encodeURIComponent(slug)}/sessions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...(opts?.title ? { title: opts.title } : {}),
+        ...(opts?.harness_session_id ? { harness_session_id: opts.harness_session_id } : {}),
+        ...(opts?.projectId ? { project_id: opts.projectId } : {}),
+      }),
+    },
+  );
+  if (!res.ok) throw new Error(`session create failed: ${res.status}`);
+  const data = await res.json();
+  return (data.session ?? data.conversation) as AgentSession;
+}
+
+export async function updateSession(
+  slug: string,
+  sessionId: string,
+  patch: { title?: string; name?: string; harness_session_id?: string | null },
+): Promise<AgentSession> {
+  const res = await fetch(
+    `/api/chat/agents/${encodeURIComponent(slug)}/sessions/${encodeURIComponent(sessionId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  if (!res.ok) throw new Error(`session update failed: ${res.status}`);
+  const data = await res.json();
+  return (data.session ?? data.conversation) as AgentSession;
+}
+
+export function supportsHarnessResume(framework?: string | null): boolean {
+  const f = (framework || "").toLowerCase();
+  return (
+    f.includes("claude") ||
+    f.includes("kilo") ||
+    f.includes("opencode") ||
+    f.includes("hermes")
+  );
+}
