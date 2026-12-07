@@ -39,7 +39,7 @@ export interface ShortcutEntry {
 interface ShortcutRegistryContext {
   register: (id: string, combo: string, action: () => void, label: string, scope?: ShortcutScope) => void;
   unregister: (id: string) => void;
-  getAll: () => { combo: string; label: string; scope: ShortcutScope }[];
+  getAll: () => { id: string; combo: string; label: string; scope: ShortcutScope }[];
   keyboardLockActive: boolean;
 }
 
@@ -107,6 +107,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
   const getAll = useCallback(() => {
     return Array.from(entriesRef.current.values()).map((e) => ({
+      id: e.id,
       combo: formatCombo(e.combo),
       label: e.label,
       scope: e.scope,
