@@ -581,6 +581,162 @@ async def test_os_redeem_falls_back_to_harness_handle(client, app, monkeypatch, 
     assert resp.json()["agent_handle"] == "opencode"
 
 
+# ---------------------------------------------------------------------------
+# Reserved prefix: project slug / OS alias that would derive a reserved handle
+# ---------------------------------------------------------------------------
+
+class TestDeriveHandleReservedPrefix:
+    """The reserved project-slug prefix is stripped at derivation time so a
+    project whose slug is (or starts with) a reserved canonical-id prefix
+    (taos-, user-, human-, admin-) yields a registerable handle."""
+
+    def test_reserved_project_slug_stripped(self):
+        from tinyagentos.routes.project_invites import _derive_handle
+
+        handle = _derive_handle("taos", "agy", "dev")
+        assert handle == "agy-dev", handle
+
+    def test_bare_reserved_word_stripped(self):
+        from tinyagentos.routes.project_invites import _derive_handle
+
+        handle = _derive_handle("user", "claude", "dev")
+        assert handle == "claude-dev", handle
+
+    def test_non_reserved_slug_unchanged(self):
+        from tinyagentos.routes.project_invites import _derive_handle
+
+        # taosmobile does not start with the reserved prefix 'taos-'.
+        handle = _derive_handle("taosmobile", "claude", "dev")
+        assert handle == "taosmobile-claude-dev", handle
+
+
+class TestDeriveOsHandleReservedPrefix:
+    def test_reserved_alias_stripped_to_safe_handle(self):
+        from tinyagentos.routes.project_invites import _derive_os_handle
+
+        handle = _derive_os_handle("taOS-x", "claude", None)
+        assert handle == "x", handle
+
+    def test_bare_reserved_alias_falls_back_to_harness(self):
+        from tinyagentos.routes.project_invites import _derive_os_handle
+
+        handle = _derive_os_handle("taos", "claude", None)
+        assert handle == "claude", handle
+
+
+class TestReservedPrefixInviteRedeem:
+    """A project invite on a reserved-slug project must redeem and approve
+    with a non-reserved handle; a handle that would still resolve to a
+    reserved prefix is rejected with 400 at redeem; approving a reserved
+    handle directly is a clean 4xx, never a bare 500."""
+
+    @pytest.mark.asyncio
+    async def test_redeem_reserved_project_slug_derives_safe_handle(
+        self, client, app, monkeypatch, tmp_path
+    ):
+        await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+        pid = await _create_project(client, slug="taos")
+        iid, pin = await _mint_invite(
+            client, pid, approval_mode="auto", scopes=["a2a_send"]
+        )
+
+        resp = await client.post(
+            "/api/projects/invites/redeem",
+            json={"invite_id": iid, "pin": pin, "harness": "agy", "label": "dev"},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["agent_handle"] == "agy-dev", body
+
+        poll = await client.get(f"/api/agents/auth-requests/{body['request_id']}")
+        assert poll.status_code == 200, poll.text
+        assert poll.json()["status"] == "accepted"
+        assert poll.json()["canonical_id"]
+        assert poll.json()["token"]
+
+    @pytest.mark.asyncio
+    async def test_redeem_derived_handle_still_reserved_returns_400(
+        self, client, app, monkeypatch, tmp_path
+    ):
+        """A harness that is itself a reserved prefix yields a reserved handle
+        even after the project prefix is stripped: redeem rejects with 400."""
+        await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+        pid = await _create_project(client, slug="taos")
+        iid, pin = await _mint_invite(
+            client, pid, approval_mode="auto", scopes=["a2a_send"]
+        )
+
+        resp = await client.post(
+            "/api/projects/invites/redeem",
+            json={"invite_id": iid, "pin": pin, "harness": "taos-opsy"},
+        )
+        assert resp.status_code == 400, resp.text
+        assert "reserved prefix" in resp.json()["error"], resp.text
+
+    @pytest.mark.asyncio
+    async def test_approve_reserved_handle_returns_4xx_not_500(
+        self, client, monkeypatch, tmp_path
+    ):
+        """Direct approve of a reserved identity_claim must be a clean 4xx with
+        the reason, never a bare 500."""
+        from tinyagentos.agent_registry_store import (
+            AgentRegistryStore,
+            load_or_create_signing_keypair,
+        )
+        from tinyagentos.auth_requests_store import AuthRequestsStore
+        from tinyagentos.agent_grants_store import AgentGrantsStore
+
+        registry = AgentRegistryStore(tmp_path / "reg.db")
+        await registry.init()
+        auth_store = AuthRequestsStore(tmp_path / "auth.db")
+        await auth_store.init()
+        grants = AgentGrantsStore(tmp_path / "grants.db")
+        await grants.init()
+        priv, pub = load_or_create_signing_keypair(tmp_path / "keys")
+
+        record = await auth_store.create(
+            identity_claim="taos-quickfix",
+            framework="hermes",
+            requested_scopes=["chat_session"],
+            requested_skills=None,
+            reason="reserved handle probe",
+            duration_secs=None,
+            project_id=None,
+        )
+
+        monkeypatch.setattr(client._transport.app.state, "agent_registry", registry)
+        monkeypatch.setattr(client._transport.app.state, "auth_requests", auth_store)
+        monkeypatch.setattr(client._transport.app.state, "agent_grants", grants)
+        monkeypatch.setattr(
+            client._transport.app.state, "agent_registry_keypair", (priv, pub)
+        )
+
+        resp = await client.post(
+            f"/api/agents/auth-requests/{record['id']}/approve",
+            json={"granted_scopes": ["chat_session"]},
+        )
+        assert resp.status_code == 422, resp.text
+        assert "reserved prefix" in resp.json()["detail"], resp.text
+
+    @pytest.mark.asyncio
+    async def test_os_invite_reserved_display_name_derives_safe_handle(
+        self, client, app, monkeypatch, tmp_path
+    ):
+        """OS-level invite whose display_name starts 'taOS' derives a safe
+        handle instead of resolving the reserved 'taos-' prefix."""
+        await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+        iid, pin = await _mint_os_invite(
+            client, scopes=["a2a_send"], display_name="taOS-x"
+        )
+
+        resp = await client.post(
+            "/api/projects/invites/redeem",
+            json={"invite_id": iid, "pin": pin, "harness": "claude"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["agent_handle"] == "x", resp.text
+
+
 @pytest.mark.asyncio
 async def test_invite_info_html_escapes_project_name(client, app):
     # A project name is owner-controlled and is interpolated into the invite
