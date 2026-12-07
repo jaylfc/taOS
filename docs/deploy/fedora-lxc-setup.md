@@ -134,7 +134,7 @@ Once the build works, install the worker agent:
 
 ```bash
 sudo incus exec taos-debian-cuda -- bash -lc '
-  curl -sSL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/scripts/install-worker.sh | bash -s -- --controller http://<controller-lan-ip>:6969
+  curl -sSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-worker.sh | bash -s -- --controller http://<controller-lan-ip>:6969
 '
 ```
 

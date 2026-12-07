@@ -9,7 +9,7 @@ behavior for EXISTING installs (ports, paths, auth, migrations, service names) m
 an entry here in the same PR. Agents helping users troubleshoot should fetch the latest
 version from:
 
-`https://raw.githubusercontent.com/jaylfc/tinyagentos/master/docs/UPDATE_BREAKAGE_LOG.md`
+`https://raw.githubusercontent.com/jaylfc/taOS/master/docs/UPDATE_BREAKAGE_LOG.md`
 
 Format per entry: date, change (PR), affected installs, symptom, check, fix.
 
