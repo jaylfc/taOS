@@ -44,6 +44,36 @@ COMMANDS = {
 SCRUB = {"LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QT_WAYLAND_SHELL_INTEGRATION",
          "MESA_LOADER_DRIVER_OVERRIDE", "LIBVA_DRIVER_NAME", "QT_QUICK_CONTROLS_STYLE"}
 
+#: The clear answer the screenshot verbs give while the session is locked (tsk-um3td6).
+LOCKED_MESSAGE = "screen is locked"
+
+#: The screenshot verbs that refuse a locked session (KWin refuses the capture, spectacle hangs).
+SCREENSHOT_VERBS = ("screenshot", "screenshot-region")
+
+
+def screen_locked():
+    """True when org.freedesktop.ScreenSaver says the session is locked.
+
+    Fails open: with no lock service reachable the answer is False, because a
+    screenshot must never be blocked by a missing lock service (the portal
+    fixes in the session package are what make captures work unlocked).
+    """
+    try:
+        import dbus
+        bus = dbus.SessionBus()
+        obj = bus.get_object("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver")
+        iface = dbus.Interface(obj, "org.freedesktop.ScreenSaver")
+        return bool(iface.GetActive())
+    except Exception:
+        return False
+
+
+def locked_refusal(name):
+    """The refusal message for a locked screenshot verb, else None."""
+    if str(name) in SCREENSHOT_VERBS and screen_locked():
+        return LOCKED_MESSAGE
+    return None
+
 
 def int_id(uuid):
     h = uuid.strip("{}").replace("-", "")
@@ -152,6 +182,12 @@ def daemon():
             argv = COMMANDS.get(str(name))
             if not argv:
                 log("unknown command %r" % name)
+                return False
+            refusal = locked_refusal(name)
+            if refusal:
+                # KWin refuses ScreenShot2 captures while locked and the spectacle
+                # call would hang on a reply that never comes; answer clearly instead.
+                log("%s: %s" % (name, refusal))
                 return False
             if name in ("screenshot", "screenshot-region"):
                 d = os.path.expanduser("~/Pictures/Screenshots")

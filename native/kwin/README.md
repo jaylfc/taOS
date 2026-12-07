@@ -7,7 +7,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | Directory | What it is |
 |---|---|
 | `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
-| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script) and the `swaymsg` stand-in for old callers |
+| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script) and the `swaymsg` stand-in for old callers. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name) |

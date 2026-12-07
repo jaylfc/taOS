@@ -490,3 +490,52 @@ def test_native_workflow_parses_and_pip_is_not_used():
     wf = yaml.safe_load(text)
     assert "kwin-component" in wf["jobs"]
     assert "pip install" not in text.split("kwin-component:")[1].split("\n  rust:")[0]
+
+
+# ---------------------------------------------------------------- tsk-um3td6: portal wiring for screenshots
+
+PORTAL_CONF = "usr/share/xdg-desktop-portal/taos-portals.conf"
+PORTAL_DROPIN = "usr/lib/systemd/user/plasma-xdg-desktop-portal-kde.service.d/taos.conf"
+
+
+def test_package_ships_the_taos_portal_preferences(debs, tmp_path):
+    """The taOS session must tell xdg-desktop-portal to prefer the KDE backends.
+
+    Without a taos-portals.conf the session falls back to the gtk defaults, and
+    the gtk backend cannot serve Screenshot on this KWin session: spectacle then
+    hangs on a capture request that never gets a reply. The package ships the
+    system-wide preferences file the lead confirmed live on the desktop machine.
+    """
+    out = tmp_path / "extract"
+    subprocess.run(["dpkg-deb", "-x", str(debs["new"]), str(out)], check=True)
+    conf = out / PORTAL_CONF
+    assert conf.is_file(), f"{PORTAL_CONF} is not in the package"
+    text = conf.read_text()
+    assert "[preferred]" in text, text
+    assert re.search(r"^default=gtk\s*$", text, re.M), text
+    for iface in ("Screenshot", "ScreenCast", "RemoteDesktop"):
+        assert re.search(rf"^org\.freedesktop\.impl\.portal\.{iface}=kde\s*$", text, re.M), (
+            f"{iface} is not preferred onto the kde backend in {PORTAL_CONF}: {text}")
+
+
+def test_package_ships_the_portal_kde_desktop_dropin(debs, tmp_path):
+    """portal-kde only registers Screenshot/ScreenCast/RemoteDesktop for a KDE desktop.
+
+    The taOS session runs with XDG_CURRENT_DESKTOP=taOS, so the drop-in pins
+    XDG_CURRENT_DESKTOP=KDE for the portal-kde user unit, which is what makes it
+    register those three interfaces at all.
+    """
+    out = tmp_path / "extract"
+    subprocess.run(["dpkg-deb", "-x", str(debs["new"]), str(out)], check=True)
+    dropin = out / PORTAL_DROPIN
+    assert dropin.is_file(), f"{PORTAL_DROPIN} is not in the package"
+    text = dropin.read_text()
+    assert re.search(r"^\[Service\]\s*$", text, re.M), text
+    assert re.search(r"^Environment=XDG_CURRENT_DESKTOP=KDE\s*$", text, re.M), text
+
+
+def test_portal_dropin_is_dpkg_owned(debs, root):
+    """The drop-in must be tracked by dpkg, or an upgrade could leave it orphaned."""
+    root.install(debs["new"])
+    assert root.owned(PORTAL_DROPIN), "the portal drop-in is not owned by the package"
+    assert root.owned(PORTAL_CONF), "the portal preferences file is not owned by the package"
