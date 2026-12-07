@@ -9,7 +9,7 @@ by :mod:`kilo_bridge.events` and POSTed to the taOS reply endpoint.
 Failure behaviour: a kilo serve that is down (or any transport failure)
 degrades to a clear error reply, never a hang. Each turn is bounded by
 ``turn_timeout`` (default 1800 s). The taOS SSE subscription reconnects
-with exponential backoff.
+with exponential backoff. The bus-approval gate runs before connecting.
 
 Entry point (systemd): ``python3 -m kilo_bridge.main`` from
 /opt/taos/kilo_bridge.
@@ -24,6 +24,7 @@ import sys
 from .config import BridgeConfig
 from .dedup import SeenGuard
 from .events import map_server_event
+from .identity_gate import wait_for_bus_approval
 from .kilo_client import KiloClient
 from .taos_client import TaosClient
 
@@ -168,8 +169,18 @@ class KiloBridge:
         await self._kilo.close()
 
 
-async def _amain() -> None:
+async def _amain(gate_http=None, gate_sleep=None, gate_state_dir=None) -> None:
     cfg = BridgeConfig.from_env()
+    # Bus-approval gate first: no taOS connection until the owner approved
+    # the agent's bus scopes. Pending, denied or credential-less returns
+    # False and the bridge stays offline (the gate's status file says why).
+    approved = await wait_for_bus_approval(
+        bridge_url=cfg.bridge_url, state_dir=gate_state_dir,
+        http=gate_http, sleep=gate_sleep,
+    )
+    if not approved:
+        logger.info("bus gate not approved; staying offline (see gate status file)")
+        return
     bridge = KiloBridge(cfg)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
