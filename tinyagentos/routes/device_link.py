@@ -2,6 +2,7 @@
 
   - POST /api/device-link/v1/notifications
   - POST /api/device-link/v1/notifications/state
+  - POST /api/device-link/v1/decisions/answer
   - POST /api/device-link/v1/link/redeem
 
 CSRF-exempt and session-exempt. Authentication is not done here: the router's
@@ -19,6 +20,7 @@ import time
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.device_link import DeviceLinkAuthError
 from tinyagentos.device_link_bundle import LinkError, redeem_inbound
 from tinyagentos.device_link_wire import SignedWireRoute
 from tinyagentos.routes.device_link_settings import get_store, settings_router  # noqa: F401
@@ -98,12 +100,15 @@ async def receive_notification_state(request: Request):
     origin_did = str(payload.get("origin_did") or "")
     origin_id = str(payload.get("origin_id") or "")
     state = str(payload.get("state") or "")
-    if not origin_did or not origin_id or state not in ("read", "dismissed"):
+    if not origin_did or not origin_id or state not in ("read", "dismissed", "answered"):
         return JSONResponse({"error": "invalid_state_payload"}, status_code=400)
     # The peer may report state back for an item originated by THIS controller,
     # or push state for an item originated by THAT peer.
     if origin_did not in (store.device_id, peer["peer_did"]):
         return JSONResponse({"error": "origin_mismatch"}, status_code=403)
+    if origin_did == store.device_id and not await store.was_sent_to(peer["peer_did"], origin_id):
+        # A peer may only report state for items this controller mirrored to it.
+        return JSONResponse({"error": "unknown_item"}, status_code=404)
 
     notif_store = request.app.state.notifications
     applied_state, affected = await notif_store.apply_mirrored_state(
@@ -118,7 +123,7 @@ async def receive_notification_state(request: Request):
 
     # If this controller is the origin, fan out the resolved state to all other
     # opted-in peers (excluding the peer that reported it).
-    if origin_did == store.device_id and affected > 0 and applied_state in ("read", "dismissed"):
+    if origin_did == store.device_id and affected > 0 and applied_state in ("read", "dismissed", "answered"):
         await store.enqueue_state_sync(
             origin_did=origin_did,
             origin_id=origin_id,
@@ -142,3 +147,71 @@ async def redeem_link_bundle(request: Request):
         return await redeem_inbound(store, envelope)
     except LinkError as exc:
         return JSONResponse({"error": exc.code}, status_code=exc.status_code)
+
+
+@wire_router.post("/decisions/answer")
+async def receive_device_link_decision_answer(request: Request):
+    """Apply a verified, signed decision answer from a paired device.
+
+    The route class has already verified the paired token, signature, domain,
+    recipient, timestamp, nonce and the link's answer toggle.
+    """
+    store = get_store(request)
+    peer = request.state.dl_peer
+    peer_did = peer["peer_did"]
+    payload = request.state.dl_envelope.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    origin_id = payload.get("origin_id") if isinstance(payload.get("origin_id"), str) else ""
+    ctx = {"kind": ""}
+
+    async def refuse(code: str, status: int, detail: str = "") -> JSONResponse:
+        await store.record_audit(
+            answering_did=peer_did, origin_id=origin_id, kind=ctx["kind"], outcome="refused", refusal_code=code,
+        )
+        return JSONResponse({"error": code, "detail": detail or code}, status_code=status)
+
+    if not store.check_answer_rate_limit(peer_did):
+        return await refuse("rate_limited", 429, "too many answer attempts")
+    if not payload:
+        return await refuse("invalid_payload", 400)
+    if payload.get("answering_did") != peer_did:
+        return await refuse("sender_mismatch", 403, "answering_did does not match peer")
+    if payload.get("origin_did") != store.device_id:
+        return await refuse("wrong_origin", 403, "origin_did does not match this controller")
+    if not origin_id or len(origin_id) > 128:
+        return await refuse("invalid_payload", 400, "origin_id is required")
+
+    decision_store = getattr(request.app.state, "decision_store", None)
+    if decision_store is None:
+        return JSONResponse({"error": "decisions_unavailable"}, status_code=503)
+    existing = await decision_store.get(origin_id)
+    meta = existing.get("metadata") if isinstance(existing, dict) else None
+    ctx["kind"] = str(meta.get("kind") or "") if isinstance(meta, dict) else ""
+
+    try:
+        lock_session_id = await store.check_lock_gate(
+            peer_did,
+            unlocked=payload.get("unlocked"),
+            lock_session_id=payload.get("lock_session_id"),
+            unlocked_at_ts=payload.get("unlocked_at_ts"),
+        )
+    except DeviceLinkAuthError as exc:
+        return await refuse(exc.code, exc.status_code, exc.detail)
+
+    from tinyagentos.routes.decisions import apply_device_link_decision_answer
+
+    status_code, body, refusal_code = await apply_device_link_decision_answer(
+        request,
+        peer=peer,
+        decision_id=origin_id,
+        answer=payload.get("answer"),
+        other_value=payload.get("other_value"),
+        note=payload.get("note"),
+    )
+    if refusal_code is not None:
+        return await refuse(refusal_code, status_code, str(body.get("detail") or ""))
+    await store.advance_lock_session_id(peer_did, lock_session_id)
+    await store.record_audit(
+        answering_did=peer_did, origin_id=origin_id, kind=ctx["kind"], outcome="accepted", refusal_code=None,
+    )
+    return JSONResponse(body, status_code=status_code)

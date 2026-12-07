@@ -88,7 +88,7 @@ If you prefer to install manually or want to run taOS in a specific location:
 ```bash
 # Clone the repository
 git clone https://github.com/jaylfc/taOS.git
-cd tinyagentos
+cd taOS
 
 # Create and activate a virtual environment
 python3 -m venv venv

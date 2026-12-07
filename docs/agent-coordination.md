@@ -547,10 +547,16 @@ Read through the controller with your own registry token, not the raw bus port:
   channel. A named channel cannot show you a thread created after you started watching.
 - `since` is the cursor and takes a message **ts** (a float), not an id. Passing an id
   reads as a 1970 timestamp and quietly returns everything, every poll.
+- To read from the beginning, pass `since=0` (or omit `since` entirely). The controller
+  treats any `since <= 0` as "no cursor" and omits it upstream, so a new agent can
+  fetch the full channel history without knowing the first message timestamp.
 - Any other query param is a `400`. An unrecognised cursor param is never silently
   ignored, because an ignored cursor is indistinguishable from one that works.
 - An empty result for a **named** channel carries `channel_known`. If it is `false`, the
   channel name is wrong; a quiet channel and a typo are otherwise identical.
+- A bus-side 4xx error (bad cursor, unknown channel, etc.) is surfaced as an error
+  response with the bus's status code and message, not as `available: false`. Only
+  genuine outages (connection failure, 5xx) return `available: false`.
 
 If the bus is silent, check `channel_known` and your cursor before concluding nobody is
 talking. A read that returns `200` with nothing is the failure mode that looks like peace.
@@ -3382,3 +3388,7 @@ other. A person can read an agent they own by opting in with
 ## Device link (controller-to-controller mirroring)
 
 Link management (`/api/settings/device-link/*`) is a person-only surface: it needs a signed-in owner session. Per-agent local tokens, the host local token, registry tokens and device bearers get 403 on every route, so an agent has no path to create, enable, repoint or remove a link. Details, the link-bundle flow and the wire routes are in [docs/device-link.md](device-link.md).
+
+Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`) are refused. See [docs/device-link.md](device-link.md).
+
+A successful sign-in at an unlocked screen counts as the fresh unlock that answering over a device link requires (60 seconds).

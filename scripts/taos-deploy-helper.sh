@@ -27,7 +27,7 @@
 set -euo pipefail
 
 INSTALL_DIR="${TAOS_INSTALL_DIR:-$HOME/.local/share/tinyagentos-worker}"
-REPO="${TAOS_REPO:-https://github.com/jaylfc/tinyagentos}"
+REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS}"
 BRANCH="${TAOS_BRANCH:-master}"
 
 # Absolute path to this script.  A detached job (see _schedule_detached) runs

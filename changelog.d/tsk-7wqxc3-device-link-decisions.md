@@ -1,0 +1,1 @@
+- feat(device-link): mirror pending decisions across linked controllers and verify signed answer-from-anywhere with lock-gate, replay, rate-limit, and append-only audit protections (`tsk-7wqxc3`)

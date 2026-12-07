@@ -1144,6 +1144,7 @@ def _is_exempt(method: str, path: str) -> bool:
     if method == "POST" and path in (
         "/api/device-link/v1/notifications",
         "/api/device-link/v1/notifications/state",
+        "/api/device-link/v1/decisions/answer",
         "/api/device-link/v1/link/redeem",
     ):
         return True

@@ -234,9 +234,11 @@ async def bus_messages(request: Request):
     ``thread`` is accepted as an alias because that is the raw bus's own name
     for it.  ``channel=all`` (or ``*``) reads every thread.  ``limit`` is clamped
     to 1..500.  ``since`` is the cursor and is a message ``ts`` (a float), NOT an
-    id -- it is forwarded verbatim and the bus replays everything after it.  Any
-    other query param is a 400.  On a bus error this returns an empty list with
-    ``available: false`` and HTTP 200.
+    id -- it is forwarded verbatim and the bus replays everything after it.
+    ``since <= 0`` means "read from the beginning" and is omitted upstream.
+    Any other query param is a 400.  A bus-side 4xx error surfaces with the
+    bus's status and message; only genuine outages (connection failure, 5xx)
+    return ``available: false`` with HTTP 200.
 
     A named channel that the bus does not know is reported as ``channel_known:
     false`` alongside the empty list.  Channels on this bus exist only once
@@ -306,7 +308,11 @@ async def bus_messages(request: Request):
                 {"error": "since must be a finite message ts (float), not an id"},
                 status_code=400,
             )
-        params["since"] = since_val
+        # since <= 0 means "read from the beginning": omit the cursor upstream.
+        # The raw bus rejects since=0 with 400; we normalise it here so a new
+        # agent can pass since=0 and get the full history.
+        if since_val > 0:
+            params["since"] = since_val
 
     bus = _bus_url()
     try:
@@ -317,6 +323,23 @@ async def bus_messages(request: Request):
             )
             resp.raise_for_status()
             data = resp.json()
+    except httpx.HTTPStatusError as exc:
+        # 4xx from the bus is a client error (bad cursor, unknown channel, etc.):
+        # surface it with the bus's status and message so the caller can react.
+        # 5xx and transport errors are real outages: degrade to available:false.
+        status = exc.response.status_code
+        if 400 <= status < 500:
+            try:
+                err_data = exc.response.json()
+                message = err_data.get("error", str(exc))
+            except Exception:
+                message = str(exc)
+            return JSONResponse(
+                {"error": message, "status": status, "available": True},
+                status_code=status,
+            )
+        logger.warning("A2A bus messages fetch failed (%s): %s", bus, exc)
+        return JSONResponse({"messages": [], "available": False}, status_code=200)
     except Exception as exc:  # noqa: BLE001 (degrade to an offline state)
         logger.warning("A2A bus messages fetch failed (%s): %s", bus, exc)
         return JSONResponse({"messages": [], "available": False}, status_code=200)

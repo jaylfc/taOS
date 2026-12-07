@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
 from tinyagentos.device_link import (
+    DOMAIN_DECISION_ANSWER,
     DOMAIN_NOTIFICATIONS,
     DOMAIN_NOTIFICATIONS_STATE,
     DeviceLinkAuthError,
@@ -32,6 +33,10 @@ WIRE_PREFIX = "/api/device-link/v1"
 SIGNED_WIRE_DOMAINS: dict[str, tuple[str, dict[str, Any]]] = {
     f"{WIRE_PREFIX}/notifications": (DOMAIN_NOTIFICATIONS, {"require_receive_opt_in": True}),
     f"{WIRE_PREFIX}/notifications/state": (DOMAIN_NOTIFICATIONS_STATE, {"require_receive_opt_in": True}),
+    f"{WIRE_PREFIX}/decisions/answer": (
+        DOMAIN_DECISION_ANSWER,
+        {"require_receive_opt_in": False, "require_answer_enabled": True},
+    ),
 }
 
 #: Paths with no paired peer yet; each does its own proof check and is rate limited.
@@ -72,6 +77,12 @@ class SignedWireRoute(APIRoute):
                 envelope = await request.json()
             except Exception:
                 store.wire_failures.record(key)
+                hook = getattr(store, "audit_wire_refusal", None)
+                if hook is not None:
+                    await hook(
+                        path=path, request=request, envelope=None,
+                        error=DeviceLinkAuthError(400, "malformed_json", "body is not JSON"),
+                    )
                 return _refuse("malformed_json", "body is not JSON", 400)
             try:
                 peer = await store.verify_inbound(

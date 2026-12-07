@@ -9,7 +9,7 @@
 **Tech Stack:** FastAPI, aiosqlite (existing `BaseStore` pattern), httpx, React + TypeScript (existing `ClusterApp.tsx`), shadcn/ui primitives, the existing notification stack (`NotificationStore.emit_event`).
 
 **Spec:** [docs/superpowers/specs/2026-04-14-worker-sharing-design.md](../specs/2026-04-14-worker-sharing-design.md)
-**Epic:** [#212](https://github.com/jaylfc/tinyagentos/issues/212)
+**Epic:** [#212](https://github.com/jaylfc/taOS/issues/212)
 
 ---
 
@@ -1949,7 +1949,7 @@ git commit -m "feat(cluster): share CRUD, redeem, borrowed-worker tracking, tier
 - [ ] **Step 15: File follow-up issue for cross-host SharesStore sync**
 
 ```bash
-gh issue create --repo jaylfc/tinyagentos --title "Worker needs its own SharesStore for cross-host deployments" --body "Phase 1 of the worker-sharing implementation cheats on cross-host deployments — the worker checks shares against the controller's SharesStore, which only works when both run on the same machine. For a real distributed setup the worker needs its own copy of the share records, populated via a push notification from the controller on share create / pause / revoke. File against the worker-pairing-sharing epic #212 as a Phase 1.5 cleanup."
+gh issue create --repo jaylfc/taOS --title "Worker needs its own SharesStore for cross-host deployments" --body "Phase 1 of the worker-sharing implementation cheats on cross-host deployments - the worker checks shares against the controller's SharesStore, which only works when both run on the same machine. For a real distributed setup the worker needs its own copy of the share records, populated via a push notification from the controller on share create / pause / revoke. File against the worker-pairing-sharing epic #212 as a Phase 1.5 cleanup."
 ```
 
 ---

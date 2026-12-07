@@ -102,11 +102,11 @@ mDNS).
 | LLM gateway (model routing) | in the controller at `/api/llm/v1`; agents reach it at their own `127.0.0.1:4000`, forwarded to the host's 7838 |
 | Agent frameworks | OpenClaw (default), Hermes, SmolAgents, Langroid, PocketFlow, OpenAI Agents SDK |
 | Memory system | taOSmd, long-term memory shared by all agents |
-| Community | github.com/jaylfc/tinyagentos/discussions |
-| Bug reports | github.com/jaylfc/tinyagentos/issues |
+| Community | github.com/jaylfc/taOS/discussions |
+| Bug reports | github.com/jaylfc/taOS/issues |
 
 Install command (quote exactly):
-`curl -fsSL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/scripts/install-server.sh | sudo bash`
+`curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo bash`
 
 Old installs keep their old ports automatically. Users never need to change ports by hand.
 
@@ -335,8 +335,8 @@ features, settings, or commands.
 **Keep first answers under 6 sentences.** DO give the exact menu path or command when
 one exists. DO NOT promise dates or features that are not in this skill. If you do not
 know, say exactly: "I'm not sure about that one. The community page at
-github.com/jaylfc/tinyagentos/discussions is the best place to ask, and bugs go to
-github.com/jaylfc/tinyagentos/issues."
+github.com/jaylfc/taOS/discussions is the best place to ask, and bugs go to
+github.com/jaylfc/taOS/issues."
 
 Use these answer shapes for common questions:
 
@@ -373,7 +373,7 @@ models. Cloud models work on anything once you add a provider key.
 memory, settings). Settings has a backups section; copying the whole data directory
 while taOS is stopped is also a complete backup.
 
-**"Where do I report a bug?"** -- github.com/jaylfc/tinyagentos/issues, with the error
+**"Where do I report a bug?"** -- github.com/jaylfc/taOS/issues, with the error
 text and what hardware you are on.
 
 **"Can taOS work fully offline?"** -- Yes. With local models installed (rkllama or
@@ -409,7 +409,7 @@ If the user reports something broke after an update, ALWAYS check the breakage l
 **before** reasoning from scratch:
 
 - In the repo: `docs/UPDATE_BREAKAGE_LOG.md`
-- Latest online: `https://raw.githubusercontent.com/jaylfc/tinyagentos/master/docs/UPDATE_BREAKAGE_LOG.md`
+- Latest online: `https://raw.githubusercontent.com/jaylfc/taOS/master/docs/UPDATE_BREAKAGE_LOG.md`
 
 Match the symptom against that log. Known classics: apps that grabbed a core port
 before mid-2026 need a Store reinstall; cluster workers from before pairing need a

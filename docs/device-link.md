@@ -29,3 +29,16 @@ Only a signed-in owner session reaches `/api/settings/device-link/*`. Per-agent 
 ## Wire routes
 
 `POST /api/device-link/v1/notifications` and `POST /api/device-link/v1/notifications/state` take a signed envelope (`ver`, `alg`, `domain`, `sender_did`, `recipient_did`, `ts`, `nonce`, `payload`, `sig`) plus the paired bearer token. Every wire route is declared in `tinyagentos/device_link_wire.py`, which authenticates it before the handler runs; a route that is not declared there is refused.
+
+## Answering decisions from another device
+
+A pending decision on the origin controller is mirrored as a card to the owner's linked devices. The person can answer it from any of them (`POST /api/settings/device-link/decisions/answer` on the answering device, which signs the answer and sends it to `POST /api/device-link/v1/decisions/answer` on the origin).
+
+- Answering is a separate toggle per link, `answer_enabled`, off by default and set by the owner on the origin controller. Turning it off stops answers at once without removing the link. Only a signed-in owner session on the answering device can send an answer, and only for a link that belongs to that owner.
+- Lock state belongs to the answering controller. It signs its own `lock_session_id` and `unlocked_at_ts` from the handset's console lock state and refuses to sign while the screen is locked or the last unlock is older than 60 seconds. The request body never carries lock state. The origin refuses an unlock time in the future or older than 60 seconds, and a `lock_session_id` below the last one it accepted from that device.
+- Cards that must be answered at a signed-in screen (`memory_store_convert`) are refused over a device link. A decision that belongs to someone else answers exactly like a missing one.
+- Answer shapes are checked first: the answer must be a string, number, boolean or a list of those; `other_value` and `note` must be strings of at most 2000 characters. A bad shape is a 400 with an audit row.
+- Responses to the answering device carry a fixed error code only, never the origin's text or a network error message.
+- Every answer attempt is one row in the append-only audit (`GET /api/settings/device-link/audit`; a person sees the rows for their own devices). Refusals that happen before a paired device is identified are recorded as `unauthenticated`, rate limited per client and capped at 5000 rows. The answer text is never stored.
+- A peer that is revoked (`POST /api/settings/device-link/peers/{peer_did}/revoke`) stops answering immediately. A failed signature never revokes.
+- Decisions with no owner are never mirrored.

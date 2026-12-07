@@ -1,0 +1,4 @@
+### Security
+
+- Device-link decision answers: answering over a link is its own per-link toggle (off by default); the answering controller reads its own console lock state and signs it, so a request can no longer claim an unlocked screen, and the origin refuses stale, future or regressing lock state; session-only cards are never answered over a link; malformed answer shapes are refused with an audit row; responses carry fixed codes only; unauthenticated refusals are rate limited, recorded without claimed identities and capped; a decision owned by someone else answers like a missing one; ownerless decisions are not mirrored; a peer can only report state for notifications that were mirrored to it.
+- A successful sign-in while the screen is unlocked now counts as the fresh unlock for answering from this device.

@@ -9,6 +9,8 @@ from pathlib import Path
 import httpx
 import yaml
 
+import tinyagentos
+
 logger = logging.getLogger(__name__)
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -551,6 +553,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     project_list_entries_store = ProjectListEntriesStore(data_dir / "projects.db")
     from tinyagentos.decisions.decision_store import DecisionStore
     decision_store = DecisionStore(data_dir / "decisions.db")
+    decision_store.set_mirror_hook(on_created=device_link_store.enqueue_decision_mirror)
     from tinyagentos.governance.policy_store import ExecutionPolicyStore
     execution_policy_store = ExecutionPolicyStore(data_dir / "execution_policies.db")
     from tinyagentos.notes.shared_docs_store import SharedDocsStore
@@ -1534,9 +1537,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.exception("GPU arbiter failed to start — GPU tasks will use vanilla scheduler")
             app.state.gpu_arbiter = None
 
-        # Detect and set container runtime
-        from tinyagentos.containers.backend import configure_container_runtime
-        configure_container_runtime(config)
+        # Container runtime was configured eagerly in create_app (so tests
+        # that never enter the lifespan still get a backend); the settings
+        # route re-applies it immediately on change, so no re-detect here.
 
         # Disk quota monitor — build and attach to app state so the route
         # handler can reuse the same instance (preserves in-memory last_state).
@@ -2132,7 +2135,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             if held is not None:
                 await release_archive_writer(held)
 
-    app = FastAPI(title="TinyAgentOS", version="0.1.0", lifespan=_lifespan_releasing_archive)
+    app = FastAPI(title="TinyAgentOS", version=tinyagentos.__version__, lifespan=_lifespan_releasing_archive)
 
     # An unreadable account store must never be answered with a plausible
     # empty result — "no such user" and "cannot read the users" are different

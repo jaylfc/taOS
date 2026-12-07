@@ -181,7 +181,7 @@ power-cycle at the wall.
 The installer is idempotent and doubles as a repair tool: it fixes ownership, permissions, units, and dependencies without touching your data.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/scripts/install-server.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo bash
 ```
 
 Manual update of an existing install:
