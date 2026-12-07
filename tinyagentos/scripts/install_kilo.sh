@@ -64,6 +64,48 @@ UNIT
 systemctl daemon-reload
 systemctl enable kilo-serve.service
 
+# (4b) Bridge: the deployer pushes tinyagentos/scripts/kilo_bridge/*.py to
+# /tmp/kilo_bridge/ before running this script. Copy them to their final home
+# and wire the bridge service (kilo serve out, taOS SSE in, live push both
+# ways). No bridge directory (older deployer), no bridge: the agent still
+# serves kilo on loopback and can be driven by hand.
+if [ -d /tmp/kilo_bridge ]; then
+    log "installing kilo bridge modules from /tmp/kilo_bridge"
+    mkdir -p /opt/taos/kilo_bridge
+    cp /tmp/kilo_bridge/*.py /opt/taos/kilo_bridge/
+
+    log "writing taos-kilo-bridge.service"
+    cat > /etc/systemd/system/taos-kilo-bridge.service <<UNIT
+[Unit]
+Description=taOS-Kilo bridge (taOS SSE in, kilo serve out)
+After=kilo-serve.service network.target
+Wants=kilo-serve.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/taos
+Environment=PYTHONPATH=/opt/taos
+Environment=TAOS_BRIDGE_URL=${TAOS_BRIDGE_URL:?TAOS_BRIDGE_URL required}
+Environment=TAOS_AGENT_NAME=${TAOS_AGENT_NAME:?TAOS_AGENT_NAME required}
+Environment=TAOS_LOCAL_TOKEN=${TAOS_LOCAL_TOKEN:?TAOS_LOCAL_TOKEN required}
+Environment=KILO_SERVE_URL=http://127.0.0.1:5899
+ExecStart=/usr/bin/python3 -m kilo_bridge.main
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/var/log/taos-kilo-bridge.log
+StandardError=append:/var/log/taos-kilo-bridge.log
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+    systemctl daemon-reload
+    systemctl enable taos-kilo-bridge.service
+    systemctl start taos-kilo-bridge.service
+else
+    log "no /tmp/kilo_bridge directory, skipping bridge install"
+fi
+
 # (5) Framework version marker, same shape as the other installers.
 mkdir -p /opt/taos
 echo "kilo-cli-${KILO_CLI_VERSION}" > /opt/taos/framework.version
