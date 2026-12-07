@@ -263,10 +263,14 @@ FRAMEWORKS: dict[str, dict] = {
     "kilo": {
         "id": "kilo",
         "name": "Kilo",
-        "description": "Kilo CLI as the taOS Agent harness (kilo/kilo), signed in with a `kilo_api_key` secret stored in Secrets",
+        "description": "Kilo CLI agent (kilo/kilo): a per-agent container running the Kilo CLI with its own Kilo account, or the taOS Agent harness signed in with a `kilo_api_key` secret stored in Secrets",
         "verification_status": "experimental",
         "slash_commands": [
             {"name": "help", "description": "Show Kilo help"},
+        ],
+        "shortcuts": [
+            {"kind": "container-terminal", "label": "Container shell",
+             "icon": "terminal", "requires_capability": "agent.shell"},
         ],
     },
     "shibaclaw": {
