@@ -173,6 +173,9 @@ supervise() {
                 *" $name "*)
                     log "$name exited cleanly; not restarting"
                     break ;;
+                *)
+                    # clean exit for a non‑ONESHOT component: fall through to restart
+                    ;;
             esac
         fi
         now=$(date +%s)
