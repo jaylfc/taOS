@@ -13,6 +13,11 @@ DEFAULT_SETTINGS = {
     "wallpaper": "graphite",
     "dockMagnification": False,
     "topBarOpacity": 0.95,
+    # Which GPU drives the primary display: "auto" (the card whose DRM
+    # connector is active, detected from sysfs) or a stable PCI id. Stored
+    # by PCI id (not renderD number, which can change across boots) and
+    # resolved at launch by taos-display gpu render-node.
+    "displayGpu": "auto",
 }
 
 DEFAULT_DOCK = {

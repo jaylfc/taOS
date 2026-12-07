@@ -1,0 +1,321 @@
+#!/bin/sh
+# taos-display: display GPU selection and render-node resolver.
+#
+#   taos-display gpu show             show the display GPU policy and the resolved GPU
+#   taos-display gpu set auto|<pci>   choose the display GPU (auto or a stable PCI id)
+#   taos-display gpu render-node      print the current render node (/dev/dri/renderD*N)
+#
+# The gpu subcommand drives /etc/taos/gpu.conf (DISPLAY_GPU) via taos-gpu and
+# resolves the render node from DRM sysfs.  The stable symlink /dev/dri/taos-display
+# (made by a udev rule from taos-gpu apply) always points at the display GPU's
+# render node; the session and greeter read it directly as WLR_DRM_DEVICES.
+#
+# Roots are overridable for tests: SYSFS_ROOT, ETC_ROOT, TAOS_DISPLAY_NO_APPLY=1.
+set -eu
+
+SYSFS_ROOT=${SYSFS_ROOT:-/sys}
+if [ -n "${ETC_ROOT:-}" ]; then
+    TEST_MODE=1
+else
+    TEST_MODE=0
+    ETC_ROOT=/etc
+fi
+CONF="$ETC_ROOT/taos/gpu.conf"
+
+die() { echo "taos-display: $1" >&2; exit "${2:-1}"; }
+
+need_root() {
+    if [ "$TEST_MODE" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
+        die "must be run as root" 1
+    fi
+}
+
+nl='
+'
+
+# Read DISPLAY_GPU from gpu.conf without sourcing it.
+policy() {
+    p=""
+    if [ -r "$CONF" ]; then
+        p=$(sed -n 's/^DISPLAY_GPU=//p' "$CONF" | tail -n 1)
+    fi
+    echo "${p:-auto}"
+}
+
+# Scan GPUs from sysfs (mirrors taos-gpu's scan): one record per line
+# pci|vendor|driver|kind|boot|connectors|card|render_node
+scan() {
+    GPUS=""
+    for dev in "$SYSFS_ROOT"/bus/pci/devices/*; do
+        [ -e "$dev" ] || continue
+        pci=${dev##*/}
+        cls=$(cat "$dev/class" 2>/dev/null || echo "")
+        case "$cls" in 0x03*) ;; *) continue ;; esac
+        vid=$(cat "$dev/vendor" 2>/dev/null || echo unknown)
+        case "$vid" in
+            0x8086) ven=Intel ;;
+            0x1002) ven=AMD ;;
+            0x10de) ven=NVIDIA ;;
+            *) ven="$vid" ;;
+        esac
+        drv=none
+        if [ -L "$dev/driver" ]; then drv=$(basename "$(readlink "$dev/driver")"); fi
+        boot=$(cat "$dev/boot_vga" 2>/dev/null || echo 0)
+        [ "$boot" = 1 ] || boot=0
+        kind=discrete
+        if [ "$ven" = Intel ]; then kind=integrated
+        elif [ "$ven" = AMD ] && [ "$boot" = 1 ]; then
+            case "$pci" in ????:00:*) kind=integrated ;; esac
+        fi
+        CONN=""
+        CARD=""
+        RENDER=""
+        for card in "$dev"/drm/card[0-9]*; do
+            [ -e "$card" ] || continue
+            cname=${card##*/}
+            case "$cname" in *-*) continue ;; esac
+            CARD=$cname
+            for c in "$SYSFS_ROOT"/class/drm/"$cname"-*; do
+                [ -e "$c" ] || continue
+                [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+                cn=${c##*/}; cn=${cn#"$cname"-}
+                case ",$CONN," in *",$cn,"*) continue ;; esac
+                CONN="${CONN:+$CONN,}$cn"
+            done
+            for r in "$SYSFS_ROOT"/class/drm/renderD*; do
+                [ -e "$r" ] || continue
+                [ -L "$r/device" ] || continue
+                if [ "$(readlink -f "$r/device")" = "$(readlink -f "$dev")" ]; then
+                    RENDER=/dev/dri/${r##*/}
+                fi
+            done
+            break
+        done
+        GPUS="$GPUS$pci|$ven|$drv|$kind|$boot|$CONN|$CARD|$RENDER$nl"
+    done
+    for d in "$SYSFS_ROOT"/class/drm/card[0-9]*; do
+        [ -e "$d" ] || continue
+        name=${d##*/}
+        case "$name" in *-*) continue ;; esac
+        dev="$d/device"
+        [ -e "$dev" ] || continue
+        pci=$(readlink -f "$dev")
+        pci=${pci##*/}
+        case "$nl$GPUS" in *"$nl$pci|"*) continue ;; esac
+        drv=none
+        if [ -L "$dev/driver" ]; then drv=$(basename "$(readlink "$dev/driver")"); fi
+        CONN=""
+        for d2 in "$SYSFS_ROOT"/class/drm/card[0-9]*; do
+            [ -e "$d2" ] || continue
+            n2=${d2##*/}
+            case "$n2" in *-*) continue ;; esac
+            [ "$(readlink -f "$d2/device")" = "$(readlink -f "$dev")" ] || continue
+            for c in "$SYSFS_ROOT"/class/drm/"$n2"-*; do
+                [ -e "$c" ] || continue
+                [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+                cn=${c##*/}; cn=${cn#"$n2"-}
+                case ",$CONN," in *",$cn,"*) continue ;; esac
+                CONN="${CONN:+$CONN,}$cn"
+            done
+        done
+        RENDER=""
+        for r in "$SYSFS_ROOT"/class/drm/renderD*; do
+            [ -e "$r" ] || continue
+            [ -L "$r/device" ] || continue
+            if [ "$(readlink -f "$r/device")" = "$(readlink -f "$dev")" ]; then
+                RENDER=/dev/dri/${r##*/}
+            fi
+        done
+        GPUS="$GPUS$pci|platform|$drv|integrated|0|$CONN|$name|$RENDER$nl"
+    done
+}
+
+# Resolve the display GPU PCI address (mirrors taos-gpu's resolve()).
+resolve() {
+    DISP=""
+    [ -n "$GPUS" ] || return 0
+    pol=$(policy)
+    if [ "$pol" != auto ]; then
+        while IFS='|' read -r pci ven drv kind boot conn card render; do
+            [ -n "$pci" ] || continue
+            if [ "$pci" = "$pol" ]; then DISP=$pci; return 0; fi
+        done <<EOF
+$GPUS
+EOF
+        echo "taos-display: configured GPU $pol not found, using auto" >&2
+    fi
+    for rule in 1 2 3 4; do
+        while IFS='|' read -r pci ven drv kind boot conn card render; do
+            [ -n "$pci" ] || continue
+            [ "$drv" != none ] || continue
+            case $rule in
+                1) [ "$kind" = integrated ] && [ -n "$conn" ] || continue ;;
+                2) [ "$kind" = integrated ] || continue ;;
+                3) [ "$boot" = 1 ] || continue ;;
+            esac
+            DISP=$pci
+            return 0
+        done <<EOF
+$GPUS
+EOF
+    done
+}
+
+# Render node for a given PCI address.
+render_node_of() {
+    want=$1
+    while IFS='|' read -r pci ven drv kind boot conn card render; do
+        [ -n "$pci" ] || continue
+        if [ "$pci" = "$want" ]; then echo "$render"; return 0; fi
+    done <<EOF
+$GPUS
+EOF
+}
+
+# Vendor name for a given PCI address.
+vendor_of() {
+    want=$1
+    while IFS='|' read -r pci ven drv kind boot conn card render; do
+        [ -n "$pci" ] || continue
+        if [ "$pci" = "$want" ]; then echo "$ven"; return 0; fi
+    done <<EOF
+$GPUS
+EOF
+}
+
+# Connectors for a given PCI address.
+connectors_of() {
+    want=$1
+    while IFS='|' read -r pci ven drv kind boot conn card render; do
+        [ -n "$pci" ] || continue
+        if [ "$pci" = "$want" ]; then echo "$conn"; return 0; fi
+    done <<EOF
+$GPUS
+EOF
+}
+
+cmd_gpu_show() {
+    scan
+    resolve
+    pol=$(policy)
+    if [ -z "$DISP" ]; then
+        echo "policy: $pol"
+        echo "display: none (no GPU with a display driver found)"
+        return 0
+    fi
+    echo "policy: $pol"
+    echo "display: $DISP ($(vendor_of "$DISP"))"
+    rn=$(render_node_of "$DISP")
+    if [ -n "$rn" ]; then
+        echo "render-node: $rn"
+    else
+        echo "render-node: none"
+    fi
+    c=$(connectors_of "$DISP")
+    if [ -n "$c" ]; then
+        echo "connectors: $c"
+    else
+        echo "connectors: none"
+    fi
+}
+
+cmd_gpu_set() {
+    [ $# -eq 1 ] || die "usage: taos-display gpu set auto|<PCI address>" 2
+    want=$1
+    if [ "$want" != auto ]; then
+        scan
+        ok=0
+        while IFS='|' read -r pci ven drv kind boot conn card render; do
+            [ -n "$pci" ] || continue
+            if [ "$pci" = "$want" ]; then
+                ok=1
+                if [ "$drv" = none ]; then
+                    echo "taos-display: warning: $want has no display driver loaded; it cannot drive a screen until one is" >&2
+                fi
+            fi
+        done <<EOF
+$GPUS
+EOF
+        [ "$ok" -eq 1 ] || die "'$want' is not a listed GPU (see 'taos-gpu list')" 2
+    fi
+    need_root
+    mkdir -p "$(dirname "$CONF")"
+    tmp="$CONF.tmp.$$"
+    found=0
+    if [ -r "$CONF" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case $line in
+                DISPLAY_GPU=*)
+                    if [ "$found" -eq 0 ]; then
+                        printf 'DISPLAY_GPU=%s\n' "$want" >> "$tmp"
+                        found=1
+                    fi
+                    ;;
+                *) printf '%s\n' "$line" >> "$tmp" ;;
+            esac
+        done < "$CONF"
+    fi
+    if [ "$found" -eq 0 ]; then
+        printf 'DISPLAY_GPU=%s\n' "$want" >> "$tmp"
+    fi
+    mv -f "$tmp" "$CONF"
+    if command -v taos-gpu >/dev/null 2>&1; then
+        if [ "${TAOS_DISPLAY_NO_APPLY:-0}" != 1 ]; then
+            SYSFS_ROOT="$SYSFS_ROOT" ETC_ROOT="$ETC_ROOT" taos-gpu apply
+        fi
+    fi
+    scan
+    resolve
+    echo "taos-display: display GPU is $DISP"
+}
+
+cmd_gpu_render_node() {
+    scan
+    resolve
+    if [ -z "$DISP" ]; then
+        echo "taos-display: no display GPU" >&2
+        return 1
+    fi
+    rn=$(render_node_of "$DISP")
+    if [ -z "$rn" ]; then
+        echo "taos-display: no render node for $DISP" >&2
+        return 1
+    fi
+    link=/dev/dri/taos-display
+    if [ -L "$link" ]; then
+        readlink -f "$link"
+    else
+        echo "$rn"
+    fi
+}
+
+cmd_gpu() {
+    sub=${1:-}
+    [ $# -gt 0 ] && shift
+    case $sub in
+        show) cmd_gpu_show "$@" ;;
+        set) cmd_gpu_set "$@" ;;
+        render-node|render_node) cmd_gpu_render_node "$@" ;;
+        --help|-h|help)
+            echo "Usage: taos-display gpu <command>"
+            echo "  show             show the display GPU policy and resolved GPU"
+            echo "  set auto|<PCI>   choose the display GPU (auto or a PCI address)"
+            echo "  render-node      print the current render node"
+            ;;
+        *) echo "usage: taos-display gpu {show|set auto|<PCI>|render-node}" >&2; exit 2 ;;
+    esac
+}
+
+# Non-gpu commands fall through to the native Qt binary when present, so
+# existing callers (taos-display apply|status|scale|watch) keep working.
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+if [ "$cmd" = gpu ]; then
+    cmd_gpu "$@"
+    exit $?
+fi
+if command -v taos-display.real >/dev/null 2>&1; then
+    exec taos-display.real "$cmd" "$@"
+fi
+echo "taos-display: unknown command '$cmd' (try 'taos-display gpu show')" >&2
+exit 2
