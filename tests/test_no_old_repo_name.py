@@ -51,6 +51,8 @@ ALLOWLIST_EXACT = {
     "CHANGELOG.md",
     "docs/audit/tinyagentos-rename-blast-radius.md",
     "tests/test_no_old_repo_name.py",
+    # The doc-audit guard from #4711 names the old repo string as the thing it forbids in docs.
+    "tests/test_doc_audit_repo_refs.py",
 }
 # Prefix allowlist (card's skip list): changelog.d/ fragments describe past
 # releases and legitimately quote what changed.
