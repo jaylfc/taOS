@@ -1,18 +1,14 @@
 """taOS-Kilo bridge main loop.
 
-Wires the two halves: taOS pushes user_message events over the agent's SSE
-channel (live, no polling); each event becomes one kilo turn (one kilo
-session per taOS conversation, reused across turns); kilo serve streams
-delta/reasoning/tool_call/tool_result/final events back, which are mapped
-by :mod:`kilo_bridge.events` and POSTed to the taOS reply endpoint.
+taOS pushes user_message events over the agent's SSE channel; each event
+becomes one kilo turn (one kilo session per taOS conversation). A kilo serve
+that is down degrades to a clear error reply, never a hang; turns are bounded
+by ``turn_timeout`` and the SSE subscription reconnects with backoff; the
+bus-approval gate runs before connecting. Turn dispatch is concurrent: ids
+are marked seen at task entry, turns run under ``TaosClient.run_turn``'s
+inflight semaphore, and dispatched tasks are held by strong reference.
 
-Failure behaviour: a kilo serve that is down (or any transport failure)
-degrades to a clear error reply, never a hang. Each turn is bounded by
-``turn_timeout`` (default 1800 s). The taOS SSE subscription reconnects
-with exponential backoff. The bus-approval gate runs before connecting.
-
-Entry point (systemd): ``python3 -m kilo_bridge.main`` from
-/opt/taos/kilo_bridge.
+Entry point (systemd): ``python3 -m kilo_bridge.main``.
 """
 from __future__ import annotations
 
@@ -46,6 +42,7 @@ class KiloBridge:
         self._kilo = KiloClient(cfg.kilo_url, turn_timeout=cfg.turn_timeout)
         self._sessions: dict[str, str] = {}  # taOS conversation -> kilo session
         self._seen = SeenGuard()
+        self._tasks: set[asyncio.Task] = set()  # strong refs to live turns
 
     # ---------------------------------------------------------------- session
 
@@ -83,6 +80,9 @@ class KiloBridge:
         if msg_id and msg_id in self._seen:
             logger.info("user_message id=%s already processed, skipping", msg_id)
             return
+        # Mark seen at entry: a mid-turn redelivery is dropped, not re-run.
+        if msg_id:
+            self._mark_seen(msg_id)
         conversation_id = evt.get("thread_id") or evt.get("channel_id") or "dm"
         text = evt.get("text", "")
         logger.info("turn start id=%s chars=%d", msg_id, len(text))
@@ -92,8 +92,7 @@ class KiloBridge:
             state = {"session_id": session_id, "text": "", "done": False}
 
             async def _run_turn() -> None:
-                # Open the event stream BEFORE firing the prompt so events
-                # that fire immediately after the 204 are not missed.
+                # Open the stream before prompting so early events are not missed.
                 async with await self._kilo.open_event_stream() as stream:
                     accepted = await self._kilo.prompt_async(session_id, text)
                     if not accepted:
@@ -102,21 +101,13 @@ class KiloBridge:
                         return
                     async for raw_evt in self._kilo.iter_events(stream):
                         for kind, payload in map_server_event(raw_evt, state):
-                            if kind in ("error",):
+                            if kind == "error":
                                 await self._post(channel, evt, "error", **payload)
-                            elif kind == "final":
-                                await self._post(channel, evt, "final",
+                            elif kind in ("delta", "final", "reasoning"):
+                                await self._post(channel, evt, kind,
                                                  content=payload.get("content", ""))
-                            elif kind == "delta":
-                                await self._post(channel, evt, "delta",
-                                                 content=payload.get("content", ""))
-                            elif kind == "reasoning":
-                                await self._post(channel, evt, "reasoning",
-                                                 content=payload.get("content", ""))
-                            elif kind == "tool_call":
-                                await self._post(channel, evt, "tool_call", **payload)
-                            elif kind == "tool_result":
-                                await self._post(channel, evt, "tool_result", **payload)
+                            elif kind in ("tool_call", "tool_result"):
+                                await self._post(channel, evt, kind, **payload)
                         if state.get("done"):
                             return
                     if not state.get("done"):
@@ -134,8 +125,18 @@ class KiloBridge:
             await self._post(channel, evt, "error", error=f"kilo error: {exc}")
         finally:
             await self._taos.post_thinking(channel, "end", evt.get("channel_id"))
-            if msg_id:
-                self._mark_seen(msg_id)
+
+    # ---------------------------------------------------------------- dispatch
+
+    def _dispatch_turn(self, channel: dict, evt: dict) -> None:
+        """Spawn one turn under run_turn's semaphore, held by strong reference."""
+        async def _guarded() -> None:
+            await self._taos.run_turn(
+                lambda e: self.handle_user_message(channel, e), evt)
+
+        task = asyncio.create_task(_guarded())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     # ---------------------------------------------------------------- SSE loop
 
@@ -150,7 +151,7 @@ class KiloBridge:
                 async for evt in self._taos.subscribe_events(channel):
                     if stop.is_set():
                         break
-                    asyncio.create_task(self.handle_user_message(channel, evt))
+                    self._dispatch_turn(channel, evt)
                 delay = self._cfg.reconnect_delay
             except asyncio.CancelledError:
                 raise
@@ -171,9 +172,7 @@ class KiloBridge:
 
 async def _amain(gate_http=None, gate_sleep=None, gate_state_dir=None) -> None:
     cfg = BridgeConfig.from_env()
-    # Bus-approval gate first: no taOS connection until the owner approved
-    # the agent's bus scopes. Pending, denied or credential-less returns
-    # False and the bridge stays offline (the gate's status file says why).
+    # Bus-approval gate first: offline (status file says why) until approved.
     approved = await wait_for_bus_approval(
         bridge_url=cfg.bridge_url, state_dir=gate_state_dir,
         http=gate_http, sleep=gate_sleep,
