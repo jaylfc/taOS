@@ -463,4 +463,48 @@ TestCase {
         var l = make({})
         compare(one(l, "battery").visible, false)
     }
+
+    // ---- no on-screen keyboard: the window's focus object must never accept input method -------------
+    // A plain Item has no inputMethodHints (TextInput, TextEdit and TextField do) and is a bare QQuickItem.
+    function acceptsInputMethod(it) {
+        return it.inputMethodHints !== undefined || String(it).indexOf("QQuickItem(") !== 0
+    }
+    function focusOk(l) {
+        var f = l.Window.activeFocusItem
+        verify(f !== null, "the window has an active focus item")
+        compare(f.objectName, "focus-sink")
+        compare(acceptsInputMethod(f), false)
+        compare(Qt.inputMethod.visible, false)
+    }
+    Component { id: textComp; TextInput { objectName: "rogue-text" } }
+    function test_focus_after_load_is_the_sink_and_accepts_no_input_method() {
+        var l = make({})
+        tryVerify(function () { return l.Window.activeFocusItem !== null }, 1000)
+        focusOk(l)
+    }
+    function test_focus_and_keyboard_hold_through_open_digits_cancel_and_failure() {
+        var l = make({})
+        l.openKeypad(); focusOk(l)
+        press(l, "48"); focusOk(l)
+        mouseClick(one(l, "key-cancel")); focusOk(l)
+        l.openKeypad(); press(l, "12"); mouseClick(one(l, "key-submit"))
+        l.auth.failed(0); focusOk(l)
+        l.openKeypad(); focusOk(l)
+    }
+    function test_focus_is_taken_back_when_something_else_holds_it() {
+        var l = make({})
+        var t = createTemporaryObject(textComp, l, {})
+        t.forceActiveFocus()
+        compare(l.Window.activeFocusItem, t)
+        l.openKeypad()
+        compare(l.Window.activeFocusItem.objectName, "focus-sink")
+    }
+    function test_control_the_acceptance_check_fails_for_a_text_input() {
+        var l = make({})
+        var t = createTemporaryObject(textComp, l, {})
+        t.forceActiveFocus()
+        compare(l.Window.activeFocusItem, t)
+        compare(acceptsInputMethod(l.Window.activeFocusItem), true)
+        verify(l.Window.activeFocusItem.objectName !== "focus-sink")
+    }
 }

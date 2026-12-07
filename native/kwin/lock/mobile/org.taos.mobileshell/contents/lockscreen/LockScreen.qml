@@ -147,16 +147,41 @@ Item {
         xhr.send(JSON.stringify({on: want}))
     }
 
+    // ---- no on-screen keyboard -------------------------------------------------------------------------
+    // The PIN is entered on our own keypad. Under Plasma Mobile KWin shows the on-screen keyboard whenever
+    // the window's focus object accepts input method queries, which would cover the bottom bar. So the
+    // window's focus always rests on `focusSink`, a plain Item that does not accept input method, and the
+    // keyboard is told to hide at the moments it could have been raised. No text item here, ever.
+    Item { id: focusSink; objectName: "focus-sink"; focus: true }
+    function noKeyboard() {
+        if (!focusSink.activeFocus) focusSink.forceActiveFocus()
+        Qt.inputMethod.hide()
+    }
+    function focusClass(it) { return it ? String(it).split("(")[0] : "null" }
+    // Diagnostic for the handset sitting: read it from the greeter's journal.
+    function logFocus() {
+        var it = root.Window.activeFocusItem
+        console.log("taos-lock-focus: " + root.focusClass(it) + " objectName=" + (it ? it.objectName : ""))
+    }
+    Window.onActiveFocusItemChanged: root.logFocus()
+    Connections {
+        target: root.Window.window
+        ignoreUnknownSignals: true
+        function onActiveChanged() { if (root.Window.window && root.Window.window.active) root.noKeyboard() }
+    }
+
     // ---- unlock ----------------------------------------------------------------------------------------
     function openKeypad() {
         if (root._unlocked || root.keypadOpen) return
         root.pinMessage = ""
         pad.clear()
         root.keypadOpen = true
+        root.noKeyboard()
         if (root.auth) root.auth.startAuthenticating()
     }
     function closeKeypad() {
         root.keypadOpen = false
+        root.noKeyboard()
         root.authBusy = false
         root.pinMessage = ""
         pad.clear()
@@ -190,6 +215,7 @@ Item {
             root.pinMessage = "Wrong PIN. Try again."
             pad.clear()
             pad.shake()
+            root.noKeyboard()
             if (root.auth) root.auth.startAuthenticating()
         }
         function onInfoMessageChanged() { if (root.auth.infoMessage) root.pinMessage = root.auth.infoMessage }
@@ -664,6 +690,8 @@ Item {
     Timer { interval: 5000; running: root.autoFetch && root.currentView === "stats"; repeat: true; onTriggered: root.refreshStats() }
 
     Component.onCompleted: {
+        root.noKeyboard()
+        root.logFocus()
         if (root.auth) root.auth.startAuthenticating()
         if (root.autoFetch) root.refreshAll()
     }
