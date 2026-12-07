@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 import sys
 from pathlib import Path
@@ -114,6 +115,23 @@ async def test_bridge_stays_offline_without_identity(monkeypatch, tmp_path):
                                  gate_state_dir=tmp_path)
     kb.assert_not_called()
     assert _status(tmp_path)["state"] == "no_credentials"
+
+
+@pytest.mark.asyncio
+async def test_bridge_surfaces_the_gate_status_file_while_offline(
+    monkeypatch, tmp_path, caplog
+):
+    """While offline the bridge journals what the gate's status file says
+    (state + message + path), so the journal alone explains the offline."""
+    _env(monkeypatch)
+    with caplog.at_level(logging.INFO):
+        with patch.object(bridge_main, "KiloBridge") as kb:
+            await bridge_main._amain(gate_http=FakeBus("pending"),
+                                     gate_sleep=_stopper(2), gate_state_dir=tmp_path)
+    kb.assert_not_called()
+    surfaced = [r.getMessage() for r in caplog.records if "kilo-identity.json" in r.getMessage()]
+    assert surfaced, f"the offline bridge never surfaced the status file: {caplog.messages}"
+    assert "waiting for approval" in surfaced[0]
 
 
 @pytest.mark.asyncio

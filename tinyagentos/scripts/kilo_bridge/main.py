@@ -24,7 +24,7 @@ import sys
 from .config import BridgeConfig
 from .dedup import SeenGuard
 from .events import map_server_event
-from .identity_gate import wait_for_bus_approval
+from .identity_gate import offline_status_line, wait_for_bus_approval
 from .kilo_client import KiloClient
 from .taos_client import TaosClient
 
@@ -179,7 +179,7 @@ async def _amain(gate_http=None, gate_sleep=None, gate_state_dir=None) -> None:
         http=gate_http, sleep=gate_sleep,
     )
     if not approved:
-        logger.info("bus gate not approved; staying offline (see gate status file)")
+        logger.info(offline_status_line(gate_state_dir))
         return
     bridge = KiloBridge(cfg)
     stop = asyncio.Event()

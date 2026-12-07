@@ -54,6 +54,17 @@ def resolve_identity(env: dict[str, str] | None = None) -> tuple[str, str]:
     return token, cid
 
 
+def offline_status_line(state_dir: Path | None = None) -> str:
+    """One journal-ready line describing the gate's status file, or ''."""
+    path = (STATE_DIR if state_dir is None else Path(state_dir)) / "kilo-identity.json"
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"bus gate not approved; staying offline (status file {path})"
+    return (f"bus gate {body.get('state', '?')}; staying offline: "
+            f"{body.get('message', '')} (status file {path})")
+
+
 async def wait_for_bus_approval(
     *,
     bridge_url: str,
