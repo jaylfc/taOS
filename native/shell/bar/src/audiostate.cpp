@@ -77,6 +77,22 @@ struct Naming {
     int rank = 9;
 };
 
+static bool isUsbDevice(const AudioDevice &d, const AudioCard *card) {
+    return d.bus == QLatin1String("usb") || (card && card->bus == QLatin1String("usb"));
+}
+
+static const AudioPort *bestUsbPort(const QList<const AudioPort *> &usable, const QString &activePort) {
+    if (!activePort.isEmpty()) {
+        for (const AudioPort *p : usable) {
+            if (p && p->name == activePort) return p;
+        }
+    }
+    for (const AudioPort *p : usable) {
+        if (p) return p;
+    }
+    return nullptr;
+}
+
 static Naming nameFor(const AudioDevice &d, const AudioPort *p, const AudioCard *card, bool output) {
     Naming n;
     const QString portName = p ? p->name : QString();
@@ -189,7 +205,10 @@ QList<AudioChoice> choices(const AudioState &s, bool output) {
         for (const AudioPort &p : d.ports)
             if (p.available != Avail::No) usable << &p;
         if (d.ports.isEmpty()) usable << nullptr;
-        for (const AudioPort *p : usable) {
+        // For USB devices, only show one choice (the best profile).
+        // Alternative profiles move to the "Advanced" detail sheet.
+        if (isUsbDevice(d, card) && !usable.isEmpty()) {
+            const AudioPort *p = bestUsbPort(usable, d.activePort);
             Naming n = nameFor(d, p, card, output);
             AudioChoice c;
             c.id = QStringLiteral("dev:%1:%2").arg(d.name, p ? p->name : QString());
@@ -200,6 +219,19 @@ QList<AudioChoice> choices(const AudioState &s, bool output) {
             c.card = d.card;
             c.active = d.name == def && (!p || d.activePort.isEmpty() || d.activePort == p->name);
             out << c;
+        } else {
+            for (const AudioPort *p : usable) {
+                Naming n = nameFor(d, p, card, output);
+                AudioChoice c;
+                c.id = QStringLiteral("dev:%1:%2").arg(d.name, p ? p->name : QString());
+                c.output = output;
+                c.title = n.title; c.subtitle = n.subtitle; c.icon = n.icon; c.rank = n.rank;
+                c.deviceName = d.name;
+                c.portName = p ? p->name : QString();
+                c.card = d.card;
+                c.active = d.name == def && (!p || d.activePort.isEmpty() || d.activePort == p->name);
+                out << c;
+            }
         }
     }
     // Outputs that live on another profile of a card (analog vs HDMI on one chip): offered when available.
