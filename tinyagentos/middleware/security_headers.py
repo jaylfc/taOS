@@ -71,11 +71,9 @@ def _proxy_frame_origin(request: Request) -> str:
     host = _strip_port(request.headers.get("host") or "")
     if not host or not _SAFE_HOST_RE.fullmatch(host):
         return ""
-    scheme = (request.url.scheme or "http").lower()
-    scheme = scheme if scheme in ("http", "https") else "http"
     # Allow both schemes for the host:port so a scheme mismatch behind a proxy
-    # terminator does not break framing.
-    return f"http://{host}:{proxy_port} https://{host}:{proxy_port} {scheme}://{host}:{proxy_port}"
+    # terminator does not break framing. Each origin appears once.
+    return f"http://{host}:{proxy_port} https://{host}:{proxy_port}"
 
 
 # On a taOSmobile handset the desktop launches apps through taos-shelld on
