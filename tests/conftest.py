@@ -1077,6 +1077,31 @@ async def client_with_qmd(app_with_qmd):
     await app_with_qmd.state.http_client.aclose()
 
 
+def _save_root_logger_state():
+    """Snapshot the root logger level and handlers (used by the autouse
+    fixture and by tests that need to restore the state themselves)."""
+    root = logging.getLogger()
+    return {"level": root.level, "handlers": list(root.handlers)}
+
+
+def _restore_root_logger_state(state):
+    """Restore a snapshot taken by _save_root_logger_state().
+
+    Uses root.setLevel() rather than assigning root.level so the logging
+    manager's level cache is cleared: child loggers that cached an
+    isEnabledFor() verdict while the root was at another level re-resolve
+    instead of keeping the stale verdict (the Python 3.12 LogRecord /
+    time.time() failure mode)."""
+    root = logging.getLogger()
+    root.setLevel(state["level"])
+    added = [h for h in root.handlers if h not in state["handlers"]]
+    for h in added:
+        root.removeHandler(h)
+    for h in state["handlers"]:
+        if h not in root.handlers:
+            root.addHandler(h)
+
+
 @pytest.fixture(autouse=True)
 def _restore_root_logger():
     """Restore root logger level and handlers after each test.
@@ -1089,16 +1114,8 @@ def _restore_root_logger():
     of its handlers before the test and restore both afterwards so no logging
     state survives past a test.
     """
-    root = logging.getLogger()
-    saved_level = root.level
-    saved_handlers = list(root.handlers)
+    state = _save_root_logger_state()
     try:
         yield
     finally:
-        root.level = saved_level
-        added = [h for h in root.handlers if h not in saved_handlers]
-        for h in added:
-            root.removeHandler(h)
-        for h in saved_handlers:
-            if h not in root.handlers:
-                root.addHandler(h)
+        _restore_root_logger_state(state)
