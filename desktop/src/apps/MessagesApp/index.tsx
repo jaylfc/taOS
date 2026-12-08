@@ -902,6 +902,15 @@ const diffLineClasses: Record<DiffLineKind, string> = {
 };
 
 export function DiffBlock({ block }: { block: DiffContentBlock }): React.ReactElement {
+  // #4502: a malformed block (missing or non-string diff) must not crash the
+  // chat; renderContentBlock degrades it to an "unsupported block" chip.
+  if (typeof block.diff !== "string") {
+    return (
+      <div className="text-shell-text-tertiary text-[12px]">
+        unsupported block: {block.kind}
+      </div>
+    );
+  }
   const rawLines = block.diff.split("\n");
   // A trailing newline leaves a phantom empty final line; drop it.
   if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
@@ -982,6 +991,15 @@ export function DiffBlock({ block }: { block: DiffContentBlock }): React.ReactEl
 * table block and a markdown table read identically.
 */
 export function TableBlock({ block }: { block: TableContentBlock }): React.ReactElement {
+  // #4502: a malformed block (missing or non-array rows) must not crash the
+  // chat; degrade to the same "unsupported block" chip as renderContentBlock.
+  if (!Array.isArray(block.rows)) {
+    return (
+      <div className="text-shell-text-tertiary text-[12px]">
+        unsupported block: {block.kind}
+      </div>
+    );
+  }
   return (
     <div data-table-block="true" className="my-2">
       {block.caption && (

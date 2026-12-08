@@ -291,7 +291,20 @@ describe("code and media blocks through renderContent", () => {
     expect(container.querySelector("pre")?.textContent).toContain("const x = 1;");
   });
 
-  it("renders an image block as an inline image", () => {
+  it("renders a same-origin image block as an inline image", () => {
+    const { container } = render(
+      <div>
+        {renderContent("", [
+          { kind: "image", url: "/media/pic.png", filename: "pic.png" },
+        ])}
+      </div>,
+    );
+    const img = container.querySelector("img");
+    expect(img?.getAttribute("src")).toBe("/media/pic.png");
+    expect(img?.getAttribute("alt")).toBe("pic.png");
+  });
+
+  it("renders an external image block click-to-load (#4502: no IP leak)", () => {
     const { container } = render(
       <div>
         {renderContent("", [
@@ -299,17 +312,18 @@ describe("code and media blocks through renderContent", () => {
         ])}
       </div>,
     );
-    const img = container.querySelector("img");
-    expect(img?.getAttribute("src")).toBe("https://x.test/pic.png");
-    expect(img?.getAttribute("alt")).toBe("pic.png");
+    // The image is NOT loaded unprompted (an external image URL would leak
+    // the viewer's IP to the image host); a placeholder shows the host.
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("x.test");
   });
 
   it("falls back to a kind name when the URL basename is empty", () => {
     const { container } = render(
       <div>
         {renderContent("", [
-          { kind: "file", url: "https://x.test/dir/" },
-          { kind: "image", url: "https://x.test/" },
+          { kind: "file", url: "/dir/" },
+          { kind: "image", url: "/media/" },
         ])}
       </div>,
     );
