@@ -94,16 +94,29 @@ class _PersistentSessions:
             self._cached_data = {}
             return {}
         key = self._stat_file()
-        if self._cache_key == key and self._cached_data is not None:
-            return self._cached_data
-        try:
-            data = json.loads(self._path.read_text())
-        except (json.JSONDecodeError, OSError):
-            data = {}
-        self._prune_expired(data)
-        self._cache_key = key
-        self._cached_data = data
-        return data
+        if self._cache_key != key or self._cached_data is None:
+            try:
+                data = json.loads(self._path.read_text())
+            except (json.JSONDecodeError, OSError):
+                # Do NOT cache the fallback: a transient read/parse failure must not
+                # pin an empty session set until the file's stat key changes (defect 3).
+                logger.warning("sessions file unreadable at %s; serving empty set", self._path)
+                return {}
+            # Expiry is pruned on every (re)load, so an entry that expires while the file
+            # sits untouched is dropped on the next read, not just the first.
+            self._prune_expired(data)
+            self._cache_key = key
+            self._cached_data = data
+        # Expiry is re-checked on EVERY lookup, including a cache hit: an entry can expire
+        # while the file sits untouched (same stat key), and a hit must not serve it.
+        # Writers hold self._lock while they mutate _cached_data, so the hit path stays
+        # consistent; we never acquire the lock here (writers already hold it and
+        # _PersistentSessions uses a non-reentrant lock).
+        if self._cached_data is not None:
+            self._prune_expired(self._cached_data)
+        # Hand out a copy so a caller mutating the result cannot write through to the
+        # shared cache or observe a partially-updated snapshot (defect 2).
+        return dict(self._cached_data or {})
 
     def _save(self, data: dict) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)

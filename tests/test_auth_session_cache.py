@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import pytest
+import time
+from unittest.mock import MagicMock, patch
 
-from unittest.mock import patch, MagicMock
-
-from tinyagentos.auth import _PersistentSessions, AuthManager
+from tinyagentos.auth import _PersistentSessions
 
 
 class TestPersistentSessionsCache:
@@ -75,7 +74,7 @@ class TestPersistentSessionsCache:
         """Cache invalidates immediately on session revocation, no stale session accepted."""
         import tinyagentos.auth as auth_mod
 
-        sessions = self._make_sessions(tmp_path)
+        self._make_sessions(tmp_path)
         mgr = auth_mod.AuthManager(tmp_path)
         mgr.setup_user("user1", "Test", "", "password123")
         token = mgr.create_session("user1", long_lived=True)
@@ -111,6 +110,41 @@ class TestPersistentSessionsCache:
         data2 = sessions._load()
         assert data2[token]["user_id"] == "user2", (
             f"Expected user_id 'user2' from external file change, got {data2[token]['user_id']}"
+        )
+
+    def test_expired_session_rejected_on_cache_hit_without_file_change(self, tmp_path):
+        """RED (tsk-ykecy4 defect 1): an expired session must not be served on a cache hit.
+
+        _load() only pruned expiry on a cache MISS, so an entry that expired while the
+        file sat untouched stayed valid on every subsequent (st_mtime_ns, st_size, st_ino)
+        hit. Expiry must be enforced on EVERY lookup, including cache hits, and the
+        expired entry must be dropped from the cache without rewriting the file.
+        """
+        sessions = self._make_sessions(tmp_path)
+        # Populate the cache, then force the cached dict to hold an entry that expired
+        # 10 s ago while the file itself is untouched (same stat key => cache hit).
+        sessions._load()
+        sessions._cached_data["tokX"] = {"user_id": "user1", "expires_at": time.time() - 10}
+        sessions._cache_key = sessions._stat_file()
+
+        data = sessions._load()  # cache hit path
+        assert "tokX" not in data, (
+            "DEFECT 1: an expired session was served on a cache hit (file untouched)"
+        )
+
+    def test_load_does_not_hand_out_the_shared_mutable_cache(self, tmp_path):
+        """RED (tsk-ykecy4 defect 2): _load() must not return the shared cache dict.
+
+        Mutating the dict a caller got back must not corrupt the cache, and a
+        concurrent reader must never observe a partially-updated snapshot. _load()
+        returns a copy so mutators cannot write through to _cached_data.
+        """
+        sessions = self._make_sessions(tmp_path)
+        first = sessions._load()
+        first["HACK"] = {"user_id": "evil"}  # mutate what the caller received
+        second = sessions._load()
+        assert "HACK" not in second, (
+            "DEFECT 2: _load() handed out the shared mutable cache; a caller mutation leaked"
         )
 
 
@@ -196,3 +230,33 @@ class TestAuthSessionCsrfWiring:
 
         # After validation, user_id should be available (as AuthMiddleware sets it)
         assert user_id == "user1"
+
+    def test_transient_read_failure_is_not_cached(self, tmp_path):
+        """A failed read must not pin an empty session set (defect 3).
+
+        _load() used to store ``{}`` under the current stat key on a parse/read
+        error, so every later lookup with the same stat key served the poisoned
+        empty cache and no session validated again -- even after the file became
+        readable. The error result must not be cached: the next lookup retries.
+        """
+        sessions = _PersistentSessions(tmp_path / ".auth_sessions")
+        good = json.dumps({"tok1": {"user_id": "user1", "expires_at": 9999999999, "long_lived": True}})
+        sessions._path.write_text(good)
+        real_read = sessions._path.read_text
+        state = {"fail": True}
+
+        def flaky_read(self_arg, *a, **kw):
+            if state["fail"]:
+                raise OSError("transient read failure")
+            return real_read(*a, **kw)
+
+        with patch.object(type(sessions._path), "read_text", flaky_read):
+            assert sessions._load() == {}, "first read should fail closed to empty"
+            # The failure must NOT have been cached under the current stat key.
+            assert sessions._cache_key is None, (
+                "DEFECT 3: a failed read was cached; the empty set would be "
+                "served on every hit until the file's stat key changes"
+            )
+            state["fail"] = False
+            data = sessions._load()  # file is readable again: must retry, not serve {}
+        assert "tok1" in data, "after the file recovers, sessions must load again"
