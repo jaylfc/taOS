@@ -94,4 +94,16 @@ describe("History", () => {
     render(<History projectId={PRJ} taskId={TSK} />);
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
   });
+
+  it("renders the values when EITHER side is non-null (task.created shows its title)", async () => {
+    // tsk-jn37rt BLOCK round 3: task.created has before=null and after={title}.
+    // The old AND-gate hid the whole pair, so a created card showed no title.
+    stubFetch([makeEvent({
+      id: "evt-new", action: "task.created", field: null,
+      before: null, after: { title: "Fresh card" },
+    })]);
+    render(<History projectId={PRJ} taskId={TSK} />);
+    await waitFor(() => expect(screen.getByText("task.created")).toBeInTheDocument());
+    expect(screen.getByText(/Fresh card/)).toBeInTheDocument();
+  });
 });

@@ -98,12 +98,21 @@ export type ProjectTaskEvent = {
   id: string;
   task_id: string;
   project_id: string;
+  // Denormalised context (tsk-jn37rt AMENDMENT): resolved at event time and
+  // returned by both /history and /api/history/search, so the wire shape is
+  // identical here.  Nullable: rows written before the amendment carry NULL.
+  project_name: string | null;
+  project_slug: string | null;
+  element_id: string | null;
+  task_title: string | null;
   actor_id: string;
   actor_kind: "agent" | "human";
+  actor_handle: string | null;
   action: string;
   field: string | null;
   before: unknown;
   after: unknown;
+  context: Record<string, unknown> | null;
   ts: number;
 };
 

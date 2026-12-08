@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
@@ -330,26 +329,32 @@ class ProjectTaskStore(ProjectsDBStore):
             id_index=0,
             new_id_fn=lambda: new_id("evt"),
         )
-        self._mirror_event_to_archive(
+        await self._mirror_event_to_archive(
             eid, task_id, project_id, aid, actor_kind, action, field,
-            before, after, project_name, project_slug, task_title,
+            before, after, project_name, project_slug, element_id, task_title,
             actor_handle, context,
         )
 
-    def _mirror_event_to_archive(self, *args) -> None:
+    async def _mirror_event_to_archive(self, *args) -> None:
         """Queue a best-effort taOSmd mirror of one event; never blocks a write.
 
         The archive lives in the controller's one-writer registry and may not be
         open yet (or at all outside the app); a failure here must never roll
         back or stall the task mutation that already committed, so the mirror
-        runs as a post-commit effect with its own error guard.
+        runs as a post-commit effect with its own error guard.  It is queued on
+        the enclosing transaction's after-commit list (NOT detached with
+        ``loop.create_task``): detached, it fired before the commit and survived
+        a rollback, mirroring events that never happened, and the dropped task
+        reference could be garbage-collected mid-run.  ``_after_commit`` keeps a
+        strong reference, runs the effect once the outermost scope commits, and
+        drops it when that scope rolls back.
         """
         if self._archive is None:
             return
         archive = self._archive  # narrowed: not None on this path
         (
             eid, task_id, project_id, aid, actor_kind, action, field,
-            before, after, project_name, project_slug, task_title,
+            before, after, project_name, project_slug, element_id, task_title,
             actor_handle, context,
         ) = args
 
@@ -363,6 +368,7 @@ class ProjectTaskStore(ProjectsDBStore):
                         "project_id": project_id,
                         "project_name": project_name,
                         "project_slug": project_slug,
+                        "element_id": element_id,
                         "actor_id": aid,
                         "actor_kind": actor_kind,
                         "actor_handle": actor_handle,
@@ -382,11 +388,7 @@ class ProjectTaskStore(ProjectsDBStore):
                     exc_info=True,
                 )
 
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        loop.create_task(_mirror())
+        await self._after_commit(_mirror)
 
     async def list_history(self, task_id: str) -> list[dict]:
         """The task's history, NEWEST FIRST, with before/after parsed.
@@ -786,7 +788,6 @@ class ProjectTaskStore(ProjectsDBStore):
                 "project_name TEXT", "project_slug TEXT", "element_id TEXT",
                 "task_title TEXT", "actor_handle TEXT", "context_json TEXT",
             ):
-                colname = col.split()[0]
                 try:
                     await self._db.execute(
                         f"ALTER TABLE task_events ADD COLUMN {col}"
@@ -1010,38 +1011,41 @@ class ProjectTaskStore(ProjectsDBStore):
             return
         # History (tsk-jn37rt): capture the BEFORE values of every field about
         # to change, INSIDE the transaction, so each field gets one event with
-        # a correct before/after pair. Read the row first (it holds the pre-edit
-        # state); the UPDATE below is the only writer in this scope.
+        # a correct before/after pair. The read runs under the same transaction
+        # as the UPDATE below (the only writer in this scope): read outside it,
+        # a concurrent writer between the read and the write would make every
+        # event's before pair wrong. ``_read`` passes straight through for the
+        # task that already owns this connection's transaction.
         before_values: dict = {}
-        async with self._read(
-            "SELECT project_id, title, body, priority, labels, status, "
-            "assignee_id, parent_task_id, element_id FROM project_tasks WHERE id = ?",
-            (task_id,),
-        ) as cur:
-            row = await cur.fetchone()
-        if row is not None:
-            keys = [d[0] for d in cur.description]
-            before_values = dict(zip(keys, row))
-        # A generic edit back to 'open' must also clear the claimer (as the
-        # dedicated to-open transitions do): claim_task requires
-        # claimed_by IS NULL, so a stale claimer leaves the card unclaimable.
-        if status == "open":
-            sets.append("claimed_by = ?")
-            params.append(None)
-            patch["claimed_by"] = None
-            sets.append("claimed_at = ?")
-            params.append(None)
-            patch["claimed_at"] = None
-        sets.append("updated_at = ?")
-        params.append(time.time())
-        params.append(task_id)
-        where = "id = ?"
-        if status is not None:
-            # Close the read-then-write gap on the parked guard above: if the
-            # task was parked between that read and this write, the status edit
-            # must not land (it was decided against a stale row).
-            where += " AND status != 'parked'"
         async with self._tx():
+            async with self._read(
+                "SELECT project_id, title, body, priority, labels, status, "
+                "assignee_id, parent_task_id, element_id FROM project_tasks WHERE id = ?",
+                (task_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            if row is not None:
+                keys = [d[0] for d in cur.description]
+                before_values = dict(zip(keys, row))
+            # A generic edit back to 'open' must also clear the claimer (as the
+            # dedicated to-open transitions do): claim_task requires
+            # claimed_by IS NULL, so a stale claimer leaves the card unclaimable.
+            if status == "open":
+                sets.append("claimed_by = ?")
+                params.append(None)
+                patch["claimed_by"] = None
+                sets.append("claimed_at = ?")
+                params.append(None)
+                patch["claimed_at"] = None
+            sets.append("updated_at = ?")
+            params.append(time.time())
+            params.append(task_id)
+            where = "id = ?"
+            if status is not None:
+                # Close the read-then-write gap on the parked guard above: if the
+                # task was parked between that read and this write, the status edit
+                # must not land (it was decided against a stale row).
+                where += " AND status != 'parked'"
             cursor = await self._db.execute(
                 f"UPDATE project_tasks SET {', '.join(sets)} WHERE {where}", params
             )

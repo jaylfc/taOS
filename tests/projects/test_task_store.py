@@ -435,7 +435,7 @@ async def test_can_archive_after_verification_and_report(store):
 @pytest.mark.asyncio
 async def test_survives_agent_restart(store):
     t = await store.create_task(project_id="p", title="Objective", created_by="u")
-    item = await store.create_checklist_item(task_id=t["id"], text="Persistent item", created_by="u")
+    await store.create_checklist_item(task_id=t["id"], text="Persistent item", created_by="u")
     items = await store.list_checklist_items(task_id=t["id"])
     assert len(items) == 1
     assert items[0]["text"] == "Persistent item"

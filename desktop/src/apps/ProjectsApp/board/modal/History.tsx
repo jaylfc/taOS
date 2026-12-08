@@ -91,7 +91,7 @@ export function History({ projectId, taskId }: HistoryProps) {
               <span style={{ opacity: 0.7 }}> by {ev.actor_id} ({ev.actor_kind})</span>
               <span style={{ opacity: 0.5, fontSize: "0.85em" }}> {formatTs(ev.ts)}</span>
             </div>
-            {ev.before !== null && ev.after !== null && (
+            {(ev.before !== null || ev.after !== null) && (
               <div style={{ fontSize: "0.9em", opacity: 0.85 }}>
                 {formatValue(ev.before)} → {formatValue(ev.after)}
               </div>

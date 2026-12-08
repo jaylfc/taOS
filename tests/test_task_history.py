@@ -10,7 +10,6 @@ Existing databases upgrade in place and their pre-existing cards get one
 from __future__ import annotations
 
 import contextlib
-
 import json
 import sqlite3
 
@@ -278,7 +277,7 @@ async def test_revert_restores_field_and_records_new_event(tmp_path):
     await s.update_task(t["id"], title="Changed", body="v2")
     evs = await _events(s, t["id"])
     title_ev = next(e for e in evs if e["field"] == "title")
-    new = await s.revert_event(t["id"], title_ev["id"], "bob")
+    await s.revert_event(t["id"], title_ev["id"], "bob")
     # The field is restored.
     t2 = await s.get_task(t["id"])
     assert t2["title"] == "Original"
@@ -389,9 +388,10 @@ async def _routes_app(tmp_path):
     The client is yielded OPEN (the fixture creates the project + card
     inside), so tests must not re-enter ``async with client``.
     """
-    from tinyagentos.app import create_app
     from httpx import ASGITransport, AsyncClient
     from taos_test_csrf import csrf_event_hooks
+
+    from tinyagentos.app import create_app
 
     app = create_app(data_dir=tmp_path)
     async with app.router.lifespan_context(app):
@@ -583,7 +583,7 @@ async def test_archive_mirror_carries_the_same_fields(tmp_path):
     s = await _store(tmp_path)
     fake = FakeArchive()
     s.set_memory_archive(fake)
-    t = await s.create_task(
+    await s.create_task(
         "prj-1", "Mirror card", "alice",
         context={"via": "session", "origin_host": "host-2"},
     )
@@ -678,3 +678,197 @@ async def test_search_route_free_text(tmp_path):
         r = await client.get("/api/history/search?q=zzz-no-such-text")
         assert r.status_code == 200, r.text
         assert r.json()["items"] == []
+
+
+# ------------------------------------------------- archive mirror (BLOCK round 3)
+
+
+class _RecordingArchive:
+    """Stand-in for the taOSmd archive writer; records every mirror call."""
+
+    def __init__(self):
+        self.calls: list = []
+
+    async def record(self, **kwargs):
+        self.calls.append(kwargs)
+
+
+@pytest.mark.asyncio
+async def test_rolled_back_event_is_not_mirrored_to_archive(tmp_path):
+    """A mutation whose transaction rolls back must NOT reach the archive.
+
+    The mirror used to fire through ``loop.create_task`` at event-record time,
+    so an event whose transaction was still rolled back afterwards was already
+    mirrored: the archive told a history that never happened. The mirror must
+    be a post-commit effect instead (dropped with the transaction).
+
+    The rollback is driven by making ``commit()`` itself fail: ``tx()`` catches
+    any exception, rolls back, and drops its queued effects -- so a mirror that
+    was scheduled eagerly (before the commit) is observable as a stray record,
+    while a queued post-commit effect is discarded.
+    """
+    import asyncio
+    import sqlite3
+
+    s = await _store(tmp_path)
+    assert s._db is not None
+    t = await s.create_task("prj-1", "T", "alice")  # no archive bound yet
+
+    archive = _RecordingArchive()
+    s.set_memory_archive(archive)
+
+    real_commit = s._db.commit
+
+    async def _fail_commit(*a, **kw):
+        raise sqlite3.OperationalError("commit boom")
+
+    s._db.commit = _fail_commit
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            await s.update_task(t["id"], title="T2")
+    finally:
+        s._db.commit = real_commit
+
+    # Give any already-scheduled mirror task every chance to run.
+    await asyncio.sleep(0.05)
+    assert archive.calls == [], (
+        "a rolled-back event was mirrored to the archive: "
+        f"{[c.get('summary') for c in archive.calls]}"
+    )
+    await s.close()
+
+
+@pytest.mark.asyncio
+async def test_committed_event_mirrors_with_element_id(tmp_path):
+    """A committed event mirrors once, carrying the element it belongs to.
+
+    The mirror payload omitted ``element_id`` entirely (resolved for the event
+    row, never passed on), so the archive copy could not be filtered by
+    element the way the history endpoint can.
+    """
+    import asyncio
+
+    archive = _RecordingArchive()
+    s = await _store(tmp_path)
+    s.set_memory_archive(archive)
+    await s.create_task("prj-1", "T", "alice", element_id="el-7")
+    # Sleep lets a detached mirror task (the pre-fix behaviour) run before the
+    # assertion, so the RED reason is the missing element_id and not an
+    # un-flushed task.  Post-fix the mirror is awaited by the commit flush and
+    # has already run.
+    await asyncio.sleep(0.05)
+    created = [c for c in archive.calls if c["event_type"] == "task_event"]
+    assert len(created) == 1, [c.get("summary") for c in archive.calls]
+    assert "element_id" in created[0]["data"], (
+        f"mirror payload lacks element_id: {sorted(created[0]['data'])}"
+    )
+    assert created[0]["data"]["element_id"] == "el-7"
+    await s.close()
+
+
+@pytest.mark.asyncio
+async def test_update_before_read_runs_inside_its_write_transaction(tmp_path):
+    """The before-values read must run under the same transaction as the UPDATE.
+
+    Read outside the transaction, a concurrent writer between the read and the
+    UPDATE makes every event's ``before`` pair wrong: the history then describes
+    a transition nobody made. The read and the UPDATE must be one atomic scope.
+
+    The discriminator is the pre-read's distinctive column list (priority and
+    the rest of the editable columns): the event-context read inside
+    ``_record_event`` selects only ``title, element_id`` and must not be
+    mistaken for it, so the test fails when the pre-read sits before the
+    BEGIN and passes only when it runs inside the transaction.
+    """
+    log: list = []
+    s = await _store(tmp_path)
+    assert s._db is not None
+    t = await s.create_task("prj-1", "T", "alice")
+
+    real_execute = s._db.execute
+    real_commit = s._db.commit
+
+    def _recorded(sql, *a, **kw):
+        log.append(" ".join(sql.split()))
+        return real_execute(sql, *a, **kw)
+
+    async def _logged_commit(*a, **kw):
+        log.append("COMMIT")
+        return await real_commit(*a, **kw)
+
+    s._db.execute = _recorded
+    s._db.commit = _logged_commit
+    try:
+        await s.update_task(t["id"], title="T2")
+    finally:
+        s._db.execute = real_execute
+        s._db.commit = real_commit
+
+    begin = max(i for i, x in enumerate(log) if x.upper().startswith("BEGIN"))
+    commit = next(i for i, x in enumerate(log[begin:], begin) if x.upper().startswith("COMMIT"))
+    # The before-read's signature: the full editable-column list, which the
+    # event-context read (title, element_id only) never selects.
+    before_reads = [
+        i for i, x in enumerate(log)
+        if x.upper().startswith("SELECT") and "priority" in x and "FROM project_tasks" in x
+    ]
+    assert before_reads, f"no before-read logged at all: {log}"
+    for i in before_reads:
+        assert i > begin, (
+            f"before-read at {log[i]!r} runs BEFORE the write transaction "
+            f"(BEGIN@{begin}): a concurrent writer between the read and the "
+            "UPDATE corrupts the event's before pair"
+        )
+        assert i < commit, f"before-read at {log[i]!r} runs after the COMMIT@{commit}"
+    await s.close()
+
+
+def test_update_before_read_is_lexically_inside_the_transaction_block():
+    """Source-structure guard for the same invariant (ast, not indentation).
+
+    The comment above the read claimed it ran INSIDE the transaction while the
+    read itself sat outside the ``async with self._tx():`` block. This pins the
+    lexically nested position so the claim cannot drift from the code again.
+    """
+    import ast
+    from pathlib import Path
+
+    src = Path("tinyagentos/projects/task_store.py").read_text()
+    tree = ast.parse(src)
+    fn = next(
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef) and n.name == "update_task"
+    )
+    tx_blocks = [
+        node for node in ast.walk(fn)
+        if isinstance(node, ast.AsyncWith)
+        and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Attribute)
+            and item.context_expr.func.attr == "_tx"
+            for item in node.items
+        )
+    ]
+    assert tx_blocks, "update_task has no self._tx() block"
+    reads = [
+        node for node in ast.walk(fn)
+        if isinstance(node, ast.AsyncWith)
+        and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Attribute)
+            and item.context_expr.func.attr == "_read"
+            and "FROM project_tasks" in (ast.get_source_segment(src, item.context_expr) or "")
+            for item in node.items
+        )
+    ]
+    assert reads, "update_task has no project_tasks before-read"
+    for read in reads:
+        assert any(
+            read.lineno >= tx.lineno
+            and (read.end_lineno or read.lineno) <= (tx.end_lineno or tx.lineno)
+            for tx in tx_blocks
+        ), (
+            "the before-read is not lexically inside the self._tx() block "
+            "(read-then-write gap: a concurrent writer between them corrupts "
+            "the event's before pair)"
+        )
