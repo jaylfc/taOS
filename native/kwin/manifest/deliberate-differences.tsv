@@ -6,3 +6,4 @@ bin/taos-kwin-swaybg	built	compiled binary, never committed: swaybg/build.sh bui
 bin/taos-session-select	omitted	chose between sway and KWin; the greeter wrapper starts taos-kwin-session directly (spec 4)
 session-bin/taos-session-select	omitted	link to the omitted selector
 session-bin/taos-kwin-bridge	link	the host held a second byte-identical copy of the bridge; one copy in the repo, linked here
+share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml	changed	tsk-zt652n: the Plasma 6 unlock order (PAM starts on Enter, the secret is sent only when asked for, a watchdog gives the field back); the fixed screen was verified with a real lock and unlock on the desktop machine before this commit

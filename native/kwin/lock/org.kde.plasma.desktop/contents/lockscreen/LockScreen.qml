@@ -13,6 +13,7 @@ Item {
     readonly property color danger: "#E0786F"
     property string message: ""
     property bool busy: false
+    property string pending: ""
 
     Rectangle { anchors.fill: parent; color: "#0B0B0C" }
     Image {
@@ -68,9 +69,11 @@ Item {
             background: Rectangle { radius: 20; color: root.field; border.width: 1; border.color: password.activeFocus ? "#4DFFFFFF" : root.hairline }
             Keys.onEscapePressed: text = ""
             onAccepted: {
-                if (text.length === 0) return;
-                root.busy = true; root.message = "";
-                authenticator.respond(text);
+                if (text.length === 0 || root.busy) return;
+                // Plasma 6 flow: start PAM now; send the secret when PAM asks for it.
+                root.pending = text; root.busy = true; root.message = "";
+                watchdog.restart();
+                authenticator.startAuthenticating();
             }
         }
         Text {
@@ -85,14 +88,31 @@ Item {
 
     Connections {
         target: authenticator
+        function onPromptForSecretChanged() {
+            if (root.pending.length) { authenticator.respond(root.pending); root.pending = ""; }
+        }
+        function onPromptChanged() {
+            if (root.pending.length) { authenticator.respond(root.pending); root.pending = ""; }
+        }
         function onFailed(kind) {
+            watchdog.stop(); root.pending = "";
             root.busy = false; password.text = ""; password.forceActiveFocus();
             root.message = "Wrong password. Try again.";
-            authenticator.startAuthenticating();
         }
-        function onSucceeded() { Qt.quit(); }
+        function onSucceeded() { watchdog.stop(); root.pending = ""; Qt.quit(); }
         function onInfoMessageChanged() { if (authenticator.infoMessage) root.message = authenticator.infoMessage; }
         function onErrorMessageChanged() { if (authenticator.errorMessage) root.message = authenticator.errorMessage; }
     }
-    Component.onCompleted: { authenticator.startAuthenticating(); password.forceActiveFocus(); }
+    // Never hang silently: if PAM does not answer, give the field back.
+    // The interval is a property so the unit test can shorten it.
+    property int watchdogInterval: 20000
+    Timer {
+        id: watchdog
+        interval: root.watchdogInterval
+        onTriggered: {
+            root.pending = ""; root.busy = false; password.text = ""; password.forceActiveFocus();
+            root.message = "Unlock did not respond. Try again.";
+        }
+    }
+    Component.onCompleted: password.forceActiveFocus()
 }
