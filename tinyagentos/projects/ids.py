@@ -61,3 +61,13 @@ def project_id_collision_sequence(slug: str, now: float | None = None) -> list[s
     seq = [f"prj-{stem}-{ddmmyy}-{n}" for n in range(2, 100)]
     seq.extend(new_id("prj") for _ in range(5))
     return seq
+
+
+def project_id_retry_fn(slug: str, now: float | None = None):
+    """new_id_fn for ProjectStore's insert-with-retry that keeps the readable date form.
+
+    Walks prj-{stem}-{ddmmyy}-2, -3, ... first, then random prj-xxxxxx fallbacks.
+    The insert retry calls it once per UNIQUE clash, so the sequence is consumed in order.
+    """
+    seq = iter(project_id_collision_sequence(slug, now))
+    return lambda: next(seq)

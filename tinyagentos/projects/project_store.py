@@ -5,24 +5,10 @@ import logging
 import sqlite3
 import time
 
-from tinyagentos.projects.ids import (
-    friendly_project_id,
-    project_id_collision_sequence,
-)
+from tinyagentos.projects.ids import friendly_project_id, project_id_retry_fn
 from tinyagentos.projects.tx import ProjectsDBStore
 
 logger = logging.getLogger(__name__)
-
-
-def _colliding_id_fn(slug: str, now: float):
-    """new_id_fn for _insert_with_retry that keeps the readable date form.
-
-    tsk-2r3uiy: walks prj-{stem}-{ddmmyy}-2, -3, ... first, then random
-    prj-xxxxxx fallbacks. _insert_with_retry calls new_id_fn once per
-    UNIQUE-clash (max 5 attempts), so the sequence is consumed in order.
-    """
-    seq = iter(project_id_collision_sequence(slug, now))
-    return lambda: next(seq)
 
 
 class ProjectConflict(ValueError):
@@ -252,10 +238,7 @@ class ProjectStore(ProjectsDBStore):
                        VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)""",
                     (friendly_project_id(slug, now), name, slug, description, created_by, user_id, now, now, json.dumps(settings or {})),
                     id_index=0,
-                    # tsk-2r3uiy: on an id clash, walk the readable
-                    # -2/-3/... sequence first (random only as the last
-                    # resort) so a same-day collision keeps the date form.
-                    new_id_fn=_colliding_id_fn(slug, now),
+                    new_id_fn=project_id_retry_fn(slug, now),  # same-day clash: -2, -3, ... then random
                 )
         except sqlite3.IntegrityError as exc:
             # UNIQUE(slug) is the only schema-level uniqueness a caller can
