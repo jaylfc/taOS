@@ -174,27 +174,37 @@ class ChatMessageStore(BaseStore):
         msg_id = uuid.uuid4().hex[:12]
         now = time.time()
         async with self._send_lock:
-            await self._db.execute(
-                """INSERT INTO chat_messages
-                   (id, channel_id, thread_id, author_id, author_type, content,
-                    content_type, content_blocks, embeds, components, attachments,
-                    reactions, state, pinned, ephemeral, metadata, created_at, expires_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
-                (
-                    msg_id, channel_id, thread_id, author_id, author_type, content,
-                    content_type,
-                    json.dumps(content_blocks or []),
-                    json.dumps(embeds or []),
-                    json.dumps(components or []),
-                    json.dumps(attachments or []),
-                    json.dumps({}),
-                    state,
-                    json.dumps(metadata or {}),
-                    now,
-                    expires_at,
-                ),
-            )
-            await self._db.commit()
+            assert self._db is not None
+
+            async def _insert() -> None:
+                assert self._db is not None  # narrowed for the closure
+                await self._db.execute(
+                    """INSERT INTO chat_messages
+                       (id, channel_id, thread_id, author_id, author_type, content,
+                        content_type, content_blocks, embeds, components, attachments,
+                        reactions, state, pinned, ephemeral, metadata, created_at, expires_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
+                    (
+                        msg_id, channel_id, thread_id, author_id, author_type, content,
+                        content_type,
+                        json.dumps(content_blocks or []),
+                        json.dumps(embeds or []),
+                        json.dumps(components or []),
+                        json.dumps(attachments or []),
+                        json.dumps({}),
+                        state,
+                        json.dumps(metadata or {}),
+                        now,
+                        expires_at,
+                    ),
+                )
+
+            # BEGIN IMMEDIATE (inside _immediate_write): the implicit deferred
+            # transaction can refuse its read-to-write upgrade with
+            # "database is locked" while the channel store commits on its own
+            # connection (see tinyagentos/projects/tx.py); the commit reads
+            # happen after the transaction closes.
+            await self._immediate_write(_insert, what="chat_messages.send_message")
             return await self.get_message(msg_id)
 
     async def send_remote_message(

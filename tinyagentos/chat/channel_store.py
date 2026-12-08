@@ -422,7 +422,17 @@ class ChatChannelStore(BaseStore):
 
     async def update_last_message_at(self, channel_id: str) -> None:
         now = time.time()
-        await self._db.execute(
-            "UPDATE chat_channels SET last_message_at = ? WHERE id = ?", (now, channel_id)
-        )
-        await self._db.commit()
+        assert self._db is not None
+
+        async def _update() -> None:
+            assert self._db is not None  # narrowed for the closure
+            await self._db.execute(
+                "UPDATE chat_channels SET last_message_at = ? WHERE id = ?", (now, channel_id)
+            )
+
+        # BEGIN IMMEDIATE (inside _immediate_write): this store commits on its
+        # own connection while the message store writes on another; the
+        # implicit deferred transaction can refuse its read-to-write upgrade
+        # with "database is locked" (busy_timeout does not retry that refusal,
+        # see tinyagentos/projects/tx.py).
+        await self._immediate_write(_update, what="chat_channels.update_last_message_at")
