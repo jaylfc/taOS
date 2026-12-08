@@ -124,9 +124,39 @@ def test_version_endpoint_mdns_publisher_constructed_when_enabled(monkeypatch, t
     assert body["version"]  # non-empty
     assert body.get("mdns_hostname") == "taos.local"
     assert constructed["value"], "Publisher must be constructed when TAOS_MDNS is not 0"
-    # The hub identity is load-or-create, so the discovery fingerprint
-    # kwarg always reaches the publisher when mDNS is enabled (#119).
-    assert constructed["kwargs"].get("fingerprint")
+    # A cold node (no hub identity yet) must NOT mint one just to advertise
+    # (#119 fix-forward): signing_fingerprint() is load-or-create, and its
+    # write lands in the globally-resolved data dir, so the fingerprint kwarg
+    # is only passed when an identity already exists. The fixture's autouse
+    # TAOS_DATA_DIR points at an empty tmp dir, so this is the cold case.
+    assert "fingerprint" not in constructed["kwargs"], (
+        "a cold node must not advertise a freshly minted fingerprint"
+    )
+
+
+def test_version_endpoint_mdns_fingerprint_passed_when_identity_exists(
+    monkeypatch, tmp_path
+):
+    """The mirror of the cold case: with a hub identity on disk, the
+    fingerprint kwarg reaches the publisher when mDNS is enabled (#119)."""
+    import tinyagentos.hub.identity as identity_mod
+
+    RecordingPublisher, constructed = _make_recording_publisher()
+    monkeypatch.delenv("TAOS_MDNS", raising=False)
+    monkeypatch.setattr(identity_mod, "_data_dir", lambda: tmp_path / "identity-data")
+    identity_mod.load_or_create()  # mint into the isolated dir first
+    assert (tmp_path / "identity-data" / "hub" / "identity.json").exists()
+
+    with patch("tinyagentos.services.mdns_publisher.MdnsPublisher", RecordingPublisher):
+        app = create_app(data_dir=tmp_path / "data", catalog_dir=tmp_path / "catalog")
+        with TestClient(app) as client:
+            r = client.get("/api/version")
+
+    assert r.status_code == 200
+    assert constructed["value"], "Publisher must be constructed when TAOS_MDNS is not 0"
+    assert constructed["kwargs"].get("fingerprint"), (
+        "an existing hub identity must feed the discovery fingerprint"
+    )
 
 
 def test_version_endpoint_mdns_hostname_none_when_publisher_inactive(monkeypatch, tmp_path):

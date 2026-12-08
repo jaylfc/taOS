@@ -1550,9 +1550,29 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 # service and still publishes taos.local.
                 discovery_kwargs: dict = {}
                 try:
-                    from tinyagentos.hub.identity import signing_fingerprint
+                    from tinyagentos.hub.identity import (
+                        exists as identity_exists,
+                        signing_fingerprint,
+                    )
 
-                    discovery_kwargs["fingerprint"] = signing_fingerprint()
+                    # Only advertise a fingerprint when this node already
+                    # has a hub identity. signing_fingerprint() is
+                    # load-or-create: calling it on a cold node MINTS a
+                    # keystore as a side effect of advertising. That write
+                    # lands in the globally-resolved data dir
+                    # (resolve_data_dir: TAOS_DATA_DIR or the project
+                    # default), NOT create_app's data_dir, so on a fresh
+                    # checkout the first mDNS-enabled boot wrote
+                    # <project>/data/hub/identity.json -- which the
+                    # data-guard plugin (tests/_data_guard_plugin.py) fails
+                    # the whole test run for, and which in production mints
+                    # a keypair the operator never asked for. The discovery
+                    # service is only meaningful with an identity to verify
+                    # against, so a cold node skips it and still publishes
+                    # taos.local (workers fall back to manual URL entry --
+                    # the publisher's documented no-fingerprint path).
+                    if identity_exists():
+                        discovery_kwargs["fingerprint"] = signing_fingerprint()
                 except Exception:
                     logger.debug(
                         "mDNS: hub identity unavailable -- discovery "
