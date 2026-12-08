@@ -2562,6 +2562,53 @@ null), `state`, `cpu_cores` (int or null), `memory_mb` (int or null), and
 `warnings` (list of short strings, may be empty). Rows are sorted by
 `(type, worker, name)`.
 
+## Cluster redundancy policy and targets (`/api/cluster/redundancy/*`, owner-session-only)
+
+Route module `tinyagentos/routes/cluster_redundancy.py`. **Owner session only**:
+the `require_owner_session` gate (from `tinyagentos/device_link_policy.py`) answers
+`403` to any caller that is not a signed-in person at the device's own screen.
+Agent tokens, registry tokens, the host local token, and device bearers are all
+refused on **every** route under `/api/cluster/redundancy/*`. This mirrors the
+device-link policy: cluster redundancy configuration is a person's decision and
+must not be reachable by automated agents or paired devices.
+
+Routes:
+- `GET /api/cluster/redundancy/policy` -- returns the current redundancy policy
+  (`home_priority`, `bus_priority`, `failover_threshold_secs`,
+  `bus_independent_failover`, `llm_stage_pins`), the detected redundancy tier
+  (0-3), and a list of configured backup targets with credentials redacted.
+- `PUT /api/cluster/redundancy/policy` -- updates the policy. Rejects with `422`
+  if `phone` appears in `home_priority` or `bus_priority` (phones are not valid
+  home/bus nodes). Rejects with `422` if `failover_threshold_secs` is less than
+  60. The policy is stored in `tinyagentos/cluster_redundancy_store.py` backed by
+  SQLite.
+- `GET /api/cluster/redundancy/status` -- returns the active home/bus info,
+  `home_epoch`, `bus_epoch`, and per-target sync status with lag warnings.
+- `POST /api/cluster/redundancy/targets` -- creates a named backup/NAS target.
+  `kind` must be one of `local_mount`, `smb`, `nfs`, `sftp`, `s3`, `taos_buddy`.
+  `secret_ref` references a secret in SecretsStore; credentials are **never**
+  stored in the redundancy table and are **never** returned by GET (redacted to
+  `***`). Enabling `live_sync_enabled` requires a verified recovery kit
+  (`recovery-kit-verified` secret), otherwise returns `409`.
+- `PATCH /api/cluster/redundancy/targets/{target_id}` -- updates a target. Same
+  `409` gate applies when enabling `live_sync_enabled` without a verified
+  recovery kit.
+- `DELETE /api/cluster/redundancy/targets/{target_id}` -- deletes a target.
+- `POST /api/cluster/redundancy/scan` -- read-only structured inventory reusing
+  `cluster_resources` and `cluster_capability` helpers. **Never** includes IP
+  addresses, tokens, secrets, or raw file listings. Supports
+  `redact_for_cloud=true` which replaces hostnames and mount paths with opaque
+  IDs (`node-1`, `mount-1`, ...) for safe cloud sharing.
+
+Tier detection (0-3):
+- Tier 0: No redundancy configured (no priorities, no targets).
+- Tier 1: Home priority configured but no live-sync targets.
+- Tier 2: Home priority + at least one live-sync target.
+- Tier 3: Home and bus priority + at least one live-sync target.
+
+The store is `tinyagentos/cluster_redundancy_store.ClusterRedundancyStore`,
+initialised in the app lifespan at `app.state.cluster_redundancy_store`.
+
 ## Controller generation echo (split-brain protection)
 
 Route module `tinyagentos/routes/cluster.py`, manager logic in

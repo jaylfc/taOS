@@ -236,6 +236,9 @@ def register_all_routers(app):
     from tinyagentos.routes.cluster_ble import router as cluster_ble_router
     app.include_router(cluster_ble_router, dependencies=_csrf)
 
+    from tinyagentos.routes.cluster_redundancy import router as cluster_redundancy_router
+    app.include_router(cluster_redundancy_router, dependencies=_csrf)
+
     from tinyagentos.routes.orb import router as orb_router
     app.include_router(orb_router, dependencies=_csrf)
 
