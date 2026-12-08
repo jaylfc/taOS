@@ -1322,7 +1322,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
         from tinyagentos.cluster.local_worker import enroll_local_worker
         from tinyagentos.cluster.worker_registry import set_active_manager
-        _bind_port = config.server.get("port", 6969)
+        _bind_port = controller_port
         # Give the local worker the controller's own hardware + backends so the
         # Cluster view shows the host's real CPU/RAM/NPU and loaded backends.
         _local_hw = _asdict(hardware_profile) if hardware_profile is not None else {}
@@ -1405,7 +1405,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # Wire the emitter into each AgentTraceStore so record() → emit() works.
         # Emitter points at this process's own /v1/traces route (same port as the
         # main app).  The port is read from config; default 6969.
-        _bind_port_for_emitter = config.server.get("port", 6969)
+        _bind_port_for_emitter = controller_port
         _otel_emitter = OTelEmitter(
             receiver_url=f"http://localhost:{_bind_port_for_emitter}"
         )
@@ -1672,7 +1672,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                     # the one the version-endpoint test doubles record.
                     discovery_kwargs["advertise_tier"] = False
                 mdns_publisher = MdnsPublisher(
-                    data_dir=data_dir, port=config.server.get("port", 6969),
+                    data_dir=data_dir, port=controller_port,
                     **discovery_kwargs,
                 )
                 await mdns_publisher.start()
