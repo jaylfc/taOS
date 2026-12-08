@@ -30,6 +30,11 @@ add_subdirectory(launcher)
 add_subdirectory(notifyd)
 add_subdirectory(appgroups)
 
+# The lock screen unit test lives with the component it tests (native/kwin/lock), not
+# here; register it so the shell ctest run (and CI) executes it. Pure QML via
+# qmltestrunner, no compilation.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../kwin/lock/tests kwin-lock-tests)
+
 # Shell session entry point test (needs only a POSIX sh).
 add_test(NAME session-script
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-session.sh
