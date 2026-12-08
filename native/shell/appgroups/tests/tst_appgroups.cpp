@@ -1340,6 +1340,34 @@ private slots:
         QVERIFY2(sawRemoved, qPrintable(h.raw));
     }
 
+    // A reboot takes the audio device too: health re-applies the live session's pa- device for a group that holds
+    // the audio grant (the guard run() uses: the grant and a live pulse/native socket), so an audio group has sound
+    // again at session start instead of coming up display-only.
+    void healthReappliesTheLiveSessionsAudioDeviceForAGroupWithTheAudioGrant()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);   // chromium's manifest grants audio
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s);
+        writeFile(a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s, "x");   // the live session's pulse socket
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);   // session A adds its wl- and pa- devices
+        const QString devA = u"wl-"_s + sockHash(a), paA = u"pa-"_s + sockHash(a);
+        QVERIFY2(callsLog().contains(u"config device add user-apps "_s + devA), qPrintable(callsLog()));
+        QVERIFY2(callsLog().contains(u"config device add user-apps "_s + paA), qPrintable(callsLog()));
+        // a reboot: both connect sockets are gone, the stale devices still sit in the container; a NEW session is up
+        QVERIFY(QFile::remove(a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s));
+        QVERIFY(QFile::remove(a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s));
+        const QMap<QString, QString> a2 = sessionAt(u"rtA2"_s);
+        writeFile(a2.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s, "x");   // the new session's pulse socket is live
+        setDevices({{devA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s},
+                    {paA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s}});
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run h = cli({u"health"_s, u"--json"_s}, a2);
+        QVERIFY2(h.code == 0, qPrintable(h.raw + h.err));
+        QVERIFY2(callsLog().contains(u"config device remove user-apps "_s + devA), qPrintable("the dead Wayland device is removed: " + callsLog()));
+        QVERIFY2(callsLog().contains(u"config device remove user-apps "_s + paA), qPrintable("the dead audio device is removed: " + callsLog()));
+        QVERIFY2(callsLog().contains(u"config device add user-apps wl-"_s + sockHash(a2)), qPrintable("the live session's Wayland device is re-applied: " + callsLog()));
+        QVERIFY2(callsLog().contains(u"config device add user-apps pa-"_s + sockHash(a2)), qPrintable("the live session's audio device is re-applied: " + callsLog()));
+    }
+
     // A device whose connect socket is alive is reported ok and left alone.
     void healthLeavesAHealthyDeviceAlone()
     {

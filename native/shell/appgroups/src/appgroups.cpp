@@ -1863,7 +1863,7 @@ QString removableByThisSession(const QJsonObject &record, const QString &conn, c
 
 } // namespace
 
-// Defined with the health check below; `run` calls it inside the container lock (tsk-maaqnm).
+// Defined with the health check below; `Engine::health` holds the container lock and calls it (tsk-maaqnm).
 void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s, QJsonArray &report);
 
 Result Engine::run(const QString &appId, const QStringList &extra)
@@ -2350,10 +2350,10 @@ Result Engine::status()
 
 // ------------------------------------------------------------------ health (session-start check, tsk-maaqnm)
 
-// The health check's per-container work, WITHOUT taking the container lock (the caller holds it, or runs it before
-// taking it: `run` calls this before its own DeviceLock so a reboot's dead device never launches the app).
-// Removes session devices whose connect socket is gone (a reboot moved the runtime dir), re-applies the live
-// session's Wayland device, and removes stale wl-/pa- socket files no device or record references.
+// The health check's per-container work, WITHOUT taking the container lock (the caller holds it).
+// Removes session devices whose connect socket is gone (a reboot moved the runtime dir) and re-applies the live
+// session's Wayland and audio devices (the audio one only when this container's group holds the audio grant and the
+// live pulse socket exists, the same guard run() uses), so a group heals after a reboot without a person doing anything.
 void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s, QJsonArray &report)
 {
     bool ok = false, exists = false;
@@ -2384,25 +2384,36 @@ void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s,
             report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, it.key()}, {u"state"_s, u"removal_failed"_s}, {u"connect"_s, conn}});
         }
     }
-    // 2. the live session's Wayland device: re-apply it so the group can show a window (idempotent when healthy)
+    // 2. the live session's devices: re-apply Wayland and audio so the group can show a window and play sound
+    // (idempotent when healthy). The audio device only when this container's group holds the audio grant and the
+    // live pulse socket exists, the same guard run() uses.
     if (s) {
-        const QString wl = u"wl-"_s + s->hash;
-        if (!hasDevice(c, wl)) {
+        const QString wl = u"wl-"_s + s->hash, pa = u"pa-"_s + s->hash;
+        const QString pulse = s->runtime + u"/pulse/native"_s;
+        const QString group = c.value(u"config"_s).toObject().value(u"user.taos.group"_s).toString();
+        const bool audio = unionGrants(group).audio && QFileInfo::exists(pulse);
+        const QString dir = sessionDir();
+        const auto addOrReport = [&](const QString &name, const QString &connect, const QString &listen, const QString &what) {
+            if (hasDevice(c, name)) {
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"ok"_s}, {u"connect"_s, connect}});
+                return;
+            }
             QString err;
             const QStringList common = {u"proxy"_s, u"bind=container"_s, u"uid=1000"_s, u"gid=1000"_s, u"mode=0700"_s,
                                         u"security.uid=1000"_s, u"security.gid=1000"_s};
-            if (addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s->socket, u"listen=unix:"_s + sessionDir() + u"/"_s + wl}, &err)) {
-                records[wl] = QJsonObject{{u"session"_s, s->hash}, {u"runtime"_s, s->runtime}, {u"connect"_s, s->socket},
-                                          {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+            if (addDevice(d, ct, name, common + QStringList{u"connect=unix:"_s + connect, u"listen=unix:"_s + listen}, &err)) {
+                records[name] = QJsonObject{{u"session"_s, s->hash}, {u"runtime"_s, s->runtime}, {u"connect"_s, connect},
+                                            {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
                 changed = true;
-                logDeviceEvent(ct, wl, u"re-applied"_s, u"the session start health check added the Wayland device"_s);
-                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, wl}, {u"state"_s, u"reapplied"_s}, {u"connect"_s, s->socket}});
+                logDeviceEvent(ct, name, u"re-applied"_s, u"the session start health check added the "_s + what + u" device"_s);
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"reapplied"_s}, {u"connect"_s, connect}});
             } else {
-                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, wl}, {u"state"_s, u"add_failed"_s}, {u"error"_s, err}});
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"add_failed"_s}, {u"error"_s, err}});
             }
-        } else {
-            report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, wl}, {u"state"_s, u"ok"_s}, {u"connect"_s, s->socket}});
-        }
+        };
+        addOrReport(wl, s->socket, dir + u"/"_s + wl, u"Wayland"_s);
+        if (audio)
+            addOrReport(pa, pulse, dir + u"/"_s + pa, u"audio"_s);
     }
     if (changed) {
         QString werr;
@@ -2415,7 +2426,7 @@ Result Engine::health()
 {
     // For every app group container: verify each session socket device's connect socket, remove the ones whose socket
     // is gone (a reboot moved the runtime dir; the stale device would launch the app into a dead socket), and re-apply
-    // the live session's Wayland device. Also clean stale wl-/pa- socket files no device references.
+    // the live session's Wayland and audio devices.
     Result r;
     QJsonArray report;
     bool ok = false;

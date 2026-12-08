@@ -54,7 +54,7 @@ QString usage()
                                  removed only with --force (a launch never removes a device it cannot prove is its own)
   launchers sync                 rewrite the launcher entries of installed apps
   health                         session-start check: verify every app group's session sockets, re-apply the ones a
-                                 reboot took, clean stale wl-/pa- socket files no device references
+                                 reboot took (Wayland and, when granted, audio)
   status                         containers, grants and devices
 exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 incus unavailable, 5 refused, 6 install step failed,
             7 conflict, 8 no desktop session, 9 target not available yet, 10 needs the person's confirmation)"_s;

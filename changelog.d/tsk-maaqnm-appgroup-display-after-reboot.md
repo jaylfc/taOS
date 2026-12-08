@@ -1,2 +1,2 @@
 ### Fixed
-- App groups no longer lose their Wayland socket after a reboot: a session-start health check (`taos-appgroups health`) verifies every group's session socket devices, re-applies the ones whose socket a reboot took, and removes stale wl-/pa- socket files no device references. The desktop session runs it at start, so the groups heal without a person doing anything.
+- App groups no longer lose their Wayland or audio socket after a reboot: a session-start health check (`taos-appgroups health`) verifies every group's session socket devices, removes the ones whose connect socket a reboot took, and re-applies the live session's Wayland device, and its audio device when the group holds the audio grant and its pulse socket is live.

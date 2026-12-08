@@ -595,7 +595,7 @@ device and a `pa-<id>` audio device per session, both listening under the host s
 container's tmpfs, which is how a reboot once took a group's Wayland socket). The creating session and its
 runtime dir are recorded per container under `sessions/`; a launch removes a device only if its own session
 made it and the socket is verifiably missing. `taos-appgroups health` is the session-start check: it re-applies
-the devices a reboot took, and removes stale `wl-`/`pa-` socket files no device references. The desktop session
+the devices a reboot took, the Wayland one always and the audio one when the group holds the audio grant. The desktop session
 runs it at start (`taos-kwin-session`), so a reboot heals the groups without a person doing anything. See
 [`appgroups/README.md`](appgroups/README.md).
 
