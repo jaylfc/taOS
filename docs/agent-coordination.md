@@ -1977,9 +1977,13 @@ subscribe. `503` while `app.state.event_bus` is still starting.
   stream delivered silence. Filtering happens as events enter the per-connection
   buffer, not as they leave it, so an unrequested kind can never occupy a slot
   and evict something the subscriber did ask for.
-- Frame shape is `data: {"kind": ..., "id": ..., "ts": ...}` and nothing else.
-  **The payload never crosses the wire** -- `id` is the event's trace id, so a
-  subscriber learns that something changed and must refetch to learn what.
+- Frame shape is `data: {"kind": ..., "id": ..., "ts": ...}`, plus an optional
+  `project_id` scalar on project-scoped change events (see below). **The payload
+  never crosses the wire** -- `id` is the event's trace id, so a subscriber
+  learns that something changed and must refetch to learn what. The one scalar
+  exception is `project_id`, lifted out of the payload only when present, so a
+  `projects.task.changed` frame tells the client WHICH project changed without
+  carrying the task body.
 - A comment frame `:keepalive` is sent every 10 s so proxies do not close an
   idle stream. A data frame `{"kind": "events.heartbeat", "ts": ...}` is sent
   alongside it so the client can detect a half-open connection that the native
@@ -2074,6 +2078,21 @@ subscriber's ids and hand that subscriber a replayed event it already handled
 -- a refetch for nothing. Per subscriber, each caller keeps the window it had
 when it owned a stream of its own, and the same window is what makes the
 overlap during a filter widening invisible to callers.
+
+**Producer side: task changes (tsk-yh36f7).** `ProjectTaskStore` (the board
+task store) is wired to the bus via `set_event_bus` in the app factory. Every
+committed task mutation (created / updated / claimed / etc.) is therefore
+announced on the bus as a `projects.task.changed` event carrying
+`{project_id, task_id, change}` -- never the task body. The event is published
+ONLY to the project owner's `user:<id>` channel (owner resolved through the
+project store's `user_id`, the same entitlement key the project routes use), so
+a user's `/api/os/events` stream receives task changes for projects they own and
+nothing else; a project with no resolvable owner is announced to nobody rather
+than broadcast. The relay then lifts the `project_id` scalar into the frame (the
+one payload exception above), so a subscriber can tell which project changed
+without refetching. The per-project `ProjectEventBroker` still gets its own
+in-project events unchanged; the bus bridge is additive and rides the same
+`_after_commit` gate, so neither audience can see a transition that rolled back.
 
 ## Model Activity feed (`/api/activity/models`, session-only)
 
