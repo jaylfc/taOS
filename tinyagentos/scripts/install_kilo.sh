@@ -64,6 +64,22 @@ UNIT
 systemctl daemon-reload
 systemctl enable kilo-serve.service
 
+# (4a) Bridge dependency: kilo_bridge imports httpx (kilo_client.py,
+# taos_client.py). Without it the bridge unit crash-loops with
+# ModuleNotFoundError on every fresh container. Prefer the apt package;
+# fall back to pip when apt has no candidate. The import is verified here
+# (before the bridge unit is enabled below) and the install step fails
+# loudly if httpx is still unimportable.
+log "installing python3-httpx (bridge dependency)"
+if ! apt-get install -y -qq python3-httpx 2>/dev/null; then
+    log "apt has no python3-httpx candidate, falling back to pip"
+    python3 -m pip install --break-system-packages httpx
+fi
+if ! python3 -c "import httpx"; then
+    log "FATAL: httpx still unimportable after install; the bridge would crash-loop"
+    exit 1
+fi
+
 # (4b) Bridge: the deployer pushes tinyagentos/scripts/kilo_bridge/*.py to
 # /tmp/kilo_bridge/ before running this script. Copy them to their final home
 # and wire the bridge service (kilo serve out, taOS SSE in, live push both
@@ -75,14 +91,16 @@ if [ -d /tmp/kilo_bridge ]; then
     cp /tmp/kilo_bridge/*.py /opt/taos/kilo_bridge/
 
     # The bridge unit reads the bus identity (registry token, canonical id)
-    # from a 0600 env file, never from the unit file. Missing values are
-    # fine: the gate then reports no_credentials and the bridge stays
-    # offline with a status. The token is never echoed or logged.
+    # and the local API token from a 0600 env file, never from the unit
+    # file: Environment= lines are world-readable via `systemctl cat`.
+    # Missing values are fine: the gate then reports no_credentials and the
+    # bridge stays offline with a status. The token is never echoed or logged.
     log "writing the bridge identity env file (0600)"
     install -d -m 700 /root/.config/taos
     (umask 077
-     printf 'TAOS_AGENT_TOKEN=%s\nTAOS_AGENT_CANONICAL_ID=%s\n' \
+     printf 'TAOS_AGENT_TOKEN=%s\nTAOS_AGENT_CANONICAL_ID=%s\nTAOS_LOCAL_TOKEN=%s\n' \
          "${TAOS_AGENT_TOKEN:-}" "${TAOS_AGENT_CANONICAL_ID:-}" \
+         "${TAOS_LOCAL_TOKEN:-}" \
          > /root/.config/taos/bridge.env)
     chmod 600 /root/.config/taos/bridge.env
 
@@ -100,7 +118,6 @@ Environment=PYTHONPATH=/opt/taos
 EnvironmentFile=-/root/.config/taos/bridge.env
 Environment=TAOS_BRIDGE_URL=${TAOS_BRIDGE_URL:?TAOS_BRIDGE_URL required}
 Environment=TAOS_AGENT_NAME=${TAOS_AGENT_NAME:?TAOS_AGENT_NAME required}
-Environment=TAOS_LOCAL_TOKEN=${TAOS_LOCAL_TOKEN:?TAOS_LOCAL_TOKEN required}
 Environment=KILO_SERVE_URL=http://127.0.0.1:5899
 ExecStart=/usr/bin/python3 -m kilo_bridge.main
 Restart=on-failure
