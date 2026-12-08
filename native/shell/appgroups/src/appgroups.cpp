@@ -613,7 +613,7 @@ Result applyGrants(const Engine::Impl *d, const QString &ct, const Grants &g, bo
 // The system pieces every group has. An app's removal never takes these out, whatever its recipe lists.
 QStringList basePackages()
 {
-    return {u"ca-certificates"_s, u"curl"_s, u"gnupg"_s, u"xdg-utils"_s, u"libgl1-mesa-dri"_s, u"libegl1"_s, u"libgbm1"_s,
+    return {u"ca-certificates"_s, u"curl"_s, u"gnupg"_s, u"ncurses-term"_s, u"xdg-utils"_s, u"libgl1-mesa-dri"_s, u"libegl1"_s, u"libgbm1"_s,
             u"mesa-vulkan-drivers"_s, u"libegl-mesa0"_s, u"libgl1"_s, u"libglx-mesa0"_s, u"libgles2"_s, u"libdrm2"_s, u"fontconfig"_s, u"fonts-dejavu-core"_s, u"fonts-noto-core"_s, u"libpulse0"_s, u"dbus"_s,
             u"dbus-user-session"_s, u"libwayland-client0"_s, u"libxkbcommon0"_s, u"adwaita-icon-theme"_s};
 }

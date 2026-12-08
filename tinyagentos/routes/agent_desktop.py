@@ -131,7 +131,7 @@ async def install_desktop(request: Request, agent_name: str, user: CurrentUser =
         if not state.get("installed"):
             code, output = await exec_in_container(
                 container,
-                ["bash", "-c", "apt-get update -qq && apt-get install -y -qq xfce4 xfce4-goodies x11vnc xdotool dbus-x11"],
+                ["bash", "-c", "apt-get update -qq && apt-get install -y -qq xfce4 xfce4-goodies x11vnc xdotool dbus-x11 ncurses-term"],
                 timeout=300,
             )
             if code != 0:

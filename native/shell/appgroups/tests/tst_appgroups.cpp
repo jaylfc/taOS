@@ -191,6 +191,15 @@ private slots:
         const Run again = cli({u"install"_s, u"antigravity"_s, u"--test-owner-ok"_s, u"antigravity"_s});
         QCOMPARE(again.code, 7);
     }
+    void bootstrapInstallsFullTerminfo()
+    {
+        // Let the fake guest report no boot marker so the bootstrap package step runs.
+        const Run r = cli({u"ensure-default"_s}, {{u"FAKE_NO_BOOTSTRAP_MARKER"_s, u"1"_s}});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        const QString calls = QString::fromUtf8(readAll(fakeDir + u"/calls.log"_s));
+        QVERIFY2(calls.contains(u"apt-get install -y --no-install-recommends"_s), qPrintable(calls));
+        QVERIFY2(calls.contains(u"ncurses-term"_s), qPrintable(calls));
+    }
     void wrongChecksumIsRefusedAndLeavesNothing()
     {
         const Run r = cli({u"install"_s, u"antigravity"_s, u"--test-owner-ok"_s, u"antigravity"_s}, {{u"FAKE_SHA"_s, u"00"_s}});
