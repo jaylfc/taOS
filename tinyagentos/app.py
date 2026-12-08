@@ -2219,25 +2219,43 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # the lifespan has finished initialising app state.  Added last so it is
     # outermost (Starlette wraps in reverse add_middleware order) and runs
     # before auth, preventing partially-constructed state from reaching routes.
-    from fastapi.responses import JSONResponse as _JSONResponse
-    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import JSONResponse as _JSONResponse
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
-    class _StartupGuardMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request, call_next):
+    class _StartupGuardMiddleware:
+        """Plain ASGI middleware: no per-request anyio task group.
+
+        Unlike BaseHTTPMiddleware this adds no wrapping to the request path
+        once startup has completed -- one state flag check, then straight
+        through to the inner app.  Before startup completes it returns 503
+        for non-exempt paths and lets exempt paths and non-HTTP scopes
+        through untouched.
+        """
+
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
             # Default True so that test clients that don't run the lifespan
             # pass through uninhibited.  The lifespan explicitly sets this to
             # False at startup entry and True once init is complete, so the
             # guard is only active during a real server boot sequence.
-            if not getattr(request.app.state, "_startup_complete", True):
-                path = request.url.path
-                if path not in _STARTUP_EXEMPT_PATHS and not any(
-                    path.startswith(p) for p in _STARTUP_EXEMPT_PREFIXES
-                ):
-                    return _JSONResponse(
-                        {"detail": "Service starting, please retry shortly"},
-                        status_code=503,
-                    )
-            return await call_next(request)
+            if scope["type"] != "http" or getattr(
+                scope["app"].state, "_startup_complete", True
+            ):
+                await self.app(scope, receive, send)
+                return
+            path = scope.get("path", "")
+            if path not in _STARTUP_EXEMPT_PATHS and not any(
+                path.startswith(p) for p in _STARTUP_EXEMPT_PREFIXES
+            ):
+                response = _JSONResponse(
+                    {"detail": "Service starting, please retry shortly"},
+                    status_code=503,
+                )
+                await response(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
 
     app.add_middleware(_StartupGuardMiddleware)
 
