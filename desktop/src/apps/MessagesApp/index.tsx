@@ -1073,6 +1073,16 @@ export function MediaBlock({
 }: {
   block: ImageContentBlock | FileContentBlock;
 }): React.ReactElement {
+  // #4502 round 2: an agent block without a usable string url must not crash
+  // the chat; mediaBlockToAttachment derives the filename from it, so degrade
+  // to the same "unsupported block" chip as renderContentBlock.
+  if (typeof block.url !== "string" || block.url.length === 0) {
+    return (
+      <div className="text-shell-text-tertiary text-[12px]">
+        unsupported block: {block.kind}
+      </div>
+    );
+  }
   return <AttachmentGallery attachments={[mediaBlockToAttachment(block)]} />;
 }
 

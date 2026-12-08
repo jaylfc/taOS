@@ -142,4 +142,63 @@ describe("malformed content blocks degrade gracefully", () => {
     expect(container.querySelector("[data-table-block]")).not.toBeNull();
     expect(container.textContent).not.toContain("unsupported block");
   });
+
+  it("renders an image block with no url as an unsupported chip (#4502 round 2)", () => {
+    const { container } = render(
+      <div>{renderContent("", [{ kind: "image" }])}</div>,
+    );
+    expect(container.textContent).toContain("unsupported block: image");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("renders a file block with no url as an unsupported chip (#4502 round 2)", () => {
+    const { container } = render(
+      <div>{renderContent("", [{ kind: "file" }])}</div>,
+    );
+    expect(container.textContent).toContain("unsupported block: file");
+    expect(container.querySelector("a")).toBeNull();
+  });
+
+  it("renders an image block with a non-string url as an unsupported chip (#4502 round 2)", () => {
+    const { container } = render(
+      <div>{renderContent("", [{ kind: "image", url: 42 }])}</div>,
+    );
+    expect(container.textContent).toContain("unsupported block: image");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("renders a file block with a non-string url as an unsupported chip (#4502 round 2)", () => {
+    const { container } = render(
+      <div>{renderContent("", [{ kind: "file", url: { evil: true } }])}</div>,
+    );
+    expect(container.textContent).toContain("unsupported block: file");
+    expect(container.querySelector("a")).toBeNull();
+  });
+});
+
+/**
+ * A changing attachments list must not show the wrong image: the click-to-load
+ * state is keyed by URL, so index drift cannot mark a different image loaded.
+ */
+describe("AttachmentGallery keyed external load state", () => {
+  it("keys loadedExternal by url, not array index", () => {
+    const first = [rec("https://a.test/one.png", "image/png", "one.png")];
+    const { container, rerender } = render(
+      <AttachmentGallery attachments={first} />,
+    );
+    const trigger = screen.getByRole("button", { name: /a\.test/i });
+    fireEvent.click(trigger);
+    expect(container.querySelector("img")).not.toBeNull();
+    // The list changes: position 0 is now a DIFFERENT external image that was
+    // never clicked. With index-keyed state it would render as loaded (wrong
+    // image); with url-keyed state it stays click-to-load.
+    rerender(
+      <AttachmentGallery
+        attachments={[rec("https://b.test/two.png", "image/png", "two.png")]}
+      />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("b.test");
+    expect(screen.getByRole("button", { name: /b\.test/i })).not.toBeNull();
+  });
 });

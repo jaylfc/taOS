@@ -6,7 +6,9 @@ import { isSafeUrl, isExternalUrl, urlHost } from "./url-safety";
 
 export function AttachmentGallery({ attachments }: { attachments: AttachmentRecord[] }) {
   const [lightboxStart, setLightboxStart] = useState<number | null>(null);
-  const [loadedExternal, setLoadedExternal] = useState<Set<number>>(new Set());
+  // Keyed by URL, not array index, so a changing attachments list cannot
+  // mark a different image loaded through index drift.
+  const [loadedExternal, setLoadedExternal] = useState<Set<string>>(new Set());
   if (!attachments?.length) return null;
   const images = attachments.filter((a) => a.mime_type?.startsWith("image/"));
   const files = attachments.filter((a) => !a.mime_type?.startsWith("image/"));
@@ -34,11 +36,11 @@ export function AttachmentGallery({ attachments }: { attachments: AttachmentReco
                 </span>
               );
             }
-            if (isExternalUrl(img.url) && !loadedExternal.has(i)) {
+            if (isExternalUrl(img.url) && !loadedExternal.has(img.url)) {
               return (
                 <button
                   key={img.url}
-                  onClick={() => setLoadedExternal((s) => new Set(s).add(i))}
+                  onClick={() => setLoadedExternal((s) => new Set(s).add(img.url))}
                   className="relative block bg-shell-surface-hover hover:bg-shell-border-strong rounded px-2 py-1 text-sm max-w-sm"
                   title={`Load image from ${urlHost(img.url)}`}
                 >
