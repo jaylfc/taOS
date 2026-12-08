@@ -1,0 +1,18 @@
+{
+  "name": "e0-2-arena-slice",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway bake-off spike: authoritative arena slice (not part of any build)",
+  "scripts": {
+    "server": "node server.mjs",
+    "bots": "node bots.mjs",
+    "measure": "node measure.mjs"
+  },
+  "dependencies": {
+    "colyseus": "0.15.57",
+    "@colyseus/schema": "2.0.37",
+    "@colyseus/ws-transport": "0.15.3",
+    "colyseus.js": "0.15.28",
+    "@dimforge/rapier3d-compat": "0.19.3"
+  }
+}
