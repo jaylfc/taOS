@@ -1656,6 +1656,21 @@ Creation
 surfaces a bell notification (`source: agent_scope_requests`) to the owner/admin,
 retired when the request is decided.
 
+### The `taos-` team-member exception (`verified_team_member`)
+
+Canonical-id registration normally blocks every reserved prefix (`user-`,
+`human-`, `admin-`, `taos-`) so an agent cannot squat a namespace that belongs
+to a class of identities. The `taos-` prefix has one exception for the OS team's
+own agents: when an approving owner/admin checks `verified_team_member: true` on
+the approval body (`POST /api/agents/registry/{canonical_id}/scope-requests/{req_id}/approve`,
+and the equivalent auth-request approve), the reserved-prefix check permits an
+explicit `taos-*` team-member name (e.g. `taos-quickfix`) while bare `taos` and
+all other reserved prefixes stay strictly blocked. The flag is owner/admin-only
+and is the mechanism by which a human can grant a team agent a `taos-` canonical
+id; an agent can never set it for itself. Code: `_check_reserved_prefix` in
+`tinyagentos/agent_registry_store.py` (`allow_taos_team_prefix`), wired from
+`verified_team_member` in `tinyagentos/routes/agent_auth_requests.py`.
+
 ## User resource sharing (share routes)
 
 Users can share resources with each other through the `/api/shares` endpoints
