@@ -48,6 +48,8 @@ export interface ChannelSidebarProps {
   selectedChannel: string | null;
   onSelectChannel: (id: string) => void;
   unread: Record<string, number>;
+  /** Live per-channel @mention counts (taOStalk P1b); absent = no mention badges. */
+  mentions?: Record<string, number>;
   /** Current time for relative timestamps — pass `Date.now()` or a cached value. */
   nowMs: number;
   liveAgents: LiveAgent[];
@@ -96,6 +98,7 @@ export function ChannelSidebar(props: ChannelSidebarProps) {
     selectedChannel,
     onSelectChannel,
     unread,
+    mentions,
     nowMs,
     liveAgents,
     archivedAgents,
@@ -286,6 +289,7 @@ export function ChannelSidebar(props: ChannelSidebarProps) {
                       ? (ch.members ?? []).find((m) => m !== "user")
                       : undefined;
                   const count = unread[ch.id] ?? 0;
+                  const mentionCount = mentions?.[ch.id] ?? 0;
                   return (
                     <button
                       key={ch.id}
@@ -339,6 +343,14 @@ export function ChannelSidebar(props: ChannelSidebarProps) {
                           const presence = agentPresence[ch.id];
                           return presence ? <PresenceDot presence={presence} /> : null;
                         })()}
+                      {mentionCount > 0 && (
+                        <span
+                          className="shrink-0 bg-mention text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 tabular-nums"
+                          aria-label={`${mentionCount} ${mentionCount === 1 ? "mention" : "mentions"}`}
+                        >
+                          @{mentionCount}
+                        </span>
+                      )}
                       {count > 0 && (
                         <span className="shrink-0 bg-unread text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 tabular-nums">
                           {count}

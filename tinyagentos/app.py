@@ -232,6 +232,13 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.registry import AppRegistry
 
     data_dir = resolve_data_dir(data_dir)
+    # Store lifecycle registry: tracks every BaseStore constructed below so the
+    # lifespan can initialise them with bounded parallelism and close them all
+    # on shutdown.
+    from tinyagentos.store_lifecycle import StoreRegistry, set_current_store_registry
+
+    _store_registry = StoreRegistry()
+    set_current_store_registry(_store_registry)
     # Root the process-global taosmd agent registry at the app's resolved
     # data_dir so every consumer (the /api/agents/deploy route, the v2 persona
     # startup migration, CLI entry points) registers into a single source of
@@ -655,6 +662,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.store_registry = _store_registry
         # Ask the real `taosmd migrate --probe` what shape the memory store is in
         # BEFORE any taOSmd store is opened. A store written by a newer taOSmd, or
         # one in a state taOSmd cannot vouch for, stops start-up with plain
@@ -671,14 +679,26 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             app.state.auth.revoke_console_sessions()
         except Exception:  # noqa: BLE001
             logger.exception("could not end console sessions at startup")
-        await agent_registry_store.init()
-        await auth_requests_store.init()
-        await password_reset_store.init()
-        await agent_scope_requests_store.init()
-        await agent_grants_store.init()
+        await _store_registry.init_all([
+            agent_registry_store, auth_requests_store, password_reset_store,
+            agent_scope_requests_store, agent_grants_store, x_watch_store,
+        ])
         app.state.agent_grants = agent_grants_store
-        await x_watch_store.init()
         app.state.x_watch_store = x_watch_store
+
+        # user_personas is NOT a BaseStore (plain class, own sync init()); keep
+        # its init explicit and AFTER the registry block, the device_link_store
+        # convention from #4688: a bad user-persona db degrades this store's
+        # features instead of failing the whole boot. Idempotent (init() guards
+        # on _initialized) and failure-tolerant.
+        try:
+            user_personas.init()
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "user_personas: initialization failed; user-persona features"
+                " disabled for this boot",
+                exc_info=True,
+            )
 
         # First-boot identity for the OS-native agent.  Runs on EVERY start, not
         # only on a fresh install: it is how an install that upgraded into this
@@ -785,31 +805,30 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 logger.info("memory shelf grants added for %d existing agent(s)", _added)
         except Exception as exc:
             logger.error("memory shelf grant backfill failed (%s)", type(exc).__name__)
-        await user_shares_store.init()
+        await _store_registry.init_all([
+            user_shares_store, sharing_grants_store, auth_broker_store,
+            app_grants_store, license_acceptances_store,
+            agent_model_key_store, cluster_pairing_store,
+            worker_registry_store, capability_map_store, metrics_store,
+            notif_store, notif_push_store, secrets_store,
+        ])
         app.state.user_shares = user_shares_store
-        await sharing_grants_store.init()
         app.state.sharing_grants = sharing_grants_store
-        await auth_broker_store.init()
         app.state.auth_broker = auth_broker_store
-        await app_grants_store.init()
-        await license_acceptances_store.init()
-        await agent_model_key_store.init()
-        await cluster_pairing_store.init()
         app.state.cluster_pairing = cluster_pairing_store
-        # taOS #640: worker registry store (persistence + generation counter)
-        await worker_registry_store.init()
         app.state.worker_registry = worker_registry_store
-        await capability_map_store.init()
-        await metrics_store.init()
-        await notif_store.init()
+        # capability_map_store, metrics_store, notif_store and notif_push_store
+        # initialising above via the registry init_all (bounded parallel).
+        # qmd_client is not a BaseStore; keep its own init.
+        # device_link_store is NOT a BaseStore (DecisionLinkMixin only); its
+        # init stays explicit and failure-tolerant so a bad device-link db
+        # disables device-link for this boot instead of the whole app.
         try:
             await device_link_store.init()
         except Exception:
             logger.warning("device_link: initialization failed; device-link disabled for this boot", exc_info=True)
             app.state.device_link = None
-        await notif_push_store.init()
         await qmd_client.init()
-        await secrets_store.init()
         # The harness decision ran at create_app time, before the Secrets
         # store was readable; claude_code needs its token secret, so re-decide
         # now when that is the preferred harness. Hermes needs its key secret
@@ -864,89 +883,46 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 # the field), so the legacy key is stripped from the file on this
                 # next save regardless of _cfg_raw mutations.
                 save_config(config, config_path)
-        await broker_store.init()
-        await mail_store.init()
-        app.state.mail_store = mail_store
-        await github_identities_store.init()
-        await github_app_installations.init()
-        await relationship_mgr.init()
-        await channel_store.init()
-        await scheduler.init()
-        await training_manager.init()
-        await conversion_manager.init()
-        await agent_messages.init()
-        await shared_folders.init()
-        await streaming_sessions.init()
-        await expert_agents.init()
-        await chat_messages.init()
-        await chat_channels.init()
-        await session_turns.init()
-        await turn_ingest.init()
-        await peer_outbox_store.init()
-        await guest_outbox.init()
+        await _store_registry.init_all([
+            broker_store, mail_store, github_identities_store,
+            github_app_installations, relationship_mgr, channel_store,
+            scheduler, training_manager, conversion_manager,
+            agent_messages, shared_folders, streaming_sessions,
+            expert_agents, chat_messages, chat_channels, session_turns,
+            turn_ingest, peer_outbox_store, guest_outbox, project_store,
+            dispatcher_store, project_invite_store, board_audit_store,
+            receipt_store, strike_store, project_task_store,
+            project_element_store, routine_store, project_canvas_store,
+            doc_review_store, project_notes_store, project_lists_store,
+            project_list_entries_store, decision_store,
+            execution_policy_store, shared_docs_store, todo_store,
+            coding_session_store, container_request_store, canvas_store,
+            desktop_settings, taos_agent_actions, device_store,
+            device_pair_requests_store, user_memory, installed_apps,
+            feedback_store, client_log_store, userspace_apps,
+            userspace_data, office_docs, web_sites, song_store, lora_store,
+            design_docs, contacts_store, coding_workspaces_store,
+            install_registry_store, app_containers_store, store_submissions,
+            skills, themes, knowledge_store, mcp_store,
+        ])
         await guest_outbox.prune()
-        await project_store.init()
-        await dispatcher_store.init()
-        await project_invite_store.init()
-        await board_audit_store.init()
-        await receipt_store.init()
-        await strike_store.init()
-        await project_task_store.init()
-        await project_element_store.init()
-        await routine_store.init()
-        await project_canvas_store.init()
-        await doc_review_store.init()
-        await project_notes_store.init()
-        await project_lists_store.init()
-        await project_list_entries_store.init()
-        await decision_store.init()
-        await execution_policy_store.init()
-        await shared_docs_store.init()
-        await todo_store.init()
+        app.state.mail_store = mail_store
         app.state.todo_store = todo_store
-        await coding_session_store.init()
         app.state.coding_launcher = coding_launcher
-        await container_request_store.init()
         projects_root.mkdir(parents=True, exist_ok=True)
-        await canvas_store.init()
-        await desktop_settings.init()
-        await taos_agent_actions.init()
-        await device_store.init()
-        await device_pair_requests_store.init()
-        await user_memory.init()
-        await installed_apps.init()
-        await feedback_store.init()
-        await client_log_store.init()
-        await userspace_apps.init()
-        await userspace_data.init()
-        await office_docs.init()
-        await web_sites.init()
-        await song_store.init()
-        await lora_store.init()
-        await design_docs.init()
-        await contacts_store.init()
-        await coding_workspaces_store.init()
-        await install_registry_store.init()
-        await app_containers_store.init()
-        await store_submissions.init()
         try:
             from tinyagentos.userspace.seed import seed_bundled_apps
             await seed_bundled_apps(userspace_apps, data_dir / "apps")
         except Exception:
             logger.warning("bundled app seeding failed", exc_info=True)
-        await skills.init()
-        await themes.init()
-        await knowledge_store.init()
-        await mcp_store.init()
         mcp_supervisor = MCPSupervisor(mcp_store, catalog=registry, notif_store=notif_store, secrets_store=secrets_store)
         app.state.mcp_supervisor = mcp_supervisor
         # The marketplace uninstall path delegates to the supervisor (it drops
         # the server's attachments and mcp:<id>: secrets with it).
         mcp_marketplace.supervisor = mcp_supervisor
         await knowledge_monitor.start()
-        await agent_browsers.init()
+        await _store_registry.init_all([agent_browsers, browser_sessions])
         app.state.agent_browsers = agent_browsers
-        await browser_sessions.init()
         app.state.browser_sessions = browser_sessions
         import secrets as _secrets
         app.state.browser_session_signing_key = _secrets.token_bytes(32)
@@ -964,9 +940,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             )
         except Exception:
             logger.exception("browser runtime wiring failed — host browser sessions unavailable")
-        await browsing_history.init()
+        await _store_registry.init_all([browsing_history, knowledge_graph])
         app.state.browsing_history = browsing_history
-        await knowledge_graph.init()
         app.state.knowledge_graph = knowledge_graph
         # The one controller-side writer for <data>/archive.  A second writer
         # (another app in this process, or any other opener) is refused.
@@ -992,7 +967,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             BrowserStore,
         )
         browser_store = BrowserStore(data_dir / "browser.sqlite3")
-        await browser_store.init()
+        await _store_registry.init(browser_store)
         app.state.browser_store = browser_store
 
         cookie_key_hex = _resolve_browser_cookie_key(data_dir)
@@ -1000,7 +975,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             data_dir / "browser_cookies.sqlite3",
             key_hex=cookie_key_hex,
         )
-        await browser_cookie_store.init()
+        await _store_registry.init(browser_cookie_store)
         app.state.browser_cookie_store = browser_cookie_store
 
         from tinyagentos.routes.desktop_browser.copilot_ws import CopilotHub, CopilotTicketStore
@@ -1010,10 +985,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.routes.desktop_browser.vapid import load_or_create_vapid_keypair
         app.state.vapid_keypair = load_or_create_vapid_keypair(data_dir)
 
-        await benchmark_store.init()
-        await scheduler_history_store.init()
-        await council_role_registry.init()
-        await council_member_store.init()
+        await _store_registry.init_all([
+            benchmark_store, scheduler_history_store,
+            council_role_registry, council_member_store,
+        ])
 
         # Backfill all agents to the v2 persona shape and register each with
         # taosmd.  Idempotent — safe to run on every startup.
@@ -1349,7 +1324,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
         from tinyagentos.cluster.local_worker import enroll_local_worker
         from tinyagentos.cluster.worker_registry import set_active_manager
-        _bind_port = config.server.get("port", 6969)
+        _bind_port = controller_port
         # Give the local worker the controller's own hardware + backends so the
         # Cluster view shows the host's real CPU/RAM/NPU and loaded backends.
         _local_hw = _asdict(hardware_profile) if hardware_profile is not None else {}
@@ -1432,7 +1407,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # Wire the emitter into each AgentTraceStore so record() → emit() works.
         # Emitter points at this process's own /v1/traces route (same port as the
         # main app).  The port is read from config; default 6969.
-        _bind_port_for_emitter = config.server.get("port", 6969)
+        _bind_port_for_emitter = controller_port
         _otel_emitter = OTelEmitter(
             receiver_url=f"http://localhost:{_bind_port_for_emitter}"
         )
@@ -1642,8 +1617,65 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         else:
             try:
                 from tinyagentos.services.mdns_publisher import MdnsPublisher
+
+                # Discovery service (#119): advertise this controller to
+                # fresh workers under its hub identity fingerprint and
+                # hardware tier. Best-effort -- if the identity is not
+                # available the publisher simply skips the discovery
+                # service and still publishes taos.local.
+                discovery_kwargs: dict = {}
+                try:
+                    from tinyagentos.hub.identity import (
+                        exists as identity_exists,
+                    )
+                    from tinyagentos.hub.identity import (
+                        signing_fingerprint,
+                    )
+
+                    # Only advertise a fingerprint when this node already
+                    # has a hub identity. signing_fingerprint() is
+                    # load-or-create: calling it on a cold node MINTS a
+                    # keystore as a side effect of advertising. That write
+                    # lands in the globally-resolved data dir
+                    # (resolve_data_dir: TAOS_DATA_DIR or the project
+                    # default), NOT create_app's data_dir, so on a fresh
+                    # checkout the first mDNS-enabled boot wrote
+                    # <project>/data/hub/identity.json -- which the
+                    # data-guard plugin (tests/_data_guard_plugin.py) fails
+                    # the whole test run for, and which in production mints
+                    # a keypair the operator never asked for. The discovery
+                    # service is only meaningful with an identity to verify
+                    # against, so a cold node skips it and still publishes
+                    # taos.local (workers fall back to manual URL entry --
+                    # the publisher's documented no-fingerprint path).
+                    if identity_exists():
+                        discovery_kwargs["fingerprint"] = signing_fingerprint()
+                except Exception:
+                    logger.debug(
+                        "mDNS: hub identity unavailable -- discovery "
+                        "service will not be published",
+                        exc_info=True,
+                    )
+                if hardware_profile is not None:
+                    discovery_kwargs["tier"] = hardware_profile.profile_id
+                # The advertised tier reveals the hardware profile to
+                # the whole LAN; mdns.advertise_tier: false in config
+                # keeps it out of the TXT records (default: advertise).
+                tier_opt = config.mdns.get("advertise_tier", True)
+                if isinstance(tier_opt, str):
+                    tier_opt = tier_opt.strip().lower() not in {
+                        "0", "false", "no", "off",
+                    }
+                if not tier_opt:
+                    # Only passed on opt-out: the publisher defaults to
+                    # advertising the tier, and the construction seam
+                    # stays minimal for the common case -- the same
+                    # pattern as the fingerprint/tier kwargs above, and
+                    # the one the version-endpoint test doubles record.
+                    discovery_kwargs["advertise_tier"] = False
                 mdns_publisher = MdnsPublisher(
-                    data_dir=data_dir, port=config.server.get("port", 6969),
+                    data_dir=data_dir, port=controller_port,
+                    **discovery_kwargs,
                 )
                 await mdns_publisher.start()
                 app.state.mdns_publisher = mdns_publisher
@@ -1671,9 +1703,12 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.events import EventBus, SystemEventStore
         from tinyagentos.events.bus import SystemEvent as _SystemEvent
         _system_events = SystemEventStore(data_dir / "system-events.db")
-        await _system_events.init()
+        await _store_registry.init(_system_events)
         app.state.system_events = _system_events
         app.state.event_bus = EventBus()
+        # tsk-yh36f7: late-bind the bus to the task store so every task mutation
+        # is announced on /api/os/events as projects.task.changed (project-scoped).
+        project_task_store.set_event_bus(app.state.event_bus)
 
         # Model Activity feed (#208): bounded in-process ring buffer that the
         # scheduler and LLM gateway record into; the Activity app reads it via
@@ -2121,7 +2156,16 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             try:
                 await _store.close()
             except Exception:
-                logger.debug("shutdown: close failed for %s", type(_store).__name__, exc_info=True)
+                logger.exception("shutdown: close failed for %s", type(_store).__name__)
+
+        # Close every store tracked by the lifecycle registry (per-store error
+        # logging so one failure never skips the rest).
+        try:
+            _reg = getattr(app.state, "store_registry", None)
+            if _reg is not None:
+                await _reg.close_all()
+        except Exception:
+            logger.exception("store registry close_all failed")
 
     @asynccontextmanager
     async def _lifespan_releasing_archive(app: FastAPI):

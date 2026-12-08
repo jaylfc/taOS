@@ -3,6 +3,7 @@ import {
   Send,
   Paperclip,
   AtSign,
+  Hash,
   Plus,
   Smile,
   ArrowUp,
@@ -54,6 +55,14 @@ export interface MessageInputProps {
   onInsertMention: (slug: string | undefined) => void;
   onDismissMention: () => void;
 
+  /* ---- #channel / :emoji: token state (computed by parent; taOStalk P1b) ---- */
+  token?: { kind: "channel" | "emoji"; partial: string; atIndex: number } | null;
+  tokenCandidates: string[];
+  tokenSel: number;
+  onTokenSelChange: (sel: number) => void;
+  onTokenPick: (name: string) => void;
+  onTokenDismiss: () => void;
+
   /* ---- attachments ---- */
   pendingAttachments: PendingAttachment[];
   onRemoveAttachment: (id: string) => void;
@@ -63,6 +72,8 @@ export interface MessageInputProps {
   onFileUpload: () => void;
   onSlashPick: (slug: string, cmd: string) => void;
   onSlashClose: () => void;
+  /** taOStalk P1b: ArrowUp on an empty draft edits the caller's last message. */
+  onEditLast?: () => void;
   /** Optional paste handler (e.g. image upload from clipboard). */
   onPaste?: (e: React.ClipboardEvent) => void;
 
@@ -96,12 +107,19 @@ export function MessageInput({
   onMentionSelChange,
   onInsertMention,
   onDismissMention,
+  token,
+  tokenCandidates,
+  tokenSel,
+  onTokenSelChange,
+  onTokenPick,
+  onTokenDismiss,
   pendingAttachments,
   onRemoveAttachment,
   onRetryAttachment,
   onFileUpload,
   onSlashPick,
   onSlashClose,
+  onEditLast,
   onPaste,
   liveAgents,
   archivedAgents,
@@ -159,9 +177,17 @@ export function MessageInput({
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         onSend();
+        return;
+      }
+      // taOStalk P1b: Up arrow on an empty (non-archived) draft edits the
+      // caller's last message. With text, ArrowUp keeps its default
+      // caret-to-line-start behavior.
+      if (e.key === "ArrowUp" && onEditLast && !isArchived && value.length === 0) {
+        e.preventDefault();
+        onEditLast();
       }
     },
-    [onSend],
+    [onSend, onEditLast, isArchived, value.length],
   );
 
   const overlays = (
@@ -198,6 +224,37 @@ export function MessageInput({
                 >
                   <AtSign size={13} className="text-shell-text-tertiary" aria-hidden="true" />
                   <span className="font-mono text-[13px]">@{slug}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {/* P1b: #channel / :emoji: autocomplete popup (mutually exclusive
+              with the @mention popup: the parent clears mention when a token
+              is active and vice versa). */}
+          {token && tokenCandidates.length > 0 && !showSlash && !mention && (
+            <div
+              role="listbox"
+              aria-label={token.kind === "channel" ? "Insert a channel" : "Insert an emoji"}
+              className="absolute bottom-full left-0 mb-2 w-full max-w-md bg-shell-surface border border-shell-border-strong rounded-lg shadow-xl max-h-60 overflow-y-auto text-sm"
+            >
+              {tokenCandidates.map((name, i) => (
+                <button
+                  key={name}
+                  role="option"
+                  aria-selected={i === tokenSel}
+                  onMouseEnter={() => onTokenSelChange(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onTokenPick(name);
+                  }}
+                  className={`w-full text-left px-3 py-1.5 flex items-center gap-2 ${
+                    i === tokenSel ? "bg-shell-border-strong" : "hover:bg-shell-surface-hover"
+                  }`}
+                >
+                  <Hash size={13} className="text-shell-text-tertiary" aria-hidden="true" />
+                  <span className="font-mono text-[13px]">
+                    {token.kind === "channel" ? `#${name}` : `:${name}:`}
+                  </span>
                 </button>
               ))}
             </div>
@@ -364,7 +421,7 @@ export function MessageInput({
                   value={value}
                   onChange={(e) => !isArchived && onChange(e.target.value)}
                   onKeyDown={(e) => !isArchived && handleKeyDown(e)}
-                  onBlur={() => onDismissMention()}
+                  onBlur={() => { onDismissMention(); onTokenDismiss(); }}
                   onPaste={onPaste}
                   placeholder={placeholder}
                   rows={1}
