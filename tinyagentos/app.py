@@ -2565,12 +2565,13 @@ def main():
         raise SystemExit(desktop_cli(sys.argv[2:]))
 
     import uvicorn
-    config = load_config(PROJECT_DIR / "data" / "config.yaml")
+    config = load_config(resolve_data_dir() / "config.yaml")
     app = create_app()
+    port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
     uvicorn.run(
         app,
         host=config.server.get("host", "0.0.0.0"),
-        port=config.server.get("port", 6969),
+        port=port,
         backlog=128,
         server_header=False,
     )
@@ -2591,7 +2592,8 @@ def gui():
         )
         raise SystemExit(503)
 
-    port = 6969
+    config = load_config(resolve_data_dir() / "config.yaml")
+    port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
     url = f"http://localhost:{port}"
     # Try Chromium in app mode first (cleanest look), fall back to default browser
     for browser in ["chromium-browser", "chromium", "google-chrome"]:
