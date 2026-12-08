@@ -60,6 +60,10 @@ import {
   type AgentConversation,
 } from "../chat/agent-sessions";
 import { MessageInput } from "../chat/MessageInput";
+import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
+import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
+import { popupKeyAction } from "../chat/popup-keys";
+import { matchEmojiShortcodes, resolveEmojiShortcode } from "../chat/emoji-shortcodes";
 import { describeChannelParty } from "../chat/channel-party";
 import { MessageList, type MessageListHandle } from "../chat/MessageList";
 import { AttachmentGallery } from "../chat/AttachmentGallery";
@@ -1237,6 +1241,15 @@ export function MessagesApp({
   const [receipts, setReceipts] = useState<Record<string, Receipt[]>>({});
   const [unread, setUnread] = useState<Record<string, number>>({});
   const unreadRef = useRef<Record<string, number>>({});
+  // P1b: live @mention counts per channel, fed by unread_tick frames.
+  const [mentions, setMentions] = useState<Record<string, number>>({});
+  // Ref mirror so the long-lived WS closure reads the current mention counts
+  // (same idiom as unreadRef / channelsRef below).
+  const mentionsRef = useRef<Record<string, number>>({});
+  useEffect(() => { mentionsRef.current = mentions; }, [mentions]);
+  // P1b: per-channel notification levels from the /unread payload (menu shows
+  // the caller's current choice; the settings panel edits them per channel).
+  const [notificationLevels, setNotificationLevels] = useState<Record<string, string>>({});
   const pendingNewCountRef = useRef(0);
   const [newDividerAtId, setNewDividerAtId] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -1290,6 +1303,10 @@ export function MessagesApp({
   // or null when not in mention mode. mentionSel is the highlighted candidate.
   const [mention, setMention] = useState<{ partial: string; atIndex: number } | null>(null);
   const [mentionSel, setMentionSel] = useState(0);
+  // P1b: #channel / :emoji: token popup state (sibling of the @mention popup;
+  // the two are mutually exclusive, see the detection effect).
+  const [token, setToken] = useState<{ kind: "channel" | "emoji"; partial: string; atIndex: number } | null>(null);
+  const [tokenSel, setTokenSel] = useState(0);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentUserDisplayName, setCurrentUserDisplayName] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -1350,6 +1367,11 @@ export function MessagesApp({
       if (unRes.ok) {
         const data = await unRes.json();
         setUnread(data.unread ?? {});
+        // P1b: the route also reports per-channel mention counts and the
+        // caller's notification levels; seed both for a cold-start-correct
+        // sidebar (unread_tick frames keep mentions live afterwards).
+        setMentions(data.mentions ?? {});
+        setNotificationLevels(data.notification_levels ?? {});
       }
     } catch {
       /* offline */
@@ -1485,6 +1507,8 @@ export function MessagesApp({
     try {
       await fetch(`/api/chat/channels/${channelId}/mark-read`, { method: "POST" });
       setUnread((u) => { const next = { ...u }; delete next[channelId]; return next; });
+      // P1b: opening the channel also clears its live mention badge.
+      setMentions((m) => { const next = { ...m }; delete next[channelId]; return next; });
     } catch {
       /* ignore */
     }
@@ -1675,6 +1699,27 @@ export function MessagesApp({
               });
             }
             break;
+
+          // P1b: unread_tick frames (taOStalk P1a backend) carry "something
+          // newer than what you have read" for background sidebar channels.
+          // Joined sockets get the message frame via hub broadcast and are
+          // never sent a tick, so a tick here is always unread news.
+          case "unread_tick": {
+            // #4745 review blocker C: fold the tick through the shared
+            // applyUnreadTick helper so the tick-nav test pins this live path
+            // instead of a duplicated inline copy of the same logic. Reads the
+            // ref mirrors (not the closure state) because this WS handler lives
+            // in a useCallback with empty deps (connectWs), so closure state
+            // would be stale; the refs stay in sync via their own effects.
+            const folded = applyUnreadTick(unreadRef.current, {
+              type: "unread_tick",
+              channel_id: data.channel_id ?? "",
+              mention: Boolean(data.mention),
+            }, mentionsRef.current);
+            setUnread(folded.unread);
+            setMentions(folded.mentions);
+            break;
+          }
         }
       } catch {
         /* bad json */
@@ -2249,12 +2294,23 @@ export function MessagesApp({
   const handleInputChange = (val: string) => {
     setInput(val);
     if (selectedChannel) saveDraft(selectedChannel, val);
-    // @mention detection: is the cursor inside an @token (no whitespace, the
-    // @ at the start or after whitespace)? If so, enter mention mode.
+    // Composer token detection (shared detector): @mention keeps its pinned
+    // contract; #channel and :emoji: tokens (taOStalk P1b) are siblings and
+    // mutually exclusive with the mention popup.
     const pos = inputRef.current?.selectionStart ?? val.length;
-    const m = val.slice(0, pos).match(/(?:^|\s)@([^\s@]*)$/);
-    const part = m ? (m[1] ?? "") : "";
-    setMention(m ? { partial: part, atIndex: pos - part.length - 1 } : null);
+    const tok = detectComposerToken(val, pos);
+    if (tok) {
+      if (tok.kind === "mention") {
+        setMention({ partial: tok.partial, atIndex: tok.atIndex });
+        setToken(null);
+      } else {
+        setToken({ kind: tok.kind, partial: tok.partial, atIndex: tok.atIndex });
+        setMention(null);
+      }
+    } else {
+      setMention(null);
+      setToken(null);
+    }
     // auto-resize textarea
     if (inputRef.current) {
       inputRef.current.style.height = "auto";
@@ -2398,6 +2454,26 @@ export function MessagesApp({
     setOverflowMenu(null);
   };
 
+  // P1b Up-to-edit: ArrowUp on an empty composer opens the editor for the
+  // caller's most recent message in the selected channel (newest first,
+  // skipping threads, deleted, and non-text rows). No-op when the caller has
+  // nothing to edit.
+  const handleEditLast = useCallback(() => {
+    if (!selectedChannel || !currentUserId) return;
+    const mine = messages
+      .filter(
+        (m) =>
+          m.channel_id === selectedChannel &&
+          m.author_id === currentUserId &&
+          !m.thread_id &&
+          !m.deleted_at,
+      )
+      .sort((a, b) => Number(b.created_at) - Number(a.created_at));
+    const target = mine[0];
+    if (!target) return;
+    handleEdit(target.id);
+  }, [messages, selectedChannel, currentUserId]);
+
   const handleSaveEdit = async (msgId: string, content: string) => {
     setEditError(null);
     try {
@@ -2491,6 +2567,31 @@ export function MessagesApp({
   // channels stay under nonAgent ("Direct Messages").
   const dmSections = bucketAgentChannels(grouped.dm, liveAgents, archivedAgents);
 
+  /* ---- P1b: Alt+Up/Down cycles the sidebar's channel order ---- */
+  // Plain arrows belong to the composer (mention list, caret movement), so
+  // channel nav needs the Alt modifier. Order mirrors the sidebar sections:
+  // topic+group channels, then agent DMs, then plain DMs, then remote DMs.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      const target = e.target as HTMLElement | null;
+      // Never steal Alt+arrows while editing text inside a message editor.
+      if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
+      const order = [
+        ...grouped.topic, ...grouped.group,
+        ...dmSections.live, ...dmSections.suspended, ...dmSections.archived,
+        ...dmSections.nonAgent, ...grouped["dm-remote"],
+      ].map((ch) => ch.id);
+      const nextId = channelNavTarget(order, selectedChannel, e.key === "ArrowDown" ? "down" : "up");
+      if (nextId) {
+        e.preventDefault();
+        handleSelectChannel(nextId);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [grouped, dmSections, selectedChannel, handleSelectChannel]);
+
   const allChannels = [...channels, ...archivedChannels];
   const currentChannel = allChannels.find((c) => c.id === selectedChannel);
   const isCurrentArchived = currentChannel?.settings?.archived === true;
@@ -2580,8 +2681,9 @@ export function MessagesApp({
   const insertMention = (slug: string | undefined) => {
     if (!mention || !slug) return;
     const el = inputRef.current;
-    const pos = el?.selectionStart ?? input.length;
-    const next = input.slice(0, mention.atIndex) + "@" + slug + " " + input.slice(pos);
+    // #4745 review blocker A: replace the whole token span, never splice from
+    // the caret (a mid-token caret used to leave the typed tail behind).
+    const next = spliceComposerToken(input, mention, "@" + slug + " ");
     setInput(next);
     setMention(null);
     requestAnimationFrame(() => {
@@ -2595,15 +2697,88 @@ export function MessagesApp({
 
   useEffect(() => { setMentionSel(0); }, [mention?.partial]);
 
+  /* ---- P1b: #channel / :emoji: autocomplete ---- */
+  // Channel candidates: every sidebar-visible channel whose name matches.
+  // Emoji candidates: curated shortcode map (see emoji-shortcodes.ts).
+  const tokenCandidates: string[] = (() => {
+    if (!token) return [];
+    if (token.kind === "channel") {
+      const q = token.partial.toLowerCase();
+      const pool = channels.filter((c) => c.type === "topic" || c.type === "group").map((c) => c.name);
+      const pref = pool.filter((n) => n.toLowerCase().startsWith(q));
+      const sub = pool.filter((n) => !n.toLowerCase().startsWith(q) && n.toLowerCase().includes(q));
+      return [...pref, ...sub].slice(0, 6);
+    }
+    return matchEmojiShortcodes(token.partial, 6);
+  })();
+
+  const insertToken = (name: string | undefined) => {
+    if (!token || !name) return;
+    const el = inputRef.current;
+    let replacement: string;
+    if (token.kind === "channel") {
+      replacement = "#" + name + " ";
+    } else {
+      const emoji = resolveEmojiShortcode(name);
+      replacement = emoji ? emoji + " " : ":" + name + ": ";
+    }
+    // #4745 review blocker A: replace the whole detected token span. The old
+    // splice ran from selectionStart, so "#general" typed with the caret after
+    // "#gen" produced "#general eral " (the typed tail survived).
+    const next = spliceComposerToken(input, token, replacement);
+    setInput(next);
+    setToken(null);
+    requestAnimationFrame(() => {
+      if (el) {
+        const caret = token.atIndex + replacement.length;
+        el.focus();
+        el.setSelectionRange(caret, caret);
+      }
+    });
+  };
+
+  useEffect(() => { setTokenSel(0); }, [token?.partial]);
+
+  // Same capture-phase contract as the mention popover: Arrow/Enter/Tab/Escape
+  // belong to the popup while it is open, never to the composer. Routing lives
+  // in popupKeyAction so a modified arrow (Alt+Arrow = channel nav) falls
+  // through instead of being swallowed (#4745 Caveling re-review).
+  useEffect(() => {
+    if (!token || tokenCandidates.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      const action = popupKeyAction(e, tokenCandidates.length, tokenSel);
+      if (!action) return;
+      if (action.type === "dismiss") { setToken(null); return; }
+      if (action.type === "move") {
+        setTokenSel((s) => action.delta === 1
+          ? Math.min(tokenCandidates.length - 1, s + 1)
+          : Math.max(0, s - 1));
+        return;
+      }
+      insertToken(tokenCandidates[action.index]);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, tokenCandidates.join(","), tokenSel]);
+
   // Capture Arrow/Enter/Tab/Escape while the mention popover is open. Capture
   // phase + stopPropagation so the composer's send handler never sees them.
+  // Routing lives in popupKeyAction so a modified arrow (Alt+Arrow = channel
+  // nav) falls through instead of being swallowed (#4745 Caveling re-review).
   useEffect(() => {
     if (!mention || mentionCandidates.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setMention(null); return; }
-      if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); setMentionSel((s) => Math.min(mentionCandidates.length - 1, s + 1)); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); setMentionSel((s) => Math.max(0, s - 1)); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); insertMention(mentionCandidates[mentionSel]); }
+      const action = popupKeyAction(e, mentionCandidates.length, mentionSel);
+      if (!action) return;
+      if (action.type === "dismiss") { setMention(null); return; }
+      if (action.type === "move") {
+        setMentionSel((s) => action.delta === 1
+          ? Math.min(mentionCandidates.length - 1, s + 1)
+          : Math.max(0, s - 1));
+        return;
+      }
+      insertMention(mentionCandidates[action.index]);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
@@ -2688,6 +2863,7 @@ export function MessagesApp({
       selectedChannel={selectedChannel}
       onSelectChannel={handleSelectChannel}
       unread={unread}
+      mentions={mentions}
       nowMs={nowMs}
       liveAgents={liveAgents}
       archivedAgents={archivedAgents}
@@ -3025,6 +3201,12 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
             onMentionSelChange={setMentionSel}
             onInsertMention={insertMention}
             onDismissMention={() => setMention(null)}
+            token={token}
+            tokenCandidates={tokenCandidates}
+            tokenSel={tokenSel}
+            onTokenSelChange={setTokenSel}
+            onTokenPick={insertToken}
+            onTokenDismiss={() => setToken(null)}
             pendingAttachments={pendingAttachments}
             onRemoveAttachment={(id) => setPendingAttachments((p) => p.filter((x) => x.id !== id))}
             onRetryAttachment={(id) => {
@@ -3039,6 +3221,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
               uploadFileAttachment(id, entry.file);
             }}
             onFileUpload={handleFileUpload}
+            onEditLast={handleEditLast}
             liveAgents={liveAgents}
             archivedAgents={archivedAgents}
             onOpenSettings={handleOpenSettings}
@@ -3158,6 +3341,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
             topic: currentChannel.topic ?? currentChannel.description ?? "",
             members: currentChannel.members ?? [],
             settings: currentChannel.settings ?? {},
+            notification_level: (notificationLevels[currentChannel.id] as never) ?? undefined,
           }}
           knownAgents={liveAgents.map((a) => ({ name: a.name }))}
           onClose={() => setShowSettings(false)}
