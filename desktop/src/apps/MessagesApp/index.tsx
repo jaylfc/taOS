@@ -59,6 +59,7 @@ import {
 import { MessageInput } from "../chat/MessageInput";
 import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
 import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
+import { popupKeyAction } from "../chat/popup-keys";
 import { matchEmojiShortcodes, resolveEmojiShortcode } from "../chat/emoji-shortcodes";
 import { describeChannelParty } from "../chat/channel-party";
 import { MessageList, type MessageListHandle } from "../chat/MessageList";
@@ -2411,14 +2412,22 @@ export function MessagesApp({
   useEffect(() => { setTokenSel(0); }, [token?.partial]);
 
   // Same capture-phase contract as the mention popover: Arrow/Enter/Tab/Escape
-  // belong to the popup while it is open, never to the composer.
+  // belong to the popup while it is open, never to the composer. Routing lives
+  // in popupKeyAction so a modified arrow (Alt+Arrow = channel nav) falls
+  // through instead of being swallowed (#4745 Caveling re-review).
   useEffect(() => {
     if (!token || tokenCandidates.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setToken(null); return; }
-      if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); setTokenSel((s) => Math.min(tokenCandidates.length - 1, s + 1)); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); setTokenSel((s) => Math.max(0, s - 1)); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); insertToken(tokenCandidates[tokenSel]); }
+      const action = popupKeyAction(e, tokenCandidates.length, tokenSel);
+      if (!action) return;
+      if (action.type === "dismiss") { setToken(null); return; }
+      if (action.type === "move") {
+        setTokenSel((s) => action.delta === 1
+          ? Math.min(tokenCandidates.length - 1, s + 1)
+          : Math.max(0, s - 1));
+        return;
+      }
+      insertToken(tokenCandidates[action.index]);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
@@ -2427,13 +2436,21 @@ export function MessagesApp({
 
   // Capture Arrow/Enter/Tab/Escape while the mention popover is open. Capture
   // phase + stopPropagation so the composer's send handler never sees them.
+  // Routing lives in popupKeyAction so a modified arrow (Alt+Arrow = channel
+  // nav) falls through instead of being swallowed (#4745 Caveling re-review).
   useEffect(() => {
     if (!mention || mentionCandidates.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setMention(null); return; }
-      if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); setMentionSel((s) => Math.min(mentionCandidates.length - 1, s + 1)); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); setMentionSel((s) => Math.max(0, s - 1)); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); insertMention(mentionCandidates[mentionSel]); }
+      const action = popupKeyAction(e, mentionCandidates.length, mentionSel);
+      if (!action) return;
+      if (action.type === "dismiss") { setMention(null); return; }
+      if (action.type === "move") {
+        setMentionSel((s) => action.delta === 1
+          ? Math.min(mentionCandidates.length - 1, s + 1)
+          : Math.max(0, s - 1));
+        return;
+      }
+      insertMention(mentionCandidates[action.index]);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
