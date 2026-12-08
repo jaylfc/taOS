@@ -35,5 +35,5 @@ target_link_libraries(tst_appgroups PRIVATE taos_appgroups_core Qt6::Test)
 target_compile_definitions(tst_appgroups PRIVATE FAKE_INCUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/fakeincus.sh"
                            APPGROUPS_CLI="$<TARGET_FILE:taos-appgroups>" CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/catalog")
 add_dependencies(tst_appgroups taos-appgroups)
-add_test(NAME appgroups_core COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_appgroups>)
-set_tests_properties(appgroups_core PROPERTIES TIMEOUT 120)
+add_test(NAME tst_appgroups COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_appgroups>)
+set_tests_properties(tst_appgroups PROPERTIES TIMEOUT 120)

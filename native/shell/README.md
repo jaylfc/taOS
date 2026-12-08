@@ -14,6 +14,7 @@ untouched by this directory.
 | `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
+| `appgroups/` : `taos-appgroups`, app groups over Incus containers | version 0 (section below); the session-start health check never creates the host session directory |
 
 ## The bar (`taos-bar`)
 
@@ -589,6 +590,18 @@ reconfiguration of a mode change, XWayland detection on a real tree, the
 keyboard path in the real layer surface, and that 120 Hz over the owner's cable
 really lights up (the Keep question is the safety net). No arrangement editor;
 monitors with the same make, model and serial share one setting.
+
+## App groups (`taos-appgroups`)
+
+App groups run a set of apps in one Incus container with one set of session sockets: a `wl-<id>` Wayland
+device and a `pa-<id>` audio device per session, both listening under the host session directory
+(`/var/lib/taos/session`), never under the container's `/run` (a proxy listening under `/run` dies with the
+container's tmpfs, which is how a reboot once took a group's Wayland socket). The creating session and its
+runtime dir are recorded per container under `sessions/`; a launch removes a device only if its own session
+made it and the socket is verifiably missing. `taos-appgroups health` is the session-start check: it re-applies
+the devices a reboot took, the Wayland one always and the audio one when the group holds the audio grant. The desktop session
+runs it at start (`taos-kwin-session`), so a reboot heals the groups without a person doing anything. See
+[`appgroups/README.md`](appgroups/README.md).
 
 ## Dock (`taos-dock`)
 

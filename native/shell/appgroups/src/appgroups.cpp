@@ -509,6 +509,23 @@ bool removeDevice(const Engine::Impl *d, const QString &ct, const QString &name,
 }
 
 // One lock per container, for as long as a caller reads the devices and changes them.
+// The live desktop session (XDG_RUNTIME_DIR + WAYLAND_DISPLAY). Defined here so the health check and run() can
+// both find it; the anonymous-namespace helpers below (readSessionRecords etc.) use it too.
+struct Session {
+    QString runtime, display, socket, hash;
+};
+
+bool findSession(Session *s)
+{
+    s->runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    s->display = envOr("WAYLAND_DISPLAY", u"wayland-0"_s);
+    s->socket = s->display.startsWith(u'/') ? s->display : s->runtime + u"/"_s + s->display;
+    if (s->runtime.isEmpty() || !QFileInfo(s->socket).exists())
+        return false;
+    s->hash = QString::fromLatin1(QCryptographicHash::hash(s->socket.toUtf8(), QCryptographicHash::Sha1).toHex().left(8));
+    return true;
+}
+
 struct DeviceLock {
     QLockFile f;
     bool held = false;
@@ -1764,21 +1781,6 @@ Result Engine::update(const QString &appId, bool checkOnly, const Progress &p, c
 
 namespace {
 
-struct Session {
-    QString runtime, display, socket, hash;
-};
-
-bool findSession(Session *s)
-{
-    s->runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    s->display = envOr("WAYLAND_DISPLAY", u"wayland-0"_s);
-    s->socket = s->display.startsWith(u'/') ? s->display : s->runtime + u"/"_s + s->display;
-    if (s->runtime.isEmpty() || !QFileInfo(s->socket).exists())
-        return false;
-    s->hash = QString::fromLatin1(QCryptographicHash::hash(s->socket.toUtf8(), QCryptographicHash::Sha1).toHex().left(8));
-    return true;
-}
-
 // Who made each per-session socket device (wl-*, pa-*). The device itself cannot carry it (incus rejects unknown proxy
 // keys), so it is kept beside the data, one file per container: device -> {session, runtime, connect, created_at}.
 // A device without a record (made by an earlier version) is never removed automatically.
@@ -1812,6 +1814,36 @@ void logDeviceEvent(const QString &ct, const QString &name, const QString &what,
 
 bool isSessionDevice(const QString &name) { return name.startsWith(u"wl-"_s) || name.startsWith(u"pa-"_s); }
 
+// The session directory the proxy devices listen in. It is the LISTEN path INSIDE each container (every session
+// device is bind=container), so the host never creates it; redirected under a temp dir for tests.
+QString sessionDir()
+{
+    const QString e = qEnvironmentVariable("TAOS_APPGROUPS_SESSION_DIR");
+    if (!e.isEmpty())
+        return e;
+    return kSessionDir;
+}
+
+// A session socket device's listen path must live in the session dir: never under the container's /run (a proxy
+// that listens under /run dies with the container's tmpfs, which is how a reboot took the group's Wayland socket).
+bool listenUnderSessionDir(const QString &path)
+{
+    const QString sd = sessionDir();
+    return path.startsWith(sd + u"/"_s) || path == sd;
+}
+
+// A session socket device's host end must be a runtime socket of the person's session, never a path under /run of
+// the container (the strata-engine failure: its proxy listened under the container's empty /run).
+bool hostEndIsSessionSocket(const QString &conn)
+{
+    if (!conn.startsWith(u"unix:"_s))
+        return false;
+    const QString p = conn.mid(5);
+    if (p.startsWith(u"/run/"_s))
+        return false;
+    return true;
+}
+
 // A session socket device may be removed by a launch only when this launch's own session made it (same runtime dir) and
 // the socket is verifiably missing from that runtime dir. A caller that cannot see the runtime dir, or a device that
 // another session made, or one with no record, is never touched. Returns the reason to log, or empty to keep it.
@@ -1830,6 +1862,9 @@ QString removableByThisSession(const QJsonObject &record, const QString &conn, c
 }
 
 } // namespace
+
+// Defined with the health check below; `Engine::health` holds the container lock and calls it (tsk-maaqnm).
+void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s, QJsonArray &report);
 
 Result Engine::run(const QString &appId, const QStringList &extra)
 {
@@ -1900,22 +1935,28 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     const QString wl = u"wl-"_s + s.hash, pa = u"pa-"_s + s.hash;
     const QStringList common = {u"proxy"_s, u"bind=container"_s, u"uid=1000"_s, u"gid=1000"_s, u"mode=0700"_s,
                                 u"security.uid=1000"_s, u"security.gid=1000"_s};
-    const auto record = [&](const QString &name, const QString &conn) {
+    const auto record = [&](const QString &name, const QString &conn, const QString &listen) {
         records[name] = QJsonObject{{u"session"_s, s.hash}, {u"runtime"_s, s.runtime}, {u"connect"_s, conn},
-                                    {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+                                    {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
         recordsChanged = true;
     };
     if (!hasDevice(c, wl)) {
-        if (!addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s.socket, u"listen=unix:"_s + kSessionDir + u"/"_s + wl}, &err))
+        const QString listen = sessionDir() + u"/"_s + wl;
+        if (!listenUnderSessionDir(listen))
+            return Result::fail(ExitRefused, u"the Wayland socket device would listen outside the session dir; refusing"_s);
+        if (!addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s.socket, u"listen=unix:"_s + listen}, &err))
             return Result::fail(ExitIncus, u"cannot give the container the Wayland socket: %1"_s.arg(err));
-        record(wl, s.socket);
+        record(wl, s.socket, listen);
     }
     const QString pulse = s.runtime + u"/pulse/native"_s;
     const bool audio = m.grants.audio && QFileInfo::exists(pulse);
     if (audio && !hasDevice(c, pa)) {
-        if (!addDevice(d, ct, pa, common + QStringList{u"connect=unix:"_s + pulse, u"listen=unix:"_s + kSessionDir + u"/"_s + pa}, &err))
+        const QString listen = sessionDir() + u"/"_s + pa;
+        if (!listenUnderSessionDir(listen))
+            return Result::fail(ExitRefused, u"the audio socket device would listen outside the session dir; refusing"_s);
+        if (!addDevice(d, ct, pa, common + QStringList{u"connect=unix:"_s + pulse, u"listen=unix:"_s + listen}, &err))
             return Result::fail(ExitIncus, u"cannot give the container the audio socket: %1"_s.arg(err));
-        record(pa, pulse);
+        record(pa, pulse, listen);
     }
     if (recordsChanged) {
         QString rerr;
@@ -2303,6 +2344,115 @@ Result Engine::status()
                                {u"grants"_s, grants}, {u"devices"_s, devs}, {u"apps"_s, apps}});
     }
     r.data[u"groups"_s] = out;
+    return r;
+}
+
+
+// ------------------------------------------------------------------ health (session-start check, tsk-maaqnm)
+
+// The health check's per-container work, WITHOUT taking the container lock (the caller holds it).
+// Removes session devices whose connect socket is gone (a reboot moved the runtime dir) and re-applies the live
+// session's Wayland and audio devices (the audio one only when this container's group holds the audio grant and the
+// live pulse socket exists, the same guard run() uses), so a group heals after a reboot without a person doing anything.
+void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s, QJsonArray &report)
+{
+    bool ok = false, exists = false;
+    QJsonObject c = d->containerInfo(ct, &exists, &ok);
+    if (!ok || !exists)
+        return;
+    QJsonObject records = readSessionRecords(ct);
+    const QJsonObject devs = c.value(u"devices"_s).toObject();
+    bool changed = false;
+    // 1. session devices: connect socket gone -> remove the device (and its record), report it
+    for (auto it = devs.begin(); it != devs.end(); ++it) {
+        if (!isSessionDevice(it.key()))
+            continue;
+        const QJsonObject dv = it.value().toObject();
+        const QString conn = dv.value(u"connect"_s).toString().mid(5);
+        if (QFileInfo::exists(conn))
+            continue;
+        QString why;
+        QString rerr;
+        if (removeDevice(d, ct, it.key(), &rerr)) {
+            why = u"the socket %1 is missing (a reboot moved the runtime dir); the device is removed so the next launch re-applies it"_s.arg(conn);
+            logDeviceEvent(ct, it.key(), u"removed"_s, why);
+            records.remove(it.key());
+            changed = true;
+            report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, it.key()}, {u"state"_s, u"removed"_s}, {u"connect"_s, conn}});
+        } else {
+            logDeviceEvent(ct, it.key(), u"removal failed"_s, why + u" ("_s + rerr + u")"_s);
+            report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, it.key()}, {u"state"_s, u"removal_failed"_s}, {u"connect"_s, conn}});
+        }
+    }
+    // 2. the live session's devices: re-apply Wayland and audio so the group can show a window and play sound
+    // (idempotent when healthy). The audio device only when this container's group holds the audio grant and the
+    // live pulse socket exists, the same guard run() uses.
+    if (s) {
+        const QString wl = u"wl-"_s + s->hash, pa = u"pa-"_s + s->hash;
+        const QString pulse = s->runtime + u"/pulse/native"_s;
+        const QString group = c.value(u"config"_s).toObject().value(u"user.taos.group"_s).toString();
+        const bool audio = unionGrants(group).audio && QFileInfo::exists(pulse);
+        const QString dir = sessionDir();
+        const auto addOrReport = [&](const QString &name, const QString &connect, const QString &listen, const QString &what) {
+            if (hasDevice(c, name)) {
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"ok"_s}, {u"connect"_s, connect}});
+                return;
+            }
+            QString err;
+            const QStringList common = {u"proxy"_s, u"bind=container"_s, u"uid=1000"_s, u"gid=1000"_s, u"mode=0700"_s,
+                                        u"security.uid=1000"_s, u"security.gid=1000"_s};
+            if (addDevice(d, ct, name, common + QStringList{u"connect=unix:"_s + connect, u"listen=unix:"_s + listen}, &err)) {
+                records[name] = QJsonObject{{u"session"_s, s->hash}, {u"runtime"_s, s->runtime}, {u"connect"_s, connect},
+                                            {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+                changed = true;
+                logDeviceEvent(ct, name, u"re-applied"_s, u"the session start health check added the "_s + what + u" device"_s);
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"reapplied"_s}, {u"connect"_s, connect}});
+            } else {
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"add_failed"_s}, {u"error"_s, err}});
+            }
+        };
+        addOrReport(wl, s->socket, dir + u"/"_s + wl, u"Wayland"_s);
+        if (audio)
+            addOrReport(pa, pulse, dir + u"/"_s + pa, u"audio"_s);
+    }
+    if (changed) {
+        QString werr;
+        if (!writeSessionRecords(ct, records, &werr))
+            report.append(QJsonObject{{u"container"_s, ct}, {u"state"_s, u"records_write_failed"_s}, {u"error"_s, werr}});
+    }
+}
+
+Result Engine::health()
+{
+    // For every app group container: verify each session socket device's connect socket, remove the ones whose socket
+    // is gone (a reboot moved the runtime dir; the stale device would launch the app into a dead socket), and re-apply
+    // the live session's Wayland and audio devices.
+    Result r;
+    QJsonArray report;
+    bool ok = false;
+    const QJsonArray all = d->listContainers(&ok);
+    if (!ok)
+        return Result::fail(ExitIncus, u"cannot talk to incus"_s);
+    // The live session, when one is visible: its Wayland device is (re-)applied so the group can show a window.
+    Session s;
+    const bool haveSession = findSession(&s);
+    for (const QJsonValue &v : all) {
+        const QJsonObject c = v.toObject();
+        if (!ownedGroup(c))
+            continue;
+        const QString ct = c.value(u"name"_s).toString();
+        DeviceLock lock(ct);
+        if (!lock.held)
+            return Result::fail(ExitConflict, u"another taos-appgroups is changing %1; try again in a moment"_s.arg(ct));
+        healthContainer(d, ct, haveSession ? &s : nullptr, report);
+    }
+    // No stale-socket-file cleanup here: the session dir is the LISTEN path inside each container (every session
+    // device is bind=container; the host has no such dir), so the host cannot clean it without creating it (which
+    // must never happen) and cannot tell one group's sockets from another's. A stale listen socket file is harmless:
+    // the proxy device re-binds its listen socket when it is (re-)added, so a removed device's file is never re-bound.
+    r.data[u"devices"_s] = report;
+    r.data[u"session"_s] = haveSession ? QJsonObject{{u"runtime"_s, s.runtime}, {u"socket"_s, s.socket}}
+                                       : QJsonObject{{u"visible"_s, false}};
     return r;
 }
 

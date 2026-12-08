@@ -41,6 +41,11 @@ inner)
         systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-kde.service 2>/dev/null
     fi
     "$PREFIX/bin/taos-kwin-display" apply || log "display setup failed (see above)"
+    # App group session sockets: a reboot moved the runtime dirs, so any group whose Wayland or audio socket is
+    # gone gets its device re-applied here, before the shell starts (best effort; never blocks the session).
+    if command -v taos-appgroups >/dev/null 2>&1; then
+        taos-appgroups health >/dev/null 2>&1 || log "app group health check did not finish (see taos-appgroups health)"
+    fi
     TAOS_SHELL_ENV_FILE="$PREFIX/shell.env"
     TAOS_SHELL_SESSION_PID=$PPID
     export TAOS_SHELL_ENV_FILE TAOS_SHELL_SESSION_PID

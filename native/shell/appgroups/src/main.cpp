@@ -53,6 +53,8 @@ QString usage()
   devices prune [--force]        list session socket devices (wl-*, pa-*) whose socket is not visible from here; they are
                                  removed only with --force (a launch never removes a device it cannot prove is its own)
   launchers sync                 rewrite the launcher entries of installed apps
+  health                         session-start check: verify every app group's session sockets, re-apply the ones a
+                                 reboot took (Wayland and, when granted, audio)
   status                         containers, grants and devices
 exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 incus unavailable, 5 refused, 6 install step failed,
             7 conflict, 8 no desktop session, 9 target not available yet, 10 needs the person's confirmation)"_s;
@@ -254,6 +256,15 @@ int main(int argc, char *argv[])
         });
     if (cmd == u"launchers"_s && pos.value(1) == u"sync"_s)
         return finish(e.syncLaunchers(), json, [](const QJsonObject &d) { return u"wrote %1 launcher entries"_s.arg(d.value(u"launchers"_s).toArray().size()); });
+    if (cmd == u"health"_s)
+        return finish(e.health(), json, [](const QJsonObject &d) {
+            QStringList l;
+            for (const QJsonValue &v : d.value(u"devices"_s).toArray()) {
+                const QJsonObject o = v.toObject();
+                l << u"%1\t%2\t%3"_s.arg(o.value(u"container"_s).toString(), o.value(u"device"_s).toString(), o.value(u"state"_s).toString());
+            }
+            return l.isEmpty() ? u"all app group sockets are healthy"_s : l.join(u'\n');
+        });
     if (cmd == u"status"_s)
         return finish(e.status(), json, [](const QJsonObject &d) {
             QStringList l = {u"incus path: %1; isolation between people: %2"_s.arg(d.value(u"incus_path"_s).toString(), d.value(u"isolation_between_people"_s).toString())};
