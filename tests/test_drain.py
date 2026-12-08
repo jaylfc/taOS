@@ -95,6 +95,10 @@ class TestDrain:
                 assert resp.headers["retry-after"] == "2"
                 assert resp.json()["reason"] == "draining"
 
+                # The exempt liveness probes keep answering while draining.
+                assert (await admin.get("/api/health")).status_code == 200
+                assert (await admin.get("/api/version")).status_code == 200
+
                 # The slow request finishes normally.
                 slow_resp = await slow_task
                 assert slow_resp.status_code == 200

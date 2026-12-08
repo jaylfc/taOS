@@ -108,6 +108,7 @@ class TestLXCInstallerHappyPath:
             image="images:debian/bookworm",
             memory_limit="512MiB",
             cpu_limit=1,
+            devices=[],
         )
 
     @pytest.mark.asyncio
@@ -667,10 +668,7 @@ class TestLXCInstallerGenericService:
     unconditionally requires admin_password. A manifest that declares only
     image, service_name, ports, ui_port, ui_path and state_paths should not be
     forced through that Gitea path. Each test pins one piece of the behaviour
-    the generic path MUST provide once it lands. They are xfail(strict=True):
-    green today by failing as expected, and the moment the implementation
-    ships they XPASS, which strict mode flips into a failure that forces the
-    marker to be removed.
+    the generic path MUST provide once it lands.
     """
 
     async def _run_generic_install(
@@ -723,10 +721,6 @@ class TestLXCInstallerGenericService:
         return result, proxy_mock
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        strict=True,
-        reason="generic LXC install path not implemented; owned by @hermes",
-    )
     async def test_systemd_unit_named_from_service_name(self):
         captured: list[list[str]] = []
         await self._run_generic_install(captured)
@@ -739,10 +733,6 @@ class TestLXCInstallerGenericService:
         ), "must not write the Gitea-specific gitea.service unit"
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        strict=True,
-        reason="generic LXC install path not implemented; owned by @hermes",
-    )
     async def test_no_gitea_binary_download(self):
         captured: list[list[str]] = []
         await self._run_generic_install(captured)
@@ -756,10 +746,6 @@ class TestLXCInstallerGenericService:
         ), "must not issue a Gitea binary download command"
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        strict=True,
-        reason="generic LXC install path not implemented; owned by @hermes",
-    )
     async def test_no_app_ini_written(self):
         captured: list[list[str]] = []
         await self._run_generic_install(captured)
@@ -769,10 +755,6 @@ class TestLXCInstallerGenericService:
         ), "must not write /etc/gitea/app.ini for a generic service"
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        strict=True,
-        reason="generic LXC install path not implemented; owned by @hermes",
-    )
     async def test_declared_ports_are_published(self):
         captured: list[list[str]] = []
         _, proxy_mock = await self._run_generic_install(captured)
@@ -786,10 +768,6 @@ class TestLXCInstallerGenericService:
         )
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        strict=True,
-        reason="generic LXC install path not implemented; owned by @hermes",
-    )
     async def test_state_paths_created_in_container(self):
         captured: list[list[str]] = []
         await self._run_generic_install(captured)
@@ -799,10 +777,6 @@ class TestLXCInstallerGenericService:
         ), "state_paths must be created inside the container (/var/lib/taosr1)"
 
     @pytest.mark.asyncio
-    @pytest.mark.xfail(
-        strict=True,
-        reason="generic LXC install path not implemented; owned by @hermes",
-    )
     async def test_admin_password_not_required_without_admin_user(self):
         captured: list[list[str]] = []
         result, _ = await self._run_generic_install(captured, admin_password="")

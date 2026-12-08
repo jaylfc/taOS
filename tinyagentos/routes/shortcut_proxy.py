@@ -309,6 +309,7 @@ def _json_error(message: str, status_code: int):
 
 @router.get("/redeem")
 async def redeem_ticket(
+    request: Request,
     t: str = Query(..., description="Base64url-encoded HMAC ticket"),
 ) -> RedirectResponse:
     """Validate ticket, set session cookie, redirect to the shortcut endpoint."""
@@ -322,7 +323,10 @@ async def redeem_ticket(
     signing_key: bytes = worker["signing_key"]
 
     try:
-        ticket = validate_ticket(t, signing_key=signing_key, tracker=_GLOBAL_JTI_TRACKER)
+        # Not consumed yet: a refused caller must not burn the owner's ticket.
+        ticket = validate_ticket(
+            t, signing_key=signing_key, tracker=_GLOBAL_JTI_TRACKER, consume=False,
+        )
     except ValueError as exc:
         msg = str(exc)
         if "expired" in msg:
@@ -332,6 +336,18 @@ async def redeem_ticket(
         else:
             detail = "invalid ticket"
         raise HTTPException(status_code=401, detail=detail) from exc
+
+    # The ticket was minted for one person: only their signed-in session may
+    # turn it into a PTY/dashboard session, so a leaked link is not enough.
+    if ticket.user_id:
+        auth = getattr(request.app.state, "auth", None)
+        uid = auth.validate_session_for_request(request) if auth is not None else None
+        if uid != ticket.user_id:
+            raise HTTPException(status_code=403, detail="ticket belongs to another user")
+
+    # Single use: consume only now that the caller may redeem it.
+    if not _GLOBAL_JTI_TRACKER.record_if_new(ticket.jti, ticket.exp):
+        raise HTTPException(status_code=401, detail="replay detected")
 
     session_id = _new_session(
         agent_id=ticket.agent_id,

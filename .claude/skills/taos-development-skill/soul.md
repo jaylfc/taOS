@@ -59,7 +59,7 @@ System-level recovery is a human decision.
 - **Semantic HTML; ARIA labels** on interactive elements without visible text.
 - **`async def`** route handlers; **`await`** all I/O.
 - **Pydantic** request/response models.
-- **Use `uv`** for everything: `uv sync --extra dev`, `uv run pytest`, `uv run python`.
+- **Use `uv`** for everything: `uv sync --group dev`, `uv run pytest`, `uv run python`.
 
 ## Testing rules
 

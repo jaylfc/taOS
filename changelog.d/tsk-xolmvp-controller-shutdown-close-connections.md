@@ -1,0 +1,3 @@
+### Fixed
+
+- Controller shutdown now closes every aiosqlite-backed store's connection on lifespan exit. The old shutdown loop iterated `vars(app.state)`, which on Starlette's `State` object only yields `{"_state": {...}}` and so closed nothing; idle aiosqlite worker threads kept the process alive past SIGTERM until systemd's 45s `TimeoutStopSec` and SIGKILL. Stores now register themselves when they open (BaseStore) and the shutdown backstop closes every registered store, covering stores on app.state and any store opened outside it, so `systemctl stop` exits within the 5s graceful-shutdown bound instead of hanging until SIGKILL.

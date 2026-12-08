@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useId } from "react";
+import { answerProvenance } from "@/lib/decision-answer-provenance";
 import {
   MessageCircle,
   Hash,
@@ -56,8 +57,13 @@ import {
   type AgentConversation,
 } from "../chat/agent-sessions";
 import { MessageInput } from "../chat/MessageInput";
+import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
+import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
+import { popupKeyAction } from "../chat/popup-keys";
+import { matchEmojiShortcodes, resolveEmojiShortcode } from "../chat/emoji-shortcodes";
 import { describeChannelParty } from "../chat/channel-party";
 import { MessageList, type MessageListHandle } from "../chat/MessageList";
+import { AttachmentGallery } from "../chat/AttachmentGallery";
 import {
   pinMessage, unpinMessage, listPins,
   editMessage as apiEditMessage, deleteMessage as apiDeleteMessage,
@@ -216,11 +222,48 @@ export interface DecisionContentBlock {
   decision_id: string;
 }
 
+export interface CodeContentBlock {
+  kind: "code";
+  code: string;
+  language?: string;
+}
+
+export interface DiffContentBlock {
+  kind: "diff";
+  /** Unified-diff text (---/+++ and @@ headers included when available). */
+  diff: string;
+  filename?: string;
+}
+
+export interface TableContentBlock {
+  kind: "table";
+  caption?: string;
+  headers?: string[];
+  rows: string[][];
+}
+
+export interface ImageContentBlock {
+  kind: "image";
+  url: string;
+  filename?: string;
+  mime_type?: string;
+  size?: number;
+}
+
+export interface FileContentBlock {
+  kind: "file";
+  url: string;
+  filename?: string;
+  mime_type?: string;
+  size?: number;
+}
+
 /**
 * Structured message content for taOStalk session turns.
-* Known kinds are handled by dedicated block components (separate cards);
-* any unrecognized kind falls through to the unknown-block fallback in
-* renderContent, which is the slice-2 seam for the renderer registry.
+* Each known kind is rendered by the renderer registered for it in the
+* content-block renderer registry below (taOStalk slice 2); any
+* unrecognized kind falls through to the unknown-block fallback in
+* renderContentBlock.
 */
 export type ContentBlock =
   | TextContentBlock
@@ -229,6 +272,11 @@ export type ContentBlock =
   | StatusContentBlock
   | QuestionContentBlock
   | DecisionContentBlock
+  | CodeContentBlock
+  | DiffContentBlock
+  | TableContentBlock
+  | ImageContentBlock
+  | FileContentBlock
   | { kind: string; [key: string]: unknown };
 
 interface Message {
@@ -281,45 +329,60 @@ export function relativeTime(ts: number | string, nowMs: number = Date.now()): s
   return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
+/* ------------------------------------------------------------------ */
+/*  Content-block renderer registry (taOStalk slice 2)                 */
+/* ------------------------------------------------------------------ */
+
 /**
-* Dispatch a single content block to its renderer. All four slice-1 kinds now
-* have dedicated components: text and thinking (cards 3+4), tool call and
-* status/question (cards 5+6). Any unrecognised kind still falls through to
-* the unknown-block fallback -- the slice-2 seam for the renderer registry.
+* A content-block renderer: given a block and its position within the
+* message, return the node to render. Renderers are registered per block
+* `kind` in the registry below -- the pluggable set of renderers the
+* taOStalk design spec calls for ("one per block type ... Adding a new
+* presentable type = adding a renderer + a mapper entry"). The built-in
+* registrations live beside the block components further down this file.
+*/
+export type ContentBlockRenderer = (
+  block: ContentBlock,
+  index: number,
+) => React.ReactNode;
+
+const contentBlockRenderers = new Map<string, ContentBlockRenderer>();
+
+/** Register (or replace) the renderer for a content-block kind. */
+export function registerContentBlockRenderer(
+  kind: string,
+  renderer: ContentBlockRenderer,
+): void {
+  contentBlockRenderers.set(kind, renderer);
+}
+
+/** The renderer registered for a kind, or undefined if none is. */
+export function getContentBlockRenderer(
+  kind: string,
+): ContentBlockRenderer | undefined {
+  return contentBlockRenderers.get(kind);
+}
+
+/**
+* Dispatch a single content block through the renderer registry. Any kind
+* without a registered renderer falls through to the unknown-block
+* fallback, so an unrecognised block degrades to a muted label instead of
+* breaking the message render.
 */
 function renderContentBlock(block: ContentBlock, index: number): React.ReactElement {
-  switch (block.kind) {
-    case "text": {
-      const textBlock = block as TextContentBlock;
-      return <TextBlock block={textBlock} index={index} key={`block-${index}`} />;
-    }
-    case "thinking": {
-      const thinkingBlock = block as ThinkingContentBlock;
-      return <ThinkingBlock block={thinkingBlock} index={index} key={`block-${index}`} />;
-    }
-    case "tool_call":
-      return (
-        <ToolCallBlock block={block as ToolCallContentBlock} key={`block-${index}`} />
-      );
-    case "status":
-      return (
-        <StatusBlock block={block as StatusContentBlock} key={`block-${index}`} />
-      );
-    case "question":
-      return (
-        <StatusBlock block={block as QuestionContentBlock} key={`block-${index}`} />
-      );
-    case "decision":
-      return (
-        <DecisionBlock block={block as DecisionContentBlock} key={`block-${index}`} />
-      );
-    default:
-      return (
-        <div key={`block-${index}`} className="text-shell-text-tertiary text-[12px]">
-          unsupported block: {block.kind}
-        </div>
-      );
+  const renderer = contentBlockRenderers.get(block.kind);
+  if (renderer) {
+    return (
+      <React.Fragment key={`block-${index}`}>
+        {renderer(block, index)}
+      </React.Fragment>
+    );
   }
+  return (
+    <div key={`block-${index}`} className="text-shell-text-tertiary text-[12px]">
+      unsupported block: {block.kind}
+    </div>
+  );
 }
 
 export function renderContent(text: string, content_blocks?: ContentBlock[]) {
@@ -473,7 +536,7 @@ interface DecisionData {
   context?: string | null;
   priority?: string;
   status: DecisionBlockStatus;
-  answer?: { value: unknown; answered_by?: string; answered_at?: number } | null;
+  answer?: { value: unknown; answered_by?: string; answered_at?: number; source?: string; reported_by?: string } | null;
   created_at: number | string;
   // Grant-bearing metadata for a server-raised gate decision (tsk-mul5pa).
   metadata?: Record<string, unknown> | null;
@@ -804,9 +867,7 @@ export function DecisionBlock({ block }: { block: DecisionContentBlock }): React
           <span className="inline-flex items-center gap-1">
             <Clock size={10} />
             <span>
-              {decision.answer.answered_by
-                ? `answered by ${decision.answer.answered_by}`
-                : "answered"}
+              {answerProvenance(decision.answer)}
             </span>
           </span>
         )}
@@ -814,6 +875,258 @@ export function DecisionBlock({ block }: { block: DecisionContentBlock }): React
     </div>
   );
 }
+
+/**
+* DiffBlock -- renders a {kind:"diff"} content block (a unified diff, e.g.
+* a file edit streamed from a coding session) as a small viewer: a header
+* with the filename and the added/removed line counts, then the diff lines
+* classified and tinted per line (additions green, deletions red, hunk
+* headers dimmed). Classification is positional: the ---/+++ file headers
+* count as headers only outside a hunk, so they never pollute the counts,
+* while hunk-body lines that merely start with ---/+++ stay additions /
+* deletions.
+*/
+type DiffLineKind = "add" | "del" | "hunk" | "header" | "meta" | "context";
+
+function classifyDiffLine(line: string, inHunk: boolean): DiffLineKind {
+  if (line.startsWith("@@")) return "hunk";
+  // The ---/+++ file headers appear only before the first hunk (or after a
+  // new file's "diff --git" boundary resets inHunk). Inside a hunk the
+  // first character is the indicator, so a hunk-body line like "---old"
+  // (a deleted line whose content was "--old") is a deletion, not a header.
+  if (!inHunk && (line.startsWith("+++") || line.startsWith("---"))) return "header";
+  if (line.startsWith("+")) return "add";
+  if (line.startsWith("-")) return "del";
+  if (line.startsWith("\\")) return "meta";
+  return "context";
+}
+
+const diffLineClasses: Record<DiffLineKind, string> = {
+  add: "bg-emerald-400/10 text-emerald-200",
+  del: "bg-red-400/10 text-red-200",
+  hunk: "bg-shell-surface text-shell-text-tertiary",
+  header: "text-shell-text-secondary font-semibold",
+  meta: "text-shell-text-tertiary italic",
+  context: "text-shell-text-secondary",
+};
+
+export function DiffBlock({ block }: { block: DiffContentBlock }): React.ReactElement {
+  // #4502: a malformed block (missing or non-string diff) must not crash the
+  // chat; renderContentBlock degrades it to an "unsupported block" chip.
+  if (typeof block.diff !== "string") {
+    return (
+      <div className="text-shell-text-tertiary text-[12px]">
+        unsupported block: {block.kind}
+      </div>
+    );
+  }
+  const rawLines = block.diff.split("\n");
+  // A trailing newline leaves a phantom empty final line; drop it.
+  if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
+  let inHunk = false;
+  let oldLeft = 0;
+  let newLeft = 0;
+  const lines = rawLines.map((line) => {
+    // A "diff ..." line opens a new file section (git and GNU diff -ru
+    // forms alike): whatever hunk state the previous file ended in, the
+    // next ---/+++ pair is a file header again.
+    if (line.startsWith("diff ")) {
+      inHunk = false;
+      return { line, kind: "meta" as DiffLineKind };
+    }
+    const kind = classifyDiffLine(line, inHunk);
+    if (kind === "hunk") {
+      inHunk = true;
+      // A hunk's body length is declared in its header (@@ -a,b +c,d @@);
+      // tracking the remaining counts ends the hunk exactly, so the next
+      // file's headers classify as headers even without a "diff" line.
+      // An unparseable header leaves the counts infinite: stay in-hunk
+      // until a file boundary, the pre-fix behaviour.
+      const m = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+      oldLeft = m ? Number(m[1] ?? 1) : Number.POSITIVE_INFINITY;
+      newLeft = m ? Number(m[2] ?? 1) : Number.POSITIVE_INFINITY;
+    } else if (inHunk) {
+      if (kind === "context") {
+        oldLeft -= 1;
+        newLeft -= 1;
+      } else if (kind === "del") {
+        oldLeft -= 1;
+      } else if (kind === "add") {
+        newLeft -= 1;
+      }
+      if (oldLeft <= 0 && newLeft <= 0) inHunk = false;
+    }
+    return { line, kind };
+  });
+  const adds = lines.filter((l) => l.kind === "add").length;
+  const dels = lines.filter((l) => l.kind === "del").length;
+  return (
+    <div
+      data-diff-block="true"
+      className="rounded-xl border border-shell-border bg-shell-bg-deep overflow-hidden"
+    >
+      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-shell-border text-[12px]">
+        <span className="font-mono font-semibold text-shell-text-secondary truncate">
+          {block.filename ?? "diff"}
+        </span>
+        <span className="ml-auto shrink-0 font-mono text-[11px]">
+          <span className="text-emerald-300">+{adds}</span>{" "}
+          <span className="text-red-300">-{dels}</span>
+        </span>
+      </div>
+      <div className="overflow-x-auto py-1 font-mono text-[12px] leading-relaxed">
+        {lines.length === 0 ? (
+          <div className="px-3 py-1 text-shell-text-tertiary">(no changes)</div>
+        ) : (
+          lines.map(({ line, kind }, i) => (
+            <div
+              key={i}
+              data-diff-line={kind}
+              className={`px-3 whitespace-pre ${diffLineClasses[kind]}`}
+            >
+              {line === "" ? " " : line}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+* TableBlock -- renders a {kind:"table"} content block (structured
+* headers + rows, e.g. a results table streamed from a session) with the
+* same table styling the markdown renderer applies to GFM tables, so a
+* table block and a markdown table read identically.
+*/
+export function TableBlock({ block }: { block: TableContentBlock }): React.ReactElement {
+  // #4502: a malformed block (missing or non-array rows) must not crash the
+  // chat; degrade to the same "unsupported block" chip as renderContentBlock.
+  if (!Array.isArray(block.rows)) {
+    return (
+      <div className="text-shell-text-tertiary text-[12px]">
+        unsupported block: {block.kind}
+      </div>
+    );
+  }
+  return (
+    <div data-table-block="true" className="my-2">
+      {block.caption && (
+        <p className="mb-1 text-[12px] font-semibold text-shell-text-secondary">
+          {block.caption}
+        </p>
+      )}
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-left text-[13px]">
+          {block.headers && block.headers.length > 0 && (
+            <thead>
+              <tr>
+                {block.headers.map((h, i) => (
+                  <th key={i} className="border-b border-shell-border px-2 py-1 font-semibold">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+          )}
+          <tbody>
+            {block.rows.map((row, ri) => (
+              <tr key={ri}>
+                {row.map((cell, ci) => (
+                  <td key={ci} className="border-b border-shell-border px-2 py-1 align-top">
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/**
+* MediaBlock -- renders a {kind:"image"} or {kind:"file"} content block by
+* adapting it to an AttachmentRecord and reusing the message attachment
+* gallery (the same component that renders message-level attachments), so
+* block-shaped media gets the inline-image / file-chip treatment --
+* including the lightbox -- instead of a second media implementation.
+* Message-level attachments (Message.attachments) are unaffected.
+*/
+function mediaBlockToAttachment(block: ImageContentBlock | FileContentBlock): AttachmentRecord {
+  // A trailing-slash URL derives an empty basename; treat it as absent so
+  // the gallery never receives an empty filename (nameless image button /
+  // textless file chip).
+  const basename = block.url.split("/").pop() || undefined;
+  const filename =
+    block.filename ?? basename ?? (block.kind === "image" ? "image" : "file");
+  return {
+    filename,
+    mime_type:
+      block.mime_type ??
+      (block.kind === "image" ? "image/png" : "application/octet-stream"),
+    size: block.size ?? 0,
+    url: block.url,
+    source: "agent-workspace",
+  };
+}
+
+export function MediaBlock({
+  block,
+}: {
+  block: ImageContentBlock | FileContentBlock;
+}): React.ReactElement {
+  // #4502 round 2: an agent block without a usable string url must not crash
+  // the chat; mediaBlockToAttachment derives the filename from it, so degrade
+  // to the same "unsupported block" chip as renderContentBlock.
+  if (typeof block.url !== "string" || block.url.length === 0) {
+    return (
+      <div className="text-shell-text-tertiary text-[12px]">
+        unsupported block: {block.kind}
+      </div>
+    );
+  }
+  return <AttachmentGallery attachments={[mediaBlockToAttachment(block)]} />;
+}
+
+/* Built-in renderer registrations: one per known block kind. The six
+* slice-1 kinds keep exactly the components the old dispatch switch used;
+* code/diff/table/image/file are the slice-2 additions. */
+registerContentBlockRenderer("text", (block, index) => (
+  <TextBlock block={block as TextContentBlock} index={index} />
+));
+registerContentBlockRenderer("thinking", (block, index) => (
+  <ThinkingBlock block={block as ThinkingContentBlock} index={index} />
+));
+registerContentBlockRenderer("tool_call", (block) => (
+  <ToolCallBlock block={block as ToolCallContentBlock} />
+));
+registerContentBlockRenderer("status", (block) => (
+  <StatusBlock block={block as StatusContentBlock} />
+));
+registerContentBlockRenderer("question", (block) => (
+  <StatusBlock block={block as QuestionContentBlock} />
+));
+registerContentBlockRenderer("decision", (block) => (
+  <DecisionBlock block={block as DecisionContentBlock} />
+));
+registerContentBlockRenderer("code", (block) => {
+  const codeBlock = block as CodeContentBlock;
+  return <CodeBlock code={codeBlock.code} language={codeBlock.language} />;
+});
+registerContentBlockRenderer("diff", (block) => (
+  <DiffBlock block={block as DiffContentBlock} />
+));
+registerContentBlockRenderer("table", (block) => (
+  <TableBlock block={block as TableContentBlock} />
+));
+registerContentBlockRenderer("image", (block) => (
+  <MediaBlock block={block as ImageContentBlock} />
+));
+registerContentBlockRenderer("file", (block) => (
+  <MediaBlock block={block as FileContentBlock} />
+));
 
 // Best-effort per-channel draft storage. Drafts are user input that may
 // contain sensitive material; they are kept in localStorage (the same
@@ -925,6 +1238,15 @@ export function MessagesApp({
   const [receipts, setReceipts] = useState<Record<string, Receipt[]>>({});
   const [unread, setUnread] = useState<Record<string, number>>({});
   const unreadRef = useRef<Record<string, number>>({});
+  // P1b: live @mention counts per channel, fed by unread_tick frames.
+  const [mentions, setMentions] = useState<Record<string, number>>({});
+  // Ref mirror so the long-lived WS closure reads the current mention counts
+  // (same idiom as unreadRef / channelsRef below).
+  const mentionsRef = useRef<Record<string, number>>({});
+  useEffect(() => { mentionsRef.current = mentions; }, [mentions]);
+  // P1b: per-channel notification levels from the /unread payload (menu shows
+  // the caller's current choice; the settings panel edits them per channel).
+  const [notificationLevels, setNotificationLevels] = useState<Record<string, string>>({});
   const pendingNewCountRef = useRef(0);
   const [newDividerAtId, setNewDividerAtId] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -978,6 +1300,10 @@ export function MessagesApp({
   // or null when not in mention mode. mentionSel is the highlighted candidate.
   const [mention, setMention] = useState<{ partial: string; atIndex: number } | null>(null);
   const [mentionSel, setMentionSel] = useState(0);
+  // P1b: #channel / :emoji: token popup state (sibling of the @mention popup;
+  // the two are mutually exclusive, see the detection effect).
+  const [token, setToken] = useState<{ kind: "channel" | "emoji"; partial: string; atIndex: number } | null>(null);
+  const [tokenSel, setTokenSel] = useState(0);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentUserDisplayName, setCurrentUserDisplayName] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -1038,6 +1364,11 @@ export function MessagesApp({
       if (unRes.ok) {
         const data = await unRes.json();
         setUnread(data.unread ?? {});
+        // P1b: the route also reports per-channel mention counts and the
+        // caller's notification levels; seed both for a cold-start-correct
+        // sidebar (unread_tick frames keep mentions live afterwards).
+        setMentions(data.mentions ?? {});
+        setNotificationLevels(data.notification_levels ?? {});
       }
     } catch {
       /* offline */
@@ -1173,6 +1504,8 @@ export function MessagesApp({
     try {
       await fetch(`/api/chat/channels/${channelId}/mark-read`, { method: "POST" });
       setUnread((u) => { const next = { ...u }; delete next[channelId]; return next; });
+      // P1b: opening the channel also clears its live mention badge.
+      setMentions((m) => { const next = { ...m }; delete next[channelId]; return next; });
     } catch {
       /* ignore */
     }
@@ -1363,6 +1696,27 @@ export function MessagesApp({
               });
             }
             break;
+
+          // P1b: unread_tick frames (taOStalk P1a backend) carry "something
+          // newer than what you have read" for background sidebar channels.
+          // Joined sockets get the message frame via hub broadcast and are
+          // never sent a tick, so a tick here is always unread news.
+          case "unread_tick": {
+            // #4745 review blocker C: fold the tick through the shared
+            // applyUnreadTick helper so the tick-nav test pins this live path
+            // instead of a duplicated inline copy of the same logic. Reads the
+            // ref mirrors (not the closure state) because this WS handler lives
+            // in a useCallback with empty deps (connectWs), so closure state
+            // would be stale; the refs stay in sync via their own effects.
+            const folded = applyUnreadTick(unreadRef.current, {
+              type: "unread_tick",
+              channel_id: data.channel_id ?? "",
+              mention: Boolean(data.mention),
+            }, mentionsRef.current);
+            setUnread(folded.unread);
+            setMentions(folded.mentions);
+            break;
+          }
         }
       } catch {
         /* bad json */
@@ -1937,12 +2291,23 @@ export function MessagesApp({
   const handleInputChange = (val: string) => {
     setInput(val);
     if (selectedChannel) saveDraft(selectedChannel, val);
-    // @mention detection: is the cursor inside an @token (no whitespace, the
-    // @ at the start or after whitespace)? If so, enter mention mode.
+    // Composer token detection (shared detector): @mention keeps its pinned
+    // contract; #channel and :emoji: tokens (taOStalk P1b) are siblings and
+    // mutually exclusive with the mention popup.
     const pos = inputRef.current?.selectionStart ?? val.length;
-    const m = val.slice(0, pos).match(/(?:^|\s)@([^\s@]*)$/);
-    const part = m ? (m[1] ?? "") : "";
-    setMention(m ? { partial: part, atIndex: pos - part.length - 1 } : null);
+    const tok = detectComposerToken(val, pos);
+    if (tok) {
+      if (tok.kind === "mention") {
+        setMention({ partial: tok.partial, atIndex: tok.atIndex });
+        setToken(null);
+      } else {
+        setToken({ kind: tok.kind, partial: tok.partial, atIndex: tok.atIndex });
+        setMention(null);
+      }
+    } else {
+      setMention(null);
+      setToken(null);
+    }
     // auto-resize textarea
     if (inputRef.current) {
       inputRef.current.style.height = "auto";
@@ -2086,6 +2451,26 @@ export function MessagesApp({
     setOverflowMenu(null);
   };
 
+  // P1b Up-to-edit: ArrowUp on an empty composer opens the editor for the
+  // caller's most recent message in the selected channel (newest first,
+  // skipping threads, deleted, and non-text rows). No-op when the caller has
+  // nothing to edit.
+  const handleEditLast = useCallback(() => {
+    if (!selectedChannel || !currentUserId) return;
+    const mine = messages
+      .filter(
+        (m) =>
+          m.channel_id === selectedChannel &&
+          m.author_id === currentUserId &&
+          !m.thread_id &&
+          !m.deleted_at,
+      )
+      .sort((a, b) => Number(b.created_at) - Number(a.created_at));
+    const target = mine[0];
+    if (!target) return;
+    handleEdit(target.id);
+  }, [messages, selectedChannel, currentUserId]);
+
   const handleSaveEdit = async (msgId: string, content: string) => {
     setEditError(null);
     try {
@@ -2179,6 +2564,31 @@ export function MessagesApp({
   // channels stay under nonAgent ("Direct Messages").
   const dmSections = bucketAgentChannels(grouped.dm, liveAgents, archivedAgents);
 
+  /* ---- P1b: Alt+Up/Down cycles the sidebar's channel order ---- */
+  // Plain arrows belong to the composer (mention list, caret movement), so
+  // channel nav needs the Alt modifier. Order mirrors the sidebar sections:
+  // topic+group channels, then agent DMs, then plain DMs, then remote DMs.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      const target = e.target as HTMLElement | null;
+      // Never steal Alt+arrows while editing text inside a message editor.
+      if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
+      const order = [
+        ...grouped.topic, ...grouped.group,
+        ...dmSections.live, ...dmSections.suspended, ...dmSections.archived,
+        ...dmSections.nonAgent, ...grouped["dm-remote"],
+      ].map((ch) => ch.id);
+      const nextId = channelNavTarget(order, selectedChannel, e.key === "ArrowDown" ? "down" : "up");
+      if (nextId) {
+        e.preventDefault();
+        handleSelectChannel(nextId);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [grouped, dmSections, selectedChannel, handleSelectChannel]);
+
   const allChannels = [...channels, ...archivedChannels];
   const currentChannel = allChannels.find((c) => c.id === selectedChannel);
   const isCurrentArchived = currentChannel?.settings?.archived === true;
@@ -2253,8 +2663,9 @@ export function MessagesApp({
   const insertMention = (slug: string | undefined) => {
     if (!mention || !slug) return;
     const el = inputRef.current;
-    const pos = el?.selectionStart ?? input.length;
-    const next = input.slice(0, mention.atIndex) + "@" + slug + " " + input.slice(pos);
+    // #4745 review blocker A: replace the whole token span, never splice from
+    // the caret (a mid-token caret used to leave the typed tail behind).
+    const next = spliceComposerToken(input, mention, "@" + slug + " ");
     setInput(next);
     setMention(null);
     requestAnimationFrame(() => {
@@ -2268,15 +2679,88 @@ export function MessagesApp({
 
   useEffect(() => { setMentionSel(0); }, [mention?.partial]);
 
+  /* ---- P1b: #channel / :emoji: autocomplete ---- */
+  // Channel candidates: every sidebar-visible channel whose name matches.
+  // Emoji candidates: curated shortcode map (see emoji-shortcodes.ts).
+  const tokenCandidates: string[] = (() => {
+    if (!token) return [];
+    if (token.kind === "channel") {
+      const q = token.partial.toLowerCase();
+      const pool = channels.filter((c) => c.type === "topic" || c.type === "group").map((c) => c.name);
+      const pref = pool.filter((n) => n.toLowerCase().startsWith(q));
+      const sub = pool.filter((n) => !n.toLowerCase().startsWith(q) && n.toLowerCase().includes(q));
+      return [...pref, ...sub].slice(0, 6);
+    }
+    return matchEmojiShortcodes(token.partial, 6);
+  })();
+
+  const insertToken = (name: string | undefined) => {
+    if (!token || !name) return;
+    const el = inputRef.current;
+    let replacement: string;
+    if (token.kind === "channel") {
+      replacement = "#" + name + " ";
+    } else {
+      const emoji = resolveEmojiShortcode(name);
+      replacement = emoji ? emoji + " " : ":" + name + ": ";
+    }
+    // #4745 review blocker A: replace the whole detected token span. The old
+    // splice ran from selectionStart, so "#general" typed with the caret after
+    // "#gen" produced "#general eral " (the typed tail survived).
+    const next = spliceComposerToken(input, token, replacement);
+    setInput(next);
+    setToken(null);
+    requestAnimationFrame(() => {
+      if (el) {
+        const caret = token.atIndex + replacement.length;
+        el.focus();
+        el.setSelectionRange(caret, caret);
+      }
+    });
+  };
+
+  useEffect(() => { setTokenSel(0); }, [token?.partial]);
+
+  // Same capture-phase contract as the mention popover: Arrow/Enter/Tab/Escape
+  // belong to the popup while it is open, never to the composer. Routing lives
+  // in popupKeyAction so a modified arrow (Alt+Arrow = channel nav) falls
+  // through instead of being swallowed (#4745 Caveling re-review).
+  useEffect(() => {
+    if (!token || tokenCandidates.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      const action = popupKeyAction(e, tokenCandidates.length, tokenSel);
+      if (!action) return;
+      if (action.type === "dismiss") { setToken(null); return; }
+      if (action.type === "move") {
+        setTokenSel((s) => action.delta === 1
+          ? Math.min(tokenCandidates.length - 1, s + 1)
+          : Math.max(0, s - 1));
+        return;
+      }
+      insertToken(tokenCandidates[action.index]);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, tokenCandidates.join(","), tokenSel]);
+
   // Capture Arrow/Enter/Tab/Escape while the mention popover is open. Capture
   // phase + stopPropagation so the composer's send handler never sees them.
+  // Routing lives in popupKeyAction so a modified arrow (Alt+Arrow = channel
+  // nav) falls through instead of being swallowed (#4745 Caveling re-review).
   useEffect(() => {
     if (!mention || mentionCandidates.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setMention(null); return; }
-      if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); setMentionSel((s) => Math.min(mentionCandidates.length - 1, s + 1)); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); setMentionSel((s) => Math.max(0, s - 1)); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); insertMention(mentionCandidates[mentionSel]); }
+      const action = popupKeyAction(e, mentionCandidates.length, mentionSel);
+      if (!action) return;
+      if (action.type === "dismiss") { setMention(null); return; }
+      if (action.type === "move") {
+        setMentionSel((s) => action.delta === 1
+          ? Math.min(mentionCandidates.length - 1, s + 1)
+          : Math.max(0, s - 1));
+        return;
+      }
+      insertMention(mentionCandidates[action.index]);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
@@ -2361,6 +2845,7 @@ export function MessagesApp({
       selectedChannel={selectedChannel}
       onSelectChannel={handleSelectChannel}
       unread={unread}
+      mentions={mentions}
       nowMs={nowMs}
       liveAgents={liveAgents}
       archivedAgents={archivedAgents}
@@ -2690,6 +3175,12 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
             onMentionSelChange={setMentionSel}
             onInsertMention={insertMention}
             onDismissMention={() => setMention(null)}
+            token={token}
+            tokenCandidates={tokenCandidates}
+            tokenSel={tokenSel}
+            onTokenSelChange={setTokenSel}
+            onTokenPick={insertToken}
+            onTokenDismiss={() => setToken(null)}
             pendingAttachments={pendingAttachments}
             onRemoveAttachment={(id) => setPendingAttachments((p) => p.filter((x) => x.id !== id))}
             onRetryAttachment={(id) => {
@@ -2704,6 +3195,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
               uploadFileAttachment(id, entry.file);
             }}
             onFileUpload={handleFileUpload}
+            onEditLast={handleEditLast}
             liveAgents={liveAgents}
             archivedAgents={archivedAgents}
             onOpenSettings={handleOpenSettings}
@@ -2814,6 +3306,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
             topic: currentChannel.topic ?? currentChannel.description ?? "",
             members: currentChannel.members ?? [],
             settings: currentChannel.settings ?? {},
+            notification_level: (notificationLevels[currentChannel.id] as never) ?? undefined,
           }}
           knownAgents={liveAgents.map((a) => ({ name: a.name }))}
           onClose={() => setShowSettings(false)}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { answerProvenance } from "@/lib/decision-answer-provenance";
 import {
   Inbox,
   Sparkles,
@@ -36,6 +37,7 @@ interface DecisionOption {
 interface DecisionAnswer {
   value: string | string[];
   answered_by?: string;
+  reported_by?: string;
   answered_at?: number;
   source?: string;
   other_value?: string | null;
@@ -635,6 +637,9 @@ function AnsweredCard({ decision }: { decision: Decision }) {
           <span className="text-shell-text-secondary">
             {decision.status === "superseded" ? "Superseded" : answerLabel(decision)}
           </span>
+          {decision.status === "answered" && decision.answer?.source === "mirrored_from_chat" && (
+            <span className="text-xs text-shell-text-tertiary">{answerProvenance(decision.answer)}</span>
+          )}
         </div>
       )}
       {notes.length > 0 && (

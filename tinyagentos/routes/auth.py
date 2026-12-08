@@ -12155,13 +12155,30 @@ _CONSOLE_LOCKED: bool = True
 #: bumped by one only on a transition unlocked -> locked (see the setter).
 _CONSOLE_SESSION: int = int(time.time())
 
+#: Wall-clock time of the last console unlock (0.0 when never unlocked since
+#: the controller started). Set only by ``_set_console_locked`` on a real
+#: console unlock, so device-link answers can require a FRESH unlock.
+_CONSOLE_UNLOCKED_AT: float = 0.0
+
+
+def console_lock_snapshot() -> tuple[bool, int, float]:
+    """``(locked, lock_session, unlocked_at)`` of this handset's own screen.
+
+    The one place the device-link answer path reads lock state from. It is
+    never taken from a request: only a console PIN, swipe or password unlock
+    moves it.
+    """
+    return bool(_CONSOLE_LOCKED), int(_CONSOLE_SESSION), float(_CONSOLE_UNLOCKED_AT)
+
 
 def _set_console_locked(request: Request, locked: bool) -> None:
     """Record a lock/unlock, but only when it came from the console itself."""
-    global _CONSOLE_LOCKED, _CONSOLE_SESSION
+    global _CONSOLE_LOCKED, _CONSOLE_SESSION, _CONSOLE_UNLOCKED_AT
     if _request_is_console(request):
         if locked and not _CONSOLE_LOCKED:
             _CONSOLE_SESSION += 1
+        if not locked:
+            _CONSOLE_UNLOCKED_AT = time.time()
         _CONSOLE_LOCKED = locked
         if locked:
             # Locked means no session signed in at this screen survives, whoever
@@ -12169,6 +12186,20 @@ def _set_console_locked(request: Request, locked: bool) -> None:
             auth_mgr = getattr(request.app.state, "auth", None)
             if auth_mgr is not None:
                 auth_mgr.revoke_console_sessions()
+    _stamp_signin_unlock(request, locked)
+
+
+def _stamp_signin_unlock(request: Request, locked: bool) -> None:
+    """A successful credential sign-in while the screen is unlocked is a fresh unlock.
+
+    Every sign-in path calls ``_set_console_locked(request, False)``; when that
+    request is not the console itself the lock state is left alone, but the
+    unlock time must still move so answers from an already-unlocked desktop
+    are not refused as stale.
+    """
+    global _CONSOLE_UNLOCKED_AT
+    if not locked and not _CONSOLE_LOCKED:
+        _CONSOLE_UNLOCKED_AT = time.time()
 
 
 @router.get("/lock-state")
@@ -13513,6 +13544,12 @@ async def auth_setup(request: Request):
     Form body: legacy single-password setup (kept for backward compat).
     """
     auth_mgr = request.app.state.auth
+    from tinyagentos.auth_context import is_cross_site_post
+
+    # Both body shapes: a page on another site must not create the first
+    # account, whichever content type it sends.
+    if is_cross_site_post(request):
+        return JSONResponse({"error": "cross-site request refused"}, status_code=403)
 
     content_type = request.headers.get("content-type", "")
     user_agent = request.headers.get("user-agent", "")
@@ -13567,7 +13604,7 @@ async def auth_setup(request: Request):
             resp.set_cookie("taos_session", token, httponly=True, samesite="strict")
         return resp
 
-    # Form-encoded path — used by the no-JS HTML setup page.
+    # Form-encoded path, used by the no-JS HTML setup page.
     if auth_mgr.is_configured():
         return RedirectResponse("/auth/login", status_code=303)
     form = await request.form()
