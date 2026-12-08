@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import {
   patchChannel, addChannelMember, removeChannelMember, muteAgent, unmuteAgent,
 } from "@/lib/channel-admin-api";
+import {
+  NOTIFICATION_LEVELS, setNotificationLevel, type NotificationLevel,
+} from "@/lib/chat-notification-api";
 
 type Channel = {
   id: string;
@@ -16,6 +19,14 @@ type Channel = {
     muted?: string[];
     ephemeral_ttl_seconds?: number | null;
   };
+  /** Per-user notification level for this channel (taOStalk P1b); unset = 'all'. */
+  notification_level?: NotificationLevel;
+};
+
+const LEVEL_LABELS: Record<NotificationLevel, string> = {
+  all: "All messages",
+  mentions: "Mentions only",
+  muted: "Mute channel",
 };
 
 type KnownAgent = { name: string };
@@ -34,6 +45,7 @@ export function ChannelSettingsPanel({
   const [hops, setHops] = useState(channel.settings.max_hops ?? 3);
   const [cooldown, setCooldown] = useState(channel.settings.cooldown_seconds ?? 5);
   const [ephemeralTtl, setEphemeralTtl] = useState<number | null>(channel.settings.ephemeral_ttl_seconds ?? null);
+  const [level, setLevel] = useState<NotificationLevel>(channel.notification_level ?? "all");
   const [err, setErr] = useState<string | null>(null);
 
   // Keep local state in sync if the parent pushes an updated channel
@@ -44,12 +56,27 @@ export function ChannelSettingsPanel({
     setHops(channel.settings.max_hops ?? 3);
     setCooldown(channel.settings.cooldown_seconds ?? 5);
     setEphemeralTtl(channel.settings.ephemeral_ttl_seconds ?? null);
+    setLevel(channel.notification_level ?? "all");
   }, [channel]);
 
   const apply = async (patch: Parameters<typeof patchChannel>[1], rollback: () => void) => {
     setErr(null);
     try { await patchChannel(channel.id, patch); onChanged(); }
     catch (e) { rollback(); setErr(e instanceof Error ? e.message : "failed"); }
+  };
+
+  const applyLevel = async (next: NotificationLevel) => {
+    setErr(null);
+    const prev = level;
+    setLevel(next);
+    try {
+      await setNotificationLevel(channel.id, next);
+      setLevel(next); // sync local state before notifying the parent
+      onChanged();
+    } catch (e) {
+      setLevel(prev);
+      setErr(e instanceof Error ? e.message : "failed");
+    }
   };
 
   const members = channel.members || [];
@@ -96,6 +123,30 @@ export function ChannelSettingsPanel({
           </label>
           <div className="text-[11px] text-shell-text-tertiary">
             Type: <span className="uppercase tracking-wide">{channel.type}</span>
+          </div>
+        </section>
+
+        <section aria-label="Notifications" className="flex flex-col gap-2">
+          <h3 className="text-xs uppercase tracking-wider text-shell-text-tertiary">Notifications</h3>
+          <div className="flex flex-col gap-1" role="group" aria-label="Notification level">
+            {NOTIFICATION_LEVELS.map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                aria-pressed={level === lvl}
+                onClick={() => applyLevel(lvl)}
+                className={`px-2 py-1.5 rounded text-xs text-left ${
+                  level === lvl
+                    ? "bg-accent/30 text-accent"
+                    : "bg-shell-surface text-shell-text-secondary hover:bg-shell-surface-hover"
+                }`}
+              >
+                {LEVEL_LABELS[lvl]}
+              </button>
+            ))}
+          </div>
+          <div className="text-[11px] text-shell-text-tertiary">
+            Controls browser notifications and badge emphasis for this channel.
           </div>
         </section>
 
