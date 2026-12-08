@@ -23,11 +23,11 @@ const noopHandlers = {
 };
 
 describe("MobileTaskModal", () => {
-  it("renders all five sections in order", () => {
+  it("renders all six sections in order", () => {
     render(<MobileTaskModal task={baseTask} {...noopHandlers} />);
     const sections = screen.getAllByRole("region");
     const labels = sections.map((s) => s.getAttribute("aria-label"));
-    expect(labels).toEqual(["Hero", "Metadata", "SubTasks", "Relationships", "Activity"]);
+    expect(labels).toEqual(["Hero", "Metadata", "SubTasks", "Relationships", "History", "Activity"]);
   });
 
   it("calls onClose when the close button is tapped", () => {

@@ -707,6 +707,10 @@ class AddRelIn(_TaskRequestModelMixin, BaseModel):
     kind: str
 
 
+class RevertIn(_TaskRequestModelMixin, BaseModel):
+    event_id: str
+
+
 # ---------------------------------------------------------------------------
 # Task route helpers
 # ---------------------------------------------------------------------------
@@ -984,7 +988,7 @@ async def create_task(
     )
     if isinstance(actor_or_err, JSONResponse):
         return actor_or_err
-    actor_id, _is_agent, _project = actor_or_err
+    actor_id, is_agent, _project = actor_or_err
     if payload.parent_task_id is not None:
         parent = await store.get_task(payload.parent_task_id)
         if parent is None or parent["project_id"] != project_id:
@@ -1004,6 +1008,7 @@ async def create_task(
         parent_task_id=payload.parent_task_id,
         element_id=element_id,
         created_by=actor_id,
+        actor_kind="agent" if is_agent else "human",
     )
     _beads_mark_dirty(request, project_id)
     await pstore.log_activity(project_id, actor_id, "task.created", {"task_id": t["id"], "title": t["title"]})
@@ -1314,7 +1319,11 @@ async def update_task(
                 return el_check
             update_fields["element_id"] = payload.element_id
 
-    await store.update_task(task_id, **update_fields)
+    await store.update_task(
+        task_id, **update_fields,
+        actor=actor_id,
+        actor_kind="agent" if is_agent else "human",
+    )
     _beads_mark_dirty(request, project_id)
     return await store.get_task(task_id)
 
@@ -1338,7 +1347,7 @@ async def claim_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    ok = await store.claim_task(task_id, claimer_id)
+    ok = await store.claim_task(task_id, claimer_id, actor_kind="agent" if is_agent else "human")
     if not ok:
         # Distinguish "task taken by someone else" from "you already hold an
         # active task" so the agent knows to finish or release it first.
@@ -1389,7 +1398,7 @@ async def mark_task_claimable(
     auth = await _authorize_project_lead(request, pstore, project_id)
     if isinstance(auth, JSONResponse):
         return auth
-    actor_id, _is_agent, _project = auth
+    actor_id, is_agent, _project = auth
     store = request.app.state.project_task_store
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
@@ -1403,7 +1412,7 @@ async def mark_task_claimable(
         labels = [lbl for lbl in labels if lbl not in ("claimable", "fleet:claimable")]
     else:
         return await store.get_task(task_id)  # already in the requested state
-    await store.update_task(task_id, labels=labels)
+    await store.update_task(task_id, labels=labels, actor=actor_id, actor_kind="agent" if is_agent else "human")
     _beads_mark_dirty(request, project_id)
     await pstore.log_activity(
         project_id, actor_id, "task.claimable", {"task_id": task_id, "claimable": payload.claimable}
@@ -1439,7 +1448,7 @@ async def release_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    ok = await store.release_task(task_id, releaser_id, strike=payload.strike)
+    ok = await store.release_task(task_id, releaser_id, strike=payload.strike, actor_kind="agent" if is_agent else "human")
     if not ok:
         return JSONResponse({"error": "not claimed by releaser"}, status_code=409)
     _beads_mark_dirty(request, project_id)
@@ -1480,7 +1489,7 @@ async def close_task(
             {"error": "only the card's author, the project lead, owner or an admin may close an unclaimed card"},
             status_code=403,
         )
-    ok = await store.close_task(task_id, closed_by=closed_by, reason=payload.reason, force=force)
+    ok = await store.close_task(task_id, closed_by=closed_by, reason=payload.reason, force=force, actor_kind="agent" if is_agent else "human")
     if not ok:
         if existing.get("claimed_by") and existing["claimed_by"] != closed_by:
             return JSONResponse({"error": "not claimed by you"}, status_code=409)
@@ -1524,7 +1533,7 @@ async def reopen_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    ok = await store.reopen_task(task_id, reopened_by=actor)
+    ok = await store.reopen_task(task_id, reopened_by=actor, actor_kind="agent" if is_agent else "human")
     if not ok:
         return JSONResponse({"error": "task is not closed"}, status_code=409)
     _beads_mark_dirty(request, project_id)
@@ -1556,12 +1565,12 @@ async def unquarantine_task(
     auth = await _authorize_project_lead(request, pstore, project_id)
     if isinstance(auth, JSONResponse):
         return auth
-    actor_id, _is_agent, _project = auth
+    actor_id, is_agent, _project = auth
     store = request.app.state.project_task_store
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    ok = await store.unquarantine_task(task_id, actor_id)
+    ok = await store.unquarantine_task(task_id, actor_id, actor_kind="agent" if is_agent else "human")
     if not ok:
         return JSONResponse({"error": "task is not quarantined"}, status_code=409)
     _beads_mark_dirty(request, project_id)
@@ -1658,6 +1667,7 @@ async def add_relationship(
             to_task_id=payload.to_task_id,
             kind=payload.kind,
             created_by=user.user_id,
+            actor_kind="human",
         )
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
@@ -1775,6 +1785,7 @@ async def add_comment(
             author_id=author_id,
             body=payload.body,
             replies_to_comment_id=payload.replies_to_comment_id,
+            actor_kind="agent" if is_agent else "human",
         )
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
@@ -1814,6 +1825,100 @@ async def list_relationships(
     if isinstance(guard, JSONResponse):
         return guard
     return {"items": await store.list_relationships(task_id, direction=direction)}
+
+
+@router.get("/api/projects/{project_id}/tasks/{task_id}/history")
+async def list_task_history(
+    project_id: str,
+    task_id: str,
+    request: Request,
+):
+    """The task's append-only history, newest first (tsk-jn37rt).
+
+    Members only: authorized exactly like GET comments (session owner/admin
+    or an agent holding ``project_tasks`` bound to this project), with the
+    existence-hiding 404 for anyone else.
+    """
+    pstore = request.app.state.project_store
+    auth = await _authorize_task_actor(request, pstore, project_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    store = request.app.state.project_task_store
+    guard = await _require_task_in_project(store, project_id, task_id)
+    if isinstance(guard, JSONResponse):
+        return guard
+    items = await store.list_history(task_id)
+    # Expose the parsed payloads under clean keys (before/after) so consumers
+    # never re-parse JSON and the wire shape matches the card's table.
+    out = []
+    for e in items:
+        out.append({
+            "id": e["id"],
+            "task_id": e["task_id"],
+            "project_id": e["project_id"],
+            "actor_id": e["actor_id"],
+            "actor_kind": e["actor_kind"],
+            "action": e["action"],
+            "field": e["field"],
+            "before": e.get("before_json"),
+            "after": e.get("after_json"),
+            "ts": e["ts"],
+        })
+    return {"items": out}
+
+
+@router.post("/api/projects/{project_id}/tasks/{task_id}/revert")
+async def revert_task_event(
+    project_id: str,
+    task_id: str,
+    payload: RevertIn,
+    request: Request,
+):
+    """Restore one history event's before value as a NEW event (tsk-jn37rt).
+
+    Authorization: the project owner/admin session, the project LEAD
+    (``lead_member_id``), or the ORIGINAL actor of the event being reverted.
+    Anyone else gets a 403. The revert itself is recorded (action
+    ``task.reverted``, actor = the reverter, ``reverts`` = the event id), so
+    the history stays append-only.
+    """
+    pstore = request.app.state.project_store
+    auth = await _authorize_task_actor(request, pstore, project_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    actor_id, is_agent, project = auth
+    store = request.app.state.project_task_store
+    guard = await _require_task_in_project(store, project_id, task_id)
+    if isinstance(guard, JSONResponse):
+        return guard
+    # Fetch the event to authorise against it: owner/lead always pass; a plain
+    # actor may only revert their OWN event.
+    history = await store.list_history(task_id)
+    event = next((e for e in history if e["id"] == payload.event_id), None)
+    if event is None:
+        return JSONResponse({"error": "event not found"}, status_code=404)
+    is_owner_or_admin = not is_agent  # _authorize_task_actor session path = owner/admin
+    is_lead = project.get("lead_member_id") == actor_id
+    is_original_actor = event.get("actor_id") == actor_id
+    if not (is_owner_or_admin or is_lead or is_original_actor):
+        return JSONResponse(
+            {"error": "only the owner, the project lead, or the original actor may revert"},
+            status_code=403,
+        )
+    try:
+        new_event = await store.revert_event(
+            task_id, payload.event_id, actor_id,
+            actor_kind="agent" if is_agent else "human",
+        )
+    except ValueError as e:
+        # Unknown event -> 404; a non-revertable event (comment, relationship,
+        # lifecycle transition) -> 409: the request is well-formed but the
+        # state cannot honour it.
+        msg = str(e)
+        code = 409 if "not revertable" in msg else 400
+        return JSONResponse({"error": msg}, status_code=code)
+    _beads_mark_dirty(request, project_id)
+    return new_event
 
 
 @router.get("/api/projects/{project_id}/activity")

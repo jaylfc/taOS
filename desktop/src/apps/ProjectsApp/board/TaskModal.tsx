@@ -6,6 +6,7 @@ import { MetadataPane } from "./modal/MetadataPane";
 import { SubTasks } from "./modal/SubTasks";
 import { Relationships } from "./modal/Relationships";
 import { Activity } from "./modal/Activity";
+import { History } from "./modal/History";
 import { projectsApi } from "../../../lib/projects";
 import type { Task } from "./types";
 import { useIsMobile } from "../../../hooks/use-is-mobile";
@@ -121,6 +122,7 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
         }
         subtasksSlot={<SubTasks all={allTasks} parentId={task.id} />}
         relationshipsSlot={<Relationships projectId={projectId} taskId={task.id} />}
+        historySlot={<History projectId={projectId} taskId={task.id} />}
         activitySlot={<Activity projectId={projectId} taskId={task.id} currentUserId={currentUserId} />}
       />
     );
@@ -145,6 +147,7 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
                 {task.body && <p className={styles.bodyText}>{task.body}</p>}
                 <SubTasks all={allTasks} parentId={task.id} />
                 <Relationships projectId={projectId} taskId={task.id} />
+                <History projectId={projectId} taskId={task.id} />
                 <Activity projectId={projectId} taskId={task.id} currentUserId={currentUserId} />
               </main>
               <MetadataPane

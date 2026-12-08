@@ -718,15 +718,24 @@ async def test_park_closed_task_is_noop(store):
 
 @pytest.mark.asyncio
 async def test_create_task_retries_on_id_collision(store, monkeypatch):
-    """new_id collision must be retried, not surfaced as IntegrityError."""
+    """new_id collision must be retried, not surfaced as IntegrityError.
+
+    tsk-jn37rt note: create_task now also allocates a ``task_events`` id, so
+    the collision fake is scoped to ``tsk`` ids only -- otherwise the event
+    id would consume the collision budget and the retry assertion would go
+    vacuous (the event insert would absorb the collision).
+    """
     import tinyagentos.projects.task_store as task_store_mod
 
+    real_new_id = task_store_mod.new_id
     call_count = 0
     duplicate_id = "tsk-collision"
     fresh_id = "tsk-fresh"
 
     def fake_new_id(prefix):
         nonlocal call_count
+        if prefix != "tsk":
+            return real_new_id(prefix)
         call_count += 1
         if call_count <= 2:
             return duplicate_id
