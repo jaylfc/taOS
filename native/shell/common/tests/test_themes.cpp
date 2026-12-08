@@ -138,6 +138,21 @@ private slots:
             for (const QString &v : d.variants) QCOMPARE(d.swatches.value(v).size(), 3);
         }
     }
+    // Review blocker A (#4730): graphite-ice dark raised must match the charcoal-slate
+    // ramp (#2A2E37), not the old near-black #1A1A1C. Pins the ice theme's raised token
+    // so a future edit cannot silently drop it back below the surface luminance.
+    void graphiteIceDarkRaisedMatchesRamp() {
+        TestHome h;
+        ThemeCatalog c;
+        c.scan(ThemeCatalog::standardDirs(true));
+        const ThemeDef *ice = c.find("graphite-ice");
+        QVERIFY(ice);
+        const TokenSet &d = ice->colors.value("dark");
+        QCOMPARE(d[ThemeTokens::Raised].name().toUpper(), QStringLiteral("#2A2E37"));
+        // Raised must sit above surface in luminance (the ramp invariant the card names).
+        QVERIFY2(Contrast::luminance(d[ThemeTokens::Raised]) > Contrast::luminance(d[ThemeTokens::Surface]),
+                 "graphite-ice dark raised must be lighter than surface");
+    }
     void warmWarningIsNotTheAccent() {
         TestHome h;
         ThemeCatalog c;
@@ -227,12 +242,12 @@ private slots:
         QCOMPARE(t.raised().name().toUpper(), QStringLiteral("#2A2E37"));
         QCOMPARE(t.text().name().toUpper(), QStringLiteral("#ECEEF2"));
         QCOMPARE(t.textSecondary().name().toUpper(), QStringLiteral("#A6ACB8"));
-        QCOMPARE(t.textTertiary().name().toUpper(), QStringLiteral("#89909E"));
+        QCOMPARE(t.textTertiary().name().toUpper(), QStringLiteral("#A0A7B5"));
         QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#6EA8FE"));
         QCOMPARE(t.accentText().name().toUpper(), QStringLiteral("#111318"));
         QCOMPARE(t.ok().name().toUpper(), QStringLiteral("#62C58E"));
         QCOMPARE(t.warning().name().toUpper(), QStringLiteral("#E2B15B"));
-        QCOMPARE(t.danger().name().toUpper(), QStringLiteral("#EB7B73"));
+        QCOMPARE(t.danger().name().toUpper(), QStringLiteral("#E0786F"));
         QCOMPARE(t.barBackground().alpha(), 184);
         QVERIFY(t.apply(*c.find("graphite"), "dark", false));  // same again: nothing happens
         QCOMPARE(spy.count(), 1);
