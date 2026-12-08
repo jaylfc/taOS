@@ -52,6 +52,10 @@ class KiloBridge:
             self._sessions,
             lambda: self._kilo.ensure_session(title=f"taOS-{self._cfg.agent_name}"))
 
+    async def _session_for(self, conversation_id: str) -> str:
+        """Kilo session for a taOS conversation, created on first use."""
+        return await self._session_map.for_conversation(conversation_id)
+
     # ---------------------------------------------------------------- replies
 
     def _mark_seen(self, msg_id: str) -> None:
@@ -84,7 +88,7 @@ class KiloBridge:
         async with self._conversations.held(conversation_id):
             await self._taos.post_thinking(channel, "start", evt.get("channel_id"))
             try:
-                session_id = await self._session_map.for_conversation(conversation_id)
+                session_id = await self._session_for(conversation_id)
                 state = {"session_id": session_id, "text": "", "done": False}
 
                 async def _run_turn() -> None:
