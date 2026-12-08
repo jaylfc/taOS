@@ -188,8 +188,8 @@ FRAMEWORKS: dict[str, dict] = {
              "icon": "diagnostic", "requires_capability": "agent.terminal"},
         ],
     },
-    "agent_zero": {
-        "id": "agent_zero",
+    "agent-zero": {
+        "id": "agent-zero",
         "name": "Agent Zero",
         "description": "Proxies messages to the Agent Zero HTTP API (agent0ai/agent-zero)",
         "verification_status": "experimental",

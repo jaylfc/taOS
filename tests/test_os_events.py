@@ -433,3 +433,145 @@ async def test_blank_kinds_parameter_delivers_every_kind(qs):
 
     assert lines, f"blank kinds ({qs!r}) delivered nothing"
     assert json.loads(lines[0][5:].strip())["kind"] == "anything.at.all"
+
+
+@pytest.mark.asyncio
+async def test_stream_frame_carries_project_id_but_not_payload():
+    """tsk-yh36f7: a projects.task.changed frame lifts project_id, never the payload."""
+    app = _make_app()
+    bus: EventBus = app.state.event_bus
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "headers": [(b"accept", b"text/event-stream")],
+        "scheme": "http",
+        "path": "/api/os/events",
+        "raw_path": b"/api/os/events?kinds=projects.task.changed",
+        "query_string": b"kinds=projects.task.changed",
+        "server": ("testserver", 80),
+        "client": ("127.0.0.1", 1234),
+        "root_path": "",
+        "state": State(),
+    }
+    scope["state"].user_id = "test-user"
+    scope["state"].is_admin = False
+
+    lines: list[str] = []
+    done = asyncio.Event()
+
+    async def receive():
+        await done.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            for line in message.get("body", b"").decode().split("\n"):
+                s = line.rstrip("\r")
+                if s.startswith("data:"):
+                    lines.append(s)
+                    done.set()
+
+    task = asyncio.create_task(app(scope, receive, send))
+    await asyncio.sleep(0.2)
+
+    # The task store bridge publishes project_id + task_id + change in the
+    # payload; only the project_id scalar must reach the wire. _make_app's
+    # auth middleware pins request.state.user_id to "test-user", so the route
+    # subscribes to user:test-user -- publish there (per-user channel, which is
+    # also what makes this a real per-project entitlement delivery).
+    await bus.publish_to(
+        "user:test-user",
+        SystemEvent(
+            kind="projects.task.changed",
+            source="projects",
+            targets=["user:test-user"],
+            payload={"project_id": "prj-abc", "task_id": "tsk-xyz", "change": "task.created",
+                     "task": {"id": "tsk-xyz", "body": "SECRET BODY"}},
+        ),
+    )
+
+    try:
+        await asyncio.wait_for(done.wait(), timeout=3.0)
+    finally:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    assert lines, "no data: line received"
+    frame = json.loads(lines[0][5:].strip())
+    assert frame["kind"] == "projects.task.changed"
+    assert frame["project_id"] == "prj-abc"
+    # The payload (and the secret task body) must NEVER be on the wire.
+    assert "payload" not in frame
+    assert "task" not in frame
+    assert "SECRET BODY" not in lines[0]
+
+
+@pytest.mark.asyncio
+async def test_stream_frame_without_project_id_omits_the_field():
+    """A frame whose payload has no project_id must not gain a null field."""
+    app = _make_app()
+    bus: EventBus = app.state.event_bus
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "headers": [(b"accept", b"text/event-stream")],
+        "scheme": "http",
+        "path": "/api/os/events",
+        "raw_path": b"/api/os/events?kinds=agents.status.changed",
+        "query_string": b"kinds=agents.status.changed",
+        "server": ("testserver", 80),
+        "client": ("127.0.0.1", 1234),
+        "root_path": "",
+        "state": State(),
+    }
+    scope["state"].user_id = "user-1"
+    scope["state"].is_admin = False
+
+    lines: list[str] = []
+    done = asyncio.Event()
+
+    async def receive():
+        await done.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            for line in message.get("body", b"").decode().split("\n"):
+                s = line.rstrip("\r")
+                if s.startswith("data:"):
+                    lines.append(s)
+                    done.set()
+
+    task = asyncio.create_task(app(scope, receive, send))
+    await asyncio.sleep(0.2)
+
+    await bus.broadcast(
+        SystemEvent(
+            kind="agents.status.changed",
+            source="system",
+            targets=["broadcast"],
+            payload={"agent_id": "agent-1"},
+        )
+    )
+
+    try:
+        await asyncio.wait_for(done.wait(), timeout=3.0)
+    finally:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    assert lines, "no data: line received"
+    frame = json.loads(lines[0][5:].strip())
+    assert "project_id" not in frame

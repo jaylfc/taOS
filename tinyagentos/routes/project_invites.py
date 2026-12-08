@@ -13,7 +13,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from tinyagentos.agent_registry_store import _slugify, agent_slug_or_fallback
+from tinyagentos.agent_registry_store import (
+    _RESERVED_PREFIXES,
+    _check_reserved_prefix,
+    _slugify,
+    agent_slug_or_fallback,
+)
 from tinyagentos.auth_context import (
     CurrentUser,
     current_user,
@@ -103,18 +108,42 @@ class RedeemInviteIn(BaseModel):
 _PROJECT_SCOPED = {"project_tasks", "project_tasks_create", "project_tasks_update", "canvas_read", "canvas_write", "notifications_write"}
 
 
+def _strip_reserved_project_prefix(slug: str) -> str:
+    """Drop a leading reserved canonical-id prefix from *slug*.
+
+    A project slug (or OS alias) that is, or starts with, a reserved prefix
+    (``taos-``, ``user-``, ``human-``, ``admin-``) cannot be a handle
+    component: the registry refuses to register the identity with
+    "resolves to reserved prefix". Strip the prefix so project ``taos`` yields
+    ``<harness>-<label>`` instead of ``taos-<harness>-<label>``. A slug that
+    carries no reserved prefix is returned unchanged.
+    """
+    for prefix in _RESERVED_PREFIXES:
+        bare = prefix.rstrip("-")
+        if slug == bare:
+            return ""
+        if slug.startswith(prefix):
+            return slug[len(prefix):]
+    return slug
+
+
 def _derive_handle(project_slug: str, harness: str, label: str | None) -> str:
     """Build the base handle {project_slug}-{harness}[-{label}], slugified.
 
     Each component is slugified independently so an awkward label cannot bleed
     separators into a neighbour; the parts are then joined with single dashes.
 
+    A reserved project-slug prefix is stripped from the slug before joining, so
+    the derived handle can never resolve to a reserved prefix because of the
+    project alone: project ``taos`` plus harness ``agy`` plus label ``dev``
+    yields ``agy-dev``, not ``taos-agy-dev``.
+
     Dedup: if the slugified label starts with (or equals) a prefix already in
     the handle, strip that overlap from the label before appending — so
     ``taosmobile`` + ``claude`` + ``taosmobile-dev`` yields
     ``taosmobile-claude-dev``, not ``taosmobile-claude-taosmobile-dev``.
     """
-    slug = _slugify(project_slug)
+    slug = _strip_reserved_project_prefix(_slugify(project_slug))
     hw = _slugify(harness)
     parts = [slug, hw]
     if label:
@@ -145,7 +174,7 @@ def _derive_os_handle(display_name: str | None, harness: str, label: str | None)
     and an unslugifiable one, and ``agent_slug_or_fallback`` guarantees the
     result is never the empty handle."""
     alias = (display_name or "").strip()
-    base = _slugify(alias) if alias else _slugify(harness)
+    base = _strip_reserved_project_prefix(_slugify(alias)) if alias else _strip_reserved_project_prefix(_slugify(harness))
     # An alias that is present but unslugifiable (pure emoji/punctuation) must
     # still fall back to the harness here, not just when parts joins to "":
     # a slugifiable label would otherwise make the joined string non-empty on
@@ -1403,6 +1432,14 @@ async def redeem_invite(request: Request, body: RedeemInviteIn):
 
     handle = _derive_handle(project.get("slug") or invite["project_id"], body.harness, body.label)
     handle = await _dedupe_handle(request, handle)
+    # A derived handle that still resolves to a reserved prefix (harness or
+    # label carrying one) can never be registered: reject at redeem with a
+    # clear 400 instead of failing at approve.
+    try:
+        _check_reserved_prefix(handle, handle)
+    except ValueError as exc:
+        await store.rollback_to_pending(body.invite_id)
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
     # Build a CreateAuthRequest-shaped record reusing the consent store's
     # create() so the downstream approve helper consumes a normal record.
@@ -1502,8 +1539,24 @@ async def _redeem_os_level(request: Request, body: RedeemInviteIn, invite: dict,
     sponsor_contact_id = invite_metadata.get("sponsor_contact_id") if isinstance(invite_metadata, dict) else None
 
     display_name = invite.get("display_name")
+    # A reserved alias would fail the registry's reserved-prefix check on the
+    # source name at register time, not just on the handle: strip the prefix
+    # so the redeem yields a safe identity instead of failing at approve.
+    if display_name is not None:
+        try:
+            _check_reserved_prefix(_slugify(display_name), display_name)
+        except ValueError:
+            display_name = _strip_reserved_project_prefix(_slugify(display_name)) or None
     handle = _derive_os_handle(display_name, body.harness, body.label)
     handle = await _dedupe_handle(request, handle)
+    # A derived handle that still resolves to a reserved prefix can never be
+    # registered: reject at redeem with a clear 400 instead of failing at
+    # approve.
+    try:
+        _check_reserved_prefix(handle, handle)
+    except ValueError as exc:
+        await store.rollback_to_pending(body.invite_id)
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
     from tinyagentos.routes.agent_auth_requests import approve_request_record
 

@@ -40,6 +40,7 @@
   --color-accent-line: rgba(139, 146, 163, 0.38);
   --color-accent-strong: #c3c8d4;
   --color-unread: #5b8def;
+  --color-mention: #d97706;
   --color-bubble-self: rgba(139, 146, 163, 0.14);
 
   /* Dock + top bar — neutral graphite frosted chrome */
@@ -184,6 +185,7 @@
   --color-accent-line: rgba(107, 114, 128, 0.34);
   --color-accent-strong: #4b5160;
   --color-unread: #3b6fd4;
+  --color-mention: #b45309;
   --color-bubble-self: rgba(107, 114, 128, 0.12);
   /* App-type indicator: the dark values above are saturated and would read
      as a coloured smudge on the light graphite background, so the light

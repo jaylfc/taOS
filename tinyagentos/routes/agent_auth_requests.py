@@ -760,7 +760,9 @@ async def get_auth_request_status(request: Request, request_id: str):
 
     No authentication required — the opaque request_id acts as a capability.
     Returns {status} on pending/refused, and additionally {canonical_id, token}
-    once the request is accepted.
+    once the request is accepted. The token is handed over on the FIRST
+    successful poll only: it is cleared from the store as it is returned, so
+    every later poll gets status + canonical_id and no token.
     """
     store = _get_auth_requests_store(request)
     record = await store.get(request_id)
@@ -773,11 +775,13 @@ async def get_auth_request_status(request: Request, request_id: str):
     result["human_duration"] = _human_duration(record.get("duration_secs"))
     if record["status"] == "accepted":
         result["canonical_id"] = record["canonical_id"]
-        result["token"] = record["token"]
-        # The token is handed over here, so the storage rule travels with it --
-        # this is the last moment the holder can be told, and the token is not
-        # retrievable afterwards.
-        result["storage_guidance"] = TOKEN_STORAGE_GUIDANCE
+        token = await store.claim_token(request_id)
+        if token is not None:
+            result["token"] = token
+            # The token is handed over here, so the storage rule travels with
+            # it -- this is the last moment the holder can be told, and the
+            # token is not retrievable afterwards.
+            result["storage_guidance"] = TOKEN_STORAGE_GUIDANCE
     return result
 
 
