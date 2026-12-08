@@ -1,6 +1,6 @@
 # taOS native client
 
-A Cargo workspace for the native (Rust) side of taOS. It holds seven crates.
+A Cargo workspace for the native (Rust) side of taOS. It holds eight crates.
 
 | Crate | What it is |
 |---|---|
@@ -11,6 +11,7 @@ A Cargo workspace for the native (Rust) side of taOS. It holds seven crates.
 | `taos-cast` | Casts the desktop to a TV (AirPlay through tvpipe) and always puts the monitor back. See [`cast/README.md`](cast/README.md). |
 | `taos-mesh` | The mesh radio engine: Meshtastic and MeshCore drivers, radio identities, grants, local API and CLI. |
 | `taos-firmware` | Firmware library and guarded flasher for the mesh boards. See [`firmware/README.md`](firmware/README.md). |
+| `taos-restore` | Session snapshot and restore engine and CLI. Continuous atomic snapshots (0600 files in a 0700 directory, last 10 kept), restore by catalogue reference only with placement by activation token, a redacted locked restore report, and the `taos-app-state` resume value. See [`restore/README.md`](restore/README.md). |
 
 The Qt (QML + C++) layer on top is in [`qt/`](qt/README.md); the fake controller
 the tests use is `testing/fake_controller.py`.
