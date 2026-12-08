@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 import pytest_asyncio
 
@@ -738,3 +740,99 @@ async def test_create_task_retries_on_id_collision(store, monkeypatch):
     t2 = await store.create_task(project_id="p", title="T2", created_by="u")
     assert t2["id"] == fresh_id
     assert call_count == 3
+
+
+# ---------------------------------------------------------------------------
+# tsk-yh36f7 (S2 producer side): a task mutation must surface on the OS-level
+# event bus as a projects.task.changed frame carrying project_id, scoped to the
+# project owner's channel. Before this the task store only talked to the
+# per-project ProjectEventBroker, so /api/os/events never saw task changes.
+# ---------------------------------------------------------------------------
+
+from tinyagentos.events.bus import EventBus  # noqa: E402
+
+
+class _OwnerProjectStore:
+    """Minimal project store: get_project returns owner user_id (entitlement key)."""
+
+    def __init__(self, owners: dict):
+        self._owners = owners
+
+    async def get_project(self, project_id: str):
+        owner = self._owners.get(project_id)
+        if owner is None:
+            return None
+        return {"id": project_id, "user_id": owner}
+
+
+@pytest_asyncio.fixture
+async def store_with_bus(tmp_path):
+    bus = EventBus()
+    owners = _OwnerProjectStore({"prj-owner": "user-owner"})
+    s = ProjectTaskStore(
+        tmp_path / "tasks.db", broker=ProjectEventBroker(), project_store=owners,
+        event_bus=bus,
+    )
+    await s.init()
+    yield s, bus
+    await s.close()
+
+
+@pytest.mark.asyncio
+async def test_task_mutation_publishes_os_event_with_project_id(store_with_bus):
+    """A created task emits projects.task.changed with project_id on the owner channel."""
+    store, bus = store_with_bus
+    q = await bus.subscribe("user:user-owner")
+
+    task = await store.create_task(
+        project_id="prj-owner", title="Live window", created_by="user-owner",
+    )
+
+    # Drain whatever the broker/tx produced; the OS frame must arrive on the bus.
+    ev = None
+    for _ in range(20):
+        try:
+            candidate = q.get_nowait()
+        except asyncio.QueueEmpty:
+            break
+        if candidate.kind == "projects.task.changed":
+            ev = candidate
+            break
+    assert ev is not None, "no projects.task.changed frame reached the owner channel"
+    assert ev.payload.get("project_id") == "prj-owner"
+    assert ev.payload.get("task_id") == task["id"]
+    # The frame must NOT carry the task payload (S2 spec: kind + id only).
+    assert "task" not in ev.payload
+    assert ev.targets == ["user:user-owner"]
+
+
+@pytest.mark.asyncio
+async def test_task_mutation_not_published_to_other_users_channel(store_with_bus):
+    """Entitlement: a non-owner's channel must NOT receive the frame."""
+    store, bus = store_with_bus
+    intruder_q = await bus.subscribe("user:user-intruder")
+
+    await store.create_task(
+        project_id="prj-owner", title="Private", created_by="user-owner",
+    )
+
+    kinds = []
+    for _ in range(10):
+        try:
+            kinds.append(intruder_q.get_nowait().kind)
+        except asyncio.QueueEmpty:
+            break
+    assert "projects.task.changed" not in kinds
+
+
+@pytest.mark.asyncio
+async def test_no_event_bus_no_frame_but_broker_still_works(tmp_path):
+    """Without an event_bus the mutation still reaches the per-project broker."""
+    broker = ProjectEventBroker()
+    s = ProjectTaskStore(tmp_path / "tasks.db", broker=broker)
+    await s.init()
+    q = await broker.subscribe("prj-x")
+    await s.create_task(project_id="prj-x", title="T", created_by="u")
+    got = [q.get_nowait().kind for _ in range(5) if not q.empty()]
+    assert any(k.startswith("task.") for k in got)
+    await s.close()

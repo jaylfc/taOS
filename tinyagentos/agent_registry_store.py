@@ -489,8 +489,8 @@ CONTROLLER_ORIGIN = "taos-controller"
 # lifetime is long (30 days) and a token that has just lapsed can still be
 # presented to the refresh route for 14 days to get a new one: a running agent
 # is never stranded by expiry alone, while one that has been gone longer than
-# that has to be re-issued by its owner.  Human tokens are session assertions
-# (no exp).
+# that has to be re-issued by its owner.  Human tokens are short-lived session
+# assertions (see human_assertion.py).
 AGENT_TOKEN_TTL_SECONDS = 30 * 24 * 3600
 AGENT_TOKEN_REFRESH_GRACE_SECONDS = 14 * 24 * 3600
 
@@ -505,6 +505,7 @@ def mint_registry_token(
     principal_type: str = "agent",
     iat: Optional[int] = None,
     exp: Optional[int] = None,
+    aud: Optional[str] = None,
 ) -> str:
     """Return a signed compact EdDSA JWT: <header>.<payload>.<signature> (base64url).
 
@@ -533,7 +534,9 @@ def mint_registry_token(
                       tokens); ``verify_registry_token`` rejects a token past it.
                       Agent tokens also carry one (``iat`` +
                        ``AGENT_TOKEN_TTL_SECONDS`` unless *exp* is given); human
-                       assertions carry none.
+                       assertions carry a short one (see human_assertion.py).
+      aud           - audience, present only when *aud* is given (human
+                      assertions: the configured bus id).
 
     ``iat`` overrides the issuance timestamp (Unix seconds).  Rotation passes
     the identity's new ``token_min_iat`` cutoff here so the replacement token is
@@ -568,6 +571,8 @@ def mint_registry_token(
         exp = claims["iat"] + AGENT_TOKEN_TTL_SECONDS
     if exp is not None:
         claims["exp"] = int(exp)
+    if aud:
+        claims["aud"] = aud
     payload = _b64url_encode(
         json.dumps(claims, separators=(",", ":")).encode()
     )

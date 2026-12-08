@@ -212,6 +212,25 @@ no extra plumbing. The typical flow:
 Before creating, call `list_projects()` to find an existing project. Call
 `list_tasks(project_id)` to review progress or pick the next task instead of guessing.
 
+### Board paging (HTTP API)
+
+The board REST surface pages so a large project does not return everything at
+once:
+
+- `GET /api/projects/{project_id}/tasks` -- optional `status`, `element_id`,
+  `limit`, `before` (a cursor: return tasks updated before this id/timestamp),
+  and `updated_since` (a delta: only tasks updated at/after this float
+  timestamp). Returns `{"items": [...]}`.
+- `GET /api/projects/{project_id}/tasks/counts` -- per-status counts for the
+  board header, optional `status` filter.
+
+Example: poll for changes since your last look with
+`GET /api/projects/{project_id}/tasks?updated_since=1796730000.0&limit=50`.
+
+Note the key split (until tsk-6nqnvy unifies them): project **FILES** routes
+take the project **slug** (`/api/projects/{slug}/files/...`), while **task**
+routes take the project **id** (`/api/projects/{project_id}/tasks`).
+
 ## Files
 
 The Files app (`files`) lets users browse agent workspaces, the user workspace, and

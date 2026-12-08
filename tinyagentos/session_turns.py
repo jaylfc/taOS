@@ -65,26 +65,35 @@ class SessionTurnStore(BaseStore):
             raise ValueError("session_id is required")
         assert self._db is not None
         async with self._lock:
-            if seed is not None:
-                cur = await self._db.execute(
-                    "SELECT 1 FROM session_turns WHERE session_id = ?", (session_id,)
-                )
-                if await cur.fetchone() is None:
-                    existing = int(await seed())
-                    await self._db.execute(
-                        "INSERT OR IGNORE INTO session_turns (session_id, last_index) "
-                        "VALUES (?, ?)",
-                        (session_id, existing - 1),
+
+            async def _work() -> int:
+                assert self._db is not None  # narrowed for the closure
+                if seed is not None:
+                    cur = await self._db.execute(
+                        "SELECT 1 FROM session_turns WHERE session_id = ?", (session_id,)
                     )
-            cur = await self._db.execute(
-                "INSERT INTO session_turns (session_id, last_index) VALUES (?, 0) "
-                "ON CONFLICT(session_id) DO UPDATE SET last_index = last_index + 1 "
-                "RETURNING last_index",
-                (session_id,),
+                    if await cur.fetchone() is None:
+                        existing = int(await seed())
+                        await self._db.execute(
+                            "INSERT OR IGNORE INTO session_turns (session_id, last_index) "
+                            "VALUES (?, ?)",
+                            (session_id, existing - 1),
+                        )
+                cur = await self._db.execute(
+                    "INSERT INTO session_turns (session_id, last_index) VALUES (?, 0) "
+                    "ON CONFLICT(session_id) DO UPDATE SET last_index = last_index + 1 "
+                    "RETURNING last_index",
+                    (session_id,),
+                )
+                row = await cur.fetchone()
+                return int(row[0])
+
+            # BEGIN IMMEDIATE (inside _immediate_write): the allocation must
+            # never hit the deferred read-to-write upgrade that SQLite refuses
+            # with "database is locked" while another connection commits.
+            return await self._immediate_write(
+                _work, what="session_turns.next_turn"
             )
-            row = await cur.fetchone()
-            await self._db.commit()
-        return int(row[0])
 
     async def current_turn(self, session_id: str) -> int | None:
         """Index of the session's latest turn, or None if it has none yet."""

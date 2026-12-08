@@ -269,6 +269,15 @@ async def push_framework_bridge_dir(
     modules = sorted(src_dir.glob("*.py"))
     if not modules:
         raise RuntimeError(f"bridge directory {src_dir} contains no .py modules")
+    # incus file push fails on a missing target directory, and a fresh
+    # container has no /tmp/<framework>_bridge/, so create it first.
+    rc, out = await exec_in_container(
+        container_name, ["mkdir", "-p", f"/tmp/{framework}_bridge"],
+    )
+    if rc != 0:
+        raise RuntimeError(
+            f"Failed to create bridge dir /tmp/{framework}_bridge (rc={rc}): {out[-300:]}"
+        )
     pushed = 0
     for module in modules:
         rc, out = await push_file(
