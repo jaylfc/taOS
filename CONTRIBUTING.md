@@ -351,6 +351,21 @@ is the authoritative check and runs on every PR regardless of local setup or
 
 To add a new rule, edit `docs/doc-gate.toml` -- rules are data, no code changes needed.
 
+### File size gate
+
+`scripts/check_file_size.py` enforces a line-count ratchet for source files
+(`.py`, `.ts`, `.tsx`, `.cpp`, `.h`, `.qml`, `.rs`). Files at or under 500 lines
+are not checked. For files over 500 lines, a PR may not increase the line count
+above the value recorded in `docs/file-size-baseline.json`.
+
+- A changed file that grows past its baselined count fails the gate.
+- A new file over 500 lines fails unless the PR body carries a trailer:
+  `Size-Reviewed: <why>`.
+- Files that shrink should lower their baseline entry. Regenerate the baseline
+  with `python scripts/check_file_size.py --write-baseline`.
+
+The CI job runs on pull requests to `dev` and `native` (`.github/workflows/file-size-gate.yml`).
+
 ---
 
 ## Architecture Overview
