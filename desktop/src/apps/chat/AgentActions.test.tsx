@@ -154,6 +154,44 @@ describe("launchAgentShortcut", () => {
     expect(openWindowSpy).toHaveBeenCalled();
     expect(openWindowSpy.mock.calls[0][0]).toBe("browser");
   });
+
+  it("does not open a phantom window in the standalone chat PWA (defect B)", async () => {
+    // chat-main.tsx mounts ChatStandalone inside AppShell; neither renders a
+    // window host, so openWindow() there creates a window nothing can show.
+    // The standalone surface must deep-link to the desktop shell instead.
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ redirect_url: "http://worker.test/redeem?t=tok-777" })));
+    // jsdom cannot navigate; swap in a plain location object so the product's
+    // `window.location.href = target` lands as a data property we can assert.
+    const originalLocation = window.location;
+    const fakeLocation: { href: string } = { href: "" };
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: fakeLocation,
+    });
+    const { setStandaloneChatHost } = await import("@/lib/standalone-chat");
+    setStandaloneChatHost(true);
+    try {
+      await launchAgentShortcut("kilo", TUI, { isMobile: false, standaloneChatHost: true });
+      expect(openWindowSpy).not.toHaveBeenCalled();
+      expect(fakeLocation.href).toContain("/desktop");
+      expect(fakeLocation.href).toContain("app=terminal");
+    } finally {
+      setStandaloneChatHost(false);
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        writable: true,
+        value: originalLocation,
+      });
+    }
+  });
+
+  it("still opens a window in the full shell when standaloneChatHost is unset (defect B guard)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ redirect_url: "http://worker.test/redeem?t=tok-778" })));
+    await launchAgentShortcut("kilo", TUI, { isMobile: false });
+    expect(openWindowSpy).toHaveBeenCalled();
+    expect(openWindowSpy.mock.calls[0][0]).toBe("terminal");
+  });
 });
 
 /* ------------------------------------------------------------------ */

@@ -19,6 +19,7 @@ import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
 import { useNotificationStore } from "@/stores/notification-store";
 import { deriveTerminalShortcutTarget } from "./shortcut-launch";
+import { isStandaloneChatHost } from "@/lib/standalone-chat";
 
 /** Structural subset of AgentShortcut the helpers read. */
 export type AgentShortcutLike = Pick<AgentShortcut, "idx" | "kind" | "label"> & {
@@ -50,15 +51,32 @@ export function pickTerminalShortcut(
 }
 
 /**
+ * App id the desktop shell opens for a shortcut kind. Terminal kinds share
+ * the Terminal app; dashboards use the browser app.
+ */
+function desktopAppIdForShortcut(kind: string): string {
+  if (kind === "dashboard") return "browser";
+  return "terminal";
+}
+
+/**
  * Open an agent shortcut: dashboards go to the browser app, terminal kinds to
  * the Terminal app after redeeming the one-shot ticket so the PTY socket can
  * authenticate with the taos_shortcut cookie. Mirrors the Agents app's
  * original launch behaviour exactly.
+ *
+ * Standalone chat PWA (defect B): chat-main.tsx renders ChatStandalone with
+ * NO window host, so openWindow() there would create a window nothing shows.
+ * When the surface is the standalone chat (document marked by ChatStandalone,
+ * or the caller passes standaloneChatHost), the launch deep-links to the
+ * desktop shell (`/desktop?app=...`) instead -- the same cross-surface pattern
+ * ChatStandalone's own tab switching uses. The redeem step is skipped there:
+ * the desktop shell's own launch re-derives the target and redeems.
  */
 export async function launchAgentShortcut(
   agentId: string,
   shortcut: AgentShortcutLike,
-  opts: { isMobile: boolean },
+  opts: { isMobile: boolean; standaloneChatHost?: boolean },
 ): Promise<void> {
   const failed = (body: string) =>
     useNotificationStore.getState().addNotification({
@@ -68,6 +86,13 @@ export async function launchAgentShortcut(
       level: "error",
       icon: "terminal",
     });
+
+  const standalone = opts.standaloneChatHost ?? isStandaloneChatHost();
+  if (standalone) {
+    const appId = desktopAppIdForShortcut(shortcut.kind);
+    window.location.href = `/desktop?app=${encodeURIComponent(appId)}`;
+    return;
+  }
 
   const openWindow = useProcessStore.getState().openWindow;
   // On mobile a freshly opened window only shows once it's the active window
