@@ -755,25 +755,41 @@ private slots:
         return QString::fromLatin1(QCryptographicHash::hash(sock.toUtf8(), QCryptographicHash::Sha1).toHex().left(8));
     }
     // the group container as incus lists it, with the given proxy devices (device name -> host socket it connects to)
-    void setDevices(const QMap<QString, QString> &devs)
+    void setDevices(const QMap<QString, QString> &devs, const QString &group = u"default"_s)
     {
         QJsonObject d;
         for (auto it = devs.begin(); it != devs.end(); ++it)
             d[it.key()] = QJsonObject{{u"type"_s, u"proxy"_s}, {u"connect"_s, u"unix:"_s + it.value()}};
-        const QString j = u"[{\"name\":\"user-apps\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"default\",\"user.taos.owner\":\"%1\"},\"devices\":%2}]"_s
-                              .arg(QString::number(::getuid()), QString::fromUtf8(QJsonDocument(d).toJson(QJsonDocument::Compact)));
+        const QString j = u"[{\"name\":\"%2\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"%1\",\"user.taos.owner\":\"%3\"},\"devices\":%4}]"_s
+                              .arg(group, containerForGroup(group), QString::number(::getuid()), QString::fromUtf8(QJsonDocument(d).toJson(QJsonDocument::Compact)));
         writeFile(fakeDir + u"/list.json"_s, j.toUtf8());
     }
     // the same, with the connect path kept exactly as given (a test needs a path under the container's /run)
-    void setDevicesRaw(const QMap<QString, QString> &raw)
+    void setDevicesRaw(const QMap<QString, QString> &raw, const QString &group = u"default"_s)
     {
         QJsonObject d;
         for (auto it = raw.begin(); it != raw.end(); ++it)
             d[it.key()] = QJsonObject{{u"type"_s, u"proxy"_s}, {u"connect"_s, it.value()}};
-        const QString j = u"[{\"name\":\"user-apps\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"default\",\"user.taos.owner\":\"%1\"},\"devices\":%2}]"_s
-                              .arg(QString::number(::getuid()), QString::fromUtf8(QJsonDocument(d).toJson(QJsonDocument::Compact)));
+        const QString j = u"[{\"name\":\"%2\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"%1\",\"user.taos.owner\":\"%3\"},\"devices\":%4}]"_s
+                              .arg(group, containerForGroup(group), QString::number(::getuid()), QString::fromUtf8(QJsonDocument(d).toJson(QJsonDocument::Compact)));
         writeFile(fakeDir + u"/list.json"_s, j.toUtf8());
     }
+    // two owned groups in one list (the second group is a second app group the person owns)
+    void setTwoGroups(const QMap<QString, QString> &devsA, const QMap<QString, QString> &devsB)
+    {
+        const auto devices = [](const QMap<QString, QString> &devs) {
+            QJsonObject d;
+            for (auto it = devs.begin(); it != devs.end(); ++it)
+                d[it.key()] = QJsonObject{{u"type"_s, u"proxy"_s}, {u"connect"_s, u"unix:"_s + it.value()}};
+            return QString::fromUtf8(QJsonDocument(d).toJson(QJsonDocument::Compact));
+        };
+        const QString owner = QString::number(::getuid());
+        const QString j = u"[{\"name\":\"user-apps\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"default\",\"user.taos.owner\":\"%1\"},\"devices\":%2},"
+                          u"{\"name\":\"appgroup-second\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"second\",\"user.taos.owner\":\"%1\"},\"devices\":%3}]"_s
+                              .arg(owner, devices(devsA), devices(devsB));
+        writeFile(fakeDir + u"/list.json"_s, j.toUtf8());
+    }
+    static QString containerForGroup(const QString &group) { return group == u"default"_s ? u"user-apps"_s : u"appgroup-"_s + group; }
     // the host session directory every socket device listens in (the engine's kSessionDir), under a temp dir for tests
     QString sessionDir()
     {
@@ -1342,26 +1358,32 @@ private slots:
         QVERIFY2(sawOk, qPrintable(h.raw));
     }
 
-    // A wl-/pa- socket file that no device references (a leftover of a removed device) is cleaned by health.
-    void staleSocketsNoDeviceReferencesAreRemoved()
+    // Two owned groups: health must leave the second group's live device and socket untouched and must never
+    // create the host session directory (the listen path lives INSIDE each container, bind=container).
+    void healthNeverTouchesAnotherGroupsLiveDeviceOrCreatesTheHostSessionDir()
     {
         QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
         const QMap<QString, QString> a = sessionAt(u"rtA"_s);
-        const QString sd = sessionDir();
-        writeFile(sd + u"/wl-orphan1"_s, "x");   // no device references these
-        writeFile(sd + u"/pa-orphan1"_s, "x");
         const QString devA = u"wl-"_s + sockHash(a);
-        setDevices({{devA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s}});
-        writeFile(sd + u"/"_s + devA, "x");   // a socket file a device DOES reference (named after the device)
+        const QString devB = u"pa-"_s + sockHash(a);
+        // group "default" has its live wl- device; group "second" has a LIVE pa- device (its connect socket exists)
+        writeFile(a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s, "x");   // B's connect socket must be live
+        setTwoGroups({{devA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s}},
+                     {{devB, a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s}});
+        // a socket file for the second group's device, in the redirected session dir (the engine's kSessionDir stand-in)
+        const QString sd = sessionDir();
+        writeFile(sd + u"/"_s + devB, "x");
         QFile::remove(fakeDir + u"/calls.log"_s);
         QMap<QString, QString> env = a;
         env.insert(u"TAOS_APPGROUPS_SESSION_DIR"_s, sd);
         const Run h = cli({u"health"_s, u"--json"_s}, env);
         QVERIFY2(h.code == 0, qPrintable(h.raw + h.err));
-        QVERIFY2(!QFileInfo::exists(sd + u"/wl-orphan1"_s), "the stale wl- socket is removed");
-        QVERIFY2(!QFileInfo::exists(sd + u"/pa-orphan1"_s), "the stale pa- socket is removed");
-        QVERIFY2(QFileInfo::exists(sd + u"/"_s + devA), "a referenced socket stays");
-        QVERIFY2(QString::fromUtf8(readAll(dataDir + u"/logs/devices.log"_s)).contains(u"stale socket"_s), "the removal is logged");
+        // the second group's live pa- device is never removed
+        QVERIFY2(!callsLog().contains(u"config device remove appgroup-second "_s + devB), qPrintable("B's live device is untouched: " + callsLog()));
+        // the socket file belonging to B's device stays
+        QVERIFY2(QFileInfo::exists(sd + u"/"_s + devB), "B's live socket file is untouched");
+        // health never creates the host session directory (the real kSessionDir lives inside the containers)
+        QVERIFY2(!QFileInfo::exists(u"/var/lib/taos/session"_s), "health never creates the host session dir");
     }
 
     // Every proxy device the engine creates listens under the host session directory, never under the container's /run.

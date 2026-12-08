@@ -16,7 +16,6 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QSet>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
@@ -1815,7 +1814,8 @@ void logDeviceEvent(const QString &ct, const QString &name, const QString &what,
 
 bool isSessionDevice(const QString &name) { return name.startsWith(u"wl-"_s) || name.startsWith(u"pa-"_s); }
 
-// The host session directory the proxy devices listen in (kSessionDir), redirected under the data dir for tests.
+// The session directory the proxy devices listen in. It is the LISTEN path INSIDE each container (every session
+// device is bind=container), so the host never creates it; redirected under a temp dir for tests.
 QString sessionDir()
 {
     const QString e = qEnvironmentVariable("TAOS_APPGROUPS_SESSION_DIR");
@@ -1842,17 +1842,6 @@ bool hostEndIsSessionSocket(const QString &conn)
     if (p.startsWith(u"/run/"_s))
         return false;
     return true;
-}
-
-// The session socket files in the session dir (wl-* and pa-*). A file no device references is stale (a leftover of
-// a removed device): the health check removes those.
-QStringList sessionSocketFiles()
-{
-    QDir().mkpath(sessionDir());
-    QStringList out;
-    for (const QString &fn : QDir(sessionDir()).entryList({u"wl-*"_s, u"pa-*"_s}, QDir::System | QDir::Files | QDir::NoDotAndDotDot))
-        out << sessionDir() + u"/"_s + fn;
-    return out;
 }
 
 // A session socket device may be removed by a launch only when this launch's own session made it (same runtime dir) and
@@ -2373,20 +2362,6 @@ void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s,
         return;
     QJsonObject records = readSessionRecords(ct);
     const QJsonObject devs = c.value(u"devices"_s).toObject();
-    // referenced connect sockets: a socket file named after a device is not stale
-    QSet<QString> referenced;
-    for (auto it = devs.begin(); it != devs.end(); ++it) {
-        referenced.insert(it.key());
-        const QJsonObject dv = it.value().toObject();
-        if (dv.value(u"type"_s).toString() == u"proxy"_s)
-            referenced.insert(dv.value(u"connect"_s).toString().mid(5));
-    }
-    for (auto it = records.begin(); it != records.end(); ++it) {
-        const QJsonObject rec = it.value().toObject();
-        referenced.insert(it.key());
-        referenced.insert(rec.value(u"connect"_s).toString());
-        referenced.insert(rec.value(u"listen"_s).toString());
-    }
     bool changed = false;
     // 1. session devices: connect socket gone -> remove the device (and its record), report it
     for (auto it = devs.begin(); it != devs.end(); ++it) {
@@ -2450,29 +2425,6 @@ Result Engine::health()
     // The live session, when one is visible: its Wayland device is (re-)applied so the group can show a window.
     Session s;
     const bool haveSession = findSession(&s);
-    // Every socket file any owned container's devices or records reference: the stale cleanup below removes files
-    // outside this set, so a live socket of one container is never taken by another container's pass.
-    QSet<QString> referenced;
-    for (const QJsonValue &v : all) {
-        const QJsonObject c = v.toObject();
-        if (!ownedGroup(c))
-            continue;
-        const QString ct = c.value(u"name"_s).toString();
-        const QJsonObject devs = c.value(u"devices"_s).toObject();
-        for (auto it = devs.begin(); it != devs.end(); ++it) {
-            referenced.insert(it.key());
-            const QJsonObject dv = it.value().toObject();
-            if (dv.value(u"type"_s).toString() == u"proxy"_s)
-                referenced.insert(dv.value(u"connect"_s).toString().mid(5));
-        }
-        const QJsonObject records = readSessionRecords(ct);
-        for (auto it = records.begin(); it != records.end(); ++it) {
-            const QJsonObject rec = it.value().toObject();
-            referenced.insert(it.key());
-            referenced.insert(rec.value(u"connect"_s).toString());
-            referenced.insert(rec.value(u"listen"_s).toString());
-        }
-    }
     for (const QJsonValue &v : all) {
         const QJsonObject c = v.toObject();
         if (!ownedGroup(c))
@@ -2483,16 +2435,10 @@ Result Engine::health()
             return Result::fail(ExitConflict, u"another taos-appgroups is changing %1; try again in a moment"_s.arg(ct));
         healthContainer(d, ct, haveSession ? &s : nullptr, report);
     }
-    // 3. stale socket files: wl-/pa- files in the session dir that no device or record references are removed
-    for (const QString &f : sessionSocketFiles()) {
-        const QString base = QFileInfo(f).fileName();
-        if (referenced.contains(f) || referenced.contains(base))
-            continue;
-        if (QFile::remove(f)) {
-            logDeviceEvent(QString(), base, u"stale socket"_s, u"no device references this socket file; it is removed"_s);
-            report.append(QJsonObject{{u"device"_s, base}, {u"state"_s, u"stale_socket_removed"_s}, {u"path"_s, f}});
-        }
-    }
+    // No stale-socket-file cleanup here: the session dir is the LISTEN path inside each container (every session
+    // device is bind=container; the host has no such dir), so the host cannot clean it without creating it (which
+    // must never happen) and cannot tell one group's sockets from another's. A stale listen socket file is harmless:
+    // the proxy device re-binds its listen socket when it is (re-)added, so a removed device's file is never re-bound.
     r.data[u"devices"_s] = report;
     r.data[u"session"_s] = haveSession ? QJsonObject{{u"runtime"_s, s.runtime}, {u"socket"_s, s.socket}}
                                        : QJsonObject{{u"visible"_s, false}};
