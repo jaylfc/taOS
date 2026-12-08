@@ -684,6 +684,20 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.agent_grants = agent_grants_store
         app.state.x_watch_store = x_watch_store
 
+        # user_personas is NOT a BaseStore (plain class, own sync init()); keep
+        # its init explicit and AFTER the registry block, the device_link_store
+        # convention from #4688: a bad user-persona db degrades this store's
+        # features instead of failing the whole boot. Idempotent (init() guards
+        # on _initialized) and failure-tolerant.
+        try:
+            user_personas.init()
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "user_personas: initialization failed; user-persona features"
+                " disabled for this boot",
+                exc_info=True,
+            )
+
         # First-boot identity for the OS-native agent.  Runs on EVERY start, not
         # only on a fresh install: it is how an install that upgraded into this
         # code gets an identity without the owner doing anything, and it is
@@ -1308,7 +1322,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
         from tinyagentos.cluster.local_worker import enroll_local_worker
         from tinyagentos.cluster.worker_registry import set_active_manager
-        _bind_port = config.server.get("port", 6969)
+        _bind_port = controller_port
         # Give the local worker the controller's own hardware + backends so the
         # Cluster view shows the host's real CPU/RAM/NPU and loaded backends.
         _local_hw = _asdict(hardware_profile) if hardware_profile is not None else {}
@@ -1391,7 +1405,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # Wire the emitter into each AgentTraceStore so record() → emit() works.
         # Emitter points at this process's own /v1/traces route (same port as the
         # main app).  The port is read from config; default 6969.
-        _bind_port_for_emitter = config.server.get("port", 6969)
+        _bind_port_for_emitter = controller_port
         _otel_emitter = OTelEmitter(
             receiver_url=f"http://localhost:{_bind_port_for_emitter}"
         )
@@ -1658,7 +1672,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                     # the one the version-endpoint test doubles record.
                     discovery_kwargs["advertise_tier"] = False
                 mdns_publisher = MdnsPublisher(
-                    data_dir=data_dir, port=config.server.get("port", 6969),
+                    data_dir=data_dir, port=controller_port,
                     **discovery_kwargs,
                 )
                 await mdns_publisher.start()
@@ -1690,6 +1704,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await _store_registry.init(_system_events)
         app.state.system_events = _system_events
         app.state.event_bus = EventBus()
+        # tsk-yh36f7: late-bind the bus to the task store so every task mutation
+        # is announced on /api/os/events as projects.task.changed (project-scoped).
+        project_task_store.set_event_bus(app.state.event_bus)
 
         # Model Activity feed (#208): bounded in-process ring buffer that the
         # scheduler and LLM gateway record into; the Activity app reads it via
