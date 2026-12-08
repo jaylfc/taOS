@@ -225,3 +225,19 @@ class ExecutionPolicyStore(BaseStore):
         ) as cur:
             row = await cur.fetchone()
         return row is not None
+
+    async def revoke_grant(self, agent_name: str, action_class: str) -> bool:
+        """Revoke the live execution grant for an agent + action class, if any.
+
+        Returns True when a grant was removed. Idempotent: revoking a grant
+        that was already revoked (or never existed) returns False. Best-effort
+        callers treat a missing store as a no-op.
+        """
+        if self._db is None:
+            return False
+        cursor = await self._db.execute(
+            "DELETE FROM execution_grants WHERE agent_name = ? AND action_class = ?",
+            (agent_name, action_class),
+        )
+        await self._db.commit()
+        return cursor.rowcount > 0
