@@ -145,50 +145,11 @@ done
 # 5. ldd: no carried library may resolve outside PREFIX (or its staged copy).
 #    The staged copy of PREFIX does not exist at PREFIX yet, so point the loader
 #    at it for this check only; on an installed tree plain ldd gives the same.
-check_ldd_carrying() {
-  local prefix="$1"
-  local -a carried=(
-    "libwayland-server.so.0"
-    "libwayland-client.so.0"
-    "libwayland-cursor.so.0"
-    "libwayland-egl.so.1"
-    "libdrm.so.2"
-    "libpixman-1.so.0"
-    "libwlroots-0.20.so"
-    "libscenefx-0.5.so"
-  )
-  local ldd_output
-  ldd_output=$(cat)
-  local bad=0
-  while IFS= read -r line; do
-    local libname="${line%%=>*}"
-    libname="$(echo "$libname" | xargs)"
-    local in_allowed=0
-    for cl in "${carried[@]}"; do
-      if [ "$libname" = "$cl" ]; then
-        in_allowed=1
-        break
-      fi
-    done
-    if [ "$in_allowed" -eq 0 ]; then
-      continue
-    fi
-    if echo "$line" | grep -qF "=> not found"; then
-      bad=1
-      echo "$line" >&2
-      continue
-    fi
-    if echo "$line" | grep -qF "=> $prefix/" || echo "$line" | grep -qF "=> $ROOT/"; then
-      continue
-    fi
-    bad=1
-    echo "$line" >&2
-  done <<< "$ldd_output"
-  return $bad
-}
+. "$HERE/ldd_carrying.sh"
 echo "==> ldd $PREFIX/bin/sway (carried libraries only)"
 LDD="$(LD_LIBRARY_PATH="$ROOT/lib" ldd "$ROOT/bin/sway")"
 if ! check_ldd_carrying "$PREFIX" <<< "$LDD"; then
+  echo "CARRIED LIBRARIES RESOLVING OUTSIDE $PREFIX:" >&2
   exit 1; fi
 echo "carried libraries resolving outside $PREFIX: (none)"
 echo "==> done: $ROOT"

@@ -1,54 +1,17 @@
 #!/usr/bin/env bash
 # Test script for check_ldd_carrying function
 # Tests exact soname matching for carried libraries
+# Sources check_ldd_carrying from ldd_carrying.sh (single point of definition)
 
 set -euo pipefail
 
-PREFIX="/opt/taos/compositor"
-ROOT="$PREFIX"
+PREFIX="${PREFIX:-/opt/taos/compositor}"
+export PREFIX
+ROOT="${PREFIX}"
+export ROOT
 
-check_ldd_carrying() {
-  local prefix="$1"
-  local -a carried=(
-    "libwayland-server.so.0"
-    "libwayland-client.so.0"
-    "libwayland-cursor.so.0"
-    "libwayland-egl.so.1"
-    "libdrm.so.2"
-    "libpixman-1.so.0"
-    "libwlroots-0.20.so"
-    "libscenefx-0.5.so"
-  )
-  local ldd_output
-  ldd_output=$(cat)
-  local bad=0
-  while IFS= read -r line; do
-    local libname="${line%%=>*}"
-    libname="$(echo "$libname" | xargs)"
-    local in_allowed=0
-    for cl in "${carried[@]}"; do
-      if [ "$libname" = "$cl" ]; then
-        in_allowed=1
-        break
-      fi
-    done
-    if [ "$in_allowed" -eq 0 ]; then
-      continue
-    fi
-    if echo "$line" | grep -qF "=> not found"; then
-      bad=1
-      echo "$line" >&2
-      continue
-    fi
-    if echo "$line" | grep -qF "=> $prefix/" || echo "$line" | grep -qF "=> $ROOT/"; then
-      continue
-    fi
-    bad=1
-    echo "$line" >&2
-  done <<< "$ldd_output"
-  return $bad
-}
-
+# Source the shared function and list (single point of definition)
+. "$(dirname "$0")/ldd_carrying.sh"
 export -f check_ldd_carrying
 
 run_test() {
@@ -57,8 +20,6 @@ run_test() {
   local actual=0
   local output
   output=$(printf '%s\n' "$ldd_input" | bash -c '
-    PREFIX="/opt/taos/compositor"
-    ROOT="$PREFIX"
     check_ldd_carrying "$PREFIX"
     exit $?
   ' 2>&1) || actual=$?
@@ -74,9 +35,16 @@ run_test() {
   return 0
 }
 
-echo "=== Test (a): libdrm_amdgpu.so.1 => /usr/lib/libdrm_amdgpu.so.1 plus inside PREFIX: must PASS ==="
+echo "=== Test (a): libdrm_amdgpu.so.1 => /usr/lib/libdrm_amdgpu.so.1 plus every carried library inside PREFIX: must PASS ==="
 run_test 'libdrm_amdgpu.so.1 => /usr/lib/libdrm_amdgpu.so.1
-libwayland-server.so.0 => /opt/taos/compositor/lib/wayland-server.so.0' 0 || true
+libwayland-server.so.0 => /opt/taos/compositor/lib/wayland-server.so.0
+libwayland-client.so.0 => /opt/taos/compositor/lib/wayland-client.so.0
+libwayland-cursor.so.0 => /opt/taos/compositor/lib/wayland-cursor.so.0
+libwayland-egl.so.1 => /opt/taos/compositor/lib/wayland-egl.so.1
+libdrm.so.2 => /opt/taos/compositor/lib/libdrm.so.2
+libpixman-1.so.0 => /opt/taos/compositor/lib/libpixman-1.so.0
+libwlroots-0.20.so => /opt/taos/compositor/lib/libwlroots-0.20.so
+libscenefx-0.5.so => /opt/taos/compositor/lib/libscenefx-0.5.so' 0 || true
 
 echo ""
 echo "=== Test (b): libdrm.so.2 => /usr/lib/libdrm.so.2: must FAIL ==="
