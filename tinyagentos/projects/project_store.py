@@ -7,7 +7,6 @@ import time
 
 from tinyagentos.projects.ids import (
     friendly_project_id,
-    new_id,
     project_id_collision_sequence,
 )
 from tinyagentos.projects.tx import ProjectsDBStore
