@@ -27,19 +27,41 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
-def models_root() -> Path:
+def models_root(data_dir: Path | None = None) -> Path:
     """Single root for the layout. Override with TAOS_MODELS_ROOT for tests
     or alternate filesystems (network share, dedicated SSD, etc.).
 
-    The fallback is derived from where this file is installed (not
-    $HOME) so it works regardless of install location — /opt/tinyagentos,
-    /opt/taos, or anywhere else — and doesn't break if the service
-    account's HOME points somewhere unexpected.
+    Precedence:
+      1. ``TAOS_MODELS_ROOT`` environment variable.
+      2. ``data_dir / "models"`` when a data dir is supplied -- every
+         writable path then lives under the data dir, so a read-only install
+         tree never gets a models directory created under it.
+      3. ``Path.home() / "models"`` otherwise -- never under the install
+         tree, which is read-only on update-installed releases.
+
+    The old fallback derived the root from where this file is installed
+    (parents[2] of tinyagentos/installers/model_paths.py, i.e. under the
+    program directory). That crashed the controller on read-only release
+    trees: the lifespan unconditionally mkdirs the root at startup, and it
+    only worked when TAOS_MODELS_ROOT was set.
     """
     override = os.environ.get("TAOS_MODELS_ROOT")
     if override:
         return Path(override)
-    # tinyagentos/installers/model_paths.py -> parents[2] is the install root
+    if data_dir is not None:
+        return Path(data_dir) / "models"
+    return Path.home() / "models"
+
+
+def legacy_install_tree_models_dir() -> Path:
+    """Pre-migration models root under the install tree (<tree>/models).
+
+    The old models_root() default derived the root from where this file is
+    installed (parents[2] of tinyagentos/installers/model_paths.py). Reads are
+    safe, but this helper must never create or write to the directory: release
+    trees are read-only and the directory may not exist at all on fresh
+    installs. Callers check exists() (and non-empty) before scanning it.
+    """
     return Path(__file__).parents[2] / "models"
 
 
