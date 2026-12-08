@@ -466,11 +466,14 @@ async def chat_completion_anthropic(
     api_key: str | None,
     principal: str,
     state: Any,
-) -> dict:
+    request: Any | None = None,
+) -> tuple[dict, str | None]:
     """Translate OpenAI request to Anthropic and back (non-streaming) with failover."""
     from tinyagentos.llm_gateway.forward import (
+        _apply_model_settings,
         _call_with_retry,
         _conservative_budget_estimate,
+        _get_chat_id_for_request,
         _record_spend,
         _record_trace,
         _SchedulerInUse,
@@ -483,16 +486,23 @@ async def chat_completion_anthropic(
     if not anthropic_routes:
         raise upstream_error("no Anthropic backends available")
 
-    async def _call_one(route: Any) -> dict:
-        # The in-use count is owned by this ``with`` alone (see
-        # _SchedulerInUse): every exit of the attempt, key resolution
-        # through tracing, releases it.
+    last_dropped: str | None = None
+
+    async def _call_one(route: Any) -> tuple[dict, str | None]:
+        nonlocal last_dropped
         with _SchedulerInUse(state, route):
             api_key = await resolve_api_key(state, route.api_key_ref)
-            anthropic_request = await _openai_to_anthropic(body, principal, state, api_key, route=route, stream=False)
+            model_settings_store = getattr(state, "model_settings_store", None)
+            dropped = None
+            current_body = body
+            if model_settings_store is not None and getattr(model_settings_store, "_db", None) is not None:
+                chat_id = await _get_chat_id_for_request(state, principal, request)
+                current_body, dropped = await _apply_model_settings(body, principal, route, state, chat_id)
+            last_dropped = dropped
+            anthropic_request = await _openai_to_anthropic(current_body, principal, state, api_key, route=route, stream=False)
             response = await _call_anthropic(anthropic_request, api_key, route=route)
 
-            request_text = json.dumps(body)
+            request_text = json.dumps(current_body)
             response_text = json.dumps(response)
             usage_obj = from_anthropic(response)
 
@@ -522,11 +532,11 @@ async def chat_completion_anthropic(
                     _record_spend(state, principal, cost.usd)
 
             _notify_lifecycle(state, route.backend_name)
-            return response
+            return response, dropped
 
-    response = await _call_with_retry(anthropic_routes, _call_one)
+    response, dropped_header = await _call_with_retry(anthropic_routes, _call_one)
     result = await _anthropic_to_openai(response, body)
-    return result
+    return result, dropped_header
 
 
 async def chat_completion_stream_anthropic(
@@ -534,10 +544,13 @@ async def chat_completion_stream_anthropic(
     body: dict,
     principal: str,
     state: Any,
+    request: Any | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Translate OpenAI streaming request to Anthropic and stream back with failover."""
     from tinyagentos.llm_gateway.forward import (
+        _apply_model_settings,
         _conservative_budget_estimate,
+        _get_chat_id_for_request,
         _record_spend,
         _record_trace,
         _SchedulerInUse,
@@ -558,10 +571,15 @@ async def chat_completion_stream_anthropic(
         # it, and a failover attempt's ``with`` ends before the next begins.
         with _SchedulerInUse(state, route):
             api_key = await resolve_api_key(state, route.api_key_ref)
-            anthropic_request = await _openai_to_anthropic(body, principal, state, api_key, route=route, stream=True)
-            translator = _StreamTranslator(body.get("model", "unknown"))
+            model_settings_store = getattr(state, "model_settings_store", None)
+            current_body = body
+            if model_settings_store is not None and getattr(model_settings_store, "_db", None) is not None:
+                chat_id = await _get_chat_id_for_request(state, principal, request)
+                current_body, _dropped = await _apply_model_settings(body, principal, route, state, chat_id)
+            anthropic_request = await _openai_to_anthropic(current_body, principal, state, api_key, route=route, stream=True)
+            translator = _StreamTranslator(current_body.get("model", "unknown"))
             completion_text: list[str] = []
-            request_text = json.dumps(body)
+            request_text = json.dumps(current_body)
             stream_done = False
             # Spend is settled exactly once, from a finally, on every way out of
             # the stream: normal end, client abort (GeneratorExit), cancellation
