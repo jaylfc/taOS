@@ -1710,6 +1710,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # tsk-jn37rt: late-bind the controller archive so every task_history
         # event is also mirrored into taOSmd (best-effort, after commit).
         project_task_store.set_memory_archive(app.state.archive)
+        # tsk-jn37rt AMENDMENT: late-bind the agent registry so an agent
+        # actor's handle is denormalised onto its history events.
+        project_task_store.set_agent_registry(agent_registry_store)
 
         # Model Activity feed (#208): bounded in-process ring buffer that the
         # scheduler and LLM gateway record into; the Activity app reads it via

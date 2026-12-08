@@ -503,3 +503,178 @@ async def test_revert_route_refuses_comment_events(tmp_path):
             json={"event_id": cmt_ev["id"]},
         )
         assert r.status_code == 409
+
+
+# ---------------------------------------------------------------- fix round: per-event context (tsk-jn37rt AMENDMENT)
+
+
+@pytest.mark.asyncio
+async def test_event_carries_denormalised_project_context(tmp_path):
+    """project_name/project_slug are written at event time, not looked up."""
+    from tinyagentos.projects.project_store import ProjectStore
+
+    pstore = ProjectStore(tmp_path / "projects.db")
+    await pstore.init()
+    s = ProjectTaskStore(tmp_path / "projects.db", project_store=pstore)
+    await s.init()
+    p = await pstore.create_project("Hist", f"hist-{tmp_path.name}", "alice")
+    t = await s.create_task(p["id"], "Ctx card", "alice")
+    evs = await _events(s, t["id"])
+    assert len(evs) == 1
+    e = evs[0]
+    assert e["project_name"] == "Hist"
+    assert e["project_slug"] == f"hist-{tmp_path.name}"
+    await s.close()
+    await pstore.close()
+
+
+@pytest.mark.asyncio
+async def test_event_carries_actor_via_and_origin(tmp_path):
+    """context={via, origin_host, trace_id} rides on the event; actor_handle too."""
+    s = await _store(tmp_path)
+    t = await s.create_task(
+        "prj-1", "Via card", "alice",
+        context={"via": "registry_jwt", "origin_host": "host-1", "trace_id": "tr-1"},
+        actor_handle="taOS-quickfix",
+    )
+    evs = await _events(s, t["id"])
+    e = evs[0]
+    assert json.loads(e["context_json"]) == {
+        "via": "registry_jwt",
+        "origin_host": "host-1",
+        "trace_id": "tr-1",
+    }
+    assert e["actor_handle"] == "taOS-quickfix"
+    await s.close()
+
+
+@pytest.mark.asyncio
+async def test_event_carries_task_title(tmp_path):
+    """task_title denormalised at write time."""
+    s = await _store(tmp_path)
+    t = await s.create_task("prj-1", "Title carrier", "alice")
+    evs = await _events(s, t["id"])
+    assert evs[0]["task_title"] == "Title carrier"
+    await s.close()
+
+
+@pytest.mark.asyncio
+async def test_event_without_context_keeps_columns_null(tmp_path):
+    """A bare store call records no context: columns stay NULL, no empty objects."""
+    s = await _store(tmp_path)
+    t = await s.create_task("prj-1", "Bare card", "alice")
+    evs = await _events(s, t["id"])
+    e = evs[0]
+    assert e["context_json"] is None
+    assert e["actor_handle"] is None
+    await s.close()
+
+
+@pytest.mark.asyncio
+async def test_archive_mirror_carries_the_same_fields(tmp_path):
+    """The taOSmd mirror gets project_name/slug, task_title, via/origin/trace, handle."""
+    class FakeArchive:
+        def __init__(self):
+            self.records = []
+
+        async def record(self, event_type, data, agent_name=None, summary="", project=None):
+            self.records.append((event_type, data, summary))
+
+    s = await _store(tmp_path)
+    fake = FakeArchive()
+    s.set_memory_archive(fake)
+    t = await s.create_task(
+        "prj-1", "Mirror card", "alice",
+        context={"via": "session", "origin_host": "host-2"},
+    )
+    # The mirror runs as a post-commit effect; yield once so it lands.
+    import asyncio
+    await asyncio.sleep(0)
+    assert fake.records, "archive mirror never fired"
+    event_type, data, summary = fake.records[0]
+    assert event_type == "task_event"
+    assert data["project_id"] == "prj-1"
+    assert data["task_title"] == "Mirror card"
+    assert data["context"] == {"via": "session", "origin_host": "host-2"}
+    await s.close()
+
+
+@pytest.mark.asyncio
+async def test_denormalised_project_name_survives_rename(tmp_path):
+    """A renamed project's OLD events keep the name from write time; new ones get the new name."""
+    from tinyagentos.projects.project_store import ProjectStore
+
+    pstore = ProjectStore(tmp_path / "projects.db")
+    await pstore.init()
+    s = ProjectTaskStore(tmp_path / "projects.db", project_store=pstore)
+    await s.init()
+    p = await pstore.create_project("Old Name", f"ren-{tmp_path.name}", "alice")
+    t1 = await s.create_task(p["id"], "Card one", "alice")
+    await pstore.update_project(p["id"], name="New Name")
+    t2 = await s.create_task(p["id"], "Card two", "alice")
+    e1 = (await _events(s, t1["id"]))[0]
+    e2 = (await _events(s, t2["id"]))[0]
+    # The event written before the rename still shows the OLD name; the one
+    # written after shows the NEW name. Proves denormalisation, not a live join.
+    assert e1["project_name"] == "Old Name"
+    assert e2["project_name"] == "New Name"
+    await s.close()
+    await pstore.close()
+
+
+# ---------------------------------------------------------------- fix round: history search (tsk-jn37rt AMENDMENT)
+
+
+@pytest.mark.asyncio
+async def test_search_route_filters_by_project(tmp_path):
+    """GET /api/history/search?project_id= returns only that project's events."""
+    async with _routes_app(tmp_path) as (client, pid, tid, app):
+        r = await client.post(
+            "/api/projects", json={"name": "Second", "slug": f"second-{tmp_path.name}"}
+        )
+        assert r.status_code == 200, r.text
+        pid2 = r.json()["id"]
+        r = await client.post(
+            f"/api/projects/{pid2}/tasks", json={"title": "Second card"}
+        )
+        assert r.status_code == 200, r.text
+        r = await client.get(f"/api/history/search?project_id={pid2}")
+        assert r.status_code == 200, r.text
+        items = r.json()["items"]
+        assert items, "search by project returned nothing"
+        assert all(e["project_id"] == pid2 for e in items)
+        assert not any(e["project_id"] == pid for e in items)
+
+
+@pytest.mark.asyncio
+async def test_search_route_filters_by_actor(tmp_path):
+    """GET /api/history/search?actor_id= returns only that actor's events."""
+    async with _routes_app(tmp_path) as (client, pid, tid, app):
+        # The fixture acts as the admin session; take the real actor id from
+        # an existing event rather than hardcoding a username.
+        seed = await client.get(f"/api/history/search?project_id={pid}")
+        assert seed.status_code == 200, seed.text
+        items = seed.json()["items"]
+        actor = items[0]["actor_id"]
+        r = await client.get("/api/history/search?actor_id=" + actor)
+        assert r.status_code == 200, r.text
+        items = r.json()["items"]
+        assert items, "search by actor returned nothing"
+        assert all(e["actor_id"] == actor for e in items)
+        r = await client.get("/api/history/search?actor_id=nosuchuser")
+        assert r.status_code == 200, r.text
+        assert r.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_search_route_free_text(tmp_path):
+    """GET /api/history/search?q= matches free text in before/after payloads."""
+    async with _routes_app(tmp_path) as (client, pid, tid, app):
+        r = await client.get("/api/history/search?q=Hist+card")
+        assert r.status_code == 200, r.text
+        items = r.json()["items"]
+        assert items, "free-text search returned nothing"
+        assert any(e["task_id"] == tid for e in items)
+        r = await client.get("/api/history/search?q=zzz-no-such-text")
+        assert r.status_code == 200, r.text
+        assert r.json()["items"] == []

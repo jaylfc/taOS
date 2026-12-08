@@ -540,6 +540,24 @@ class ProjectStore(ProjectsDBStore):
             ) as cur:
                 return (await cur.fetchone()) is not None
 
+    async def list_project_ids_for_member(self, member_id: str) -> list[str]:
+        """Every project id *member_id* belongs to (as owner OR member).
+
+        Used to scope cross-project reads (tsk-jn37rt history search) to the
+        projects a non-admin caller is entitled to see. An admin does not need
+        this (they see everything); this is the member-side projection.
+        """
+        if not member_id:
+            return []
+        async with self._read(
+            """SELECT id FROM projects WHERE user_id = ?
+               UNION
+               SELECT project_id FROM project_members WHERE member_id = ?""",
+            (member_id, member_id),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [r[0] for r in rows]
+
     async def get_project_setting(
         self, project_id: str, key: str, default=None
     ):

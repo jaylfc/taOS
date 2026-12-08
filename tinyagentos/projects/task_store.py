@@ -12,6 +12,7 @@ from tinyagentos.projects.strike_store import StrikeStore
 from tinyagentos.projects.tx import ProjectsDBStore
 
 if TYPE_CHECKING:
+    from tinyagentos.agent_registry_store import AgentRegistryStore
     from tinyagentos.board_audit import BoardAuditLog
     from tinyagentos.events.bus import EventBus
     from tinyagentos.projects.events import ProjectEventBroker
@@ -121,10 +122,17 @@ CREATE TABLE IF NOT EXISTS task_events (
     field TEXT,
     before_json TEXT,
     after_json TEXT,
-    ts REAL NOT NULL
+    ts REAL NOT NULL,
+    project_name TEXT,
+    project_slug TEXT,
+    element_id TEXT,
+    task_title TEXT,
+    actor_handle TEXT,
+    context_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, ts);
 CREATE INDEX IF NOT EXISTS idx_task_events_project ON task_events(project_id, ts);
+CREATE INDEX IF NOT EXISTS idx_task_events_actor ON task_events(actor_id, ts);
 """
 
 _TASK_JSON_FIELDS = ("labels",)
@@ -168,12 +176,16 @@ class ProjectTaskStore(ProjectsDBStore):
         project_store: "ProjectStore | None" = None,
         strikes: "StrikeStore | None" = None,
         event_bus: "EventBus | None" = None,
+        agent_registry_store: "AgentRegistryStore | None" = None,
     ) -> None:
         super().__init__(db_path)
         self._broker = broker
         self._audit = audit
         self._project_store = project_store
         self._strikes = strikes
+        # tsk-jn37rt AMENDMENT: optional agent registry, used to resolve an
+        # agent actor's handle at event-write time (denormalised context).
+        self._agent_registry = agent_registry_store
         # tsk-yh36f7: optional OS-level bus. When present, every task mutation
         # is ALSO announced on the bus as projects.task.changed (kind + id +
         # project_id, never the payload), scoped to the project owner's channel
@@ -205,6 +217,35 @@ class ProjectTaskStore(ProjectsDBStore):
         """
         self._archive = archive
 
+    def set_agent_registry(self, registry: "AgentRegistryStore") -> None:
+        """Late-bind the agent registry for handle resolution (tsk-jn37rt).
+
+        The registry store is built in the lifespan after the task store, so
+        the factory wires it in here (same late-binding pattern as the event
+        bus and the archive). When absent, agent actors simply record no
+        ``actor_handle`` -- the id is still captured.
+        """
+        self._agent_registry = registry
+
+    async def _resolve_actor_handle(self, actor_id: str) -> str | None:
+        """The actor's registry handle, or None for humans / unknown agents.
+
+        Best-effort: a registry miss or lookup failure leaves the handle NULL
+        rather than failing the mutation that is already inside its write
+        transaction.
+        """
+        if self._agent_registry is None or not actor_id:
+            return None
+        try:
+            record = await self._agent_registry.get(actor_id)
+        except Exception:
+            logger.debug("actor handle lookup failed for %s", actor_id, exc_info=True)
+            return None
+        if record is None:
+            return None
+        handle = record.get("handle") or None
+        return handle or None
+
     async def _record_event(
         self,
         task_id: str,
@@ -217,6 +258,10 @@ class ProjectTaskStore(ProjectsDBStore):
         before=None,
         after=None,
         actor: str | None = None,
+        context: dict | None = None,
+        actor_handle: str | None = None,
+        task_title: str | None = None,
+        element_id: str | None = None,
     ) -> None:
         """Append one append-only history event (tsk-jn37rt).
 
@@ -227,26 +272,68 @@ class ProjectTaskStore(ProjectsDBStore):
 
         ``actor`` overrides the recorded actor id (the lifecycle methods take
         their own actor parameter name); when absent, ``actor_id`` is used.
+
+        Denormalised context (tsk-jn37rt AMENDMENT): the project name/slug,
+        the card title and element, and the actor's registry handle are
+        resolved AT EVENT TIME and written onto the row, so the event keeps
+        telling the truth after a later rename, move or delete. ``context``
+        carries the caller-supplied bundle (via, origin host, trace id,
+        reason); it is stored as one JSON object, or NULL when absent.
         """
         aid = actor if actor is not None else actor_id
+        project_name = None
+        project_slug = None
+        if self._project_store is not None and project_id:
+            try:
+                project = await self._project_store.get_project(project_id)
+            except Exception:
+                project = None
+            if project is not None:
+                project_name = project.get("name")
+                project_slug = project.get("slug")
+        if task_title is None or element_id is None:
+            # Read the row inside this event's own transaction: the mutation's
+            # writes are already visible to the owning task's reads, so this
+            # is the state AT EVENT TIME. A failure leaves the columns NULL
+            # rather than failing the mutation that already committed.
+            try:
+                async with self._read(
+                    "SELECT title, element_id FROM project_tasks WHERE id = ?",
+                    (task_id,),
+                ) as cur:
+                    trow = await cur.fetchone()
+                if trow is not None:
+                    if task_title is None:
+                        task_title = trow[0]
+                    if element_id is None:
+                        element_id = trow[1]
+            except Exception:
+                logger.debug("task context read failed for %s", task_id, exc_info=True)
+        if actor_handle is None and actor_kind == "agent":
+            actor_handle = await self._resolve_actor_handle(aid)
         eid = await self._insert_with_retry(
             """INSERT INTO task_events
                (id, task_id, project_id, actor_id, actor_kind, action, field,
-                before_json, after_json, ts)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                before_json, after_json, ts, project_name, project_slug,
+                element_id, task_title, actor_handle, context_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 new_id("evt"), task_id, project_id, aid, actor_kind, action,
                 field,
                 json.dumps(before) if before is not None or field is not None else None,
                 json.dumps(after) if after is not None else None,
                 time.time(),
+                project_name, project_slug, element_id, task_title,
+                actor_handle,
+                json.dumps(context) if context else None,
             ),
             id_index=0,
             new_id_fn=lambda: new_id("evt"),
         )
         self._mirror_event_to_archive(
             eid, task_id, project_id, aid, actor_kind, action, field,
-            before, after,
+            before, after, project_name, project_slug, task_title,
+            actor_handle, context,
         )
 
     def _mirror_event_to_archive(self, *args) -> None:
@@ -262,7 +349,8 @@ class ProjectTaskStore(ProjectsDBStore):
         archive = self._archive  # narrowed: not None on this path
         (
             eid, task_id, project_id, aid, actor_kind, action, field,
-            before, after,
+            before, after, project_name, project_slug, task_title,
+            actor_handle, context,
         ) = args
 
         async def _mirror() -> None:
@@ -273,12 +361,17 @@ class ProjectTaskStore(ProjectsDBStore):
                         "event_id": eid,
                         "task_id": task_id,
                         "project_id": project_id,
+                        "project_name": project_name,
+                        "project_slug": project_slug,
                         "actor_id": aid,
                         "actor_kind": actor_kind,
+                        "actor_handle": actor_handle,
                         "action": action,
                         "field": field,
                         "before": before,
                         "after": after,
+                        "task_title": task_title,
+                        "context": context,
                     },
                     agent_name="projects",
                     summary=f"{action} {field or ''} on {task_id} by {aid}".strip(),
@@ -323,6 +416,90 @@ class ProjectTaskStore(ProjectsDBStore):
         "title", "body", "priority", "labels", "assignee_id",
         "parent_task_id", "element_id",
     )
+
+    async def search_history(
+        self,
+        *,
+        project_ids: "list[str] | None" = None,
+        task_id: str | None = None,
+        actor_id: str | None = None,
+        action: str | None = None,
+        field: str | None = None,
+        ts_from: float | None = None,
+        ts_to: float | None = None,
+        query: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        """Cross-project history search (tsk-jn37rt AMENDMENT).
+
+        Every filter is optional and they AND together: ``project_ids``
+        restricts to a set of projects (None = no restriction, caller's
+        responsibility to scope), ``task_id`` / ``actor_id`` / ``action`` /
+        ``field`` are exact matches, ``ts_from`` / ``ts_to`` bound the event
+        time, and ``query`` is free text matched (case-insensitive LIKE)
+        against the denormalised project name/slug, the card title, the actor
+        handle, and the before/after JSON payloads. Newest first.
+
+        Returns plain dicts with the stored column names; ``before_json`` /
+        ``after_json`` / ``context_json`` are parsed back to Python values so
+        consumers never re-parse.
+        """
+        if limit < 1 or limit > 500:
+            raise ValueError("limit must be between 1 and 500")
+        conds: list[str] = []
+        params: list = []
+        if project_ids is not None:
+            if not project_ids:
+                return []
+            placeholders = ",".join("?" for _ in project_ids)
+            conds.append(f"project_id IN ({placeholders})")
+            params.extend(project_ids)
+        if task_id is not None:
+            conds.append("task_id = ?")
+            params.append(task_id)
+        if actor_id is not None:
+            conds.append("actor_id = ?")
+            params.append(actor_id)
+        if action is not None:
+            conds.append("action = ?")
+            params.append(action)
+        if field is not None:
+            conds.append("field = ?")
+            params.append(field)
+        if ts_from is not None:
+            conds.append("ts >= ?")
+            params.append(ts_from)
+        if ts_to is not None:
+            conds.append("ts <= ?")
+            params.append(ts_to)
+        if query:
+            like = f"%{query}%"
+            conds.append(
+                "(project_name LIKE ? OR project_slug LIKE ? OR task_title LIKE ? "
+                "OR actor_handle LIKE ? OR before_json LIKE ? OR after_json LIKE ? "
+                "OR context_json LIKE ?)"
+            )
+            params.extend([like] * 7)
+        where = f"WHERE {' AND '.join(conds)}" if conds else ""
+        sql = (
+            f"SELECT * FROM task_events {where} "
+            "ORDER BY ts DESC, id DESC LIMIT ?"
+        )
+        params.append(limit)
+        async with self._read(sql, params) as cur:
+            rows = await cur.fetchall()
+            keys = [d[0] for d in cur.description]
+        out: list[dict] = []
+        for row in rows:
+            e = dict(zip(keys, row))
+            for f in ("before_json", "after_json", "context_json"):
+                if e.get(f) is not None:
+                    try:
+                        e[f] = json.loads(e[f])
+                    except (ValueError, TypeError):
+                        pass  # legacy/corrupt payload: keep the raw text
+            out.append(e)
+        return out
 
     async def revert_event(
         self, task_id: str, event_id: str, actor: str, *, actor_kind: str = "human"
@@ -598,6 +775,25 @@ class ProjectTaskStore(ProjectsDBStore):
             await self._db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_task_events_project ON task_events(project_id, ts)"
             )
+            await self._db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_task_events_actor ON task_events(actor_id, ts)"
+            )
+            # tsk-jn37rt AMENDMENT: denormalised per-event context. Additive,
+            # nullable columns; existing databases (pre-fix-round) get them
+            # added here and their rows keep NULL context, which is correct --
+            # the context was never captured for them.
+            for col in (
+                "project_name TEXT", "project_slug TEXT", "element_id TEXT",
+                "task_title TEXT", "actor_handle TEXT", "context_json TEXT",
+            ):
+                colname = col.split()[0]
+                try:
+                    await self._db.execute(
+                        f"ALTER TABLE task_events ADD COLUMN {col}"
+                    )
+                except sqlite3.OperationalError as e:
+                    if "duplicate column" not in str(e):
+                        raise
             async with self._db.execute(
                 """SELECT t.id, t.project_id, t.created_by, t.created_at
                    FROM project_tasks t
@@ -627,6 +823,8 @@ class ProjectTaskStore(ProjectsDBStore):
         parent_task_id: str | None = None,
         element_id: str | None = None,
         actor_kind: str = "human",
+        context: dict | None = None,
+        actor_handle: str | None = None,
     ) -> dict:
         now = time.time()
         async with self._tx():
@@ -647,6 +845,8 @@ class ProjectTaskStore(ProjectsDBStore):
                 actor_kind=actor_kind,
                 after={"title": title},
                 actor=created_by,
+                context=context,
+                actor_handle=actor_handle,
             )
         new_task = await self.get_task(tid)
         await self._publish(project_id, "task.created", {"id": new_task["id"], "task": new_task})
@@ -765,6 +965,7 @@ class ProjectTaskStore(ProjectsDBStore):
         element_id: str | None | object = _UNCHANGED,
         actor: str = "system",
         actor_kind: str = "human",
+        context: dict | None = None,
     ) -> None:
         # Reject generic status transitions from parked: parked is permanent
         # and such a transition would clear claim fields and return the task
@@ -861,6 +1062,7 @@ class ProjectTaskStore(ProjectsDBStore):
                         task_id, project_id, actor, "task.updated",
                         actor_kind=actor_kind, field=col,
                         before=old, after=new_value, actor=actor,
+                        context=context,
                     )
         if not changed:
             # The guard above refused the edit (the task was parked after the
@@ -955,7 +1157,7 @@ class ProjectTaskStore(ProjectsDBStore):
             row = await cur.fetchone()
         return row[0] if row else None
 
-    async def claim_task(self, task_id: str, claimer_id: str, *, actor_kind: str = "human") -> bool:
+    async def claim_task(self, task_id: str, claimer_id: str, *, actor_kind: str = "human", context: dict | None = None) -> bool:
         now = time.time()
         # Flow protection: an agent must complete (close) or release a task
         # before claiming another. The NOT EXISTS guard makes the one-active-
@@ -983,6 +1185,7 @@ class ProjectTaskStore(ProjectsDBStore):
                     task_id, project_id, claimer_id, "task.claimed",
                     actor_kind=actor_kind, field="status",
                     before="open", after="claimed", actor=claimer_id,
+                    context=context,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -994,7 +1197,7 @@ class ProjectTaskStore(ProjectsDBStore):
             )
         return changed
 
-    async def release_task(self, task_id: str, releaser_id: str, *, strike: bool = True, actor_kind: str = "human") -> bool:
+    async def release_task(self, task_id: str, releaser_id: str, *, strike: bool = True, actor_kind: str = "human", context: dict | None = None) -> bool:
         now = time.time()
         async with self._tx():
             cursor = await self._db.execute(
@@ -1014,6 +1217,7 @@ class ProjectTaskStore(ProjectsDBStore):
                     task_id, project_id, releaser_id, "task.released",
                     actor_kind=actor_kind, field="status",
                     before="claimed", after="open", actor=releaser_id,
+                    context=context,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1051,7 +1255,7 @@ class ProjectTaskStore(ProjectsDBStore):
         return changed
 
     async def park_task(
-        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False
+        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False, context: dict | None = None
     ) -> bool:
         """Permanently park a task.
 
@@ -1103,6 +1307,7 @@ class ProjectTaskStore(ProjectsDBStore):
                         task_id, existing["project_id"], actor, "task.parked",
                         field="status", before=from_status, after="parked",
                         actor=actor,
+                        context=context,
                     )
         if changed:
             if existing is not None:
@@ -1125,6 +1330,7 @@ class ProjectTaskStore(ProjectsDBStore):
         *,
         force: bool = False,
         actor_kind: str = "human",
+        context: dict | None = None,
     ) -> bool:
         now = time.time()
         async with self._tx():
@@ -1160,6 +1366,7 @@ class ProjectTaskStore(ProjectsDBStore):
                     task_id, project_id, closed_by, "task.closed",
                     actor_kind=actor_kind, field="status",
                     before=from_status, after="closed", actor=closed_by,
+                    context=context,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1184,7 +1391,7 @@ class ProjectTaskStore(ProjectsDBStore):
             )
         return changed
 
-    async def reopen_task(self, task_id: str, reopened_by: str, *, actor_kind: str = "human") -> bool:
+    async def reopen_task(self, task_id: str, reopened_by: str, *, actor_kind: str = "human", context: dict | None = None) -> bool:
         """Undo a close: a closed task returns to the open pool (claimer stays
         cleared, so a free agent can pick it up again). Only acts on a closed
         task; returns False otherwise.
@@ -1220,6 +1427,7 @@ class ProjectTaskStore(ProjectsDBStore):
                     task_id, project_id, reopened_by, "task.reopened",
                     actor_kind=actor_kind, field="status",
                     before="closed", after="open", actor=reopened_by,
+                    context=context,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1232,7 +1440,7 @@ class ProjectTaskStore(ProjectsDBStore):
         return changed
 
     async def quarantine_task(
-        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False, actor_kind: str = "agent"
+        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False, actor_kind: str = "agent", context: dict | None = None
     ) -> bool:
         """Move a task into the ``quarantined`` status.
 
@@ -1274,6 +1482,7 @@ class ProjectTaskStore(ProjectsDBStore):
                     task_id, project_id, actor, "task.quarantined",
                     actor_kind=actor_kind, field="status",
                     before=from_status, after="quarantined", actor=actor,
+                    context=context,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1309,7 +1518,7 @@ class ProjectTaskStore(ProjectsDBStore):
             )
         return changed
 
-    async def unquarantine_task(self, task_id: str, actor: str, *, actor_kind: str = "human") -> bool:
+    async def unquarantine_task(self, task_id: str, actor: str, *, actor_kind: str = "human", context: dict | None = None) -> bool:
         """Return a quarantined task to the open pool and clear its strikes.
 
         This is the explicit un-quarantine / retry action: the card re-enters
@@ -1342,6 +1551,7 @@ class ProjectTaskStore(ProjectsDBStore):
                     task_id, project_id, actor, "task.unquarantined",
                     actor_kind=actor_kind, field="status",
                     before="quarantined", after="open", actor=actor,
+                    context=context,
                 )
         if changed:
             if self._strikes is not None:
@@ -1370,6 +1580,7 @@ class ProjectTaskStore(ProjectsDBStore):
         kind: str,
         created_by: str,
         actor_kind: str = "human",
+        context: dict | None = None,
     ) -> dict:
         if kind not in ("blocks", "relates_to", "duplicates", "supersedes"):
             raise ValueError(f"invalid relationship kind: {kind}")
@@ -1396,6 +1607,7 @@ class ProjectTaskStore(ProjectsDBStore):
                 after={"id": rid, "to_task_id": to_task_id, "kind": kind},
                 actor=created_by,
                 actor_kind=actor_kind,
+                context=context,
             )
         await self._publish(project_id, "relationship.added", {"from": from_task_id, "to": to_task_id, "kind": kind})
         return {
@@ -1558,6 +1770,7 @@ class ProjectTaskStore(ProjectsDBStore):
         replies_to_comment_id: str | None = None,
         *,
         actor_kind: str = "human",
+        context: dict | None = None,
     ) -> dict:
         if replies_to_comment_id is not None:
             async with self._read(
@@ -1594,6 +1807,7 @@ class ProjectTaskStore(ProjectsDBStore):
                     "replies_to_comment_id": replies_to_comment_id,
                 },
                 actor=author_id,
+                context=context,
             )
         new_comment = {
             "id": cid, "task_id": task_id, "author_id": author_id, "body": body,
