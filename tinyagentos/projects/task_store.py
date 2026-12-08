@@ -12,6 +12,7 @@ from tinyagentos.projects.tx import ProjectsDBStore
 
 if TYPE_CHECKING:
     from tinyagentos.board_audit import BoardAuditLog
+    from tinyagentos.events.bus import EventBus
     from tinyagentos.projects.events import ProjectEventBroker
     from tinyagentos.projects.project_store import ProjectStore
 
@@ -150,12 +151,28 @@ class ProjectTaskStore(ProjectsDBStore):
         audit: "BoardAuditLog | None" = None,
         project_store: "ProjectStore | None" = None,
         strikes: "StrikeStore | None" = None,
+        event_bus: "EventBus | None" = None,
     ) -> None:
         super().__init__(db_path)
         self._broker = broker
         self._audit = audit
         self._project_store = project_store
         self._strikes = strikes
+        # tsk-yh36f7: optional OS-level bus. When present, every task mutation
+        # is ALSO announced on the bus as projects.task.changed (kind + id +
+        # project_id, never the payload), scoped to the project owner's channel
+        # so /api/os/events delivers task changes per project.
+        self._event_bus = event_bus
+
+    def set_event_bus(self, event_bus: "EventBus") -> None:
+        """Late-bind the OS-level event bus (tsk-yh36f7).
+
+        The bus is created after the task store in the app factory (it lives on
+        ``app.state``), so the factory wires it in here rather than at
+        construction -- the same late-binding pattern NotificationStore uses for
+        its event emitter. Idempotent; safe to call more than once.
+        """
+        self._event_bus = event_bus
 
     async def _publish(self, project_id: str, kind: str, payload: dict) -> None:
         """Announce a mutation, once the write behind it has actually landed.
@@ -167,16 +184,68 @@ class ProjectTaskStore(ProjectsDBStore):
         event waits for the outermost commit and is dropped if it rolls back
         (see ``tx.after_commit``).  Otherwise the broker would replay a
         transition the database never took.
+
+        Two audiences, one commit gate.  The per-project ``ProjectEventBroker``
+        keeps its existing in-project subscribers.  The optional OS-level
+        ``EventBus`` (tsk-yh36f7) additionally receives a single
+        ``projects.task.changed`` frame carrying ``project_id`` and ``task_id``
+        -- never the payload -- published ONLY to the project owner's
+        ``user:<id>`` channel, so /api/os/events delivers task changes scoped to
+        the people entitled to see the project.  Both waits ride the SAME
+        ``_after_commit`` so neither can announce a transition that rolled back.
         """
-        if self._broker is None:
+        if self._broker is None and self._event_bus is None:
             return
-        from tinyagentos.projects.events import ProjectEvent
-        event = ProjectEvent(kind=kind, payload=payload)
 
         async def _emit() -> None:
-            await self._broker.publish(project_id, event)
+            if self._broker is not None:
+                from tinyagentos.projects.events import ProjectEvent
+                await self._broker.publish(
+                    project_id, ProjectEvent(kind=kind, payload=payload)
+                )
+            if self._event_bus is not None:
+                await self._publish_os_event(project_id, kind, payload)
 
         await self._after_commit(_emit)
+
+    async def _publish_os_event(
+        self, project_id: str, kind: str, payload: dict
+    ) -> None:
+        """Bridge one task mutation onto the OS bus, owner-scoped (tsk-yh36f7).
+
+        Resolves the project owner through ``_project_store`` and publishes a
+        ``projects.task.changed`` frame to ``user:<owner>`` only.  The frame
+        carries ``project_id`` and ``task_id`` plus the mutation ``kind`` so a
+        subscriber can tell created/updated/claimed apart, but NEVER the task
+        body (S2 spec: entity kind + id, not payload).  A project with no
+        resolvable owner is announced to nobody rather than to broadcast --
+        an unowned project has no one entitled to see it.
+        """
+        from tinyagentos.events.bus import SystemEvent
+
+        owner_id = ""
+        if self._project_store is not None:
+            project = await self._project_store.get_project(project_id)
+            if project is not None:
+                owner_id = project.get("user_id") or ""
+        if not owner_id:
+            return
+
+        task_id = payload.get("id") or payload.get("task_id") or ""
+        channel = f"user:{owner_id}"
+        await self._event_bus.publish_to(
+            channel,
+            SystemEvent(
+                kind="projects.task.changed",
+                source="projects",
+                targets=[channel],
+                payload={
+                    "project_id": project_id,
+                    "task_id": task_id,
+                    "change": kind,
+                },
+            ),
+        )
 
     async def _record_audit(
         self,
