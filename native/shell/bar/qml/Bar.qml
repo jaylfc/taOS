@@ -139,7 +139,9 @@ Item {
             accessibleHint: qsTr("Opens the sound menu")
             onActivated: MenuHost.openAudio(root.outputName, audioItem.mapToItem(null, audioItem.width, 0).x)
             WheelHandler {
-                hoverEnabled: true
+                // No hoverEnabled here: WheelHandler has no such property in any Qt
+                // release (it is a plain wheel listener). Hover feedback for this
+                // item comes from the BarItem's own MouseArea (interactive: true).
                 onWheel: {
                     if (wheel.angleDelta.x !== 0) return
                     Audio.feedWheel(wheel.angleDelta.y, (wheel.modifiers & Qt.ShiftModifier) !== 0)

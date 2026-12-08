@@ -28,6 +28,9 @@ fixed-width slot reserved for the focused window's app name and group chip
 (`focusedAppName` / `focusedGroup` in `bar/qml/Bar.qml`; nothing is drawn
 while empty, so the layout does not move when it fills); then on the right
 network state, volume, battery (only when one exists), date and clock.
+The volume item takes the scroll wheel to change the output volume; that
+handler is a plain WheelHandler (no hover state of its own), and the item's
+hover feedback comes from the BarItem MouseArea.
 
 Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 
@@ -444,6 +447,11 @@ screen. Steps are 5 points and never go above 100%. Bind the keys with
 `sway/50-taos-audio-keys.conf`. `TAOS_BAR_PULSE_SERVER` points the bar at
 another sound server (tests, demos). `TAOS_BAR_OPEN_MENU=network|audio` opens
 that menu two seconds after start (screenshots).
+
+Scrolling the wheel over the volume icon changes the output volume directly
+(vertical wheel only; horizontal wheel events are ignored). The icon's own
+`BarItem` MouseArea carries the hover feedback; the `WheelHandler` is a plain
+wheel listener and declares no hover property of its own.
 
 Tests: `test_audiostate` (naming, filtering, profile choices, from written-out
 data), `test_audio` (the controller against a recording fake), `test_baripc`,
