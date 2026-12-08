@@ -9,6 +9,7 @@
 #include "bluezclient.h"
 #include "catalog.h"
 #include "displaypage.h"
+#include "idlepage.h"
 #include "filesettings.h"
 #include "glass.h"
 #include "navigator.h"
@@ -39,6 +40,7 @@ struct Options {
     PluginRegistry::Paths plugins = PluginRegistry::Paths::defaults();  // the person's plugins
     QString osRoot, storagePath;
     bool useDbus = true;                   // false: no BlueZ and no NetworkManager
+    IdleSource *idleSource = nullptr;     // borrowed; null: a DbusIdleSource on the session bus
 };
 
 class SettingsContext : public QObject {
@@ -49,6 +51,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *dock READ dockObject CONSTANT)
     Q_PROPERTY(QObject *desktop READ desktopObject CONSTANT)
     Q_PROPERTY(QObject *display READ displayObject CONSTANT)
+    Q_PROPERTY(QObject *idle READ idleObject CONSTANT)
     Q_PROPERTY(QObject *audio READ audioObject CONSTANT)
     Q_PROPERTY(QObject *wifi READ wifiObject CONSTANT)
     Q_PROPERTY(QObject *bluetooth READ bluetoothObject CONSTANT)
@@ -65,6 +68,7 @@ public:
     DockSettings *dock() { return &m_dock; }
     DesktopSettings *desktop() { return &m_desktop; }
     DisplayPage *display() { return m_display.get(); }
+    IdlePage *idle() { return m_idle.get(); }
     Audio *audio() { return m_audio.get(); }
     NmClient *wifi() { return m_nm.get(); }
     BluezClient *bluetooth() { return m_bluez.get(); }
@@ -80,6 +84,7 @@ public:
     QObject *dockObject() { return &m_dock; }
     QObject *desktopObject() { return &m_desktop; }
     QObject *displayObject() { return m_display.get(); }
+    QObject *idleObject() { return m_idle.get(); }
     QObject *audioObject() { return m_audio.get(); }
     QObject *wifiObject() { return m_nm.get(); }
     QObject *bluetoothObject() { return m_bluez.get(); }
@@ -103,6 +108,8 @@ private:
     DesktopSettings m_desktop;
     std::unique_ptr<SwayRunner> m_ownSway;
     std::unique_ptr<DisplayPage> m_display;
+    std::unique_ptr<IdleSource> m_ownIdleSrc;
+    std::unique_ptr<IdlePage> m_idle;
     std::unique_ptr<AudioBackend> m_ownAudio;
     std::unique_ptr<Audio> m_audio;
     QDBusConnection m_bus;

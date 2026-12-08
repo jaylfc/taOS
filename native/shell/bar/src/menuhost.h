@@ -23,6 +23,8 @@ public:
     Q_INVOKABLE void openNetwork(const QString &output, qreal anchorRight);
     Q_INVOKABLE void openAudio(const QString &output, qreal anchorRight);
     Q_INVOKABLE void openDisplay(const QString &output, qreal anchorRight);
+    // Launch the Settings app on a section (tsk-6q742s: the idle indicator opens Power & display).
+    Q_INVOKABLE void openSettings(const QString &section);
     // From the menu, after its closing animation.
     Q_INVOKABLE void finishClose();
     // Announce a state change to screen readers, politely.

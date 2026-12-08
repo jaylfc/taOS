@@ -29,6 +29,10 @@ add_subdirectory(frame)
 add_subdirectory(launcher)
 add_subdirectory(notifyd)
 add_subdirectory(appgroups)
+# tsk-6q742s: the idle-blockers daemon + its ctest selector (`ctest -R idle-blockers`).
+# Standalone-buildable (native/shell/idlewatch has its own project()), but registered
+# here so the shell ctest run and CI execute it.
+add_subdirectory(idlewatch)
 
 # The lock screen unit test lives with the component it tests (native/kwin/lock), not
 # here; register it so the shell ctest run (and CI) executes it. Pure QML via

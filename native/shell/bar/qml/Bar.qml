@@ -160,6 +160,16 @@ Item {
             }
         }
         BarItem {
+            id: idleItem
+            visible: Idle.available && Idle.screenStaysOn
+            interactive: true
+            hPad: 4
+            accessibleName: Idle.description.length ? Idle.description : qsTr("Something is keeping the screen awake")
+            accessibleHint: qsTr("Opens Settings to Power and display to see and control what keeps the screen awake")
+            onActivated: MenuHost.openSettings("power")
+            CoffeeCupIcon { staysOn: Idle.screenStaysOn; anchors.verticalCenter: parent.verticalCenter }
+        }
+        BarItem {
             visible: Battery.present
             accessibleName: Battery.description
             BatteryIcon { percent: Battery.percent; charging: Battery.charging; anchors.verticalCenter: parent.verticalCenter }

@@ -129,6 +129,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation")});
     sec(u"display", tr("Displays"), u"display", u"DisplayPage.qml",
         {tr("screen"), tr("monitor"), tr("resolution"), tr("refresh"), tr("scale"), tr("size")});
+    sec(u"power", tr("Power & display"), u"power", u"PowerPage.qml",
+        {tr("idle"), tr("sleep"), tr("screen"), tr("wake"), tr("inhibitor"), tr("awake"), tr("power")});
     sec(u"dock", tr("Dock"), u"dock", u"DockPage.qml", {tr("launcher"), tr("taskbar"), tr("icons")});
     sec(u"desktop", tr("Desktop and windows"), u"desktop", u"DesktopPage.qml",
         {tr("tiling"), tr("windows"), tr("workspace"), tr("keyboard"), tr("shortcuts"), tr("keys")});

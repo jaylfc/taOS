@@ -11,6 +11,7 @@ untouched by this directory.
 | `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | version 0 (section below) |
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
+| `idlewatch/` : `taos-idle-watch`, the idle-blocker status service (tsk-6q742s) | version 0 (section below) |
 | `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
@@ -571,6 +572,35 @@ refusal, on a mode that is ignored, on a blanked output, the 10 second trial on
 a fake clock, scale commands, hotplug echo, the real `swaymsg` runner and the
 output watcher). Menu renders with fake data: `qmlshot display out.png
 [--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]`.
+
+## Idle blockers (`taos-idle-watch`, tsk-6q742s)
+
+`idlewatch/` is a session service that names what is keeping the screen awake.
+It reads two inhibitor feeds: the Wayland idle-inhibit state (the ext-idle-notify
+feed the KWin window bridge pushes over `feedInhibitors()`) and the systemd-logind
+inhibitor list (`org.freedesktop.login1` InhibitorDelayLock / Block*. It owns the
+session bus name `org.taos.IdleWatch` and exposes `statusJson`, `status`,
+`blockers`, `idleState`, `screenStaysOn`, `setAppsAllowed`, `setAppIgnored`.
+
+The idle chain itself (swayidle -> lock -> dpms-off) is unchanged; this only adds
+visibility, because on taosdesktop the monitor stayed on overnight because something
+held an inhibitor and nothing reported who.
+
+Three consumers render from the same report:
+
+- `taos-idle-watch status --json` (CLI) prints the machine-readable report;
+  `taos-idle-watch overnight-report` prints the daily health-check line
+  "screen did not sleep last night: kept awake by X" (empty when the screen slept).
+- Settings > Power & display (`PowerPage.qml`, `IdlePage` model) lists the blockers,
+  the owner-report line, and the "ignore app" master switch.
+- The bar shows a coffee-cup indicator (`CoffeeCupIcon.qml`, `Idle` model): full while
+  the screen stays on, empty when it can sleep; its accessible name carries the
+  owner-report line, and clicking it opens Settings > Power & display.
+
+Tests: `ctest -R idle-blockers` (the status contract, the logind parser, the D-Bus
+service) plus `test_idle` in the bar. Standalone-buildable (`idlewatch` has its own
+`project()`), and registered in `native/shell/CMakeLists.txt` so the shell ctest run
+and CI execute it.
 
 ## Stubbed or not done yet
 
