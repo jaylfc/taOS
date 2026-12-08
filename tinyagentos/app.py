@@ -1552,6 +1552,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 try:
                     from tinyagentos.hub.identity import (
                         exists as identity_exists,
+                    )
+                    from tinyagentos.hub.identity import (
                         signing_fingerprint,
                     )
 
