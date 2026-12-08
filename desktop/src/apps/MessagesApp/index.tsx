@@ -57,8 +57,8 @@ import {
   type AgentConversation,
 } from "../chat/agent-sessions";
 import { MessageInput } from "../chat/MessageInput";
-import { channelNavTarget } from "../chat/tick-nav";
-import { detectComposerToken } from "../chat/composer-tokens";
+import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
+import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
 import { matchEmojiShortcodes, resolveEmojiShortcode } from "../chat/emoji-shortcodes";
 import { describeChannelParty } from "../chat/channel-party";
 import { MessageList, type MessageListHandle } from "../chat/MessageList";
@@ -929,6 +929,10 @@ export function MessagesApp({
   const unreadRef = useRef<Record<string, number>>({});
   // P1b: live @mention counts per channel, fed by unread_tick frames.
   const [mentions, setMentions] = useState<Record<string, number>>({});
+  // Ref mirror so the long-lived WS closure reads the current mention counts
+  // (same idiom as unreadRef / channelsRef below).
+  const mentionsRef = useRef<Record<string, number>>({});
+  useEffect(() => { mentionsRef.current = mentions; }, [mentions]);
   // P1b: per-channel notification levels from the /unread payload (menu shows
   // the caller's current choice; the settings panel edits them per channel).
   const [notificationLevels, setNotificationLevels] = useState<Record<string, string>>({});
@@ -1386,14 +1390,22 @@ export function MessagesApp({
           // newer than what you have read" for background sidebar channels.
           // Joined sockets get the message frame via hub broadcast and are
           // never sent a tick, so a tick here is always unread news.
-          case "unread_tick":
-            if (data.channel_id) {
-              setUnread((u) => ({ ...u, [data.channel_id]: (u[data.channel_id] ?? 0) + 1 }));
-              if (data.mention) {
-                setMentions((m) => ({ ...m, [data.channel_id]: (m[data.channel_id] ?? 0) + 1 }));
-              }
-            }
+          case "unread_tick": {
+            // #4745 review blocker C: fold the tick through the shared
+            // applyUnreadTick helper so the tick-nav test pins this live path
+            // instead of a duplicated inline copy of the same logic. Reads the
+            // ref mirrors (not the closure state) because this WS handler lives
+            // in a useCallback with empty deps (connectWs), so closure state
+            // would be stale; the refs stay in sync via their own effects.
+            const folded = applyUnreadTick(unreadRef.current, {
+              type: "unread_tick",
+              channel_id: data.channel_id ?? "",
+              mention: Boolean(data.mention),
+            }, mentionsRef.current);
+            setUnread(folded.unread);
+            setMentions(folded.mentions);
             break;
+          }
         }
       } catch {
         /* bad json */
@@ -2340,8 +2352,9 @@ export function MessagesApp({
   const insertMention = (slug: string | undefined) => {
     if (!mention || !slug) return;
     const el = inputRef.current;
-    const pos = el?.selectionStart ?? input.length;
-    const next = input.slice(0, mention.atIndex) + "@" + slug + " " + input.slice(pos);
+    // #4745 review blocker A: replace the whole token span, never splice from
+    // the caret (a mid-token caret used to leave the typed tail behind).
+    const next = spliceComposerToken(input, mention, "@" + slug + " ");
     setInput(next);
     setMention(null);
     requestAnimationFrame(() => {
@@ -2373,7 +2386,6 @@ export function MessagesApp({
   const insertToken = (name: string | undefined) => {
     if (!token || !name) return;
     const el = inputRef.current;
-    const pos = el?.selectionStart ?? input.length;
     let replacement: string;
     if (token.kind === "channel") {
       replacement = "#" + name + " ";
@@ -2381,7 +2393,10 @@ export function MessagesApp({
       const emoji = resolveEmojiShortcode(name);
       replacement = emoji ? emoji + " " : ":" + name + ": ";
     }
-    const next = input.slice(0, token.atIndex) + replacement + input.slice(pos);
+    // #4745 review blocker A: replace the whole detected token span. The old
+    // splice ran from selectionStart, so "#general" typed with the caret after
+    // "#gen" produced "#general eral " (the typed tail survived).
+    const next = spliceComposerToken(input, token, replacement);
     setInput(next);
     setToken(null);
     requestAnimationFrame(() => {

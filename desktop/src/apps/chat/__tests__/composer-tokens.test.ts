@@ -90,3 +90,101 @@ describe("detectComposerToken", () => {
     });
   });
 });
+// #4745 review blocker B: the @mention charset was narrowed to [A-Za-z0-9_-]*
+// when the shared detector landed, breaking the pre-P1b mention contract
+// ("@user." with a trailing dot used to autocomplete). Mentions keep the
+// original [^\s@]* charset; #channel and :emoji: keep the shortcode charset.
+describe("detectComposerToken: per-sigil charset (review blocker B)", () => {
+  it("mention keeps the pre-P1b non-whitespace non-@ charset (@user. still matches)", () => {
+    expect(detectComposerToken("hey @user.")).toEqual({
+      kind: "mention",
+      partial: "user.",
+      atIndex: 4,
+    });
+  });
+
+  it("mention accepts dots and other non-whitespace non-@ characters", () => {
+    expect(detectComposerToken("ping @a.b-c_d!")).toEqual({
+      kind: "mention",
+      partial: "a.b-c_d!",
+      atIndex: 5,
+    });
+  });
+
+  it("mention still stops at whitespace", () => {
+    expect(detectComposerToken("hey @to world")).toBeNull();
+  });
+
+  it("channel and emoji keep the shortcode charset only", () => {
+    // A dot is NOT valid in a channel slug or emoji shortcode, so it never
+    // enters the partial: "#ge." detects an empty-partial token at the sigil
+    // (the broadened mention charset would otherwise carry "ge." through).
+    expect(detectComposerToken("#ge.")).toEqual({ kind: "channel", partial: "", atIndex: 3 });
+    expect(detectComposerToken(":smi.")).toEqual({ kind: "emoji", partial: "", atIndex: 4 });
+    // A pure shortcode token is unaffected.
+    expect(detectComposerToken("#design")).toEqual({ kind: "channel", partial: "design", atIndex: 0 });
+  });
+});
+
+// #4745 review blocker A: inserting a candidate must replace the WHOLE detected
+// token span, not splice from the caret. "#general" typed with the caret after
+// "#gen" used to produce "#general eral " (the typed tail survived).
+import { spliceComposerToken } from "../composer-tokens";
+
+describe("spliceComposerToken (review blocker A)", () => {
+  it("replaces the whole word the token lives in, not a caret-position splice", () => {
+    // The reviewer's exact case: "#general" typed with the caret after "#gen"
+    // (value "#general", token partial "gen", caret at 4). The OLD code spliced
+    // input.slice(0, atIndex) + replacement + input.slice(caret), producing the
+    // buggy "#general eral " (the typed tail survived). The helper replaces the
+    // whole word [atIndex, next whitespace) with the replacement, so the result
+    // is exactly "#general " with the typed tail gone.
+    const next = spliceComposerToken(
+      "#general",
+      { kind: "channel", partial: "gen", atIndex: 0 },
+      "#general ",
+    );
+    expect(next).toBe("#general ");
+  });
+
+  it("replaces the whole word for a mid-text channel token", () => {
+    // word "#designx" runs from index 6 to the next space; replacement "#design"
+    // (no trailing space) leaves the original space + "now" intact.
+    const next = spliceComposerToken(
+      "go to #designx now",
+      { kind: "channel", partial: "des", atIndex: 6 },
+      "#design",
+    );
+    expect(next).toBe("go to #design now");
+  });
+
+  it("replaces the whole word for a mention token", () => {
+    // word "@tom" runs from index 4 to end; replacement "@tom " is idempotent
+    // on the whole word (the typed tail is gone, not spliced from the caret).
+    const next = spliceComposerToken(
+      "hey @tom",
+      { kind: "mention", partial: "to", atIndex: 4 },
+      "@tom ",
+    );
+    expect(next).toBe("hey @tom ");
+  });
+
+  it("replaces the whole word for an emoji token", () => {
+    const next = spliceComposerToken(
+      "smile :smirky",
+      { kind: "emoji", partial: "smi", atIndex: 6 },
+      "\u{1F600} ",
+    );
+    expect(next).toBe("smile \u{1F600} ");
+  });
+
+  it("keeps text after the token when the token is a complete word", () => {
+    // word "#general" ends at the space; the trailing "tail" is untouched.
+    const next = spliceComposerToken(
+      "#general tail",
+      { kind: "channel", partial: "general", atIndex: 0 },
+      "#general ",
+    );
+    expect(next).toBe("#general  tail");
+  });
+});
