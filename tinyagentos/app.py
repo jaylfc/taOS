@@ -146,6 +146,8 @@ from tinyagentos.webhook_notifier import WebhookNotifier
 
 PROJECT_DIR = Path(__file__).parent.parent
 
+SPA_INDEX = PROJECT_DIR / "static" / "desktop" / "index.html"
+
 
 def resolve_data_dir(data_dir: Path | None = None) -> Path:
     """Resolve the taOS data directory.
@@ -2583,7 +2585,7 @@ def gui():
     import sys
     import webbrowser
 
-    spa_index = PROJECT_DIR / "static" / "desktop" / "index.html"
+    spa_index = SPA_INDEX
     if not spa_index.exists():
         print(
             "Desktop shell not built -- the SPA bundle is missing. "

@@ -7,7 +7,6 @@ servers / browsers and assert the resolved port and config dir win.
 """
 from __future__ import annotations
 
-from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -15,8 +14,6 @@ from unittest.mock import patch
 import pytest
 
 from tinyagentos import app as app_mod
-
-SPA_INDEX = app_mod.PROJECT_DIR / "static" / "desktop" / "index.html"
 
 
 def _write_config(data_dir: Path, port: int | None = None) -> Path:
@@ -30,17 +27,17 @@ def _write_config(data_dir: Path, port: int | None = None) -> Path:
 
 
 @pytest.fixture
-def spa_stub():
-    """gui() refuses to start without the built SPA; stub it for the test.
+def spa_stub(tmp_path, monkeypatch):
+    """gui() requires the built SPA; stub it under tmp_path.
 
-    static/desktop/ is gitignored (compiled SPA bundle), so this stub never
-    lands in the tree.
+    static/desktop/ is gitignored (compiled SPA bundle), so the stub must
+    never be written into the working tree. Monkeypatch app_mod.SPA_INDEX
+    instead so gui() reads the tmp_path copy.
     """
-    SPA_INDEX.parent.mkdir(parents=True, exist_ok=True)
-    SPA_INDEX.write_text("")
-    yield
-    with suppress(FileNotFoundError):
-        SPA_INDEX.unlink()
+    spa_index = tmp_path / "desktop" / "index.html"
+    spa_index.parent.mkdir(parents=True, exist_ok=True)
+    spa_index.write_text("")
+    monkeypatch.setattr(app_mod, "SPA_INDEX", spa_index)
 
 
 def test_main_honors_taos_port_over_config(monkeypatch, tmp_path):
