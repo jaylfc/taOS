@@ -15,23 +15,49 @@ def new_id(prefix: str) -> str:
     return f"{prefix}-{suffix}"
 
 
-def friendly_project_id(slug: str, now: float | None = None) -> str:
-    """Generate a human-readable project ID from a slug and current month.
-
-    Returns prj-{stem}-{yymm} where:
-    - stem is the slug lower-cased, keeping only [a-z0-9-], trimmed of
-      leading/trailing hyphens, cut to 20 chars.
-    - yymm is the current year/month as two-digit strings (e.g., 2510 for Oct 2025)
-
-    If the stem is empty, falls back to a random ID.
-    """
-    if now is None:
-        now = time.time()
+def _project_stem(slug: str) -> str:
     stem = slug.lower()
     stem = re.sub(r"[^a-z0-9-]", "", stem)
     stem = stem.strip("-")
+    return stem[:20]
+
+
+def friendly_project_id(slug: str, now: float | None = None) -> str:
+    """Generate a human-readable project ID from a slug and creation date.
+
+    Returns prj-{stem}-{ddmmyy} where:
+    - stem is the slug lower-cased, keeping only [a-z0-9-], trimmed of
+      leading/trailing hyphens, cut to 20 chars.
+    - ddmmyy is the creation DAY in UTC as DDMMYY (e.g. 081226 for
+      2026-12-08; tsk-2r3uiy replaced the older yymm form so the id carries
+      the full creation date, per the owner ask of 2026-12-08).
+
+    If the stem is empty, falls back to a random ID. Existing ids are never
+    rewritten: only new projects get this format (ids are immutable).
+    """
+    if now is None:
+        now = time.time()
+    stem = _project_stem(slug)
     if not stem:
         return new_id("prj")
-    stem = stem[:20]
-    yymm = time.strftime("%y%m", time.gmtime(now))
-    return f"prj-{stem}-{yymm}"
+    ddmmyy = time.strftime("%d%m%y", time.gmtime(now))
+    return f"prj-{stem}-{ddmmyy}"
+
+
+def project_id_collision_sequence(slug: str, now: float | None = None) -> list[str]:
+    """Candidate ids for a same-day id clash, in order (tsk-2r3uiy).
+
+    Yields prj-{stem}-{ddmmyy}-2, -3, ... up to -99, then random
+    prj-xxxxxx fallbacks. The store feeds this to _insert_with_retry's
+    new_id_fn so a clash keeps the readable form instead of dropping to a
+    random id. An empty stem has no readable sequence, so it is random only.
+    """
+    if now is None:
+        now = time.time()
+    stem = _project_stem(slug)
+    if not stem:
+        return [new_id("prj") for _ in range(5)]
+    ddmmyy = time.strftime("%d%m%y", time.gmtime(now))
+    seq = [f"prj-{stem}-{ddmmyy}-{n}" for n in range(2, 100)]
+    seq.extend(new_id("prj") for _ in range(5))
+    return seq
