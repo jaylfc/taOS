@@ -332,7 +332,11 @@ RUN_TESTS=1 native/shell/dev-build.sh ...      # also runs ctest
 `TAOS_EXTRA_CXX_FLAGS` passes compiler flags; on a Debian 13 host with Qt 6.12
 (its private headers mention `struct wl_fixes`, a libwayland 1.24 type, while
 Debian ships 1.23) use `-include shim.h` where `shim.h` holds `struct wl_fixes;`.
-Needs Qt >= 6.8 (Core, Gui, Network, DBus, Qml, Quick, Test) and LayerShellQt. Running needs
+Needs Qt >= 6.8 (Core, Gui, Network, DBus, Qml, Quick, Test) and LayerShellQt. LayerShellQt 6.6
+added `Window::setScreen()` and `Window::setDesiredSize()`; a CMake compile probe detects which
+API the found library has, so the shell builds against both the 6.6 the CI pins and the older
+6.3.x the distribution ships (on 6.3.x those two calls are skipped and the surfaces fall back to
+`QQuickView::setScreen()` + `resize()` before `create()`, which 6.3.x honours). Running needs
 the Qt libraries and plugins on the library path: see `tests/dev-env.sh.example`.
 
 Tests: `ctest` runs the Qt Test unit tests (clock formatting, network and

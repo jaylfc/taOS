@@ -82,7 +82,9 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     }
     v->create();
     if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setScreen(s);
+#endif
         w->setLayer(LayerShellQt::Window::LayerOverlay);
         w->setScope(QStringLiteral("taos-menu"));
         // Whole output: the clear area behind the panel catches the click that dismisses the menu.
@@ -120,13 +122,17 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
         }
         v->create();
         if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
             w->setScreen(s);
+#endif
             w->setLayer(LayerShellQt::Window::LayerOverlay);
             w->setScope(QStringLiteral("taos-osd"));
             w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorBottom));  // bottom centre
             w->setMargins(QMargins(0, 0, 0, 96));
             w->setExclusiveZone(-1);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
             w->setDesiredSize(QSize(260, 84));
+#endif
             w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
         }
         v->show();  // stays mapped and clear between flashes: no map/unmap churn
@@ -178,13 +184,17 @@ void BarManager::addTray(QScreen *s) {
     v->create();
     if (auto *lw = LayerShellQt::Window::get(v)) {
         const bool bottom = m_o.theme->dockEdge() == QLatin1String("bottom");
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         lw->setScreen(s);
+#endif
         lw->setLayer(LayerShellQt::Window::LayerTop);
         lw->setScope(QStringLiteral("taos-tray"));
         lw->setAnchors(LayerShellQt::Window::Anchors((bottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
                                                      | LayerShellQt::Window::AnchorRight));
         lw->setExclusiveZone(-1);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         lw->setDesiredSize(QSize(w, h));
+#endif
         lw->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
     }
     v->show();
@@ -220,14 +230,18 @@ void BarManager::addScreen(QScreen *s) {
     }
     v->create();  // platform window must exist before LayerShellQt can configure it
     if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setScreen(s);  // explicit: otherwise a hot-plugged output can end up with the surface on the first one
+#endif
         w->setLayer(LayerShellQt::Window::LayerTop);
         w->setScope(QStringLiteral("taos-bar"));
         w->setAnchors(LayerShellQt::Window::Anchors((atBottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
                                                     | LayerShellQt::Window::AnchorLeft
                                                     | LayerShellQt::Window::AnchorRight));
         w->setExclusiveZone(barH);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setDesiredSize(QSize(0, barH));
+#endif
         w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
     } else {
         fprintf(stderr, "taos-bar: layer shell is not available on output %s (not a layer-shell compositor?)\n",
