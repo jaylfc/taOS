@@ -530,14 +530,28 @@ Two details of the agent path are load-bearing, so do not "tidy" either one:
   The send response includes `credential_forwarded: bool` so the caller can
   tell whether the proxy actually forwarded its credential.
 
-Humans obtain an assertion via `POST /api/a2a/bus/human-assertion` (requires a
-valid session). For a human principal the controller derives the sender from the
-credential: `_resolve_send_identity` resolves the token's `user_id` to
-`@<username>`, and no credential is forwarded to the bus. The assertion is a
-compact EdDSA JWT verified through the same chain as agent tokens, but the bus's
-principal-spelling policy for humans is still open (taosmd
-`a2a-bus-auth-transition`, open question 1), so forwarding it would present a
-credential whose `sub` cannot match the `@<username>` `from` it accompanies.
+Humans obtain an assertion via `POST /api/a2a/bus/human-assertion`. It is
+minted ONLY for a human session (the session cookie): a per-agent local token,
+the host local token, a device bearer and a registry JWT all get 403, so an
+agent can never obtain a `principal_type="human"` credential. Claims:
+`principal_type` "human", `sub` `human:<user_id>`, integer `iat` and `exp`
+(600 s, never more than 900 s apart), `aud` the bus id. Clients keep it in
+memory only and refresh at 2/3 of its life or on a 401.
+
+The bus id is the fixed logical name of the bus, never derived from the host:
+config `a2a.bus_id` or env `TAOS_A2A_BUS_ID` (env wins). It must equal the
+bus's own `bus_id` (taOSmd `bus_id` / `TAOSMD_BUS_ID`). With none set the
+endpoint answers 503 "bus id not configured" and never mints an assertion
+without `aud`; the bus proxies refuse any human token whose `aud` is not the
+configured bus id, whose `sub` lacks the `human:` form or whose lifetime is
+over 900 s (legacy never-expiring assertions no longer work).
+
+Where taOS posts on a human's behalf with a human assertion, the sender is the
+assertion's `sub`: `from` = `human:<user_id>` (no more `@<username>`), the
+assertion is forwarded to the bus as the proof, and the bus enforces
+`from == sub`. The UI maps `human:<uid>` to a display name. Admin session and
+agent sends are unchanged. Deploy order: ship this, set the bus id on the bus
+host and in taOS, then enable the bus-side human rules.
 
 ## Reading the bus
 Read through the controller with your own registry token, not the raw bus port:
