@@ -78,3 +78,78 @@ async def test_extend_content_blocks_respects_cap_and_keeps_existing(store):
     assert stored[:49] == existing_blocks
     # The 50th should be the first new block (since we can only add one)
     assert stored[49] == new_blocks[0]
+
+
+@pytest.mark.asyncio
+async def test_find_message_by_metadata_with_author_filters(store):
+    """find_message_by_metadata must respect author_id and author_type filters."""
+    ch1 = "ch1"
+    msg1 = await _send(
+        store, channel_id=ch1, author_id="agent1", author_type="agent",
+        content="from agent1", metadata={"openclaw_msg_id": "reply-1"},
+    )
+    msg2 = await _send(
+        store, channel_id=ch1, author_id="agent2", author_type="agent",
+        content="from agent2", metadata={"openclaw_msg_id": "reply-1"},
+    )
+    msg3 = await _send(
+        store, channel_id=ch1, author_id="user1", author_type="user",
+        content="from user", metadata={"openclaw_msg_id": "reply-1"},
+    )
+
+    found = await store.find_message_by_metadata(
+        ch1, "openclaw_msg_id", "reply-1", author_id="agent1", author_type="agent",
+    )
+    assert found is not None
+    assert found["id"] == msg1["id"]
+    assert found["author_id"] == "agent1"
+
+    found = await store.find_message_by_metadata(
+        ch1, "openclaw_msg_id", "reply-1", author_id="agent2", author_type="agent",
+    )
+    assert found is not None
+    assert found["id"] == msg2["id"]
+    assert found["author_id"] == "agent2"
+
+    found = await store.find_message_by_metadata(
+        ch1, "openclaw_msg_id", "reply-1", author_id="user1", author_type="user",
+    )
+    assert found is not None
+    assert found["id"] == msg3["id"]
+    assert found["author_type"] == "user"
+
+    found = await store.find_message_by_metadata(
+        ch1, "openclaw_msg_id", "reply-1", author_id="agent1", author_type="user",
+    )
+    assert found is None
+
+    found = await store.find_message_by_metadata(ch1, "openclaw_msg_id", "reply-1")
+    assert found is not None
+    assert found["id"] in (msg1["id"], msg2["id"], msg3["id"])
+
+    found = await store.find_message_by_metadata(
+        ch1, "openclaw_msg_id", "reply-999", author_id="agent1", author_type="agent",
+    )
+    assert found is None
+
+
+@pytest.mark.asyncio
+async def test_extend_content_blocks_null_id_does_not_collide(store):
+    """Blocks with a null ``id`` are matched by content, so distinct null-id
+    blocks are both kept and retrying the same block does not duplicate it."""
+    msg = await _send(
+        store, content_blocks=[{"kind": "text", "text": "first", "id": None}],
+    )
+    mid = msg["id"]
+
+    result = await store.extend_content_blocks(mid, [{"kind": "text", "text": "second", "id": None}])
+    fetched = await store.get_message(mid)
+    assert len(result) == 2
+    assert len(fetched["content_blocks"]) == 2
+    assert {"kind": "text", "text": "first", "id": None} in fetched["content_blocks"]
+    assert {"kind": "text", "text": "second", "id": None} in fetched["content_blocks"]
+
+    again = await store.extend_content_blocks(mid, [{"kind": "text", "text": "second", "id": None}])
+    fetched = await store.get_message(mid)
+    assert len(again) == 2
+    assert len(fetched["content_blocks"]) == 2

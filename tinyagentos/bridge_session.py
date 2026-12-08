@@ -459,7 +459,9 @@ class BridgeSessionRegistry:
             # but we do not short-circuit before the archive dedup below.
             accumulated = session.flush_delta(trace_id)
             final_content = content or accumulated
-            pending_msg_id = session.pop_pending_msg(trace_id)
+            # Peek (do not pop) so the id survives a failed edit: a retry can
+            # still recover the pending placeholder by its message id.
+            pending_msg_id = session._pending_msg_ids.get(trace_id)
             channel_id = body.get("channel_id") or await self._resolve_channel(slug)
 
             # --- Begin: content_blocks handling ---
@@ -548,9 +550,119 @@ class BridgeSessionRegistry:
 
             # Chat persistence guard: if this reply_id was already seen, skip chat
             # write entirely (but archive write above still ran / was attempted).
-            # Replies without an id are not deduplicated.
+            # Replies without an id are not deduplicated. Third and subsequent
+            # retries of the same reply id are no-ops here.
             if reply_id is not None and session.is_final_id_seen(reply_id):
                 return
+
+            # Recovery: a previous attempt committed the final message row but
+            # failed before marking the reply id seen (transport timeout after
+            # commit). Recover it scoped to this agent's author and finalize
+            # idempotently instead of inserting a duplicate row.
+            existing_msg = None
+            if reply_id is not None and channel_id and self._chat_messages:
+                finder = getattr(self._chat_messages, "find_message_by_metadata", None)
+                if finder is not None:
+                    try:
+                        existing_msg = await finder(
+                            channel_id, "openclaw_msg_id", reply_id,
+                            author_id=slug, author_type="agent",
+                        )
+                    except Exception:
+                        logger.exception(
+                            "bridge_session: reply-id lookup failed for %s", slug,
+                        )
+
+            if existing_msg is not None:
+                # If the found message is a streaming placeholder, it is not a
+                # committed final message: let the normal streaming path handle it.
+                if existing_msg.get("state") == "streaming":
+                    existing_msg = None
+                else:
+                    # Already committed: finalize without creating another row.
+                    existing_id = existing_msg.get("id")
+                    if existing_id and self._chat_messages:
+                        # Skip the edit when the content is empty so a retry
+                        # never overwrites committed text with blank.
+                        if final_content:
+                            await self._chat_messages.edit_message(existing_id, final_content)
+                        await self._chat_messages.update_state(existing_id, "complete")
+                        merged_blocks = None
+                        if validated_blocks is not None:
+                            merged_blocks = await self._chat_messages.extend_content_blocks(
+                                existing_id, validated_blocks
+                            )
+                        existing_meta = existing_msg.get("metadata") or {}
+                        if not isinstance(existing_meta, dict):
+                            existing_meta = {}
+                        existing_meta["openclaw_msg_id"] = reply_id or msg_id
+                        existing_meta.setdefault("trace_id", trace_id)
+                        setter = getattr(self._chat_messages, "set_metadata", None)
+                        if setter is not None:
+                            await setter(existing_id, existing_meta)
+                    session.pending_hops.pop(trace_id, None)
+                    # Also clear any pending_msg_id for this trace since we recovered
+                    session._pending_msg_ids.pop(trace_id, None)
+                    if self._chat_channels and channel_id:
+                        await self._chat_channels.update_last_message_at(channel_id)
+                    if reply_id is not None:
+                        session.mark_final_id_seen(reply_id)
+                    # Broadcast on recovery so clients and other agents see the
+                    # reply even when the first attempt failed before broadcasting.
+                    if self._chat_hub and existing_id:
+                        # Broadcast message_edit with content and optionally the
+                        # merged content_blocks list (not just the incoming blocks).
+                        broadcast_payload = {
+                            "type": "message_edit",
+                            "seq": self._chat_hub.next_seq(),
+                            "message_id": existing_id,
+                            "edited_at": time.time(),
+                        }
+                        # Only include content when an edit actually ran, so an
+                        # empty-content retry never blanks committed text on
+                        # clients already showing it.
+                        if final_content:
+                            broadcast_payload["content"] = final_content
+                        if merged_blocks is not None:
+                            broadcast_payload["content_blocks"] = merged_blocks
+                        await self._chat_hub.broadcast(channel_id, broadcast_payload)
+                        await self._chat_hub.broadcast(channel_id, {
+                            "type": "message_state",
+                            "seq": self._chat_hub.next_seq(),
+                            "message_id": existing_id,
+                            "state": "complete",
+                        })
+                        # Broadcast a full `message` event so a client that never
+                        # saw the original can render the reply: a bare
+                        # `message_edit` references an unknown id to a fresh client.
+                        persisted = await self._chat_messages.get_message(existing_id)
+                        if persisted is not None:
+                            await self._chat_hub.broadcast(channel_id, {
+                                "type": "message",
+                                "seq": self._chat_hub.next_seq(),
+                                **persisted,
+                            })
+                    # Re-dispatch so other agents in the channel see this reply.
+                    # Reload the row after the edit so dispatch carries the
+                    # post-edit state rather than the pre-edit snapshot.
+                    router = self._router
+                    if router is not None:
+                        try:
+                            channel = await self._chat_channels.get_channel(channel_id)
+                            if channel is not None:
+                                reloaded = None
+                                if existing_id and self._chat_messages:
+                                    reloaded = await self._chat_messages.get_message(existing_id)
+                                if reloaded is not None:
+                                    await router.dispatch(reloaded, channel)
+                                else:
+                                    logger.warning(
+                                        "bridge_session: reloaded row is None on recovery dispatch for reply id %s",
+                                        reply_id,
+                                    )
+                        except Exception:
+                            logger.warning("re-dispatch on agent reply recovery failed", exc_info=True)
+                    return
 
             # Write trace event (only for new reply_ids).
             if self._trace_registry:
@@ -565,6 +677,18 @@ class BridgeSessionRegistry:
             persisted = None
             if channel_id:
                 if pending_msg_id and self._chat_messages:
+                    # Write reply_id to placeholder metadata BEFORE first edit,
+                    # so a failure during edit doesn't lose the idempotency key.
+                    if reply_id is not None:
+                        pending = await self._chat_messages.get_message(pending_msg_id)
+                        pending_meta = (pending or {}).get("metadata") or {}
+                        if not isinstance(pending_meta, dict):
+                            pending_meta = {}
+                        pending_meta["openclaw_msg_id"] = reply_id
+                        pending_meta.setdefault("trace_id", trace_id)
+                        setter = getattr(self._chat_messages, "set_metadata", None)
+                        if setter is not None:
+                            await setter(pending_msg_id, pending_meta)
                     # Edit the streaming placeholder to final content.
                     await self._chat_messages.edit_message(pending_msg_id, final_content)
                     await self._chat_messages.update_state(pending_msg_id, "complete")
@@ -574,6 +698,8 @@ class BridgeSessionRegistry:
                         validated_blocks_for_broadcast = merged
                     else:
                         validated_blocks_for_broadcast = None
+                    # Only pop pending_msg_id AFTER all edits succeed
+                    session._pending_msg_ids.pop(trace_id, None)
                     session.pending_hops.pop(trace_id, None)
                     if self._chat_hub:
                         # Broadcast message_edit with content and optionally content_blocks
@@ -593,6 +719,7 @@ class BridgeSessionRegistry:
                             "message_id": pending_msg_id,
                             "state": "complete",
                         })
+                    persisted = await self._chat_messages.get_message(pending_msg_id)
                 elif self._chat_messages and self._chat_channels:
                     # No streaming placeholder — create the message directly.
                     _final_hops = session.pending_hops.get(trace_id, 0)
@@ -604,7 +731,7 @@ class BridgeSessionRegistry:
                         content=final_content,
                         state="complete",
                         content_blocks=validated_blocks,  # passes None or list, which send_message handles
-                        metadata={"trace_id": trace_id, "openclaw_msg_id": msg_id, "hops_since_user": _final_hops},
+                        metadata={"trace_id": trace_id, "openclaw_msg_id": reply_id or msg_id, "hops_since_user": _final_hops},
                     )
                     await self._chat_channels.update_last_message_at(channel_id)
                     if self._chat_hub:
