@@ -9,12 +9,26 @@ import pytest
 import respx
 from httpx import ASGITransport, AsyncClient
 from httpx import Response as HttpxResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from tinyagentos.middleware.security_headers import SecurityHeadersMiddleware
 
 
 @pytest.fixture
 def security_app(app):
     """Use the shared app fixture — SecurityHeadersMiddleware is always wired in."""
     return app
+
+
+class TestSecurityHeadersMiddlewareIsPureASGI:
+    """SecurityHeadersMiddleware must be a pure ASGI middleware, not a
+    BaseHTTPMiddleware subclass. BaseHTTPMiddleware adds an extra anyio task
+    group and stream hop to every request and streaming response, which is
+    unnecessary overhead for a header-injection middleware.
+    """
+
+    def test_not_basehttpmiddleware(self):
+        assert not issubclass(SecurityHeadersMiddleware, BaseHTTPMiddleware)
 
 
 class TestSecurityHeaders:
