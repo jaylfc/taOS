@@ -1,6 +1,6 @@
 # path	kind	reason
 # kinds: omitted (host file not installed), built (made by a recipe, never committed), changed (content differs on purpose), link (host copy installed as a symlink to the one repo copy), added
-bin/taos-kwin-session	changed	one comment line reworded (it named a person); no code change
+bin/taos-kwin-session	changed	tsk-maaqnm: session start runs `taos-appgroups health` so app-group sockets lost to a reboot are re-applied; one comment line reworded earlier (it named a person)
 bin/taos-kwin-bridge	changed	tsk-um3td6: the screenshot verbs refuse a locked session (screen_locked/locked_refusal before the spectacle call); no other behaviour change
 bin/taos-kwin-swaybg	built	compiled binary, never committed: swaybg/build.sh builds it from the upstream tarball plus swaybg/taos-swaybg-namespace.patch
 bin/taos-session-select	omitted	chose between sway and KWin; the greeter wrapper starts taos-kwin-session directly (spec 4)

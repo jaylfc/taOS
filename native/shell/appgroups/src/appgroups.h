@@ -92,6 +92,11 @@ public:
     Result list(bool available);
     Result catalog();
     Result status();
+    // The session-start health check (`taos-appgroups health`): for every app group container, verify each session
+    // socket device's connect socket; remove the ones whose socket is gone and re-apply the live session's Wayland
+    // device, and clean stale wl-/pa- socket files no device references. Run at session start (taos-kwin-session)
+    // and before `run`. Never removes a device it cannot prove is dead.
+    Result health();
     // Rewrites the launcher entry and icon of every installed app (after a binary moved, or into another data home).
     Result syncLaunchers();
     // Session socket devices whose socket the caller cannot see: listed, and removed only with force (never automatic).
