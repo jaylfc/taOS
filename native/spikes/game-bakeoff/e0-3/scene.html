@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Small 3D scene - game bakeoff E0-3</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #overlay {
+    position: absolute; top: 10px; left: 10px; color: #fff;
+    font-family: monospace; font-size: 14px; pointer-events: none;
+    background: rgba(0,0,0,0.6); padding: 8px; border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="overlay">
+  frame ms: <span id="framems">-</span><br>
+  fps: <span id="fps">-</span><br>
+  frames: <span id="frames">0</span>
+</div>
+<script id="vs" type="x-shader/x-vertex">
+attribute vec3 aPosition;
+attribute vec3 aNormal;
+uniform mat4 uModelView;
+uniform mat4 uProjection;
+uniform mat3 uNormalMatrix;
+varying vec3 vNormal;
+varying vec3 vPosition;
+void main() {
+  vNormal = normalize(uNormalMatrix * aNormal);
+  vPosition = (uModelView * vec4(aPosition, 1.0)).xyz;
+  gl_Position = uProjection * vec4(vPosition, 1.0);
+}
+</script>
+<script id="fs" type="x-shader/x-vertex">
+precision mediump float;
+varying vec3 vNormal;
+varying vec3 vPosition;
+uniform vec3 uLightDir;
+uniform vec3 uColor;
+void main() {
+  float diff = max(dot(normalize(vNormal), uLightDir), 0.0);
+  float amb = 0.3;
+  vec3 lighting = uColor * (amb + diff * 0.7);
+  gl_FragColor = vec4(lighting, 1.0);
+}
+</script>
+<script>
+(function() {
+  const canvas = document.getElementById('gl');
+  const gl = canvas.getContext('webgl');
+  if (!gl) {
+    document.body.textContent = 'WebGL not available';
+    return;
+  }
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function createShader(type, source) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, source);
+    gl.compileShader(s);
+    return s;
+  }
+  const vs = createShader(gl.VERTEX_SHADER, document.getElementById('vs').textContent);
+  const fs = createShader(gl.FRAGMENT_SHADER, document.getElementById('fs').textContent);
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.useProgram(program);
+
+  const locPosition = gl.getAttribLocation(program, 'aPosition');
+  const locNormal = gl.getAttribLocation(program, 'aNormal');
+  const locModelView = gl.getUniformLocation(program, 'uModelView');
+  const locProjection = gl.getUniformLocation(program, 'uProjection');
+  const locNormalMatrix = gl.getUniformLocation(program, 'uNormalMatrix');
+  const locLightDir = gl.getUniformLocation(program, 'uLightDir');
+  const locColor = gl.getUniformLocation(program, 'uColor');
+
+  // Cube geometry
+  const positions = [
+    -1,-1,-1, 1,-1,-1, 1,1,-1, -1,1,-1,
+    -1,-1,1, 1,-1,1, 1,1,1, -1,1,1,
+    -1,-1,-1, -1,1,-1, -1,1,1, -1,-1,1,
+    1,-1,-1, 1,1,-1, 1,1,1, 1,-1,1,
+    -1,-1,-1, -1,-1,1, 1,-1,1, 1,-1,-1,
+    -1,1,-1, -1,1,1, 1,1,1, 1,1,-1,
+  ];
+  const normals = [];
+  for (let f = 0; f < 6; f++) {
+    const nx = f === 2 ? -1 : f === 3 ? 1 : 0;
+    const ny = f === 4 ? -1 : f === 5 ? 1 : 0;
+    const nz = f === 0 ? -1 : f === 1 ? 1 : 0;
+    for (let v = 0; v < 4; v++) normals.push(nx, ny, nz);
+  }
+  const indices = [];
+  for (let f = 0; f < 6; f++) {
+    const o = f * 4;
+    indices.push(o, o+1, o+2, o, o+2, o+3);
+  }
+
+  const posBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+  const normBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
+  const idxBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+
+  gl.enableVertexAttribArray(locPosition);
+  gl.vertexAttribPointer(locPosition, 3, gl.FLOAT, false, 0, 0);
+  gl.enableVertexAttribArray(locNormal);
+  gl.vertexAttribPointer(locNormal, 3, gl.FLOAT, false, 0, 0);
+
+  function mat4Identity() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+  function mat4Perspective(fov, aspect, near, far) {
+    const f = 1.0 / Math.tan(fov / 2), nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, (2 * far * near) * nf, 0
+    ]);
+  }
+  function mat4LookAt(eye, center, up) {
+    const z = [eye[0]-center[0], eye[1]-center[1], eye[2]-center[2]];
+    const zl = Math.sqrt(z[0]*z[0]+z[1]*z[1]+z[2]*z[2]); z[0]/=zl; z[1]/=zl; z[2]/=zl;
+    const x = [up[1]*z[2]-up[2]*z[1], up[2]*z[0]-up[0]*z[2], up[0]*z[1]-up[1]*z[0]];
+    const xl = Math.sqrt(x[0]*x[0]+x[1]*x[1]+x[2]*x[2]); x[0]/=xl; x[1]/=xl; x[2]/=xl;
+    const y = [z[1]*x[2]-z[2]*x[1], z[2]*x[0]-z[0]*x[2], z[0]*x[1]-z[1]*x[0]];
+    const m = new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0,
+      -(x[0]*eye[0]+x[1]*eye[1]+x[2]*eye[2]), -(y[0]*eye[0]+y[1]*eye[1]+y[2]*eye[2]), -(z[0]*eye[0]+z[1]*eye[1]+z[2]*eye[2]), 1]);
+    return m;
+  }
+  function mat4Multiply(a, b) {
+    const o = new Float32Array(16);
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        o[i*4+j] = a[i*4+0]*b[0*4+j] + a[i*4+1]*b[1*4+j] + a[i*4+2]*b[2*4+j] + a[i*4+3]*b[3*4+j];
+      }
+    }
+    return o;
+  }
+  function mat3FromMat4(m) {
+    return new Float32Array([m[0],m[1],m[2], m[4],m[5],m[6], m[8],m[9],m[10]]);
+  }
+  function mat3Transpose(m) {
+    return new Float32Array([m[0],m[3],m[6], m[1],m[4],m[7], m[2],m[5],m[8]]);
+  }
+  function mat3Inverse(m) {
+    const a = m[0], b = m[1], c = m[2],
+          d = m[3], e = m[4], f = m[5],
+          g = m[6], h = m[7], i = m[8];
+    const det = a*(e*i - f*h) - b*(d*i - f*g) + c*(d*h - e*g);
+    const id = det === 0 ? 1 : 1/det;
+    return new Float32Array([
+      (e*i-f*h)*id, (c*h-b*i)*id, (b*f-c*e)*id,
+      (f*g-d*i)*id, (a*i-c*g)*id, (c*d-a*f)*id,
+      (d*h-e*g)*id, (b*g-a*h)*id, (a*e-b*d)*id
+    ]);
+  }
+
+  const proj = mat4Perspective(Math.PI/4, 1, 0.1, 100);
+  const eye = [3, 3, 3];
+  const center = [0, 0, 0];
+  const up = [0, 1, 0];
+  const view = mat4LookAt(eye, center, up);
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0.05, 0.05, 0.08, 1);
+
+  let frameCount = 0;
+  let lastTime = performance.now();
+  let frameTimes = [];
+  const overlayFps = document.getElementById('fps');
+  const overlayMs = document.getElementById('framems');
+  const overlayFrames = document.getElementById('frames');
+
+  function draw(t) {
+    const now = performance.now();
+    const dt = now - lastTime;
+    lastTime = now;
+    frameTimes.push(dt);
+    if (frameTimes.length > 120) frameTimes.shift();
+    frameCount++;
+
+    const aspect = canvas.width / canvas.height;
+    const p = mat4Perspective(Math.PI/4, aspect, 0.1, 100);
+    const mv = mat4Multiply(view, mat4Identity());
+
+    // Rotate model around Y and X
+    const angle = t * 0.001;
+    const sa = Math.sin(angle), ca = Math.cos(angle);
+    const sb = Math.sin(angle * 0.7), cb = Math.cos(angle * 0.7);
+    const model = new Float32Array([
+      ca*cb, -sa, ca*sb, 0,
+      sa*cb, ca, sa*sb, 0,
+      -sb, 0, cb, 0,
+      0, 0, -5, 1
+    ]);
+    const mvp = mat4Multiply(p, mat4Multiply(mv, model));
+
+    // Normal matrix: inverse transpose of model's upper 3x3
+    const m3 = mat3FromMat4(model);
+    const nm = mat3Transpose(mat3Inverse(m3));
+
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix4fv(locModelView, false, mvp);
+    gl.uniformMatrix3fv(locNormalMatrix, false, nm);
+    gl.uniform3f(locLightDir, 0.5, 1.0, -0.5);
+    gl.uniform3f(locColor, 0.4, 0.7, 1.0);
+    gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
+
+    // Update overlay
+    const mean = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
+    const max = Math.max(...frameTimes);
+    const stdev = Math.sqrt(frameTimes.reduce((a, b) => a + (b - mean) ** 2, 0) / frameTimes.length);
+    const stable = stdev < 2.0 && max < 20.0;
+    overlayMs.textContent = mean.toFixed(2) + ' (max ' + max.toFixed(2) + ')';
+    overlayFps.textContent = (1000 / mean).toFixed(1);
+    overlayFrames.textContent = frameCount;
+
+    // Report frame time to the host (captured by WebEngineView console messages)
+    console.log("frame-time|" + mean.toFixed(2) + "|" + (1000 / mean).toFixed(1) + "|" + (stable ? "stable" : "unstable"));
+
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
