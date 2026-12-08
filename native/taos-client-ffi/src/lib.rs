@@ -98,7 +98,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(1)
             .thread_name("taos-net")
             .enable_all()
             .build()
@@ -633,6 +633,23 @@ pub unsafe extern "C" fn taos_string_free(s: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_uses_one_worker_thread() {
+        // Each native shell component and Qt app links this crate separately,
+        // so the runtime is per process: one worker thread is the budget
+        // (tsk-f6qsob). The metrics call is the discriminator; the spawned
+        // task proves the runtime still schedules work on that one worker.
+        let rt = runtime();
+        assert_eq!(
+            rt.metrics().num_workers(),
+            1,
+            "the taos-net runtime must use exactly 1 worker thread"
+        );
+        rt.block_on(async {
+            tokio::task::spawn(async {}).await.unwrap();
+        });
+    }
 
     #[test]
     fn emit_passes_stripped_cstring_len_when_payload_contains_nul() {
