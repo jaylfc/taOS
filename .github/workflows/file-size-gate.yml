@@ -1,0 +1,40 @@
+name: File size gate
+
+# Ratchet: source files over 500 lines may not grow beyond their baselined
+# line count. New files over 500 lines fail unless the PR carries a
+# `Size-Reviewed: <why>` trailer. Regenerate docs/file-size-baseline.json with
+# `python scripts/check_file_size.py --write-baseline` when files shrink.
+
+on:
+  pull_request:
+    branches: [dev, native]
+
+permissions:
+  contents: read
+
+jobs:
+  file-size-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+
+      - name: Fetch base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch origin "$BASE_REF"
+
+      - name: File size ratchet
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python scripts/check_file_size.py \
+            --base "origin/$BASE_REF" \
+            --baseline docs/file-size-baseline.json \
+            --pr-body "$PR_BODY"
