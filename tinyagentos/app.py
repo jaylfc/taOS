@@ -381,6 +381,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     cluster_pairing_store = ClusterPairingStore(data_dir / "cluster_pairing.db")
     from tinyagentos.cluster.capability_map import CapabilityMap
     capability_map_store = CapabilityMap(data_dir / "capability_map.db")
+    # Cluster redundancy policy and backup targets
+    from tinyagentos.cluster_redundancy_store import ClusterRedundancyStore
+    cluster_redundancy_store = ClusterRedundancyStore(data_dir / "cluster_redundancy.db")
     # taOS #640: worker registry persistence + generation counter
     from tinyagentos.cluster.worker_registry_store import WorkerRegistryStore
     worker_registry_store = WorkerRegistryStore(data_dir / "cluster_workers.db")
@@ -798,6 +801,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await worker_registry_store.init()
         app.state.worker_registry = worker_registry_store
         await capability_map_store.init()
+        await cluster_redundancy_store.init()
+        app.state.cluster_redundancy_store = cluster_redundancy_store
         await metrics_store.init()
         await notif_store.init()
         try:
@@ -2105,6 +2110,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await auth_requests_store.close()
         await password_reset_store.close()
         await cluster_pairing_store.close()
+        await cluster_redundancy_store.close()
         await agent_registry_store.close()
         await github_identities_store.close()
         await github_app_installations.close()
