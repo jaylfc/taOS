@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
@@ -129,6 +129,43 @@ describe("shortcut registration", () => {
     expect(all[0].scope).toBe("app");
   });
 
+  it("keeps one stable registration with a stable id across re-renders", () => {
+    const randomSpy = vi.spyOn(Math, "random");
+    let shortcutsRef: ReturnType<typeof useShortcuts> | null = null;
+
+    function CaptureShortcuts() {
+      shortcutsRef = useShortcuts();
+      return null;
+    }
+
+    const tree = (action: () => void) => (
+      <ShortcutProvider>
+        <CaptureShortcuts />
+        <ShortcutRegistrar combo="Ctrl+K" action={action} label="Test shortcut" scope="app" />
+      </ShortcutProvider>
+    );
+
+    const { rerender } = render(tree(vi.fn()));
+    const first = shortcutsRef!.getAll();
+    // The registry must hold a real, stable string id, not undefined and not
+    // a per-render random suffix.
+    expect(typeof first[0].id).toBe("string");
+    expect(first[0].id.length).toBeGreaterThan(0);
+    const firstId = first[0].id;
+    for (let i = 0; i < 3; i++) {
+      act(() => rerender(tree(vi.fn())));
+    }
+
+    const all = shortcutsRef!.getAll();
+    expect(all).toHaveLength(1);
+    // The id the registry holds is the same string across re-renders.
+    expect(all[0].id).toBe(firstId);
+    // The id must not be rebuilt from Math.random(): random is never called
+    // while the provider lives (a per-render id would call it every render).
+    expect(randomSpy).not.toHaveBeenCalled();
+    randomSpy.mockRestore();
+  });
+
   it("unregisters a shortcut on unmount", () => {
     const action = vi.fn();
     let shortcutsRef: ReturnType<typeof useShortcuts> | null = null;
@@ -202,5 +239,114 @@ describe("shortcut registration", () => {
     const all = shortcutsRef!.getAll();
     expect(all).toHaveLength(1);
     expect(all[0].scope).toBe("system");
+  });
+});
+
+describe("shortcuts while typing in a text field", () => {
+  function renderWithMaximizeShortcuts(field: ReactNode) {
+    const maximize = vi.fn();
+    const closeOverlay = vi.fn();
+    render(
+      <ShortcutProvider>
+        <ShortcutRegistrar combo="Ctrl+F" action={maximize} label="Maximize/restore focused window" />
+        <ShortcutRegistrar combo="Escape" action={closeOverlay} label="Close overlay" scope="overlay" />
+        {field}
+      </ShortcutProvider>
+    );
+    return { maximize, closeOverlay };
+  }
+
+  it.each([
+    ["input", <input data-testid="field" />],
+    ["textarea", <textarea data-testid="field" />],
+    ["select", <select data-testid="field"><option>a</option></select>],
+    ["contenteditable", <div data-testid="field" contentEditable>text</div>],
+    ["contenteditable descendant", <div contentEditable><span data-testid="field">text</span></div>],
+  ])("does not fire a combo pressed in a %s", (_name, field) => {
+    const { maximize } = renderWithMaximizeShortcuts(field);
+    const el = screen.getByTestId("field");
+    el.focus();
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(maximize).not.toHaveBeenCalled();
+  });
+
+  it("still fires inside a contenteditable=false island of an editable region", () => {
+    const { maximize } = renderWithMaximizeShortcuts(
+      <div contentEditable><span contentEditable={false} data-testid="field">chip</span></div>,
+    );
+    const el = screen.getByTestId("field");
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(maximize).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the browser default alone while typing in a field", () => {
+    renderWithMaximizeShortcuts(<input data-testid="field" />);
+    const el = screen.getByTestId("field");
+    const event = new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true });
+    el.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("fires the combo when the event does not come from a field", () => {
+    const { maximize } = renderWithMaximizeShortcuts(<div data-testid="field">window</div>);
+    const el = screen.getByTestId("field");
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(maximize).toHaveBeenCalledTimes(1);
+  });
+
+  it("still fires Escape pressed in a field", () => {
+    const { maximize, closeOverlay } = renderWithMaximizeShortcuts(<textarea data-testid="field" />);
+    const el = screen.getByTestId("field");
+    el.focus();
+    fireEvent.keyDown(el, { key: "Escape" });
+    expect(closeOverlay).toHaveBeenCalledTimes(1);
+    expect(maximize).not.toHaveBeenCalled();
+  });
+});
+
+describe("shortcut guard only treats text-like inputs as text entry", () => {
+  function renderWithFindShortcut(field: ReactNode) {
+    const find = vi.fn();
+    render(
+      <ShortcutProvider>
+        <ShortcutRegistrar combo="Ctrl+F" action={find} label="Find" />
+        {field}
+      </ShortcutProvider>
+    );
+    return { find };
+  }
+
+  it.each([
+    ["checkbox", <input type="checkbox" data-testid="field" />],
+    ["radio", <input type="radio" data-testid="field" />],
+    ["button", <input type="button" data-testid="field" />],
+    ["submit", <input type="submit" data-testid="field" />],
+    ["reset", <input type="reset" data-testid="field" />],
+    ["range", <input type="range" data-testid="field" />],
+    ["color", <input type="color" data-testid="field" />],
+    ["file", <input type="file" data-testid="field" />],
+  ])("fires the combo when focus is on a %s input", (_name, field) => {
+    const { find } = renderWithFindShortcut(field);
+    const el = screen.getByTestId("field");
+    el.focus();
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(find).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["text", <input type="text" data-testid="field" />],
+    ["search", <input type="search" data-testid="field" />],
+    ["email", <input type="email" data-testid="field" />],
+    ["number", <input type="number" data-testid="field" />],
+    ["date", <input type="date" data-testid="field" />],
+    ["time", <input type="time" data-testid="field" />],
+    ["missing type (defaults to text)", <input data-testid="field" />],
+    ["unknown type (defaults to text)", <input type="not-a-real-type" data-testid="field" />],
+  ])("does not fire the combo in a %s input", (_name, field) => {
+    const { find } = renderWithFindShortcut(field);
+    const el = screen.getByTestId("field");
+    el.focus();
+    fireEvent.keyDown(el, { key: "f", ctrlKey: true });
+    expect(find).not.toHaveBeenCalled();
   });
 });

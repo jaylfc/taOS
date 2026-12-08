@@ -2,10 +2,29 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 
 from tinyagentos.base_store import BaseStore
+
+_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_.-]+)(?![A-Za-z0-9_])")
+
+
+def mentions_user(content: str, user_id: str, username: str = "") -> bool:
+    """True when *content* @-mentions the user identified by *user_id*/*username*.
+
+    Channel members are stored as id strings (usernames for agents), so a
+    mention counts when the tagged token equals either, case-insensitively.
+    Boundary-guarded like the agent mention parser: "@alice2" does not mention
+    "alice", and an email-like "a@b" does not mention "b".
+    """
+    if not content:
+        return False
+    targets = {t.lower() for t in (user_id, username) if t}
+    if not targets:
+        return False
+    return any(m.group(1).lower() in targets for m in _MENTION_RE.finditer(content))
 
 MESSAGES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -89,6 +108,13 @@ class ChatMessageStore(BaseStore):
         self._reaction_lock = asyncio.Lock()
         # Serialises concurrent content_blocks read-modify-write operations
         self._content_lock = asyncio.Lock()
+        # Serialises send_message so a burst of concurrent posts never has one
+        # post's read cursor open (a held WAL snapshot) while another post's
+        # INSERT upgrades to a write: with the channel store committing on its
+        # own connection in between, SQLite refuses that upgrade at once with
+        # "database is locked" (busy_timeout does not apply), which 500'd the
+        # post.
+        self._send_lock = asyncio.Lock()
 
     async def init(self) -> None:
         await super().init()
@@ -147,28 +173,39 @@ class ChatMessageStore(BaseStore):
     ) -> dict:
         msg_id = uuid.uuid4().hex[:12]
         now = time.time()
-        await self._db.execute(
-            """INSERT INTO chat_messages
-               (id, channel_id, thread_id, author_id, author_type, content,
-                content_type, content_blocks, embeds, components, attachments,
-                reactions, state, pinned, ephemeral, metadata, created_at, expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
-            (
-                msg_id, channel_id, thread_id, author_id, author_type, content,
-                content_type,
-                json.dumps(content_blocks or []),
-                json.dumps(embeds or []),
-                json.dumps(components or []),
-                json.dumps(attachments or []),
-                json.dumps({}),
-                state,
-                json.dumps(metadata or {}),
-                now,
-                expires_at,
-            ),
-        )
-        await self._db.commit()
-        return await self.get_message(msg_id)
+        async with self._send_lock:
+            assert self._db is not None
+
+            async def _insert() -> None:
+                assert self._db is not None  # narrowed for the closure
+                await self._db.execute(
+                    """INSERT INTO chat_messages
+                       (id, channel_id, thread_id, author_id, author_type, content,
+                        content_type, content_blocks, embeds, components, attachments,
+                        reactions, state, pinned, ephemeral, metadata, created_at, expires_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
+                    (
+                        msg_id, channel_id, thread_id, author_id, author_type, content,
+                        content_type,
+                        json.dumps(content_blocks or []),
+                        json.dumps(embeds or []),
+                        json.dumps(components or []),
+                        json.dumps(attachments or []),
+                        json.dumps({}),
+                        state,
+                        json.dumps(metadata or {}),
+                        now,
+                        expires_at,
+                    ),
+                )
+
+            # BEGIN IMMEDIATE (inside _immediate_write): the implicit deferred
+            # transaction can refuse its read-to-write upgrade with
+            # "database is locked" while the channel store commits on its own
+            # connection (see tinyagentos/projects/tx.py); the commit reads
+            # happen after the transaction closes.
+            await self._immediate_write(_insert, what="chat_messages.send_message")
+            return await self.get_message(msg_id)
 
     async def send_remote_message(
         self,
@@ -242,6 +279,18 @@ class ChatMessageStore(BaseStore):
             await self._db.rollback()
             return None
 
+    async def count_messages(self, channel_id: str) -> int:
+        """Number of messages ever stored in a channel (deleted ones included).
+
+        Seeds the per-session turn counter for a channel that has history from
+        before the counter existed.
+        """
+        async with self._db.execute(
+            "SELECT COUNT(*) FROM chat_messages WHERE channel_id = ?", (channel_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return int(row[0])
+
     async def get_message(self, message_id: str) -> dict | None:
         async with self._db.execute(
             "SELECT * FROM chat_messages WHERE id = ?", (message_id,)
@@ -313,6 +362,59 @@ class ChatMessageStore(BaseStore):
                 continue
             parsed = _parse(row, desc)
             # Collapse whitespace and truncate to 120 chars
+            text = " ".join(parsed["content"].split())
+            if len(text) > 120:
+                text = text[:120]
+            result[parsed["channel_id"]] = {
+                "text": text,
+                "author_id": parsed["author_id"],
+                "author_type": parsed["author_type"],
+                "created_at": parsed["created_at"],
+            }
+        return result
+
+    async def first_user_previews(self, channel_ids: list[str]) -> dict[str, dict]:
+        """Return the first user-authored message per channel, in one query.
+
+        Used to title agent conversation sessions (#2123) from the
+        first user message, per the issue's design notes (no extra
+        model call just to name a conversation). A window function
+        ranks each channel's user messages by created_at and keeps
+        rank 1, so the cost is one indexed scan regardless of how
+        many channels are asked about (an earlier version ran one
+        query per channel).
+
+        Returns {channel_id: {"text": <collapsed content, max 120 chars>,
+                              "author_id": ..., "author_type": ...,
+                              "created_at": ...}}.
+        Empty input returns {} without querying.
+        """
+        if not channel_ids:
+            return {}
+
+        placeholders = ", ".join("?" for _ in channel_ids)
+        sql = f"""
+            SELECT channel_id, content, author_id, author_type, created_at
+            FROM (
+                SELECT channel_id, content, author_id, author_type, created_at,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY channel_id ORDER BY created_at ASC
+                       ) AS rn
+                FROM chat_messages
+                WHERE channel_id IN ({placeholders})
+                  AND deleted_at IS NULL
+                  AND thread_id IS NULL
+                  AND ephemeral = 0
+                  AND author_type = 'user'
+            )
+            WHERE rn = 1
+        """
+        result: dict[str, dict] = {}
+        async with self._db.execute(sql, tuple(channel_ids)) as cursor:
+            rows = await cursor.fetchall()
+            desc = cursor.description
+        for row in rows:
+            parsed = _parse(row, desc)
             text = " ".join(parsed["content"].split())
             if len(text) > 120:
                 text = text[:120]

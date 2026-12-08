@@ -8,12 +8,14 @@ import re
 import secrets
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import HTMLResponse, RedirectResponse
 
+from tinyagentos import console_secret
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_token_auth import (
     _enforce_rotation_cutoff,
@@ -169,6 +171,37 @@ def _resolve_bound_local_token_agent(request: Request, auth_mgr, presented: str)
     return None
 
 
+async def _stamp_local_token_identity(request: Request, auth_mgr, presented: str):
+    """Stamp request.state for a valid local token. Returns the bound agent
+    name, ``None`` for the host-user token, or ``False`` to reject.
+
+    The host-user (unbound) token maps to the primary user and is admin, as it
+    always was. A per-agent token authenticates as THAT AGENT acting for its
+    registry owner: ``via == "agent_token"``, ``is_admin`` False, ``user_id`` the
+    owner (``None`` when the registry cannot attribute the agent, so
+    user-scoped routes refuse it rather than fall back to the primary user).
+    """
+    bound_agent = _resolve_bound_local_token_agent(request, auth_mgr, presented)
+    if bound_agent is False:
+        return False
+    if bound_agent:
+        from tinyagentos.auth_context import resolve_agent_owner
+
+        try:
+            owner = await resolve_agent_owner(request, bound_agent)
+        except Exception:  # noqa: BLE001 - fail closed: no owner, no user
+            owner = None
+        request.state.user_id = owner
+        request.state.is_admin = False
+        request.state.via = "agent_token"
+        return bound_agent
+    primary = auth_mgr.get_primary_user()
+    request.state.user_id = primary["id"] if primary else None
+    request.state.is_admin = primary is not None
+    request.state.via = "local_token"
+    return None
+
+
 # /auth/pin-login is session-exempt for the same reason as /auth/login: it is
 # how a session is obtained, so requiring one would be circular. It is NOT
 # unguarded -- the route refuses any request that is not from the device's own
@@ -178,7 +211,7 @@ def _resolve_bound_local_token_agent(request: Request, auth_mgr, presented: str)
 # password. See routes.auth.swipe_unlock.
 # Note /auth/pin (set/clear a PIN) is deliberately absent from this set: those
 # require a live session and must stay gated here.
-EXEMPT_PATHS = {"/auth/login", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations"}
+EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations"}
 
 # Registry feed endpoints accept EITHER an admin session OR a registry JWT.
 # When a Bearer token is present for these paths the request bypasses the
@@ -281,6 +314,10 @@ _AGENT_TOKEN_PATHS = (
     | frozenset({
         "/api/agents/me/models",
         "/api/agents/me/model",
+        "/api/agents/directory",
+        # An agent renews its own token here, so a token that has just lapsed
+        # must reach the route (which verifies it with a grace period).
+        "/api/agents/registry/refresh-token",
         "/api/desktop/command",
         "/api/desktop/screenshot",
         "/api/desktop/layout",
@@ -573,6 +610,17 @@ _AGENT_ROTATE_ROUTES = (
     ("POST", re.compile(rf"^/api/agents/registry/{_SEG}/rotate-tokens$")),
 )
 
+# Directory bio an agent may write with its own registry JWT (#2119): the
+# bio is self-maintained, so the ONLY writer is the owning agent. The route
+# verifies the JWT identity == the path canonical_id (an agent may only set
+# its OWN bio), exactly like the rotate path above. There is deliberately
+# no session variant of this pattern: a human session reaches the handler
+# through the normal session gate and is refused there, because the bio's
+# credential is the agent's own token.
+_AGENT_BIO_ROUTES = (
+    ("PUT", re.compile(rf"^/api/agents/registry/{_SEG}/bio$")),
+)
+
 
 def _is_agent_task_path(method: str, path: str) -> bool:
     """True only for the exact subset of task routes a project_tasks token may
@@ -652,6 +700,12 @@ def _is_agent_rotate_path(method: str, path: str) -> bool:
     return any(m == method and rx.match(path) for m, rx in _AGENT_ROTATE_ROUTES)
 
 
+def _is_agent_bio_path(method: str, path: str) -> bool:
+    """True only for PUT /api/agents/registry/{id}/bio, which an agent may
+    reach with its own registry JWT to maintain its directory bio (#2119).
+    The route verifies the JWT identity == canonical_id, so the allowlist
+    entry can never be used to write another agent's bio."""
+    return any(m == method and rx.match(path) for m, rx in _AGENT_BIO_ROUTES)
 # Self-only secrets read routes: an agent may reach GET /api/agents/self/secrets/{name}
 # with its registry JWT holding the ``secrets_read_own`` scope. The agent name
 # is derived from the token's canonical_id; the path name is never trusted for
@@ -784,6 +838,15 @@ _INVITE_INFO_PREFIX = "/i/"
 _AGENT_MODEL_MODELS = "/v1/models"
 _AGENT_MODEL_CHAT = "/v1/chat/completions"
 
+# Ollama-compatible surface (routes/ollama_compat.py, #130): the same
+# consent key as the agent-model surface IS the credential and the ROUTE
+# enforces it (401 in Ollama's {"error": ...} envelope otherwise). The
+# middleware exempts EXACTLY the three mounted routes, method-sensitive;
+# every other method on those paths stays session-gated.
+_OLLAMA_TAGS = "/api/tags"
+_OLLAMA_GENERATE = "/api/generate"
+_OLLAMA_CHAT = "/api/chat"
+
 # In-process LLM gateway (tinyagentos/llm_gateway). Exactly five method+path
 # pairs are EXEMPT (models, chat completions, embeddings, audio transcriptions, audio speech), like the Agent-as-a-Model pair above: a scoped gateway key
 # (or the host local token, or a signed-in session) IS the credential and the
@@ -903,6 +966,65 @@ def rate_limit_retry_after(key: str) -> int:
     return _invite_limiter.retry_after(key)
 
 
+#: Paths that still see the session cookie while the console is locked: the
+#: routes whose whole job is to END that session (they revoke it by cookie).
+_LOCKED_CONSOLE_PASSTHROUGH = frozenset({"/auth/lock", "/auth/logout", "/auth/login"})
+
+
+def _redeem_console_ticket(request: Request):
+    """303 to the same URL without the ticket, with the console cookie set."""
+    from tinyagentos.routes import auth as auth_routes
+
+    ticket = request.query_params.get(console_secret.TICKET_PARAM, "")
+    if not auth_routes._request_has_console_shape(request):
+        return None
+    if not console_secret.redeem_ticket(
+        ticket, console_secret.peer_uid(*auth_routes._peer(request))
+    ):
+        return None
+    auth_mgr = getattr(request.app.state, "auth", None)
+    secret = console_secret.get_secret(getattr(auth_mgr, "data_dir", None))
+    if not secret:
+        return None
+    rest = [
+        (k, v) for k, v in request.query_params.multi_items()
+        if k != console_secret.TICKET_PARAM
+    ]
+    target = request.url.path + (("?" + urlencode(rest)) if rest else "")
+    response = RedirectResponse(target, status_code=303)
+    response.set_cookie(
+        console_secret.COOKIE_NAME, console_secret.cookie_value(secret),
+        httponly=True, samesite="lax", path="/",
+    )
+    return response
+
+
+def _console_lock_applies(request: Request, path: str) -> bool:
+    """True when this is the locked console and the path may not use a session."""
+    if path in _LOCKED_CONSOLE_PASSTHROUGH:
+        return False
+    # Imported late: routes.auth owns the lock flag and imports this module's
+    # siblings at load time.
+    from tinyagentos.routes import auth as auth_routes
+
+    return bool(auth_routes._CONSOLE_LOCKED) and auth_routes._request_is_console(request)
+
+
+def _drop_session_cookie(request: Request) -> None:
+    """Remove ``taos_session`` from the request, for this and every later reader."""
+    kept = [
+        part.strip()
+        for part in request.headers.get("cookie", "").split(";")
+        if part.strip() and part.strip().split("=", 1)[0] != "taos_session"
+    ]
+    headers = [(k, v) for k, v in request.scope["headers"] if k != b"cookie"]
+    if kept:
+        headers.append((b"cookie", "; ".join(kept).encode("latin-1")))
+    request.scope["headers"] = headers
+    for cached in ("_headers", "_cookies"):
+        request.__dict__.pop(cached, None)
+
+
 def _is_exempt(method: str, path: str) -> bool:
     """Return True if this request should bypass the auth gate.
 
@@ -992,6 +1114,14 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     if method == "POST" and path == _AGENT_MODEL_CHAT:
         return True
+    # Ollama-compatible surface -- consent-key auth lives in the route
+    # (see the constants block above). Exact paths only.
+    if method == "GET" and path == _OLLAMA_TAGS:
+        return True
+    if method == "POST" and path == _OLLAMA_GENERATE:
+        return True
+    if method == "POST" and path == _OLLAMA_CHAT:
+        return True
     # LLM gateway -- scoped-key auth lives in the route dependency (see the
     # constants block above). Exact paths only.
     if method == "GET" and path == _LLM_GATEWAY_MODELS:
@@ -1007,6 +1137,16 @@ def _is_exempt(method: str, path: str) -> bool:
     # Cast media -- cast-token auth lives in the route (see the constants
     # block above). Read methods only.
     if method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX):
+        return True
+    # Device-link wire endpoints -- authenticated by paired peer token plus
+    # Ed25519 envelope signature by the wire router's SignedWireRoute (the
+    # redeem path proves itself with a single-use bootstrap token). Exact paths only.
+    if method == "POST" and path in (
+        "/api/device-link/v1/notifications",
+        "/api/device-link/v1/notifications/state",
+        "/api/device-link/v1/decisions/answer",
+        "/api/device-link/v1/link/redeem",
+    ):
         return True
     return False
 
@@ -1048,6 +1188,24 @@ class AuthMiddleware(BaseHTTPMiddleware):
         auth_mgr = request.app.state.auth
         path = request.url.path
 
+        # The shell's start URL carries a one-time console ticket (see
+        # console_secret): trade it for the console cookie and drop it from the URL.
+        if (
+            request.method == "GET"
+            and console_secret.TICKET_PARAM in request.url.query
+            and (ticket_response := _redeem_console_ticket(request)) is not None
+        ):
+            return ticket_response
+
+        # A locked console holds no session. Enforced here, where every request
+        # passes, rather than trusted to the lock page: the session that was
+        # active before the lock is dropped from the request, so it reaches
+        # nothing but the routes that need no session (the unlock routes and
+        # the lock-state read). Remote clients are not the console and are
+        # untouched.
+        if "taos_session" in request.cookies and _console_lock_applies(request, path):
+            _drop_session_cookie(request)
+
         # Always allow exempt paths through (SPA shell, static assets, auth
         # endpoints, cluster heartbeat). Without this, a cached old client
         # could bypass onboarding by hitting an /api endpoint that the
@@ -1088,14 +1246,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     presented = auth_header[7:].strip()
                     if presented and auth_mgr.validate_local_token(presented):
                         # Local token: same-host trust. Mirrors the non-exempt
-                        # flow -- maps to the primary/admin user, and is NOT
-                        # admin before onboarding, when there is no primary
-                        # user to be admin of.
-                        primary = auth_mgr.get_primary_user()
-                        request.state.user_id = primary["id"] if primary else None
-                        request.state.is_admin = primary is not None
-                        request.state.via = "local_token"
-                        bound_agent = _resolve_bound_local_token_agent(request, auth_mgr, presented)
+                        # flow (host token: primary/admin user, not admin before
+                        # onboarding; per-agent token: that agent, its owner,
+                        # never admin).
+                        bound_agent = await _stamp_local_token_identity(request, auth_mgr, presented)
                         if bound_agent is False:
                             return _unauthenticated(path, {"error": "Authentication required"})
                         if bound_agent:
@@ -1253,16 +1407,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 # current_user-gated routes still 401 while middleware-only
                 # routes proceed as before. (Not failing closed here: the
                 # local token already authenticates, so it is not a bypass.)
-                primary = auth_mgr.get_primary_user()
-                if primary:
-                    request.state.user_id = primary["id"]
-                    request.state.is_admin = True
-                    request.state.via = "local_token"
-                else:
-                    request.state.user_id = None
-                    request.state.is_admin = False
-                    request.state.via = "local_token"
-                bound_agent = _resolve_bound_local_token_agent(request, auth_mgr, presented)
+                bound_agent = await _stamp_local_token_identity(request, auth_mgr, presented)
                 if bound_agent is False:
                     return _unauthenticated(path, {"error": "Authentication required"})
                 if bound_agent:
@@ -1331,6 +1476,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_files_path(request.method, path)
                         or _is_agent_scope_request_path(request.method, path)
                         or _is_agent_rotate_path(request.method, path)
+                        or _is_agent_bio_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
                         or _is_container_request_action_path(request.method, path)

@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 import httpx
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
@@ -423,6 +423,48 @@ async def restore_backup(request: Request, file: UploadFile):
     return {"status": "restored", "message": "Backup restored successfully"}
 
 
+@router.get("/api/settings/export")
+async def export_settings_bundle(request: Request):
+    """Download the structured backup/export bundle (#620, slice 1).
+
+    Unlike ``POST /api/backup`` -- a raw tarball of data-dir files,
+    config.yaml included verbatim -- this bundle is built to be kept and
+    shared: secret values never appear in it. Secret-bearing fields carry
+    the redaction marker instead, the secrets store contributes only
+    name/category references, and the bundle's manifest lists every
+    redaction and omission. Admin-gated by this router's dependency, like
+    every handler in this module. Import/restore of a bundle is the
+    follow-on slice, not this endpoint. The serialized bundle is
+    size-capped (backup_export.MAX_EXPORT_BYTES): an oversized bundle is
+    refused with 413 rather than served unbounded.
+    """
+    from tinyagentos.backup_export import (
+        ExportTooLargeError,
+        build_export_bundle,
+        serialize_export_bundle,
+    )
+
+    state = request.app.state
+    bundle = await build_export_bundle(
+        config=state.config,
+        notifications=getattr(state, "notifications", None),
+        projects=getattr(state, "project_store", None),
+        desktop_settings=getattr(state, "desktop_settings", None),
+        secrets=getattr(state, "secrets", None),
+        agent_registry=getattr(state, "agent_registry", None),
+    )
+    try:
+        payload = serialize_export_bundle(bundle)
+    except ExportTooLargeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413)
+    filename = f"taos-export-{int(time.time())}.json"
+    return Response(
+        content=payload,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 class BackupSchedule(BaseModel):
     frequency: str  # "off", "daily", "weekly"
 
@@ -557,7 +599,16 @@ async def test_webhook(request: Request):
 async def get_notification_prefs(request: Request):
     """Return notification event preferences."""
     notif_store = request.app.state.notifications
-    prefs = await notif_store.get_event_prefs()
+    user_id = str(getattr(request.state, "user_id", "") or "")
+    if not user_id:
+        # Pre-onboarding the host local token authenticates with no user
+        # (there is no primary user yet). Delivery prefs are personal:
+        # refuse rather than read/write the legacy ownerless rows, where
+        # a write would apply to nobody while reporting success (#206).
+        return JSONResponse(
+            {"error": "Authentication required"}, status_code=401
+        )
+    prefs = await notif_store.get_event_prefs(user_id)
     return {"prefs": prefs}
 
 
@@ -567,7 +618,13 @@ async def toggle_notification_pref(request: Request, event_type: str):
     body = await request.json()
     muted = body.get("muted", False)
     notif_store = request.app.state.notifications
-    await notif_store.set_event_muted(event_type, muted)
+    user_id = str(getattr(request.state, "user_id", "") or "")
+    if not user_id:
+        # See get_notification_prefs: no authenticated user, no write.
+        return JSONResponse(
+            {"error": "Authentication required"}, status_code=401
+        )
+    await notif_store.set_event_muted(user_id, event_type, muted)
     return {"status": "updated", "event_type": event_type, "muted": muted}
 
 
@@ -1179,6 +1236,34 @@ async def _update_local_taosmd(request: Request) -> dict:
     }
 
 
+async def _run_maintenance_after_update(request: Request) -> dict:
+    from tinyagentos import maint
+    report = await maint.run_pending()
+    text = maint.failure_text(report)
+    notif = getattr(request.app.state, "notifications", None)
+    if notif is not None and report.get("result") in ("applied", "nothing"):
+        try:  # a clean run retires an earlier failure notice
+            await notif.archive_by_source_ref("system.maintenance", "maintenance")
+        except Exception:
+            logger.exception("could not retire the maintenance notification")
+    if text and notif is not None:
+        try:
+            await notif.archive_by_source_ref("system.maintenance", "maintenance")
+            await notif.add(title="Maintenance step needs attention", message=text,
+                            level="warning", source="system.maintenance",
+                            data={"request_id": "maintenance"})
+        except Exception:
+            logger.exception("could not record the maintenance notification")
+    return report
+
+
+@router.get("/api/settings/maintenance")
+async def maintenance_status():
+    """Is the root maintenance runner set up, and what did its last run do?"""
+    from tinyagentos import maint
+    return maint.summary()
+
+
 # --- graceful-stop refresh on update ------------------------------------
 #
 # Installs made before the no-drain fix carry `ExecStop=<stop script>` in their
@@ -1586,6 +1671,10 @@ async def apply_update(request: Request):
                 status_code=500,
             )
 
+    # Apply any signed maintenance steps this update ships (qmd upgrade, ...) through
+    # the root runner. A failure never fails the update: it is reported and
+    # notified, and the memory safety net keeps refusing until it is fixed.
+    maintenance = await _run_maintenance_after_update(request)
     # Refresh the installed stop script and the no-drain drop-in so existing
     # installs stop draining agents on every restart. A problem is reported in
     # the result below, never hidden. This only writes files and reloads
@@ -1609,6 +1698,7 @@ async def apply_update(request: Request):
         "output": output.strip(),
         "stashed_local_changes": stashed_local,
         "taosmd": taosmd_report,
+        "maintenance": maintenance,
         "graceful_stop_refresh": stop_refresh.as_dict(),
         "message": (
             (
@@ -1841,6 +1931,144 @@ async def put_demo_mode(request: Request):
         return JSONResponse({"error": "'enabled' must be true or false"}, status_code=400)
     write_demo_mode(request.app.state.data_dir, body["enabled"])
     return {"ok": True, "enabled": body["enabled"], "available": demo_flags_configured()}
+
+
+# ---------------------------------------------------------------------------
+# RK3588 performance mode (#361): the Settings toggle over the
+# taos-rk3588-perf.service unit. install-server.sh installs and enables
+# the unit on Rockchip boards; its ExecStart applies the performance
+# governor tuning and its ExecStop restores the governors recorded at
+# start time (devfreq via `governor`, cpufreq via `scaling_governor`).
+# The toggle itself is start/stop for the immediate effect plus a
+# persisted flag file the unit's boot start gates on
+# (ConditionPathExists), so the choice persists across boots without
+# the toggle ever changing the unit's enablement.
+#
+# Why not enable/disable --now? The toggle runs as the unprivileged
+# `taos` user, so its systemctl calls go through polkit. systemd
+# attaches the unit name as a detail to manage-units requests, so a
+# rule can scope start/stop to exactly this unit - but it attaches NO
+# details to manage-unit-files requests (enable/disable):
+# bus_verify_manage_unit_files_async passes details=NULL (checked
+# against systemd v257; bookworm's 252 is built the same way), so
+# action.lookup("unit") can never match there and no polkit rule can
+# scope enable/disable to one unit. The only alternative would be
+# granting the controller unit-file control over every unit on the
+# box. See scripts/systemd/50-taos-rk3588-perf.rules.
+# ---------------------------------------------------------------------------
+
+_RK3588_PERF_UNIT = "taos-rk3588-perf.service"
+_RK3588_PERF_UNIT_PATH = Path("/etc/systemd/system/taos-rk3588-perf.service")
+# The toggle's persisted on/off state. install-server.sh creates the
+# directory owned by the controller user and seeds the flag on fresh
+# installs only (mode on); the unit's boot start gates on the flag via
+# ConditionPathExists.
+_RK3588_PERF_FLAG_PATH = Path("/var/lib/taos-rk3588-perf/enabled")
+_RK3588_COMPATIBLE_PATH = Path("/proc/device-tree/compatible")
+# The same board set the perf unit's own ExecStart gate accepts.
+_RK3588_COMPATIBLE_RE = re.compile(r"rockchip,rk(3588|3576|3568)")
+
+
+def _rk3588_perf_supported() -> bool:
+    """True on the Rockchip boards taos-rk3588-perf.service applies to.
+
+    Mirrors the unit's own check of /proc/device-tree/compatible so the
+    settings route and the unit agree on where performance mode exists.
+    """
+    try:
+        raw = _RK3588_COMPATIBLE_PATH.read_bytes()
+    except OSError:
+        return False
+    return bool(_RK3588_COMPATIBLE_RE.search(raw.replace(b"\x00", b" ").decode(errors="replace")))
+
+
+async def _rk3588_perf_state() -> dict:
+    installed = _RK3588_PERF_UNIT_PATH.exists()
+    enabled = active = False
+    if installed:
+        enabled = _RK3588_PERF_FLAG_PATH.exists()
+        code, _err = await _systemctl("is-active", _RK3588_PERF_UNIT)
+        active = code == 0
+    return {
+        "supported": _rk3588_perf_supported(),
+        "installed": installed,
+        "enabled": enabled,
+        "active": active,
+    }
+
+
+@router.get("/api/settings/rk3588-performance")
+async def get_rk3588_performance(request: Request):
+    """Performance-mode state for the Settings toggle (#361).
+
+    ``supported`` is the Rockchip board check, ``installed`` whether the
+    perf unit exists on this device, ``enabled`` the persisted toggle
+    flag, ``active`` the unit's systemctl state (both false when the
+    unit is not installed).
+    """
+    return await _rk3588_perf_state()
+
+
+@router.put("/api/settings/rk3588-performance")
+async def put_rk3588_performance(request: Request):
+    """Flip performance mode. Admin-only via this router's dependency."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+        return JSONResponse({"error": "'enabled' must be true or false"}, status_code=400)
+    if not _RK3588_PERF_UNIT_PATH.exists():
+        return JSONResponse(
+            {"error": f"{_RK3588_PERF_UNIT} is not installed on this device"},
+            status_code=409,
+        )
+    if body["enabled"]:
+        # The flag must exist BEFORE the start: the unit gates its
+        # start on the flag (ConditionPathExists), so a start issued
+        # while the flag is absent is silently skipped by systemd and
+        # the toggle would report on with the unit inactive until the
+        # next boot. The flag's directory is created by install-server.sh
+        # (owned by the controller user); create it here too so a
+        # hand-installed unit still toggles.
+        try:
+            _RK3588_PERF_FLAG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            _RK3588_PERF_FLAG_PATH.touch()
+        except OSError as exc:
+            return JSONResponse(
+                {"error": f"could not persist the performance-mode choice: {exc}"},
+                status_code=502,
+            )
+        code, err = await _systemctl("start", _RK3588_PERF_UNIT)
+        if code != 0:
+            # Roll the flag back: the unit did not start, so the
+            # persisted choice must not claim performance mode is on.
+            try:
+                _RK3588_PERF_FLAG_PATH.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return JSONResponse(
+                {"error": f"systemctl start {_RK3588_PERF_UNIT} failed: {err or f'exit {code}'}"},
+                status_code=502,
+            )
+    else:
+        code, err = await _systemctl("stop", _RK3588_PERF_UNIT)
+        if code != 0:
+            return JSONResponse(
+                {"error": f"systemctl stop {_RK3588_PERF_UNIT} failed: {err or f'exit {code}'}"},
+                status_code=502,
+            )
+        # The unit has stopped; now persist the choice for the next
+        # boot. If persisting fails the caller hears about it - the
+        # re-read state shows the flag as it actually is.
+        try:
+            _RK3588_PERF_FLAG_PATH.unlink(missing_ok=True)
+        except OSError as exc:
+            return JSONResponse(
+                {"error": f"could not persist the performance-mode choice: {exc}"},
+                status_code=502,
+            )
+    return {"ok": True, **(await _rk3588_perf_state())}
 
 
 @router.get("/api/settings/collaboration")

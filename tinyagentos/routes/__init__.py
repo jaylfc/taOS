@@ -32,6 +32,9 @@ def register_all_routers(app):
     from tinyagentos.routes.dashboard import router as dashboard_router
     app.include_router(dashboard_router, dependencies=_csrf)
 
+    from tinyagentos.routes.memory_store import router as memory_store_router
+    app.include_router(memory_store_router, dependencies=_csrf)
+
     # Agent registry must be registered before the generic /api/agents/{name}
     # route so that /api/agents/registry/* paths resolve correctly.
     from tinyagentos.routes.agent_registry import router as agent_registry_router
@@ -59,6 +62,10 @@ def register_all_routers(app):
 
     from tinyagentos.routes.agents import router as agents_router
     app.include_router(agents_router, dependencies=_csrf)
+
+    # Persistent terminal lifecycle (#617): /api/agents/{name}/terminals...
+    from tinyagentos.routes.agent_terminals import router as agent_terminals_router
+    app.include_router(agent_terminals_router, dependencies=_csrf)
 
     from tinyagentos.routes.agent_versions import router as agent_versions_router
     app.include_router(agent_versions_router, dependencies=_csrf)
@@ -175,6 +182,17 @@ def register_all_routers(app):
 
     from tinyagentos.routes.notifications import router as notifications_router
     app.include_router(notifications_router, dependencies=_csrf)
+
+    # Device-link wire routes are bearer + Ed25519 signed (no cookies, CSRF-exempt);
+    # Settings management routes stay behind session auth + CSRF.
+    from tinyagentos.routes.device_link import (
+        settings_router as device_link_settings_router,
+    )
+    from tinyagentos.routes.device_link import (
+        wire_router as device_link_wire_router,
+    )
+    app.include_router(device_link_wire_router)
+    app.include_router(device_link_settings_router, dependencies=_csrf)
 
     from tinyagentos.routes.relationships import router as relationships_router
     app.include_router(relationships_router, dependencies=_csrf)
@@ -504,6 +522,9 @@ def register_all_routers(app):
 
     from tinyagentos.routes.agent_model_api import router as agent_model_api_router
     app.include_router(agent_model_api_router, dependencies=_csrf)
+
+    from tinyagentos.routes.ollama_compat import router as ollama_compat_router
+    app.include_router(ollama_compat_router, dependencies=_csrf)
 
     # In-process LLM gateway (/api/llm/v1), the LiteLLM replacement. Always
     # mounted: since LiteLLM removal 2b-2a it is the only LLM path, and

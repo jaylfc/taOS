@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -87,6 +88,49 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_agent_active_handle
 # ---------------------------------------------------------------------------
 
 VALID_STATUSES = frozenset({"pending", "active", "suspended", "revoked", "rejected"})
+
+# Bios (#2119): a short, agent-maintained "who is who" line on the registry
+# record. The cap keeps the directory skimmable; control characters are
+# stripped on write because a bio is agent-authored free text that OTHER
+# agents read -- it is untrusted data, and embedded newlines/NULs would let one
+# agent forge structure (fake line breaks, truncated strings) in whatever
+# surface renders it. The same reasoning extends past C0/C1 controls to the
+# invisible Unicode troublemakers: format characters (Cf -- bidi overrides,
+# zero-width spaces, isolates), line/paragraph separators (Zl/Zp) and lone
+# surrogates (Cs) are dropped, and the text is NFKC-normalised so lookalike
+# compatibility characters fold to their plain forms before storage.
+BIO_MAX_CHARS = 200
+
+_BIO_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+_BIO_DROP_CATEGORIES = frozenset({"Cf", "Zl", "Zp", "Cs"})
+
+
+def sanitize_bio(text: str) -> str:
+    """Normalise *text* and strip everything a stored bio must not contain.
+
+    NFKC-normalise, drop Unicode categories Cf/Zl/Zp/Cs and the C0/C1
+    control range, then NFKC-normalise AGAIN: dropping a format character
+    can join a base letter and a combining mark that only the second pass
+    composes, so a single pass would store text that is not in normal
+    form and over-count it against the cap. The control range comes out
+    BEFORE that final pass for the same reason: a newline wedged between
+    a base letter and a combining mark blocks composition just as a
+    zero-width space does. Length is NOT enforced here
+    -- callers check the sanitised length against BIO_MAX_CHARS so a bio
+    that only exceeds the cap via stripped characters is not rejected for
+    content that would never be stored (and one that only exceeds it
+    AFTER normalisation is).
+    """
+    normalised = unicodedata.normalize("NFKC", text or "")
+    kept = "".join(
+        ch
+        for ch in normalised
+        if unicodedata.category(ch) not in _BIO_DROP_CATEGORIES
+    )
+    without_controls = _BIO_CONTROL_CHARS.sub("", kept)
+    return unicodedata.normalize("NFKC", without_controls).strip()
+
 
 # Maps (from_status, to_status) → True for allowed transitions.
 _VALID_TRANSITIONS: frozenset[tuple[str, str]] = frozenset({
@@ -330,6 +374,28 @@ async def _migration_v8_backfill_sponsorship(conn) -> None:
     await conn.commit()
 
 
+async def _migration_v9_add_bio(conn) -> None:
+    """Add bio column (idempotent) for the agent directory (#2119).
+
+    The bio lives on the registry record itself -- the registry is the
+    identity source of truth, so a second store would split identity across
+    two places and reintroduce exactly the divergence #2114 was about.
+    Existing rows get the empty default: no bio is a truthful bio for an
+    agent that has not written one yet.
+    """
+    existing_cols = {
+        row[1]
+        for row in await (
+            await conn.execute("PRAGMA table_info(agent_registry)")
+        ).fetchall()
+    }
+    if "bio" not in existing_cols:
+        await conn.execute(
+            "ALTER TABLE agent_registry ADD COLUMN bio TEXT NOT NULL DEFAULT ''"
+        )
+        await conn.commit()
+
+
 # ---------------------------------------------------------------------------
 # Signing-key helpers (Ed25519, persisted to disk)
 # ---------------------------------------------------------------------------
@@ -419,6 +485,15 @@ TOKEN_STORAGE_GUIDANCE = (
 # no agent-facing path accepts a token naming it (see agent_token_auth).
 CONTROLLER_ORIGIN = "taos-controller"
 
+# Agent tokens expire.  An agent holds its token in its environment, so the
+# lifetime is long (30 days) and a token that has just lapsed can still be
+# presented to the refresh route for 14 days to get a new one: a running agent
+# is never stranded by expiry alone, while one that has been gone longer than
+# that has to be re-issued by its owner.  Human tokens are short-lived session
+# assertions (see human_assertion.py).
+AGENT_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+AGENT_TOKEN_REFRESH_GRACE_SECONDS = 14 * 24 * 3600
+
 
 def mint_registry_token(
     canonical_id: str,
@@ -430,6 +505,7 @@ def mint_registry_token(
     principal_type: str = "agent",
     iat: Optional[int] = None,
     exp: Optional[int] = None,
+    aud: Optional[str] = None,
 ) -> str:
     """Return a signed compact EdDSA JWT: <header>.<payload>.<signature> (base64url).
 
@@ -456,7 +532,11 @@ def mint_registry_token(
                       grants in the registry grants feed.
       exp           - unix expiry, present only when *exp* is given (service
                       tokens); ``verify_registry_token`` rejects a token past it.
-                      Agent and human tokens carry no exp.
+                      Agent tokens also carry one (``iat`` +
+                       ``AGENT_TOKEN_TTL_SECONDS`` unless *exp* is given); human
+                       assertions carry a short one (see human_assertion.py).
+      aud           - audience, present only when *aud* is given (human
+                      assertions: the configured bus id).
 
     ``iat`` overrides the issuance timestamp (Unix seconds).  Rotation passes
     the identity's new ``token_min_iat`` cutoff here so the replacement token is
@@ -487,8 +567,12 @@ def mint_registry_token(
         claims["project_id"] = project_id
     if principal_type == "service":
         claims["kind"] = "service"
+    if exp is None and principal_type == "agent":
+        exp = claims["iat"] + AGENT_TOKEN_TTL_SECONDS
     if exp is not None:
         claims["exp"] = int(exp)
+    if aud:
+        claims["aud"] = aud
     payload = _b64url_encode(
         json.dumps(claims, separators=(",", ":")).encode()
     )
@@ -505,7 +589,8 @@ def verify_registry_token(
     Returns the decoded payload dict on success.
     Raises ``ValueError`` on invalid format, bad signature, or (when the token
     carries an ``exp`` claim and *check_exp* is true) an expired token.  Tokens
-    without ``exp`` -- every agent and human token -- are unaffected.
+    without ``exp`` (issued before agent tokens expired, and human assertions)
+    are unaffected.
     """
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
@@ -618,7 +703,12 @@ def _check_reserved_handle(handle: str) -> None:
         )
 
 
-def _check_reserved_prefix(slug: str, raw_name: str = "") -> None:
+def _check_reserved_prefix(
+    slug: str,
+    raw_name: str = "",
+    *,
+    allow_taos_team_prefix: bool = False,
+) -> None:
     """Raise ValueError if *slug* (or the raw display name) would collide with a
     reserved canonical-id prefix.
 
@@ -627,9 +717,16 @@ def _check_reserved_prefix(slug: str, raw_name: str = "") -> None:
     - slug starts with a reserved prefix (e.g. ``user-agent``)
     - raw display names that obfuscate a reserved word with spacing or
       punctuation (e.g. ``U s e r``, ``user!``)
+
+    When ``allow_taos_team_prefix`` is True (admin-verified team member approval),
+    explicit ``taos-*`` team member names (e.g. ``taos-quickfix``) are permitted
+    while bare ``taos`` and all other reserved prefixes (``user-``, ``human-``,
+    ``admin-``) remain strictly blocked.
     """
     for prefix in _RESERVED_PREFIXES:
         bare = prefix.rstrip("-")
+        if allow_taos_team_prefix and prefix == "taos-" and slug.startswith("taos-") and slug != "taos":
+            continue
         if slug == bare or slug.startswith(prefix):
             raise ValueError(
                 f"cannot register agent: name {raw_name!r} resolves to reserved "
@@ -701,6 +798,7 @@ class AgentRegistryStore(BaseStore):
         await _migration_v6_add_install_id(self._db)
         await _migration_v7_add_sponsor_contact_id(self._db)
         await _migration_v8_backfill_sponsorship(self._db)
+        await _migration_v9_add_bio(self._db)
         # Created after the status migration so the partial index's WHERE clause
         # can reference the status column on the pre-status migration path.
         # Guard the index creation too: if some path we did not anticipate still
@@ -732,6 +830,7 @@ class AgentRegistryStore(BaseStore):
         reports_to: Optional[str] = None,
         capabilities: Optional[list[str]] = None,
         allow_reserved: bool = False,
+        allow_taos_team_prefix: bool = False,
         install_id: str = "",
         allow_service_handle: bool = False,
     ) -> dict:
@@ -769,7 +868,11 @@ class AgentRegistryStore(BaseStore):
             source_name = display_name if display_name else framework
             slug = agent_slug_or_fallback(source_name)
             if not allow_reserved:
-                _check_reserved_prefix(slug, source_name)
+                _check_reserved_prefix(
+                    slug,
+                    source_name,
+                    allow_taos_team_prefix=allow_taos_team_prefix,
+                )
             base_id = mint_canonical_id(slug, now_utc)
             canonical_id = base_id
             created_ts = now_utc.isoformat()
@@ -1522,6 +1625,55 @@ class AgentRegistryStore(BaseStore):
                 raise
             await self._db.commit()
             return await self.get(canonical_id)
+
+    async def set_bio(self, canonical_id: str, bio: str) -> Optional[dict]:
+        """Set the self-maintained directory bio on *canonical_id* (#2119).
+
+        The bio is sanitised (control characters stripped) and capped at
+        BIO_MAX_CHARS -- the cap is checked AFTER sanitising, against what
+        will actually be stored. Raises ValueError when the sanitised bio
+        exceeds the cap. Returns the updated record, or None if
+        *canonical_id* does not exist.
+
+        This is the ONLY write path for the column: project membership in
+        the directory is derived from agent_sponsorship rows, never stored
+        here, so a bio write can never manufacture a membership.
+        """
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        cleaned = sanitize_bio(bio)
+        if len(cleaned) > BIO_MAX_CHARS:
+            raise ValueError(
+                f"bio is {len(cleaned)} chars; the cap is {BIO_MAX_CHARS}"
+            )
+        async with self._write_lock:
+            record = await self.get(canonical_id)
+            if record is None:
+                return None
+            await self._db.execute(
+                "UPDATE agent_registry SET bio = ? WHERE canonical_id = ?",
+                (cleaned, canonical_id),
+            )
+            await self._db.commit()
+            return await self.get(canonical_id)
+
+    async def adopt_ownerless(self, canonical_id: str, user_id: str) -> bool:
+        """Give *canonical_id* an owner when it has none; never change an owner.
+
+        Rows written by a deploy before it recorded the deployer carry an empty
+        ``user_id``. The owner is otherwise immutable, so this only fills an
+        empty one. Returns True when the row was adopted.
+        """
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        if not user_id:
+            return False
+        cur = await self._db.execute(
+            "UPDATE agent_registry SET user_id = ? WHERE canonical_id = ? AND (user_id IS NULL OR user_id = '')",
+            (user_id, canonical_id),
+        )
+        await self._db.commit()
+        return bool(cur.rowcount)
 
     async def revoke(self, canonical_id: str) -> Optional[dict]:
         """Transition *canonical_id* to 'revoked' via the state-transition guard.

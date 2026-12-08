@@ -76,7 +76,7 @@ export interface MessageInputProps {
   onTogglePinned?: () => void;
 }
 
-const CHAT_GUIDE_URL = "https://github.com/jaylfc/tinyagentos/blob/master/docs/chat-guide.md";
+const CHAT_GUIDE_URL = "https://github.com/jaylfc/taOS/blob/master/docs/chat-guide.md";
 
 export function MessageInput({
   value,

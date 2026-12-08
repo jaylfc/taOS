@@ -270,6 +270,33 @@ class AuthRequestsStore(BaseStore):
         ).fetchone()
         return _row_to_dict(row) if row else None
 
+    async def claim_token(self, request_id: str) -> Optional[str]:
+        """Hand an accepted request's token over exactly once.
+
+        Atomically clears the stored token and returns it to the FIRST caller;
+        every later call (and a concurrent loser) gets ``None``. The conditional
+        UPDATE only matches while the token is still present, so two
+        simultaneous polls cannot both receive it.
+        """
+        if self._db is None:
+            raise RuntimeError("AuthRequestsStore not initialised")
+        row = await (
+            await self._db.execute(
+                "SELECT token FROM auth_requests"
+                " WHERE id = ? AND status = 'accepted' AND token IS NOT NULL",
+                (request_id,),
+            )
+        ).fetchone()
+        if row is None:
+            return None
+        cur = await self._db.execute(
+            "UPDATE auth_requests SET token = NULL"
+            " WHERE id = ? AND status = 'accepted' AND token = ?",
+            (request_id, row["token"]),
+        )
+        await self._db.commit()
+        return row["token"] if cur.rowcount == 1 else None
+
     async def find_accepted_for_canonical(
         self,
         canonical_id: str,

@@ -66,9 +66,9 @@ agent_frameworks:
     current: track-latest
     integration: agent framework (pocketflow_adapter)
     watch: true
-  - id: agent_zero
+  - id: agent-zero
     name: Agent Zero
-    repo: "VERIFY: from app-catalog/agents/agent_zero/scripts/install.sh"
+    repo: "VERIFY: from app-catalog/agents/agent-zero/scripts/install-agent-zero.sh"
     ecosystem: source
     current: track-latest
     integration: agent framework (agent_zero_adapter)

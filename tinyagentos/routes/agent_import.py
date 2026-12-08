@@ -945,12 +945,22 @@ async def _ensure_dm_channel(request: Request, slug: str, agent: dict | None) ->
 
     try:
         display_name = agent.get("display_name", slug) if agent else slug
+        # The literal "user" stands for the person who owns the agent; record
+        # that owner so they keep reading their own DM (migrations/agent_dm_owner.py).
+        from tinyagentos.migrations.agent_dm_owner import agent_owner_for_slug
+
+        dm_owner = await agent_owner_for_slug(
+            getattr(request.app.state, "config", None),
+            getattr(request.app.state, "agent_registry", None),
+            slug,
+        )
         channel = await chat_channels.create_channel(
             name=display_name,
             type="dm",
             created_by="user",
             members=["user", slug],
             description=f"Direct messages with {display_name}",
+            settings={"owner_user_id": dm_owner} if dm_owner else None,
         )
         if channel and channel.get("id") and agent is not None:
             agent["chat_channel_id"] = channel["id"]

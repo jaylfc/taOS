@@ -252,13 +252,15 @@ async def _compose_via_musicgpt_cli(
 
     proc = await asyncio.create_subprocess_exec(
         binary,
-        prompt,
         "--secs",
         str(duration),
         "--output",
         str(output_path),
         "--no-playback",
         "--no-interactive",
+        # Options end here: a prompt that starts with "-" is text, not a flag.
+        "--",
+        prompt,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )

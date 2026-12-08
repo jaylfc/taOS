@@ -10,7 +10,10 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import secrets
+import shlex
+import shutil
 import time
 from http.cookies import SimpleCookie
 from typing import Any, Optional
@@ -306,6 +309,7 @@ def _json_error(message: str, status_code: int):
 
 @router.get("/redeem")
 async def redeem_ticket(
+    request: Request,
     t: str = Query(..., description="Base64url-encoded HMAC ticket"),
 ) -> RedirectResponse:
     """Validate ticket, set session cookie, redirect to the shortcut endpoint."""
@@ -319,7 +323,10 @@ async def redeem_ticket(
     signing_key: bytes = worker["signing_key"]
 
     try:
-        ticket = validate_ticket(t, signing_key=signing_key, tracker=_GLOBAL_JTI_TRACKER)
+        # Not consumed yet: a refused caller must not burn the owner's ticket.
+        ticket = validate_ticket(
+            t, signing_key=signing_key, tracker=_GLOBAL_JTI_TRACKER, consume=False,
+        )
     except ValueError as exc:
         msg = str(exc)
         if "expired" in msg:
@@ -329,6 +336,18 @@ async def redeem_ticket(
         else:
             detail = "invalid ticket"
         raise HTTPException(status_code=401, detail=detail) from exc
+
+    # The ticket was minted for one person: only their signed-in session may
+    # turn it into a PTY/dashboard session, so a leaked link is not enough.
+    if ticket.user_id:
+        auth = getattr(request.app.state, "auth", None)
+        uid = auth.validate_session_for_request(request) if auth is not None else None
+        if uid != ticket.user_id:
+            raise HTTPException(status_code=403, detail="ticket belongs to another user")
+
+    # Single use: consume only now that the caller may redeem it.
+    if not _GLOBAL_JTI_TRACKER.record_if_new(ticket.jti, ticket.exp):
+        raise HTTPException(status_code=401, detail="replay detected")
 
     session_id = _new_session(
         agent_id=ticket.agent_id,
@@ -376,6 +395,112 @@ async def shortcut_dashboard_proxy(
 # Terminal PTY bridge helpers — Task 20 / 21
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Persistent terminal sessions (#617)
+#
+# A terminal shortcut's shell/TUI runs inside a tmux session in the agent's
+# container, named taos-term-<agent>-<kind>-<idx> (one session per shortcut
+# window). The WebSocket attaches-or-creates; closing the socket detaches and
+# the session keeps running. The lifecycle routes in
+# routes/agent_terminals.py list/restart/kill these sessions and share the
+# naming helpers below.
+# ---------------------------------------------------------------------------
+
+_TMUX_UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
+
+
+def _tmux_safe(part: str) -> str:
+    """Make *part* safe for a tmux session name ('.' and ':' are target syntax)."""
+    return _TMUX_UNSAFE_CHARS.sub("-", str(part)).strip("-") or "x"
+
+
+def terminal_session_name(agent_name: str, kind: str, idx: int) -> str:
+    """tmux session name for agent_name's terminal shortcut window *idx*."""
+    return f"taos-term-{_tmux_safe(agent_name)}-{_tmux_safe(kind)}-{idx}"
+
+
+def parse_terminal_session(agent_name: str, session: str) -> tuple[str, int] | None:
+    """Return (kind, idx) if *session* is agent_name's terminal session, else None."""
+    prefix = f"taos-term-{_tmux_safe(agent_name)}-"
+    if not session.startswith(prefix):
+        return None
+    kind, sep, idx = session[len(prefix):].rpartition("-")
+    if not sep or not kind or not idx.isdigit():
+        return None
+    return kind, int(idx)
+
+
+def tmux_session_cmd(
+    session_name: str, inner_cmd: list[str] | None, *, detached: bool = False
+) -> list[str]:
+    """Build the tmux new-session command for a terminal session.
+
+    Attached form (the WebSocket spawn): ``tmux new-session -A -s <name>``
+    attaches if the session exists, else creates it. Detached form (the
+    restart route): ``-d`` instead of ``-A``. *inner_cmd* (a tui shortcut's
+    command) is appended as ONE shell-command string so its quoting survives
+    tmux's sh -c handling; None starts the session's default shell.
+    """
+    cmd = ["tmux", "new-session", "-d" if detached else "-A", "-s", session_name]
+    if inner_cmd:
+        cmd.append(" ".join(shlex.quote(c) for c in inner_cmd))
+    return cmd
+
+
+# One-line notice shown in the terminal when the container image has no
+# tmux (#617 follow-up): the terminal still opens, it just runs the plain
+# pre-#617 spawn and dies with the window.
+TMUX_ABSENT_NOTICE = (
+    "tmux is not installed in this container — this terminal won't "
+    "persist when the window closes.\r\n"
+)
+
+
+async def _tmux_available(agent_name: str) -> bool:
+    """True when the terminal spawn for *agent_name* can use tmux.
+
+    Container backends: probe inside the agent's container. The native
+    backend runs the PTY on the host, so probe the host instead. Any probe
+    error reads as unavailable — the caller falls back to a plain
+    terminal, which must never fail to open just because the probe could
+    not run.
+    """
+    from tinyagentos.containers import exec_in_container
+    from tinyagentos.containers.backend import get_backend
+    from tinyagentos.containers.lxc import LXCBackend
+    from tinyagentos.containers.native import NativeBackend
+
+    try:
+        backend = get_backend()
+    except Exception:
+        return False
+    if isinstance(backend, NativeBackend):
+        return shutil.which("tmux") is not None
+    try:
+        if isinstance(backend, LXCBackend):
+            # The module-level exec resolves the container's incus project
+            # before exec'ing; the LXC backend's own exec does not, so keep
+            # the module path for Incus.
+            code, _output = await exec_in_container(
+                f"taos-agent-{agent_name}",
+                ["sh", "-c", "command -v tmux >/dev/null 2>&1"],
+                timeout=10,
+            )
+        else:
+            # Probe through the ACTIVE backend: the module-level
+            # exec_in_container is hard-coded to `incus exec`, so on a
+            # Docker/Apple host it would fail and wrongly report tmux
+            # absent, degrading every terminal to the plain fallback.
+            code, _output = await backend.exec_in_container(
+                f"taos-agent-{agent_name}",
+                ["sh", "-c", "command -v tmux >/dev/null 2>&1"],
+                timeout=10,
+            )
+    except Exception:
+        return False
+    return code == 0
+
+
 def _get_container_pty(agent_name: str, cmd: list[str] | None):
     """Spawn a PTY inside the agent's container.
 
@@ -385,6 +510,25 @@ def _get_container_pty(agent_name: str, cmd: list[str] | None):
     from tinyagentos.containers.backend import get_backend
     backend = get_backend()
     return backend.spawn_pty(agent_name, cmd)
+
+
+async def _await_to_completion(coro) -> None:
+    """Await a cleanup coroutine to completion even if this task is
+    cancelled again while waiting (same pattern as
+    routes/agent_auth_requests._await_cleanup): shield alone returns
+    control on a second cancellation while the cleanup runs detached.
+    Cleanup failures are dropped here; the cleanup steps log their own
+    failures and must never mask the handler's outcome."""
+    task = asyncio.ensure_future(coro)
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            continue
+        except Exception:  # noqa: BLE001 - cleanup is best-effort
+            break
+    if task.done() and not task.cancelled():
+        task.exception()
 
 
 @router.websocket("/shortcut/terminal/{agent_name}/{idx}")
@@ -412,12 +556,12 @@ async def shortcut_terminal_ws(
         return
 
     # For tui shortcuts pass the configured command; for container-terminal use
-    # the default shell (cmd=None).
+    # the default shell (inner cmd=None).
     if scope == "tui":
         command = shortcut.get("command", "")
-        cmd: list[str] | None = ["bash", "-lc", command]
+        inner_cmd: list[str] | None = ["bash", "-lc", command]
     else:
-        cmd = None
+        inner_cmd = None
 
     await websocket.accept()
 
@@ -436,6 +580,22 @@ async def shortcut_terminal_ws(
     except (json.JSONDecodeError, KeyError, asyncio.TimeoutError) as exc:
         await websocket.close(code=1008, reason=f"invalid handshake: {exc}")
         return
+
+    # #617: with tmux in the container, run the shell/TUI inside a
+    # persistent tmux session — attach if it already exists, create it
+    # otherwise; closing this WebSocket then detaches instead of killing
+    # the shell, and reopening reattaches. Without tmux (image not yet
+    # rebuilt with it), fall back to the plain pre-#617 spawn plus a
+    # one-line notice — a terminal must never fail to open just because
+    # persistence is unavailable.
+    if await _tmux_available(agent_name):
+        cmd: list[str] | None = tmux_session_cmd(
+            terminal_session_name(agent_name, scope, idx), inner_cmd
+        )
+        notice: str | None = None
+    else:
+        cmd = inner_cmd
+        notice = TMUX_ABSENT_NOTICE
 
     try:
         pty_handle = await asyncio.to_thread(_get_container_pty, agent_name, cmd)
@@ -470,10 +630,34 @@ async def shortcut_terminal_ws(
         except Exception:
             pass
 
+    reader = asyncio.ensure_future(pty_to_ws())
+    writer = asyncio.ensure_future(ws_to_pty())
     try:
-        await asyncio.gather(pty_to_ws(), ws_to_pty(), return_exceptions=True)
+        # Inside the cleanup try: if the client has already gone away this
+        # send raises, and the finally below still closes the PTY handle.
+        if notice is not None:
+            await websocket.send_text(notice)
+        # First finisher wins: pty_to_ws has no exit condition for a quiet
+        # shell (read() returns b"" and it loops), so a bare gather would
+        # keep waiting on it after ws_to_pty returns on client disconnect
+        # and the finally below would never close the PTY.
+        await asyncio.wait(
+            {reader, writer}, return_when=asyncio.FIRST_COMPLETED
+        )
     finally:
-        await asyncio.to_thread(pty_handle.close)
+        # Deterministic close: cancel whichever direction is still
+        # running, AWAIT its cancellation, then close the PTY handle in
+        # this finally, shielded via _await_to_completion. The disconnect
+        # that ends the bridge can also cancel this handler task, and an
+        # unshielded await in the finally is then aborted before the
+        # close runs, leaking the PTY (the 3.13 shard-1 failure of
+        # test_disconnect_with_quiet_shell_closes_pty on #4576).
+        for task in (reader, writer):
+            task.cancel()
+        await _await_to_completion(
+            asyncio.gather(reader, writer, return_exceptions=True)
+        )
+        await _await_to_completion(asyncio.to_thread(pty_handle.close))
         try:
             await websocket.close()
         except Exception:

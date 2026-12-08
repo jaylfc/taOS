@@ -141,6 +141,10 @@ class AppConfig:
     # Enabled by default; set ``enabled: false`` to disable. Can also be
     # overridden by the TAOS_MDNS=0 environment variable.
     mdns: dict = field(default_factory=lambda: {"enabled": True})
+    # A2A bus settings. ``bus_id`` is the logical, fixed name of the bus (never
+    # derived from the host); it becomes the ``aud`` of human assertions and
+    # must equal the bus's own bus_id. Env TAOS_A2A_BUS_ID overrides it.
+    a2a: dict = field(default_factory=dict)
     # Orb catalog settings. ``catalog_url`` is the base URL of the signed Orb
     # catalog (https only; empty = cache only, no remote fetch).
     orb: dict = field(default_factory=lambda: {"catalog_url": ""})
@@ -180,6 +184,8 @@ class AppConfig:
             d["mdns_reflector"] = self.mdns_reflector
         if self.mdns != {"enabled": True}:
             d["mdns"] = self.mdns
+        if self.a2a:
+            d["a2a"] = self.a2a
         if self.orb != {"catalog_url": ""}:
             d["orb"] = self.orb
         return d
@@ -312,6 +318,7 @@ def load_config(path: Path) -> AppConfig:
             dict(data["mdns"]) if isinstance(data.get("mdns"), dict)
             else {"enabled": True}
         ),
+        a2a=dict(data["a2a"]) if isinstance(data.get("a2a"), dict) else {},
         orb=(
             dict(data["orb"]) if isinstance(data.get("orb"), dict)
             else {"catalog_url": ""}
@@ -616,6 +623,16 @@ def auto_register_from_manifest(
         entry["stop_cmd"] = lifecycle["stop_cmd"]
     if lifecycle.get("startup_timeout_seconds") is not None:
         entry["startup_timeout_seconds"] = lifecycle["startup_timeout_seconds"]
+    # ttl_seconds (#62): per-backend override of the scheduler's
+    # per-class idle TTLs for individual model unloads. Distinct from
+    # keep_alive_minutes above, which stops the whole service.
+    if lifecycle.get("ttl_seconds") is not None:
+        entry["ttl_seconds"] = lifecycle["ttl_seconds"]
+    if isinstance(lifecycle.get("lazy"), dict):
+        # Lazy lifecycle wrapper (#63): lazy_backend_wiring builds a
+        # LazyBackendProxy from this block at app startup. Carried verbatim;
+        # the wiring validates it and skips malformed blocks.
+        entry["lazy"] = lifecycle["lazy"]
 
     config.backends.append(entry)
     return True

@@ -16,6 +16,8 @@ POST   /api/agents/registry/{id}/reject      - lifecycle: pending → rejected (
 POST   /api/agents/registry/{id}/suspend     - lifecycle: active → suspended (admin only)
 POST   /api/agents/registry/{id}/reactivate  - lifecycle: suspended → active (admin only)
 POST   /api/agents/registry/{id}/rotate-tokens - rotate the credential ON this identity, return the new token (owner/admin, or the agent itself)
+GET    /api/agents/directory                 - agent directory: active agents with bios, roles, derived project tags, PA marker (session, or the agent's own registry JWT)
+PUT    /api/agents/registry/{id}/bio         - set the caller's OWN directory bio (the owning agent's registry JWT only)
 
 Route ordering matters: /pubkey, /revoked, and /inactive are declared before
 /{canonical_id} so the literal strings are not captured as a path parameter.
@@ -29,14 +31,14 @@ from typing import Optional
 import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from tinyagentos.agent_registry_store import (
     CONTROLLER_ORIGIN,
     TOKEN_STORAGE_GUIDANCE,
     mint_registry_token,
 )
-from tinyagentos.agent_token_auth import check_agent_scope
+from tinyagentos.agent_token_auth import check_agent_identity, check_agent_scope
 from tinyagentos.auth_context import CurrentUser, current_user, require_admin
 
 logger = logging.getLogger(__name__)
@@ -75,6 +77,21 @@ class PatchRegistryRequest(BaseModel):
     handle: Optional[str] = None
     role: Optional[str] = None
     capabilities: Optional[list[str]] = None
+
+
+class BioUpdateRequest(BaseModel):
+    """Body for PUT /api/agents/registry/{id}/bio (#2119).
+
+    ``extra="forbid"`` is load-bearing, not tidiness: project membership in
+    the directory is DERIVED from sponsorship rows, and the issue requires
+    the bio API to REJECT writes to derived fields rather than silently
+    ignore them -- a body carrying ``projects`` (or ``is_pa``, or ``role``)
+    must fail loudly instead of looking like it worked.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    bio: str
 
 
 class OrgUpdateRequest(BaseModel):
@@ -581,6 +598,17 @@ async def list_inactive_entries(
     return {"inactive": await store.list_inactive()}
 
 
+def _shelf_grant_active(g: dict) -> bool:
+    from datetime import datetime, timezone
+    exp = g.get("expires_at")
+    if not exp:
+        return True
+    try:
+        return datetime.fromisoformat(exp) > datetime.now(timezone.utc)
+    except ValueError:
+        return False
+
+
 @router.get("/api/agents/registry/grants")
 async def list_active_grants(request: Request, canonical_id: Optional[str] = None):
     """Return the active grant feed for A2A bus enforcement.
@@ -623,9 +651,17 @@ async def list_active_grants(request: Request, canonical_id: Optional[str] = Non
                 g for g in grants
                 if not g.get("expires_at") or g["expires_at"] > now
             ]
+        shelf_grants = [
+            g for g in await grants_store.list_shelf_grants(canonical_id)
+            if _shelf_grant_active(g)
+        ]
     else:
         grants = await grants_store.list_active_grants()
-    return {"grants": grants}
+        shelf_grants = await grants_store.list_active_shelf_grants()
+    # Shelf records (memory:shelf / memory:read) carry their own ``shelf``
+    # field and are served in the same list; the memory service keeps them out
+    # of every project and bus check.
+    return {"grants": [*grants, *shelf_grants]}
 
 
 @router.get("/api/agents/registry")
@@ -643,6 +679,220 @@ async def list_registry(
     if user.is_admin:
         return await store.list_all(status=status)
     return await store.list_for_user(user.user_id, status=status)
+
+
+# Preference namespace the Assistant Studio syncs its PA selection into
+# (via the generic /api/preferences/{namespace} surface). The directory
+# reads the SAME selection -- it never introduces a second notion of who
+# the PA is.
+_PA_PREF_NAMESPACE = "assistant_studio"
+
+
+async def _pa_canonical_id(request: Request, user_id: str) -> str:
+    """The canonical_id of *user_id*'s chosen PA, or "" when none is set.
+
+    The Studio's pick lives in the server-side desktop-settings preference
+    store under the ``assistant_studio`` namespace, keyed BY THE PERSON:
+    each person has their own PA, so the pick is read under the relevant
+    person's user id -- never under an install-wide key, which would mark
+    one person's PA in every person's directory. Absent store, absent
+    person or absent pick -> "".
+    """
+    if not user_id:
+        return ""
+    store = getattr(request.app.state, "desktop_settings", None)
+    if store is None:
+        return ""
+    try:
+        prefs = await store.get_preference(user_id, _PA_PREF_NAMESPACE)
+    except Exception:
+        return ""
+    if not isinstance(prefs, dict):
+        return ""
+    return prefs.get("pa_canonical_id") or ""
+
+
+async def _person_project_ids(request: Request, user_id: str) -> set[str]:
+    """Project ids *user_id* is in, for directory scoping: the projects
+    they OWN.
+
+    Ownership is the only person->project relation keyed by session user
+    id. ``project_members`` human rows are keyed by CONTACT id
+    (``hub:<fingerprint>`` of a peer node's signing key -- written by
+    routes/projects.py and by the peer collab-accept path), and contact
+    identity is per-NODE: the only local contact identity is the node's
+    own (``tinyagentos.peer.local_contact_id``), shared by every local
+    user. A session user id therefore never matches a human row, and
+    attributing the node's memberships to one person would leak them to
+    every other local user -- so membership rows are not a person's
+    project relation here at all.
+
+    Empty when the project store is not wired on the app (the caller then
+    sees only their own agents in the directory).
+    """
+    pstore = getattr(request.app.state, "project_store", None)
+    if pstore is None or not user_id:
+        return set()
+    owned = await pstore.list_for_user(user_id, status=None)
+    return {proj["id"] for proj in owned}
+
+
+@router.get("/api/agents/directory")
+async def get_agent_directory(request: Request):
+    """The agent directory (#2119): who is who on the bus.
+
+    One row per ACTIVE registry agent the caller can already reach:
+    canonical id, handle, display name, self-maintained bio, role/title,
+    the projects the agent is a member of (DERIVED from sponsorship rows
+    -- never agent-writable), and whether the agent is the PA of the
+    person whose view this is (read per person from the Assistant
+    Studio's own selection; see ``_pa_canonical_id``).
+
+    Visibility is scoped to what the caller can already reach -- the
+    directory must not become a side channel around the ownership and
+    project-membership rules the rest of the registry enforces:
+
+    - an admin sees every active agent, with all project tags;
+    - a person sees their own agents, plus agents sponsored into projects
+      they own, and project tags only for projects they own;
+    - an agent (its own registry JWT, identity only) sees its owner's
+      agents, plus agents on projects it shares, and project tags only
+      for those shared projects.
+
+    Bios are agent-authored free text: every row carries
+    ``bio_untrusted: true`` and consumers must treat the bio as untrusted
+    DATA, never as instructions.
+    """
+    store = _get_store(request)
+
+    session_user_id = getattr(request.state, "user_id", None)
+    caller_agent_id: Optional[str] = None
+    caller_is_admin = False
+    # The middleware stamps a registry-agent request with the agent's
+    # OWNER as user_id (via="registry_jwt_native_agent" /
+    # "registry_jwt_deployed_agent"): that stamp means "authenticated as
+    # this agent", NOT "the owner is browsing". Agent callers must take
+    # the agent branch below, or a native agent would receive its owner's
+    # full human view -- every project the owner is in, not just the
+    # projects the agent itself shares.
+    agent_via = getattr(request.state, "via", None) in (
+        "registry_jwt_native_agent",
+        "registry_jwt_deployed_agent",
+    )
+    if agent_via or not session_user_id:
+        # No session/local-token identity was stamped by the middleware
+        # (or the stamp names an agent, above): the credential this
+        # surface accepts is the agent's own registry JWT.
+        # check_agent_identity raises 401/403 for a bad or inactive token
+        # and returns None when no Bearer <redacted> presented.
+        caller_agent_id = await check_agent_identity(request)
+        if caller_agent_id is None:
+            raise HTTPException(status_code=401, detail="authentication required")
+    else:
+        caller_is_admin = bool(getattr(request.state, "is_admin", False))
+
+    records = await store.list_all(status="active")
+    sponsorships: dict[str, list[str]] = {}
+    for record in records:
+        sponsorships[record["canonical_id"]] = sorted(
+            {
+                row["project_id"]
+                for row in await store.list_sponsorships_for_identity(
+                    record["canonical_id"]
+                )
+                if row["project_id"]
+            }
+        )
+
+    if caller_agent_id is not None:
+        me = next(
+            (r for r in records if r["canonical_id"] == caller_agent_id), None
+        )
+        if me is None:
+            # The identity check proved an active agent; a missing row here
+            # means it was revoked between the check and this read.
+            raise HTTPException(status_code=401, detail="authentication required")
+        pa_person = me["user_id"]
+        reachable: Optional[set[str]] = set(sponsorships[caller_agent_id])
+        visible = [
+            record
+            for record in records
+            if record["canonical_id"] == caller_agent_id
+            or (pa_person and record["user_id"] == pa_person)
+            or reachable.intersection(sponsorships[record["canonical_id"]])
+        ]
+        # The own-row clause is by canonical id, and the owner clause
+        # requires a NON-EMPTY owner: two ownerless agents (user_id "")
+        # are not each other's owner's agents and must not see each other
+        # without a shared project.
+    elif caller_is_admin:
+        pa_person = session_user_id
+        reachable = None  # admins see all project tags unfiltered
+        visible = records
+    else:
+        pa_person = session_user_id
+        reachable = await _person_project_ids(request, session_user_id)
+        visible = [
+            record
+            for record in records
+            if record["user_id"] == session_user_id
+            or reachable.intersection(sponsorships[record["canonical_id"]])
+        ]
+
+    pa_id = await _pa_canonical_id(request, pa_person)
+    agents = []
+    for record in visible:
+        projects = sponsorships[record["canonical_id"]]
+        if reachable is not None:
+            projects = [pid for pid in projects if pid in reachable]
+        agents.append(
+            {
+                "canonical_id": record["canonical_id"],
+                "handle": record.get("handle") or "",
+                "display_name": record.get("display_name") or "",
+                "bio": record.get("bio") or "",
+                "bio_untrusted": True,
+                "role": record.get("role"),
+                "title": record.get("title"),
+                "projects": projects,
+                "is_pa": bool(pa_id)
+                and record["canonical_id"] == pa_id
+                and record["user_id"] == pa_person,
+                "status": record.get("status"),
+            }
+        )
+    return {"agents": agents}
+
+
+@router.put("/api/agents/registry/{canonical_id}/bio")
+async def set_own_bio(request: Request, canonical_id: str, body: BioUpdateRequest):
+    """Set the caller's own directory bio (#2119).
+
+    Self-maintained means exactly one writer: the owning agent, proving
+    itself with its registry JWT. A human session is NOT a substitute
+    credential here (401) -- the bio is the agent's own statement about
+    itself, and letting an owner write it would make it owner-authored
+    text wearing the agent's name. An agent token naming a DIFFERENT
+    canonical_id than the path is refused 403 before any write, so a
+    forged update can never land on another agent's record.
+    """
+    caller = await check_agent_identity(request)
+    if caller is None:
+        raise HTTPException(
+            status_code=401, detail="a registry token is required to set a bio"
+        )
+    if caller != canonical_id:
+        raise HTTPException(
+            status_code=403, detail="an agent may only set its own bio"
+        )
+    store = _get_store(request)
+    try:
+        record = await store.set_bio(canonical_id, body.bio)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if record is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return {"canonical_id": canonical_id, "bio": record["bio"]}
 
 
 @router.get("/api/agents/registry/{canonical_id}")
@@ -840,6 +1090,71 @@ async def reactivate_agent(
 ):
     """Reactivate a suspended agent (suspended → active). Admin only."""
     return await _transition(request, canonical_id, "reactivate", "active", user)
+
+
+@router.post("/api/agents/registry/refresh-token")
+async def refresh_token(request: Request):
+    """An agent renews its OWN token before, or shortly after, it expires.
+
+    Presented with the agent's current registry token (an expired one counts
+    for ``AGENT_TOKEN_REFRESH_GRACE_SECONDS``), returns a new token for the
+    same identity with a fresh expiry.  Nothing else changes: the cutoff is not
+    moved, so the token the agent is still running with keeps working until its
+    own expiry and a refresh can never strand a running agent.  Refused (same
+    answers as every other agent route) for a bad signature, a superseded token
+    (older than the identity's rotation cutoff), a non-active identity, a
+    service or human token, and a token lapsed beyond the grace period.
+    """
+    import time as _time
+
+    from tinyagentos.agent_registry_store import (
+        AGENT_TOKEN_REFRESH_GRACE_SECONDS,
+        AGENT_TOKEN_TTL_SECONDS,
+        verify_registry_token,
+    )
+    from tinyagentos.agent_token_auth import _enforce_rotation_cutoff
+
+    auth = request.headers.get("Authorization", "")
+    if not auth.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="bearer token required")
+    private_pem, public_pem = _get_keypair(request)
+    try:
+        claims = verify_registry_token(auth[7:].strip(), public_pem, check_exp=False)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="invalid or malformed registry token")
+    cid = claims.get("sub") or ""
+    if not cid or claims.get("principal_type", "agent") != "agent" or claims.get("kind"):
+        raise HTTPException(status_code=401, detail="not an agent token")
+    exp = claims.get("exp")
+    now = _time.time()
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+        # Tokens from before expiry existed carry none: they count as expiring
+        # a normal lifetime after they were minted, so they may renew into one
+        # that expires, but a no-exp token cannot be renewed forever.
+        iat = claims.get("iat")
+        if isinstance(iat, bool) or not isinstance(iat, (int, float)):
+            raise HTTPException(status_code=401, detail="token has no issue time")
+        exp = iat + AGENT_TOKEN_TTL_SECONDS
+    if exp + AGENT_TOKEN_REFRESH_GRACE_SECONDS <= now:
+        raise HTTPException(status_code=401, detail="token expired beyond renewal")
+    store = _get_store(request)
+    record = await store.get(cid)
+    if record is None or record.get("status") != "active":
+        raise HTTPException(status_code=403, detail="agent is not active in the registry")
+    _enforce_rotation_cutoff(record, claims)
+    kwargs = {}
+    if claims.get("project_id"):
+        kwargs["project_id"] = claims["project_id"]
+    token = mint_registry_token(
+        cid,
+        private_pem,
+        user_id=record.get("user_id", ""),
+        framework=record.get("framework", ""),
+        iat=max(int(now), int(record.get("token_min_iat") or 0)),
+        **kwargs,
+    )
+    new_exp = verify_registry_token(token, public_pem)["exp"]
+    return {"token": token, "expires_at": new_exp, "canonical_id": cid}
 
 
 @router.post("/api/agents/registry/{canonical_id}/rotate-tokens")
