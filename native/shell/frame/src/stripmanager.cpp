@@ -100,13 +100,17 @@ void StripManager::place(QQuickView *v, const Strip &s, QScreen *screen)
 {
     v->setScreen(screen);
     if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setScreen(screen);
+#endif
         w->setLayer(LayerShellQt::Window::LayerTop);
         w->setScope(QStringLiteral("taos-frame"));
         w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
         w->setMargins(QMargins(s.margin.x(), s.margin.y(), 0, 0));
         w->setExclusiveZone(-1);                  // sit where asked, whatever the bar and dock reserve
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setDesiredSize(s.size);
+#endif
         w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);   // never take the keyboard
     }
     v->resize(s.size);
@@ -198,13 +202,17 @@ void StripManager::showTip(int id, const QString &, const QString &text, qreal c
     const int y = strip->margin.y() + strip->size.height() + 4;
     v->create();
     if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setScreen(screen);
+#endif
         w->setLayer(LayerShellQt::Window::LayerOverlay);
         w->setScope(QStringLiteral("taos-frame-tip"));
         w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
         w->setMargins(QMargins(x, y, 0, 0));
         w->setExclusiveZone(-1);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setDesiredSize(sz);
+#endif
         w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
     }
     v->show();
@@ -257,13 +265,17 @@ void StripManager::applyBrackets()
             v->setScreen(screen);
             v->create();
             if (auto *lw = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
                 lw->setScreen(screen);
+#endif
                 lw->setLayer(LayerShellQt::Window::LayerTop);
                 lw->setScope(QStringLiteral("taos-frame-bracket"));
                 lw->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
                 lw->setMargins(QMargins(s.at.x(), s.at.y(), 0, 0));
                 lw->setExclusiveZone(-1);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
                 lw->setDesiredSize(QSize(16, 16));
+#endif
                 lw->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             }
             v->resize(16, 16);
@@ -312,7 +324,9 @@ void StripManager::openMenu(int id)
     }
     v->create();
     if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setScreen(screen);
+#endif
         w->setLayer(LayerShellQt::Window::LayerOverlay);
         w->setScope(QStringLiteral("taos-frame-menu"));
         w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorBottom
