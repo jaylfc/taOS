@@ -330,7 +330,12 @@ class ProjectTaskStore(ProjectsDBStore):
         status: TaskStatus | None = None,
         parent_task_id: str | None = None,
         element_id: str | None = None,
+        limit: int | None = None,
+        before: str | None = None,
+        updated_since: float | None = None,
     ) -> list[dict]:
+        if limit is not None and (limit < 1 or limit > 500):
+            raise ValueError("limit must be between 1 and 500")
         conds = ["project_id = ?"]
         params: list = [project_id]
         if status is not None:
@@ -349,11 +354,64 @@ class ProjectTaskStore(ProjectsDBStore):
             else:
                 conds.append("element_id = ?")
                 params.append(element_id)
-        sql = f"SELECT * FROM project_tasks WHERE {' AND '.join(conds)} ORDER BY created_at ASC"
+        before_row = None
+        if before is not None:
+            async with self._read(
+                "SELECT created_at, id FROM project_tasks WHERE id = ? AND project_id = ?",
+                (before, project_id),
+            ) as cur:
+                before_row = await cur.fetchone()
+            if before_row is None:
+                raise ValueError(f"unknown before cursor: {before}")
+            conds.append("(created_at < ? OR (created_at = ? AND id < ?))")
+            params.extend([before_row[0], before_row[0], before_row[1]])
+        if updated_since is not None:
+            conds.append("updated_at > ?")
+            params.append(updated_since)
+        # When paging backward with a limit, pick the N rows immediately BEFORE
+        # the cursor (DESC), then reverse to preserve documented ASC order.
+        # Without a cursor, ASC+LIMIT returns the oldest N (existing behavior).
+        use_desc = before_row is not None and limit is not None
+        order = "DESC" if use_desc else "ASC"
+        sql = (
+            f"SELECT * FROM project_tasks WHERE {' AND '.join(conds)} "
+            f"ORDER BY created_at {order}, id {order}"
+        )
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
         async with self._read(sql, params) as cur:
             rows = await cur.fetchall()
             desc = cur.description
-        return [_row_to_task(r, desc) for r in rows]
+        items = [_row_to_task(r, desc) for r in rows]
+        if use_desc:
+            items.reverse()
+        return items
+
+    async def count_tasks(
+        self,
+        project_id: str,
+        status: TaskStatus | None = None,
+    ) -> dict[str, int]:
+        """Return task counts by status for a project."""
+        conds = ["project_id = ?"]
+        params: list = [project_id]
+        if status is not None:
+            conds.append("status = ?")
+            params.append(status)
+        sql = f"""
+            SELECT status, COUNT(*) as cnt
+            FROM project_tasks
+            WHERE {' AND '.join(conds)}
+            GROUP BY status
+        """
+        async with self._read(sql, params) as cur:
+            rows = await cur.fetchall()
+        counts = {"open": 0, "claimed": 0, "closed": 0}
+        for row in rows:
+            if row[0] in counts:
+                counts[row[0]] = row[1]
+        return counts
 
 
     async def update_task(
