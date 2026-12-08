@@ -1,7 +1,7 @@
 import pytest
 import yaml
 from pathlib import Path
-from tinyagentos.config import AppConfig, load_config, save_config, validate_config, normalize_agent, _LITELLM_PORT_NEW, _LITELLM_PORT_LEGACY
+from tinyagentos.config import AppConfig, load_config, save_config, validate_config, normalize_agent
 
 class TestLoadConfig:
     def test_loads_valid_config(self, tmp_data_dir):
@@ -332,10 +332,16 @@ class TestKvCacheQuantField:
         assert config.agents[0]["paused"] is False
 
 
-class TestLitellmPortPin:
-    def test_from_disk_without_litellm_port_pins_legacy_and_persists(self, tmp_path):
-        """Existing install: config.yaml has no litellm_port -> pinned to 4000 on load
-        and the pin is persisted so subsequent boots don't toggle."""
+class TestLitellmPortRetired:
+    """The #795 litellm_port re-pin is retired (tsk-kg4q7l): LiteLLM is gone
+    (#3313), the migration removes the key, and load_config must not re-add it
+    (that reversed the cleanup on the next boot).  The startup cutover still
+    recognises containers on the dead ports via its own LEGACY_LITELLM_PORTS."""
+
+    def test_from_disk_without_litellm_port_is_not_re_pinned(self, tmp_path):
+        """Existing install: config.yaml has no litellm_port -> load_config
+        leaves it absent and does NOT persist a re-pin (the old #795 behaviour
+        is retired)."""
         old_cfg = {
             "server": {"host": "0.0.0.0", "port": 6969},
             "backends": [],
@@ -345,19 +351,25 @@ class TestLitellmPortPin:
         }
         p = tmp_path / "config.yaml"
         p.write_text(yaml.dump(old_cfg))
+        original_mtime = p.stat().st_mtime
         config = load_config(p)
-        assert config.server["litellm_port"] == _LITELLM_PORT_LEGACY
-        # Pin must be persisted so the next boot reads a concrete value.
+        assert "litellm_port" not in config.server
+        # Nothing is re-added, so the file must not be rewritten either.
+        assert p.stat().st_mtime == original_mtime
         on_disk = yaml.safe_load(p.read_text())
-        assert on_disk["server"]["litellm_port"] == _LITELLM_PORT_LEGACY
+        assert "litellm_port" not in on_disk.get("server", {})
 
-    def test_fresh_install_records_new_port(self, tmp_path):
-        """No config file -> fresh install defaults record 7834 (not 4000)."""
+    def test_fresh_install_does_not_record_litellm_port(self, tmp_path):
+        """No config file -> fresh install defaults do NOT record litellm_port
+        (it is a leftover the migration removes; a fresh install must not write
+        it back)."""
         config = load_config(tmp_path / "config.yaml")
-        assert config.server["litellm_port"] == _LITELLM_PORT_NEW
+        assert "litellm_port" not in config.server
 
     def test_explicit_existing_value_is_untouched(self, tmp_path):
-        """An explicit litellm_port in config (e.g. 5000) is preserved as-is."""
+        """An explicit litellm_port in config (e.g. 5000) is preserved as-is;
+        load_config never touches a value that is already there (the migration,
+        not load_config, is what removes it)."""
         existing_cfg = {
             "server": {"host": "0.0.0.0", "port": 6969, "litellm_port": 5000},
             "backends": [],
@@ -370,7 +382,7 @@ class TestLitellmPortPin:
         original_mtime = p.stat().st_mtime
         config = load_config(p)
         assert config.server["litellm_port"] == 5000
-        # File must not be rewritten when no pin was applied.
+        # File must not be rewritten when no migration was applied.
         assert p.stat().st_mtime == original_mtime
 
 

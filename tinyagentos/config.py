@@ -22,15 +22,16 @@ VALID_ON_WORKER_FAILURE = {"pause", "fallback", "escalate-immediately"}
 # only once per process, not on every config reload.
 _deprecation_warned_github_key = False
 
-# Port used by LiteLLM on the host side.  Container-internal side is always
-# 4000 (the incus proxy device bridges container:4000 -> host:litellm_port).
-# New installs record 7834; existing installs that predate the #795 port move
-# are pinned to 4000 on first boot after update (see load_config below).
+# Legacy LiteLLM proxy host ports.  LiteLLM is gone (#3313); the startup cutover
+# (tinyagentos/llm_gateway/cutover.py) still recognises containers whose proxy
+# device points at these dead ports and moves them to the gateway.  The old
+# #795 re-pin that recorded litellm_port in config.yaml is retired (tsk-kg4q7l):
+# the migration removes the key and load_config no longer re-adds it.
 _LITELLM_PORT_NEW = 7834
 _LITELLM_PORT_LEGACY = 4000
 
 DEFAULT_CONFIG = {
-    "server": {"host": "0.0.0.0", "port": 6969, "browser_proxy_port": 6970, "litellm_port": _LITELLM_PORT_NEW},
+    "server": {"host": "0.0.0.0", "port": 6969, "browser_proxy_port": 6970},
     "backends": [],
     "qmd": {"url": "http://localhost:7832"},
     "agents": [],
@@ -193,23 +194,27 @@ _LEGACY_RKLLAMA_URLS = frozenset(
 )
 
 
-def _migrate_legacy_rkllama_port(backends: list[dict]) -> None:
+def _migrate_legacy_rkllama_port(backends: list[dict]) -> bool:
     """Rewrite a stale ``rkllama`` provider URL from the legacy :8080 to :7833
     in place (#1697). Idempotent and targeted: only the auto-seeded localhost
-    default is touched."""
+    default is touched. Returns whether any backend was migrated (so the caller
+    can persist the healed backends)."""
+    migrated = False
     for b in backends:
         if b.get("type") != "rkllama":
             continue
         url = (b.get("url") or "").rstrip("/")
         if url in _LEGACY_RKLLAMA_URLS:
             b["url"] = url.replace(":8080", ":7833")
+            migrated = True
             log.info(
                 "migrating rkllama provider %r from legacy :8080 to :7833 (#1697)",
                 b.get("name"),
             )
+    return migrated
 
 
-def _migrate_legacy_rkllama_backend_name(backends: list[dict]) -> None:
+def _migrate_legacy_rkllama_backend_name(backends: list[dict]) -> bool:
     """Rename the auto-seeded rkllama backend ``local-npu`` to ``local-rkllama``
     in place (#1710).
 
@@ -222,14 +227,18 @@ def _migrate_legacy_rkllama_backend_name(backends: list[dict]) -> None:
     it receives no output. Renaming to ``local-rkllama`` makes the service-id
     ``rkllama`` and restores the match. Idempotent and targeted: only the
     legacy-named rkllama default is touched, and it collapses the boot-time
-    dedup collision with auto_register's own ``local-rkllama``."""
+    dedup collision with auto_register's own ``local-rkllama``. Returns whether
+    any backend was renamed (so the caller can persist the healed backends)."""
+    migrated = False
     for b in backends:
         if b.get("type") == "rkllama" and b.get("name") == "local-npu":
             b["name"] = "local-rkllama"
+            migrated = True
             log.info(
                 "migrating rkllama backend name local-npu to local-rkllama so "
                 "installed RKLLM models resolve in LiteLLM (#1710)",
             )
+    return migrated
 
 
 def load_config(path: Path) -> AppConfig:
@@ -239,13 +248,13 @@ def load_config(path: Path) -> AppConfig:
     wallhaven_api_key: str | None = _os.environ.get("WALLHAVEN_API_KEY") or None
 
     if not path.exists():
-        # Fresh install: build defaults with litellm_port explicitly recorded
-        # so the choice is durable and never falls back to a hardcoded default.
+        # Fresh install: build defaults.  litellm_port is no longer recorded
+        # (tsk-kg4q7l): LiteLLM is gone (#3313) and the key is a leftover the
+        # migration removes, so a fresh install must not write it back.
         cfg = AppConfig(
             config_path=path,
             wallhaven_api_key=wallhaven_api_key,
         )
-        cfg.server.setdefault("litellm_port", _LITELLM_PORT_NEW)
         return cfg
     text = path.read_text()
     try:
@@ -264,22 +273,15 @@ def load_config(path: Path) -> AppConfig:
     if isinstance(archive_raw, dict):
         archive_cfg.update(archive_raw)
     server = data.get("server", DEFAULT_CONFIG["server"].copy())
-    # One-time legacy pin: existing installs that predate #795 have no
-    # litellm_port in their config.  Their incus proxy devices target host
-    # port 4000, so we must pin to 4000 and persist it now.  Fresh installs
-    # (path didn't exist above) get 7834 recorded at creation.
-    _pin_applied = False
-    if "litellm_port" not in server:
-        server["litellm_port"] = _LITELLM_PORT_LEGACY
-        _pin_applied = True
-        log.info(
-            "existing install: pinning LiteLLM host port %d; "
-            "new installs use %d, see #795",
-            _LITELLM_PORT_LEGACY, _LITELLM_PORT_NEW,
-        )
+    # The #795 legacy re-pin (record litellm_port=4000 for installs that
+    # predate the port move) is retired by tsk-kg4q7l: LiteLLM is gone (#3313)
+    # and the migration removes the litellm_port key, so load_config must NOT
+    # re-add it (that reversed the cleanup on the next boot).  The startup
+    # cutover still recognises containers on the dead ports via its own
+    # LEGACY_LITELLM_PORTS, so the re-pin was never load-bearing.
     backends = data.get("backends", [])
-    _migrate_legacy_rkllama_port(backends)
-    _migrate_legacy_rkllama_backend_name(backends)
+    _rkllama_port_migrated = _migrate_legacy_rkllama_port(backends)
+    _rkllama_name_migrated = _migrate_legacy_rkllama_backend_name(backends)
     cfg = AppConfig(
         server=server,
         backends=backends,
@@ -329,7 +331,10 @@ def load_config(path: Path) -> AppConfig:
                 "next startup. To configure manually, add a secret named "
                 "'github-app-private-key' in the Secrets page."
             )
-    if _pin_applied:
+    # Persist the healed backends when a legacy rkllama migration fired (the
+    # re-pin used to do this incidentally; #1697/#1710 still need it).  A clean
+    # config is never rewritten.
+    if _rkllama_port_migrated or _rkllama_name_migrated:
         save_config(cfg, path)
     return cfg
 
