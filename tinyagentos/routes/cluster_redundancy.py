@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Any
 
@@ -7,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
+from tinyagentos.cluster.manager import ClusterManager
 from tinyagentos.cluster_redundancy_store import ClusterRedundancyStore
 from tinyagentos.device_link_policy import require_owner_session
 
@@ -14,6 +16,88 @@ router = APIRouter()
 
 # Valid kinds for backup targets
 VALID_TARGET_KINDS = {"local_mount", "smb", "nfs", "sftp", "s3", "taos_buddy"}
+
+# Lag warning threshold multiplier: warn if last sync is older than
+# snapshot_interval_secs * LAG_WARNING_MULTIPLIER
+LAG_WARNING_MULTIPLIER = 2.0
+
+
+def _compute_active_home_bus(
+    home_priority: list[str],
+    bus_priority: list[str],
+    workers: list[Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Compute the active home and bus nodes based on priority lists and worker availability.
+    
+    Returns (active_home, active_bus) where each is a dict with node info or None.
+    """
+    # Build a map of worker name -> worker for online workers
+    online_workers = {w.name: w for w in workers if w.status == "online"}
+    
+    # Find first available home from priority list
+    active_home = None
+    for node_id in home_priority:
+        if node_id in online_workers:
+            w = online_workers[node_id]
+            active_home = {
+                "node_id": w.name,
+                "hostname": w.name,
+                "url": w.url,
+                "hardware": w.hardware,
+                "status": w.status,
+            }
+            break
+    
+    # Find first available bus from priority list
+    active_bus = None
+    for node_id in bus_priority:
+        if node_id in online_workers:
+            w = online_workers[node_id]
+            active_bus = {
+                "node_id": w.name,
+                "hostname": w.name,
+                "url": w.url,
+                "hardware": w.hardware,
+                "status": w.status,
+            }
+            break
+    
+    return active_home, active_bus
+
+
+def _compute_target_sync_status(targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compute per-target sync status with lag warnings.
+    
+    Returns list of targets with added sync_status and lag_warning fields.
+    """
+    now = int(time.time())
+    result = []
+    for target in targets:
+        target_copy = dict(target)
+        last_synced = target.get("last_synced_at")
+        interval = target.get("snapshot_interval_secs", 3600)
+        live_sync = target.get("live_sync_enabled", False)
+        
+        if last_synced is None:
+            sync_status = "never_synced"
+            lag_warning = "Target has never been synced" if live_sync else None
+        else:
+            elapsed = now - last_synced
+            if elapsed > interval * LAG_WARNING_MULTIPLIER:
+                sync_status = "lagging"
+                lag_warning = f"Last sync {elapsed}s ago, exceeds {interval * LAG_WARNING_MULTIPLIER:.0f}s threshold"
+            elif elapsed > interval:
+                sync_status = "stale"
+                lag_warning = f"Last sync {elapsed}s ago, exceeds interval of {interval}s"
+            else:
+                sync_status = "current"
+                lag_warning = None
+        
+        target_copy["sync_status"] = sync_status
+        target_copy["lag_warning"] = lag_warning
+        result.append(target_copy)
+    
+    return result
 
 
 # -----------------------------
@@ -148,26 +232,64 @@ def _redact_scan_for_cloud(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _strip_ips_from_inventory(data: dict[str, Any]) -> dict[str, Any]:
-    """Remove raw IP addresses from URLs and hostnames in inventory.
+    """Remove raw IP addresses from all string values in inventory.
     
     This runs unconditionally (without redact_for_cloud) to ensure IP addresses
     are never exposed in scan output. Hostnames and mount paths are left as-is
     unless redact_for_cloud=True.
+    
+    Matches both IPv4 and IPv6 addresses (including bracketed IPv6 in URLs).
     """
     import re
 
-    ip_pattern = re.compile(
+    # IPv4 pattern
+    ipv4_pattern = re.compile(
         r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}"
         r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b"
+    )
+    # IPv6 pattern - matches bracketed IPv6 like [2001:db8::1] first
+    # Then unbracketed IPv6
+    # Bracketed IPv6 pattern (used in URLs)
+    bracketed_ipv6_pattern = re.compile(
+        r"\["
+        r"(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,7}:"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}"
+        r"|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}"
+        r"|:(?::[0-9a-fA-F]{1,4}){1,7}"
+        r"|::)"
+        r"\]"
+    )
+    # Unbracketed IPv6 pattern
+    unbracketed_ipv6_pattern = re.compile(
+        r"(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,7}:"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}"
+        r"|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}"
+        r"|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}"
+        r"|:(?::[0-9a-fA-F]{1,4}){1,7}"
+        r"|::)"
     )
 
     def strip_ips_obj(obj: Any) -> Any:
         if isinstance(obj, dict):
             result = {}
             for k, v in obj.items():
-                if k in ("url", "hostname", "host", "host_lan_ip") and isinstance(v, str):
-                    # Replace IP addresses in URLs/hostnames with placeholder
-                    result[k] = ip_pattern.sub("<IP_REDACTED>", v)
+                if isinstance(v, str):
+                    # Replace both IPv4 and IPv6 addresses in all string values
+                    # Don't redact localhost addresses
+                    if v not in ("localhost", "127.0.0.1", "::1", "[::1]"):
+                        v = ipv4_pattern.sub("<IP_REDACTED>", v)
+                        v = bracketed_ipv6_pattern.sub("<IP_REDACTED>", v)
+                        v = unbracketed_ipv6_pattern.sub("<IP_REDACTED>", v)
+                    result[k] = strip_ips_obj(v)
                 else:
                     result[k] = strip_ips_obj(v)
             return result
@@ -231,9 +353,51 @@ async def get_redundancy_status(
     store: ClusterRedundancyStore = Depends(_store),
     _owner: str = Depends(require_owner_session),
 ):
-    """Get the current redundancy status including sync state."""
+    """Get the current redundancy status including sync state, active home/bus, and per-target sync status."""
+    # Get base status from store
     status = await store.get_status()
-    return status
+    policy = status["policy"]
+    targets = status["targets"]
+    tier = status["tier"]
+    
+    # Get cluster manager to determine active home/bus
+    cluster: ClusterManager | None = getattr(request.app.state, "cluster_manager", None)
+    
+    # Compute active home and bus from priority lists
+    active_home = None
+    active_bus = None
+    home_epoch = 0
+    bus_epoch = 0
+    
+    if cluster is not None:
+        workers = cluster.get_workers()
+        active_home, active_bus = _compute_active_home_bus(
+            policy.get("home_priority", []),
+            policy.get("bus_priority", []),
+            workers,
+        )
+        # Use last heartbeat of active home/bus as epoch, or 0 if none
+        if active_home:
+            home_worker = cluster.get_worker(active_home["node_id"])
+            if home_worker:
+                home_epoch = int(home_worker.last_heartbeat)
+        if active_bus:
+            bus_worker = cluster.get_worker(active_bus["node_id"])
+            if bus_worker:
+                bus_epoch = int(bus_worker.last_heartbeat)
+    
+    # Compute per-target sync status with lag warnings
+    targets_with_sync = _compute_target_sync_status(targets)
+    
+    return {
+        "policy": policy,
+        "tier": tier,
+        "targets": targets_with_sync,
+        "active_home": active_home,
+        "active_bus": active_bus,
+        "home_epoch": home_epoch,
+        "bus_epoch": bus_epoch,
+    }
 
 
 @router.post("/api/cluster/redundancy/targets")
@@ -415,4 +579,3 @@ async def scan_cluster_redundancy(
 
 
 # Need to import time
-import time

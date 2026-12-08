@@ -7,7 +7,10 @@ import json
 import time
 
 import pytest
+import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+
+from tinyagentos.agent_registry_store import load_or_create_signing_keypair, mint_registry_token
 
 
 @pytest.fixture
@@ -33,6 +36,95 @@ def no_auth_client(app, client) -> AsyncClient:
     return AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
+    )
+
+
+@pytest_asyncio.fixture
+async def agent_token_client(app, client) -> AsyncClient:
+    """A test client presenting an agent local token (bound to an agent).
+    
+    This simulates a per-agent token that would be used by a deployed agent.
+    """
+    # Register an agent in the registry
+    reg = app.state.agent_registry
+    if reg._db is None:
+        await reg.init()
+    owner_id = app.state.auth.get_primary_user()["id"]
+    row = await reg.register(framework="test", display_name="Test Agent", user_id=owner_id)
+    canonical_id = row["canonical_id"]
+    
+    # Add agent to config so local token can be minted
+    app.state.config.agents.append({
+        "name": "test-agent",
+        "registry_canonical_id": canonical_id,
+    })
+    
+    # Mint the agent local token
+    token = app.state.auth.mint_agent_local_token("test-agent")
+    
+    return AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+@pytest_asyncio.fixture
+async def registry_token_client(app, client) -> AsyncClient:
+    """A test client presenting a registry JWT token.
+    
+    This simulates an agent using its registry JWT for authentication.
+    """
+    # Register an agent in the registry
+    reg = app.state.agent_registry
+    if reg._db is None:
+        await reg.init()
+    owner_id = app.state.auth.get_primary_user()["id"]
+    row = await reg.register(framework="test", display_name="Test Agent Registry", user_id=owner_id)
+    canonical_id = row["canonical_id"]
+    
+    # Get the signing keypair
+    keypair = load_or_create_signing_keypair(app.state.auth.data_dir)
+    private_pem = keypair[0]
+    
+    # Mint a registry JWT token
+    token = mint_registry_token(
+        canonical_id=canonical_id,
+        private_key_pem=private_pem,
+        user_id=owner_id,
+        framework="test",
+        principal_type="agent",
+    )
+    
+    return AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+@pytest_asyncio.fixture
+async def device_bearer_client(app, client) -> AsyncClient:
+    """A test client presenting a device bearer token.
+    
+    This simulates a paired device using its scoped token for authentication.
+    """
+    # Register a device
+    device_store = app.state.device_store
+    if device_store._db is None:
+        await device_store.init()
+    owner_id = app.state.auth.get_primary_user()["id"]
+    device = await device_store.register(
+        user_id=owner_id,
+        platform="ios",
+        display_name="Test Device",
+    )
+    scoped_token = device["scoped_token"]
+    
+    return AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {scoped_token}"},
     )
 
 
@@ -114,6 +206,129 @@ async def test_owner_session_only_post_scan(local_token_client, no_auth_client):
     assert resp.status_code == 403, f"Expected 403 for local_token, got {resp.status_code}: {resp.text}"
     resp = await no_auth_client.post("/api/cluster/redundancy/scan", json=body)
     assert resp.status_code == 401, f"Expected 401 for no_auth, got {resp.status_code}: {resp.text}"
+
+
+# ---------------------------------------------------------------------------
+# Table-driven owner-session-only tests for ALL token types
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_owner_session_only_all_token_types(
+    client,
+    local_token_client,
+    agent_token_client,
+    registry_token_client,
+    device_bearer_client,
+    no_auth_client,
+):
+    """All non-session token types MUST be rejected on ALL cluster redundancy routes.
+    
+    This table-driven test covers:
+    - GET /api/cluster/redundancy/policy
+    - PUT /api/cluster/redundancy/policy
+    - GET /api/cluster/redundancy/status
+    - POST /api/cluster/redundancy/targets
+    - PATCH /api/cluster/redundancy/targets/{id}
+    - DELETE /api/cluster/redundancy/targets/{id}
+    - POST /api/cluster/redundancy/scan
+    
+    Local tokens and agent tokens (bound local tokens) pass the middleware
+    but are rejected by require_owner_session with 403.
+    Registry JWTs and device bearer tokens are not on the allowlist for these
+    routes, so the middleware rejects them with 401.
+    No auth gets 401.
+    Owner session (client fixture) succeeds.
+    """
+    # Define all routes to test with their HTTP methods and request bodies
+    routes = [
+        ("GET", "/api/cluster/redundancy/policy", None),
+        ("PUT", "/api/cluster/redundancy/policy", {"home_priority": ["node-1"], "bus_priority": ["node-2"]}),
+        ("GET", "/api/cluster/redundancy/status", None),
+        ("POST", "/api/cluster/redundancy/targets", {"name": "Test", "kind": "local_mount", "location_ref": "/mnt/test"}),
+        ("PATCH", "/api/cluster/redundancy/targets/dummy-id", {"name": "Updated"}),
+        ("DELETE", "/api/cluster/redundancy/targets/dummy-id", None),
+        ("POST", "/api/cluster/redundancy/scan", {"redact_for_cloud": False}),
+    ]
+    
+    # Define all non-session clients and their expected rejection codes
+    # local_token and agent_token pass middleware -> require_owner_session returns 403
+    # registry_token and device_bearer fail middleware allowlist -> 401
+    non_session_clients = [
+        ("local_token", local_token_client, 403),
+        ("agent_token", agent_token_client, 403),
+        ("registry_token", registry_token_client, 401),
+        ("device_bearer", device_bearer_client, 401),
+    ]
+    
+    for method, path, body in routes:
+        for client_name, test_client, expected_code in non_session_clients:
+            if method == "GET":
+                resp = await test_client.get(path)
+            elif method == "PUT":
+                resp = await test_client.put(path, json=body)
+            elif method == "POST":
+                resp = await test_client.post(path, json=body)
+            elif method == "PATCH":
+                resp = await test_client.patch(path, json=body)
+            elif method == "DELETE":
+                resp = await test_client.delete(path)
+            else:
+                raise ValueError(f"Unknown method: {method}")
+            
+            assert resp.status_code == expected_code, (
+                f"{client_name} on {method} {path} expected {expected_code}, got {resp.status_code}: {resp.text}"
+            )
+        
+        # No auth should get 401
+        if method == "GET":
+            resp = await no_auth_client.get(path)
+        elif method == "PUT":
+            resp = await no_auth_client.put(path, json=body)
+        elif method == "POST":
+            resp = await no_auth_client.post(path, json=body)
+        elif method == "PATCH":
+            resp = await no_auth_client.patch(path, json=body)
+        elif method == "DELETE":
+            resp = await no_auth_client.delete(path)
+        
+        assert resp.status_code == 401, (
+            f"no_auth on {method} {path} expected 401, got {resp.status_code}: {resp.text}"
+        )
+    
+    # Owner session (client fixture) should work for all routes
+    for method, path, body in routes:
+        if method == "GET":
+            resp = await client.get(path)
+        elif method == "PUT":
+            resp = await client.put(path, json=body)
+        elif method == "POST":
+            # For POST /targets, we need a valid target body
+            if "targets" in path and "scan" not in path:
+                body = {"name": "Test", "kind": "local_mount", "location_ref": "/mnt/test"}
+            resp = await client.post(path, json=body)
+        elif method == "PATCH":
+            # Create a target first to patch
+            create_resp = await client.post("/api/cluster/redundancy/targets", json={"name": "Test", "kind": "local_mount", "location_ref": "/mnt/test"})
+            if create_resp.status_code == 200:
+                target_id = create_resp.json()["id"]
+                path_with_id = f"/api/cluster/redundancy/targets/{target_id}"
+                resp = await client.patch(path_with_id, json=body)
+            else:
+                resp = create_resp
+        elif method == "DELETE":
+            # Create a target first to delete
+            create_resp = await client.post("/api/cluster/redundancy/targets", json={"name": "Test", "kind": "local_mount", "location_ref": "/mnt/test"})
+            if create_resp.status_code == 200:
+                target_id = create_resp.json()["id"]
+                path_with_id = f"/api/cluster/redundancy/targets/{target_id}"
+                resp = await client.delete(path_with_id)
+            else:
+                resp = create_resp
+        
+        # Owner session should succeed (200 or 201 or 404 for dummy IDs)
+        assert resp.status_code in (200, 201, 404), (
+            f"owner_session on {method} {path} expected 200/201/404, got {resp.status_code}: {resp.text}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -523,6 +738,3 @@ async def test_llm_stage_pins_stored_and_returned(client):
     # Verify it persists
     resp = await client.get("/api/cluster/redundancy/policy")
     assert resp.json()["policy"]["llm_stage_pins"] == pins
-
-
-# Imports needed at module level
