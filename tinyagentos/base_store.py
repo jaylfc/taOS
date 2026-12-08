@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import sqlite3
 import weakref
 from enum import Enum
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # Every BaseStore that successfully opens a connection registers itself here so
 # the controller shutdown backstop can close them all, including stores that
@@ -86,6 +90,12 @@ class BaseStore:
         self.db_path = db_path
         self.engine = engine if engine is not None else self.ENGINE
         self._db = None
+        # Serialises the explicit BEGIN IMMEDIATE transactions of this store on
+        # its single connection: a sqlite connection can only be inside one
+        # transaction at a time, so two coroutines writing through the same
+        # store must queue rather than hit "cannot start a transaction within a
+        # transaction" (same rule as tinyagentos/projects/tx.py).
+        self._tx_lock = asyncio.Lock()
 
     async def init(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -123,6 +133,61 @@ class BaseStore:
         if self._db:
             await self._db.close()
             self._db = None
+
+    async def _immediate_write(self, work, *, what: str, attempts: int = 5):
+        """Run *work* inside an explicit ``BEGIN IMMEDIATE`` transaction.
+
+        The driver's implicit DEFERRED transaction takes a read snapshot first
+        and upgrades to a write later; when another connection committed in
+        between, SQLite refuses the upgrade at once with ``SQLITE_BUSY`` --
+        ``PRAGMA busy_timeout`` does NOT retry that refusal (see
+        ``tinyagentos/projects/tx.py``).  ``BEGIN IMMEDIATE`` takes the write
+        lock up front, so the wait happens where the busy handler applies.
+        On any failure the transaction is rolled back, so the connection never
+        keeps an open transaction the way the projects.db wedge did.
+
+        ``work`` is a zero-argument coroutine performing the writes on
+        ``self._db`` (execute/commit included); it must not call
+        ``self._db.commit()`` outside its own scope.  A ``database is locked``
+        error is retried with bounded exponential backoff and logged; any other
+        error is logged and re-raised.  Returns whatever *work* returns.
+        """
+        last_exc: sqlite3.Error | None = None
+        assert self._db is not None, f"{what}: store not initialised"
+        # One transaction per connection at a time: queue behind any other
+        # writer on this store instead of nesting BEGIN IMMEDIATE.
+        async with self._tx_lock:
+            for attempt in range(attempts):
+                try:
+                    await self._db.execute("BEGIN IMMEDIATE")
+                    try:
+                        result = await work()
+                        await self._db.commit()
+                        return result
+                    except BaseException:
+                        await self._rollback_safe(what)
+                        raise
+                except sqlite3.OperationalError as exc:
+                    if "database is locked" not in str(exc):
+                        logger.error("%s write failed: %s", what, exc, exc_info=True)
+                        raise
+                    last_exc = exc
+                    if attempt < attempts - 1:
+                        await asyncio.sleep(0.05 * (2 ** attempt))
+        logger.error(
+            "%s write still locked after %d attempts: %s",
+            what, attempts, last_exc,
+        )
+        assert last_exc is not None
+        raise last_exc
+
+    async def _rollback_safe(self, what: str) -> None:
+        """Roll back the open transaction, never masking the original error."""
+        assert self._db is not None, f"{what}: store not initialised"
+        try:
+            await self._db.rollback()
+        except Exception:  # pragma: no cover - rollback must not mask
+            logger.error("%s: rollback failed", what, exc_info=True)
 
     async def _insert_with_retry(
         self,
