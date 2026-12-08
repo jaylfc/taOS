@@ -89,6 +89,26 @@ def _revoke_gateway_keys(request: Request, slug: str, agent_id: str | None) -> N
         revoke_keys_for(principal, data_dir=data_dir)
 
 
+async def _revoke_shelf_grants(request: Request, agent: dict, slug: str) -> None:
+    """Drop every memory shelf grant tied to an archived agent.
+
+    The agent's own shelf grant, and any person's read grant on that shelf, must
+    not outlive the agent: a later agent reusing the slug would otherwise start
+    with access it was never given. Raises on a store failure so the archive
+    can be retried, like the credential revoke next to it.
+    """
+    from tinyagentos.agent_grants_store import SHELF_SCOPES
+
+    grants = getattr(request.app.state, "agent_grants", None)
+    if grants is None or getattr(grants, "_db", None) is None:
+        return
+    cid = agent.get("registry_canonical_id")
+    if cid:
+        await grants.revoke_all_shelf_grants(cid)
+    for scope in SHELF_SCOPES:
+        await grants.revoke_shelf_grants_on_shelf(scope, slug)
+
+
 async def archive_agent_fully(request: Request, name: str) -> dict:
     """Archive via incus snapshot. Zero-copy on btrfs/ZFS pools; rsync fallback
     on dir-backed. Container stays intact (snapshots live alongside); restoring
@@ -172,6 +192,11 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
         except Exception as exc:  # noqa: BLE001
             logger.warning("archive(orphan): credential revoke failed for %s: %s", slug, exc)
             return {"error": f"archive failed: credential revoke failed: {exc}", "status_code": 500}
+        try:
+            await _revoke_shelf_grants(request, agent, slug)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("archive(orphan): shelf grant revoke failed for %s: %s", slug, exc)
+            return {"error": f"archive failed: shelf grant revoke failed: {exc}", "status_code": 500}
         llm_key = agent.get("llm_key")
         llm_proxy = getattr(request.app.state, "llm_proxy", None)
         if llm_key and llm_proxy:
@@ -354,6 +379,11 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
     except Exception as exc:  # noqa: BLE001
         logger.warning("archive: credential revoke failed for %s: %s", slug, exc)
         return {"error": f"archive failed: credential revoke failed: {exc}", "status_code": 500}
+    try:
+        await _revoke_shelf_grants(request, agent, slug)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("archive: shelf grant revoke failed for %s: %s", slug, exc)
+        return {"error": f"archive failed: shelf grant revoke failed: {exc}", "status_code": 500}
 
     # 4b) Flag the channel archived with full metadata.
     if channel_id:

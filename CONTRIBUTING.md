@@ -16,14 +16,14 @@ taOS is open source under the **GNU Affero General Public License v3.0 or later*
 
 ```bash
 git clone https://github.com/jaylfc/taOS.git
-cd tinyagentos
-uv sync
+cd taOS
+uv sync --group dev
 # Build the desktop SPA - static/desktop/ is gitignored (generated artifact)
 cd desktop && npm install && npm run build && cd ..
 uv run pytest tests/ --ignore=tests/e2e -n auto
 ```
 
-Python 3.10 or later and Node.js 22 or later are required.
+Python 3.11 or later and Node.js 22 or later are required.
 
 For frontend development, use `cd desktop && npm run dev` - Vite serves with hot reload on port 5173.
 
@@ -236,7 +236,7 @@ Run a specific test file:
 pytest tests/test_catalog_sync.py -v
 ```
 
-The project has ~10,250 tests. CI runs against Python 3.12 and 3.13 on every pull request. A dedicated Python 3.11 import-smoke job also runs on every PR targeting dev or master to catch floor-version import regressions; Python 3.11 remains in the nightly shard matrix as well. An advisory Python 3.14 import-smoke job (`py314-import-smoke`, not a required check) confirms the app imports on the newest version `requires-python` admits. A PR cannot be merged until all required checks pass.
+The project has a large pytest suite. CI runs against Python 3.12 and 3.13 on every pull request. A dedicated Python 3.11 import-smoke job also runs on every PR targeting dev or master to catch floor-version import regressions; Python 3.11 remains in the nightly shard matrix as well. An advisory Python 3.14 import-smoke job (`py314-import-smoke`, not a required check) confirms the app imports on the newest version `requires-python` admits. A PR cannot be merged until all required checks pass.
 
 When adding a feature, add tests that cover the new behaviour. When fixing a bug, add a regression test.
 
@@ -359,15 +359,15 @@ To add a new rule, edit `docs/doc-gate.toml` -- rules are data, no code changes 
 tinyagentos/
   app.py               # FastAPI application factory, lifespan, route registration
   config.py            # Platform config, hardware detection
-  routes/              # One module per feature area (86 route modules)
+  routes/              # One module per feature area (170+ route modules)
   templates/           # Minimal: only agent_debugger.html remains (frontend is a React SPA)
-  channel_hub/         # Framework-agnostic messaging (6 connectors + message router)
-  adapters/            # Framework adapters (15 adapters, ~25 lines each)
+  channel_hub/         # Framework-agnostic messaging (8 connectors + message router)
+  adapters/            # Framework adapters (24+ adapters, varying size)
   cluster/             # Distributed compute (worker registration, task routing, optimiser)
   worker/              # Cross-platform worker apps (system tray, Android, iOS)
-  stores/              # Data access layer (SQLite via aiosqlite)
-app-catalog/           # YAML manifests for installable apps (108 apps)
-tests/                 # pytest test suite (~3,590 tests)
+  *_store.py           # Data layer: top-level BaseStore subclasses (one SQLite file per store)
+app-catalog/           # YAML manifests for installable apps (130+ apps)
+tests/                 # pytest test suite (the full suite)
 ```
 
 Routes are registered in `app.py`. Route modules access stores via `request.app.state` (dependency injection set up in the app lifespan) - they do not import stores directly. The frontend is a React SPA; `templates/` is minimal and only used for the agent debugger page.

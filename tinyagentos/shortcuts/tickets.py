@@ -29,6 +29,7 @@ class Ticket:
     exp: int          # unix seconds
     jti: str          # uuid4 hex, 32 chars
     worker_url: str
+    user_id: str = ""  # the person who launched it; "" on a legacy single-password install
 
 
 def _sign(payload: bytes, key: bytes) -> bytes:
@@ -42,6 +43,7 @@ def mint_ticket(
     signing_key: bytes,
     worker_url: str,
     ttl: int = 30,
+    user_id: str = "",
 ) -> tuple[Ticket, str]:
     """Mint a signed ticket. Returns (Ticket, base64url-encoded token string)."""
     if len(signing_key) < 32:
@@ -55,6 +57,7 @@ def mint_ticket(
         exp=exp,
         jti=jti,
         worker_url=worker_url,
+        user_id=user_id,
     )
     payload = json.dumps(
         {
@@ -64,6 +67,7 @@ def mint_ticket(
             "exp": ticket.exp,
             "jti": ticket.jti,
             "worker_url": ticket.worker_url,
+            "uid": ticket.user_id,
         },
         separators=(",", ":"),
     ).encode()
@@ -76,6 +80,8 @@ def validate_ticket(
     token: str,
     signing_key: bytes,
     tracker: "JtiTracker",
+    *,
+    consume: bool = True,
 ) -> Ticket:
     """Validate a ticket token. Returns the Ticket on success.
 
@@ -83,6 +89,9 @@ def validate_ticket(
     - invalid signature
     - ticket expired
     - replayed jti
+
+    With ``consume=False`` the jti is checked but not recorded, so a caller can
+    run its own checks first and then call :func:`consume_ticket`.
     """
     if len(signing_key) < 32:
         raise ValueError("signing_key must be at least 32 bytes")
@@ -111,7 +120,10 @@ def validate_ticket(
         raise ValueError("ticket expired")
 
     jti = data["jti"]
-    if not tracker.record_if_new(jti, data["exp"]):
+    if consume:
+        if not tracker.record_if_new(jti, data["exp"]):
+            raise ValueError("replayed jti")
+    elif tracker.seen(jti):
         raise ValueError("replayed jti")
 
     return Ticket(
@@ -121,6 +133,7 @@ def validate_ticket(
         exp=data["exp"],
         jti=jti,
         worker_url=data["worker_url"],
+        user_id=data.get("uid", ""),
     )
 
 

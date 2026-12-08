@@ -56,7 +56,7 @@ async def _run(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
 # ``patch("tinyagentos.containers._run")`` correctly intercepts them.
 # ---------------------------------------------------------------------------
 
-async def _resolve_container_project(name: str) -> str | None:
+async def _resolve_container_project(name: str, timeout: float = 120) -> str | None:
     """Return the incus project a container lives in, or None if not found.
 
     Searches ALL projects the client can see (``--all-projects``), not just the
@@ -65,7 +65,7 @@ async def _resolve_container_project(name: str) -> str | None:
     scoped to the ambient project alone misses the others, which is how undeploy
     left orphaned containers behind. Errors return None (treated as "unknown").
     """
-    code, output = await _run(["incus", "list", "--all-projects", "-f", "json"])
+    code, output = await _run(["incus", "list", "--all-projects", "-f", "json"], timeout=timeout)
     if code != 0:
         return None
     try:
@@ -105,11 +105,11 @@ async def get_container_state(name: str) -> dict | None:
     return None
 
 
-async def _project_args(name: str) -> list[str]:
+async def _project_args(name: str, timeout: float = 120) -> list[str]:
     """``["--project", <p>]`` for the container's project, or ``[]`` (ambient)
     when it cannot be resolved. Mirrors destroy_container's lookup."""
     try:
-        proj = await _resolve_container_project(name)
+        proj = await _resolve_container_project(name, timeout=timeout)
     except (FileNotFoundError, OSError):
         proj = None
     return ["--project", proj] if proj else []
@@ -326,8 +326,9 @@ async def create_container(
     host_uid: int | None = None,
     root_size_gib: int | None = None,
     remote: str | None = None,
+    devices: list[dict] | None = None,
 ) -> dict:
-    """Create and start a new LXC container with mounts and env injected.
+    """Create and start a new LXC container with mounts, env, and devices injected.
 
     ``mounts`` is a list of ``(host_path, container_path)`` bind mounts
     attached as incus disk devices. ``env`` is a dict of environment
@@ -346,6 +347,11 @@ async def create_container(
     ref and the instance name are qualified with ``<remote>:``. Bind mounts are
     skipped for a remote create — the host paths do not exist on the worker;
     the agent reaches the controller over the network (Tailscale) instead.
+
+    ``devices``: list of device configurations to attach to the container.
+    Each device is a dict with keys like ``type``, ``pci``, ``gputype``,
+    ``nvidia.runtime``, etc. GPU devices with ``type: "gpu"`` are added
+    via ``incus config device add``.
     """
     import asyncio as _asyncio
     # Refuse to create a local container if the name already exists in ANY project.
@@ -403,6 +409,30 @@ async def create_container(
         await _run(["incus", "config", "set", target, "limits.memory", memory_limit])
     if cpu_limit is not None:
         await _run(["incus", "config", "set", target, "limits.cpu", str(cpu_limit)])
+
+    # Devices (e.g., GPU devices) are added via incus config device add.
+    # They only make sense for a local create.
+    if remote and devices:
+        logger.info("create_container: skipping %d device(s) for remote %s", len(devices), remote)
+    elif not remote:
+        for idx, device in enumerate(devices or []):
+            device_name = f"taos-device-{idx}"
+            # Build the incus config device add command from the device dict.
+            # Expected keys: type, and type-specific keys (e.g., pci, gputype, nvidia.runtime for GPU).
+            cmd = ["incus", "config", "device", "add", target, device_name]
+            device_type = device.get("type", "disk")
+            cmd.append(device_type)
+            for key, value in device.items():
+                if key == "type":
+                    continue
+                # Convert boolean values to lowercase strings for incus.
+                if isinstance(value, bool):
+                    value = "true" if value else "false"
+                cmd.append(f"{key}={value}")
+            dcode, dout = await _run(cmd)
+            if dcode != 0:
+                logger.error(f"incus device add {device_name} failed: {dout}")
+
     # Bind mounts map host paths into the container; they only make sense for a
     # local create. A remote worker has no access to the controller's filesystem.
     if remote and mounts:
@@ -426,8 +456,27 @@ async def create_container(
 
 
 async def exec_in_container(name: str, cmd: list[str], timeout: int = 300) -> tuple[int, str]:
-    """Execute a command inside a container."""
-    return await _run(["incus", "exec", name, "--"] + cmd, timeout=timeout)
+    """Execute a command inside a container.
+
+    Resolves the container's incus project first (like start/stop/destroy in
+    this module): without ``--project`` the exec searches the ambient project
+    and misses containers living in a per-user project (e.g. ``user-999``).
+    Unresolvable containers keep the ambient-project behaviour.
+
+    *timeout* is a single budget shared by the project lookup and the exec
+    itself: a short-timeout caller (the terminal routes use 15s) must not be
+    silently exposed to the lookup's 120s default before the exec starts.
+    """
+    deadline = time.monotonic() + timeout
+    proj_args = await _project_args(
+        name, timeout=max(0.0, deadline - time.monotonic())
+    )
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(
+            f"exec_in_container: {timeout}s budget exhausted before exec in {name}"
+        )
+    return await _run(["incus", "exec", *proj_args, name, "--"] + cmd, timeout=remaining)
 
 
 async def push_file(name: str, local_path: str, remote_path: str) -> tuple[int, str]:

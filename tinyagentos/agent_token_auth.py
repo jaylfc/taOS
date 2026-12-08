@@ -29,6 +29,7 @@ from typing import Optional
 from fastapi import HTTPException, Request
 
 from tinyagentos.agent_registry_store import CONTROLLER_ORIGIN, verify_registry_token
+from tinyagentos.human_assertion import configured_bus_id, user_id_from_claims
 
 
 def _get_store(request: Request):
@@ -319,7 +320,7 @@ async def check_human_identity(request: Request) -> Optional[str]:
 
     Uses the SAME Ed25519 verification chain as agent tokens (``verify_registry_token``)
     but accepts only tokens with ``principal_type == "human"``.  The ``sub`` claim
-    is the user_id; a human cannot post as anyone else because ``from`` is derived
+    is ``human:<user_id>`` (see human_assertion.py); a human cannot post as anyone else because ``from`` is derived
     from the credential, never self-asserted.
 
     Returns None when no Authorization header is present (the caller falls
@@ -347,9 +348,16 @@ async def check_human_identity(request: Request) -> Optional[str]:
     if principal_type != "human":
         raise HTTPException(status_code=401, detail="not a human-principal token")
 
-    user_id: str = payload.get("sub", "")
-    if not user_id:
+    if not payload.get("sub"):
         raise HTTPException(status_code=401, detail="token missing sub claim")
+    # Fail closed on the assertion shape: ``human:<uid>`` sub, short integer
+    # exp, aud == the configured bus id. Legacy never-expiring assertions are
+    # refused here.
+    user_id = user_id_from_claims(
+        payload, configured_bus_id(getattr(request.app.state, "config", None))
+    )
+    if not user_id:
+        raise HTTPException(status_code=401, detail="invalid human assertion")
 
     auth = getattr(request.app.state, "auth", None)
     if auth is None:

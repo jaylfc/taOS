@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 
 import httpx
@@ -9,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from tinyagentos.auth_context import agent_bound_name, require_admin, resolve_agent_owner
 from tinyagentos.session_turns import stamp_event
+from tinyagentos.user_memory import user_namespace as _user_namespace
 
 logger = logging.getLogger(__name__)
 
@@ -21,13 +21,8 @@ _TAOSMD_AGENT = "user-memory"
 
 
 def user_namespace(user_id: str) -> str:
-    """The taosmd agent namespace holding one person's chunks.
-
-    taosmd agent names must match ``[a-z][a-z0-9_-]*``, and user ids are mixed
-    case, so the namespace is derived from a hash of the id: stable, valid, and
-    not guessable from another person's id.
-    """
-    return "user-memory-" + hashlib.sha256(user_id.encode()).hexdigest()[:24]
+    """The taosmd namespace of one person (the definition lives in tinyagentos.user_memory)."""
+    return _user_namespace(user_id)
 
 
 def _search_namespaces(request: Request, user_id: str) -> list[str]:
@@ -41,6 +36,10 @@ def _search_namespaces(request: Request, user_id: str) -> list[str]:
 
 def _uid(request: Request) -> str:
     """The signed-in user's id; chunks are per person, never pooled."""
+    # A per-agent token reaches an agent's memory through the agent routes; it
+    # never speaks for a person, so it is refused on every person route.
+    if getattr(request.state, "via", None) == "agent_token":
+        raise HTTPException(status_code=403, detail="forbidden")
     uid = getattr(request.state, "user_id", None)
     if not uid:
         raise HTTPException(status_code=401, detail="authentication required")
@@ -101,10 +100,19 @@ async def get_settings(request: Request):
     return JSONResponse(settings)
 
 
-@router.put("/api/user-memory/settings", dependencies=[Depends(require_admin)])
+@router.put("/api/user-memory/settings")
 async def update_settings(request: Request):
+    """Change the caller's own capture settings; nobody else's."""
     body = await request.json()
     await _store(request).update_settings(_uid(request), body)
+    return JSONResponse({"ok": True})
+
+
+@router.put("/api/user-memory/settings/default", dependencies=[Depends(require_admin)])
+async def update_install_default(request: Request):
+    """Change the install-wide default that people inherit until they choose."""
+    body = await request.json()
+    await _store(request).update_install_default(body)
     return JSONResponse({"ok": True})
 
 

@@ -485,6 +485,15 @@ TOKEN_STORAGE_GUIDANCE = (
 # no agent-facing path accepts a token naming it (see agent_token_auth).
 CONTROLLER_ORIGIN = "taos-controller"
 
+# Agent tokens expire.  An agent holds its token in its environment, so the
+# lifetime is long (30 days) and a token that has just lapsed can still be
+# presented to the refresh route for 14 days to get a new one: a running agent
+# is never stranded by expiry alone, while one that has been gone longer than
+# that has to be re-issued by its owner.  Human tokens are short-lived session
+# assertions (see human_assertion.py).
+AGENT_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+AGENT_TOKEN_REFRESH_GRACE_SECONDS = 14 * 24 * 3600
+
 
 def mint_registry_token(
     canonical_id: str,
@@ -496,6 +505,7 @@ def mint_registry_token(
     principal_type: str = "agent",
     iat: Optional[int] = None,
     exp: Optional[int] = None,
+    aud: Optional[str] = None,
 ) -> str:
     """Return a signed compact EdDSA JWT: <header>.<payload>.<signature> (base64url).
 
@@ -522,7 +532,11 @@ def mint_registry_token(
                       grants in the registry grants feed.
       exp           - unix expiry, present only when *exp* is given (service
                       tokens); ``verify_registry_token`` rejects a token past it.
-                      Agent and human tokens carry no exp.
+                      Agent tokens also carry one (``iat`` +
+                       ``AGENT_TOKEN_TTL_SECONDS`` unless *exp* is given); human
+                       assertions carry a short one (see human_assertion.py).
+      aud           - audience, present only when *aud* is given (human
+                      assertions: the configured bus id).
 
     ``iat`` overrides the issuance timestamp (Unix seconds).  Rotation passes
     the identity's new ``token_min_iat`` cutoff here so the replacement token is
@@ -553,8 +567,12 @@ def mint_registry_token(
         claims["project_id"] = project_id
     if principal_type == "service":
         claims["kind"] = "service"
+    if exp is None and principal_type == "agent":
+        exp = claims["iat"] + AGENT_TOKEN_TTL_SECONDS
     if exp is not None:
         claims["exp"] = int(exp)
+    if aud:
+        claims["aud"] = aud
     payload = _b64url_encode(
         json.dumps(claims, separators=(",", ":")).encode()
     )
@@ -571,7 +589,8 @@ def verify_registry_token(
     Returns the decoded payload dict on success.
     Raises ``ValueError`` on invalid format, bad signature, or (when the token
     carries an ``exp`` claim and *check_exp* is true) an expired token.  Tokens
-    without ``exp`` -- every agent and human token -- are unaffected.
+    without ``exp`` (issued before agent tokens expired, and human assertions)
+    are unaffected.
     """
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
@@ -684,7 +703,12 @@ def _check_reserved_handle(handle: str) -> None:
         )
 
 
-def _check_reserved_prefix(slug: str, raw_name: str = "") -> None:
+def _check_reserved_prefix(
+    slug: str,
+    raw_name: str = "",
+    *,
+    allow_taos_team_prefix: bool = False,
+) -> None:
     """Raise ValueError if *slug* (or the raw display name) would collide with a
     reserved canonical-id prefix.
 
@@ -693,9 +717,16 @@ def _check_reserved_prefix(slug: str, raw_name: str = "") -> None:
     - slug starts with a reserved prefix (e.g. ``user-agent``)
     - raw display names that obfuscate a reserved word with spacing or
       punctuation (e.g. ``U s e r``, ``user!``)
+
+    When ``allow_taos_team_prefix`` is True (admin-verified team member approval),
+    explicit ``taos-*`` team member names (e.g. ``taos-quickfix``) are permitted
+    while bare ``taos`` and all other reserved prefixes (``user-``, ``human-``,
+    ``admin-``) remain strictly blocked.
     """
     for prefix in _RESERVED_PREFIXES:
         bare = prefix.rstrip("-")
+        if allow_taos_team_prefix and prefix == "taos-" and slug.startswith("taos-") and slug != "taos":
+            continue
         if slug == bare or slug.startswith(prefix):
             raise ValueError(
                 f"cannot register agent: name {raw_name!r} resolves to reserved "
@@ -799,6 +830,7 @@ class AgentRegistryStore(BaseStore):
         reports_to: Optional[str] = None,
         capabilities: Optional[list[str]] = None,
         allow_reserved: bool = False,
+        allow_taos_team_prefix: bool = False,
         install_id: str = "",
         allow_service_handle: bool = False,
     ) -> dict:
@@ -836,7 +868,11 @@ class AgentRegistryStore(BaseStore):
             source_name = display_name if display_name else framework
             slug = agent_slug_or_fallback(source_name)
             if not allow_reserved:
-                _check_reserved_prefix(slug, source_name)
+                _check_reserved_prefix(
+                    slug,
+                    source_name,
+                    allow_taos_team_prefix=allow_taos_team_prefix,
+                )
             base_id = mint_canonical_id(slug, now_utc)
             canonical_id = base_id
             created_ts = now_utc.isoformat()
@@ -1620,6 +1656,24 @@ class AgentRegistryStore(BaseStore):
             )
             await self._db.commit()
             return await self.get(canonical_id)
+
+    async def adopt_ownerless(self, canonical_id: str, user_id: str) -> bool:
+        """Give *canonical_id* an owner when it has none; never change an owner.
+
+        Rows written by a deploy before it recorded the deployer carry an empty
+        ``user_id``. The owner is otherwise immutable, so this only fills an
+        empty one. Returns True when the row was adopted.
+        """
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        if not user_id:
+            return False
+        cur = await self._db.execute(
+            "UPDATE agent_registry SET user_id = ? WHERE canonical_id = ? AND (user_id IS NULL OR user_id = '')",
+            (user_id, canonical_id),
+        )
+        await self._db.commit()
+        return bool(cur.rowcount)
 
     async def revoke(self, canonical_id: str) -> Optional[dict]:
         """Transition *canonical_id* to 'revoked' via the state-transition guard.

@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # TinyAgentOS Android Worker Setup
-# Run in Termux: curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/tinyagentos/worker/android_setup.sh | bash
+# Run in Termux: curl -sL https://raw.githubusercontent.com/jaylfc/taOS/master/tinyagentos/worker/android_setup.sh | bash
 
 set -e
 echo "======================================"

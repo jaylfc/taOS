@@ -9,6 +9,8 @@ from pathlib import Path
 import httpx
 import yaml
 
+import tinyagentos
+
 logger = logging.getLogger(__name__)
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -469,6 +471,27 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     auth_manager = AuthManager(data_dir)
     webhook_notifier = WebhookNotifier(config.to_dict())
     notif_store.set_webhook_notifier(webhook_notifier)
+    from tinyagentos.device_link import DeviceLinkStore
+    device_link_store = DeviceLinkStore(data_dir)
+
+    async def _on_mirror_add(row: dict) -> None:
+        await device_link_store.enqueue_notification(row)
+
+    async def _on_mirror_state(row: dict, state: str) -> None:
+        provenance = await notif_store.get_mirror_origin(int(row["id"]))
+        if provenance is not None:
+            origin_did, origin_id = provenance
+        else:
+            origin_did = device_link_store.device_id
+            origin_id = str(row["id"])
+        await device_link_store.enqueue_state_sync(
+            origin_did=origin_did,
+            origin_id=origin_id,
+            state=state,
+            user_id=row.get("user_id"),
+        )
+
+    notif_store.set_mirror_hooks(on_add=_on_mirror_add, on_state=_on_mirror_state)
     # Per-agent key admin over the local key and budget stores. There is no
     # LiteLLM process any more (removal stage 2b-2a); ``port`` is the old
     # LiteLLM host port, kept only so the startup cutover can recognise proxy
@@ -484,6 +507,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.session_turns import SessionTurnStore
     session_turns = SessionTurnStore(data_dir / "session_turns.db")
     channel_hub_router.set_session_turns(session_turns)
+    from tinyagentos.turn_ingest import TurnIngestQueue
+    turn_ingest = TurnIngestQueue(data_dir / "turn_ingest.db")
+    channel_hub_router.set_turn_ingest(turn_ingest)
     peer_outbox_store = PeerOutboxStore(data_dir / "peer_outbox.db")
     from tinyagentos.chat.guest_outbox import GuestOutbox, prune_loop
     guest_outbox = GuestOutbox(data_dir / "guest_outbox.db")
@@ -527,6 +553,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     project_list_entries_store = ProjectListEntriesStore(data_dir / "projects.db")
     from tinyagentos.decisions.decision_store import DecisionStore
     decision_store = DecisionStore(data_dir / "decisions.db")
+    decision_store.set_mirror_hook(on_created=device_link_store.enqueue_decision_mirror)
     from tinyagentos.governance.policy_store import ExecutionPolicyStore
     execution_policy_store = ExecutionPolicyStore(data_dir / "execution_policies.db")
     from tinyagentos.notes.shared_docs_store import SharedDocsStore
@@ -636,6 +663,12 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.memory_store_last_convert = None
         # Arm the startup guard: block non-exempt requests until init completes.
         app.state._startup_complete = False
+        # The console starts locked, so no session signed in at the device's own
+        # screen before this start survives it.
+        try:
+            app.state.auth.revoke_console_sessions()
+        except Exception:  # noqa: BLE001
+            logger.exception("could not end console sessions at startup")
         await agent_registry_store.init()
         await auth_requests_store.init()
         await password_reset_store.init()
@@ -721,6 +754,35 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 "controller service token renewal loop not started (%s)",
                 type(exc).__name__,
             )
+        # Keep the OS agent's token file fresh on disk, well before it expires.
+        try:
+            from tinyagentos import native_agent_identity as _nai
+
+            _create_supervised_task(
+                _nai.run_native_agent_token_renewal(
+                    registry=agent_registry_store,
+                    grants=agent_grants_store,
+                    data_dir=data_dir,
+                    signing_key_pem=agent_registry_keypair[0],
+                    owner_id=lambda: (auth_manager.get_primary_user() or {}).get("id", ""),
+                ),
+                app.state._background_tasks,
+            )
+        except Exception as exc:
+            logger.error("agent token renewal loop not started (%s)", type(exc).__name__)
+        # Memory shelf grants for agents deployed before shelf grants existed:
+        # each active agent gets its own shelf, so its memory keeps working
+        # once the memory service enforces shelf access.  Idempotent, never fatal.
+        try:
+            from tinyagentos.shelf_grants import backfill_agent_shelf_grants
+
+            _added = await backfill_agent_shelf_grants(
+                agent_grants_store, agent_registry_store, list(getattr(config, "agents", None) or [])
+            )
+            if _added:
+                logger.info("memory shelf grants added for %d existing agent(s)", _added)
+        except Exception as exc:
+            logger.error("memory shelf grant backfill failed (%s)", type(exc).__name__)
         await user_shares_store.init()
         app.state.user_shares = user_shares_store
         await sharing_grants_store.init()
@@ -738,6 +800,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await capability_map_store.init()
         await metrics_store.init()
         await notif_store.init()
+        try:
+            await device_link_store.init()
+        except Exception:
+            logger.warning("device_link: initialization failed; device-link disabled for this boot", exc_info=True)
+            app.state.device_link = None
         await notif_push_store.init()
         await qmd_client.init()
         await secrets_store.init()
@@ -812,6 +879,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await chat_messages.init()
         await chat_channels.init()
         await session_turns.init()
+        await turn_ingest.init()
         await peer_outbox_store.init()
         await guest_outbox.init()
         await guest_outbox.prune()
@@ -954,6 +1022,27 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 await save_config_locked(config, config.config_path)
         except Exception:
             logger.exception("persona_v2 startup migration failed")
+
+        # Give every ownerless config/imported agent a registry owner (the
+        # install owner) so its per-agent token has a user. Idempotent.
+        try:
+            from tinyagentos.migrations.agent_owner import assign_ownerless_agents
+            _assigned = await assign_ownerless_agents(config, agent_registry_store, auth_manager)
+            if _assigned and config.config_path and config.config_path.exists():
+                await save_config_locked(config, config.config_path)
+        except Exception:
+            logger.exception("agent_owner startup migration failed")
+
+        # Agent DM channels list the literal "user" as a member; record the
+        # agent's registry owner on each so the owner keeps reading their own
+        # DM now that channel reads check membership. Idempotent.
+        try:
+            from tinyagentos.migrations.agent_dm_owner import backfill_agent_dm_owners
+            _dm_owned = await backfill_agent_dm_owners(config, agent_registry_store, chat_channels)
+            if _dm_owned:
+                logger.info("agent DM owner backfill: %d channel(s)", len(_dm_owned))
+        except Exception:
+            logger.exception("agent DM owner backfill failed")
 
         # Archive any agent DM channels left live by a removal path that
         # bypassed archive (a cleaned-up failed deploy, a hard-delete of a
@@ -1102,6 +1191,14 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         auth_manager.get_local_token()
         logger.info("local auth token path: %s", _local_token_path)
         channel_hub_router.set_archive(archive)  # Wire archive for zero-loss channel message capture
+        # Deliver queued conversation turns to taOSmd's ingest (session fields
+        # included) off the chat path; see tinyagentos/turn_ingest.py.
+        from tinyagentos.turn_ingest import TurnIngestWorker, http_sender, taosmd_base_url
+        app.state.turn_ingest_worker = TurnIngestWorker(
+            turn_ingest,
+            http_sender(lambda: app.state.http_client, lambda: taosmd_base_url(app.state)),
+        )
+        app.state.turn_ingest_worker.start()
         # channel_hub_connectors, deploy_tasks, and idempotency_cache are
         # already set by the eager section; do not create new instances here.
         app.state.todo_store = todo_store
@@ -1360,6 +1457,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             chat_hub=chat_hub,
             archive=getattr(app.state, "archive", None),
             session_turns=session_turns,
+            turn_ingest=turn_ingest,
         )
         app.state.bridge_sessions._router = app.state.agent_chat_router
         app.state.bridge_sessions._guest_outbox = guest_outbox
@@ -1439,9 +1537,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.exception("GPU arbiter failed to start — GPU tasks will use vanilla scheduler")
             app.state.gpu_arbiter = None
 
-        # Detect and set container runtime
-        from tinyagentos.containers.backend import configure_container_runtime
-        configure_container_runtime(config)
+        # Container runtime was configured eagerly in create_app (so tests
+        # that never enter the lifespan still get a backend); the settings
+        # route re-applies it immediately on change, so no re-detect here.
 
         # Disk quota monitor — build and attach to app state so the route
         # handler can reuse the same instance (preserves in-memory last_state).
@@ -1835,6 +1933,27 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 )
         logger.info("startup complete — accepting requests")
 
+        # Desktop single sign-on socket. Never fatal.
+        _sso = None
+        try:
+            from tinyagentos import desktop_sso
+
+            # Always listening: the link file is read on every request, so it may appear later (an install or
+            # update links the owner) with no controller restart; an unlinked uid is simply refused.
+            _sso = desktop_sso.DesktopSessionService(
+                auth_manager,
+                os.environ.get("TAOS_ACCOUNT_LINKS", desktop_sso.DEFAULT_LINKS),
+                os.environ.get("TAOS_DESKTOP_SSO_SOCKET", desktop_sso.DEFAULT_SOCKET),
+                owner_file=os.environ.get("TAOS_OWNER_LINUX_FILE", desktop_sso.DEFAULT_OWNER_FILE),
+            )
+            if _sso.socket_path.parent.is_dir():  # no socket directory (not a systemd install): nothing to serve
+                await _sso.start()
+            else:
+                _sso = None
+        except Exception:
+            _sso = None
+            logger.exception("desktop sso socket not started (sign-in by password still works)")
+
         # Lazy lifecycle wrappers (#63) — one LazyBackendProxy per backend
         # entry that opts in with a `lazy` block. Starting a proxy only
         # binds its public port; the real backend subprocess starts on the
@@ -1851,6 +1970,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await start_lazy_proxies(lazy_proxies)
 
         yield
+        if _sso is not None:
+            await _sso.stop()
         # NOTE: controller restart/shutdown does NOT touch agent containers --
         # agents keep running independently across a controller restart, so
         # there's nothing to gracefully drain here. Only true system halt
@@ -1863,6 +1984,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # not unwind promptly on cancel, the context manager blocked until systemd
         # SIGKILLed the process at TimeoutStopUSec (~45s). cancel_and_wait caps the
         # wait and logs any straggler by name instead of blocking forever.
+        _tiw = getattr(app.state, "turn_ingest_worker", None)
+        if _tiw is not None:
+            await _tiw.stop()
         _bg = set(getattr(app.state, "_background_tasks", set()))
         _hb_task = getattr(app.state, "local_heartbeat_task", None)
         if _hb_task is not None:
@@ -2006,6 +2130,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await chat_channels.close()
         await chat_messages.close()
         await session_turns.close()
+        await turn_ingest.close()
         await peer_outbox_store.close()
         await guest_outbox.close()
         await expert_agents.close()
@@ -2023,6 +2148,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await broker_store.close()
         await mail_store.close()
         await notif_store.close()
+        await device_link_store.close()
         await notif_push_store.close()
         await app.state.system_events.close()
         await metrics_store.close()
@@ -2039,20 +2165,18 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await agent_registry_store.close()
         await github_identities_store.close()
         await github_app_installations.close()
-        # Backstop: close any aiosqlite-backed store still open on app.state.
-        # An unclosed BaseStore leaves a NON-daemon connection worker thread
-        # alive, which blocks Python's threading._shutdown() until systemd
-        # SIGKILLs at the 45s stop timeout (this was the real restart-hang;
-        # github_identities was the omission). close() is idempotent, so this
-        # never double-closes and catches any future store we forget to list.
-        from tinyagentos.base_store import BaseStore as _BaseStore
+        # Backstop: close every aiosqlite-backed store opened during this
+        # lifespan. Stores register themselves in BaseStore.init, so this
+        # covers stores wired to app.state as well as any store opened outside
+        # it -- no idle connection worker thread outlives the app. close() is
+        # idempotent, so explicit closes above are harmless no-ops here.
+        from tinyagentos.base_store import open_stores as _open_stores
 
-        for _name, _obj in list(vars(app.state).items()):
-            if isinstance(_obj, _BaseStore):
-                try:
-                    await _obj.close()
-                except Exception:
-                    logger.debug("shutdown: close failed for app.state.%s", _name, exc_info=True)
+        for _store in list(_open_stores()):
+            try:
+                await _store.close()
+            except Exception:
+                logger.debug("shutdown: close failed for %s", type(_store).__name__, exc_info=True)
 
     @asynccontextmanager
     async def _lifespan_releasing_archive(app: FastAPI):
@@ -2068,7 +2192,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             if held is not None:
                 await release_archive_writer(held)
 
-    app = FastAPI(title="TinyAgentOS", version="0.1.0", lifespan=_lifespan_releasing_archive)
+    app = FastAPI(title="TinyAgentOS", version=tinyagentos.__version__, lifespan=_lifespan_releasing_archive)
 
     # An unreadable account store must never be answered with a plausible
     # empty result — "no such user" and "cannot read the users" are different
@@ -2173,6 +2297,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.agent_memory_dir.mkdir(parents=True, exist_ok=True)
     app.state.metrics = metrics_store
     app.state.notifications = notif_store
+    app.state.device_link = device_link_store
     app.state.notif_push_store = notif_push_store
     app.state.notif_vapid_keypair = None
     app.state.qmd_client = qmd_client
@@ -2213,6 +2338,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.chat_messages = chat_messages
     app.state.chat_channels = chat_channels
     app.state.session_turns = session_turns
+    app.state.turn_ingest = turn_ingest
     app.state.project_store = project_store
     app.state.dispatcher_store = dispatcher_store
     app.state.project_invites = project_invite_store

@@ -105,6 +105,19 @@ async def _check_edit_access(store, doc: dict, user: CurrentUser):
     return JSONResponse({"error": "forbidden"}, status_code=403)
 
 
+async def _entry_in_doc(store, doc: dict, entry_id: str):
+    """404 unless entry_id exists AND belongs to this doc.
+
+    The role checks above are made on the doc named in the path, so every
+    entry route must also confirm the entry is in that doc; otherwise a role
+    on one note (or owning any note) would reach entries of another.
+    """
+    entry = await store.get_entry(entry_id)
+    if entry is None or entry.get("doc_id") != doc["id"]:
+        return JSONResponse({"error": "entry not found"}, status_code=404)
+    return None
+
+
 # ------------------------------------------------------------------ doc routes
 
 @router.get("/api/notes")
@@ -317,6 +330,9 @@ async def delete_entry(
     err = await _check_edit_access(store, doc, user)
     if err:
         return err
+    err = await _entry_in_doc(store, doc, entry_id)
+    if err:
+        return err
     await store.delete_entry(entry_id)
     return JSONResponse({"ok": True})
 
@@ -334,6 +350,9 @@ async def edit_entry_text(
     if doc is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     err = await _check_edit_access(store, doc, user)
+    if err:
+        return err
+    err = await _entry_in_doc(store, doc, entry_id)
     if err:
         return err
     try:
@@ -357,6 +376,9 @@ async def entry_history(
     err = await _check_read_access(store, doc, user)
     if err:
         return err
+    err = await _entry_in_doc(store, doc, entry_id)
+    if err:
+        return err
     return await store.list_revisions(entry_id)
 
 
@@ -373,6 +395,9 @@ async def entry_at_revision(
     if doc is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     err = await _check_read_access(store, doc, user)
+    if err:
+        return err
+    err = await _entry_in_doc(store, doc, entry_id)
     if err:
         return err
     try:

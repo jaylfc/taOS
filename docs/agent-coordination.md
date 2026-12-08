@@ -236,9 +236,10 @@ agent workspace routes run, with the resource owner taken to be the primary user
 while photo folders are still per-machine rather than per-user: a member session
 that is neither the owner nor an admin gets no Photos entry from
 `GET /api/files/locations` and `403` on every `/api/photos/*` route, trash
-included. A local token is mapped to the primary user and marked admin by the
-middleware, so a deployed agent clears that check; the routes then mirror
-`_local_token_caller` (`tinyagentos/routes/memory.py`) on `via == "local_token"`
+included. A per-agent local token authenticates as the agent acting for its registry
+owner (never admin), so it clears that check only when its owner is the primary
+user; the routes then mirror `_local_token_caller`
+(`tinyagentos/routes/memory.py`) on `via` in (`local_token`, `agent_token`)
 to keep it read-only: listing, download and `GET /api/photos/trash` work, while
 `DELETE /api/photos/files/{path}` and `POST /api/photos/trash/{id}/restore`
 answer `403`.
@@ -257,9 +258,18 @@ be reused, so the archived list and the restore and purge routes resolve the own
 through `original.registry_canonical_id`, looked up as an exact registry id (no
 configured name, slug or handle stands in for it, so an agent named after another
 agent's canonical id does not own that archive). An entry without one is admin-only; a
-per-agent local token (marked admin by the middleware) lists only its own agent,
+per-agent local token (`via == "agent_token"`, never admin) lists only its own agent,
 sees no archives and cannot restore or purge one; and
 `resolve_agent_owner` (`tinyagentos/auth_context.py`) attributes an empty id to nobody.
+
+**A per-agent local token is the agent, not an admin.** `AuthMiddleware` stamps it
+`via == "agent_token"`, `is_admin` False and `user_id` = the agent's registry owner
+(`None` when the registry cannot attribute the agent, so user-scoped routes refuse
+it instead of falling back to the primary user). `require_admin`, the settings
+router gate and the skill-exec/delegation helpers refuse it; the routes agents
+need (bootstrap, thinking, chat author binding, skill-exec for assigned skills,
+memory, broker, workspace) fence it to its own agent. The host-user token
+(`via == "local_token"`, no agent) is unchanged. `/api/kg/*` stays admin-only.
 
 **A per-agent local token dies with its agent's name.** It is bound by name, so
 archive and purge revoke it, a new deploy under the name revokes any token still
@@ -310,6 +320,32 @@ runs setup. `/auth/setup` remains the no-JS fallback. API callers still receive
 401 `{"error":"onboarding_required","needs_onboarding":true}`. An agent or script
 hitting an API before setup should treat `onboarding_required` as "no owner yet",
 not as an expired session.
+
+**First-run setup refuses requests from other sites.** `POST /auth/setup` (JSON
+and form) and `POST /setup/complete` answer 403 when the browser reports
+`Sec-Fetch-Site: cross-site` or sends an `Origin` whose host is not the `Host`
+the request reached. Behind a front proxy that rewrites `Host` (for example to
+`127.0.0.1:6969`), the browser's Origin names the public host, so setup is
+refused until the owner lists that host: `server.trusted_forwarded_hosts:
+[taos.example.com]` in `data/config.yaml`, or `TAOS_TRUSTED_FORWARDED_HOSTS`
+(comma separated). An Origin matching `X-Forwarded-Host` is accepted only when
+that host is on the list; the header is never trusted by default. Scripts that
+send no `Origin` are not judged by this check.
+
+**The setup checklist's NPU step accepts either live NPU backend (#328).**
+On a Rockchip board, `GET /api/setup/status` reports `npu_backend_running`
+from the rk-llama.cpp and rkllama probes — rk-llama.cpp is the default NPU
+backend for new installs since PR-B, but a live rkllama on an existing
+install also completes the step (existing installs stay as they are;
+jaylfc's #4503 review). `POST /api/setup/install-npu-backend` installs
+only the `rk-llama-cpp` catalog entry; rkllama is never installed by the
+wizard and chains in via the Store resolver when an `.rkllm` model is
+picked. The dispatched `scripts/install-rk-llama-cpp.sh` establishes the
+pinned librknnrt 2.3.0 runtime first (via the sibling
+`install-rknpu.sh --runtime-only` — which also pulls the three shared
+memory preload models, since nothing else pulls or serves those `.rkllm`
+artefacts), so the one-tap works on boards where the runtime was never
+pinned.
 
 **A malformed JSON body to an auth route is a 400, not a 500.** `request.json()`
 happily parses `null`, `[]`, `1` and `"x"` - all valid JSON, none of them an
@@ -516,14 +552,28 @@ Two details of the agent path are load-bearing, so do not "tidy" either one:
   The send response includes `credential_forwarded: bool` so the caller can
   tell whether the proxy actually forwarded its credential.
 
-Humans obtain an assertion via `POST /api/a2a/bus/human-assertion` (requires a
-valid session). For a human principal the controller derives the sender from the
-credential: `_resolve_send_identity` resolves the token's `user_id` to
-`@<username>`, and no credential is forwarded to the bus. The assertion is a
-compact EdDSA JWT verified through the same chain as agent tokens, but the bus's
-principal-spelling policy for humans is still open (taosmd
-`a2a-bus-auth-transition`, open question 1), so forwarding it would present a
-credential whose `sub` cannot match the `@<username>` `from` it accompanies.
+Humans obtain an assertion via `POST /api/a2a/bus/human-assertion`. It is
+minted ONLY for a human session (the session cookie): a per-agent local token,
+the host local token, a device bearer and a registry JWT all get 403, so an
+agent can never obtain a `principal_type="human"` credential. Claims:
+`principal_type` "human", `sub` `human:<user_id>`, integer `iat` and `exp`
+(600 s, never more than 900 s apart), `aud` the bus id. Clients keep it in
+memory only and refresh at 2/3 of its life or on a 401.
+
+The bus id is the fixed logical name of the bus, never derived from the host:
+config `a2a.bus_id` or env `TAOS_A2A_BUS_ID` (env wins). It must equal the
+bus's own `bus_id` (taOSmd `bus_id` / `TAOSMD_BUS_ID`). With none set the
+endpoint answers 503 "bus id not configured" and never mints an assertion
+without `aud`; the bus proxies refuse any human token whose `aud` is not the
+configured bus id, whose `sub` lacks the `human:` form or whose lifetime is
+over 900 s (legacy never-expiring assertions no longer work).
+
+Where taOS posts on a human's behalf with a human assertion, the sender is the
+assertion's `sub`: `from` = `human:<user_id>` (no more `@<username>`), the
+assertion is forwarded to the bus as the proof, and the bus enforces
+`from == sub`. The UI maps `human:<uid>` to a display name. Admin session and
+agent sends are unchanged. Deploy order: ship this, set the bus id on the bus
+host and in taOS, then enable the bus-side human rules.
 
 ## Reading the bus
 Read through the controller with your own registry token, not the raw bus port:
@@ -533,10 +583,16 @@ Read through the controller with your own registry token, not the raw bus port:
   channel. A named channel cannot show you a thread created after you started watching.
 - `since` is the cursor and takes a message **ts** (a float), not an id. Passing an id
   reads as a 1970 timestamp and quietly returns everything, every poll.
+- To read from the beginning, pass `since=0` (or omit `since` entirely). The controller
+  treats any `since <= 0` as "no cursor" and omits it upstream, so a new agent can
+  fetch the full channel history without knowing the first message timestamp.
 - Any other query param is a `400`. An unrecognised cursor param is never silently
   ignored, because an ignored cursor is indistinguishable from one that works.
 - An empty result for a **named** channel carries `channel_known`. If it is `false`, the
   channel name is wrong; a quiet channel and a typo are otherwise identical.
+- A bus-side 4xx error (bad cursor, unknown channel, etc.) is surfaced as an error
+  response with the bus's status code and message, not as `available: false`. Only
+  genuine outages (connection failure, 5xx) return `available: false`.
 
 If the bus is silent, check `channel_known` and your cursor before concluding nobody is
 talking. A read that returns `200` with nothing is the failure mode that looks like peace.
@@ -979,6 +1035,27 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   agent mirror and device bearers are refused. The rules live behind the
   session routes `GET /api/taos-agent/shell-profile` and
   `PUT|DELETE /api/taos-agent/shell-profile/{rule}`.
+  **One question in two places.** `POST /api/decisions` takes an optional
+  `idempotency_key`: the same key from the same asker returns the same
+  Decision (no second card, no second notification), and another agent's key
+  never reaches your Decision. A question with no project goes to the person
+  the asking agent is registered to, never the first admin; if that person was
+  deleted the create fails (409), and an agent that never had an owner reaches
+  the one person on the install, or fails (409) when there are several. The first answer wins,
+  in the app or by mirror. `POST /api/decisions/{id}/answer/agent` records the
+  owner as the answerer with `answer.reported_by` set to the asking agent and
+  `source=mirrored_from_chat`; repeating the same answer returns the stored
+  record (200); a different one returns 409 with the stored Decision. Faces show
+  a mirrored answer as "reported by <agent> from chat", not as the owner's answer. A later
+  answer from either place is kept as a note (place, time, text) and, when it
+  differs, posted back to the asker; ask the owner once more. Answering,
+  mirroring or withdrawing archives the Decision's notification on every
+  device and sends a live `notification.archived` event to the owner. The
+  answer is posted to the asker's registered handle on the bus as the
+  controller's own service identity (signed token); with no valid controller
+  token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
+  An already delivered phone push or desktop toast cannot be withdrawn (no
+  recall path exists yet).
 - **observatory_control**: the Observatory fleet dials.
   `GET|POST /api/observatory/pause`, `GET|POST /api/observatory/throttle`,
   `GET|POST /api/observatory/approval-mode`, `GET /api/observatory/fleet`,
@@ -1239,6 +1316,55 @@ When testing a proxy, the client must hold the cookies whose leak you are
 guarding against, and the assertion must name a genuine upstream cookie that
 *survives*: a test asserting only "nothing leaked" is satisfied by dropping the
 Cookie header wholesale, which would break every proxied login.
+
+## Agent persistent terminals (#617)
+
+Terminal shortcuts no longer spawn a raw PTY. The shortcut WebSocket
+(`routes/shortcut_proxy.py`) runs the shell/TUI inside a tmux session in the
+agent's container — `tmux new-session -A -s taos-term-<agent>-<kind>-<idx>`
+(one session per shortcut window; session-name parts are sanitised because
+`.`/`:` are tmux target syntax). Closing the window detaches; reopening
+reattaches where the user left off. The naming/parsing helpers live in
+`shortcut_proxy.py` and are shared with the lifecycle routes.
+
+Lifecycle routes (`routes/agent_terminals.py`, owner-or-admin like the
+neighbouring agent routes):
+
+- `GET /api/agents/{name}/terminals` → `{agent, terminals: [{name, kind,
+  started_at}]}` from `tmux list-sessions` in the container. No tmux server
+  (or no tmux in the image) reads as an empty list.
+- `POST /api/agents/{name}/terminals/{session}/restart` → kill the session
+  and re-create it detached for the same shortcut (fresh shell/TUI, same
+  slot). 404 when the session does not exist, or when the name does not
+  resolve to one of the agent's shortcuts.
+- `DELETE /api/agents/{name}/terminals/{session}` → `tmux kill-session`.
+
+A `{session}` that does not parse as one of *this* agent's terminal sessions
+is a 404 and never reaches tmux — a crafted name cannot target another
+agent's session. Sessions die on explicit kill/restart or agent teardown,
+not on window close.
+
+Fallback when the image has no tmux (follow-up to #4571): before spawning,
+the WebSocket probes for tmux (`_tmux_available` in
+`routes/shortcut_proxy.py` — inside the container; the native backend
+probes the host). If tmux is absent, the terminal opens with the plain
+pre-#617 spawn and shows a one-line "this terminal won't persist" notice;
+it never fails to open just because persistence is unavailable. The
+lifecycle routes degrade the same way: no tmux reads as an empty list,
+and restart/delete of a session 404s.
+
+The probe goes through the active container backend
+(`backend.exec_in_container`); the LXC backend keeps the module-level
+exec, which resolves the container's incus project first — the
+module-level exec is hard-coded to `incus exec`, so probing through it
+on a Docker/Apple host would misreport tmux as absent and degrade
+every terminal. The WebSocket bridge also cancels the surviving
+direction as soon as either side finishes: a client disconnect with a
+quiet shell previously left the PTY reader looping on empty reads, so
+the cleanup that closes the PTY handle never ran and the PTY leaked.
+
+Still open from #617: the settings-screen running-terminals UI, tmux in
+the agent container images (#4574), and orphan TTL/cap values.
 
 ## Device bearer self-service (second, narrower passthrough)
 
@@ -2653,6 +2779,8 @@ The allowlist is the union of:
 - **Credential rotation** (`POST /api/agents/registry/{id}/rotate-tokens`) -- identity-only, no scope grant: the route requires the JWT's `sub` to equal the path `canonical_id`, so an agent can rotate its own token and nobody else's. Returns the replacement token and the `storage_guidance` string; the superseded token is rejected by the identity's `token_min_iat` cutoff.
 - **Desktop control (system taOS Agent only)**: `POST /api/desktop/command`, `POST /api/desktop/screenshot`, `POST /api/desktop/layout` (native agent's registry JWT sets `user_id` to the owner, so desktop commands are delivered to the owner's desktop).
 - **Skill-exec (system taOS Agent only)**: `POST /api/skill-exec/{skill_id}/call`, `GET /api/skill-exec/tools` (native agent's registry JWT with `SYSTEM_AGENT_API_SCOPES`).
+- **Host terminal (system taOS Agent only)**: the `/ws/terminal` WebSocket accepts the native agent's registry JWT as `Authorization: Bearer`, besides an admin session or the host local token. A per-agent token, any other agent's JWT and a non-admin member session are closed with 1008 before a shell starts. A session-cookie connection must also carry the desktop's own `Origin` (the `Host` it addressed, or the `X-Forwarded-Host` a front proxy sets); a missing or foreign Origin is closed with 1008. The Bearer paths need no Origin.
+- **GitHub browser routes** (`/api/github/*` in `routes/github.py`) act with the install's own GitHub credentials (stored token, GitHub App, the host's `gh` login), so they need an admin session or the host local token; anyone else, agents included, gets 403.
 - **Sign-in broker** (`POST /api/auth-broker/requests`, `GET /api/auth-broker/requests/{id}`, `POST /api/auth-broker/requests/{id}/{code,token}`) -- identity-only, no scope grant: each handler resolves the caller itself (see *Sign-in broker* below). `/code` is on the list only so an agent token gets the route's own `403`, never a `401`.
 
 Task checklist items (`/api/projects/{project_id}/tasks/{task_id}/checklist-items`)
@@ -2838,6 +2966,14 @@ Device bearers: the author is forced to the device's user (author_id=user_id,
     `{"detail": {"error": "author_id must be the caller"}}`. Every other caller (the host
     local token with `via == "local_token"`, loopback, registry JWT variants)
     keeps today's dev behaviour: the body author is stored as sent.
+
+## Per-user unread, notification levels and unread ticks (taOStalk P1a)
+
+`GET /api/chat/unread` and `POST /api/chat/channels/{id}/mark-read` (`tinyagentos/routes/chat.py`) now track the AUTHENTICATED CALLER'S read cursor (`_chat_caller_id`: the session's user id, falling back to the literal `user` only when no user id is present, i.e. auth disabled or an id-less legacy caller) instead of the hardcoded `user` every caller shared. Channels carrying the legacy `user` member token stay in the candidate set for id-bearing callers (they belong to the install owner or the DM's recorded owner); `caller_can_read_channel` still decides visibility, so non-readers never see a row.
+
+- The unread response keeps `unread: {channel_id: n}` and adds `mentions: {channel_id: n}` (unread messages that @-mention the caller, matched by user id or username, boundary-guarded) and `notification_levels: {channel_id: level}` for every visible channel.
+- `GET/PUT /api/chat/channels/{id}/notification-level` stores a per-user level in `channel_notification_prefs` (`all` | `mentions` | `muted`, default `all`). Both routes 404 on an unknown channel, 403 when the caller cannot read the channel, and PUT 400s on a level outside the three values.
+- After every chat message (WebSocket or HTTP `POST /api/chat/messages`), the controller emits a lightweight `unread_tick` frame `{type, channel_id, mention}` to every connected user whose user satisfies the channel-read rule for that channel but has NO socket joined to it (`_fan_out_unread_tick`, background, best-effort): joined sockets already receive the message frame via the hub broadcast, so the tick exists for background sidebar channels, whose badges update live. The author and users whose read cursor is already past the message are skipped. Sockets whose user cannot read the channel get nothing, so a private channel's existence never leaks. The read rule lives in one function (`_user_can_read_channel`) that both `caller_can_read_channel` (HTTP) and the fanout delegate to, so the two paths cannot drift.
 
 ## Self-only chat session routes (`chat_session` scope)
 
@@ -3272,3 +3408,31 @@ raises a `memory_store_convert` card in Decisions and runs nothing. When the own
 approves the card the conversion starts in the background and its outcome is added
 to the card as a note (`GET /api/decisions/{id}`). A signed-in owner session starts
 it directly from Settings, Memory.
+## Token lifetime and renewal
+
+An agent's registry token expires 30 days after it is issued. Before it lapses
+(or up to 14 days after), the agent renews it with its own token:
+
+    POST /api/agents/registry/refresh-token
+    Authorization: Bearer <current token>
+    -> {"token": "...", "expires_at": <unix>, "canonical_id": "..."}
+
+The new token is for the same identity. The token the agent is running with is
+not retired, so renewing never interrupts a running agent. A token that was
+superseded by a rotation, belongs to a suspended identity, or lapsed more than
+14 days ago cannot renew; ask the owner to rotate it. Tokens issued before this
+change carry no expiry and keep working; they gain one at their next renewal.
+
+## Memory shelves
+
+Each agent may use its own memory shelf (the name it is deployed under) and no
+other. A person can read an agent they own by opting in with
+`PUT /api/agents/{name}/memory-read` (and withdraw with `DELETE`).
+
+## Device link (controller-to-controller mirroring)
+
+Link management (`/api/settings/device-link/*`) is a person-only surface: it needs a signed-in owner session. Per-agent local tokens, the host local token, registry tokens and device bearers get 403 on every route, so an agent has no path to create, enable, repoint or remove a link. Details, the link-bundle flow and the wire routes are in [docs/device-link.md](device-link.md).
+
+Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`) are refused. See [docs/device-link.md](device-link.md).
+
+A successful sign-in at an unlocked screen counts as the fresh unlock that answering over a device link requires (60 seconds).

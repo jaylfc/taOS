@@ -66,7 +66,7 @@ permissions:
 # App store metadata
 category: platform
 tags: [reddit, social, knowledge-capture]
-source_url: https://github.com/jaylfc/tinyagentos
+source_url: https://github.com/jaylfc/taOS
 pricing: free                # free | paid (future)
 ```
 

@@ -228,22 +228,28 @@ class LXCBackend(ContainerBackend):
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
+        devices: list[dict] | None = None,
     ) -> dict:
         """Create and start a new LXC container.
 
         Bind mounts are attached as disk devices via ``incus config device
         add`` and env vars via ``incus config set environment.KEY VALUE``.
 
-        root_size_gib: when set, apply a rootfs disk quota via
+        ``root_size_gib``: when set, apply a rootfs disk quota via
         ``incus config device set root size=<N>GiB`` immediately after
         launch. On btrfs/ZFS-backed pools this is enforced at the kernel
         level; on dir-backed pools incus does not enforce it.
 
-        host_uid: when set, apply ``raw.idmap`` so that container root (uid 0)
+        ``host_uid``: when set, apply ``raw.idmap`` so that container root (uid 0)
         maps to this uid on the host.  Required when bind-mounting directories
         owned by a non-root host user (e.g. the taOS process user) so that
         the container can write to them.  The container is stopped, the idmap
         is applied, then it is restarted before mounts are attached.
+
+        ``devices``: list of device configurations to attach to the container.
+        Each device is a dict with keys like ``type``, ``pci``, ``gputype``,
+        ``nvidia.runtime``, etc. GPU devices with ``type: "gpu"`` are added
+        via ``incus config device add``.
         """
         code, output = await _run(
             ["incus", "launch", image, name], timeout=300,
@@ -277,6 +283,25 @@ class LXCBackend(ContainerBackend):
             await _run(["incus", "config", "set", name, "limits.memory", memory_limit])
         if cpu_limit is not None:
             await _run(["incus", "config", "set", name, "limits.cpu", str(cpu_limit)])
+
+        # Devices (e.g., GPU devices) are added via incus config device add.
+        for idx, device in enumerate(devices or []):
+            device_name = f"taos-device-{idx}"
+            # Build the incus config device add command from the device dict.
+            # Expected keys: type, and type-specific keys (e.g., pci, gputype, nvidia.runtime for GPU).
+            cmd = ["incus", "config", "device", "add", name, device_name]
+            device_type = device.get("type", "disk")
+            cmd.append(device_type)
+            for key, value in device.items():
+                if key == "type":
+                    continue
+                # Convert boolean values to lowercase strings for incus.
+                if isinstance(value, bool):
+                    value = "true" if value else "false"
+                cmd.append(f"{key}={value}")
+            dcode, dout = await _run(cmd)
+            if dcode != 0:
+                logger.error(f"incus device add {device_name} failed: {dout}")
 
         for idx, (host_path, container_path) in enumerate(mounts or []):
             device_name = f"taos-mount-{idx}"

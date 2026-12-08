@@ -39,9 +39,10 @@ def require_admin(request: Request) -> None:
     accepted signals on ``request.state``:
 
     - ``is_admin`` -- True for an admin session AND for the host local token
-      when it maps to the primary user (deployed agents and ``taosctl`` present
-      that token, so they keep working unchanged);
-    - ``via == "local_token"`` -- set for a valid local token even in the
+      when it maps to the primary user (``taosctl`` and scripts present it). A
+      per-agent token (``via == "agent_token"``) is NEVER admin and is refused
+      here: agents get explicit per-agent checks on the routes they need;
+    - ``via == "local_token"`` -- set for a valid HOST local token even in the
       pre-onboarding edge case where there is no primary user yet, so
       ``is_admin`` is False there. Checking both keeps agent tool-calls
       working in every state the middleware allows without ever accepting a
@@ -59,6 +60,75 @@ def require_admin(request: Request) -> None:
     if getattr(request.state, "via", None) == "local_token":
         return
     raise HTTPException(status_code=403, detail="forbidden")
+
+
+def trusted_forwarded_hosts(request: Request) -> frozenset[str]:
+    """Public host names the owner has declared for a front proxy.
+
+    Empty unless configured (``server.trusted_forwarded_hosts`` in
+    config.yaml, or ``TAOS_TRUSTED_FORWARDED_HOSTS``, comma separated), so
+    ``X-Forwarded-Host`` is never trusted by default.
+    """
+    import os
+
+    names: list[str] = []
+    config = getattr(request.app.state, "config", None)
+    server = getattr(config, "server", None) or {}
+    configured = server.get("trusted_forwarded_hosts") if isinstance(server, dict) else None
+    if isinstance(configured, str):
+        names.extend(configured.split(","))
+    elif isinstance(configured, (list, tuple)):
+        names.extend(str(n) for n in configured)
+    names.extend(os.environ.get("TAOS_TRUSTED_FORWARDED_HOSTS", "").split(","))
+    return frozenset(n.strip().lower() for n in names if n.strip())
+
+
+def is_cross_site_post(request: Request) -> bool:
+    """True when a browser says this request came from another site.
+
+    Looks at ``Sec-Fetch-Site: cross-site`` and at an ``Origin`` whose host is
+    not the host the request was sent to. Requests with neither header (curl,
+    scripts, the kiosk) are not judged here.
+
+    Behind a front proxy that rewrites ``Host``, the browser's Origin names the
+    public host, which the proxy passes in ``X-Forwarded-Host``. That header is
+    honoured only when its value is one of :func:`trusted_forwarded_hosts`.
+    """
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        return True
+    origin = request.headers.get("origin")
+    if origin:
+        from urllib.parse import urlparse
+
+        if origin == "null":
+            return True
+        origin_host = urlparse(origin).netloc.lower()
+        if origin_host == request.headers.get("host", "").lower():
+            return False
+        forwarded = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
+        if forwarded and origin_host == forwarded and forwarded in trusted_forwarded_hosts(request):
+            return False
+        return True
+    return False
+
+
+def is_agent_token(request: Request) -> bool:
+    """True for a per-agent local token (``via == "agent_token"``).
+
+    AuthMiddleware authenticates such a token AS THE AGENT, acting for the
+    agent's registry owner, never admin: ``require_admin`` refuses it because
+    ``is_admin`` is False and ``via`` is not ``"local_token"``.
+    """
+    return getattr(request.state, "via", None) == "agent_token"
+
+
+def is_local_token_caller(request: Request) -> bool:
+    """True for either local-token credential: the host token or an agent token.
+
+    For the routes that serve agents (memory, broker, photos): they branch on
+    ``agent_name`` to fence an agent to its own resources.
+    """
+    return getattr(request.state, "via", None) in ("local_token", "agent_token")
 
 
 async def resolve_agent_owner(request: Request, agent_id: str, *, exact: bool = False) -> str | None:

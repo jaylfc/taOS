@@ -581,6 +581,162 @@ async def test_os_redeem_falls_back_to_harness_handle(client, app, monkeypatch, 
     assert resp.json()["agent_handle"] == "opencode"
 
 
+# ---------------------------------------------------------------------------
+# Reserved prefix: project slug / OS alias that would derive a reserved handle
+# ---------------------------------------------------------------------------
+
+class TestDeriveHandleReservedPrefix:
+    """The reserved project-slug prefix is stripped at derivation time so a
+    project whose slug is (or starts with) a reserved canonical-id prefix
+    (taos-, user-, human-, admin-) yields a registerable handle."""
+
+    def test_reserved_project_slug_stripped(self):
+        from tinyagentos.routes.project_invites import _derive_handle
+
+        handle = _derive_handle("taos", "agy", "dev")
+        assert handle == "agy-dev", handle
+
+    def test_bare_reserved_word_stripped(self):
+        from tinyagentos.routes.project_invites import _derive_handle
+
+        handle = _derive_handle("user", "claude", "dev")
+        assert handle == "claude-dev", handle
+
+    def test_non_reserved_slug_unchanged(self):
+        from tinyagentos.routes.project_invites import _derive_handle
+
+        # taosmobile does not start with the reserved prefix 'taos-'.
+        handle = _derive_handle("taosmobile", "claude", "dev")
+        assert handle == "taosmobile-claude-dev", handle
+
+
+class TestDeriveOsHandleReservedPrefix:
+    def test_reserved_alias_stripped_to_safe_handle(self):
+        from tinyagentos.routes.project_invites import _derive_os_handle
+
+        handle = _derive_os_handle("taOS-x", "claude", None)
+        assert handle == "x", handle
+
+    def test_bare_reserved_alias_falls_back_to_harness(self):
+        from tinyagentos.routes.project_invites import _derive_os_handle
+
+        handle = _derive_os_handle("taos", "claude", None)
+        assert handle == "claude", handle
+
+
+class TestReservedPrefixInviteRedeem:
+    """A project invite on a reserved-slug project must redeem and approve
+    with a non-reserved handle; a handle that would still resolve to a
+    reserved prefix is rejected with 400 at redeem; approving a reserved
+    handle directly is a clean 4xx, never a bare 500."""
+
+    @pytest.mark.asyncio
+    async def test_redeem_reserved_project_slug_derives_safe_handle(
+        self, client, app, monkeypatch, tmp_path
+    ):
+        await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+        pid = await _create_project(client, slug="taos")
+        iid, pin = await _mint_invite(
+            client, pid, approval_mode="auto", scopes=["a2a_send"]
+        )
+
+        resp = await client.post(
+            "/api/projects/invites/redeem",
+            json={"invite_id": iid, "pin": pin, "harness": "agy", "label": "dev"},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["agent_handle"] == "agy-dev", body
+
+        poll = await client.get(f"/api/agents/auth-requests/{body['request_id']}")
+        assert poll.status_code == 200, poll.text
+        assert poll.json()["status"] == "accepted"
+        assert poll.json()["canonical_id"]
+        assert poll.json()["token"]
+
+    @pytest.mark.asyncio
+    async def test_redeem_derived_handle_still_reserved_returns_400(
+        self, client, app, monkeypatch, tmp_path
+    ):
+        """A harness that is itself a reserved prefix yields a reserved handle
+        even after the project prefix is stripped: redeem rejects with 400."""
+        await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+        pid = await _create_project(client, slug="taos")
+        iid, pin = await _mint_invite(
+            client, pid, approval_mode="auto", scopes=["a2a_send"]
+        )
+
+        resp = await client.post(
+            "/api/projects/invites/redeem",
+            json={"invite_id": iid, "pin": pin, "harness": "taos-opsy"},
+        )
+        assert resp.status_code == 400, resp.text
+        assert "reserved prefix" in resp.json()["error"], resp.text
+
+    @pytest.mark.asyncio
+    async def test_approve_reserved_handle_returns_4xx_not_500(
+        self, client, monkeypatch, tmp_path
+    ):
+        """Direct approve of a reserved identity_claim must be a clean 4xx with
+        the reason, never a bare 500."""
+        from tinyagentos.agent_registry_store import (
+            AgentRegistryStore,
+            load_or_create_signing_keypair,
+        )
+        from tinyagentos.auth_requests_store import AuthRequestsStore
+        from tinyagentos.agent_grants_store import AgentGrantsStore
+
+        registry = AgentRegistryStore(tmp_path / "reg.db")
+        await registry.init()
+        auth_store = AuthRequestsStore(tmp_path / "auth.db")
+        await auth_store.init()
+        grants = AgentGrantsStore(tmp_path / "grants.db")
+        await grants.init()
+        priv, pub = load_or_create_signing_keypair(tmp_path / "keys")
+
+        record = await auth_store.create(
+            identity_claim="taos-quickfix",
+            framework="hermes",
+            requested_scopes=["chat_session"],
+            requested_skills=None,
+            reason="reserved handle probe",
+            duration_secs=None,
+            project_id=None,
+        )
+
+        monkeypatch.setattr(client._transport.app.state, "agent_registry", registry)
+        monkeypatch.setattr(client._transport.app.state, "auth_requests", auth_store)
+        monkeypatch.setattr(client._transport.app.state, "agent_grants", grants)
+        monkeypatch.setattr(
+            client._transport.app.state, "agent_registry_keypair", (priv, pub)
+        )
+
+        resp = await client.post(
+            f"/api/agents/auth-requests/{record['id']}/approve",
+            json={"granted_scopes": ["chat_session"]},
+        )
+        assert resp.status_code == 422, resp.text
+        assert "reserved prefix" in resp.json()["detail"], resp.text
+
+    @pytest.mark.asyncio
+    async def test_os_invite_reserved_display_name_derives_safe_handle(
+        self, client, app, monkeypatch, tmp_path
+    ):
+        """OS-level invite whose display_name starts 'taOS' derives a safe
+        handle instead of resolving the reserved 'taos-' prefix."""
+        await _setup_agent_ecosystem(app, monkeypatch, tmp_path)
+        iid, pin = await _mint_os_invite(
+            client, scopes=["a2a_send"], display_name="taOS-x"
+        )
+
+        resp = await client.post(
+            "/api/projects/invites/redeem",
+            json={"invite_id": iid, "pin": pin, "harness": "claude"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["agent_handle"] == "x", resp.text
+
+
 @pytest.mark.asyncio
 async def test_invite_info_html_escapes_project_name(client, app):
     # A project name is owner-controlled and is interpolated into the invite
@@ -1601,5 +1757,156 @@ async def test_pending_aggregate_requires_admin(client, app):
     try:
         resp = await client.get("/api/agents/invites/pending")
         assert resp.status_code == 403, resp.text
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+
+
+# ---------------------------------------------------------------------------
+# #2067 follow-up: per-owner pending invites (non-admin owners see their own)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_pending_mine_returns_owners_invites(client, app):
+    """A project owner who is not an admin sees their own agents' pending
+    invites via GET /api/agents/invites/pending/mine. Pin hashes are never
+    returned and expired invites are excluded."""
+    app.dependency_overrides[current_user] = lambda: CurrentUser(
+        user_id="owner-user", is_admin=False
+    )
+    try:
+        pid = await _create_project(client, slug="mine-proj")
+
+        # Pre-fix baseline on dev: no invites yet -> empty list, not 404.
+        resp = await client.get("/api/agents/invites/pending/mine")
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == [], resp.text
+
+        mint_resp = await client.post(
+            f"/api/projects/{pid}/invites",
+            json={"scopes": ["a2a_send"], "approval_mode": "auto"},
+        )
+        assert mint_resp.status_code == 200, mint_resp.text
+        iid = mint_resp.json()["invite_id"]
+
+        # An expired invite for the same owner must be excluded.
+        store = app.state.project_invites
+        expired = await store.mint(
+            project_id=pid,
+            scopes=["a2a_send"],
+            approval_mode="auto",
+            check_interval_secs=1800,
+            created_by="owner-user",
+        )
+        import time as _time
+
+        await store._db.execute(
+            "UPDATE project_invites SET expires_ts = ? WHERE invite_id = ?",
+            (_time.time() - 10, expired["record"]["invite_id"]),
+        )
+        await store._db.commit()
+
+        resp = await client.get("/api/agents/invites/pending/mine")
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()
+        assert len(rows) == 1, rows
+        assert rows[0]["invite_id"] == iid
+        assert rows[0]["project_id"] == pid
+        assert rows[0]["kind"] == "agent"
+        assert rows[0]["status"] == "pending"
+        assert rows[0]["pin_required"] is True
+        assert isinstance(rows[0]["created_ts"], (int, float))
+        assert "pin_hash" not in rows[0]
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_pending_mine_excludes_others_invites(client, app):
+    """A member never sees another person's agents' pending invites."""
+    # Owner A mints a pending invite on project A.
+    app.dependency_overrides[current_user] = lambda: CurrentUser(
+        user_id="owner-a", is_admin=False
+    )
+    try:
+        resp_a = await client.post(
+            "/api/projects",
+            json={"name": "Mine Proj A", "slug": "mine-proj-a"},
+        )
+        assert resp_a.status_code == 200, resp_a.text
+        pid_a = resp_a.json()["id"]
+        mint_a = await client.post(
+            f"/api/projects/{pid_a}/invites",
+            json={"scopes": ["a2a_send"], "approval_mode": "auto"},
+        )
+        assert mint_a.status_code == 200, mint_a.text
+        iid_a = mint_a.json()["invite_id"]
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+
+    # Owner B mints a pending invite on project B.
+    app.dependency_overrides[current_user] = lambda: CurrentUser(
+        user_id="owner-b", is_admin=False
+    )
+    try:
+        resp_b = await client.post(
+            "/api/projects",
+            json={"name": "Mine Proj B", "slug": "mine-proj-b"},
+        )
+        assert resp_b.status_code == 200, resp_b.text
+        pid_b = resp_b.json()["id"]
+        mint_b = await client.post(
+            f"/api/projects/{pid_b}/invites",
+            json={"scopes": ["a2a_send"], "approval_mode": "auto"},
+        )
+        assert mint_b.status_code == 200, mint_b.text
+        iid_b = mint_b.json()["invite_id"]
+
+        # Owner B's listing contains only B's invite, never A's.
+        resp = await client.get("/api/agents/invites/pending/mine")
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()
+        ids = {r["invite_id"] for r in rows}
+        assert ids == {iid_b}, ids
+        assert iid_a not in ids
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_pending_mine_empty_for_owner_with_no_invites(client, app):
+    """An owner with no pending invites gets an empty list (not a 403)."""
+    app.dependency_overrides[current_user] = lambda: CurrentUser(
+        user_id="owner-empty", is_admin=False
+    )
+    try:
+        resp = await client.get("/api/agents/invites/pending/mine")
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == []
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_pending_mine_excludes_collab(client, app):
+    """Collab invites are human invitations and are excluded from the
+    per-owner agent listing."""
+    app.dependency_overrides[current_user] = lambda: CurrentUser(
+        user_id="owner-user", is_admin=False
+    )
+    try:
+        pid = await _create_project(client, slug="mine-collab")
+        await app.state.project_invites.mint(
+            project_id=pid,
+            scopes=[],
+            approval_mode="manual",
+            check_interval_secs=1800,
+            created_by="owner-user",
+            kind="collab",
+            contact_id="hub:abcdef",
+        )
+        resp = await client.get("/api/agents/invites/pending/mine")
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == []
     finally:
         app.dependency_overrides.pop(current_user, None)

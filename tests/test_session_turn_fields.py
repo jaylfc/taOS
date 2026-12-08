@@ -107,6 +107,34 @@ async def test_concurrent_posts_never_share_an_index(archive_app):
 
 
 @pytest.mark.asyncio
+async def test_fifty_concurrent_posts_across_three_channels_get_unique_contiguous_indexes(
+    archive_app,
+):
+    """50 posts spread over 3 channels, all concurrent: every channel gets a
+    unique contiguous 0..N-1 run and no post raises (the nothing-forgotten law).
+
+    Wider than test_concurrent_posts_never_share_an_index on purpose: three
+    channels put three concurrent turn_index allocations and three concurrent
+    last_message_at updates through the same two connections at once, which is
+    the contention that produced the deferred-snapshot "database is locked".
+    """
+    app = archive_app
+    channels = [await _channel(app, name) for name in ("x", "y", "z")]
+    posts = [
+        _post(app, channels[i % len(channels)], f"c{i}") for i in range(50)
+    ]
+    await asyncio.gather(*posts)  # raises if any post 500s on a lock
+
+    archived = _archived(app)
+    assert len(archived) == 50  # no turn was dropped
+    per_channel: dict[str, list[int]] = {ch: [] for ch in channels}
+    for data in archived:
+        per_channel[data["session_id"]].append(data["turn_index"])
+    for ch, idxs in per_channel.items():
+        assert sorted(idxs) == list(range(len(idxs))), (ch, sorted(idxs))
+
+
+@pytest.mark.asyncio
 async def test_user_memory_capture_shares_the_archive_turn(archive_app):
     app = archive_app
     um = MagicMock()

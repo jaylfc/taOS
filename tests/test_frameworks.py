@@ -368,7 +368,7 @@ def test_openclaw_dashboard_port():
 
 EXPECTED_FRAMEWORKS = {
     "openclaw", "smolagents", "generic", "pocketflow", "langroid",
-    "openai-agents-sdk", "hermes", "opencrabs", "agent_zero", "ironclaw",
+    "openai-agents-sdk", "hermes", "opencrabs", "agent-zero", "ironclaw",
     "microclaw", "moltis", "nanoclaw", "nullclaw", "picoclaw", "shibaclaw",
     "zeroclaw", "thclaws", "claude_code", "kilo", "nanobot", "deer-flow",
 }
