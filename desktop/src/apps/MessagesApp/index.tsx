@@ -51,6 +51,9 @@ import { AllThreadsList } from "../chat/AllThreadsList";
 import { ChannelSwitcher } from "../chat/ChannelSwitcher";
 import { useChatNotifications } from "../chat/useChatNotifications";
 import { AgentSessionControls } from "../chat/AgentSessionControls";
+import { AgentActions } from "../chat/AgentActions";
+import { useAgentShortcuts } from "@/hooks/use-agent-shortcuts";
+import { fetchDesktopStatus, type DesktopStatus } from "../agent-actions";
 import {
   fetchConversations,
   createConversation,
@@ -2498,6 +2501,21 @@ export function MessagesApp({
       ? (currentChannel.members ?? []).find((m) => m !== "user")
       : undefined;
 
+  /* ---- agent actions (Open terminal / Open desktop) ---- */
+  const { shortcuts: agentShortcuts } = useAgentShortcuts(dmAgentSlug ?? "");
+  const [desktopStatus, setDesktopStatus] = useState<DesktopStatus | null>(null);
+  useEffect(() => {
+    if (!dmAgentSlug) {
+      setDesktopStatus(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchDesktopStatus(dmAgentSlug).then((status) => {
+      if (!cancelled) setDesktopStatus(status);
+    });
+    return () => { cancelled = true; };
+  }, [dmAgentSlug]);
+
   const lastMessageId = messages.length ? (messages[messages.length - 1]?.id ?? null) : null;
   useEffect(() => {
     if (!dmAgentSlug) {
@@ -2742,6 +2760,14 @@ export function MessagesApp({
               </div>
             )}
           </div>
+          {dmAgentSlug && (
+            <AgentActions
+              agentSlug={dmAgentSlug}
+              shortcuts={agentShortcuts}
+              desktopStatus={desktopStatus}
+              isMobile
+            />
+          )}
         </header>
       )}
       {selectedChannel && dmAgentSlug && (
@@ -3071,6 +3097,15 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
           // (and its toolbar), so suppressing the nav title removes the doubled
           // name and the dead space it took up. Desktop keeps it.
           detailTitle={isMobile ? undefined : (busSelected ?? currentChannel?.name)}
+          detailActions={
+            !isMobile && dmAgentSlug ? (
+              <AgentActions
+                agentSlug={dmAgentSlug}
+                shortcuts={agentShortcuts}
+                desktopStatus={desktopStatus}
+              />
+            ) : undefined
+          }
           listWidth={240}
           hideDetailNav={isMobile && selectedChannel !== null && busSelected === null}
           list={channelListUI}

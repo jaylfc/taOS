@@ -154,6 +154,7 @@ taOS ships with a full browser-based desktop environment. Open it at `http://you
 - **Mobile/tablet mode.** Auto-detects touch + screen width, widget-first home with swipeable pages, persistent dock, desktop-style app windows with title bars, iOS PWA fullscreen
 - **Card switcher.** Horizontal carousel triggered from the dock, tap cards to switch or X to close
 - **Standalone Chat PWA**. Messages available as a dedicated installable app at `/chat-pwa`
+- **Chat agent actions**. An agent DM header offers "Open terminal" (the agent's TUI, or its container terminal) and "Open desktop" (starts the agent container desktop when it reports one), shared with the Agents app
 - **shadcn/ui primitives**. Button, Card, Input, Tabs, Switch, Toolbar
 
 ### 43 Bundled Desktop Apps

@@ -3,10 +3,8 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { Bot, Plus, HardDrive, MessageSquare, Upload } from "lucide-react";
 import { fetchLatestFrameworks, LatestVersion } from "@/lib/framework-api";
 import type { AgentShortcut } from "@/hooks/use-agent-shortcuts";
-import { useProcessStore } from "@/stores/process-store";
-import { getApp } from "@/registry/app-registry";
 import { useNotificationStore } from "@/stores/notification-store";
-import { deriveTerminalShortcutTarget } from "./shortcut-launch";
+import { launchAgentShortcut } from "./agent-actions";
 import { Button } from "@/components/ui";
 import { type Agent, type DiskState, type ArchivedAgent } from "./agents/types";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
@@ -126,7 +124,6 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [ownsAgent, setOwnsAgent] = useState(false);
   const isMobile = useIsMobile();
-  const openWindow = useProcessStore((s) => s.openWindow);
 
   const fetchAgents = useCallback(async () => {
     try {
@@ -470,85 +467,10 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
     );
   }
 
-  const handleShortcutLaunch = useCallback(async (agentId: string, shortcut: AgentShortcut) => {
-    const failed = (body: string) =>
-      useNotificationStore.getState().addNotification({
-        source: agentId,
-        title: `Couldn't open ${shortcut.label}`,
-        body,
-        level: "error",
-        icon: "terminal",
-      });
-
-    let res: Response;
-    try {
-      res = await fetch(
-        `/api/agents/${encodeURIComponent(agentId)}/shortcuts/${shortcut.idx}/launch`,
-        { method: "POST", headers: { Accept: "application/json" } }
-      );
-    } catch {
-      failed("Couldn't reach the server.");
-      return;
-    }
-    if (!res.ok) {
-      let detail = `Request failed (${res.status}).`;
-      try {
-        const e = await res.json();
-        if (e?.detail || e?.error) detail = String(e.detail ?? e.error);
-      } catch { /* keep generic detail */ }
-      failed(detail);
-      return;
-    }
-
-    let redirect_url: unknown;
-    try {
-      ({ redirect_url } = await res.json() as { redirect_url?: unknown });
-    } catch {
-      failed("Server returned an unexpected response.");
-      return;
-    }
-    if (typeof redirect_url !== "string" || !redirect_url) {
-      failed("Server response was missing a launch URL.");
-      return;
-    }
-    // On mobile a freshly opened window only shows once it's the active window
-    // (App.tsx renders MobileAppWindow for activeWindowId). openWindow alone
-    // leaves it invisible, so announce the new window id for activation.
-    const surface = (wid: string | undefined) => {
-      if (isMobile && wid) {
-        window.dispatchEvent(new CustomEvent("taos:activate-window", { detail: { windowId: wid } }));
-      }
-    };
-    const kind = shortcut.kind;
-    if (kind === "dashboard") {
-      const app = getApp("browser");
-      if (app) surface(openWindow("browser", app.defaultSize, { initialUrl: redirect_url }));
-    } else if (kind === "tui" || kind === "container-terminal") {
-      const { ticket, wsUrl, redeemUrl } = deriveTerminalShortcutTarget(
-        redirect_url,
-        agentId,
-        shortcut.idx,
-        window.location.href,
-      );
-      // Establish the taos_shortcut session cookie before opening the PTY
-      // socket. The WebSocket endpoint authenticates via that cookie, which
-      // only GET /redeem sets; the 302 it returns sets the cookie regardless
-      // of where the redirect points. Best-effort: a failure just means the
-      // socket may fail to auth (the terminal surfaces its own connection
-      // error), so we log rather than block — but log non-OK responses too,
-      // not only rejected fetches (a 401/500 resolves and wouldn't hit .catch).
-      try {
-        const redeemRes = await fetch(redeemUrl, { credentials: "include" });
-        if (!redeemRes.ok) {
-          console.warn(`shortcut /redeem for ${agentId} returned ${redeemRes.status}`);
-        }
-      } catch (e) {
-        console.warn(`shortcut /redeem failed for ${agentId}:`, e);
-      }
-      const app = getApp("terminal");
-      if (app) surface(openWindow("terminal", app.defaultSize, { shortcut: { wsUrl, ticket } }));
-    }
-  }, [openWindow, isMobile]);
+  const handleShortcutLaunch = useCallback(
+    (agentId: string, shortcut: AgentShortcut) => launchAgentShortcut(agentId, shortcut, { isMobile }),
+    [isMobile],
+  );
 
   function handleWizardClose(deployed?: boolean) {
     setWizardOpen(false);
