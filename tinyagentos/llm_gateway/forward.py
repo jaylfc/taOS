@@ -1058,20 +1058,41 @@ async def chat_completion_stream(
     except GatewayError as exc:
         return exc.response()
 
+    in_use = getattr(state, "in_use", None)
+    if in_use is not None:
+        in_use.increment_gateway_stream()
+
+    class _Guard:
+        __slots__ = ("released",)
+        def __init__(self) -> None:
+            self.released = False
+        def release(self) -> None:
+            if not self.released:
+                self.released = True
+                if in_use is not None:
+                    in_use.decrement_gateway_stream()
+
+    guard = _Guard()
+
     async def _full():
         try:
             yield first
             async for chunk in gen:
                 yield chunk
         finally:
+            guard.release()
             # A client that goes away closes THIS generator: close the retry
             # loop with it, so the attempt's in-use count and spend settle now
             # and not whenever gc finalises ``gen``.
             await gen.aclose()
 
-    # ``background`` also closes ``gen`` when the response is dropped before
-    # ``_full`` ever starts (a started generator is closed by its finally).
+    # ``background`` also releases the counter and closes ``gen`` when the
+    # response is dropped before ``_full`` ever starts.
+    async def _background_release() -> None:
+        guard.release()
+        await gen.aclose()
+
     return StreamingResponse(
         _full(), media_type="text/event-stream", headers={"cache-control": "no-cache"},
-        background=BackgroundTask(_close_gen, gen),
+        background=BackgroundTask(_background_release),
     )

@@ -1433,6 +1433,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             archive=getattr(app.state, "archive", None),
             session_turns=session_turns,
             turn_ingest=turn_ingest,
+            in_use=app.state.in_use,
         )
         app.state.bridge_sessions._router = app.state.agent_chat_router
         app.state.bridge_sessions._guest_outbox = guest_outbox
@@ -2180,6 +2181,13 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 await release_archive_writer(held)
 
     app = FastAPI(title="TinyAgentOS", version=tinyagentos.__version__, lifespan=_lifespan_releasing_archive)
+
+    # Busy counters shared by the LLM gateway, the bridge session registry
+    # and the /api/health probe. Created here (eager, at app build time) so
+    # they can be wired into BridgeSessionRegistry below.
+    from tinyagentos.in_use import InUseCounters
+
+    app.state.in_use = InUseCounters()
 
     # An unreadable account store must never be answered with a plausible
     # empty result — "no such user" and "cannot read the users" are different
