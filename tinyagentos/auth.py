@@ -107,16 +107,31 @@ class _PersistentSessions:
             self._prune_expired(data)
             self._cache_key = key
             self._cached_data = data
-        # Expiry is re-checked on EVERY lookup, including a cache hit: an entry can expire
-        # while the file sits untouched (same stat key), and a hit must not serve it.
-        # Writers hold self._lock while they mutate _cached_data, so the hit path stays
-        # consistent; we never acquire the lock here (writers already hold it and
-        # _PersistentSessions uses a non-reentrant lock).
-        if self._cached_data is not None:
-            self._prune_expired(self._cached_data)
-        # Hand out a copy so a caller mutating the result cannot write through to the
-        # shared cache or observe a partially-updated snapshot (defect 2).
-        return dict(self._cached_data or {})
+        # Cache hit: return a FILTERED SNAPSHOT (round 2, tsk-ykecy4). Never mutate
+        # ``_cached_data`` here: pruning the shared dict without the lock races with
+        # writers and concurrent readers (the lock is non-reentrant and held by
+        # mutators). Expiry is still enforced on EVERY lookup: expired entries are
+        # filtered out of the returned snapshot and stay in the cache until the next
+        # reload or a write invalidates it.
+        now = time.time()
+        cached = self._cached_data or {}
+        return {
+            token: entry
+            for token, entry in cached.items()
+            if not self._is_expired(entry, now)
+        }
+
+    @staticmethod
+    def _is_expired(entry, now: float) -> bool:
+        """True when *entry* carries an ``expires_at`` that *now* has passed.
+
+        Legacy float entries (single-user sessions) carry no expiry and are
+        never expired here; they are treated as live by every caller.
+        """
+        if not isinstance(entry, dict):
+            return False
+        expires = entry.get("expires_at")
+        return expires is not None and now >= expires
 
     def _save(self, data: dict) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -129,8 +144,7 @@ class _PersistentSessions:
     def _prune_expired(self, data: dict) -> None:
         now = time.time()
         expired_keys = [
-            token for token, entry in data.items()
-            if isinstance(entry, dict) and entry.get("expires_at") is not None and now >= entry.get("expires_at")
+            token for token, entry in data.items() if self._is_expired(entry, now)
         ]
         for token in expired_keys:
             del data[token]

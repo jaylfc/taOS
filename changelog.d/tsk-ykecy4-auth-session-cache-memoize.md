@@ -12,3 +12,10 @@
 - `_load()` returns a copy instead of the shared mutable cache dict, so a caller mutation cannot write through to `_cached_data` and concurrent readers never observe a partially-updated snapshot.
 - Read/parse failures no longer cache the empty fallback: a transient `OSError`/`JSONDecodeError` used to pin an empty session set under the current stat key, so no session validated again until the file changed; the next lookup now retries.
 - Tests: three new red-first tests in `tests/test_auth_session_cache.py` (expiry enforced on a cache hit, copy semantics, transient failure not cached).
+
+### Fixed: session-cache round 2 (tsk-ykecy4, PR 4692)
+
+- `_load()` no longer mutates the shared `_cached_data` dict on a cache hit. The hit path used to prune expired entries in place (`_prune_expired(self._cached_data)`) without holding the lock, racing writers and concurrent readers (the lock is non-reentrant and held by mutators); a hit now returns a filtered snapshot built from a fresh comprehension, leaving `_cached_data` untouched.
+- Expiry is still enforced on every lookup: expired entries are filtered out of the returned snapshot and remain in the cache until the next reload or a write invalidates it, so the round-1 expiry-bypass fix is preserved.
+- Added `_is_expired(entry, now)` static helper and reused it in both the hit-path filter and `_prune_expired`, removing the duplicated expiry predicate.
+- Tests: two new red-first tests in `tests/test_auth_session_cache.py` (a cache hit does not mutate the shared dict; a concurrent hit/write does not delete the writer's entry).

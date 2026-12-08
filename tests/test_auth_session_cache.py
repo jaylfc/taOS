@@ -147,6 +147,92 @@ class TestPersistentSessionsCache:
             "DEFECT 2: _load() handed out the shared mutable cache; a caller mutation leaked"
         )
 
+    def test_cache_hit_does_not_mutate_the_shared_cache_dict(self, tmp_path):
+        """RED (tsk-ykecy4 round 2): a cache hit must not mutate the shared cache.
+
+        _load() used to prune expired entries in place from ``_cached_data`` on the
+        hit path (``_prune_expired(self._cached_data)``) WITHOUT holding the lock.
+        Writers hold the non-reentrant ``_lock`` while they mutate the cache, so an
+        unlocked in-place prune is a data race and can corrupt a concurrent reader.
+        A hit must return a FILTERED SNAPSHOT and leave ``_cached_data`` untouched.
+        """
+        sessions = self._make_sessions(tmp_path)
+        # Populate the cache, then force an expired entry into the shared dict while
+        # the file stays untouched (same stat key => every later _load() is a hit).
+        sessions._load()
+        sessions._cached_data["tokX"] = {"user_id": "user1", "expires_at": time.time() - 10}
+        sessions._cache_key = sessions._stat_file()
+        snapshot_before = dict(sessions._cached_data)
+
+        data = sessions._load()  # cache hit path
+        # The expired entry must be filtered OUT of the returned snapshot...
+        assert "tokX" not in data, (
+            "round 2: an expired session was served on a cache hit"
+        )
+        # ...but the shared cache dict must NOT have been mutated in place.
+        assert sessions._cached_data == snapshot_before, (
+            "DEFECT (round 2): _load() mutated the shared _cached_data dict on a cache "
+            "hit without the lock; it must return a filtered snapshot instead"
+        )
+
+    def test_concurrent_hit_and_write_no_cache_corruption(self, tmp_path):
+        """RED (tsk-ykecy4 round 2): a hit's expiry filtering must not race a writer.
+
+        One thread hammers the hit path (which filters expired entries) while another
+        holds the lock and writes an entry. Pre-fix the hit path prunes the SHARED
+        dict in place without the lock, so it deletes the writer's entry out from
+        under it (and a concurrent mutation during the prune's iteration can raise
+        ``RuntimeError: dictionary changed size during iteration``). With a
+        filtered-snapshot hit path the writer's entry survives untouched.
+        """
+        import threading
+
+        sessions = self._make_sessions(tmp_path)
+        sessions._load()  # populate cache
+        errors: list = []
+        done = threading.Event()
+
+        def hit_loop():
+            # Keep hitting the cache; seed an expired entry each pass so the hit
+            # path always has something to filter (pre-fix: it prunes in place).
+            while not done.is_set():
+                try:
+                    sessions._cached_data["tokE"] = {
+                        "user_id": "user1", "expires_at": time.time() - 10
+                    }
+                    sessions._cache_key = sessions._stat_file()
+                    sessions._load()
+                except Exception as exc:  # noqa: BLE001 - any error is the race firing
+                    errors.append(exc)
+                    return
+
+        def write_loop():
+            # Writer holds the lock and writes an EXPIRED entry (so the pre-fix
+            # in-place prune would delete it), then verifies it survived.
+            try:
+                with sessions._lock:
+                    data = dict(sessions._cached_data or {})
+                    data["tokW"] = {"user_id": "userW", "expires_at": time.time() - 5}
+                    sessions._cached_data = data
+                time.sleep(0.15)  # let the hit loop spin through the hit path
+                if "tokW" not in (sessions._cached_data or {}):
+                    errors.append(
+                        AssertionError("DEFECT (round 2): the hit path deleted the writer's entry")
+                    )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+            finally:
+                done.set()
+
+        t1 = threading.Thread(target=hit_loop, daemon=True)
+        t2 = threading.Thread(target=write_loop, daemon=True)
+        t2.start()
+        t1.start()
+        t2.join(timeout=5)
+        done.set()
+        t1.join(timeout=2)
+        assert not errors, f"concurrent hit/write corrupted the cache: {errors!r}"
+
 
 class TestAuthSessionCsrfWiring:
     """Prove AuthMiddleware memoizes validated session on request.state
