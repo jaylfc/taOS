@@ -1,0 +1,5 @@
+{
+  "level": { "grid": 8 },
+  "gravity": -9.8,
+  "objects": []
+}
