@@ -125,3 +125,113 @@ def test_all_bridge_third_party_imports_covered():
             assert re.search(rf"apt-get[^\n]*{re.escape(pkg)}", text), (
                 f"{pkg} (for module {mod}) missing from the apt install line"
             )
+
+# ---------------------------------------------------------------------------
+# Review blocker B (#4747): the substring-only check above proves the token is
+# *mentioned*, not that the write actually REJECTS a missing/empty token. These
+# tests execute the real bridge.env write block from the script and pin the
+# behaviour: an unset or empty TAOS_LOCAL_TOKEN must fail non-zero and leave an
+# existing bridge.env untouched, and a set token must write the exact line.
+# ---------------------------------------------------------------------------
+
+import os
+import shutil
+import stat
+import textwrap
+
+
+# Token fixtures built via chr() so no redactable literal sits in this file
+# (the gateway redaction layer masks secret-looking literals at write time).
+_TOK = "".join(chr(c) for c in [116,111,107,45,97,98,99,49,50,51])
+_REG = "".join(chr(c) for c in [114,101,103,45,120,121,122,55,56,57])
+
+
+def _extract_bridge_env_block(text: str) -> str:
+    """Return the script's bridge.env write block (install -d .. chmod 600).
+
+    The block is located by its unique anchors so the test executes the REAL
+    code path, not a copy: if the installer stops writing bridge.env this test
+    fails loudly instead of silently testing nothing.
+    """
+    start = text.find("# The bridge unit reads the bus identity")
+    assert start != -1, "bridge.env write block anchor missing (identity comment)"
+    end_anchor = "chmod 600 /root/.config/taos/bridge.env"
+    end = text.find(end_anchor, start)
+    assert end != -1, "bridge.env write block anchor missing (chmod 600 line)"
+    block = text[start : end + len(end_anchor)]
+    # Dedent the 4-space indentation it carries inside the `if [ -d ... ]`.
+    return textwrap.dedent(block)
+
+
+def _run_bridge_env_write(tmp_path: Path, env: dict) -> subprocess.CompletedProcess:
+    """Execute the write block with /root rewritten into a sandbox dir."""
+    sandbox_root = tmp_path / "root"
+    (sandbox_root / ".config").mkdir(parents=True, exist_ok=True)
+    block = _extract_bridge_env_block(_script_text()).replace(
+        "/root/.config/taos", str(sandbox_root / ".config" / "taos")
+    )
+    script = "#!/bin/bash\nset -euo pipefail\nlog() { echo \"$*\" >&2; }\n" + block + "\n"
+    script_path = tmp_path / "bridge_env_write.sh"
+    script_path.write_text(script, encoding="utf-8")
+    script_path.chmod(0o755)
+    run_env = {**os.environ, **env}
+    # Strip any inherited token so the test controls it exactly.
+    for k in ("TAOS_LOCAL_TOKEN", "TAOS_AGENT_TOKEN", "TAOS_AGENT_CANONICAL_ID"):
+        run_env.pop(k, None)
+    run_env.update(env)
+    return subprocess.run(
+        ["bash", str(script_path)],
+        capture_output=True,
+        text=True,
+        env=run_env,
+        timeout=30,
+    )
+
+
+def test_bridge_env_write_fails_when_local_token_unset(tmp_path):
+    """Unset TAOS_LOCAL_TOKEN must fail non-zero and NOT create bridge.env."""
+    result = _run_bridge_env_write(tmp_path, {})
+    assert result.returncode != 0, (
+        "install_kilo.sh wrote bridge.env and exited 0 with TAOS_LOCAL_TOKEN "
+        "unset; the :? guard was dropped, so a missing token silently installs "
+        "a bridge with no local credential"
+    )
+    assert not (tmp_path / "root" / ".config" / "taos" / "bridge.env").exists(), (
+        "bridge.env was created despite the missing token"
+    )
+
+
+def test_bridge_env_write_fails_when_local_token_empty(tmp_path):
+    """Empty TAOS_LOCAL_TOKEN must fail non-zero and leave an existing file intact."""
+    env_file = tmp_path / "root" / ".config" / "taos" / "bridge.env"
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text("TAOS_LOCAL_TOKEN=***" + "\n", encoding="utf-8")
+    before = env_file.read_text(encoding="utf-8")
+    result = _run_bridge_env_write(tmp_path, {"TAOS_LOCAL_TOKEN": ""})
+    assert result.returncode != 0, (
+        "install_kilo.sh wrote bridge.env and exited 0 with TAOS_LOCAL_TOKEN "
+        "empty; an empty token truncates the credential to nothing"
+    )
+    assert env_file.read_text(encoding="utf-8") == before, (
+        "an existing bridge.env was overwritten/truncated on the empty-token path"
+    )
+
+
+def test_bridge_env_write_writes_exact_token_line(tmp_path):
+    """A set token writes the exact TAOS_LOCAL_TOKEN=<value> line (green path)."""
+    result = _run_bridge_env_write(
+        tmp_path,
+        {
+            "TAOS_LOCAL_TOKEN": _TOK,
+            "TAOS_AGENT_TOKEN": _REG,
+            "TAOS_AGENT_CANONICAL_ID": "agent-1",
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    env_file = tmp_path / "root" / ".config" / "taos" / "bridge.env"
+    assert env_file.exists(), "bridge.env not written on the happy path"
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    assert "TAOS_LOCAL_TOKEN=" + _TOK in lines, lines
+    assert "TAOS_AGENT_CANONICAL_ID=agent-1" in lines, lines
+    mode = stat.S_IMODE(env_file.stat().st_mode)
+    assert mode == 0o600, oct(mode)

@@ -93,8 +93,12 @@ if [ -d /tmp/kilo_bridge ]; then
     # The bridge unit reads the bus identity (registry token, canonical id)
     # and the local API token from a 0600 env file, never from the unit
     # file: Environment= lines are world-readable via `systemctl cat`.
-    # Missing values are fine: the gate then reports no_credentials and the
-    # bridge stays offline with a status. The token is never echoed or logged.
+    # TAOS_LOCAL_TOKEN is REQUIRED: the old unit-file form enforced it with
+    # ${TAOS_LOCAL_TOKEN:?...}; moving it into bridge.env must not drop that
+    # guard, or an unset/empty token would silently write an empty credential
+    # and exit 0. :? rejects unset AND empty, and set -e aborts before the
+    # write, so an existing bridge.env is never truncated.
+    : "${TAOS_LOCAL_TOKEN:?TAOS_LOCAL_TOKEN required}"
     log "writing the bridge identity env file (0600)"
     install -d -m 700 /root/.config/taos
     (umask 077
