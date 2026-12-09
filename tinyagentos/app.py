@@ -2282,7 +2282,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # read(cap + 1) is too late to stop the spooling.
     from tinyagentos.middleware.upload_body_limit import UploadBodyLimitMiddleware
     app.add_middleware(UploadBodyLimitMiddleware)
-
+    from tinyagentos.middleware.drain import wire_drain; wire_drain(app)
     # _background_tasks collects all fire-and-forget asyncio.Task handles so
     # they can be cancelled on shutdown and exceptions can be logged.
     # _startup_complete is NOT set here — the lifespan arms the guard (False)

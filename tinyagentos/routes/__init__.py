@@ -16,7 +16,7 @@ def register_all_routers(app):
 
     from tinyagentos.routes.system import router as system_router
     app.include_router(system_router, dependencies=_csrf)
-
+    from tinyagentos.routes.drain import router as drain_router; app.include_router(drain_router, dependencies=_csrf)
     from tinyagentos.routes.offline_model import router as offline_model_router
     app.include_router(offline_model_router, dependencies=_csrf)
 
