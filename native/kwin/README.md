@@ -11,7 +11,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
-| `grants/` | what KWin needs to find installed apps and their permissions: the minimal application menu, the Spectacle definitions and defaults |
+| `grants/` | what KWin needs to find installed apps and their permissions: the minimal application menu, the Spectacle definitions and defaults, and `distribution-deps.list`: the programs the distribution provides that a grant may Exec while the bundle does not ship them (Spectacle, installed by the session package and the netinst first boot). `check-static.sh` accepts a grant whose program is in that list even when the install root does not have it; anything neither shipped nor declared still fails |
 | `wallpaper/` | the wallpaper launcher for the "desktop" layer |
 | `swaybg/` | recipe, patch and licence of the wallpaper layer binary. The binary is never committed: `swaybg/build.sh` builds it |
 | `manifest/` | `host-listing.tsv`: the read-only listing (mode, sha256, link targets) of the hand-placed tree; `deliberate-differences.tsv`: every way the repo install differs, with the reason |

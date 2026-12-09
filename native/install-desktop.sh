@@ -216,7 +216,7 @@ if [ -n "$qt_prefix" ]; then
     # libraries the plugins and QML plug-ins need beyond the binaries' own
     for f in $(find "$rt/qt/plugins" "$rt/qt/qml" -name '*.so'); do
         env -u LD_LIBRARY_PATH LD_LIBRARY_PATH="$qt_prefix/lib${ls_prefix:+:$ls_prefix/lib/x86_64-linux-gnu}" ldd "$f" 2>/dev/null | awk '/=>/ {print $3}' | while read -r l; do
-            case $l in "$qt_prefix"/lib/*|"${ls_prefix:-/nonexistent}"/*) cp -aLn "$l" "$rt/qt/lib/" ;; esac
+            case $l in "$qt_prefix"/lib/*|"${ls_prefix:-/nonexistent}"/*) cp -aL --update=none "$l" "$rt/qt/lib/" ;; esac
         done
     done
     # a plugin whose own libraries are not part of this runtime is not part of it either (it could never load)

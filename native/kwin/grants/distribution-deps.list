@@ -1,0 +1,16 @@
+# native/kwin/grants/distribution-deps.list
+#
+# Programs the distribution provides that a grant may Exec but the taOS bundle
+# does NOT ship. A grant whose Exec names one of these is accepted by
+# check-static.sh WITHOUT the program existing in the install root, because the
+# program arrives from Debian on the target machine, not from the bundle:
+#   - kde-spectacle (the Spectacle screenshot utility, /usr/bin/spectacle) is
+#     a dependency of the taos-desktop-session Debian package and is installed
+#     by the taOS desktop session setup; the netinst first boot installs it.
+#     The bundle carries the KWin bridge that REFUSES a locked session instead
+#     of calling Spectacle, so the bundle never ships the Spectacle binary.
+#
+# One absolute path per line; '#' starts a comment; blank lines are ignored.
+# Anything a grant Execs that is neither in the bundle nor declared here still
+# fails the check.
+/usr/bin/spectacle
