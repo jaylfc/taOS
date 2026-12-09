@@ -29,9 +29,31 @@ key_before_any_group_is_refused() {
     printf 'Stray=1\n[Windows]\nA=1\n' >"$t/kwin/profiles/desktop/kxkbrc"
     "$CHECK" --root "$r" --tree "$t/kwin" --installer "$KWIN_DIR/../install-desktop.sh"; local rc=$?; rm -rf "$r" "$t"; [ "$rc" -ne 0 ]
 }
-missing_grant_program_is_refused() {
+# A grant whose program the distribution provides (declared in
+# grants/distribution-deps.list) need not exist in the staging root: KWin and
+# Spectacle come from Debian on the target, not from the bundle. This is the
+# exact refusal the native-bundle job hit (run 48319074659): the staging root
+# has no /usr/bin/spectacle, and the check must accept the grant anyway.
+declared_grant_program_need_not_exist_in_root() {
     local r; r=$(scratch); mkdir -p "$r/usr/bin"   # no spectacle in this root
-    "$CHECK" --root "$r"; local rc=$?; rm -rf "$r"; [ "$rc" -ne 0 ]
+    "$CHECK" --root "$r"; local rc=$?; rm -rf "$r"; [ "$rc" -eq 0 ]
+}
+# A program neither shipped in the bundle nor declared is still refused, even
+# when a declared list exists: the list's CONTENT is what vouches, not its
+# presence. Guards against a "list exists, skip the check" implementation.
+undeclared_program_is_refused_when_a_list_exists() {
+    local r t out; r=$(scratch); t=$(tree_copy); mkdir -p "$r/usr/bin"
+    printf '[Desktop Entry]\nName=x\nType=Application\nExec=/usr/bin/taos-no-such-grant\nX-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1\n' >"$t/kwin/grants/x.desktop"
+    out=$("$CHECK" --root "$r" --tree "$t/kwin" --installer "$KWIN_DIR/../install-desktop.sh" 2>&1); local rc=$?
+    rm -rf "$r" "$t"
+    [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'taos-no-such-grant'
+}
+# A grant whose Exec is not an absolute path is still refused.
+non_absolute_grant_exec_is_refused() {
+    local r t; r=$(scratch); fake_root "$r"; t=$(tree_copy)
+    printf '[Desktop Entry]\nName=x\nType=Application\nExec=spectacle\nX-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1\n' >"$t/kwin/grants/x.desktop"
+    "$CHECK" --root "$r" --tree "$t/kwin" --installer "$KWIN_DIR/../install-desktop.sh"; local rc=$?
+    rm -rf "$r" "$t"; [ "$rc" -ne 0 ]
 }
 unknown_shell_component_is_refused() {
     local r t; r=$(scratch); fake_root "$r"; t=$(tree_copy)
@@ -53,7 +75,9 @@ touches_nothing() {
 check real_tree_passes real_tree_passes
 check duplicate_key_is_refused duplicate_key_is_refused
 check key_before_any_group_is_refused key_before_any_group_is_refused
-check missing_grant_program_is_refused missing_grant_program_is_refused
+check declared_grant_program_need_not_exist_in_root declared_grant_program_need_not_exist_in_root
+check undeclared_program_is_refused_when_a_list_exists undeclared_program_is_refused_when_a_list_exists
+check non_absolute_grant_exec_is_refused non_absolute_grant_exec_is_refused
 check unknown_shell_component_is_refused unknown_shell_component_is_refused
 check layout_file_missing_from_tree_is_refused layout_file_missing_from_tree_is_refused
 check touches_nothing touches_nothing
