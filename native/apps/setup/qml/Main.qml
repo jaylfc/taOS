@@ -23,6 +23,16 @@ TaosWindow {
     palette.text: TaosStyle.text
     palette.base: TaosStyle.surface
 
+    // ---- fullscreen (fix round item 3): the session launches taos-setup --fullscreen at first graphical login.
+    //      This property drives the window visibility; the test (tst_setup.cpp) asserts the state change.
+    property bool fullscreen: false
+    onFullscreenChanged: {
+        if (fullscreen)
+            win.visibility = Window.FullScreen
+        else
+            win.visibility = Window.AutomaticVisibility
+    }
+
     // ---- controller state ----------------------------------------------------------
     property string page: "role"            // role | join | account | done
     property string role: ""               // controller | join (chosen on the role page)
@@ -63,7 +73,12 @@ TaosWindow {
         })
     }
 
-    Component.onCompleted: win.refresh()
+    Component.onCompleted: {
+        win.refresh()
+        // Fix round item 3: the session launches taos-setup --fullscreen; read it from argv.
+        if (Qt.application.arguments.includes("--fullscreen"))
+            win.fullscreen = true
+    }
 
     // ---- layout ---------------------------------------------------------------------
     ColumnLayout {

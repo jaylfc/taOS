@@ -78,5 +78,21 @@ int main(int argc, char *argv[])
     setPage(QStringLiteral("done"));
     shot(QStringLiteral("done-phone"), 480, 700);
 
+    // 9. Fullscreen: the session launches taos-setup with --fullscreen at first
+    //    graphical login (fix round item 3). The QML property `fullscreen` drives
+    //    the window visibility; the test sets it and asserts the window state.
+    w->setProperty("fullscreen", true);
+    QTest::qWait(150);
+    if (w->visibility() != QWindow::FullScreen) {
+        qWarning("FAIL - fullscreen property does not set Window.FullScreen visibility");
+        ++failures;
+    }
+    w->setProperty("fullscreen", false);
+    QTest::qWait(150);
+    if (w->visibility() == QWindow::FullScreen) {
+        qWarning("FAIL - clearing fullscreen does not restore AutomaticVisibility");
+        ++failures;
+    }
+
     return failures ? 2 : 0;
 }
