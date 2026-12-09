@@ -325,11 +325,16 @@ completion flag stays the existing `.setup_complete` marker):
   `{"mode": "controller"}` (the first install is the controller) or
   `{"mode": "join"}` (join an existing taOS). Anything else is a 400.
 - `POST /api/setup/first-run/join` - Step 2b: pair against an existing
-  controller. Body `{"host": "...", "port": N}` or `{"address": "host[:port]"}`.
-  The port must be in the safe range 30000-32767 (400 otherwise) and the target
-  must be reachable (424 when it is not). The actual PIN pairing rides the
-  existing cluster pairing (announce/claim); this route records the target and
-  reports reachability.
+  controller. Body `{"host": "...", "port": N}`, `{"address": "host[:port]"}`, or
+  `{"url": "http://host:port"}` (what the Setup app's discovery sends). The port
+  must be in the safe range 30000-32767 (400 otherwise) and the target must be
+  reachable (424 when it is not). The actual PIN pairing rides the existing
+  cluster pairing (announce/claim); this route records the target and reports
+  reachability.
+- `GET /api/setup/first-run/discover` - Step 2b: browse the LAN (mDNS
+  `_http._tcp.local.`, filtered to taOS controller instance names) for other
+  controllers to join, and return `{"controllers": [...]}`. Best-effort: a
+  network with no zeroconf answers an empty list, never an error.
 - `POST /api/setup/first-run/complete` - finish. For a controller machine:
   `{"username", "password", "machine_name"}` creates the local owner account on
   THIS controller (password >= 8 chars, 400 otherwise), records the machine name

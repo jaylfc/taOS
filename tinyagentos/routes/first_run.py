@@ -42,6 +42,13 @@ SAFE_PORT_MAX = 32767
 
 _VALID_MODES = ("controller", "join")
 
+# The mDNS service type the controller publisher advertises (mdns_publisher.py)
+# and the instance-name shape a taOS controller takes (taos or taos-xxxx, per
+# _HOSTNAME_PATTERN in mdns_publisher.py). Discovery browses the published type
+# and keeps only the taOS instances.
+_DISCOVERY_SERVICE_TYPE = "_http._tcp.local."
+_DISCOVERY_TIMEOUT_S = 3.0
+
 
 def _data_dir(request: Request):
     return request.app.state.data_dir
@@ -75,6 +82,72 @@ def _reachable(host: str, port: int, timeout: float = 2.0) -> bool:
         return False
 
 
+def _is_taos_instance(name: str) -> bool:
+    """True for a taOS controller instance name (taos or taos-xxxx, per the
+    publisher's _HOSTNAME_PATTERN). Anything else on the LAN is ignored."""
+    import re
+    return bool(re.match(r"^taos(-[a-z0-9]{4})?$", name.split(".")[0].lower()))
+
+
+async def _browse_controllers(timeout: float = _DISCOVERY_TIMEOUT_S) -> list:
+    """Browse the LAN for taOS controllers over mDNS.
+
+    Returns a list of {name, host, port, taos} dicts, one per taOS instance
+    found. Never raises: a host with no multicast, no zeroconf, or nothing to
+    find gets an empty list (the Setup app then falls back to the advanced
+    address field). The browse is bounded by `timeout` so a dead network does
+    not hang the route.
+    """
+    try:
+        import asyncio
+        from zeroconf.asyncio import AsyncZeroconf, AsyncServiceBrowser
+    except ImportError:
+        return []
+
+    found: list = []
+
+    class _Listener:
+        def add_service(self, zc, type_, name):
+            info = zc.get_service_info(type_, name)
+            if info is None:
+                return
+            instance = name.split(".")[0]
+            if not _is_taos_instance(instance):
+                return
+            try:
+                host = info.server or (info.parsed_server or "")
+            except Exception:
+                host = ""
+            found.append({
+                "name": instance,
+                "host": host,
+                "port": info.port,
+                "taos": True,
+            })
+
+        def remove_service(self, zc, type_, name):
+            pass
+
+        def update_service(self, zc, type_, name):
+            pass
+
+    azc = None
+    try:
+        azc = AsyncZeroconf()
+        browser = AsyncServiceBrowser(azc.zeroconf, _DISCOVERY_SERVICE_TYPE, _Listener())
+        await asyncio.sleep(timeout)
+        browser.cancel()
+    except Exception:
+        pass
+    finally:
+        if azc is not None:
+            try:
+                await azc.async_close()
+            except Exception:
+                pass
+    return found
+
+
 @router.get("/api/setup/first-run")
 async def first_run_state(request: Request):
     """Current first-run state: the Step 1 choice, completion, machine name."""
@@ -85,6 +158,22 @@ async def first_run_state(request: Request):
         "mode": state["mode"],
         "machine_name": state["machine_name"],
         "joined_host": state["joined_host"],
+        "safe_port_range": [SAFE_PORT_MIN, SAFE_PORT_MAX],
+    })
+
+
+@router.get("/api/setup/first-run/discover")
+async def first_run_discover(request: Request):
+    """Step 2b: controllers found on the LAN through mDNS (design: 'Find a
+    controller: show controllers found on the LAN through mDNS (#4567)').
+
+    The browse is bounded; a host with no multicast or nothing to find gets an
+    empty list and the Setup app falls back to the advanced address field. The
+    safe port range travels with the answer so the app can validate a pick.
+    """
+    controllers = await _browse_controllers()
+    return JSONResponse({
+        "controllers": controllers,
         "safe_port_range": [SAFE_PORT_MIN, SAFE_PORT_MAX],
     })
 
@@ -126,6 +215,13 @@ async def first_run_join(request: Request):
         parsed = urlparse(f"//{address}")
         host = parsed.hostname or ""
         port = parsed.port
+    # a full url (http://host:port), which is what the Setup app sends when it
+    # picks a discovered controller or types an address with a scheme
+    if not host and (body.get("url") or "").strip():
+        parsed = urlparse(body["url"].strip())
+        host = parsed.hostname or ""
+        if parsed.port is not None:
+            port = parsed.port
     if not host:
         return JSONResponse({"error": "host is required"}, status_code=400)
     if port is None:

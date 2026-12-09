@@ -207,6 +207,19 @@ core, so its built RUNPATH is short), the script falls back to `patchelf --set-r
 `kwin-component` jobs install it); without it the script fails loudly rather than leaving a file pointing into a build
 directory.
 
+## taOS Setup (the first-run wizard)
+
+`native/apps/setup/` is the taOS Setup app: the first-run wizard a person (or an
+agent on their behalf) runs once to decide what the machine is. It is a pure QML
+app over the controller's `/api/setup/first-run/...` routes
+(`tinyagentos/routes/first_run.py`); it keeps no state of its own. Four pages:
+role (a new controller, or a join), connect (the peer URL and PIN), account (the
+owner), and done. The window is responsive: a step rail on desktop, a step row on
+phone width. The desktop entry is `my.taos.setup.desktop`; the binary is
+`taos-setup`. First boot leaves the controller disabled until setup decides (see
+`distro/iso/taos-firstboot.sh`), so the wizard is the only way the controller
+starts on a fresh machine.
+
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)
 
 Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):

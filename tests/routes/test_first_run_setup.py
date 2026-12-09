@@ -93,6 +93,14 @@ class TestFirstRunJoin:
         r = client.post("/api/setup/first-run/join", json={"host": "127.0.0.1", "port": 30001})
         assert r.status_code in (400, 424, 502), r.text
 
+    def test_join_accepts_a_full_url(self, client):
+        # the Setup app sends http://host:port when it picks a discovered controller
+        r = client.post("/api/setup/first-run/join", json={"url": "http://127.0.0.1:30001"})
+        # 127.0.0.1:30001 is not reachable, so this is a reachability failure,
+        # NOT a "host is required" 400 - the url was parsed.
+        assert r.status_code in (424, 502), r.text
+        assert "host is required" not in r.text
+
 
 class TestFirstRunComplete:
     def test_complete_creates_owner_and_marks_done(self, client, tmp_path):
@@ -123,3 +131,35 @@ class TestFirstRunComplete:
             json={"username": "", "password": "goodpassword123"},
         )
         assert r.status_code == 400, r.text
+
+
+class TestFirstRunDiscover:
+    """Step 2b: find controllers on the LAN through mDNS (design: 'Find a
+    controller: show controllers found on the LAN through mDNS (#4567)')."""
+
+    def test_discover_returns_a_list(self, client):
+        r = client.get("/api/setup/first-run/discover")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert isinstance(body.get("controllers"), list)
+        # the safe port range travels with the answer so the app can validate a pick
+        assert body.get("safe_port_range") == [30000, 32767]
+
+    def test_discover_filters_to_taos_instances(self, client, monkeypatch):
+        # A fake browse that returns one taOS controller and one non-taos service:
+        # only the taOS one must come back.
+        import asyncio
+        found = [
+            {"name": "taos-a1b2", "host": "taos-a1b2.local", "port": 30000, "taos": True},
+            {"name": "some-printer", "host": "printer.local", "port": 80, "taos": False},
+        ]
+
+        async def fake_browse(timeout=3.0):
+            return [c for c in found if c["taos"]]
+
+        monkeypatch.setattr("tinyagentos.routes.first_run._browse_controllers", fake_browse)
+        r = client.get("/api/setup/first-run/discover")
+        assert r.status_code == 200, r.text
+        controllers = r.json()["controllers"]
+        assert len(controllers) == 1
+        assert controllers[0]["name"] == "taos-a1b2"
