@@ -299,7 +299,9 @@ class TestFirstBootScript:
         )
 
     def _run_firstboot_with_controller(self, tmp_path, manifest_sha="b6011513cc65deadbeef0123456789abcdef01",
-                                        controller_exit_code=0, **kwargs):
+                                        controller_exit_code=0, real_git=False,
+                                        installer_inspect=False, controller_dir=None,
+                                        repo_url=None, **kwargs):
         """Run taos-firstboot.sh with the controller-install network path stubbed.
 
         The lead (msg 10059) requires first boot to install the controller with the
@@ -309,6 +311,15 @@ class TestFirstBootScript:
         harness stubs the GitHub release API (manifest.tsv + install-server.sh
         download) and git so the controller-at-manifest-sha flow is exercised without
         the network. It returns the subprocess result plus the captured stub calls.
+
+        Knobs (VM fix round 3, lead msg 10096):
+        * real_git: do NOT stub git, so the real clone/fetch/checkout sequence runs
+          against a local fake repo (the pin test needs real git semantics).
+        * installer_inspect: the fake install-server.sh records the state of
+          TAOS_INSTALL_DIR when IT runs (HEAD sha + detached?), proving the checkout
+          was pinned BEFORE the installer took over.
+        * controller_dir / repo_url: point the controller checkout and the repo
+          clone at tmp paths instead of the defaults.
         """
         stub = tmp_path / "stub-bin"
         stub.mkdir(parents=True, exist_ok=True)
@@ -321,10 +332,23 @@ class TestFirstBootScript:
             "# version\t0.0.0\n"
         )
         (stub / "manifest.tsv").write_text(manifest)
-        # a fake install-server.sh that records its env and exits with the chosen code
+        # a fake install-server.sh that records its env and exits with the chosen code.
+        # With installer_inspect=True it ALSO records the state of TAOS_INSTALL_DIR when
+        # IT runs (HEAD sha + whether HEAD is detached), so a test can prove first boot
+        # pinned the checkout to the manifest sha BEFORE the installer took over (VM fix
+        # round 3, lead msg 10096: install-server.sh's FRESH path `git clone --branch
+        # <sha>` fails for a sha; the pin must land via the UPDATE path).
         fake_installer = stub / "install-server.sh"
+        _inspect = (
+            'if [[ -n "${TAOS_STUB_INSPECT_DIR:-}" && -d "$TAOS_STUB_INSPECT_DIR/.git" ]]; then\n'
+            '    _h=$(git -C "$TAOS_STUB_INSPECT_DIR" rev-parse HEAD 2>/dev/null || echo none)\n'
+            '    _d=branch; git -C "$TAOS_STUB_INSPECT_DIR" symbolic-ref -q HEAD >/dev/null 2>&1 || _d=detached\n'
+            '    echo "INSTALLER_SEES HEAD=$_h $_d" >> "' + str(calls) + '"\n'
+            "fi\n"
+        ) if installer_inspect else ""
         fake_installer.write_text(
             "#!/bin/bash\n"
+            + _inspect +
             'echo "INSTALL_SERVER_RAN TAOS_BRANCH=${TAOS_BRANCH:-} TAOS_INSTALL_DIR=${TAOS_INSTALL_DIR:-} '
             'TAOS_DESKTOP=${TAOS_DESKTOP:-}" >> "' + str(calls) + '"\n'
             "exit " + str(controller_exit_code) + "\n"
@@ -383,17 +407,20 @@ class TestFirstBootScript:
         curl.chmod(0o755)
 
         # a git stub that records fetch/reset/checkout and lands the pinned sha, so the
-        # "controller is at the manifest commit" verification passes.
-        git = stub / "git"
-        git.write_text(
-            "#!/bin/bash\n"
-            'echo "GIT $*" >> "' + str(calls) + '"\n'
-            'args="$*"\n'
-            'if [[ "$args" == *"rev-parse HEAD"* ]]; then echo "' + manifest_sha + '"; exit 0; fi\n'
-            'if [[ "$args" == *"cat-file -e"* ]]; then exit 0; fi\n'
-            'exit 0\n'
-        )
-        git.chmod(0o755)
+        # "controller is at the manifest commit" verification passes. With real_git=True
+        # (VM fix round 3, lead msg 10096) the stub is NOT written, so the real git runs
+        # against a local fake repo.
+        if not real_git:
+            git = stub / "git"
+            git.write_text(
+                "#!/bin/bash\n"
+                'echo "GIT $*" >> "' + str(calls) + '"\n'
+                'args="$*"\n'
+                'if [[ "$args" == *"rev-parse HEAD"* ]]; then echo "' + manifest_sha + '"; exit 0; fi\n'
+                'if [[ "$args" == *"cat-file -e"* ]]; then exit 0; fi\n'
+                "exit 0\n"
+            )
+            git.chmod(0o755)
 
         # fake systemctl that records calls (enable/start/disable/daemon-reload)
         systemctl = stub / "systemctl"
@@ -416,6 +443,15 @@ class TestFirstBootScript:
         env["PATH"] = f"{stub}:{env['PATH']}"
         env["TAOS_FIRSTBOOT_ROOT"] = str(tmp_path)
         env["TAOS_DESKTOP"] = "local"
+        # VM fix round 3 knobs (lead msg 10096): point the controller checkout and
+        # the repo clone at tmp paths, and let the fake installer inspect the
+        # checkout state when IT runs.
+        if controller_dir is not None:
+            env["TAOS_CONTROLLER_INSTALL_DIR"] = str(controller_dir)
+        if repo_url is not None:
+            env["TAOS_CONTROLLER_REPO_URL"] = str(repo_url)
+        if installer_inspect and controller_dir is not None:
+            env["TAOS_STUB_INSPECT_DIR"] = str(controller_dir)
         # the controller-install network path is exercised here (manifest + installer),
         # so do NOT set TAOS_FIRSTBOOT_SKIP_NETWORK; the bundle step stays stubbed via
         # TAOS_FIRSTBOOT_BUNDLE being unset + the curl stub serving nothing for it.
@@ -493,6 +529,71 @@ class TestFirstBootScript:
         assert manifest_pos < controller_pos, (
             "the manifest (which records the bundle's build commit) must be read BEFORE "
             "the controller install, so both land at the same commit:\n" + calls
+        )
+
+    def test_controller_checkout_pinned_before_installer_runs(self, tmp_path):
+        """First boot pins the controller checkout to the manifest sha BEFORE running
+        install-server.sh, using clone + checkout --detach (VM fix round 3, msg 10096).
+
+        The VM run 4 blocker: install-server.sh's FRESH path runs `git clone --branch
+        $TAOS_BRANCH`; with TAOS_BRANCH=<sha> git fails ("Remote branch <sha> not found"),
+        because `clone --branch` needs a ref, not a sha. The sha pin only works on the
+        UPDATE path (fetch --depth 1 origin <sha> + reset --hard FETCH_HEAD). The fix the
+        lead prescribed: FIRST BOOT clones the repo and `checkout --detach <sha>` (fetching
+        the sha if it is not on a branch head), THEN runs install-server.sh so it takes the
+        UPDATE path pinned to that sha. This test builds a local fake repo where the
+        manifest sha is an ANCESTOR commit (NOT a branch head), runs first boot against it
+        with real git, and asserts the installer sees a checkout already at that sha.
+        """
+        # Build a local fake repo with a commit that is NOT a branch head (the bundle
+        # sha is an ancestor; main has moved on). `git clone --branch <sha>` fails on
+        # this; `fetch --depth 1 origin <sha>` + `checkout --detach <sha>` succeeds.
+        repo_dir = tmp_path / "fake-repo.git"
+        repo_dir.mkdir(parents=True)
+
+        def git(*args, cwd):
+            return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True)
+
+        git("init", "-b", "main", ".", cwd=repo_dir)
+        git("config", "user.email", "test@taos", cwd=repo_dir)
+        git("config", "user.name", "taos test", cwd=repo_dir)
+        # first commit (ancestor -- this is the bundle sha the manifest will name)
+        (repo_dir / "anchor.txt").write_text("anchor\n")
+        git("add", "anchor.txt", cwd=repo_dir)
+        git("commit", "-m", "anchor commit", cwd=repo_dir)
+        bundle_sha = git("rev-parse", "HEAD", cwd=repo_dir).stdout.strip()
+        # a later commit so main's head != bundle_sha (the sha is not a branch head)
+        (repo_dir / "later.txt").write_text("later\n")
+        git("add", "later.txt", cwd=repo_dir)
+        git("commit", "-m", "later commit", cwd=repo_dir)
+        main_head = git("rev-parse", "main", cwd=repo_dir).stdout.strip()
+        assert bundle_sha != main_head, "the fake repo must have main move past the bundle sha"
+
+        controller_dir = tmp_path / "opt" / "tinyagentos"
+        result = self._run_firstboot_with_controller(
+            tmp_path,
+            manifest_sha=bundle_sha,
+            real_git=True,
+            installer_inspect=True,
+            controller_dir=controller_dir,
+            repo_url=str(repo_dir),
+        )
+        calls = result.stub_calls
+        # (The bundle step in Step 2 fails in this stub harness -- the stub serves the
+        # manifest as the "bundle", so its sha256 check dies -- exactly as in the other
+        # controller tests, which likewise do not assert a zero exit. The controller pin
+        # is Step 1 and completes before that, so the assertions below are the signal.)
+        # the checkout must be at the bundle sha and DETACHED (not on a branch) when the
+        # installer runs -- proving first boot pinned it, not the installer's FRESH path
+        assert "INSTALLER_SEES HEAD=" + bundle_sha + " detached" in calls, (
+            "the installer must see a checkout already at the manifest sha, detached, "
+            "when it runs (first boot pinned it via clone + checkout --detach):\n" + calls
+        )
+        # and the final verification must confirm the same sha (the verification log
+        # goes to stdout/LOG_FILE, not the stub-calls log)
+        assert "Controller verified at the bundle commit " + bundle_sha in result.stdout, (
+            "first boot must verify the controller landed at the bundle commit:\n"
+            + result.stdout + "\n" + calls
         )
 
     def test_setup_mode_dropin_installed_before_controller_install(self, tmp_path):

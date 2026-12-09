@@ -189,17 +189,55 @@ EOF
 $SYSTEMCTL_CMD daemon-reload 2>&1 | tee -a "$LOG_FILE" || true
 
 if [[ "${TAOS_FIRSTBOOT_SKIP_NETWORK:-0}" != "1" ]]; then
-    # Install the controller at the bundle commit. install-server.sh clones TAOS_BRANCH and
-    # (on a re-run) resets to FETCH_HEAD; we pin the exact commit by passing it as
-    # TAOS_BRANCH, which git resolves for fetch even though `clone --branch` needs a ref.
+    # Install the controller at the bundle commit (lead msg 10096, VM run 4 blocker).
+    # scripts/install-server.sh's FRESH path runs `git clone --branch $TAOS_BRANCH`,
+    # and `clone --branch` needs a REF, not a sha -- with TAOS_BRANCH=<sha> git fails
+    # ("Remote branch <sha> not found"). The sha pin only works on the installer's
+    # UPDATE path (fetch --depth 1 origin <sha> + reset --hard FETCH_HEAD). So FIRST
+    # BOOT pins the checkout itself: clone the repo into the install dir and
+    # `checkout --detach <sha>` (fetching the sha if it is not reachable from a
+    # branch head), then run install-server.sh, which finds .git present and takes
+    # the UPDATE path pinned to the same sha. The "checkout landed at sha" check
+    # below then confirms the lockstep.
     # TAOS_SKIP_QMD=1: a fresh desktop VM has no model backend and qmd is out of scope here.
+    CONTROLLER_REPO_URL="${TAOS_CONTROLLER_REPO_URL:-https://github.com/${TAOS_REPO}.git}"
+    if [[ -d "${CONTROLLER_INSTALL_DIR}/.git" ]]; then
+        log "Controller checkout already present at $CONTROLLER_INSTALL_DIR; re-pinning to $BUNDLE_GIT_SHA..."
+        if ! git -C "$CONTROLLER_INSTALL_DIR" cat-file -e "${BUNDLE_GIT_SHA}^{commit}" 2>/dev/null; then
+            git -C "$CONTROLLER_INSTALL_DIR" fetch --depth 1 origin "$BUNDLE_GIT_SHA" 2>&1 | tee -a "$LOG_FILE" \
+                || die "could not fetch the bundle commit $BUNDLE_GIT_SHA into the existing controller checkout at $CONTROLLER_INSTALL_DIR"
+        fi
+    else
+        if [[ -e "$CONTROLLER_INSTALL_DIR" ]]; then
+            die "$CONTROLLER_INSTALL_DIR exists but is not a git checkout; refusing to clobber it"
+        fi
+        log "Cloning $CONTROLLER_REPO_URL into $CONTROLLER_INSTALL_DIR..."
+        mkdir -p "$(dirname "$CONTROLLER_INSTALL_DIR")"
+        git clone "$CONTROLLER_REPO_URL" "$CONTROLLER_INSTALL_DIR" 2>&1 | tee -a "$LOG_FILE" \
+            || die "could not clone $CONTROLLER_REPO_URL into $CONTROLLER_INSTALL_DIR"
+        if ! git -C "$CONTROLLER_INSTALL_DIR" cat-file -e "${BUNDLE_GIT_SHA}^{commit}" 2>/dev/null; then
+            # Not reachable from any branch head (e.g. rebased away after the bundle
+            # was built): fetch that exact commit (lead msg 10096).
+            log "Bundle commit $BUNDLE_GIT_SHA is not on a branch head; fetching it directly..."
+            git -C "$CONTROLLER_INSTALL_DIR" fetch --depth 1 origin "$BUNDLE_GIT_SHA" 2>&1 | tee -a "$LOG_FILE" \
+                || die "could not fetch the bundle commit $BUNDLE_GIT_SHA from $CONTROLLER_REPO_URL"
+        fi
+    fi
+    log "Checking out the controller at the bundle commit $BUNDLE_GIT_SHA (detached)..."
+    git -C "$CONTROLLER_INSTALL_DIR" checkout --detach "$BUNDLE_GIT_SHA" 2>&1 | tee -a "$LOG_FILE" \
+        || die "could not check out the bundle commit $BUNDLE_GIT_SHA in $CONTROLLER_INSTALL_DIR"
+
     CONTROLLER_WORKDIR=$(mktemp -d)
     CONTROLLER_INSTALLER="${CONTROLLER_WORKDIR}/install-server.sh"
     if ! download_install_server "$BUNDLE_GIT_SHA" "$CONTROLLER_INSTALLER"; then
         die "could not download scripts/install-server.sh at commit $BUNDLE_GIT_SHA"
     fi
     log "Running scripts/install-server.sh at $BUNDLE_GIT_SHA (install dir $CONTROLLER_INSTALL_DIR)..."
+    # The checkout is already pinned, so install-server.sh takes its UPDATE path
+    # (fetch --depth 1 origin <sha> + reset --hard FETCH_HEAD), which resolves a sha;
+    # its FRESH path (`clone --branch <sha>`) never runs.
     if ! TAOS_BRANCH="$BUNDLE_GIT_SHA" \
+         TAOS_REPO="$CONTROLLER_REPO_URL" \
          TAOS_INSTALL_DIR="$CONTROLLER_INSTALL_DIR" \
          TAOS_SKIP_QMD=1 \
          TAOS_DESKTOP=local \
