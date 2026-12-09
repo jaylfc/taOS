@@ -271,3 +271,103 @@ jobs:
           name: native-screenshots
           path: ${{ runner.temp }}/shots
           if-no-files-found: warn
+
+  # The native desktop bundle (netinst ISO STEP 2): build the shell and the apps against the
+  # Qt 6.12 runtime, install them into a fake root with install-desktop.sh (the /opt/taos
+  # relocatable runtime and the relative RUNPATH come from PR #4634), pack the result with
+  # native/ci/build-native-bundle.sh, and publish it to the rolling native-latest prerelease
+  # (plus the dated asset). The first boot of the netinst ISO downloads native-latest, verifies
+  # the sha256 and unpacks it into /. Runs on push to native and on workflow_dispatch only; it
+  # needs the toolchain cache and contents:write to publish the release.
+  native-bundle:
+    needs: toolchain
+    if: github.event_name == 'push' && github.ref == 'refs/heads/native' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809  # v4.2.4
+        with:
+          path: |
+            ${{ env.QT_ROOT }}
+            ${{ env.LSQT_PREFIX }}
+          key: native-toolchain-${{ hashFiles('native/ci/install-qt.sh', 'native/ci/build-layershell.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809  # v4.2.4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: native-ccache-bundle-${{ github.sha }}
+          restore-keys: native-ccache-bundle-
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config ccache \
+            libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
+            libdbus-1-dev libfontconfig1-dev libfreetype-dev libpulse-dev libgl1 libegl1 libxkbcommon0 libfontconfig1 \
+            libzim-dev zlib1g-dev zstd
+      - name: Rust stable
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the shell and the apps (Qt foundation, apps, activity, settings)
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          echo 'struct wl_fixes;' > "$RUNNER_TEMP/shim.h"
+          common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_PREFIX;$LSQT_PREFIX" \
+                  -DCMAKE_CXX_FLAGS="-include $RUNNER_TEMP/shim.h" -DTAOS_CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cargo-target")
+          cmake -S native/qt -B build-qt "${common[@]}"
+          cmake -S native/shell -B build-shell "${common[@]}"
+          cmake -S native/apps -B build-apps "${common[@]}"
+          cmake -S native/apps/activity -B build-activity "${common[@]}"
+          cmake -S native/apps/settings -B build-settings "${common[@]}"
+          cmake --build build-qt --parallel 4
+          cmake --build build-shell --parallel 4
+          cmake --build build-apps --parallel 4
+          cmake --build build-activity --parallel 4
+          cmake --build build-settings --parallel 4
+      - name: Install into a fake root (the /opt/taos relocatable runtime)
+        run: |
+          stage="$RUNNER_TEMP/staging"
+          mkdir -p "$stage"
+          sh native/install-desktop.sh --root "$stage" \
+            --shell-build build-shell \
+            --apps-build build-apps --apps-build build-activity --apps-build build-settings
+          # the bundle packer reads the staged root and writes the archive, checksum and manifest
+          sh native/ci/build-native-bundle.sh --root "$stage" --out "$RUNNER_TEMP/bundle"
+      - name: Publish to the rolling native-latest prerelease (and keep the dated asset)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bundle="$RUNNER_TEMP/bundle"
+          archive=$(ls "$bundle"/taos-native-*-amd64.tar.zst)
+          dated="$(basename "$archive" .tar.zst)-$(git rev-parse --short HEAD).tar.zst"
+          cp "$archive" "$bundle/$dated"
+          cp "$archive.sha256" "$bundle/$dated.sha256"
+          notes="Auto-built native desktop bundle from ${GITHUB_SHA}. Relocatable /opt/taos runtime (Qt 6.12); the netinst first boot downloads native-latest, verifies the sha256 and unpacks it into /."
+          if gh release view native-latest >/dev/null 2>&1; then
+            gh release upload native-latest "$archive" "$archive.sha256" "$bundle/manifest.tsv" --clobber
+            gh release edit native-latest --notes "$notes"
+          else
+            gh release create native-latest --prerelease \
+              --title "Native desktop bundle (rolling)" --notes "$notes" \
+              "$archive" "$archive.sha256" "$bundle/manifest.tsv"
+          fi
+          # keep the dated asset on a dated prerelease tag so each build stays downloadable
+          dated_tag="native-$(git rev-parse --short HEAD)"
+          if gh release view "$dated_tag" >/dev/null 2>&1; then
+            gh release upload "$dated_tag" "$bundle/$dated" "$bundle/$dated.sha256" --clobber
+          else
+            gh release create "$dated_tag" --prerelease \
+              --title "Native desktop bundle $dated_tag" --notes "$notes" \
+              "$bundle/$dated" "$bundle/$dated.sha256"
+          fi
+      - name: Upload the bundle as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: native-bundle
+          path: |
+            ${{ runner.temp }}/bundle/taos-native-*-amd64.tar.zst
+            ${{ runner.temp }}/bundle/*.sha256
+            ${{ runner.temp }}/bundle/manifest.tsv
+          if-no-files-found: error
