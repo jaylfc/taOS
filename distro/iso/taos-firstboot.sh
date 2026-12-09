@@ -127,6 +127,16 @@ $SYSTEMCTL_CMD enable tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
 $SYSTEMCTL_CMD start tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
 log "Controller started in setup mode (drop-in: ${SETUP_DROPIN_DIR}/10-taos-setup-mode.conf)."
 
+# The first-run setup marker (fix round item 3, lead msg 10052). The native session's
+# gate (taos-shell-session) checks for /var/lib/taos/first-run-pending; when it is
+# present the session launches taos-setup full screen at first graphical login. First
+# boot creates the marker so the gate fires; the first-run complete route removes it
+# (tinyagentos/routes/first_run.py) so the wizard never launches again after setup.
+FIRST_RUN_MARKER="${TAOS_ROOT%/}/var/lib/taos/first-run-pending"
+mkdir -p "$(dirname "$FIRST_RUN_MARKER")"
+: > "$FIRST_RUN_MARKER"
+log "Created first-run marker: $FIRST_RUN_MARKER"
+
 # Step 2: download the native desktop bundle (native-latest), verify the sha256, extract into /.
 # The bundle is the relocatable /opt/taos runtime (Qt shell and apps) published by the
 # native-bundle CI job; unpacking it into / lands /opt/taos and the desktop pieces.
@@ -205,27 +215,47 @@ Exec=/usr/lib/taos-desktop/taos-session
 Type=Application
 DesktopNames=taOS
 EOF
-    # The session script: starts the taOS shell pieces under KWin. The native bundle installs the
-    # shell and apps under /opt/taos; this session brings them up on KWin.
+    # The session script: starts KWin as the Wayland compositor. The native bundle installs the
+    # shell and apps under /opt/taos. KWin runs with --exit-with-session pointing at the inner
+    # launcher: KWin starts the launcher once the Wayland server is up, and exits when the
+    # launcher exits (the same mechanism the native KWin session uses; kwin_wayland has no
+    # --taos-shell option).
     local session_bin="${TAOS_ROOT%/}/usr/lib/taos-desktop"
     mkdir -p "$session_bin"
     cat > "${session_bin}/taos-session" <<'EOF'
 #!/bin/sh
-# taOS desktop session: the taOS shell pieces under KWin (Wayland).
+# taOS desktop session: KWin as the Wayland compositor, the inner launcher once it is up.
 set -eu
 # the native bundle's shell env (PATH, Qt runtime, the shell pieces) if present
 [ -f /etc/taos/shell.env ] && . /etc/taos/shell.env
-# KWin as the Wayland compositor hosting the taOS shell
-exec kwin-wayland --taos-shell
+# KWin hosts the taOS shell; --exit-with-session runs the inner launcher after the Wayland
+# server is up and exits when the launcher exits.
+exec kwin_wayland --socket wayland-1 --xwayland \
+    --exit-with-session /usr/lib/taos-desktop/taos-session-inner
 EOF
     chmod 0755 "${session_bin}/taos-session"
+    # The post-compositor launcher (fix round item 3, lead msg 10052): runs after KWin is up.
+    # While first-run isn't complete (the marker created by taos-firstboot.sh, removed by the
+    # first-run complete route) it starts the Setup wizard full screen, so the person sees it
+    # at the first graphical login and never after.
+    cat > "${session_bin}/taos-session-inner" <<'EOF'
+#!/bin/sh
+# taOS session inner: runs after KWin is up (--exit-with-session). First-run autostart only:
+# the Setup wizard opens full screen while first-run is incomplete; the native desktop shell
+# itself is started by the installed session (the ISO's minimal desktop has no shell yet).
+if [ -f /var/lib/taos/first-run-pending ]; then
+    exec taos-setup --fullscreen
+fi
+# first run already complete: nothing to launch on the minimal ISO desktop.
+exit 0
+EOF
+    chmod 0755 "${session_bin}/taos-session-inner"
 }
 
-if [[ "${TAOS_FIRSTBOOT_SKIP_NETWORK:-0}" == "1" ]]; then
-    log "KWin session setup stubbed (TAOS_FIRSTBOOT_SKIP_NETWORK=1)"
-else
-    setup_kwin_session
-fi
+# The session files are local writes (no network): always set them up, even when the
+# network steps are stubbed, so the ISO's desktop session exists whatever the install
+# mode (and so the tests can exercise them).
+setup_kwin_session
 
 log "Installer completed successfully"
 

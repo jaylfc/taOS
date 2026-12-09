@@ -210,6 +210,74 @@ class TestFirstBootScript:
         self._run_firstboot(tmp_path, install_sh_exit_code=0)
         assert dropin.read_text() == first, "the drop-in must be stable across reruns"
 
+    def test_first_boot_creates_first_run_marker(self, tmp_path):
+        """First boot creates the first-run-pending marker so the session launches taos-setup.
+
+        Per the first-run setup design + fix round item 3 (lead msg 10052): the taOS session
+        must launch taos-setup full screen at first graphical login while first-run isn't
+        complete. The marker file /var/lib/taos/first-run-pending is the gate: present = first
+        run incomplete = launch taos-setup; absent = setup done = never launch. First boot
+        creates it; the first-run complete route removes it.
+        """
+        result = self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        assert result.returncode == 0, f"Script failed: {result.stderr}"
+
+        marker = tmp_path / "var" / "lib" / "taos" / "first-run-pending"
+        assert marker.exists(), (
+            "first boot must create the first-run-pending marker so the session "
+            "launches taos-setup at first graphical login:\n" + result.stdout
+        )
+
+    def test_kwin_session_launches_taos_setup_after_compositor(self, tmp_path):
+        """The ISO session launches taos-setup AFTER the compositor is up (fix round item 3).
+
+        The lead (msg 10052) wires the autostart into the session the ISO sets up
+        (taos-firstboot.sh setup_kwin_session). A Wayland client cannot connect before the
+        compositor exists, and `exec kwin-wayland` replaces the session shell, so the wizard
+        must be launched by a post-compositor hook: kwin_wayland --exit-with-session runs the
+        launcher once the Wayland server is up (the same mechanism the native KWin session
+        uses). The launcher (taos-session-inner) checks the first-run marker and starts
+        taos-setup --fullscreen while first-run is incomplete.
+        """
+        result = self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        assert result.returncode == 0, f"Script failed: {result.stderr}"
+
+        session_script = tmp_path / "usr" / "lib" / "taos-desktop" / "taos-session"
+        inner_script = tmp_path / "usr" / "lib" / "taos-desktop" / "taos-session-inner"
+        assert session_script.exists(), (
+            "the ISO session script must be written by setup_kwin_session:\n" + result.stdout
+        )
+        assert inner_script.exists(), (
+            "the ISO session must write a post-compositor launcher (taos-session-inner) "
+            "that --exit-with-session runs once KWin is up:\n" + result.stdout
+        )
+
+        content = session_script.read_text()
+        # The session must start KWin with --exit-with-session pointing at the inner launcher,
+        # not `exec kwin-wayland --taos-shell` (that flag does not exist in kwin_wayland).
+        assert "--exit-with-session" in content, (
+            "the session must start KWin with --exit-with-session so the launcher runs "
+            "after the compositor is up:\n" + content
+        )
+        assert "taos-session-inner" in content, (
+            "the session must point --exit-with-session at the inner launcher:\n" + content
+        )
+        assert "--taos-shell" not in content, (
+            "kwin_wayland has no --taos-shell option; the session must not pass it:\n" + content
+        )
+
+        inner = inner_script.read_text()
+        # The inner launcher checks the first-run marker and starts taos-setup --fullscreen.
+        assert "first-run-pending" in inner, (
+            "the inner launcher must check the first-run marker:\n" + inner
+        )
+        assert "taos-setup" in inner, (
+            "the inner launcher must start taos-setup while first-run is incomplete:\n" + inner
+        )
+        assert "--fullscreen" in inner, (
+            "the inner launcher must start taos-setup full screen:\n" + inner
+        )
+
     def test_failure_exits_nonzero_no_done_marker(self, tmp_path):
         """On failure: exits non-zero and writes no done marker."""
         result = self._run_firstboot(tmp_path, install_sh_exit_code=1)
