@@ -27,6 +27,8 @@ from tinyagentos.llm_gateway.forward import (
 )
 from tinyagentos.llm_gateway.images import has_image_parts, shrink_images
 from tinyagentos.llm_gateway.resolve import TAOS_DEFAULT, find_routes, model_names, routing_table
+from tinyagentos.llm_gateway.usage import record_app_usage
+from tinyagentos.llm_usage.usage import from_openai
 
 PREFIX = "/api/llm/v1"
 OPENAI_PROVIDER = "openai"
@@ -154,7 +156,31 @@ async def chat_completions(request: Request, caller: GatewayCaller = Depends(gat
     principal = caller.caller_id
     if body.get("stream"):
         return await chat_completion_stream(routes, body, principal, state)
-    return JSONResponse(await chat_completion(routes, body, principal, state))
+    data = await chat_completion(routes, body, principal, state)
+    if caller.kind == "app":
+        _record_app_usage(request, caller, route.model_name, data)
+    return JSONResponse(data)
+
+
+def _record_app_usage(
+    request: Request, caller: GatewayCaller, model: str, data: dict,
+) -> None:
+    """Record an app key's completed call as per-app token usage.
+
+    Best-effort: never fails the request. Only app-kind callers reach here.
+    """
+    try:
+        usage = from_openai(data)
+    except Exception:  # noqa: BLE001 - unreadable response: skip accounting
+        return
+    data_dir = getattr(getattr(request, "app", None), "state", None)
+    data_dir = getattr(data_dir, "data_dir", None)
+    if data_dir is None:
+        return
+    record_app_usage(
+        caller.caller_id, model,
+        usage.input_tokens, usage.output_tokens, data_dir=data_dir,
+    )
 
 
 @router.post("/embeddings")

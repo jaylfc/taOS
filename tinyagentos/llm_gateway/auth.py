@@ -18,8 +18,9 @@ Accepted, in order:
   kind "local_token", every model. A deployer-minted per-agent local token is
   REFUSED: it is the agent's controller identity, and granting it every model
   would sidestep the agent's model scope;
-- a gateway key (``sk-taosgw-...``) minted here, bound to an agent id or a
-  node (principal ``node:<id>``) -> kind "agent" / "node", its allowlist;
+- a gateway key (``sk-taosgw-...``) minted here, bound to an agent id, a node
+  (principal ``node:<id>``) or an installing app (its app id) -> kind
+  "agent" / "node" / "app", its allowlist;
 - an agent's LiteLLM key (``sk-taos-...``) -> kind "agent", its allowlist.
   Once the cutover has minted the agent's gateway key from its
   ``agent_keys`` row (same hash, ``key_id`` ``gk_lit_...``) that gateway row
@@ -77,7 +78,7 @@ GATEWAY_KEY_PREFIX = "sk-taosgw-"
 _KEY_BODY_LEN = 43
 GATEWAY_KEY_LEN = len(GATEWAY_KEY_PREFIX) + _KEY_BODY_LEN
 
-_SCOPED_KINDS = frozenset({"agent", "node"})
+_SCOPED_KINDS = frozenset({"agent", "node", "app"})
 # Kinds that carry allowed_models=None (every model), and only they may.
 # ("admin" is no longer issued: it was the master key's kind.)
 ADMIN_KINDS = frozenset({"admin", "session", "local_token"})
@@ -108,7 +109,7 @@ _stores: dict[str, LiteLLMKeyStore] = {}
 @dataclass(frozen=True)
 class GatewayCaller:
     caller_id: str
-    kind: str  # "agent" | "node" | "session" | "local_token" | "admin"
+    kind: str  # "agent" | "node" | "app" | "session" | "local_token" | "admin"
     allowed_models: frozenset[str] | None  # None = every model (admin kinds only)
     key_id: str | None = None
 
@@ -228,9 +229,10 @@ def mint_gateway_key(
 ) -> str:
     """Mint a key bound to ``bound_to``; return the plaintext ONCE.
 
-    ``kind`` is "agent" (``bound_to`` = agent id) or "node" (``bound_to`` =
-    ``node:<id>``; prefer :func:`mint_for_node`). An empty ``allowed_models``
-    mints a key that authenticates but may use no model.
+    ``kind`` is "agent" (``bound_to`` = agent id), "node" (``bound_to`` =
+    ``node:<id>``; prefer :func:`mint_for_node`) or "app" (``bound_to`` = the
+    installing app's id; prefer :func:`mint_for_app`). An empty
+    ``allowed_models`` mints a key that authenticates but may use no model.
     """
     if kind not in _SCOPED_KINDS:
         raise ValueError(f"kind must be one of {sorted(_SCOPED_KINDS)}")
@@ -293,6 +295,31 @@ def mint_for_node(
 
 def revoke_for_node(node_id: str, *, data_dir: str | Path | None = None) -> int:
     return revoke_keys_for(node_principal(node_id), data_dir=data_dir)
+
+
+def mint_for_app(
+    app_id: str,
+    allowed_models: Iterable[str],
+    *,
+    ttl_seconds: float | None = None,
+    data_dir: str | Path | None = None,
+) -> str:
+    """Mint an app-scoped gateway key bound to the installing app ``app_id``.
+
+    Reuses :func:`mint_gateway_key` with kind "app"; the key authenticates and
+    may use exactly the models in ``allowed_models`` (an empty allowlist
+    authenticates but grants no model). Revoke with :func:`revoke_keys_for`
+    bound to the same ``app_id`` (e.g. at uninstall).
+    """
+    if not isinstance(app_id, str) or not app_id:
+        raise ValueError("app_id must be a non-empty string")
+    return mint_gateway_key(
+        bound_to=app_id,
+        kind="app",
+        allowed_models=allowed_models,
+        ttl_seconds=ttl_seconds,
+        data_dir=data_dir,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -460,6 +487,7 @@ __all__ = [
     "configure_gateway_keystore",
     "gateway_caller",
     "mint_for_node",
+    "mint_for_app",
     "mint_gateway_key",
     "node_principal",
     "revoke_for_node",

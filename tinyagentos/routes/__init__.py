@@ -534,6 +534,11 @@ def register_all_routers(app):
     from tinyagentos.llm_gateway.router import mount as mount_llm_gateway
     mount_llm_gateway(app, dependencies=_csrf)
 
+    # App-scoped gateway keys (mint at install, revoke at uninstall): admin-only
+    # operator endpoints with no LiteLLM anywhere in the path.
+    from tinyagentos.routes.llm_gateway_app_keys import router as llm_gateway_app_keys_router
+    app.include_router(llm_gateway_app_keys_router, dependencies=_csrf)
+
     from tinyagentos.routes.agent_model_keys import router as agent_model_keys_router
     app.include_router(agent_model_keys_router, dependencies=_csrf)
 
