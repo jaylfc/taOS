@@ -582,6 +582,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     taos_agent_actions = TaosAgentActionStore(data_dir / "taos_agent_actions.db")
     from tinyagentos.device_store import DeviceStore
     device_store = DeviceStore(data_dir / "devices.db")
+    from tinyagentos.lock_feed_store import LockFeedTokenStore
+    lock_feed_store = LockFeedTokenStore(data_dir / "lock_feed_tokens.db")
     from tinyagentos.device_pair_requests_store import DevicePairRequestsStore
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
@@ -896,6 +898,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             execution_policy_store, shared_docs_store, todo_store,
             coding_session_store, container_request_store, canvas_store,
             desktop_settings, taos_agent_actions, device_store,
+            lock_feed_store,
             device_pair_requests_store, user_memory, installed_apps,
             feedback_store, client_log_store, userspace_apps,
             userspace_data, office_docs, web_sites, song_store, lora_store,
@@ -2065,6 +2068,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await desktop_settings.close()
         await taos_agent_actions.close()
         await device_store.close()
+        await lock_feed_store.close()
         await device_pair_requests_store.close()
         # Close the APNs sender's httpx client (self-created by HttpApnsSender);
         # guarded so the Null sender or a missing attribute is a no-op.
@@ -2396,6 +2400,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.taos_agent_runtime import startup_framework_reconcile
     startup_framework_reconcile(app.state)
     app.state.device_store = device_store
+    app.state.lock_feed_store = lock_feed_store
     app.state.device_pair_requests = device_pair_requests_store
     app.state.apns_sender = apns_sender
     app.state.unifiedpush_sender = unifiedpush_sender

@@ -1210,6 +1210,61 @@ notifications (`task.claimed`, `task.closed`, `task.reopened`,
 `task.unquarantined`) name the task and project the same way, so they go only to
 the project's owner and each admin.
 
+## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
+
+INTERIM SURFACE: Jay's Orange Pi (home controller) agents should appear on the
+phone's lock screen NOW; full cluster sync (P3) is weeks out. The phone's
+session-user feed polls this route on the home controller and writes the
+lock's 0600 JSON. The greeter never calls it. When P3 sync lands, the phone
+feed drops this route and the owner revokes the tokens.
+
+**The route.** `GET /api/cluster/lock-feed` returns EXACTLY these fields and
+nothing else, built through an explicit server-side allowlist (the client never
+filters):
+
+```json
+{
+  "node": "<this controller's display name>",
+  "generated_at": 1796662127.7011507,
+  "agents": [
+    {
+      "id": "agent-id", "name": "Display Name", "emoji": null,
+      "avatar_url": null, "color": "#888888", "status": "online",
+      "node": "<controller name>", "unread": 0
+    }
+  ],
+  "approvals_pending": 0,
+  "notifications_unread": 0
+}
+```
+
+`status` is `online` (agent running), `busy` (deploying or paused; the record
+carries no turn-in-progress signal) or `offline` (anything else). `unread` is
+the TOKEN OWNER's unread count in that agent's DM channel, counted not listed;
+an owner not entitled to the channel sees 0. `approvals_pending` counts the
+owner's pending decisions; `notifications_unread` counts the owner's unread
+notifications. Message text, previews, task titles, approval contents,
+framework, model, persona and every other agent field are excluded even when
+the underlying records carry them (pinned by `tests/test_lock_feed.py`).
+
+**The token kind.** A dedicated `lock_feed` credential class, a fourth
+passthrough beside registry JWT, device bearer and session:
+
+- Mint: `POST /api/cluster/lock-feed/tokens` with body `{"label": "..."}`,
+  OWNER SESSION ONLY (a signed-in user's session cookie; agent, registry,
+  device, local and lock_feed tokens are refused 403). The plaintext token is
+  returned ONCE, in that response.
+- List: `GET /api/cluster/lock-feed/tokens` returns the owner's live tokens
+  with `label`, `created_at`, `last_used_at`; never the token, never the hash.
+- Revoke: `DELETE /api/cluster/lock-feed/tokens/{id}` takes effect IMMEDIATELY:
+  the next request with that token gets 401.
+- The store (`tinyagentos/lock_feed_store.py`, `lock_feed_tokens.db`) keeps
+  only a SHA-256 hash of each token. Tokens are `lft_`-prefixed.
+- Scope: valid ONLY for `GET /api/cluster/lock-feed`. The auth middleware
+  passes an `lft_` bearer through for that exact method+path and nothing else;
+  every other route answers 401 for it. Unknown or revoked tokens fail closed
+  the same way.
+
 ## Console-only PIN sign-in (third passthrough, narrowest)
 
 A touchscreen device with no keyboard could not sign in at all, so a PIN is an

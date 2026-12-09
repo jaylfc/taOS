@@ -221,6 +221,9 @@ def register_all_routers(app):
     from tinyagentos.routes.cluster import router as cluster_router
     app.include_router(cluster_router, dependencies=_csrf)
 
+    from tinyagentos.routes.lock_feed import router as lock_feed_router
+    app.include_router(lock_feed_router, dependencies=_csrf)
+
     from tinyagentos.routes.cluster_migrate import router as cluster_migrate_router
     app.include_router(cluster_migrate_router, dependencies=_csrf)
 
