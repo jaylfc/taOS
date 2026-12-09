@@ -11,9 +11,10 @@ untouched by this directory.
 | `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | version 0 (section below) |
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
-| `common/` | theme loader and glass style shared by the bar, the greeter and the overview |
+| `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
+| `appgroups/` : `taos-appgroups`, app groups over Incus containers | version 0 (section below); the session-start health check never creates the host session directory |
 
 ## The bar (`taos-bar`)
 
@@ -28,6 +29,9 @@ fixed-width slot reserved for the focused window's app name and group chip
 (`focusedAppName` / `focusedGroup` in `bar/qml/Bar.qml`; nothing is drawn
 while empty, so the layout does not move when it fills); then on the right
 network state, volume, battery (only when one exists), date and clock.
+The volume item takes the scroll wheel to change the output volume; that
+handler is a plain WheelHandler (no hover state of its own), and the item's
+hover feedback comes from the BarItem MouseArea.
 
 Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 
@@ -332,7 +336,11 @@ RUN_TESTS=1 native/shell/dev-build.sh ...      # also runs ctest
 `TAOS_EXTRA_CXX_FLAGS` passes compiler flags; on a Debian 13 host with Qt 6.12
 (its private headers mention `struct wl_fixes`, a libwayland 1.24 type, while
 Debian ships 1.23) use `-include shim.h` where `shim.h` holds `struct wl_fixes;`.
-Needs Qt >= 6.8 (Core, Gui, Network, DBus, Qml, Quick, Test) and LayerShellQt. Running needs
+Needs Qt >= 6.8 (Core, Gui, Network, DBus, Qml, Quick, Test) and LayerShellQt. LayerShellQt 6.6
+added `Window::setScreen()` and `Window::setDesiredSize()`; a CMake compile probe detects which
+API the found library has, so the shell builds against both the 6.6 the CI pins and the older
+6.3.x the distribution ships (on 6.3.x those two calls are skipped and the surfaces fall back to
+`QQuickView::setScreen()` + `resize()` before `create()`, which 6.3.x honours). Running needs
 the Qt libraries and plugins on the library path: see `tests/dev-env.sh.example`.
 
 Tests: `ctest` runs the Qt Test unit tests (clock formatting, network and
@@ -441,12 +449,51 @@ screen. Steps are 5 points and never go above 100%. Bind the keys with
 another sound server (tests, demos). `TAOS_BAR_OPEN_MENU=network|audio` opens
 that menu two seconds after start (screenshots).
 
+Scrolling the wheel over the volume icon changes the output volume directly
+(vertical wheel only; horizontal wheel events are ignored). The icon's own
+`BarItem` MouseArea carries the hover feedback; the `WheelHandler` is a plain
+wheel listener and declares no hover property of its own.
+
 Tests: `test_audiostate` (naming, filtering, profile choices, from written-out
 data), `test_audio` (the controller against a recording fake), `test_baripc`,
 and `test_pulsebackend`, which starts a private PipeWire, WirePlumber and
 pipewire-pulse in a temporary runtime directory and is skipped when those
 tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
+
+## Bluetooth headphones and speakers (`shell/bluetooth`)
+
+The sound menu has a "Bluetooth devices" part under the wired outputs: the
+paired headphones, headsets and speakers, each shown once (connected first;
+Enter connects, or makes a connected one the sound output; Delete disconnects),
+and a Bluetooth switch. A Bluetooth output is not repeated in the output list.
+The device that is playing opens with its details under its row (the chevron
+opens and closes them): music or calls (A2DP or HFP) as one segmented choice.
+Extras for particular devices are not in the core: a plugin whose
+`audio.device` matcher takes the device adds its section under the device's
+row (see `plugins/README.md`; the first is AirPods, `../plugins/org.taos.airpods`,
+offered in the Store and installed per person).
+
+"Pair new device..." is the only time the bar is the BlueZ pairing agent: it
+registers the agent and looks for devices until Done (or the menu closes).
+Pairing questions (code to confirm, PIN, permission) are answered in the menu,
+and the focus starts on Cancel, so Return never pairs by accident.
+
+Agents and scripts use `taos-bluetooth`, over the same BlueZ client:
+
+    taos-bluetooth list [--nearby] [--seconds N] [--json]
+    taos-bluetooth pair <address|name> [--yes] [--pin CODE]
+    taos-bluetooth connect|disconnect|forget <address|name>
+
+`taos-bluetooth pair` answers only the device it was asked to pair; any other
+device that asks while it runs is refused. It prints the pairing code first,
+then asks at a terminal; `--yes` accepts that printed code without asking.
+Names a device chose for itself are printed without control characters.
+
+Tests: `bluetooth/tests/test_btcli` (the command run as a program against a
+scripted BlueZ on a private bus) and `test_audiomenu` (the sound menu driven
+with the mouse and keyboard); `bar/tests/test_bluezclient` and `test_audio`
+for the engines underneath.
 
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 
@@ -552,6 +599,18 @@ keyboard path in the real layer surface, and that 120 Hz over the owner's cable
 really lights up (the Keep question is the safety net). No arrangement editor;
 monitors with the same make, model and serial share one setting.
 
+## App groups (`taos-appgroups`)
+
+App groups run a set of apps in one Incus container with one set of session sockets: a `wl-<id>` Wayland
+device and a `pa-<id>` audio device per session, both listening under the host session directory
+(`/var/lib/taos/session`), never under the container's `/run` (a proxy listening under `/run` dies with the
+container's tmpfs, which is how a reboot once took a group's Wayland socket). The creating session and its
+runtime dir are recorded per container under `sessions/`; a launch removes a device only if its own session
+made it and the socket is verifiably missing. `taos-appgroups health` is the session-start check: it re-applies
+the devices a reboot took, the Wayland one always and the audio one when the group holds the audio grant. The desktop session
+runs it at start (`taos-kwin-session`), so a reboot heals the groups without a person doing anything. See
+[`appgroups/README.md`](appgroups/README.md).
+
 ## Dock (`taos-dock`)
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
@@ -592,15 +651,14 @@ whatever `autohide` says, unless `hideInTiling` is false; in desktop mode `autoh
 
 ## Installing the whole desktop
 
-`native/install-desktop.sh --sway <compositor> --shell-build <dir> --apps-build <dir>... [--root <fake root>]`
-(run by root; idempotent) validates the complete sway config in a temp copy, backs up `/opt/taos/shell/bin`,
-`/opt/taos/apps/bin` and `/etc/taos/sway.d`, installs the shell pieces, apps, themes and snippets, moves
-`$mod+space floating toggle` to `$mod+Shift+space` (the launcher owns Super+Space), adds `taos-launcher` to
-`TAOS_SHELL_COMPONENTS`, and prints a rollback command. It restarts nothing. `native/restart-desktop-pieces.sh`
-(as the logged-in user, inside the session) restarts the shell components through `taos-shell-session`, starts
-`taos-window mode-daemon` if it is not running, and runs `swaymsg reload` only with `--reload`.
-swayfx creates its GL renderer before it reads the config, so `sway -C` needs a GPU with it; on a machine without
-one, pass `--validate-with <plain sway>`.
+`native/install-desktop.sh --shell-build <dir> --apps-build <dir>... [--root <fake root>]`
+(run by root; idempotent) checks the KWin component statically (`native/kwin/check-static.sh`) in place of the old
+compositor config validation, backs up `/opt/taos/shell/bin`, `/opt/taos/apps/bin` and `/opt/taos/kwin`, installs the
+shell pieces, apps, themes and the KWin session files (`native/kwin/install.sh`), sets `TAOS_SHELL_COMPONENTS`, and
+prints a rollback command. There is no compositor argument: the desktop runs on KWin. A build directory name may
+contain spaces. It restarts nothing. `native/restart-desktop-pieces.sh` (as the logged-in user, inside the session)
+restarts the shell components through `taos-shell-session` (the KWin session's component list, which includes the
+window bridge) and asks KWin to reconfigure only with `--reload`. KWin itself is never restarted.
 
 ## Session packages other toolkits depend on
 

@@ -14,7 +14,7 @@
 #   --lib-dir     a directory whose lib*.so* files are copied to <app-dir>/lib (repeatable): the private copy of
 #                 libzim and libxapian that Survival Studio loads through its RPATH ($ORIGIN/../lib)
 #
-# Installs, for each of taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-store:
+# Installs, for each of taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects taos-store:
 #   <app-dir>/bin/<name>                         the real binary
 #   <prefix>/bin/<name>                          a wrapper that sources /etc/taos/shell.env, then execs the binary
 #   <prefix>/share/applications/my.taos.<x>.desktop
@@ -35,32 +35,41 @@ while [ $# -gt 0 ]; do
     case $1 in
         --app-dir) app_dir=${2:?}; shift 2 ;;
         --runtime-app-dir) runtime_dir=${2:?}; shift 2 ;;
-        --bin-dir) bin_dirs="$bin_dirs $2"; shift 2 ;;
+        --bin-dir) bin_dirs="$bin_dirs
+${2:?}"; shift 2 ;;
         --runpath) runpath=${2:?}; shift 2 ;;
-        --lib-dir) lib_dirs="$lib_dirs $2"; shift 2 ;;
+        --lib-dir) lib_dirs="$lib_dirs
+${2:?}"; shift 2 ;;
         --no-icon-cache) icon_cache=0; shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
 done
 [ -n "$bin_dirs" ] || bin_dirs=$here
 [ -n "$runtime_dir" ] || runtime_dir=$app_dir
+# bin_dirs and lib_dirs hold one directory per line, so a directory name with a space in it stays whole.
+first_exe() { # <name>: the first executable file of that name under any --bin-dir (prints nothing when there is none)
+    printf '%s\n' "$bin_dirs" | {
+        while IFS= read -r d; do
+            [ -n "$d" ] || continue
+            s=$(find "$d" -type f -name "$1" -perm -u+x 2>/dev/null | head -n 1)
+            if [ -n "$s" ]; then printf '%s\n' "$s"; break; fi
+        done
+        true
+    }
+}
 
 fix_runpath() { # <file>: only when --runpath was given
     [ -z "$runpath" ] || cmake "-DFILE=$1" "-DRPATH=$runpath" -P "$here/../set-runpath.cmake" >/dev/null || { echo "install-apps: could not set the runpath of $1" >&2; exit 1; }
 }
-apps="taos-dashboard:my.taos.dashboard taos-notifications:my.taos.notifications taos-decisions:my.taos.decisions taos-settings:my.taos.settings taos-agents:my.taos.agents taos-messages:my.taos.messages taos-store:my.taos.store taos-survival:my.taos.survival"
+apps="taos-dashboard:my.taos.dashboard taos-notifications:my.taos.notifications taos-decisions:my.taos.decisions taos-settings:my.taos.settings taos-agents:my.taos.agents taos-messages:my.taos.messages taos-projects:my.taos.projects taos-store:my.taos.store taos-survival:my.taos.survival"
 found=0
 mkdir -p "$app_dir/bin" "$prefix/bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/scalable/apps"
 for pair in $apps; do
     name=${pair%%:*}
     id=${pair#*:}
-    src=""
-    for d in $bin_dirs; do
-        s=$(find "$d" -type f -name "$name" -perm -u+x 2>/dev/null | head -n 1)
-        [ -n "$s" ] && { src=$s; break; }
-    done
+    src=$(first_exe "$name")
     if [ -z "$src" ]; then
-        echo "install-apps: $name not found under:$bin_dirs (skipped)" >&2
+        echo "install-apps: $name not found under: $(printf %s "$bin_dirs" | tr "\n" " ") (skipped)" >&2
         continue
     fi
     found=$((found + 1))
@@ -78,13 +87,9 @@ done
 #   taos-webapp   the web apps engine: web app instances launch as `taos-webapp launch <id>` from their .desktop files
 #   taos-session  the desktop's shared taOS sign-in: status, login (password on stdin), logout
 for name in taos-webapp taos-survival-cli taos-session; do
-    src=""
-    for d in $bin_dirs; do
-        s=$(find "$d" -type f -name "$name" -perm -u+x 2>/dev/null | head -n 1)
-        [ -n "$s" ] && { src=$s; break; }
-    done
+    src=$(first_exe "$name")
     if [ -z "$src" ]; then
-        echo "install-apps: $name not found under:$bin_dirs (skipped)" >&2
+        echo "install-apps: $name not found under: $(printf %s "$bin_dirs" | tr "\n" " ") (skipped)" >&2
         continue
     fi
     install -m 0755 "$src" "$app_dir/bin/$name.new"
@@ -97,7 +102,8 @@ for name in taos-webapp taos-survival-cli taos-session; do
 done
 # private shared libraries of an app (libzim, libxapian): copied beside the binaries, replaced by rename so a running
 # app keeps the copy it has mapped
-for d in $lib_dirs; do
+while IFS= read -r d; do
+    [ -n "$d" ] || continue
     mkdir -p "$app_dir/lib"
     for so in "$d"/lib*.so*; do
         [ -e "$so" ] || continue
@@ -105,7 +111,9 @@ for d in $lib_dirs; do
         mv -f "$app_dir/lib/$(basename "$so").new" "$app_dir/lib/$(basename "$so")"
         echo "installed library $(basename "$so") -> $app_dir/lib"
     done
-done
+done <<EOF
+$lib_dirs
+EOF
 for svg in "$here"/icons/hicolor/scalable/apps/*.svg; do
     install -m 0644 "$svg" "$prefix/share/icons/hicolor/scalable/apps/$(basename "$svg")"
 done

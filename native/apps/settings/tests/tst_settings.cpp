@@ -59,6 +59,43 @@ private slots:
         // sections are results too
         QCOMPARE(c->search(QStringLiteral("bluetooth")).first().toMap()["section"].toString(), QStringLiteral("network"));
     }
+    // Plugins in Settings: listed with their notices, their settings.panel offered to the network page,
+    // switched and removed through the same registry the bar and taos-plugins use.
+    void pluginsAreListedSwitchedAndRemoved() {
+        Rig rig;
+        auto pkg = [&](const QString &id, const QString &api) {
+            const QString dir = rig.path("pkgs/") + id;
+            QDir().mkpath(dir + "/bin");
+            QFile e(dir + "/bin/engine");
+            e.open(QIODevice::WriteOnly);
+            e.write("#!/bin/sh\nexit 0\n");
+            e.close();
+            e.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            QFile m(dir + "/manifest.json");
+            m.open(QIODevice::WriteOnly);
+            m.write(QStringLiteral(R"({"schemaVersion":1,"id":"%1","name":"Demo","version":"1.0","taos_api":"%2","signature":"local",
+              "extends":["settings.panel"],"engine":{"exec":"bin/engine"},"actions":{"setOn":"b"},
+              "settings.panel":{"title":"Demo","page":"network","section":[{"type":"toggle","title":"On","bind":"on","action":"setOn"}]}})")
+                        .arg(id, api).toUtf8());
+            return dir;
+        };
+        PluginFaces *p = rig.ctx->plugins();
+        QVERIFY(p->installed().isEmpty());
+        QVERIFY(p->registry()->install(pkg("org.example.demo", "1.0")));
+        QVERIFY(p->registry()->install(pkg("org.example.future", "1.9")));
+        p->registry()->reload();
+        QCOMPARE(p->installed().size(), 2);
+        QCOMPARE(p->settingsFaces("network").size(), 1);  // the unsupported one draws nothing
+        QString notice;
+        for (const QVariant &v : p->installed()) if (v.toMap()["id"] == "org.example.future") notice = v.toMap()["notice"].toString();
+        QVERIFY2(notice.contains("needs an update"), qPrintable(notice));
+        p->setEnabled("org.example.demo", false);  // no host on this bus: straight on the files
+        QTRY_VERIFY(p->settingsFaces("network").isEmpty());
+        p->remove("org.example.demo");
+        QTRY_COMPARE(p->installed().size(), 1);
+        QVERIFY(!QFileInfo::exists(rig.path("data/taos/plugins/org.example.demo")));
+        QCOMPARE(rig.ctx->catalog()->search(QStringLiteral("plugin")).first().toMap()["id"].toString(), QStringLiteral("apps.plugins"));
+    }
     void pluginSectionsSlotIn() {
         std::unique_ptr<Catalog> c(Catalog::withBuiltins());
         c->addSection({QStringLiteral("plug"), QStringLiteral("Printers"), QStringLiteral("about"), QStringLiteral("Plug.qml"), {QStringLiteral("print")}});

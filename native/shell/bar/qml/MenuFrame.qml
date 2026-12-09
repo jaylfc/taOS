@@ -13,7 +13,8 @@ FocusScope {
     readonly property bool atBottom: barEdge === "bottom"
     property real anchorRight: width - 16
     property string title: ""
-    property int panelWidth: 348
+    // A phone-width screen: the panel spans it, 8 px from each edge.
+    property int panelWidth: width > 0 && width < 480 ? width - 16 : 348
     property bool closing: false
     // false: Escape and a click outside do not close the menu; they emit dismissAttempt instead
     // (the display menu uses that to say "go back to the old mode" while it asks to keep a change).

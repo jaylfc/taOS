@@ -55,13 +55,17 @@ void Host::show() {
     }
     m_view->create();
     if (auto *w = LayerShellQt::Window::get(m_view)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         if (s) w->setScreen(s);
+#endif
         w->setLayer(LayerShellQt::Window::LayerOverlay);
         w->setScope(QStringLiteral("taos-launcher"));
         w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorBottom
                                                     | LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight));
         w->setExclusiveZone(-1);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setDesiredSize(QSize(0, 0));
+#endif
         w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
     }
     m_view->show();

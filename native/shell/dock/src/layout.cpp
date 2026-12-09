@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QtGlobal>
+
 namespace DockLayout {
 
 int iconFor(const QString &size) {
@@ -12,13 +14,20 @@ int iconFor(const QString &size) {
     return 48;
 }
 
+int resolveGap(int configured) {
+    if (configured >= 0) return configured;
+    bool ok = false;
+    const int env = qEnvironmentVariableIntValue("TAOS_DOCK_GAP", &ok);
+    return ok && env >= 0 && env <= 24 ? env : 8;
+}
+
 Layout compute(const LayoutInput &in) {
     Layout l;
     l.iconSize = iconFor(in.size);
     l.vertical = in.position == QLatin1String("left") || in.position == QLatin1String("right");
     l.cell = l.iconSize + 12;
     l.stripCross = l.iconSize + 22;
-    l.gap = in.attached ? 0 : 8;
+    l.gap = in.attached ? 0 : in.gap;
     l.radius = std::max(12, l.iconSize / 3 + 6);
     l.headroom = in.magnify ? int(std::lround(l.iconSize * 0.55)) : 0;
     l.edge = in.magnify ? l.iconSize / 2 : 0;
@@ -40,8 +49,12 @@ Layout compute(const LayoutInput &in) {
     if (l.anchorBottom) l.strip = QRect(l.edge, l.band, l.stripMain, l.stripCross);
     else if (l.anchorLeft) l.strip = QRect(0, l.edge, l.stripCross, l.stripMain);
     else l.strip = QRect(l.band, l.edge, l.stripCross, l.stripMain);
-    // The compositor adds the margin to a positive exclusive zone; magnification headroom is not reserved.
-    l.exclusiveZone = in.autohide ? 0 : l.stripCross;
+    // The compositor adds the margin to a positive exclusive zone. Reserve the strip PLUS the gap on
+    // the anchored edge, so the reserved area clears the gap on BOTH sides of the dock: windows keep
+    // the gap clear above a bottom dock (or beside a side one), not just at the screen edge. The
+    // margin then adds the screen-edge gap once more, which is exactly the floating dock's footprint.
+    // Auto-hiding reserves nothing. Magnification headroom is never reserved.
+    l.exclusiveZone = in.autohide ? 0 : l.stripCross + l.gap;
     return l;
 }
 

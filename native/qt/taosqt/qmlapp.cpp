@@ -84,6 +84,11 @@ int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml)
                 w->resize(sz[0].toInt(), sz[1].toInt());
         QTimer::singleShot(delay, &app, [&engine, &app] {
             auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            if (w) {   // the offscreen pointer sits at 0,0 over the close button: a capture never shows its tooltip
+                QEvent leave(QEvent::Leave);
+                QCoreApplication::sendEvent(w, &leave);
+                QCoreApplication::processEvents();
+            }
             const bool ok = w && w->grabWindow().save(qEnvironmentVariable("TAOS_SCREENSHOT"));
             app.exit(ok ? 0 : 3);
         });

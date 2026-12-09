@@ -7,10 +7,10 @@ name: native
 on:
   pull_request:
     branches: [native]
-    paths: ['native/**', '.github/workflows/native.yml']
+    paths: ['native/**', 'distro/**', 'tests/test_distro_*.py', 'tests/fixtures/taos-desktop-session-0.1.0/**', 'tests/fixtures/host-restored/**', '.github/workflows/native.yml']
   push:
     branches: [native]
-    paths: ['native/**', '.github/workflows/native.yml']
+    paths: ['native/**', 'distro/**', 'tests/test_distro_*.py', 'tests/fixtures/taos-desktop-session-0.1.0/**', 'tests/fixtures/host-restored/**', '.github/workflows/native.yml']
   workflow_dispatch:
 
 permissions:
@@ -87,6 +87,27 @@ jobs:
           name: qmllint-log
           path: ${{ runner.temp }}/qmllint.log
           if-no-files-found: ignore
+
+  kwin-component:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: KWin session component (manifest, grants, hygiene, static check)
+        run: |
+          native/kwin/tests/check-manifest.sh
+          native/kwin/tests/test_grants.sh
+          native/kwin/tests/test_repo_hygiene.sh
+          native/kwin/tests/test_static_check.sh
+      - name: Desktop installer on KWin (fake root)
+        run: |
+          native/tests/check-install-desktop.sh
+          sh native/shell/notifyd/tests/check-installer-notifyd.sh
+      - name: "Session package (real dpkg into a private root: fresh, upgrade from sway, hand-restored)"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pytest python3-yaml
+          python3 -m pytest tests/test_distro_*.py -q -p no:cacheprovider --noconftest
 
   rust:
     runs-on: ubuntu-24.04

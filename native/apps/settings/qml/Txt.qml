@@ -9,5 +9,6 @@ Text {
     font.pixelSize: TaosStyle.bodySize
     font.features: ({ "tnum": 1 })
     wrapMode: Text.Wrap
+    textFormat: Text.PlainText   // never markup: some of what Settings shows comes from plugins and devices
     renderType: Text.NativeRendering
 }

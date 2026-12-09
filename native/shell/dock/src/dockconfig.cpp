@@ -52,6 +52,7 @@ bool read(const QString &path, DockConfig *out, QString *error) {
     out->hideInTiling = o.value(QStringLiteral("hideInTiling")).toBool(true);
     const QString outs = o.value(QStringLiteral("outputs")).toString();
     if (validOutputs(outs)) out->outputs = outs;
+    if (o.value(QStringLiteral("gap")).isDouble()) out->gap = qBound(0, o.value(QStringLiteral("gap")).toInt(), 24);
     if (o.value(QStringLiteral("pinned")).isArray()) {
         out->pinnedSet = true;
         for (const QJsonValue &v : o.value(QStringLiteral("pinned")).toArray()) {
@@ -73,6 +74,7 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     o[QStringLiteral("hideInTiling")] = c.hideInTiling;
     if (c.pinnedSet) o[QStringLiteral("pinned")] = QJsonArray::fromStringList(c.pinned);
     o[QStringLiteral("outputs")] = c.outputs;
+    if (c.gap >= 0) o[QStringLiteral("gap")] = c.gap;
     QSaveFile f(path);   // temp file next to the target, renamed over it on commit
     if (!f.open(QIODevice::WriteOnly)) { if (error) *error = f.errorString(); return false; }
     f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
@@ -98,8 +100,14 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
         else if (key == QLatin1String("autohide")) c->autohide = b;
         else if (key == QLatin1String("hideInTiling")) c->hideInTiling = b;
         else c->magnify = b;
+    } else if (key == QLatin1String("gap")) {
+        bool num = false;
+        const int g = value.toInt(&num);
+        if (value == QLatin1String("default")) c->gap = -1;
+        else if (!num || g < 0 || g > 24) return fail(QStringLiteral("gap must be 0 to 24 (pixels) or default"));
+        else c->gap = g;
     } else {
-        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, outputs; use pin/unpin for the pinned list)").arg(key));
+        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, outputs, gap; use pin/unpin for the pinned list)").arg(key));
     }
     return true;
 }
@@ -114,6 +122,7 @@ QString getKey(const DockConfig &c, const QString &key, bool *ok) {
     if (key == QLatin1String("hideInTiling")) return c.hideInTiling ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("magnify")) return c.magnify ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("pinned")) return c.pinned.join(QLatin1Char(' '));
+    if (key == QLatin1String("gap")) return c.gap < 0 ? QStringLiteral("default") : QString::number(c.gap);
     if (ok) *ok = false;
     return {};
 }

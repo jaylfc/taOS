@@ -152,3 +152,69 @@ def test_open_incus_pty_running_container_not_restarted(monkeypatch):
     exec_cmd = popen_calls[0]
     assert "user-999" in exec_cmd
     assert not [c for c in run_calls if "start" in c], "running container must not be started"
+
+
+def _term_pty_fixture(monkeypatch, *, known: bool):
+    """Drive _open_incus_pty with a fake incus and capture the exec argv.
+
+    The project/state resolver is pinned to a Running container so the test
+    never depends on which incus argv that synchronous lookup happens to use.
+    """
+    from tinyagentos.containers import lxc as lxcmod
+
+    run_calls = []
+    popen_calls = []
+
+    class FakeCompleted:
+        def __init__(self, rc, out):
+            self.returncode = rc
+            self.stdout = out
+
+    def fake_run(args, **kw):
+        run_calls.append(args)
+        if "infocmp" in args:
+            return FakeCompleted(0 if known else 1, "")
+        return FakeCompleted(0, "")
+
+    class FakePopen:
+        def __init__(self, args, **kw):
+            popen_calls.append(args)
+            self.pid = 4321
+
+    monkeypatch.setattr(
+        lxcmod, "_resolve_project_and_state_sync",
+        lambda container: ("default", "Running"),
+    )
+    monkeypatch.setattr(lxcmod.subprocess, "run", fake_run)
+    monkeypatch.setattr(lxcmod.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(lxcmod.pty, "openpty", lambda: (10, 11))
+    monkeypatch.setattr(lxcmod.os, "close", lambda fd: None)
+
+    lxcmod._open_incus_pty("taos-agent-naira", "exec bash -l")
+    return run_calls, popen_calls[0]
+
+
+def test_open_incus_pty_passes_known_term_unchanged(monkeypatch):
+    """A TERM the guest knows (infocmp succeeds) is passed through unchanged."""
+    monkeypatch.setenv("TERM", "foot")
+    run_calls, exec_cmd = _term_pty_fixture(monkeypatch, known=True)
+
+    assert any("infocmp" in c for c in run_calls), "the guest terminfo must be checked"
+    assert not [c for c in run_calls if "start" in c], "running container must not be started"
+    assert "--env" in exec_cmd
+    assert "TERM=foot" in exec_cmd
+    assert not any("xterm-256color" in str(c) for c in exec_cmd)
+
+
+def test_open_incus_pty_falls_back_when_term_unknown(monkeypatch):
+    """An unknown TERM falls back to xterm-256color with a one-line notice."""
+    monkeypatch.setenv("TERM", "foot")
+    run_calls, exec_cmd = _term_pty_fixture(monkeypatch, known=False)
+
+    assert any("infocmp" in c for c in run_calls), "the guest terminfo must be checked"
+    assert not [c for c in run_calls if "start" in c], "running container must not be started"
+    assert "TERM=xterm-256color" in exec_cmd
+    joined = " ".join(str(c) for c in exec_cmd)
+    assert "foot" in joined
+    assert "xterm-256color" in joined
+    assert "not known" in joined

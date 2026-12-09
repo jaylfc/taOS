@@ -16,6 +16,11 @@ from . import SNAPSHOT_TIMEOUT_S
 
 logger = logging.getLogger(__name__)
 
+# The terminal every guest is guaranteed to know: ncurses-term (installed at
+# provisioning) covers the common terminals, and xterm-256color is in the base
+# ncurses package on every Debian/Ubuntu image.
+DEFAULT_TERM = "xterm-256color"
+
 
 class _IncusPtyHandle(PtyHandle):
     """PtyHandle backed by a real incus exec subprocess with a pseudo-tty."""
@@ -91,6 +96,20 @@ def _resolve_project_and_state_sync(container: str) -> tuple[str | None, str | N
     return (None, None)
 
 
+def _guest_term_is_known(container: str, project: str | None, term: str) -> bool:
+    """True when the guest's terminfo database has an entry for *term*."""
+    proj_args = ["--project", project] if project else []
+    try:
+        result = subprocess.run(
+            ["incus", "exec", *proj_args, container, "--", "infocmp", term],
+            capture_output=True, text=True, timeout=10,
+        )
+        return result.returncode == 0
+    except Exception:
+        logger.debug("infocmp check for %s in %s failed", term, container, exc_info=True)
+        return False
+
+
 def _open_incus_pty(container: str, shell_cmd: str) -> _IncusPtyHandle:
     """Open an incus exec session with a real PTY.
 
@@ -98,6 +117,8 @@ def _open_incus_pty(container: str, shell_cmd: str) -> _IncusPtyHandle:
     project like ``user-999`` or, for legacy containers, ``default``) and
     starts it if it is stopped, so the shortcut works regardless of project or
     run state instead of erroring with "Instance not found" / "not running".
+    The host TERM is passed through only when the guest knows it; an unknown
+    TERM falls back to xterm-256color with a one-line notice.
     """
     project, state = _resolve_project_and_state_sync(container)
     proj_args = ["--project", project] if project else []
@@ -114,12 +135,19 @@ def _open_incus_pty(container: str, shell_cmd: str) -> _IncusPtyHandle:
         except Exception:
             logger.debug("start %s before pty failed", container, exc_info=True)
 
+    term = (os.environ.get("TERM") or "").strip() or DEFAULT_TERM
+    if not _guest_term_is_known(container, project, term):
+        notice = f"taOS: TERM={term} is not known in {container}; using {DEFAULT_TERM}\n"
+        shell_cmd = f"printf '%s' {shlex.quote(notice)} >&2; {shell_cmd}"
+        term = DEFAULT_TERM
+
     master_fd, slave_fd = pty.openpty()
     # `incus exec` has no --tty/--interactive flags; -t/--force-interactive
     # forces pseudo-terminal allocation. stdin/stdout are wired to the PTY slave
     # below, so this gives a real interactive terminal in the container.
     proc = subprocess.Popen(
-        ["incus", "exec", *proj_args, "--force-interactive", container, "--",
+        ["incus", "exec", *proj_args, "--force-interactive",
+         "--env", f"TERM={term}", container, "--",
          "bash", "-lc", shell_cmd],
         stdin=slave_fd,
         stdout=slave_fd,

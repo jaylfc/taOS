@@ -11,20 +11,21 @@ Item {
     property int maxItems: 1000
     property string tag: "row"
     signal openDetail(string id)
-    readonly property int columns: width >= 720 ? 2 : 1
+    readonly property int columns: width < 720 ? 1 : Math.max(2, Math.min(4, Math.floor((width + Look.space5) / (440 + Look.space5))))   // rows stay compact: the action sits near the name
     readonly property int shown: Math.min(items.length, maxItems)
-    implicitHeight: grid.implicitHeight
+    readonly property real colGap: Look.space5
+    readonly property real cellWidth: Math.floor((width - (columns - 1) * colGap) / columns)
+    implicitHeight: grid.height
     height: implicitHeight
 
     function focusCell(i) { const c = rep.itemAt(i); if (c) c.forceActiveFocus(Qt.TabFocusReason) }
 
     StableModel { id: stable; source: root.items.slice(0, root.shown) }
 
-    GridLayout {
+    Grid {   // not a GridLayout: spare width must not stretch a lone row across the window
         id: grid
-        width: parent.width
         columns: root.columns
-        columnSpacing: Look.space5; rowSpacing: Look.space1
+        columnSpacing: root.colGap; rowSpacing: Look.space1
         Repeater {
             id: rep
             model: stable.value
@@ -32,8 +33,8 @@ Item {
                 id: row
                 required property var modelData
                 required property int index
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
+                width: root.cellWidth
+                height: implicitHeight
                 objectName: root.tag + "-" + modelData.id
                 name: modelData.name
                 tagline: (modelData.tagline ? modelData.tagline : modelData.description) + ""

@@ -626,6 +626,10 @@ modification; the rest fire only when a matching file is added or deleted. Test 
 | `routes/desktop.py`, `routes/desktop_control.py`, `routes/taos_agent.py` | any change | `.claude/skills/taos-agent/*.md` or `docs/agent-manual/*.md` |
 | `update_runner.py`, `auto_update.py`, `restart_orchestrator.py`, `scripts/collate_changelog.py` | any change | `docs/RELEASING.md`, a runbook, or another `docs/*.md` |
 | `tinyagentos/worker/` | add/remove | `tinyagentos/worker/README.md` |
+| A file under `native/<component>/` (source, QML, CMake, Cargo) | any change (native branch) | `native/<component>/README.md` or `native/README.md` |
+| `native/Cargo.toml` or `native/*/Cargo.toml` (workspace members or a crate manifest) | any change (native branch) | `native/README.md` |
+| `pyproject.toml` (dependency groups, extras, or `requires-python`) | any change | `CONTRIBUTING.md` |
+| A file under `tinyagentos/llm_gateway/` | any change | `README.md` or `docs/agent-manual/*` |
 
 The changelog rule is the one that catches most PRs: any non-test change under
 `tinyagentos/` or `desktop/src/` needs a `changelog.d/<pr>-<slug>.md` fragment (preferred

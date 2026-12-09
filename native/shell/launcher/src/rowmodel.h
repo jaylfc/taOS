@@ -11,7 +11,7 @@ class RowModel : public QAbstractListModel {
     Q_OBJECT
 public:
     enum Roles { SectionRole = Qt::UserRole + 1, FirstInSectionRole, TitleRole, SubtitleRole, IconRole, HasIconRole, KindRole,
-                 HintRole, IdRole, AccessibleRole, TopHitRole };
+                 HintRole, IdRole, AccessibleRole, TopHitRole, LocationLabelRole, LocationKindRole };
     using QAbstractListModel::QAbstractListModel;
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : m_rows.size(); }
     QVariant data(const QModelIndex &i, int role) const override;

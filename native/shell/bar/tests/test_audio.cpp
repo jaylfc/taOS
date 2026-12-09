@@ -33,6 +33,39 @@ private slots:
         a.stepVolume(Audio::kStep);
         QVERIFY(!b.calls.join('|').contains("volume"));
     }
+    // A Bluetooth device is found in the sound server by its address (bluez_card.AA_BB_...).
+    void bluetoothDeviceAsOutput() {
+        FakeAudioBackend b; basic(b);
+        AudioCard bt; bt.index = 7; bt.name = "bluez_card.AA_BB_CC_00_00_03"; bt.description = "Earbuds"; bt.bus = "bluetooth"; bt.bluetooth = true;
+        bt.activeProfile = "a2dp-sink";
+        bt.profiles << prof("a2dp-sink", "High Fidelity Playback (A2DP Sink)", 1, 0, 40) << prof("headset-head-unit", "Headset Head Unit (HSP/HFP)", 1, 1, 30);
+        b.st.cards << bt;
+        AudioDevice s = sink(3, "bluez_output.AA_BB_CC_00_00_03.1", "Earbuds", 7); s.bus = "bluetooth";
+        b.st.sinks << s;
+        Audio a(&b);
+        emit b.stateChanged();
+        QVERIFY(!a.bluetoothOutputActive("AA:BB:CC:00:00:03"));
+        QVERIFY(!a.bluetoothOutputActive("AA:BB:CC:00:00:09"));
+        const int rev = a.revision();
+        a.useBluetoothOutput("aa:bb:cc:00:00:03");
+        QVERIFY2(b.calls.contains("default sink bluez_output.AA_BB_CC_00_00_03.1"), qPrintable(b.calls.join('|')));
+        QVERIFY(a.bluetoothOutputActive("AA:BB:CC:00:00:03"));
+        QVERIFY(a.revision() > rev);
+        // Not in the sound server at all (not connected yet): said, not ignored.
+        a.useBluetoothOutput("AA:BB:CC:00:00:09");
+        QVERIFY(!a.errorText().isEmpty());
+    }
+    // Connected but its card is switched off: choosing it turns on the music profile first.
+    void bluetoothOutputWithProfileOff() {
+        FakeAudioBackend b; basic(b);
+        AudioCard bt; bt.index = 8; bt.name = "bluez_card.AA_BB_CC_00_00_04"; bt.bus = "bluetooth"; bt.bluetooth = true; bt.activeProfile = "off";
+        bt.profiles << prof("off", "Off", 0, 0, 0) << prof("a2dp-sink", "High Fidelity Playback (A2DP Sink)", 1, 0, 40);
+        b.st.cards << bt;
+        Audio a(&b);
+        emit b.stateChanged();
+        a.useBluetoothOutput("AA:BB:CC:00:00:04");
+        QVERIFY2(b.calls.contains("profile 8 a2dp-sink"), qPrintable(b.calls.join('|')));
+    }
     void volumeUpUnmutes() {
         FakeAudioBackend b; basic(b);
         Audio a(&b);
@@ -155,6 +188,48 @@ private slots:
         Audio a(&b);
         emit b.failed("switch profile: No such entity");
         QVERIFY(a.errorText().startsWith("Sound did not change"));
+    }
+    void wheelUpThreeNotchesFromFiftyGivesSixtyFive() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        QSignalSpy flash(&a, &Audio::flash);
+        a.feedWheel(120, false);
+        a.feedWheel(120, false);
+        a.feedWheel(120, false);
+        QCOMPARE(b.st.sinks[0].volume, 65);
+        QCOMPARE(flash.count(), 3);
+        QCOMPARE(flash.last().at(1).toInt(), 65);
+    }
+    void wheelDownFromThreeClampsAtZero() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        QSignalSpy flash(&a, &Audio::flash);
+        b.st.sinks[0].volume = 3;
+        a.feedWheel(-120, false);
+        a.feedWheel(-120, false);
+        QCOMPARE(b.st.sinks[0].volume, 0);
+        QVERIFY(b.calls.join('|').contains("volume sink 1 0"));
+        QCOMPARE(flash.count(), 2);
+        QCOMPARE(flash.last().at(1).toInt(), 0);
+    }
+    void wheelSmoothUnitsAccumulateToOneStep() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        QSignalSpy flash(&a, &Audio::flash);
+        a.feedWheel(60, false);
+        QCOMPARE(b.st.sinks[0].volume, 50);
+        QCOMPARE(flash.count(), 0);
+        a.feedWheel(60, false);
+        QCOMPARE(b.st.sinks[0].volume, 55);
+        QCOMPARE(flash.count(), 1);
+    }
+    void wheelShiftGivesOnePercentFineSteps() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        a.feedWheel(120, true);
+        QCOMPARE(b.st.sinks[0].volume, 51);
+        a.feedWheel(-120, true);
+        QCOMPARE(b.st.sinks[0].volume, 50);
     }
 };
 QTEST_MAIN(TestAudio)

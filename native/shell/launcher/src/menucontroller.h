@@ -16,7 +16,7 @@ namespace taos::launcher {
 class AppListModel : public QAbstractListModel {
     Q_OBJECT
 public:
-    enum Roles { IdRole = Qt::UserRole + 1, NameRole, IconRole, HasIconRole, GroupRole, CategoryRole, SectionRole, FirstInSectionRole, PinnedRole, KindRole, SubtitleRole, AccessibleRole };
+    enum Roles { IdRole = Qt::UserRole + 1, NameRole, IconRole, HasIconRole, GroupRole, CategoryRole, SectionRole, FirstInSectionRole, PinnedRole, KindRole, SubtitleRole, AccessibleRole, LocationLabelRole, LocationKindRole };
     using QAbstractListModel::QAbstractListModel;
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : m_apps.size(); }
     QVariant data(const QModelIndex &i, int role) const override;

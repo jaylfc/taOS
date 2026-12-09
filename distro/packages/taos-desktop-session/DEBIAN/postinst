@@ -1,0 +1,31 @@
+#!/bin/sh
+set -e
+# DPKG_ROOT is set by dpkg when it installs into another root; TAOS_ROOT is the same thing for the tests
+# of the older scripts. Empty on a real system.
+root=${DPKG_ROOT:-${TAOS_ROOT:-}}
+dpkg-maintscript-helper rm_conffile /etc/taos/sway/config 0.2.0~ -- "$@"
+dpkg-maintscript-helper rm_conffile /etc/taos/sway/config-effects 0.2.0~ -- "$@"
+dpkg-maintscript-helper rm_conffile /etc/taos/sway.d/00-taos.conf 0.2.0~ -- "$@"
+case "$1" in
+    configure)
+        # Whatever is left of the sway session's files (snippets the desktop installer wrote, the generated
+        # keyboard drop-in, a modified config kept by dpkg) moves to /var/backups: nothing of the person's is
+        # deleted, and no sway file stays in /etc/taos.
+        if [ -d "$root/etc/taos/sway" ] || [ -d "$root/etc/taos/sway.d" ]; then
+            stamp=$(date -u +%Y%m%d-%H%M%S 2>/dev/null || echo old)
+            keep="$root/var/backups/taos-sway-session-$stamp"
+            mkdir -p "$keep"
+            for d in sway sway.d; do
+                [ -d "$root/etc/taos/$d" ] || continue
+                mv "$root/etc/taos/$d" "$keep/$d" 2>/dev/null || cp -a "$root/etc/taos/$d" "$keep/$d" 2>/dev/null || true
+            done
+            rmdir "$keep" 2>/dev/null || true
+        fi
+        # Installing or upgrading never enables or starts greetd, never changes the default target and never
+        # touches the greetd drop-in: 'taos-desktop enable' does that on purpose.
+        if [ -z "$root" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+            systemctl daemon-reload >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
+exit 0

@@ -1,0 +1,2 @@
+### Fixed
+- `taos-appgroups health` no longer removes stale session socket files on the host: the session directory is the listen path inside each container (bind=container), the host has no such directory, and a stale listen file is harmless because the proxy device re-binds its socket when it is re-added. The check now verifies and re-applies devices only, and never creates the host session directory.

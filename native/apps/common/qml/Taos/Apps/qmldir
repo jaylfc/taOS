@@ -34,3 +34,9 @@ BottomTabBar 1.0 BottomTabBar.qml
 ListRow 1.0 ListRow.qml
 StudioAgentPanel 1.0 StudioAgentPanel.qml
 StableModel 1.0 StableModel.qml
+Avatar 1.0 Avatar.qml
+StatusBanner 1.0 StatusBanner.qml
+CardTile 1.0 CardTile.qml
+BoardColumn 1.0 BoardColumn.qml
+MoveMenu 1.0 MoveMenu.qml
+Inspector 1.0 Inspector.qml

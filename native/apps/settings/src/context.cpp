@@ -50,6 +50,10 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
         m_bus = QDBusConnection::connectToBus(o.dbusAddress, u"taos-settings-net"_s);
     m_nm = std::make_unique<NmClient>(m_bus);
     m_bluez = std::make_unique<BluezClient>(m_bus);
+    // Plugins: their settings.panel sections, and the list to switch or remove them. Engines are on the session bus.
+    m_plugins = std::make_unique<PluginFaces>(o.plugins, !o.useDbus ? QDBusConnection(u"none"_s)
+                                              : o.sessionBusAddress.isEmpty() ? QDBusConnection::sessionBus()
+                                              : QDBusConnection::connectToBus(o.sessionBusAddress, u"taos-settings-session"_s));
     if (o.useDbus) {
         m_nm->start();
         m_bluez->start();

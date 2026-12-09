@@ -11,12 +11,39 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick Test Network DBus)
 find_package(LayerShellQt REQUIRED)
 
+# LayerShellQt 6.6 added Window::setScreen(QScreen*) and Window::setDesiredSize(QSize);
+# the distro's 6.3.x library does not have them. Probe the API instead of trusting the
+# version number: the define is set only when the found library really exposes both.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_LIBRARIES LayerShellQt::Interface)
+check_cxx_source_compiles("
+#include <LayerShellQt/Window>
+#include <QSize>
+int main() {
+    LayerShellQt::Window *w = nullptr;
+    w->setDesiredSize(QSize());
+    w->setScreen(nullptr);
+    return 0;
+}
+" TAOS_LSQ_NEW_WINDOW_API)
+unset(CMAKE_REQUIRED_LIBRARIES)
+if(TAOS_LSQ_NEW_WINDOW_API)
+    add_compile_definitions(TAOS_LSQ_NEW_WINDOW_API)
+    message(STATUS "LayerShellQt: new Window API available (setScreen/setDesiredSize); building with it")
+else()
+    message(STATUS "LayerShellQt: old Window API (no setScreen/setDesiredSize); building with the pre-6.6 code path")
+endif()
+
 enable_testing()
 
 set(TAOS_COMMON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/common)
 add_subdirectory(common)
 add_subdirectory(display)
+add_subdirectory(plugins)
 add_subdirectory(bar)
+add_subdirectory(bluetooth)
+# The first taOS plugin, built here and shipped as a package the Store offers (never installed for everyone).
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../plugins/org.taos.airpods plugins-airpods)
 add_subdirectory(greeter)
 add_subdirectory(window)
 add_subdirectory(overview)
@@ -25,6 +52,11 @@ add_subdirectory(frame)
 add_subdirectory(launcher)
 add_subdirectory(notifyd)
 add_subdirectory(appgroups)
+
+# The lock screen unit test lives with the component it tests (native/kwin/lock), not
+# here; register it so the shell ctest run (and CI) executes it. Pure QML via
+# qmltestrunner, no compilation.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../kwin/lock/tests kwin-lock-tests)
 
 # Shell session entry point test (needs only a POSIX sh).
 add_test(NAME session-script

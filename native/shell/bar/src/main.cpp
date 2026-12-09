@@ -23,6 +23,7 @@
 #include "displaycontroller.h"
 #include "outputwatcher.h"
 #include "bluezclient.h"
+#include "pluginfaces.h"
 #include "launcher.h"
 #include "menuhost.h"
 #include "nmclient.h"
@@ -168,6 +169,9 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", &nm);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bluez);
+    // Plugins this person installed (~/.local/share/taos/plugins): their declarative sections in the sound menu.
+    PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);

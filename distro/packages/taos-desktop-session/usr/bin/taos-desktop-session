@@ -1,0 +1,13 @@
+#!/bin/sh
+# taos-desktop-session: the session greetd starts after login (it is the one entry in
+# /etc/greetd/environments). It starts the taOS desktop on KWin: taos-kwin-session, which is
+# installed under /opt/taos/kwin from native/kwin. There is no other desktop and no fallback.
+# Env (tests): TAOS_KWIN_PREFIX (default /opt/taos/kwin).
+set -u
+prefix=${TAOS_KWIN_PREFIX:-/opt/taos/kwin}
+session=$prefix/bin/taos-kwin-session
+if [ ! -x "$session" ]; then
+    echo "taos-desktop-session: $session is missing; reinstall taos-desktop-session" >&2
+    exit 1
+fi
+exec "$session" "$@"

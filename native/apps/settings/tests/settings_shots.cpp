@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Renders every first-cut page offscreen, in graphite dark and light, against fake engines and temp folders.
-//   settings_shots <outdir>
+//   settings_shots <outdir> [<plugin package> <state.json>]   (the plugin's panel, fed the state by hand)
 #include <QDir>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QtQml/qqml.h>
 #include <QTest>
@@ -12,6 +13,9 @@
 #include "taosqt/qmlregister.h"
 #include "taosqt/session.h"
 
+#include "fakebluez.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "rig.h"
 #include "storeengine.h"
 
@@ -23,7 +27,19 @@ int main(int argc, char *argv[])
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     QDir().mkpath(out);
 
-    Rig rig(QStringLiteral("two.json"));
+    // A scripted BlueZ on a private bus: Bluetooth looks the way it does on a real desktop. Nothing here
+    // talks to the person's own buses.
+    PrivateBus bus;
+    if (!bus.start()) { qWarning("no dbus-daemon"); return 1; }
+    QDBusConnection bzConn = bus.connect(QStringLiteral("fakebz"));
+    FakeBluez bz(bzConn);
+    bz.addDevice("05", "AirPods Pro", true, true, -40);
+    bz.setKind("05", "audio-headset", {UUID_A2DP_SINK, UUID_HFP});
+    bz.addDevice("02", "Studio Headphones", true, false, -60, 70);
+    bz.setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+    bz.addDevice("01", "Keyboard K380", true, true, -50, 90);
+    bzConn.registerService(BZ);
+    Rig rig(QStringLiteral("two.json"), true, bus.address());
     // Something to look at on the pages that depend on live state.
     {
         QFile f(rig.path("config/taos/dock.json"));
@@ -53,7 +69,20 @@ int main(int argc, char *argv[])
     QTest::qWait(500);
 
     int failures = 0;
+    // A plugin's settings.panel, installed into the temporary plugins folder, with its engine's state fed by hand.
+    PluginFace *pluginFace = nullptr;
+    if (argc > 3) {
+        QString e;
+        if (!rig.ctx->plugins()->registry()->install(QString::fromLocal8Bit(argv[2]), &e)) { qWarning("plugin: %s", qPrintable(e)); return 1; }
+        rig.ctx->plugins()->registry()->reload();
+        QTest::qWait(200);
+        pluginFace = rig.ctx->plugins()->faces().value(0);
+        QFile st(QString::fromLocal8Bit(argv[3]));
+        if (!pluginFace || !st.open(QIODevice::ReadOnly)) { qWarning("plugin state"); return 1; }
+        pluginFace->applyState(QJsonDocument::fromJson(st.readAll()).object().toVariantMap());
+    }
     auto shot = [&](const QString &name) {
+        QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4));  // no hover tooltip in the picture
         QTest::qWait(450);
         const QImage img = w->grabWindow();
         if (img.isNull() || !img.save(out + QLatin1Char('/') + name + QStringLiteral(".png"))) { qWarning("cannot save %s", qPrintable(name)); ++failures; }
@@ -81,6 +110,52 @@ int main(int argc, char *argv[])
             if (!v.toMap().value(QStringLiteral("current")).toBool()) { c->setRefresh(o.value(QStringLiteral("name")).toString(), v.toMap().value(QStringLiteral("mHz")).toInt()); break; }
         shot(QStringLiteral("display-keep-") + mode);
         c->revert();
+    }
+    if (pluginFace) {
+        for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
+            rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
+            rig.ctx->nav()->navigate(QStringLiteral("network"), QStringLiteral("network.bluetooth"));
+            w->resize(900, 640);
+            QTest::qWait(300);
+            // scroll to the plugin's panel
+            std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *i) -> QQuickItem * {
+                if (i->objectName() == QStringLiteral("pluginPanel") && i->isVisible()) return i;
+                for (QQuickItem *c : i->childItems()) if (QQuickItem *f = find(c)) return f;
+                return nullptr;
+            };
+            QQuickItem *panel = find(w->contentItem());
+            if (!panel) { qWarning("the plugin panel is not on the network page"); ++failures; }
+            // Plugin-supplied strings are text, never markup: every Text in the panel is PlainText.
+            std::function<void(QQuickItem *)> plain = [&](QQuickItem *i) {
+                if (i->inherits("QQuickText") && !i->property("text").toString().isEmpty() && i->property("textFormat").toInt() != 0) {  // (a control's empty placeholder is not plugin text)
+                    qWarning("not plain text in the plugin panel: %s", qPrintable(i->property("text").toString()));
+                    ++failures;
+                }
+                for (QQuickItem *c : i->childItems()) plain(c);
+            };
+            if (panel) plain(panel);
+            for (QQuickItem *p = panel; p; p = p->parentItem())
+                if (p->inherits("QQuickFlickable")) { p->setProperty("contentY", panel->mapToItem(p->childItems().value(0), QPointF(0, 0)).y() - 24); break; }
+            shot(QStringLiteral("plugin-panel-") + mode);
+            w->resize(640, 900);
+            QTest::qWait(300);
+            for (QQuickItem *p = panel; p; p = p->parentItem())
+                if (p->inherits("QQuickFlickable")) { p->setProperty("contentY", panel->mapToItem(p->childItems().value(0), QPointF(0, 0)).y() - 24); break; }
+            shot(QStringLiteral("plugin-panel-narrow-") + mode);
+            w->resize(900, 640);
+            rig.ctx->nav()->navigate(QStringLiteral("apps"), QStringLiteral("apps.plugins"));
+            shot(QStringLiteral("plugins-list-") + mode);
+        }
+    }
+    // Network and Bluetooth with paired devices, at the default size and at the narrowest window.
+    for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
+        rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
+        rig.ctx->nav()->navigate(QStringLiteral("network"), QStringLiteral("network.bluetooth"));
+        w->resize(900, 640);
+        shot(QStringLiteral("network-bluetooth-") + mode);
+        w->resize(640, 900);
+        shot(QStringLiteral("network-bluetooth-narrow-") + mode);
+        w->resize(900, 640);
     }
     rig.ctx->themes()->choose(QStringLiteral("graphite-ice"), QStringLiteral("dark"));
     rig.ctx->nav()->navigate(QStringLiteral("appearance"));
