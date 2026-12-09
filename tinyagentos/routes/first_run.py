@@ -5,10 +5,12 @@ Qt app and the `taos-setup --tui` fallback drive first-run setup over these rout
 so an agent can drive setup on a person's behalf (agent parity: every step has an
 /api/setup/... route).
 
-The routes are reachable ONLY during first boot (before the install has an owner
-account), the same window the existing /auth/setup route serves. Once setup is
-complete the install has a session-gated surface and these routes answer 409, so
-the exemption is first-boot-only (see auth_middleware._is_first_run_exempt).
+The routes are CONSOLE-ONLY (fix round item 1, lead msg 10052): only a loopback
+client (127.0.0.1 / ::1, the immediate TCP peer - never X-Forwarded-For) may call
+them, before AND after setup completes, so a device on the LAN can never drive
+first-run setup (for example POST join to an attacker's controller). The auth
+middleware refuses a non-loopback caller with 403; a loopback caller reaches the
+route, which serves it during first boot and answers 409 once setup is complete.
 
 Slice 1 covers:
   GET  /api/setup/first-run        -> first-run state (mode, completion, machine name)
@@ -30,6 +32,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.auth_middleware import _is_loopback_client
 from tinyagentos.first_boot import is_first_boot, mark_setup_complete
 from tinyagentos.first_run_store import first_run_store_for
 
@@ -41,6 +44,30 @@ SAFE_PORT_MIN = 30000
 SAFE_PORT_MAX = 32767
 
 _VALID_MODES = ("controller", "join")
+
+
+def _require_local(request: Request):
+    """Refuse a first-run call that did not come from the machine's own console.
+
+    Fix round item 1 (lead msg 10052): until setup completes the first-run
+    surface must not be reachable from the LAN, or any device on it could call
+    /api/setup/first-run/* (for example POST join to an attacker's controller
+    and take the machine over). The gate is the immediate TCP peer being
+    loopback (127.0.0.1 / ::1); X-Forwarded-For is never consulted, so a remote
+    caller cannot spoof loopback with a header. Returns a 403 response for a
+    non-loopback caller, None when the caller is local.
+
+    This is defense in depth: the auth middleware already stops a non-loopback
+    caller from reaching these routes during first boot, and the route answers
+    403 here too so the surface stays closed even if the middleware exemption
+    ever changes.
+    """
+    if not _is_loopback_client(request):
+        return JSONResponse(
+            {"error": "first-run setup is console-only (loopback callers only)"},
+            status_code=403,
+        )
+    return None
 
 # The mDNS service type the controller publisher advertises (mdns_publisher.py)
 # and the instance-name shape a taOS controller takes (taos or taos-xxxx, per
@@ -151,10 +178,15 @@ async def _browse_controllers(timeout: float = _DISCOVERY_TIMEOUT_S) -> list:
 @router.get("/api/setup/first-run")
 async def first_run_state(request: Request):
     """Current first-run state: the Step 1 choice, completion, machine name."""
+    denied = _require_local(request)
+    if denied is not None:
+        return denied
+    if not _is_first_boot(request):
+        return JSONResponse({"error": "setup already complete"}, status_code=409)
     store = _store(request)
     state = store.get()
     return JSONResponse({
-        "complete": not _is_first_boot(request),
+        "complete": False,
         "mode": state["mode"],
         "machine_name": state["machine_name"],
         "joined_host": state["joined_host"],
@@ -171,6 +203,11 @@ async def first_run_discover(request: Request):
     empty list and the Setup app falls back to the advanced address field. The
     safe port range travels with the answer so the app can validate a pick.
     """
+    denied = _require_local(request)
+    if denied is not None:
+        return denied
+    if not _is_first_boot(request):
+        return JSONResponse({"error": "setup already complete"}, status_code=409)
     controllers = await _browse_controllers()
     return JSONResponse({
         "controllers": controllers,
@@ -181,6 +218,9 @@ async def first_run_discover(request: Request):
 @router.post("/api/setup/first-run/mode")
 async def first_run_set_mode(request: Request):
     """Step 1: choose what this machine is - a new controller, or a join."""
+    denied = _require_local(request)
+    if denied is not None:
+        return denied
     if not _is_first_boot(request):
         return JSONResponse({"error": "setup already complete"}, status_code=409)
     body = await request.json()
@@ -204,6 +244,9 @@ async def first_run_join(request: Request):
     PIN pairing rides the existing cluster pairing (announce/claim); this route
     records the target and reports reachability so the Setup app can proceed.
     """
+    denied = _require_local(request)
+    if denied is not None:
+        return denied
     if not _is_first_boot(request):
         return JSONResponse({"error": "setup already complete"}, status_code=409)
     body = await request.json()
@@ -255,6 +298,9 @@ async def first_run_complete(request: Request):
     machine name, and marks first boot complete so the shell starts. A joining
     machine does not create a controller account (it pairs instead).
     """
+    denied = _require_local(request)
+    if denied is not None:
+        return denied
     if not _is_first_boot(request):
         return JSONResponse({"error": "setup already complete"}, status_code=409)
     body = await request.json()

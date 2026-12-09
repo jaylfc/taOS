@@ -41,8 +41,103 @@ def fresh_app(tmp_path):
 
 @pytest.fixture
 def client(fresh_app):
-    with TestClient(fresh_app, raise_server_exceptions=True) as c:
+    """The happy path: a caller on the machine itself (loopback).
+
+    The first-run surface is console-only (lead fix round, msg 10052 item 1):
+    until setup completes only a loopback caller may drive it, so the default
+    TestClient address ("testclient", which is not loopback) would be refused.
+    """
+    with TestClient(fresh_app, raise_server_exceptions=True,
+                    client=("127.0.0.1", 51234)) as c:
         yield c
+
+
+@pytest.fixture
+def lan_client(fresh_app):
+    """A caller on the network, i.e. NOT the machine's own console."""
+    with TestClient(fresh_app, raise_server_exceptions=True,
+                    client=("192.168.1.5", 51234)) as c:
+        yield c
+
+
+@pytest.fixture
+def spoof_client(fresh_app):
+    """A network caller that spoofs loopback with X-Forwarded-For.
+
+    The controller runs no trusted reverse proxy, so the header must never be
+    consulted: the immediate TCP peer (192.168.1.5) decides, not the header.
+    """
+    with TestClient(fresh_app, raise_server_exceptions=True,
+                    client=("192.168.1.5", 51234)) as c:
+        yield c
+
+
+class TestFirstRunLoopbackGate:
+    """Fix round item 1 (lead msg 10052): the first-run surface is loopback-only
+    until setup completes.
+
+    Before the fix any device on the LAN could call /api/setup/first-run/* (for
+    example POST join to an attacker's controller and take the machine over).
+    The exemption AND the routes are gated on a loopback client (127.0.0.1 /
+    ::1), never trusting X-Forwarded-For. After setup completes the whole family
+    answers 409 for every caller.
+    """
+
+    def test_non_loopback_caller_is_refused_before_setup(self, lan_client):
+        r = lan_client.get("/api/setup/first-run")
+        assert r.status_code == 403, r.text
+
+    def test_non_loopback_cannot_drive_the_join_route(self, lan_client):
+        # the hijack the gate exists for: a LAN caller POSTing join to its own
+        # controller. It must be refused before the reachability probe even runs.
+        r = lan_client.post("/api/setup/first-run/join",
+                            json={"host": "10.0.0.5", "port": 30000})
+        assert r.status_code == 403, r.text
+
+    def test_non_loopback_cannot_choose_a_mode(self, lan_client):
+        r = lan_client.post("/api/setup/first-run/mode", json={"mode": "controller"})
+        assert r.status_code == 403, r.text
+
+    def test_non_loopback_cannot_complete_setup(self, lan_client, tmp_path):
+        r = lan_client.post("/api/setup/first-run/complete",
+                            json={"username": "owner", "password": "goodpassword123"})
+        assert r.status_code == 403, r.text
+        # and nothing was created: the install is still first boot.
+        assert not (tmp_path / ".setup_complete").exists()
+
+    def test_x_forwarded_for_spoof_is_not_trusted(self, spoof_client):
+        # a LAN caller claiming to be loopback via the header still gets 403:
+        # the immediate TCP peer decides, never the header.
+        r = spoof_client.get("/api/setup/first-run",
+                             headers={"X-Forwarded-For": "127.0.0.1"})
+        assert r.status_code == 403, r.text
+
+    def test_loopback_caller_works_before_setup(self, client):
+        r = client.get("/api/setup/first-run")
+        assert r.status_code == 200, r.text
+        assert r.json()["complete"] is False
+
+    def test_ipv6_loopback_caller_works(self, fresh_app):
+        with TestClient(fresh_app, raise_server_exceptions=True,
+                        client=("::1", 51234)) as c:
+            assert c.get("/api/setup/first-run").status_code == 200
+
+    def test_everything_answers_409_after_setup(self, client, tmp_path):
+        r = client.post("/api/setup/first-run/complete",
+                        json={"username": "owner", "password": "goodpassword123",
+                              "machine_name": "laptop"})
+        assert r.status_code == 200, r.text
+        # setup is done: the whole first-run family is closed, for every caller.
+        for method, path, kwargs in (
+            ("get", "/api/setup/first-run", {}),
+            ("get", "/api/setup/first-run/discover", {}),
+            ("post", "/api/setup/first-run/mode", {"json": {"mode": "controller"}}),
+            ("post", "/api/setup/first-run/join", {"json": {"host": "10.0.0.5", "port": 30000}}),
+            ("post", "/api/setup/first-run/complete",
+             {"json": {"username": "x", "password": "goodpassword123"}}),
+        ):
+            rr = getattr(client, method)(path, **kwargs)
+            assert rr.status_code == 409, f"{method} {path} -> {rr.status_code}: {rr.text}"
 
 
 class TestFirstRunState:
@@ -111,12 +206,12 @@ class TestFirstRunComplete:
         assert r.status_code == 200, r.text
         # the .setup_complete marker must now exist
         assert (tmp_path / ".setup_complete").exists()
-        # and the install is now configured: the first-run route is no longer
-        # reachable (it falls through to the auth gate), which is the secure
-        # behaviour - setup is done, the surface closes.
+        # and the install is now configured: the first-run route answers 409
+        # (setup already complete) for the loopback console caller. The surface
+        # is closed to setup; a non-loopback caller gets 403 (console-only).
         r2 = client.get("/api/setup/first-run")
-        assert r2.status_code == 401, r2.text
-        assert r2.json().get("error") == "Authentication required", r2.text
+        assert r2.status_code == 409, r2.text
+        assert r2.json().get("error") == "setup already complete", r2.text
 
     def test_complete_rejects_weak_password(self, client):
         r = client.post(
