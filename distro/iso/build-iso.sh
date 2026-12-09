@@ -13,7 +13,7 @@ Requires: xorriso, cpio, gzip
 
 --unattended  VM/CI tests ONLY: append a fully automated preseed (locale en_US,
               keyboard us, guided whole-disk partitioning on the first disk, a test
-              user 'taos' with password 'password', root disabled, no prompts) and
+              user 'tester' with password 'password', root disabled, no prompts) and
               make the auto-install boot entry the default with a short timeout.
               The default ISO stays interactive (real users pick their own disk and
               account). Never ship an --unattended ISO to a real user.

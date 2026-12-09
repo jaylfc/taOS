@@ -579,12 +579,44 @@ class TestUnattendedPreseed:
         assert "partman-auto/init_automatically_partition" in content or "guided" in content
         assert "partman-basicfilesystems" in content or "partman-commit" in content or "partman-lvm" in content
 
-    def test_unattended_creates_test_user_and_disables_root(self):
-        """A test user `taos` with password `password`; root disabled."""
+    def test_unattended_partitions_whichever_disk_is_first(self):
+        """The first disk is found at install time, never hardcoded.
+
+        A VM disk is /dev/vda and a laptop's is /dev/nvme0n1, so a fixed
+        /dev/sda leaves the installer with "No root file system is defined"
+        (seen booting the ISO in QEMU, 2026-12-09)."""
         content = (ISO_DIR / "preseed-unattended.cfg").read_text()
-        # the test account `taos` (fullname + password, encrypted or plain)
+        fixed = re.findall(r"^d-i\s+partman-auto/disk\s+string\s+/dev/\S+", content, re.M)
+        assert not fixed, f"hardcoded install disk: {fixed}"
+        assert re.search(r"^d-i\s+partman/early_command\s+string\s+.*list-devices disk", content, re.M), (
+            "partman/early_command must pick the first disk with list-devices"
+        )
+
+    def test_unattended_partman_answers_are_valid(self):
+        """Every partman answer the installer would otherwise stop on is a real key with a valid value."""
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        assert re.search(r"^d-i\s+partman/confirm\s+boolean\s+true", content, re.M)
+        assert re.search(r"^d-i\s+partman/confirm_nooverwrite\s+boolean\s+true", content, re.M)
+        assert re.search(r"^d-i\s+partman-partitioning/confirm_write_new_label\s+boolean\s+true", content, re.M)
+        assert "partman-confirm/commit" not in content, "not a debian-installer key"
+        bad = re.findall(r"^d-i\s+partman-auto/init_automatically_partition\s+select\s+(\S+)", content, re.M)
+        assert all(v in ("biggest_free", "some_device") for v in bad), f"invalid value(s): {bad}"
+
+    def test_unattended_test_user_is_not_the_controller_account(self):
+        """The controller runs as the system account `taos` (install-server.sh useradd).
+        A test login with the same name collides with it at first boot."""
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        user = re.search(r"^d-i\s+passwd/username\s+string\s+(\S+)", content, re.M)
+        assert user, "the unattended preseed must name a test user"
+        installer = (REPO_ROOT / "scripts" / "install-server.sh").read_text()
+        assert re.search(r"useradd -r .* taos\b", installer), "controller account name changed; update this test"
+        assert user.group(1) != "taos", "test user must not be the controller's system account `taos`"
+
+    def test_unattended_creates_test_user_and_disables_root(self):
+        """A test user with password `password`; root disabled."""
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
         assert "d-i passwd/user-fullname" in content
-        assert "d-i passwd/username string taos" in content
+        assert "d-i passwd/username string tester" in content
         assert "d-i passwd/user-password" in content
         assert "password" in content
         # root login disabled
