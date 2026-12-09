@@ -44,6 +44,18 @@ CREATE TABLE IF NOT EXISTS sso_audit (
     refusal_code TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sso_audit_ts ON sso_audit(ts DESC);
+
+-- Device approval (Jay 2026-12-09 ruling, PR #4787): a paired node may only
+-- vouch for a person who has APPROVED that node on the home controller, per
+-- person (Apple-ID style). One row per (user, node); its absence is the
+-- refusal (403 not_approved) at /api/cluster/sso/issue.
+CREATE TABLE IF NOT EXISTS sso_device_approvals (
+    user_id    TEXT NOT NULL,
+    node_did   TEXT NOT NULL,
+    approved_ts REAL NOT NULL,
+    PRIMARY KEY (user_id, node_did)
+);
+CREATE INDEX IF NOT EXISTS idx_sso_approvals_node ON sso_device_approvals(node_did);
 """
 
 # Bound for the audit table: keep the newest N rows (same idea as
@@ -157,6 +169,59 @@ class ClusterSsoStore(BaseStore):
                 "SELECT ts, node_did, user_id, username, outcome, refusal_code "
                 "FROM sso_audit ORDER BY id DESC LIMIT ?",
                 (capped,),
+            )
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------ #
+    # Device approval (Jay 2026-12-09 ruling, PR #4787)                  #
+    # ------------------------------------------------------------------ #
+    async def approve_device(self, *, user_id: str, node_did: str) -> dict:
+        """Record that *user_id* approved *node_did* (idempotent).
+
+        The approval is per person: it authorises this node to vouch for this
+        user only, never another account. Created by an owner-session approval
+        route on the home controller, or by the node's own first successful
+        vouched sign-in (see routes/cluster_sso.py).
+        """
+        assert self._db is not None
+        await self._db.execute(
+            "INSERT OR IGNORE INTO sso_device_approvals (user_id, node_did, approved_ts) "
+            "VALUES (?, ?, ?)",
+            (str(user_id)[:128], str(node_did)[:128], _now()),
+        )
+        await self._db.commit()
+        return {"user_id": user_id, "node_did": node_did, "approved": True}
+
+    async def is_device_approved(self, *, user_id: str, node_did: str) -> bool:
+        """True when *user_id* has approved *node_did* on this controller."""
+        assert self._db is not None
+        rows = await (
+            await self._db.execute(
+                "SELECT 1 FROM sso_device_approvals WHERE user_id = ? AND node_did = ?",
+                (str(user_id)[:128], str(node_did)[:128]),
+            )
+        ).fetchall()
+        return bool(rows)
+
+    async def remove_device_approval(self, *, user_id: str, node_did: str) -> bool:
+        """Drop *user_id*'s approval of *node_did*. Returns whether a row went."""
+        assert self._db is not None
+        cur = await self._db.execute(
+            "DELETE FROM sso_device_approvals WHERE user_id = ? AND node_did = ?",
+            (str(user_id)[:128], str(node_did)[:128]),
+        )
+        await self._db.commit()
+        return bool(cur.rowcount)
+
+    async def list_device_approvals(self, *, user_id: str) -> list[dict]:
+        """Every node *user_id* has approved (the person's device list)."""
+        assert self._db is not None
+        rows = await (
+            await self._db.execute(
+                "SELECT node_did, approved_ts FROM sso_device_approvals "
+                "WHERE user_id = ? ORDER BY approved_ts DESC",
+                (str(user_id)[:128],),
             )
         ).fetchall()
         return [dict(r) for r in rows]

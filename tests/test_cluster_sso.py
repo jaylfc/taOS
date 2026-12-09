@@ -25,6 +25,7 @@ from helpers.device_link_harness import (
     link,
     make_mesh,
 )
+from helpers.two_nodes import node_env
 from tinyagentos.auth import AuthManager
 from tinyagentos.desktop_sso import DesktopSessionService
 
@@ -66,6 +67,18 @@ async def _issue(receiver, token, envelope) -> "httpx.Response":
         return await c.post(SSO_PATH, json=envelope)
 
 
+async def _approve_node(home, peer_did: str) -> None:
+    """Approve *peer_did* on the home controller for the signed-in owner.
+
+    Device approval (Jay 2026-12-09 ruling, PR #4787): a paired node may only
+    vouch for a person who approved it. Tests that exercise the issue/revocation
+    path approve the node first so the vouch is not refused not_approved.
+    """
+    async with admin_client(home) as owner:
+        ap = await owner.post("/api/settings/cluster-sso/approvals", json={"peer_did": peer_did})
+        assert ap.status_code in (200, 201), ap.text
+
+
 # --------------------------------------------------------------------------
 # Issue: a paired node vouching for a linked local account
 # --------------------------------------------------------------------------
@@ -74,8 +87,9 @@ async def _issue(receiver, token, envelope) -> "httpx.Response":
 @pytest.mark.asyncio
 async def test_paired_node_vouches_for_a_linked_user_and_gets_a_working_session(mesh3):
     a, b, _c, _m = mesh3
-    _a_did, b_did = await link(a, b)
+    a_did, b_did = await link(a, b)
     tok = await _outbound_token(a, b_did)
+    await _approve_node(b, a_did)
     env = _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id)
     r = await _issue(b, tok, env)
     assert r.status_code == 200, r.text
@@ -145,6 +159,7 @@ async def test_unpairing_a_node_revokes_its_sessions_and_blocks_new_ones(mesh3):
     a_did, b_did = await link(a, b)
     tok = await _outbound_token(a, b_did)
     env = _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id)
+    await _approve_node(b, a_did)
     issued = (await _issue(b, tok, env)).json()["session"]
     admin = b.app.state.auth.find_user("admin")
     assert b.app.state.auth.validate_session(issued, user_agent=SSO_UA) == admin["id"]
@@ -163,8 +178,9 @@ async def test_unpairing_a_node_revokes_its_sessions_and_blocks_new_ones(mesh3):
 @pytest.mark.asyncio
 async def test_owner_signing_out_at_home_revokes_node_issued_sessions(mesh3):
     a, b, _c, _m = mesh3
-    _a_did, b_did = await link(a, b)
+    a_did, b_did = await link(a, b)
     tok = await _outbound_token(a, b_did)
+    await _approve_node(b, a_did)
     env = _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id)
     issued = (await _issue(b, tok, env)).json()["session"]
     admin = b.app.state.auth.find_user("admin")
@@ -179,8 +195,9 @@ async def test_owner_signing_out_at_home_revokes_node_issued_sessions(mesh3):
 @pytest.mark.asyncio
 async def test_renewal_replaces_the_previous_session(mesh3):
     a, b, _c, _m = mesh3
-    _a_did, b_did = await link(a, b)
+    a_did, b_did = await link(a, b)
     tok = await _outbound_token(a, b_did)
+    await _approve_node(b, a_did)
     recipient = b.app.state.device_link.device_id
     first = (await _issue(b, tok, _sign_vouch(a, username="admin", recipient_did=recipient))).json()["session"]
     second = (await _issue(b, tok, _sign_vouch(a, username="admin", recipient_did=recipient))).json()["session"]
@@ -198,8 +215,9 @@ async def test_renewal_replaces_the_previous_session(mesh3):
 @pytest.mark.asyncio
 async def test_every_issue_and_refusal_is_audited(mesh3):
     a, b, _c, _m = mesh3
-    _a_did, b_did = await link(a, b)
+    a_did, b_did = await link(a, b)
     tok = await _outbound_token(a, b_did)
+    await _approve_node(b, a_did)
     recipient = b.app.state.device_link.device_id
     await _issue(b, tok, _sign_vouch(a, username="admin", recipient_did=recipient))
     await _issue(b, tok, _sign_vouch(a, username="ghost", recipient_did=recipient))
@@ -207,7 +225,7 @@ async def test_every_issue_and_refusal_is_audited(mesh3):
     issued = [r for r in rows if r["outcome"] == "issued" and r["username"] == "admin"]
     refused = [r for r in rows if r["outcome"] == "refused"]
     assert issued, rows
-    assert issued[0]["node_did"] == _a_did
+    assert issued[0]["node_did"] == a_did
     assert refused, rows
     assert any(r["refusal_code"] == "unlinked_user" for r in refused)
 
@@ -298,3 +316,110 @@ async def test_socket_remote_op_without_an_issuer_is_refused():
         await svc.stop()
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------
+# Device approval (Jay 2026-12-09 ruling, PR #4787): a paired node can only
+# vouch for a person who has APPROVED that node on the home controller. The
+# approval is per person (user, node); same rule for every account, admins
+# included. Created by an owner-session approve route (or a sign-in on the
+# node), removed from the owner's device list, checked at issue time.
+# --------------------------------------------------------------------------
+
+APPROVE_PATH = "/api/settings/cluster-sso/approvals"
+LIST_PATH = "/api/settings/cluster-sso/approvals"
+
+
+async def _approve(owner_client, peer_did: str) -> "httpx.Response":
+    return await owner_client.post(APPROVE_PATH, json={"peer_did": peer_did})
+
+
+@pytest.mark.asyncio
+async def test_an_unapproved_node_gets_403_not_approved(mesh3):
+    # A paired node that no person has approved cannot vouch anyone.
+    a, b, _c, _m = mesh3
+    _a_did, b_did = await link(a, b)
+    tok = await _outbound_token(a, b_did)
+    env = _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id)
+    r = await _issue(b, tok, env)
+    assert r.status_code == 403, r.text
+    assert r.json()["error"] == "not_approved"
+
+
+@pytest.mark.asyncio
+async def test_an_approved_node_can_vouch(mesh3):
+    # Owner approves the node on the home controller, then it can vouch.
+    a, b, _c, _m = mesh3
+    a_did, b_did = await link(a, b)
+    tok = await _outbound_token(a, b_did)
+    env = _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id)
+    async with admin_client(b) as owner:
+        ap = await _approve(owner, a_did)
+        assert ap.status_code in (200, 201), ap.text
+    r = await _issue(b, tok, env)
+    assert r.status_code == 200, r.text
+    admin = b.app.state.auth.find_user("admin")
+    assert b.app.state.auth.validate_session(r.json()["session"], user_agent=SSO_UA) == admin["id"]
+
+
+@pytest.mark.asyncio
+async def test_removing_the_approval_revokes_sessions_and_blocks_again(mesh3):
+    # Removing the node from the device list ends its sessions and a new
+    # vouch is refused until it is approved again.
+    a, b, _c, _m = mesh3
+    a_did, b_did = await link(a, b)
+    tok = await _outbound_token(a, b_did)
+    env = _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id)
+    async with admin_client(b) as owner:
+        assert (await _approve(owner, a_did)).status_code in (200, 201)
+    issued = (await _issue(b, tok, env)).json()["session"]
+    admin = b.app.state.auth.find_user("admin")
+    assert b.app.state.auth.validate_session(issued, user_agent=SSO_UA) == admin["id"]
+    async with admin_client(b) as owner:
+        rv = await owner.delete(f"{APPROVE_PATH}/{a_did}")
+        assert rv.status_code == 200, rv.text
+    assert b.app.state.auth.validate_session(issued, user_agent=SSO_UA) is None
+    # A fresh envelope (a new nonce) so the refusal is the approval check, not
+    # the replay guard: the node is no longer approved, so the vouch is refused.
+    r = await _issue(b, tok, _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id))
+    assert r.status_code == 403, r.text
+    assert r.json()["error"] == "not_approved"
+
+
+@pytest.mark.asyncio
+async def test_approval_for_one_person_does_not_vouch_another(mesh3):
+    # The approval is per person: approving the node for admin does not let
+    # the node vouch for a different linked account.
+    a, b, _c, _m = mesh3
+    a_did, b_did = await link(a, b)
+    tok = await _outbound_token(a, b_did)
+    # A second linked account on the home controller (b), via the invite
+    # lifecycle (the harness only sets up the owner via setup_user).
+    with node_env(b.data_dir):
+        auth = b.app.state.auth
+        code = auth.add_user_invite("member", "admin")
+        auth.complete_invite("member", code, "Member", "", "pw-member-1234")
+    member = b.app.state.auth.find_user("member")
+    assert member is not None
+    async with admin_client(b) as owner:
+        assert (await _approve(owner, a_did)).status_code in (200, 201)
+    # admin approved -> ok
+    r_admin = await _issue(b, tok, _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id))
+    assert r_admin.status_code == 200, r_admin.text
+    # member NOT approved -> refused even though the node is paired+approved for admin
+    r_member = await _issue(b, tok, _sign_vouch(a, username="member", recipient_did=b.app.state.device_link.device_id))
+    assert r_member.status_code == 403, r_member.text
+    assert r_member.json()["error"] == "not_approved"
+
+
+@pytest.mark.asyncio
+async def test_admins_are_not_exempt_from_approval(mesh3):
+    # "Same rule for every account, admins included": an admin vouch still
+    # needs an approval row, so this is covered by test_an_unapproved_node.
+    a, b, _c, _m = mesh3
+    _a_did, b_did = await link(a, b)
+    tok = await _outbound_token(a, b_did)
+    env = _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id)
+    r = await _issue(b, tok, env)
+    assert r.status_code == 403, r.text
+    assert r.json()["error"] == "not_approved"

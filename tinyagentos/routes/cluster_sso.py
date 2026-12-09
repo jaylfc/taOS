@@ -26,13 +26,21 @@ import logging
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from tinyagentos.device_link import DeviceLinkAuthError
+from tinyagentos.device_link_policy import require_owner_session
 from tinyagentos.device_link_sso import DOMAIN_SSO_ISSUE
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["cluster-sso"])
+# Owner-session + CSRF approval routes (device list / approve / remove) live on
+# their own router so they mount WITH the _csrf dependency, while the issue
+# route above stays on `router` (mounted without CSRF; it carries a bearer peer
+# token and is exempt by exact path). Splitting keeps the CSRF posture of each
+# surface explicit instead of one router with mixed dependencies.
+approvals_router = APIRouter(tags=["cluster-sso"])
 
 # The session-auth middleware bypass for this route (tsk-fmz7xa). The route
 # authenticates with the device-link bearer peer token plus an Ed25519-signed
@@ -103,6 +111,28 @@ async def issue_cluster_sso_session(request: Request):
         return JSONResponse({"error": "unlinked_user", "detail": "no linked account for that user"}, status_code=403)
 
     user_id = user["id"]
+    # Device approval (Jay 2026-12-09 ruling, PR #4787): a paired node may only
+    # vouch for a person who has APPROVED that node on this controller, per
+    # person (Apple-ID style). Approval is created by an owner-session approval
+    # route on this controller (the person is signed in on a trusted device).
+    # The ruling's second source, "signing in on the node once", is NOT wired
+    # here: the vouch envelope carries only a username, so this controller
+    # cannot verify a sign-in the node claims happened on it, and trusting a
+    # node's self-declaration would let any paired node vouch for any linked
+    # user -- the exact hole this card closes. Until a verifiable sign-in
+    # bootstrap lands (a follow-up, coordinate tsk-edrlfa), approval via the
+    # owner route is the only path. Fail closed: with no approval row the vouch
+    # is refused. Same rule for every account, admins included.
+    if not await sso.is_device_approved(user_id=user_id, node_did=node_did):
+        await _audit(
+            sso, node_did, user_id=user_id, username=username,
+            outcome="refused", refusal_code="not_approved",
+        )
+        return JSONResponse(
+            {"error": "not_approved", "detail": "this person has not approved the device"},
+            status_code=403,
+        )
+
     # One live session per (node, user): a renewal revokes the previous token.
     previous = await sso.live_tokens(node_did=node_did, user_id=user_id)
     for token in previous:
@@ -177,3 +207,78 @@ async def signout(request, auth_mgr, token: str | None) -> None:
     user = auth_mgr.validate_session(token) if token else None
     if user:
         await revoke_user_node_sessions(request.app, user)
+
+
+# ---------------------------------------------------------------------------
+# Device approval (Jay 2026-12-09 ruling, PR #4787): a per-person record of
+# which paired nodes a person has approved on the home controller. Apple-ID
+# style: a node may only vouch for someone who approved it, until removed.
+# These routes are owner-session + CSRF (a person at a signed-in screen),
+# mounted with the _csrf dependency like the device-link settings router.
+# ---------------------------------------------------------------------------
+
+APPROVALS_PATH = "/api/settings/cluster-sso/approvals"
+
+
+class _ApproveIn(BaseModel):
+    peer_did: str
+
+
+@approvals_router.get(APPROVALS_PATH)
+async def list_cluster_sso_approvals(request: Request) -> dict:
+    """The signed-in person's approved-node list (their device list)."""
+    user_id = await require_owner_session(request)
+    sso = getattr(request.app.state, "sso", None)
+    if sso is None:
+        return {"approvals": []}
+    return {"approvals": await sso.list_device_approvals(user_id=user_id)}
+
+
+@approvals_router.post(APPROVALS_PATH, status_code=201)
+async def approve_cluster_sso_device(request: Request, body: _ApproveIn) -> dict:
+    """Approve a paired node for the signed-in person (Apple-ID style).
+
+    The node must be a real peer of THIS person on this controller; approving
+    is per person, so it never authorises the node to vouch for anyone else.
+    """
+    user_id = await require_owner_session(request)
+    sso = getattr(request.app.state, "sso", None)
+    dl = getattr(request.app.state, "device_link", None)
+    if sso is None or dl is None:
+        return JSONResponse({"error": "unavailable"}, status_code=503)
+    peer = await dl.get_peer(body.peer_did)
+    if peer is None or peer.get("local_user_id") != user_id:
+        return JSONResponse(
+            {"error": "not_your_peer", "detail": "no such node paired to you"},
+            status_code=404,
+        )
+    await sso.approve_device(user_id=user_id, node_did=body.peer_did)
+    await sso.record_audit(node_did=body.peer_did, user_id=user_id, outcome="approved")
+    return {"approved": True, "node_did": body.peer_did}
+
+
+@approvals_router.delete(f"{APPROVALS_PATH}/{{peer_did}}")
+async def remove_cluster_sso_device(request: Request, peer_did: str) -> dict:
+    """Remove the person's approval of a node; ends that node's sessions for them."""
+    user_id = await require_owner_session(request)
+    sso = getattr(request.app.state, "sso", None)
+    if sso is None:
+        return JSONResponse({"error": "unavailable"}, status_code=503)
+    removed = await sso.remove_device_approval(user_id=user_id, node_did=peer_did)
+    if not removed:
+        return JSONResponse({"error": "not_approved", "detail": "no approval to remove"}, status_code=404)
+    # Revocation ends the sessions this node vouched for THIS person.
+    await _revoke_node_sessions_for_user(request.app, sso, peer_did, user_id)
+    await sso.record_audit(node_did=peer_did, user_id=user_id, outcome="approval_removed")
+    return {"removed": True, "node_did": peer_did}
+
+
+async def _revoke_node_sessions_for_user(app, sso, node_did: str, user_id: str) -> None:
+    """End the live sessions issued through *node_did* for *user_id* only."""
+    auth = getattr(app.state, "auth", None)
+    if auth is None:
+        return
+    tokens = await sso.live_tokens(node_did=node_did, user_id=user_id)
+    for token in tokens:
+        auth.revoke_session(token)
+    await sso.mark_revoked(tokens)
