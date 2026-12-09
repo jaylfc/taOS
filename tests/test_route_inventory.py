@@ -36,16 +36,31 @@ _ROUTES_DIR = pathlib.Path(__file__).resolve().parents[1] / "tinyagentos" / "rou
 _INIT = _ROUTES_DIR / "__init__.py"
 
 # Routers mounted through a special ``include_router`` block (aliased imports),
-# not ``_mount``. Bearer / signature / device-cookie authenticated, so CSRF is
-# off for the wire + handshake routers and on for the session settings router.
-# Identifier in __init__ -> (DEFINING module stem, router attribute, csrf_expected).
+# not ``_mount``. This table records the auth INTENT only (which module defines
+# which router); it deliberately does NOT freeze the CSRF expectation. The
+# expected CSRF flag is DERIVED at runtime from the real ``include_router``
+# dependencies argument in ``__init__.py`` (see ``_include_router_csrf``), so
+# the mount invariant below is not a tautology: dropping a router's
+# ``dependencies=_csrf`` argument flips its derived expectation and fails the
+# test (proven by ``test_special_include_router_csrf_check_bites`` below).
+# Identifier in __init__ -> (DEFINING module stem, router attribute).
 # Note: ``settings_router`` is defined in device_link_settings.py and re-exported
 # by device_link.py, so the defining stem is device_link_settings.
 _SPECIAL_IDENTS = {
-    "device_link_wire_router": ("device_link", "wire_router", False),
-    "device_link_settings_router": ("device_link_settings", "settings_router", True),
-    "peer_router": ("peer", "router", False),
-    "peer_handshake_router": ("peer", "handshake_router", False),
+    "device_link_wire_router": ("device_link", "wire_router"),
+    "device_link_settings_router": ("device_link_settings", "settings_router"),
+    "peer_router": ("peer", "router"),
+    "peer_handshake_router": ("peer", "handshake_router"),
+}
+
+# A special router whose ``include_router`` call passes the CSRF dependency list
+# must be guarded; one that omits it is CSRF-exempt. This is the auth intent the
+# derived check enforces against the real include_router arguments.
+_SPECIAL_CSRF_INTENT = {
+    "device_link_wire_router": False,
+    "device_link_settings_router": True,
+    "peer_router": False,
+    "peer_handshake_router": False,
 }
 
 # Modules whose router is device-bearer authenticated and therefore mounted
@@ -89,12 +104,11 @@ def _modules_exposing_router() -> dict[str, list[str]]:
     return out
 
 
-def _mount_calls() -> dict[str, bool]:
+def _mount_calls(src: str) -> dict[str, bool]:
     """Parse the ``_mount(app, 'tinyagentos.routes.<mod>'[, _csrf])`` calls.
 
     Returns module stem -> csrf_expected (True when ``_csrf`` is passed).
     """
-    src = _INIT.read_text()
     out: dict[str, bool] = {}
     for m in re.finditer(
         r"_mount\(app,\s*'tinyagentos\.routes\.(\w+)'(?:,\s*(_csrf))?\)", src
@@ -103,33 +117,75 @@ def _mount_calls() -> dict[str, bool]:
     return out
 
 
-def _special_mounts() -> dict[str, list[tuple[str, bool]]]:
-    """Module stem -> [(router_attr, csrf_expected)] for the special include_router blocks."""
-    out: dict[str, list[tuple[str, bool]]] = {}
-    for ident, (stem, attr, csrf) in _SPECIAL_IDENTS.items():
-        # The identifier must actually be used in an include_router call.
-        if re.search(r"app\.include_router\(\s*" + re.escape(ident) + r"\b", _INIT.read_text()):
-            out.setdefault(stem, []).append((attr, csrf))
+def _include_router_csrf(ident: str, src: str) -> bool | None:
+    """Derive the CSRF flag from the REAL ``app.include_router(<ident>, ...)`` call.
+
+    Returns True when the call passes a non-empty ``dependencies=`` argument,
+    False when it passes no dependencies, and None when there is no
+    include_router call for *ident* at all. The derivation reads the actual
+    registration source; it never consults the intent table, so a mutated
+    registration flips the derived value (see the bite test below).
+    """
+    found = False
+    for m in re.finditer(
+        r"app\.include_router\(\s*" + re.escape(ident) + r"\b(?P<rest>[^)]*)\)", src
+    ):
+        found = True
+        rest = m.group("rest")
+        dep = re.search(r"dependencies\s*=\s*([^)]+)", rest)
+        if dep and dep.group(1).strip():
+            return True
+    if not found:
+        return None
+    return False
+
+
+def _special_mounts(src: str) -> dict[str, list[tuple[str, str, bool | None]]]:
+    """Module stem -> [(identifier, router_attr, csrf_derived)] for the special blocks.
+
+    ``csrf_derived`` comes from ``_include_router_csrf`` (the real
+    include_router arguments), not from the intent table.
+    """
+    out: dict[str, list[tuple[str, str, bool | None]]] = {}
+    for ident, (stem, attr) in _SPECIAL_IDENTS.items():
+        out.setdefault(stem, []).append((ident, attr, _include_router_csrf(ident, src)))
     return out
 
 
-def test_every_routes_module_mounted_exactly_once_with_expected_csrf():
+def _mount_problems(src: str) -> list[str]:
+    """The mount invariant, evaluated against *src* (the register_all_routers source).
+
+    Returns the list of broken invariants; empty means the invariant holds.
+    Extracted from the test so the bite test can evaluate a mutated source.
+    """
     exposed = _modules_exposing_router()
-    mounts = _mount_calls()
-    special = _special_mounts()
+    mounts = _mount_calls(src)
+    special = _special_mounts(src)
 
     problems: list[str] = []
 
     for stem, attrs in sorted(exposed.items()):
         if stem in special:
-            # Dual/special router module: assert each documented router is mounted.
-            for attr, want_csrf in special[stem]:
-                got = [c for a, c in special[stem] if a == attr]
-                if not got:
+            # Dual/special router module: each documented router must be mounted
+            # exactly once, and its derived CSRF flag must match the auth intent.
+            for ident, attr, derived in special[stem]:
+                n_calls = len(
+                    re.findall(
+                        r"app\.include_router\(\s*" + re.escape(ident) + r"\b", src
+                    )
+                )
+                if n_calls == 0:
                     problems.append(f"{stem}: special router '{attr}' not mounted")
-                elif got[0] != want_csrf:
+                elif n_calls > 1:
                     problems.append(
-                        f"{stem}.{attr}: mounted with csrf={got[0]}, expected {want_csrf}"
+                        f"{stem}: special router '{attr}' mounted {n_calls} times"
+                    )
+                elif derived is None:
+                    problems.append(f"{stem}.{attr}: no CSRF derivation found")
+                elif derived != _SPECIAL_CSRF_INTENT[ident]:
+                    problems.append(
+                        f"{stem}.{attr}: include_router CSRF={derived}, "
+                        f"auth intent {_SPECIAL_CSRF_INTENT[ident]}"
                     )
             continue
 
@@ -154,7 +210,40 @@ def test_every_routes_module_mounted_exactly_once_with_expected_csrf():
                 f"{stem}: mounted via _mount AND a special include_router (double mount)"
             )
 
+    return problems
+
+
+def test_every_routes_module_mounted_exactly_once_with_expected_csrf():
+    problems = _mount_problems(_INIT.read_text())
     assert not problems, "router-mount invariant broken:\n" + "\n".join(problems)
+
+
+def test_special_include_router_csrf_check_bites():
+    """The derived CSRF check is not a tautology: dropping one real
+    ``dependencies=_csrf`` argument must flip the invariant to FAIL.
+
+    Mutates a copy of the registration source (never the file on disk): the
+    device-link settings router loses its CSRF dependency, exactly the
+    regression the old self-comparing assertion could not see.
+    """
+    src = _INIT.read_text()
+    original_line = "app.include_router(device_link_settings_router, dependencies=_csrf)"
+    assert original_line in src, "registration shape changed; update the bite test"
+    mutated = src.replace(original_line, "app.include_router(device_link_settings_router)")
+    assert mutated != src
+
+    clean_problems = _mount_problems(src)
+    assert not clean_problems, f"invariant already broken before mutation: {clean_problems}"
+
+    bite_problems = _mount_problems(mutated)
+    assert any(
+        "device_link_settings" in p and "include_router CSRF=False" in p
+        for p in bite_problems
+    ), f"dropping dependencies=_csrf did not bite: {bite_problems}"
+
+    # And the derivation itself reads the real call, not the intent table:
+    assert _include_router_csrf("device_link_settings_router", src) is True
+    assert _include_router_csrf("device_link_settings_router", mutated) is False
 
 
 def test_no_routes_module_is_mounted_more_than_once():
@@ -162,7 +251,7 @@ def test_no_routes_module_is_mounted_more_than_once():
     src = _INIT.read_text()
     exposed = _modules_exposing_router()
     for stem in exposed:
-        if stem in {s for s, _, _ in _SPECIAL_IDENTS.values()}:
+        if stem in {s for s, _ in _SPECIAL_IDENTS.values()}:
             continue
         n_mount = len(re.findall(r"_mount\(app,\s*'tinyagentos\.routes\." + re.escape(stem) + r"'", src))
         assert n_mount <= 1, f"{stem} has {n_mount} _mount calls (must be at most 1)"
