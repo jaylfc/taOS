@@ -70,3 +70,22 @@ class DrainMiddleware(BaseHTTPMiddleware):
                         starts.remove(start)
                     except ValueError:
                         pass
+
+
+def wire_drain(app) -> None:
+    """Register the drain middleware and seed the drain state on ``app``.
+
+    Moved out of ``create_app`` (tsk-vkgwys, #4593 size split) so app.py stays
+    at or under its file-size baseline; behaviour is unchanged.  Call it AFTER
+    the other ``add_middleware`` calls so DrainMiddleware stays outermost and
+    takes precedence over auth and body limits -- the drain and health routes
+    are exempt and always answer.
+    """
+    # Drain middleware: refuse new work with 503 + Retry-After while the
+    # controller is draining (ahead of a restart), and count in-flight requests.
+    app.add_middleware(DrainMiddleware)
+    # Controller drain state: flipped to True by POST /api/system/drain ahead of
+    # a restart so new work is refused politely while in-flight requests finish.
+    app.state._draining = False
+    app.state._drain_in_flight = 0
+    app.state._drain_starts: list = []

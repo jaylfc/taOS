@@ -2282,14 +2282,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # read(cap + 1) is too late to stop the spooling.
     from tinyagentos.middleware.upload_body_limit import UploadBodyLimitMiddleware
     app.add_middleware(UploadBodyLimitMiddleware)
-
-    # Drain middleware: refuse new work with 503 + Retry-After while the
-    # controller is draining (ahead of a restart), and count in-flight requests.
-    # Added last so it is outermost and takes precedence over auth and body
-    # limits; the drain and health routes are exempt and always answer.
-    from tinyagentos.middleware.drain import DrainMiddleware
-    app.add_middleware(DrainMiddleware)
-
+    from tinyagentos.middleware.drain import wire_drain; wire_drain(app)
     # _background_tasks collects all fire-and-forget asyncio.Task handles so
     # they can be cancelled on shutdown and exceptions can be logged.
     # _startup_complete is NOT set here — the lifespan arms the guard (False)
@@ -2309,11 +2302,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.agent_memory_dir.mkdir(parents=True, exist_ok=True)
     app.state.metrics = metrics_store
     app.state.notifications = notif_store
-    # Controller drain state: flipped to True by POST /api/system/drain ahead of
-    # a restart so new work is refused politely while in-flight requests finish.
-    app.state._draining = False
-    app.state._drain_in_flight = 0
-    app.state._drain_starts: list = []
     app.state.device_link = device_link_store
     app.state.notif_push_store = notif_push_store
     app.state.notif_vapid_keypair = None

@@ -6,7 +6,6 @@ import logging
 import os
 import re
 import sys
-import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -257,37 +256,6 @@ async def _do_restart(app_state) -> None:
         # so getting here means it did not happen: the controller keeps
         # running and must drain on its next real stop.
         clear_restarting_for_update(app_state)
-
-
-@router.post("/api/system/drain", dependencies=[Depends(_require_admin_or_loopback)])
-async def drain_controller(request: Request):
-    """Switch the controller into draining ahead of a restart.
-
-    Admin or host local token (the same gate as prepare-shutdown), plus the
-    loopback systemd stop hook.  While draining, new non-exempt requests are
-    refused with 503 + Retry-After: 2 and ``{"reason": "draining"}``; the drain
-    and health routes keep answering.  In-flight requests finish normally.
-    Persists until the process restarts; there is no un-drain because the
-    controller is expected to be bounced right after draining.
-    """
-    state = request.app.state
-    state._draining = True
-    state._drain_since = time.monotonic()
-    return {"status": "draining"}
-
-
-@router.get("/api/system/drain", dependencies=[Depends(_require_admin_or_loopback)])
-async def drain_status(request: Request):
-    """Report drain state: {draining, in_flight, oldest_s}."""
-    state = request.app.state
-    starts = getattr(state, "_drain_starts", None) or []
-    now = time.monotonic()
-    oldest_s = max(0.0, now - min(starts)) if starts else 0.0
-    return {
-        "draining": bool(getattr(state, "_draining", False)),
-        "in_flight": int(getattr(state, "_drain_in_flight", 0)),
-        "oldest_s": oldest_s,
-    }
 
 
 # Core AI backends taOS manages as systemd services that have NO store manifest

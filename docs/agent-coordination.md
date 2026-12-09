@@ -726,6 +726,18 @@ fails the update loudly). Two consequences for agents:
 An admin session may also call it and set an explicit `from`. On a bus failure
 the proxy returns 502 (the read proxies degrade to an empty 200 instead).
 
+**The controller drains politely ahead of a restart.** `POST /api/system/drain`
+(admin or host local token, plus the loopback systemd stop hook) flips the
+controller into draining: `DrainMiddleware` (`tinyagentos/middleware/drain.py`)
+then refuses new non-exempt requests with `503` + `Retry-After: 2` and
+`{"reason": "draining"}` while in-flight requests finish normally, and
+`GET /api/system/drain` reports `{draining, in_flight, oldest_s}`. The drain and
+health routes stay exempt and keep answering. The endpoints live in
+`tinyagentos/routes/drain.py` and the wiring helper in `middleware/drain.py`
+(moved out of `routes/system.py` / `app.py` for the file-size ratchet); drain
+state lives on `app.state` and persists until the process restarts, which is
+exactly when the controller is bounced after draining.
+
 ## The OS-native agent's identity
 Every install mints an identity for the built-in taOS agent at first boot. No admin step, no prompt: if the install has an owner, the agent has an identity.
 
