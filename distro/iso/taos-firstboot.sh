@@ -101,14 +101,31 @@ fi
 
 log "Controller installed."
 
-# The controller software is installed but must NOT run yet: per the first-run setup design,
-# first boot leaves the controller disabled until taOS Setup decides. "Start a new taOS" enables
-# and starts it; "Join an existing taOS" leaves it disabled. install.sh enables the unit, so
-# disable (and stop, in case it was started) it here so it stays off until then.
-log "Leaving the controller disabled until taOS Setup decides..."
-$SYSTEMCTL_CMD disable tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
-$SYSTEMCTL_CMD stop tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
-log "Controller disabled (taOS Setup will start it if you choose 'Start a new taOS')."
+# The controller software is installed. Per the first-run setup design + fix round
+# item 2 (lead msg 10052), first boot starts the controller in a LOCAL SETUP MODE,
+# bound to 127.0.0.1 only, so the Setup app and TUI can reach the API and nothing
+# else can. install.sh enables the unit but does NOT set the setup-mode env, so the
+# unit would come up on the normal (LAN-reachable) bind; we install a systemd
+# drop-in that sets TAOS_SETUP_MODE=local (the controller binds 127.0.0.1 only while
+# it is set) and then enable+start the controller in that mode. The first-run
+# complete route removes the drop-in and restarts (controller) or stops+disables
+# (join) the controller, so the machine leaves setup mode exactly once, through one
+# decision.
+log "Starting the controller in LOCAL setup mode (127.0.0.1 only)..."
+SETUP_DROPIN_DIR="${TAOS_ROOT%/}/etc/systemd/system/tinyagentos.service.d"
+mkdir -p "$SETUP_DROPIN_DIR"
+cat > "${SETUP_DROPIN_DIR}/10-taos-setup-mode.conf" <<'EOF'
+# taOS first-run setup mode (installed by taos-firstboot.sh, fix round item 2).
+# While this drop-in is present the controller binds 127.0.0.1 only, so the Setup
+# app and TUI can reach the API and nothing on the LAN can. The first-run complete
+# route removes it and restarts (controller) or stops+disables (join) the unit.
+[Service]
+Environment=TAOS_SETUP_MODE=local
+EOF
+$SYSTEMCTL_CMD daemon-reload 2>&1 | tee -a "$LOG_FILE" || true
+$SYSTEMCTL_CMD enable tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
+$SYSTEMCTL_CMD start tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
+log "Controller started in setup mode (drop-in: ${SETUP_DROPIN_DIR}/10-taos-setup-mode.conf)."
 
 # Step 2: download the native desktop bundle (native-latest), verify the sha256, extract into /.
 # The bundle is the relocatable /opt/taos runtime (Qt shell and apps) published by the
