@@ -5,26 +5,8 @@ order of their preferred_resources list, the first resource that passes
 admission runs it, and every dispatch is recorded to a bounded history
 for the Activity app.
 
-Priority-queue sharing across resources, task aging, mid-task preemption,
-and max_wait_ms enforcement are Phase 2 work and intentionally absent
-here -- adding them before the single-resource path is proven would mask
-the simpler bugs.
-
-Phase 1.5 core-aware extension
--------------------------------
-#62 / tsk-mo6f5o: CoreAwareModelScheduler (tinyagentos/scheduler/
-core_aware_scheduler.py) is now wired into the gateway forward path.
-The scheduler instance is constructed in tinyagentos/app.py as
-app.state.model_scheduler with the Model Activity feed. The gateway
-calls begin_use(model, backend) before each request and end_use(model)
-in a finally block after (success, error, timeout, stream end, client
-abort). load_with_core_awareness() is used by begin_use() for
-first-time registration of models unknown to the registry (the fast
-path _make_no_core_model builds a record without side effects, then
-register_loaded() adds it). For NPU backends (rkllama) the backend
-loads the model before the request reaches the gateway; begin_use()
-registers the model with the cores the backend reports, without
-contention resolution.
+Phase 2 adds per-resource priority queues with task aging and
+max_wait_ms enforcement.
 """
 from __future__ import annotations
 
@@ -37,6 +19,7 @@ from typing import TYPE_CHECKING, Optional
 from tinyagentos.scheduler.resource import Resource
 from tinyagentos.scheduler.types import (
     NoResourceAvailableError,
+    ResourceRef,
     Task,
     TaskRecord,
     TaskStatus,
@@ -48,6 +31,31 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 HISTORY_MAX = 500
+
+
+class _QueueItem:
+    """A task waiting in a resource queue with its effective priority."""
+
+    __slots__ = ("task", "ref", "enqueued_at", "future")
+
+    def __init__(self, task: Task, ref, enqueued_at: float):
+        self.task = task
+        self.ref = ref
+        self.enqueued_at = enqueued_at
+        self.future: asyncio.Future = asyncio.get_running_loop().create_future()
+
+    def priority_key(self, now: float) -> tuple[int, float]:
+        """Sort key for priority queue: (effective_priority, enqueued_at).
+
+        Lower effective_priority wins (higher priority). Ties broken by FIFO.
+        """
+        return (self.task.effective_priority(now), self.enqueued_at)
+
+    def __lt__(self, other: "_QueueItem") -> bool:
+        # PriorityQueue uses __lt__ for ordering. We need a stable comparison.
+        # Since we can't access 'now' here, we rely on the heap storing
+        # (priority_key, item) tuples instead of raw items.
+        return False
 
 
 class Scheduler:
@@ -69,6 +77,10 @@ class Scheduler:
         self._rejected = 0
         self._errors = 0
         self._completed = 0
+        # Phase 2: per-resource priority queues and workers
+        self._queues: dict[str, asyncio.PriorityQueue] = {}
+        self._workers: dict[str, asyncio.Task] = {}
+        self._shutdown = False
 
     def _persist_terminal(self, record: TaskRecord) -> None:
         """Fire-and-forget write to the persistent history store.
@@ -93,6 +105,11 @@ class Scheduler:
         if resource.name in self._resources:
             logger.warning("Re-registering resource %s", resource.name)
         self._resources[resource.name] = resource
+        # Initialize queue and worker for this resource
+        self._queues[resource.name] = asyncio.PriorityQueue()
+        self._workers[resource.name] = asyncio.create_task(
+            self._queue_worker(resource.name), name=f"scheduler-queue-{resource.name}"
+        )
         logger.info(
             "scheduler: registered resource %s (%s/%s/%s, concurrency=%d)",
             resource.name,
@@ -101,6 +118,56 @@ class Scheduler:
             resource.signature.runtime_version or "any",
             resource.concurrency,
         )
+
+    async def _queue_worker(self, resource_name: str) -> None:
+        """Background worker that processes a resource's priority queue."""
+        queue = self._queues[resource_name]
+        resource = self._resources.get(resource_name)
+        if resource is None:
+            return
+
+        while not self._shutdown:
+            try:
+                # Wait for the next item with the highest effective priority
+                # We store (priority_key, sequence, item) to ensure FIFO tiebreaking
+                priority_key, seq, item = await queue.get()
+                if self._shutdown:
+                    break
+
+                task = item.task
+                ref = item.ref
+
+                # Re-check admission (resource state may have changed)
+                admitted, reason = resource.can_admit(task)
+                if not admitted:
+                    # Re-queue with updated priority (aging will have increased it)
+                    now = time.time()
+                    new_key = item.priority_key(now)
+                    await queue.put((new_key, seq, item))
+                    # Brief sleep to avoid busy loop if resource stays unavailable
+                    await asyncio.sleep(0.01)
+                    continue
+
+                # Check max_wait_ms: if we've waited longer than the hint, skip to next resource
+                if ref.max_wait_ms is not None:
+                    waited_ms = (time.time() - item.enqueued_at) * 1000
+                    if waited_ms >= ref.max_wait_ms:
+                        # Don't run on this resource; let the submit path try the next one
+                        # We signal this by setting a special result on the future
+                        item.future.set_result(("__max_wait_exceeded__", None))
+                        queue.task_done()
+                        continue
+
+                # Run the task
+                item.future.set_result(await resource.run(task))
+                queue.task_done()
+
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("scheduler: queue worker for %s error", resource_name)
+                # Don't crash the worker; brief pause then continue
+                await asyncio.sleep(0.1)
 
     def resources(self) -> list[Resource]:
         return list(self._resources.values())
@@ -115,6 +182,11 @@ class Scheduler:
         by ``(lowest tier, best benchmark score)``, GPU before NPU before
         CPU, with benchmark scores breaking ties within a tier once the
         benchmark store has data for the (resource, capability) pair.
+
+        If a preferred resource is at capacity and the task has a
+        ``max_wait_ms`` hint on that resource, the task is enqueued and
+        waits up to that duration for a slot. Aging increases the task's
+        effective priority while it waits.
 
         Raises :class:`NoResourceAvailableError` if no resource can run it.
         """
@@ -145,7 +217,7 @@ class Scheduler:
                 if resource is None:
                     tried.append(f"{ref.name}=unknown")
                     continue
-                ordered.append((resource, ref.name))
+                ordered.append((resource, ref))
         else:
             # Auto-route: every resource that might admit the task, sorted
             # by (tier, -score). Lower tier wins; higher score wins ties.
@@ -164,36 +236,78 @@ class Scheduler:
                     (resource.tier, -score, resource, resource.name)
                 )
             ordered_with_key.sort(key=lambda x: (x[0], x[1]))
-            ordered = [(r, name) for _, _, r, name in ordered_with_key]
+            ordered = [(r, ResourceRef(name)) for _, _, r, name in ordered_with_key]
 
-        for resource, ref_name in ordered:
+        # Sequence number for FIFO tiebreaking in priority queue
+        seq = 0
+
+        for resource, ref in ordered:
+            # Try immediate admission
             admitted, reason = resource.can_admit(task)
-            if not admitted:
-                tried.append(f"{ref_name}={reason}")
-                continue
+            if admitted:
+                # Found a home, run it immediately
+                record.resource = resource.name
+                record.status = TaskStatus.RUNNING
+                record.started_at = time.time()
+                try:
+                    result, elapsed = await resource.run(task)
+                    record.status = TaskStatus.COMPLETE
+                    record.completed_at = time.time()
+                    record.elapsed_seconds = elapsed
+                    self._completed += 1
+                    self._persist_terminal(record)
+                    return result
+                except Exception as exc:  # noqa: BLE001, propagate after recording
+                    record.status = TaskStatus.ERROR
+                    record.completed_at = time.time()
+                    record.error = str(exc)
+                    self._errors += 1
+                    logger.exception(
+                        "scheduler: task %s on %s raised", task.id, resource.name
+                    )
+                    self._persist_terminal(record)
+                    raise
 
-            # Found a home, run it
-            record.resource = resource.name
-            record.status = TaskStatus.RUNNING
-            record.started_at = time.time()
-            try:
-                result, elapsed = await resource.run(task)
-                record.status = TaskStatus.COMPLETE
-                record.completed_at = time.time()
-                record.elapsed_seconds = elapsed
-                self._completed += 1
-                self._persist_terminal(record)
-                return result
-            except Exception as exc:  # noqa: BLE001, propagate after recording
-                record.status = TaskStatus.ERROR
-                record.completed_at = time.time()
-                record.error = str(exc)
-                self._errors += 1
-                logger.exception(
-                    "scheduler: task %s on %s raised", task.id, resource.name
-                )
-                self._persist_terminal(record)
-                raise
+            # Not admitted - check if we should queue with max_wait_ms
+            if ref.max_wait_ms is not None and ref.max_wait_ms > 0:
+                queue = self._queues.get(resource.name)
+                if queue is not None:
+                    # Enqueue and wait for the worker to run it or time out
+                    enqueued_at = time.time()
+                    item = _QueueItem(task, ref, enqueued_at)
+                    now = time.time()
+                    priority_key = item.priority_key(now)
+                    await queue.put((priority_key, seq, item))
+                    seq += 1
+
+                    # Wait for the future to complete (either task runs or max_wait exceeded)
+                    try:
+                        result = await asyncio.wait_for(
+                            item.future, timeout=ref.max_wait_ms / 1000.0
+                        )
+                    except asyncio.TimeoutError:
+                        # Timeout - try next resource
+                        tried.append(f"{resource.name}=max_wait_ms exceeded")
+                        # Try to remove from queue (best effort)
+                        # The worker will also check max_wait_ms on pop
+                        continue
+
+                    if result == ("__max_wait_exceeded__", None):
+                        tried.append(f"{resource.name}=max_wait_ms exceeded")
+                        continue
+
+                    # Task completed successfully
+                    result_obj, elapsed = result
+                    record.resource = resource.name
+                    record.status = TaskStatus.COMPLETE
+                    record.completed_at = time.time()
+                    record.elapsed_seconds = elapsed
+                    self._completed += 1
+                    self._persist_terminal(record)
+                    return result_obj
+
+            # Not admitted and no max_wait_ms (or max_wait_ms=0): try next resource
+            tried.append(f"{resource.name}={reason}")
 
         # No resource accepted
         record.status = TaskStatus.REJECTED
@@ -228,12 +342,16 @@ class Scheduler:
 
     def stats(self) -> dict:
         active = sum(r.in_flight for r in self._resources.values())
+        queue_depths = {
+            name: q.qsize() for name, q in self._queues.items()
+        }
         return {
             "submitted": self._submitted,
             "completed": self._completed,
             "errors": self._errors,
             "rejected": self._rejected,
             "active": active,
+            "queue_depths": queue_depths,
             "resources": [
                 {
                     "name": r.name,
@@ -249,3 +367,13 @@ class Scheduler:
                 for r in self._resources.values()
             ],
         }
+
+    async def shutdown(self) -> None:
+        """Stop all queue workers."""
+        self._shutdown = True
+        for worker in self._workers.values():
+            worker.cancel()
+        if self._workers:
+            await asyncio.gather(*self._workers.values(), return_exceptions=True)
+        self._workers.clear()
+        self._queues.clear()
