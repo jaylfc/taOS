@@ -1217,6 +1217,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         user_record.get("is_admin") if user_record else False
                     )
                     request.state.via = "session"
+                    # Cookie-only session validation memo (tsk-ykecy4 r3 defect 1):
+                    # verify_csrf() reuses ONLY this marker, never the generic
+                    # user_id, so bearer/local-token auth (which also sets user_id)
+                    # is never mistaken for a validated cookie session.
+                    request.state.session_validated = True
                     return await call_next(request)
             # taOS #3227: on exempt GET paths, a valid bearer token also
             # authenticates the caller. Headless integrations (local token,
@@ -1603,6 +1608,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     user_record.get("is_admin") if user_record else False
                 )
                 request.state.via = "session"
+                # Cookie-only session validation memo (tsk-ykecy4 r3 defect 1):
+                # verify_csrf() reuses ONLY this marker, never the generic user_id.
+                request.state.session_validated = True
                 return await call_next(request)
 
         # First boot: no user yet. Browsers go to the desktop, whose OOBE

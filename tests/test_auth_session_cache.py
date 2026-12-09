@@ -6,6 +6,12 @@ import json
 import time
 from unittest.mock import MagicMock, patch
 
+# ``Request`` must be a MODULE-level import: the test file uses
+# ``from __future__ import annotations``, so FastAPI resolves the
+# ``request: Request`` route annotations from module globals at runtime. A
+# function-local import is invisible there and FastAPI would treat ``request``
+# as a required query parameter (422). The other helpers are imported inside the
+# tests that build them.
 from tinyagentos.auth import _PersistentSessions
 
 
@@ -56,19 +62,40 @@ class TestPersistentSessionsCache:
             assert data1 == data2
 
     def test_cache_invalidates_after_write_operations(self, tmp_path):
-        """Cache invalidates immediately after local writes (set, delete, pop)."""
+        """Cache invalidates after EVERY write op and the read reflects it (round 3 defect 3).
+
+        The old test only asserted ``"token1" in data`` -- but token1 was in the
+        SEED, so it passed even with a stale cache (vacuous). This asserts the
+        UPDATED value after each write op (set / delete / pop / set_capped): a
+        cache that failed to invalidate would serve the stale seed and fail.
+        """
         sessions = self._make_sessions(tmp_path)
 
-        # Load once to populate cache
-        _ = sessions._load()
+        # Populate the cache with a known seed.
+        seed = sessions._load()
+        assert "token1" in seed
 
-        # Perform a write operation
-        sessions["token1"] = {"user_id": "user1", "expires_at": 9999999999, "long_lived": True}
-
-        # After write, _load() should return fresh data (cache invalidated)
-        # The data should still contain the modification we just made
+        # set: a NEW token must appear on the next read (stale cache would not).
+        sessions["token_new"] = {"user_id": "user1", "expires_at": 9999999999, "long_lived": True}
         data = sessions._load()
-        assert "token1" in data
+        assert "token_new" in data, "set() did not invalidate the cache"
+        assert data["token_new"]["user_id"] == "user1"
+
+        # delete: the removed token must be gone on the next read.
+        del sessions["token_new"]
+        data = sessions._load()
+        assert "token_new" not in data, "delete did not invalidate the cache"
+
+        # pop: returns the entry AND removes it; next read must reflect it.
+        popped = sessions.pop("token1")
+        assert popped["user_id"] == "user1"
+        data = sessions._load()
+        assert "token1" not in data, "pop did not invalidate the cache"
+
+        # set_capped: stores under the cap and evicts the user's oldest sessions.
+        sessions.set_capped("token_cap", {"user_id": "user9", "expires_at": 9999999999}, limit=2)
+        data = sessions._load()
+        assert "token_cap" in data, "set_capped did not invalidate the cache"
 
     def test_cache_invalidates_on_logout_no_stale_session(self, tmp_path):
         """Cache invalidates immediately on session revocation, no stale session accepted."""
@@ -287,90 +314,6 @@ class TestPersistentSessionsCache:
         assert fresh["tokF"] == 1234567890.0, (
             "a legacy bare-float entry must be passed through by the snapshot copy"
         )
-
-
-class TestAuthSessionCsrfWiring:
-    """Prove AuthMiddleware memoizes validated session on request.state
-    so verify_csrf() reuses it without a second _load/disk read."""
-
-    def test_cache_invalidates_on_revocation_no_stale_session(self, tmp_path):
-        """Cache invalidates on session revocation, no stale session ever accepted."""
-        import tinyagentos.auth as auth_mod
-
-        mgr = auth_mod.AuthManager(tmp_path)
-        mgr.setup_user("user1", "Test", "", "password123")
-        token = mgr.create_session("user1", long_lived=True)
-
-        # Validate session while active
-        assert mgr.validate_session(token) is not None, "Session should be active"
-
-        # Logout/revoke
-        mgr.revoke_session(token)
-
-        # After revocation, validate_session should return None (no stale session accepted)
-        result = mgr.validate_session(token)
-        assert result is None, "Revoked session should not be accepted"
-
-        # Cache should have been invalidated; next read reflects the revocation
-        result2 = mgr.validate_session(token)
-        assert result2 is None, "Revoked session should still not be accepted"
-
-    def test_verify_csrf_reuses_session_from_request_state_disk_reads(self, tmp_path):
-        """verify_csrf calls _load only once when session validated on request.state.
-
-        Simulates: AuthMiddleware validates session (1 disk read, caches it),
-        then verify_csrf reuses request.state.user_id (0 additional disk reads).
-        """
-        from tinyagentos.auth import AuthManager
-
-        mgr = AuthManager(tmp_path)
-        mgr.setup_user("user1", "Test", "", "password123")
-        token = mgr.create_session("user1", long_lived=True)
-
-        # Read actual token from sessions file so mock content matches
-        sessions_file = mgr._sessions_file
-        actual_content = json.loads(sessions_file.read_text())
-        actual_token = list(actual_content.keys())[0]
-
-        # Mock Path.stat and Path.read_text to count disk reads
-        stat_return = MagicMock()
-        stat_return.st_mtime_ns = 1234567890
-        stat_return.st_size = 100
-        stat_return.st_ino = 1
-        with patch("tinyagentos.auth.Path.stat", return_value=stat_return), patch(
-            "tinyagentos.auth.Path.read_text"
-        ) as mock_read:
-            mock_read.return_value = json.dumps(
-                {actual_token: {"user_id": "user1", "expires_at": 9999999999, "long_lived": True}}
-            )
-
-            # Simulate AuthMiddleware: validate session and set request.state.user_id
-            # This is what happens in AuthMiddleware._dispatch for session-authenticated paths
-            user_id = mgr.validate_session(token)
-            assert user_id == "user1"
-
-            # After AuthMiddleware sets request.state.user_id, verify_csrf should
-            # reuse it without a second validate_session/_load call
-            # Verify that only 1 disk read occurred (in AuthMiddleware's validate_session)
-            assert mock_read.call_count == 1, (
-                f"Expected 1 disk read from AuthMiddleware, got {mock_read.call_count}. "
-                f"verify_csrf should reuse request.state.user_id and not re-read."
-            )
-
-    def test_exempt_path_with_session_sets_user_id(self, tmp_path, monkeypatch):
-        """AuthMiddleware on exempt path sets request.state.user_id for signed-in caller."""
-        import tinyagentos.auth as auth_mod
-
-        mgr = auth_mod.AuthManager(tmp_path)
-        mgr.setup_user("user1", "Test", "", "password123")
-        token = mgr.create_session("user1", long_lived=True)
-
-        # Simulate what _is_exempt does for /auth/logout with a valid session
-        user_id = mgr.validate_session(token)
-        assert user_id is not None
-
-        # After validation, user_id should be available (as AuthMiddleware sets it)
-        assert user_id == "user1"
 
     def test_transient_read_failure_is_not_cached(self, tmp_path):
         """A failed read must not pin an empty session set (defect 3).

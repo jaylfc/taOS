@@ -19,3 +19,11 @@
 - Expiry is still enforced on every lookup: expired entries are filtered out of the returned snapshot and remain in the cache until the next reload or a write invalidates it, so the round-1 expiry-bypass fix is preserved.
 - Added `_is_expired(entry, now)` static helper and reused it in both the hit-path filter and `_prune_expired`, removing the duplicated expiry predicate.
 - Tests: two new red-first tests in `tests/test_auth_session_cache.py` (a cache hit does not mutate the shared dict; a concurrent hit/write does not delete the writer's entry).
+
+### Fixed: session-cache round 3 (tsk-ykecy4, PR 4692)
+
+- `verify_csrf()` no longer reuses the generic `conn.state.user_id` as proof of a validated cookie session: bearer/local-token auth also sets `user_id`, which conflated bearer identity with cookie-session validation. `AuthMiddleware` now stamps a cookie-only `session_validated` memo exactly when it validates a `taos_session` cookie, and `verify_csrf()` reuses only that memo; a stale cookie on a bearer-authenticated request is validated independently and marked for clearing.
+- `_load()` no longer has a stat/exists TOCTOU: the `exists()` guard was removed and `_stat_file()`/`_load()` handle `FileNotFoundError`/`OSError` by failing closed to an empty session set without caching the failure, so a file removed between the check and the `stat()` can no longer raise.
+- The `_load()` cache-hit snapshot now copies each entry dict (`dict(v)` for dict entries, passed through for legacy bare-float entries), so a caller mutating a returned entry can no longer write through to the cached session.
+- `_PersistentSessions` moved out of `tinyagentos/auth.py` into a new `tinyagentos/auth_sessions.py` (re-exported from `auth.py`), clearing the file-size ratchet for `auth.py` without a waiver.
+- Tests: replaced two vacuous tests with real `AuthMiddleware` dispatch tests (a mutating request reuses the memo with exactly 1 sessions-file read; an exempt-path GET stamps `user_id` + `session_validated`), added a negative test that a local-token identity is not treated as a validated cookie session, fixed the write-invalidation test to assert updated values across set/delete/pop/set_capped, dropped a duplicate revocation test, and split the CSRF wiring tests into `tests/test_auth_csrf_session_wiring.py`.
