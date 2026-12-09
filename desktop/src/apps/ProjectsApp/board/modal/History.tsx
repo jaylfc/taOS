@@ -48,20 +48,8 @@ export function History({ projectId, taskId }: HistoryProps) {
   }, [projectId, taskId]);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const items = await projectsHistoryApi.listHistory(projectId, taskId);
-        if (!cancelled) {
-          setEvents(items);
-          setError(null);
-        }
-      } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "failed to load history");
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [projectId, taskId]);
+    void load();
+  }, [load]);
 
   const revert = async (ev: ProjectTaskEvent) => {
     setReverting(ev.id);

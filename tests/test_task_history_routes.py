@@ -189,3 +189,99 @@ async def test_search_route_free_text(tmp_path):
         assert r.status_code == 200, r.text
         assert r.json()["items"] == []
 
+
+@contextlib.asynccontextmanager
+async def _member_app(tmp_path):
+    """App with a NON-admin session that is a member of the seeded project.
+
+    Returns (member_client, pid, tid, other_pid, other_tid, app). The member
+    owns NOTHING and is a human member of the first project only; a second
+    project is created by the admin and the member is NOT a member of it.
+    """
+    from httpx import ASGITransport, AsyncClient
+    from taos_test_csrf import csrf_event_hooks
+
+    from tinyagentos.app import create_app
+
+    app = create_app(data_dir=tmp_path)
+    async with app.router.lifespan_context(app):
+        app.state.auth.setup_user("admin", "Test Admin", "", "testpass")
+        record = app.state.auth.find_user("admin")
+        uid = record["id"] if record else ""
+        token = app.state.auth.create_session(user_id=uid, long_lived=True)
+        admin = AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            cookies={"taos_session": token},
+            event_hooks=csrf_event_hooks(),
+        )
+        # Admin seeds project A (pid) + a card, then project B (other_pid) + a card.
+        r = await admin.post("/api/projects", json={"name": "Hist", "slug": f"hist-{tmp_path.name}"})
+        assert r.status_code == 200, r.text
+        pid = r.json()["id"]
+        r = await admin.post(f"/api/projects/{pid}/tasks", json={"title": "Hist card", "body": "seed"})
+        assert r.status_code == 200, r.text
+        tid = r.json()["id"]
+        r = await admin.post("/api/projects", json={"name": "Other", "slug": f"other-{tmp_path.name}"})
+        assert r.status_code == 200, r.text
+        other_pid = r.json()["id"]
+        r = await admin.post(f"/api/projects/{other_pid}/tasks", json={"title": "Other card"})
+        assert r.status_code == 200, r.text
+        other_tid = r.json()["id"]
+        # Create a NON-admin user and make them a human member of project A only.
+        code = app.state.auth.add_user_invite("member", "admin")
+        app.state.auth.complete_invite("member", code, "Mem", "", "memberpass123")
+        mrec = app.state.auth.find_user("member")
+        muid = mrec["id"]
+        r = await admin.post(
+            f"/api/projects/{pid}/members",
+            json={"mode": "human", "contact_id": muid, "role": "member"},
+        )
+        assert r.status_code == 200, r.text
+        mtoken = app.state.auth.create_session(user_id=muid, long_lived=True)
+        member = AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            cookies={"taos_session": mtoken},
+            event_hooks=csrf_event_hooks(),
+        )
+        try:
+            yield member, pid, tid, other_pid, other_tid, app
+        finally:
+            await member.aclose()
+            await admin.aclose()
+
+
+@pytest.mark.asyncio
+async def test_search_non_admin_sees_only_own_projects(tmp_path):
+    """Blocker 2 (tsk-jn37rt r4): a non-admin member's cross-project search is
+    scoped to the projects they own or belong to -- never another project's
+    history, even with no filter."""
+    async with _member_app(tmp_path) as (member, pid, tid, other_pid, other_tid, app):
+        r = await member.get("/api/history/search")
+        assert r.status_code == 200, r.text
+        items = r.json()["items"]
+        # The member is a member of project A only: every event is from project
+        # A; nothing from the admin's other project leaks through.
+        assert items, "member search returned nothing for their own project"
+        assert all(e["project_id"] == pid for e in items)
+        assert not any(e["project_id"] == other_pid for e in items)
+
+
+@pytest.mark.asyncio
+async def test_search_non_admin_other_project_id_is_empty(tmp_path):
+    """Blocker 2: ?project_id=<a project the member cannot see> -> []."""
+    async with _member_app(tmp_path) as (member, pid, tid, other_pid, other_tid, app):
+        r = await member.get(f"/api/history/search?project_id={other_pid}")
+        assert r.status_code == 200, r.text
+        assert r.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_search_non_admin_other_task_id_is_empty(tmp_path):
+    """Blocker 2: ?task_id=<a task in a project the member cannot see> -> empty."""
+    async with _member_app(tmp_path) as (member, pid, tid, other_pid, other_tid, app):
+        r = await member.get(f"/api/history/search?task_id={other_tid}")
+        assert r.status_code == 200, r.text
+        assert r.json()["items"] == []
+

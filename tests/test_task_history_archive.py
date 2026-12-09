@@ -18,6 +18,17 @@ async def _store(tmp_path, **kw):
     return s
 
 
+async def _events(s, task_id):
+    """All task_events rows for *task_id*, newest first (test helper)."""
+    async with s._read(
+        "SELECT * FROM task_events WHERE task_id = ? ORDER BY ts DESC, id DESC",
+        (task_id,),
+    ) as cur:
+        rows = await cur.fetchall()
+        keys = [d[0] for d in cur.description]
+    return [dict(zip(keys, r)) for r in rows]
+
+
 class _RecordingArchive:
     """Stand-in for the taOSmd archive writer; records every mirror call."""
 
@@ -212,3 +223,27 @@ def test_update_before_read_is_lexically_inside_the_transaction_block():
             "(read-then-write gap: a concurrent writer between them corrupts "
             "the event's before pair)"
         )
+
+
+@pytest.mark.asyncio
+async def test_record_event_returns_the_inserted_eid(tmp_path):
+    """Blocker 1 (tsk-jn37rt r4): _record_event must RETURN the event id it
+    inserted, so revert_event can use it directly instead of a follow-up
+    ``_read_last_event_id`` query.
+
+    The follow-up read was a race: a concurrent writer inserting a newer event
+    between the revert's tx-commit and the read would make revert return the
+    WRONG id. Returning the eid from the INSERT removes the query entirely.
+    """
+    s = await _store(tmp_path)
+    t = await s.create_task("prj-1", "Original", "alice", body="v1")
+    await s.update_task(t["id"], title="Changed", body="v2")
+    title_ev = next(e for e in await _events(s, t["id"]) if e["field"] == "title")
+    # revert_event must return a result whose id is the NEW revert event's id,
+    # and that id must match the row actually stored (not a re-read of the
+    # newest event by timestamp).
+    result = await s.revert_event(t["id"], title_ev["id"], "bob")
+    rev = [e for e in await _events(s, t["id"]) if e["action"] == "task.reverted"]
+    assert len(rev) == 1
+    assert result["id"] == rev[0]["id"]
+    await s.close()

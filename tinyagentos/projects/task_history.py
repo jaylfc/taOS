@@ -104,7 +104,7 @@ class TaskHistoryMixin(TaskRecordMixin):
         actor_handle: str | None = None,
         task_title: str | None = None,
         element_id: str | None = None,
-    ) -> None:
+    ) -> str:
         """Append one append-only history event (tsk-jn37rt).
 
         Called INSIDE the mutation's own ``async with self._tx():`` block so
@@ -177,6 +177,7 @@ class TaskHistoryMixin(TaskRecordMixin):
             before, after, project_name, project_slug, element_id, task_title,
             actor_handle, context,
         )
+        return eid
 
     async def _mirror_event_to_archive(self, *args) -> None:
         """Queue a best-effort taOSmd mirror of one event; never blocks a write.
@@ -318,11 +319,20 @@ class TaskHistoryMixin(TaskRecordMixin):
             conds.append("ts <= ?")
             params.append(ts_to)
         if query:
-            like = f"%{query}%"
+            # Escape LIKE wildcards so a literal %, _ or the escape char in the
+            # query matches itself instead of acting as a wildcard (SQLite has
+            # no ESCAPE-less literal LIKE; we pick \ and declare it).
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{escaped}%"
+            like_clause = (
+                "LIKE ? ESCAPE '\\'"
+            )
             conds.append(
-                "(project_name LIKE ? OR project_slug LIKE ? OR task_title LIKE ? "
-                "OR actor_handle LIKE ? OR before_json LIKE ? OR after_json LIKE ? "
-                "OR context_json LIKE ?)"
+                f"(project_name {like_clause} OR project_slug {like_clause} "
+                f"OR task_title {like_clause} "
+                f"OR actor_handle {like_clause} OR before_json {like_clause} "
+                f"OR after_json {like_clause} "
+                f"OR context_json {like_clause})"
             )
             params.extend([like] * 7)
         where = f"WHERE {' AND '.join(conds)}" if conds else ""
@@ -387,15 +397,14 @@ class TaskHistoryMixin(TaskRecordMixin):
                 f"UPDATE project_tasks SET {field} = ?, updated_at = ? WHERE id = ?",
                 (serialised, now, task_id),
             )
-            await self._record_event(
+            eid = await self._record_event(
                 task_id, project_id, actor, "task.reverted",
                 actor_kind=actor_kind, field=field,
                 before=before, after={"value": before, "reverts": event_id},
                 actor=actor,
             )
-        eid_row = await self._read_last_event_id(task_id)
         return {
-            "id": eid_row,
+            "id": eid,
             "task_id": task_id,
             "project_id": project_id,
             "actor_id": actor,
@@ -405,11 +414,3 @@ class TaskHistoryMixin(TaskRecordMixin):
             "before": before,
             "after": {"value": before, "reverts": event_id},
         }
-
-    async def _read_last_event_id(self, task_id: str) -> str | None:
-        async with self._read(
-            "SELECT id FROM task_events WHERE task_id = ? ORDER BY ts DESC, id DESC LIMIT 1",
-            (task_id,),
-        ) as cur:
-            row = await cur.fetchone()
-        return row[0] if row else None

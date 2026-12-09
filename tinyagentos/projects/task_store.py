@@ -658,7 +658,8 @@ class ProjectTaskStore(TaskHistoryMixin, ProjectsDBStore):
                         # between the check and the quarantine, and the
                         # quarantine would then swallow that worker's live claim.
                         await self.quarantine_task(
-                            task_id, "system", only_if_unclaimed=True
+                            task_id, "system", only_if_unclaimed=True,
+                            actor_kind="agent",
                         )
                 except Exception:
                     logger.warning(
@@ -832,7 +833,7 @@ class ProjectTaskStore(TaskHistoryMixin, ProjectsDBStore):
         return changed
 
     async def quarantine_task(
-        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False, actor_kind: str = "agent", context: dict | None = None
+        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False, actor_kind: str = "human", context: dict | None = None
     ) -> bool:
         """Move a task into the ``quarantined`` status.
 
