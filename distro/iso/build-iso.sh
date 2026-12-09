@@ -6,10 +6,17 @@ set -euo pipefail
 
 usage() {
     cat <<EOF
-Usage: $0 --netinst <debian-13-amd64-netinst.iso> --out <taos-amd64.iso>
+Usage: $0 --netinst <debian-13-amd64-netinst.iso> --out <taos-amd64.iso> [--unattended]
 
 Remasters the official Debian 13 netinst ISO with taOS preseed and first-boot files.
 Requires: xorriso, cpio, gzip
+
+--unattended  VM/CI tests ONLY: append a fully automated preseed (locale en_US,
+              keyboard us, guided whole-disk partitioning on the first disk, a test
+              user 'taos' with password 'password', root disabled, no prompts) and
+              make the auto-install boot entry the default with a short timeout.
+              The default ISO stays interactive (real users pick their own disk and
+              account). Never ship an --unattended ISO to a real user.
 EOF
     exit 1
 }
@@ -28,6 +35,7 @@ check_tool gzip
 
 NETINST_ISO=""
 OUT_ISO=""
+UNATTENDED=0
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -38,6 +46,10 @@ while [[ $# -gt 0 ]]; do
         --out)
             OUT_ISO="$2"
             shift 2
+            ;;
+        --unattended)
+            UNATTENDED=1
+            shift
             ;;
         -h|--help)
             usage
@@ -88,6 +100,43 @@ chmod -R u+w "$TREE"
 
 # Copy preseed.cfg to the tree so it's accessible during injection
 cp "$SCRIPT_DIR/preseed.cfg" "$TREE/preseed.cfg"
+
+# --unattended (VM/CI tests ONLY): append the fully automated preseed so the
+# installer asks nothing, and make the auto-install boot entry the default with
+# a short timeout. The default ISO stays interactive.
+
+# Rewrite a Debian netinst grub.cfg for unattended boot: a short timeout, the
+# first menu entry (Graphical install) as the default, and `auto=true
+# priority=critical` added to that entry's kernel line so the installer runs
+# straight into the automated install (the preseed.cfg in the initrd answers
+# every question). The stock Debian 13 config has no `set timeout` / `set
+# default` lines (GRUB shows the menu and waits) and keeps the automated-install
+# entry inside a submenu, so prepend the two settings and edit the FIRST
+# menuentry only; later entries (advanced / automated / expert / rescue) stay
+# untouched. The EFI boot config sources /boot/grub/grub.cfg, so one file
+# covers BIOS and UEFI.
+taos_grub_unattended() {
+    local cfg="$1"
+    [[ -f "$cfg" ]] || return 1
+    # Idempotent: only add the settings when they are not there yet.
+    grep -q '^set timeout=' "$cfg" || sed -i '1i set timeout=3\nset default=0' "$cfg"
+    # Add the automated-install kernel args to the first menuentry's linux line
+    # (the line before the first `---` separator).
+    sed -i '0,/ --- /s/ --- / auto=true priority=critical --- /' "$cfg"
+}
+
+if [[ "$UNATTENDED" -eq 1 ]]; then
+    log "Unattended mode: appending the automated preseed (VM/CI tests only)"
+    cat "$SCRIPT_DIR/preseed-unattended.cfg" >> "$TREE/preseed.cfg"
+
+    GRUB_CFG="$TREE/boot/grub/grub.cfg"
+    if [[ -f "$GRUB_CFG" ]]; then
+        log "Unattended mode: making the auto-install boot entry the default (timeout 3)"
+        taos_grub_unattended "$GRUB_CFG"
+    else
+        log "WARNING: no GRUB config at $GRUB_CFG; boot menu left as Debian ships it"
+    fi
+fi
 
 # Function to inject preseed.cfg into an initrd.gz
 inject_preseed() {

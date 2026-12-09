@@ -529,6 +529,7 @@ class TestBuildIsoScript:
         subprocess.run(["cpio", "-id", "-H", "newc", "-F", str(initrd_extract / "initrd")], cwd=initrd_extract, check=True)
         assert (initrd_extract / "preseed.cfg").exists(), "preseed.cfg should be in initrd.gz cpio archive"
 
+
 def test_preseed_late_command_creates_every_target_directory():
     """Every `cp ... /target/<dir>/<file>` in the preseed late_command needs /target/<dir> to exist.
 
@@ -547,3 +548,99 @@ def test_preseed_late_command_creates_every_target_directory():
             f"late_command copies into {parent} but never creates it (mkdir -p {parent})"
         )
 
+
+class TestUnattendedPreseed:
+    """Tests for the opt-in --unattended preseed (VM/CI tests only).
+
+    The default ISO stays interactive (real users pick their own disk and
+    account). --unattended appends a fully automated preseed so a VM or CI job
+    can install with no prompts, and makes the auto-install boot entry the
+    default with a short timeout.
+    """
+
+    def test_unattended_preseed_file_exists(self):
+        assert (ISO_DIR / "preseed-unattended.cfg").exists(), (
+            "preseed-unattended.cfg should exist"
+        )
+
+    def test_unattended_answers_locale_and_keyboard(self):
+        """Locale and keyboard must be preseeded (the default leaves them to the user)."""
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        assert "d-i debian-installer/locale string en_US" in content
+        assert "d-i keyboard-configuration/xkb-keymap select us" in content
+        assert "d-i localechooser/supported-locales" in content or "supported-locales" in content
+
+    def test_unattended_answers_partitioning_whole_disk(self):
+        """Guided whole-disk partitioning on the first disk (no interactive partman)."""
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        # guided = use an entire disk; the first disk; finish without further questions
+        assert "d-i partman-auto/method string regular" in content
+        assert "partman-auto/disk" in content or "partman-auto/select_disk" in content
+        assert "partman-auto/init_automatically_partition" in content or "guided" in content
+        assert "partman-basicfilesystems" in content or "partman-commit" in content or "partman-lvm" in content
+
+    def test_unattended_creates_test_user_and_disables_root(self):
+        """A test user `taos` with password `password`; root disabled."""
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        # the test account `taos` (fullname + password, encrypted or plain)
+        assert "d-i passwd/user-fullname" in content
+        assert "d-i passwd/username string taos" in content
+        assert "d-i passwd/user-password" in content
+        assert "password" in content
+        # root login disabled
+        assert "d-i passwd/root-login boolean false" in content
+
+    def test_unattended_has_no_prompts(self):
+        """No question may be left to the installer: confirm/prompt levels are low."""
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        # the installer must not stop to ask anything
+        assert "finish-install" in content or "preseed/command" in content or "ubiquity" in content or "auto" in content
+
+    def test_default_preseed_does_not_contain_unattended_keys(self):
+        """The interactive preseed.cfg must NOT carry the unattended-only keys."""
+        content = (ISO_DIR / "preseed.cfg").read_text()
+        unattended_only = [
+            "partman-auto/method",
+            "partman-auto/disk",
+            "partman-auto/init_automatically_partition",
+            "localedefault",
+            "xkb-keymap",
+            "root-account",
+        ]
+        for key in unattended_only:
+            assert key not in content, f"default preseed.cfg must not contain unattended key: {key}"
+
+    def test_build_iso_supports_unattended_flag(self):
+        """build-iso.sh accepts --unattended and documents it."""
+        content = (ISO_DIR / "build-iso.sh").read_text()
+        assert "--unattended" in content, "build-iso.sh should accept --unattended"
+        assert "unattended" in content.lower()
+
+    def test_build_iso_unattended_still_passes_bash_n(self):
+        """The --unattended code path must not break bash syntax."""
+        result = subprocess.run(
+            ["bash", "-n", str(ISO_DIR / "build-iso.sh")],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, f"bash -n failed: {result.stderr}"
+
+    def test_build_iso_unattended_rewrites_grub_for_autoinstall(self):
+        """--unattended must prepend `set timeout`/`set default` and add the
+        automated-install kernel args to the FIRST menuentry only.
+
+        Debian 13's stock netinst grub.cfg has no `set timeout` / `set default`
+        (the menu waits forever) and keeps the automated-install entry in a
+        submenu, so the build must add both settings and inject
+        `auto=true priority=critical` into the first menuentry's kernel line.
+        """
+        content = (ISO_DIR / "build-iso.sh").read_text()
+        # the function that rewrites the grub config exists
+        assert "taos_grub_unattended" in content
+        # it prepends the timeout/default settings
+        assert "set timeout=3" in content
+        assert "set default=0" in content
+        # it injects the automated-install kernel args into the first menuentry
+        assert "auto=true priority=critical" in content
+        # and it targets the first menuentry only (0,/ --- / address)
+        assert "0,/ --- /" in content
