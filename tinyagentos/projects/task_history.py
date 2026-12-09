@@ -69,6 +69,16 @@ class TaskHistoryMixin(TaskRecordMixin):
         """
         self._agent_registry = registry
 
+    def late_bind(self, *, event_bus=None, archive=None, registry=None) -> None:
+        """Wire the lifespan-built collaborators in one call (keeps app.py from growing).
+
+        The OS event bus (tsk-yh36f7), the taOSmd archive mirror and the agent registry
+        (tsk-jn37rt) are all built after this store, so the lifespan hands them over here.
+        """
+        self.set_event_bus(event_bus)
+        self.set_memory_archive(archive)
+        self.set_agent_registry(registry)
+
     async def _resolve_actor_handle(self, actor_id: str) -> str | None:
         """The actor's registry handle, or None for humans / unknown agents.
 
