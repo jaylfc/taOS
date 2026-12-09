@@ -59,6 +59,12 @@ if [[ ! -f "$NETINST_ISO" ]]; then
     exit 1
 fi
 
+# Absolute paths: the build changes into its temp tree further down, so a relative --netinst
+# would not be found there (the boot-catalog check then skipped) and a relative --out would be
+# written inside the temp tree and deleted with it.
+NETINST_ISO="$(realpath -- "$NETINST_ISO")"
+OUT_ISO="$(realpath -m -- "$OUT_ISO")"
+
 # Get the directory of this script to find the taOS files
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"

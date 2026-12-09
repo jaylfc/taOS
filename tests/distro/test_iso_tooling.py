@@ -388,6 +388,47 @@ class TestBuildIsoScript:
         subprocess.run(["cpio", "-id", "-H", "newc", "-F", str(initrd_extract / "initrd")], cwd=initrd_extract, check=True)
         assert (initrd_extract / "preseed.cfg").exists(), "preseed.cfg should be in the initrd.gz cpio archive"
 
+    def test_relative_paths_from_another_directory(self, tmp_path):
+        """--netinst and --out given as RELATIVE paths, run from a different directory, must work.
+
+        RED before the fix: build-iso.sh changes into its temp tree before reading the input and
+        writing the output, so a relative --netinst could not be found (the official Debian
+        netinst then looked like it had no boot catalog and the boot check was skipped) and the
+        output landed inside the temp tree and was deleted. Found by the lead building the real
+        Debian 13.8 netinst on 2026-12-09.
+        """
+        if not shutil.which("xorriso"):
+            pytest.skip("xorriso not installed")
+        tree = tmp_path / "tree"
+        (tree / "install.amd").mkdir(parents=True)
+        (tree / "efi" / "boot").mkdir(parents=True)
+        empty_cpio = tmp_path / "empty.cpio"
+        subprocess.run(["cpio", "-H", "newc", "-o", "-F", str(empty_cpio)], input=b"", check=True)
+        subprocess.run(["gzip", "-c", str(empty_cpio)], stdout=open(tree / "install.amd" / "initrd.gz", "wb"), check=True)
+        (tree / "md5sum.txt").write_text("")
+        (tree / "boot.bin").write_bytes(b"\x7fELF fake bios boot image\n")
+        (tree / "efi" / "boot" / "bootx64.efi").write_bytes(b"\x7fELF fake efi boot image\n")
+        work = tmp_path / "work"
+        work.mkdir()
+        subprocess.run([
+            "xorriso", "-as", "mkisofs", "-o", str(work / "netinst.iso"),
+            "-b", "boot.bin", "-c", "boot.cat", "-no-emul-boot", "-boot-load-size", "4",
+            "-eltorito-alt-boot", "-e", "efi/boot/bootx64.efi", "-no-emul-boot",
+            "-r", "-J", str(tree),
+        ], check=True, capture_output=True)
+
+        result = subprocess.run(
+            [str(ISO_DIR / "build-iso.sh"), "--netinst", "netinst.iso", "--out", "taos.iso"],
+            capture_output=True, text=True, cwd=work,
+        )
+        assert result.returncode == 0, f"build-iso.sh failed with relative paths: {result.stderr}"
+        out_iso = work / "taos.iso"
+        assert out_iso.exists(), "the output ISO must land at the relative --out path, not inside the temp tree"
+        proc = subprocess.run(["xorriso", "-indev", str(out_iso), "-report_el_torito", "plain"], capture_output=True, text=True)
+        report = proc.stdout + proc.stderr
+        assert "Boot record  : El Torito" in report, f"boot catalog lost with relative paths:\n{report}"
+        assert "UEFI" in report and "BIOS" in report, f"a boot image was lost with relative paths:\n{report}"
+
     def test_build_applies_taos_branding(self, tmp_path):
         """The remastered ISO carries taOS branding: the banner file and the volume id.
 
