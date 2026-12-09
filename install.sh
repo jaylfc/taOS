@@ -105,17 +105,37 @@ print(tag)
     return 1
 }
 
+# Undo a fresh clone whose checkout failed, so a retry selects the revision again
+# (a leftover .git would send a rerun down the update path). A directory that did not
+# exist is removed; one that existed empty is emptied again but kept (it may be a mount).
+_discard_failed_clone() {
+    local dir="$1" state="$2"
+    case "$state" in
+        absent) rm -rf "$dir" ;;
+        empty) find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} + ;;
+    esac
+}
+
 clone_and_checkout_taos() {
     local install_dir="${1:-$INSTALL_DIR}"
     local target_ref target_commit
-    # Remove the directory on failure ONLY if this clone created it: the fresh
-    # install path runs whenever .git is missing, so it may already hold data/.
-    local created_here=0
+    # The fresh-install path runs whenever .git is missing, so the directory may
+    # already exist. A populated one is refused (never cloned into, never removed);
+    # on a later failure only what this clone made is discarded.
+    local dir_state="absent"
 
     target_ref=$(resolve_taos_install_ref) || return 1
 
+    if [ -d "$install_dir" ]; then
+        if [ -n "$(ls -A "$install_dir" 2>/dev/null)" ]; then
+            echo "ERROR: $install_dir already exists and is not empty, but is not a taOS git checkout." >&2
+            echo "  Move it aside (it may hold data/) or set TAOS_INSTALL_DIR to another path." >&2
+            return 1
+        fi
+        dir_state="empty"
+    fi
+
     echo "Installing TinyAgentOS to $install_dir..."
-    [ -e "$install_dir" ] || created_here=1
     if ! git clone "$CATALOG_REPO" "$install_dir"; then
         echo "ERROR: git clone into $install_dir failed; nothing was removed." >&2
         return 1
@@ -126,7 +146,7 @@ clone_and_checkout_taos() {
         if ! git -C "$install_dir" checkout "$target_ref"; then
             echo "ERROR: Failed to checkout TAOS_INSTALL_COMMIT=$target_ref" >&2
             echo "  Verify the commit or tag exists in $CATALOG_REPO." >&2
-            [ "$created_here" = 1 ] && rm -rf "$install_dir"
+            _discard_failed_clone "$install_dir" "$dir_state"
             return 1
         fi
     else
@@ -137,13 +157,13 @@ clone_and_checkout_taos() {
         if ! target_commit=$(git -C "$install_dir" rev-list -n 1 "refs/tags/$target_ref" 2>/dev/null) || [ -z "$target_commit" ]; then
             echo "ERROR: Release tag $target_ref could not be resolved to a commit in $CATALOG_REPO." >&2
             echo "  Override with TAOS_INSTALL_COMMIT=<commit-or-tag>." >&2
-            [ "$created_here" = 1 ] && rm -rf "$install_dir"
+            _discard_failed_clone "$install_dir" "$dir_state"
             return 1
         fi
         if ! git -C "$install_dir" checkout --detach "$target_commit"; then
             echo "ERROR: Failed to checkout commit $target_commit for release $target_ref." >&2
             echo "  Override with TAOS_INSTALL_COMMIT=<commit-or-tag>." >&2
-            [ "$created_here" = 1 ] && rm -rf "$install_dir"
+            _discard_failed_clone "$install_dir" "$dir_state"
             return 1
         fi
     fi
@@ -327,6 +347,7 @@ ExecReload=/bin/kill -HUP \$MAINPID
 Restart=always
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1
+Environment=TAOS_DATA_DIR=$DATA_DIR
 
 [Install]
 WantedBy=multi-user.target
