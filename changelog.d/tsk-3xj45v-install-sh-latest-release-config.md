@@ -1,0 +1,3 @@
+### Fixed
+- Public `install.sh` now resolves the latest published taOS GitHub release tag at install time (no token, with a rate-limit-free `/releases/latest` web redirect fallback if `api.github.com` returns 403) and checks out that tag's commit instead of the stale `66accad8b` pin, while keeping `TAOS_INSTALL_COMMIT` as an explicit override and failing clearly without falling back to an arbitrary branch head when release resolution fails.
+- `install.sh` now creates `data/config.yaml` from `data/config.yaml.example` when absent (never overwriting an existing config) and skips same-file copies when `INSTALL_DIR` is `/opt/tinyagentos`.
