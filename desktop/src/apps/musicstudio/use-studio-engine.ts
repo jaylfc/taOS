@@ -114,6 +114,34 @@ export function useStudioEngine() {
     setStructureVersion((v) => v + 1);
   }, []);
 
+  /** Bring a composed/generated audio file into the current song as a new
+   *  track (ComposeView "Add to song"). The track carries `audioUrl`, which
+   *  the engine plays via Tone.Player (see audio-engine.ts buildTrack); it has
+   *  no notes, so the piano roll / step sequencer stay empty for it. */
+  const importComposedTrack = useCallback(
+    (name: string, audioUrl: string) => {
+      setSong((prev) => ({
+        ...prev,
+        tracks: [
+          ...prev.tracks,
+          {
+            id: localId("track"),
+            name,
+            instrument: "synth-keys",
+            clips: [],
+            volume: 70,
+            pan: 0,
+            muted: false,
+            soloed: false,
+            audioUrl,
+          },
+        ],
+      }));
+      setStructureVersion((v) => v + 1);
+    },
+    [],
+  );
+
   const removeTrack = useCallback(
     (trackId: string) => {
       setSong((prev) => ({ ...prev, tracks: prev.tracks.filter((t) => t.id !== trackId) }));
@@ -218,6 +246,7 @@ export function useStudioEngine() {
     setMasterVolume,
     loadSongRecord,
     newSong,
+    importComposedTrack,
   };
 }
 

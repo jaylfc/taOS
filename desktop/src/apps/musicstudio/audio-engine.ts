@@ -34,6 +34,11 @@ interface TrackNodes {
   eventIds: number[];
 }
 
+interface AudioTrackNodes {
+  channel: Tone.Channel;
+  player: Tone.Player;
+}
+
 /** 0-100 (mixer-style, like the existing UI's volume bars) -> decibels. */
 export function volumeToDb(volume: number): number {
   const gain = Math.max(0, Math.min(100, volume)) / 100;
@@ -193,6 +198,10 @@ export function scheduleTrackNotes(track: Track, instrument: InstrumentHandle): 
 export class AudioEngine {
   private started = false;
   private tracks = new Map<string, TrackNodes>();
+  /** Tracks imported from a composed audio file (see Track.audioUrl): a
+   *  Tone.Channel plus a Tone.Player wired through it, kept separate from the
+   *  note-scheduling `tracks` map because an imported track has no notes. */
+  private audioTracks = new Map<string, AudioTrackNodes>();
   /** Stored so it survives a full `loadSong()` rebuild (which recreates every
    *  track Channel and would otherwise leave the shared Destination at its
    *  previous, possibly default, level). */
@@ -239,7 +248,7 @@ export class AudioEngine {
   /** True when the engine already has nodes for this track (so a note edit can
    *  go through the incremental `rescheduleTrack` path). */
   hasTrack(trackId: string): boolean {
-    return this.tracks.has(trackId);
+    return this.tracks.has(trackId) || this.audioTracks.has(trackId);
   }
 
   private buildTrack(track: Track): void {
@@ -249,6 +258,16 @@ export class AudioEngine {
       mute: track.muted,
       solo: track.soloed,
     }).toDestination();
+
+    if (track.audioUrl) {
+      // Imported composed audio: a Tone.Player wired through the track's own
+      // Channel, scheduled at transport 0 so it starts with the song and
+      // retime/stops with the transport like any other track. No notes.
+      const player = new Tone.Player(track.audioUrl).connect(channel);
+      Tone.getTransport().schedule((time) => player.start(time), 0);
+      this.audioTracks.set(track.id, { channel, player });
+      return;
+    }
 
     const instrument = buildInstrument(track.instrument, channel);
     const eventIds = scheduleTrackNotes(track, instrument);
@@ -262,6 +281,11 @@ export class AudioEngine {
       nodes.channel.dispose();
     }
     this.tracks.clear();
+    for (const nodes of this.audioTracks.values()) {
+      nodes.player.dispose();
+      nodes.channel.dispose();
+    }
+    this.audioTracks.clear();
   }
 
   async play(): Promise<void> {
@@ -297,7 +321,7 @@ export class AudioEngine {
   }
 
   setTrackParam(trackId: string, params: Partial<{ volume: number; pan: number; muted: boolean; soloed: boolean }>): void {
-    const nodes = this.tracks.get(trackId);
+    const nodes = this.tracks.get(trackId) ?? this.audioTracks.get(trackId);
     if (!nodes) return;
     if (params.volume !== undefined) nodes.channel.volume.value = volumeToDb(params.volume);
     if (params.pan !== undefined) nodes.channel.pan.value = params.pan;
