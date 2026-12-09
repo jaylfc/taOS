@@ -10,6 +10,9 @@ PageBase {
     readonly property var about: Settings.about
     property string version: ""
     property string versionState: "loading"   // loading | ready | error
+    // Diagnostics: the controller this device's apps talk to. One session is
+    // stored per user, so every native app shares it (tsk-edrlfa).
+    readonly property string controllerUrl: Taos.session.baseUrl
 
     function loadVersion() {
         versionState = "loading"
@@ -25,6 +28,15 @@ PageBase {
         SRow {
             settingId: "about.device"
             Txt { text: page.about.deviceName; color: TaosStyle.textSecondary; wrapMode: Text.NoWrap; textFormat: Text.PlainText }
+        }
+        SRow {
+            settingId: "about.controller"
+            Txt {
+                text: page.controllerUrl.length ? page.controllerUrl : qsTr("Not signed in")
+                color: TaosStyle.textSecondary
+                wrapMode: Text.NoWrap
+                textFormat: Text.PlainText
+            }
         }
         SRow {
             settingId: "about.version"

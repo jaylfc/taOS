@@ -129,6 +129,9 @@ class TAOSQT_EXPORT Session : public QObject
     Q_PROPERTY(bool unreachable READ unreachable NOTIFY errorTextChanged)
     /// This Linux account has no taOS person linked (see TokenSource::accountUnlinked).
     Q_PROPERTY(bool accountUnlinked READ accountUnlinked NOTIFY stateChanged)
+    /// The controller this session talks to (delegates to the Client). Changes
+    /// with switchController() (the Switch controller flow of Settings).
+    Q_PROPERTY(QString baseUrl READ baseUrl NOTIFY baseUrlChanged)
     Q_PROPERTY(Taos::Client *client READ client CONSTANT)
 public:
     enum State { SignedOut, SigningIn, SignedIn };
@@ -144,6 +147,7 @@ public:
     QString errorText() const { return m_errorText; }
     bool unreachable() const { return m_unreachable; }
     bool accountUnlinked() const { return m_source && m_source->accountUnlinked(); }
+    QString baseUrl() const { return m_client->baseUrl(); }
 
     /// Replace the credential source. The Session takes ownership. Takes effect
     /// at the next acquire(); call start() to use it now.
@@ -156,6 +160,14 @@ public:
     /// controller for a long-lived session and lets the source store it.
     Q_INVOKABLE void signIn(const QString &username, const QString &password, bool remember = true);
     Q_INVOKABLE void signOut();
+    /// The Switch controller flow (Settings): re-point at `url` and sign in
+    /// there with `username`/`password`, without a logout first. On success the
+    /// session is stored through the token source (the per-user session file
+    /// now carries `url`, so every app picks the new controller up) and the
+    /// state goes SignedIn. A refused switch keeps the old controller and emits
+    /// signInFailed().
+    Q_INVOKABLE void switchController(const QString &url, const QString &username,
+                                      const QString &password);
 
     // ---- for TokenSource implementations ----
     void useBearerToken(const QString &token);
@@ -173,6 +185,8 @@ Q_SIGNALS:
     /// A sign-in or credential check failed (wrong password, controller
     /// unreachable, ...). `error.userMessage()` is the text to show.
     void signInFailed(const Taos::Error &error);
+    /// The controller this session talks to changed (switchController).
+    void baseUrlChanged();
 
 private:
     void setState(State s);

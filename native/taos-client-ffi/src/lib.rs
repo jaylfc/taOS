@@ -566,6 +566,48 @@ pub unsafe extern "C" fn taos_set_bearer(c: *mut TaosClient, token: *const c_cha
     r.unwrap_or(TAOS_ERR_INTERNAL)
 }
 
+/// Re-point every request at another controller (the Switch controller
+/// flow). The session cookie, bearer token and `User-Agent` travel with the
+/// client. Returns `TAOS_ERR_ARGS` for a null client, a null or malformed
+/// url, or one that is not http/https; the client keeps its old base then.
+///
+/// # Safety
+/// `c` must be a live client; `url` null or NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn taos_set_base_url(c: *mut TaosClient, url: *const c_char) -> c_int {
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let Some(c) = (unsafe { c.as_ref() }) else {
+            return TAOS_ERR_ARGS;
+        };
+        let Some(url) = (unsafe { cstr(url) }) else {
+            return TAOS_ERR_ARGS;
+        };
+        match c.client.set_base_url(url) {
+            Ok(()) => TAOS_OK,
+            Err(taos_client::Error::InvalidInput(_)) => TAOS_ERR_ARGS,
+            Err(_) => TAOS_ERR_INTERNAL,
+        }
+    }));
+    r.unwrap_or(TAOS_ERR_INTERNAL)
+}
+
+/// The controller base url every request goes to (no trailing slash), or null
+/// for a null client. Free the result with `taos_string_free`.
+///
+/// # Safety
+/// `c` must be a live client.
+#[no_mangle]
+pub unsafe extern "C" fn taos_base_url(c: *mut TaosClient) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(c) = (unsafe { c.as_ref() }) else {
+            return std::ptr::null_mut();
+        };
+        CString::new(c.client.base_url())
+            .map_or(std::ptr::null_mut(), CString::into_raw)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// 1 when the client holds a session cookie or bearer token, else 0.
 ///
 /// # Safety

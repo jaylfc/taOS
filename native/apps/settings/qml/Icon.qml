@@ -17,6 +17,7 @@ Item {
         desktop: "M4 5h10v8H4z M10 11h10v8H10z",
         sound: "M4 9v6h4l5 4V5L8 9z M16.5 9a4 4 0 0 1 0 6 M19 6.5a8 8 0 0 1 0 11",
         network: "M2.5 9a14 14 0 0 1 19 0 M5.5 12.5a10 10 0 0 1 13 0 M8.5 16a5.5 5.5 0 0 1 7 0 M12 19.5h.01",
+        controller: "M4 4h16v7H4z M4 13h16v7H4z M7 7.5h.01 M7 16.5h.01 M16 7.5h2 M16 16.5h2",
         apps: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
         about: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 11v6 M12 7.5h.01",
         search: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M16 16l5 5",
