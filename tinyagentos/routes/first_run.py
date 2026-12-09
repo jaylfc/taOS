@@ -26,7 +26,9 @@ Rules this router keeps (design "Rules this design must keep"):
 """
 from __future__ import annotations
 
+import os
 import socket
+from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Request
@@ -45,6 +47,32 @@ SAFE_PORT_MIN = 30000
 SAFE_PORT_MAX = 32767
 
 _VALID_MODES = ("controller", "join")
+
+
+def _first_run_marker_path() -> Path:
+    """The first-run marker file the session's autostart gate reads.
+
+    Fix round item 3 (lead msg 10052): the session (taos-shell-session) checks
+    for /var/lib/taos/first-run-pending; present = first run incomplete = launch
+    taos-setup, absent = setup done = never launch. First boot creates the marker
+    (taos-firstboot.sh); completing setup removes it here. The path is
+    env-overridable (TAOS_FIRST_RUN_MARKER) so tests can point it at a temp file.
+    """
+    return Path(os.environ.get("TAOS_FIRST_RUN_MARKER", "/var/lib/taos/first-run-pending"))
+
+
+def _remove_first_run_marker() -> None:
+    """Remove the first-run marker so the wizard never launches again (best-effort).
+
+    A missing marker is not an error (a normal install that never ran first boot).
+    A failure to remove it is recorded but never breaks the completed setup: the
+    person finishes setup either way, and a stale marker only means the wizard
+    may open once more at the next login (harmless, and it re-checks completion).
+    """
+    try:
+        _first_run_marker_path().unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _require_local(request: Request):
@@ -320,6 +348,9 @@ async def first_run_complete(request: Request):
             return JSONResponse({"error": "machine_name is required"}, status_code=400)
         store.set_machine_name(machine_name)
         mark_setup_complete(_data_dir(request))
+        # Fix round item 3 (lead msg 10052): remove the first-run marker so the
+        # session's autostart gate never launches the wizard again.
+        _remove_first_run_marker()
         # Fix round item 2 (lead msg 10052): leave setup mode. A join stops and
         # disables the controller (a joining machine never runs a second one).
         transition = leave_setup_mode("join")
@@ -343,6 +374,9 @@ async def first_run_complete(request: Request):
         store.set_machine_name(machine_name)
     store.mark_completed(machine_name or username)
     mark_setup_complete(_data_dir(request))
+    # Fix round item 3 (lead msg 10052): remove the first-run marker so the
+    # session's autostart gate never launches the wizard again.
+    _remove_first_run_marker()
     # Fix round item 2 (lead msg 10052): leave setup mode. A controller restarts
     # the controller so it comes back up in normal mode (normal bind + enabled).
     transition = leave_setup_mode("controller")

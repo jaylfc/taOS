@@ -140,6 +140,53 @@ class TestFirstRunSetupModeTransition:
         assert r.status_code == 200, r.text
 
 
+class TestFirstRunMarkerRemoval:
+    """Fix round item 3 (lead msg 10052): completing setup removes the first-run marker.
+
+    The session's autostart gate (taos-shell-session) checks for the marker file
+    /var/lib/taos/first-run-pending: present = first run incomplete = launch
+    taos-setup; absent = setup done = never launch. First boot creates the marker
+    (taos-firstboot.sh); the complete route must remove it so the wizard never
+    launches again after setup. The path is env-overridable (TAOS_FIRST_RUN_MARKER)
+    so tests can point it at a temp file.
+    """
+
+    def test_complete_removes_first_run_marker(self, client, tmp_path, monkeypatch):
+        marker = tmp_path / "first-run-pending"
+        marker.write_text("")  # first boot created it
+        assert marker.exists()
+        monkeypatch.setenv("TAOS_FIRST_RUN_MARKER", str(marker))
+        r = client.post("/api/setup/first-run/complete",
+                        json={"username": "owner", "password": "goodpassword123",
+                              "machine_name": "laptop"})
+        assert r.status_code == 200, r.text
+        assert not marker.exists(), (
+            "completing setup must remove the first-run marker so the wizard "
+            "never launches again:\n" + r.text
+        )
+
+    def test_complete_join_also_removes_first_run_marker(self, client, tmp_path, monkeypatch):
+        marker = tmp_path / "first-run-pending"
+        marker.write_text("")
+        monkeypatch.setenv("TAOS_FIRST_RUN_MARKER", str(marker))
+        client.post("/api/setup/first-run/mode", json={"mode": "join"})
+        r = client.post("/api/setup/first-run/complete",
+                        json={"machine_name": "laptop"})
+        assert r.status_code == 200, r.text
+        assert not marker.exists(), (
+            "a join must also remove the first-run marker:\n" + r.text
+        )
+
+    def test_complete_without_marker_is_not_an_error(self, client, tmp_path, monkeypatch):
+        # no marker (e.g. a normal install that never ran first boot): complete still works
+        marker = tmp_path / "first-run-pending"
+        assert not marker.exists()
+        monkeypatch.setenv("TAOS_FIRST_RUN_MARKER", str(marker))
+        r = client.post("/api/setup/first-run/complete",
+                        json={"username": "owner", "password": "goodpassword123"})
+        assert r.status_code == 200, r.text
+
+
 class TestFirstRunLoopbackGate:
     """Fix round item 1 (lead msg 10052): the first-run surface is loopback-only
     until setup completes.
