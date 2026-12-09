@@ -52,13 +52,7 @@ import { ChannelSwitcher } from "../chat/ChannelSwitcher";
 import { useChatNotifications } from "../chat/useChatNotifications";
 import { AgentSessionControls } from "../chat/AgentSessionControls";
 import { AgentActions } from "../chat/AgentActions";
-import { useAgentShortcuts } from "@/hooks/use-agent-shortcuts";
-import { fetchDesktopStatus, type DesktopStatus } from "../agent-actions";
-import {
-  fetchConversations,
-  createConversation,
-  type AgentConversation,
-} from "../chat/agent-sessions";
+import { useAgentSession } from "./useAgentSession";
 import { MessageInput } from "../chat/MessageInput";
 import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
 import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
@@ -1229,8 +1223,6 @@ export function MessagesApp({
   const [archivedAgents, setArchivedAgents] = useState<ArchivedAgentEntry[]>([]);
   const [agentRosterReady, setAgentRosterReady] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
-  const [agentConversations, setAgentConversations] = useState<AgentConversation[]>([]);
-  const [creatingConversation, setCreatingConversation] = useState(false);
   const selectedChannelRef = useRef<string | null>(null);
   // External taOSmd coordination bus (read-only). Selecting a bus channel is a
   // separate mode from the internal project channels: when busSelected is set,
@@ -2596,61 +2588,24 @@ export function MessagesApp({
   const currentChannel = allChannels.find((c) => c.id === selectedChannel);
   const isCurrentArchived = currentChannel?.settings?.archived === true;
 
-  /* ---- agent conversation sessions (#2123) ---- */
-  const dmAgentSlug =
-    currentChannel?.type === "dm"
-      ? (currentChannel.members ?? []).find((m) => m !== "user")
-      : undefined;
-
-  /* ---- agent actions (Open terminal / Open desktop) ---- */
-  const { shortcuts: agentShortcuts } = useAgentShortcuts(dmAgentSlug ?? "");
-  const [desktopStatus, setDesktopStatus] = useState<DesktopStatus | null>(null);
-  useEffect(() => {
-    if (!dmAgentSlug) {
-      setDesktopStatus(null);
-      return;
-    }
-    let cancelled = false;
-    void fetchDesktopStatus(dmAgentSlug).then((status) => {
-      if (!cancelled) setDesktopStatus(status);
-    });
-    return () => { cancelled = true; };
-  }, [dmAgentSlug]);
-
-  const lastMessageId = messages.length ? (messages[messages.length - 1]?.id ?? null) : null;
-  useEffect(() => {
-    if (!dmAgentSlug) {
-      setAgentConversations([]);
-      return;
-    }
-    let cancelled = false;
-    fetchConversations(dmAgentSlug)
-      .then((list) => { if (!cancelled) setAgentConversations(list); })
-      .catch(() => { if (!cancelled) setAgentConversations([]); });
-    return () => { cancelled = true; };
-  }, [dmAgentSlug, selectedChannel, lastMessageId]);
-
-  const handleNewConversation = useCallback(async () => {
-    if (!dmAgentSlug || creatingConversation) return;
-    const originChannel = selectedChannelRef.current;
-    setCreatingConversation(true);
-    try {
-      const conv = await createConversation(dmAgentSlug, scope?.projectId);
-      await fetchChannels();
-      // If the user navigated away while creation was in flight, the
-      // new session simply exists in the list — do not select it over
-      // the channel the user chose in the meantime.
-      if (selectedChannelRef.current !== originChannel) return;
-      setAgentConversations(
-        await fetchConversations(dmAgentSlug).catch(() => [] as AgentConversation[]),
-      );
-      handleSelectChannel(conv.id);
-    } catch {
-      /* ignore — the selector stays on the current conversation */
-    } finally {
-      setCreatingConversation(false);
-    }
-  }, [dmAgentSlug, creatingConversation, fetchChannels, handleSelectChannel, scope?.projectId]);
+  /* ---- agent conversation sessions + actions (#2123) ----
+   * Moved to useAgentSession.ts (size ratchet); same behaviour, one call site. */
+  const {
+    dmAgentSlug,
+    agentShortcuts,
+    desktopStatus,
+    agentConversations,
+    creatingConversation,
+    handleNewConversation,
+  } = useAgentSession({
+    currentChannel,
+    selectedChannel,
+    lastMessageId: messages.length ? (messages[messages.length - 1]?.id ?? null) : null,
+    projectId: scope?.projectId,
+    fetchChannels,
+    handleSelectChannel,
+    selectedChannelRef,
+  });
   // #1741: derive the stall banner. Silent for the first 20s of no activity
   // (healthy responses resolve well before then), a soft "taking longer" hint
   // after, and an amber "may be stalled" warning with a recovery pointer at 75s.
