@@ -579,6 +579,26 @@ class TestUnattendedPreseed:
         assert "partman-auto/init_automatically_partition" in content or "guided" in content
         assert "partman-basicfilesystems" in content or "partman-commit" in content or "partman-lvm" in content
 
+    def test_preseed_packages_exist_in_debian_13(self):
+        """pkgsel/include must name only packages Debian 13 ships. One missing
+        name fails the whole software step (seen in QEMU 2026-12-09:
+        kwin-wayland-backend-drm, libkwin4-effect-builtins1 and
+        kwin-effects-forceblur do not exist in trixie)."""
+        content = (ISO_DIR / "preseed.cfg").read_text()
+        line = re.search(r"^d-i\s+pkgsel/include\s+string\s+(.+)$", content, re.M)
+        assert line, "preseed.cfg must install the desktop packages"
+        pkgs = set(line.group(1).split())
+        # checked with apt-cache policy on Debian 13 (trixie) on 2026-12-09
+        trixie = {
+            "curl", "ca-certificates", "sudo", "git", "xwayland", "kwin-wayland",
+            "kwin-common", "kwin-data", "kwin-style-breeze", "kwin-addons",
+            "libkscreen-bin", "libkf6service-bin", "xdg-desktop-portal-kde",
+            "kde-spectacle", "milou", "qt6-wayland", "plasma-wayland-protocols",
+        }
+        unknown = sorted(pkgs - trixie)
+        assert not unknown, f"not verified to exist in Debian 13: {unknown}"
+        assert "kwin-wayland" in pkgs
+
     def test_unattended_answers_the_target_keyboard_variant(self):
         """After the base system is installed, keyboard-configuration asks for a
         layout variant; unanswered, the install waits forever (seen in QEMU)."""
