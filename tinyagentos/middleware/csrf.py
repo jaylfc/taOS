@@ -313,11 +313,18 @@ def verify_csrf(conn: HTTPConnection) -> None:
             auth_mgr = conn.app.state.auth
         except (KeyError, AttributeError):
             auth_mgr = None
-        if auth_mgr is not None and auth_mgr.validate_session(
-            session_token, conn.headers.get("user-agent")
-        ) is None:
-            conn.state.clear_stale_session = True
-            return
+        # Reuse the AuthMiddleware's cookie-only session validation memo (round 3,
+        # tsk-ykecy4 defect 1). This is NOT the generic ``conn.state.user_id``:
+        # bearer/local-token auth also sets user_id, and reusing that here would
+        # treat a bearer-authenticated request as a validated cookie session (the
+        # conflation this replaces). Only ``session_validated`` -- stamped exactly
+        # when AuthMiddleware validated a ``taos_session`` cookie -- is reused.
+        if not getattr(conn.state, "session_validated", False):
+            if auth_mgr is not None and auth_mgr.validate_session(
+                session_token, conn.headers.get("user-agent")
+            ) is None:
+                conn.state.clear_stale_session = True
+                return
 
     # Signing in must work while a stale cookie is present. Checked AFTER the
     # session-validation block above so that a stale cookie is cleared there,

@@ -1268,6 +1268,16 @@ branch runs `session_csrf_ok()` itself, since the path exemption skips
 `verify_csrf`; reuse that helper for any future exempt-path branch that acts on
 the caller's session.
 
+**`verify_csrf` reuses a cookie-only validation memo, not the generic
+`user_id`.** Bearer and local/agent-token auth also stamp `request.state.user_id`
+(`via` `agent_token`/`local_token`), so reusing that field would treat a
+bearer-authenticated request as a validated cookie session. Instead
+`AuthMiddleware` stamps `request.state.session_validated` exactly when it
+validates a `taos_session` cookie, and `verify_csrf` reuses only that memo. A
+stale cookie on a request that is not cookie-session-authenticated is therefore
+validated independently and marked `clear_stale_session` for the response
+middleware to drop, rather than being silently trusted.
+
 Note for anyone writing tests against these routes: **`verify_csrf` runs for
 real.** It used to be no-op'd by an autouse fixture for every test file whose
 path did not contain the substring `test_csrf` — 788 test files, exactly one
