@@ -95,6 +95,14 @@ class FirstRunStore:
             "machine_name": data.get("machine_name"),
             "joined_host": data.get("joined_host"),
             "completed_ts": data.get("completed_ts"),
+            # Join pairing round-trip (item 4, lead msg 10077): the code this
+            # machine shows, the worker identity it announces with, and the
+            # timestamp it paired (claim + signed registration) at.
+            "pairing_code": data.get("pairing_code"),
+            "worker_name": data.get("worker_name"),
+            "worker_url": data.get("worker_url"),
+            "platform": data.get("platform"),
+            "paired_ts": data.get("paired_ts"),
         }
 
     def get(self) -> dict:
@@ -122,6 +130,30 @@ class FirstRunStore:
         with self._lock:
             data = self._read_unlocked()
             data["joined_host"] = host
+            self._write(data)
+            return self._snapshot(data)
+
+    def set_pairing(self, code: str, worker_name: str, worker_url: str,
+                    platform: str) -> dict:
+        """Record the join pairing round-trip state (item 4, lead msg 10077).
+
+        The code this machine shows + the worker identity it announces with, so
+        the round-trip survives a restart while the controller owner decides.
+        """
+        with self._lock:
+            data = self._read_unlocked()
+            data["pairing_code"] = code
+            data["worker_name"] = worker_name
+            data["worker_url"] = worker_url
+            data["platform"] = platform
+            self._write(data)
+            return self._snapshot(data)
+
+    def mark_paired(self) -> dict:
+        """Record that the join pairing completed (claim + signed registration)."""
+        with self._lock:
+            data = self._read_unlocked()
+            data["paired_ts"] = time.time()
             self._write(data)
             return self._snapshot(data)
 

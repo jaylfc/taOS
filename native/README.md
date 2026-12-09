@@ -213,12 +213,23 @@ directory.
 agent on their behalf) runs once to decide what the machine is. It is a pure QML
 app over the controller's `/api/setup/first-run/...` routes
 (`tinyagentos/routes/first_run.py`); it keeps no state of its own. Four pages:
-role (a new controller, or a join), connect (the peer URL and PIN), account (the
-owner), and done. The window is responsive: a step rail on desktop, a step row on
-phone width. The desktop entry is `my.taos.setup.desktop`; the binary is
-`taos-setup`. First boot leaves the controller disabled until setup decides (see
-`distro/iso/taos-firstboot.sh`), so the wizard is the only way the controller
-starts on a fresh machine.
+role (a new controller, or a join), connect (the peer URL; a join shows the
+pairing code and waits), account (the owner), and done. The window is responsive:
+a step rail on desktop, a step row on phone width. The desktop entry is
+`my.taos.setup.desktop`; the binary is `taos-setup`. First boot leaves the
+controller disabled until setup decides (see `distro/iso/taos-firstboot.sh`), so
+the wizard is the only way the controller starts on a fresh machine.
+
+Join pairing (item 4, manual PIN): joining is a real round-trip, not just an
+address. The wizard requires a machine name (the worker identity), POSTs
+`/api/setup/first-run/join`, and shows the pairing code the machine generated;
+the controller owner enters that code and the machine's address in taOS >
+Cluster > Add worker (the manual pairing route, `POST /api/cluster/pairing/
+manual`). The wizard polls `/api/setup/first-run/join/status`, which claims the
+signing key once the owner approves, persists it to the worker state dir, and
+registers the machine as a worker (`POST /api/cluster/workers`, HMAC). A
+restart resumes the pending pairing: `/api/setup/first-run` reports it and the
+wizard returns to the join page. `taos-setup --tui` walks the same steps.
 
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)
 

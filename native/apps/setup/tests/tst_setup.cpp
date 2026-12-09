@@ -94,5 +94,37 @@ int main(int argc, char *argv[])
         ++failures;
     }
 
+    // 10. Join pairing (item 4, lead msg 10077): the join page shows the pairing
+    //     code this machine generated and waits for the owner's approval, and the
+    //     window polls /join/status while pairing. The wizard drives the pages by
+    //     setting these QML properties, so the root must DECLARE them (a
+    //     setProperty on an undeclared property would silently create a dynamic
+    //     one, so the existence check must run before any setProperty).
+    if (!w->property("pairingCode").isValid()
+        || !w->property("pairingStatus").isValid()
+        || !w->property("workerUrl").isValid()) {
+        qWarning("FAIL - the wizard root does not declare pairingCode/pairingStatus/workerUrl");
+        ++failures;
+    }
+    w->setProperty("page", QStringLiteral("join"));
+    w->setProperty("pairingCode", QStringLiteral("ABCD2345"));
+    w->setProperty("pairingStatus", QStringLiteral("awaiting_approval"));
+    w->setProperty("workerUrl", QStringLiteral("http://192.168.1.50"));
+    QTest::qWait(150);
+    if (w->property("pairingCode").toString() != QStringLiteral("ABCD2345")) {
+        qWarning("FAIL - pairingCode does not round-trip");
+        ++failures;
+    }
+    // The pairing panel: the code this machine shows while the owner decides.
+    shot(QStringLiteral("join-pairing-desktop"), 860, 600);
+    w->setProperty("pairingStatus", QStringLiteral("paired"));
+    QTest::qWait(150);
+    shot(QStringLiteral("join-paired-desktop"), 860, 600);
+    w->setProperty("page", QStringLiteral("role"));
+    w->setProperty("pairingCode", QString());
+    w->setProperty("pairingStatus", QString());
+    w->setProperty("workerUrl", QString());
+    QTest::qWait(150);
+
     return failures ? 2 : 0;
 }

@@ -38,13 +38,20 @@ TaosWindow {
     property string role: ""               // controller | join (chosen on the role page)
     property string machineName: ""
     property string peerUrl: ""
-    property string pin: ""
     property string username: ""
     property string password: ""
     property string confirm: ""
     property string errorText: ""
     property string statusText: ""
     property bool busy: false
+    // Join pairing (item 4, lead msg 10077, manual PIN): the code this machine
+    // shows, the owner's decision as the poll reports it, and the identity the
+    // machine announced with. Empty pairingCode = the join form; a code = the
+    // owner is deciding (the poll timer runs while this page is up).
+    property string pairingCode: ""
+    property string pairingStatus: ""
+    property string workerName: ""
+    property string workerUrl: ""
 
     // A phone-width window (narrower than the step rail can sit beside the page).
     readonly property bool narrow: width < 640
@@ -70,7 +77,41 @@ TaosWindow {
             if (!ok) return   // no controller yet: the role page is the right place to be
             win.machineName = value.machine_name || ""
             if (value.complete) { win.page = "done"; win.statusText = qsTr("This machine is set up.") }
+            // Resume an interrupted join: a pairing in progress (a code was issued
+            // and the owner has not approved yet) goes back to the join page and
+            // keeps polling, instead of stranding the person on the role page.
+            if (!value.complete && value.mode === "join" && value.join) {
+                win.role = "join"
+                win.peerUrl = "http://" + (value.join.joined_host || "")
+                win.pairingCode = value.join.pairing_code || ""
+                win.workerName = value.join.worker_name || ""
+                win.workerUrl = value.join.worker_url || ""
+                win.pairingStatus = value.join.paired_ts ? "paired" : "awaiting_approval"
+                win.page = "join"
+            }
         })
+    }
+
+    // Poll the join pairing while the owner decides (item 4). One manual-claim
+    // poll per tick; the controller's claim is single-use, so a paired result is
+    // terminal and the poll stops. Bounded to the join page only.
+    Timer {
+        id: joinPoll
+        interval: 3000
+        repeat: true
+        running: win.page === "join" && win.pairingCode.length > 0
+                 && win.pairingStatus !== "paired"
+        onTriggered: {
+            Taos.http("GET", "/api/setup/first-run/join/status", {}, {},
+                function (ok, value, error) {
+                    if (!ok) { win.errorText = error || qsTr("The controller did not answer."); return }
+                    win.pairingStatus = value.status || ""
+                    if (value.status === "paired") {
+                        win.page = "done"
+                        win.statusText = qsTr("This machine is joined and registered.")
+                    }
+                })
+        }
     }
 
     Component.onCompleted: {
@@ -125,6 +166,12 @@ TaosWindow {
             errorText: win.errorText
             onMachineNameEdited: function (v) { win.machineName = v; win.errorText = "" }
             onContinueSetup: function (chosen) {
+                // The machine name is the worker identity a join announces with
+                // (item 4), so a join needs it before anything else.
+                if (chosen === "join" && win.machineName.trim().length === 0) {
+                    win.errorText = qsTr("Name this machine first.")
+                    return
+                }
                 win.role = chosen
                 win.api("POST", "/api/setup/first-run/mode", { mode: chosen }, function () {
                     if (chosen === "join") win.page = "join"
@@ -137,16 +184,28 @@ TaosWindow {
         id: joinPage
         JoinPage {
             peerUrl: win.peerUrl
-            pin: win.pin
+            pairingCode: win.pairingCode
+            pairingStatus: win.pairingStatus
+            workerName: win.workerName
+            workerUrl: win.workerUrl
             busy: win.busy
             errorText: win.errorText
             onPeerUrlEdited: function (v) { win.peerUrl = v; win.errorText = "" }
-            onPinEdited: function (v) { win.pin = v; win.errorText = "" }
             onPickController: function (url) { win.peerUrl = url; win.errorText = "" }
-            onBack: win.page = "role"
+            onBack: function () {
+                // No way back to the pairing panel once a code is issued: the
+                // person waits for the owner (the poll runs), or restarts.
+                win.page = "role"
+            }
             onJoin: function () {
                 win.api("POST", "/api/setup/first-run/join",
-                        { url: win.peerUrl, pin: win.pin }, function () { win.page = "account" })
+                        { url: win.peerUrl, machine_name: win.machineName },
+                        function (value) {
+                            win.pairingCode = value.pairing_code || ""
+                            win.workerName = value.worker_name || ""
+                            win.workerUrl = value.worker_url || ""
+                            win.pairingStatus = value.status || "awaiting_approval"
+                        })
             }
         }
     }

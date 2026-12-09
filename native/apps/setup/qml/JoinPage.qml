@@ -6,21 +6,30 @@ import Taos 1.0
 import Taos.Style 1.0
 
 // Page 2: connect to an existing controller. Shows controllers found on the LAN
-// through mDNS (the design's step 2b, #4567), plus the advanced address field and
-// the 6-digit PIN the controller shows. The join rides the existing pairing flow.
+// through mDNS (the design's step 2b, #4567), plus the advanced address field.
+// Join pairing (item 4, lead msg 10077, manual PIN): this machine generates the
+// pairing code and SHOWS it (design step 2b: "this machine shows a PIN, and the
+// controller asks its owner to approve"); the controller owner types the code
+// and this machine's address into taOS > Cluster > Add worker. While the owner
+// decides, the window polls /api/setup/first-run/join/status (Main.qml); this
+// page renders the pairing state the poll produces.
 Item {
     id: page
     signal back()
     signal join()
     signal pickController(string url)
     signal peerUrlEdited(string value)
-    signal pinEdited(string value)
     property string peerUrl
-    property string pin
     property bool busy
     property string errorText
     property var controllers: []
     property bool discovering: false
+    // Pairing state (item 4), bound from the wizard root (Main.qml): empty
+    // pairingCode = the form; a code = the owner is deciding.
+    property string pairingCode
+    property string pairingStatus
+    property string workerName
+    property string workerUrl
 
     // Browse the LAN for taOS controllers (bounded; empty list = fall back to the field).
     function discover() {
@@ -34,9 +43,89 @@ Item {
 
     Component.onCompleted: page.discover()
 
+    // ---- the pairing panel: shown once this machine has a pairing code -------
     ColumnLayout {
+        id: pairingPanel
         anchors { fill: parent; margins: 28 }
         spacing: 16
+        visible: page.pairingCode.length > 0
+
+        Txt {
+            text: page.pairingStatus === "paired"
+                    ? qsTr("Approved")
+                    : qsTr("Waiting for approval")
+            font.pixelSize: TaosStyle.titleSize
+            font.weight: Font.DemiBold
+        }
+        Txt {
+            Layout.fillWidth: true
+            text: qsTr("On the controller you are joining, open taOS > Cluster > Add worker and enter this code and address. This machine joins automatically once the owner approves.")
+            color: TaosStyle.textSecondary
+            font.pixelSize: TaosStyle.smallSize
+            wrapMode: Text.Wrap
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Txt { text: qsTr("Pairing code"); font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary }
+            Txt {
+                text: page.pairingCode
+                font.pixelSize: 34
+                font.weight: Font.Bold
+                font.letterSpacing: 4
+                color: TaosStyle.text
+                Accessible.name: qsTr("Pairing code %1").arg(page.pairingCode)
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            visible: page.workerUrl.length > 0
+            Txt { text: qsTr("This machine's address"); font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary }
+            Txt {
+                text: page.workerUrl
+                color: TaosStyle.text
+                wrapMode: Text.Wrap
+                Accessible.name: qsTr("This machine's address %1").arg(page.workerUrl)
+            }
+        }
+        RowLayout {
+            spacing: 10
+            Txt {
+                text: page.pairingStatus === "paired"
+                        ? qsTr("Approved. This machine is registered.")
+                        : qsTr("Waiting for the owner to approve...")
+                color: page.pairingStatus === "paired" ? TaosStyle.ok : TaosStyle.textSecondary
+                font.pixelSize: TaosStyle.smallSize
+            }
+        }
+        Txt {
+            Layout.fillWidth: true
+            visible: page.errorText.length > 0
+            text: page.errorText
+            color: TaosStyle.danger
+            font.pixelSize: TaosStyle.smallSize
+            wrapMode: Text.Wrap
+        }
+        Item { Layout.fillHeight: true }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            C.Button {
+                text: qsTr("Back")
+                enabled: !page.busy
+                onClicked: page.back()
+                Accessible.name: qsTr("Back")
+            }
+        }
+    }
+
+    // ---- the join form: shown while there is no pairing code -----------------
+    ColumnLayout {
+        id: joinForm
+        anchors { fill: parent; margins: 28 }
+        spacing: 16
+        visible: page.pairingCode.length === 0
 
         Txt {
             text: qsTr("Connect to a controller")
@@ -45,7 +134,7 @@ Item {
         }
         Txt {
             Layout.fillWidth: true
-            text: qsTr("Pick a controller found on this network, or enter its address. Then type the PIN the controller shows.")
+            text: qsTr("Pick a controller found on this network, or enter its address. This machine then shows a pairing code; the controller's owner approves it in taOS > Cluster > Add worker.")
             color: TaosStyle.textSecondary
             font.pixelSize: TaosStyle.smallSize
             wrapMode: Text.Wrap
@@ -113,7 +202,7 @@ Item {
                 id: urlField
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
-                placeholderText: qsTr("http://192.168.1.10:6969")
+                placeholderText: qsTr("http://192.168.1.10:30000")
                 text: page.peerUrl
                 onTextChanged: page.peerUrlEdited(text)
                 color: TaosStyle.text
@@ -129,34 +218,6 @@ Item {
                     border.color: urlField.activeFocus ? TaosStyle.focusRing : TaosStyle.hairline
                 }
                 Accessible.name: qsTr("Controller address")
-                Accessible.role: Accessible.EditableText
-            }
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 6
-            Txt { text: qsTr("PIN"); font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary }
-            C.TextField {
-                id: pinField
-                Layout.fillWidth: true
-                Layout.preferredHeight: 40
-                placeholderText: qsTr("6-digit PIN")
-                text: page.pin
-                onTextChanged: page.pinEdited(text)
-                color: TaosStyle.text
-                placeholderTextColor: TaosStyle.textTertiary
-                selectionColor: TaosStyle.selection
-                selectedTextColor: TaosStyle.text
-                font.family: "Inter"
-                font.pixelSize: TaosStyle.bodySize
-                background: Rectangle {
-                    radius: 8
-                    color: TaosStyle.track
-                    border.width: pinField.activeFocus ? 2 : 1
-                    border.color: pinField.activeFocus ? TaosStyle.focusRing : TaosStyle.hairline
-                }
-                Accessible.name: qsTr("PIN")
                 Accessible.role: Accessible.EditableText
             }
         }
@@ -185,7 +246,7 @@ Item {
             C.Button {
                 text: qsTr("Join")
                 highlighted: true
-                enabled: !page.busy && page.peerUrl.length > 0 && page.pin.length > 0
+                enabled: !page.busy && page.peerUrl.length > 0
                 onClicked: page.join()
                 Accessible.name: qsTr("Join")
             }

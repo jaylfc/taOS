@@ -96,8 +96,18 @@ int tuiMain(int argc, char *argv[])
         return 1;
     }
 
+    // The machine name: for a join it is the worker identity the controller
+    // sees (item 4); for a controller it names the install. Asked once here so
+    // both paths share it.
+    t << Qt::endl << "Machine name: " << Qt::endl;
+    const QString machineName = readStdin();
+
     if (mode == u"join"_s) {
-        // Step 2b: find or enter a controller.
+        // Step 2b: find or enter a controller, then the pairing round-trip
+        // (item 4, lead msg 10077, manual PIN): this machine shows the pairing
+        // code, the controller owner enters it in taOS > Cluster > Add worker,
+        // and this machine polls until the owner approves (the controller then
+        // has this machine registered as a worker).
         t << Qt::endl << "Looking for controllers on this network..." << Qt::endl;
         Result d = request(client, u"GET"_s, u"/api/setup/first-run/discover"_s, QJsonObject());
         QJsonArray found = d.ok() ? d.value.toObject().value(u"controllers"_s).toArray() : QJsonArray();
@@ -114,22 +124,45 @@ int tuiMain(int argc, char *argv[])
         }
         t << "Controller address (host or http://host:port): " << Qt::endl;
         const QString address = readStdin();
-        t << "PIN: " << Qt::endl;
-        const QString pin = readStdin();
-        Q_UNUSED(pin); // the PIN rides the existing cluster pairing, not this route
         Result j = request(client, u"POST"_s, u"/api/setup/first-run/join"_s,
-                           QJsonObject{{u"url"_s, address}});
+                           QJsonObject{{u"url"_s, address}, {u"machine_name"_s, machineName}});
         if (!j.ok()) {
             t << "Could not join: " << j.error.userMessage() << Qt::endl;
             return 1;
         }
-        t << "Joined " << j.value.toObject().value(u"joined_host"_s).toString() << Qt::endl;
+        const QJsonObject jv = j.value.toObject();
+        t << Qt::endl << "==========================================================" << Qt::endl;
+        t << "  Pairing code: " << jv.value(u"pairing_code"_s).toString() << Qt::endl;
+        t << "  On the controller, open taOS > Cluster > Add worker" << Qt::endl;
+        t << "  and enter this code. This machine joins automatically." << Qt::endl;
+        t << "==========================================================" << Qt::endl;
+        t << "Waiting for approval..." << Qt::endl;
+        // Poll the pairing status until the owner approves (bounded: ~5 min).
+        bool paired = false;
+        for (int i = 0; i < 100; ++i) {
+            QEventLoop wait;
+            QTimer::singleShot(3000, &wait, &QEventLoop::quit);
+            wait.exec();
+            Result s = request(client, u"GET"_s, u"/api/setup/first-run/join/status"_s, QJsonObject());
+            if (!s.ok()) {
+                t << "Could not check the pairing: " << s.error.userMessage() << Qt::endl;
+                return 1;
+            }
+            const QString status = s.value.toObject().value(u"status"_s).toString();
+            if (status == u"paired"_s) { paired = true; break; }
+        }
+        if (!paired) {
+            t << "Still waiting for approval. Run `taos-setup` again to resume:" << Qt::endl;
+            t << "the pairing stays pending on this machine." << Qt::endl;
+            return 1;
+        }
+        t << "Approved. This machine is registered." << Qt::endl;
+        t << Qt::endl << "This machine is set up." << Qt::endl;
+        return 0;
     }
 
-    // Step 2a / 3: name the machine, then the owner account (controller mode).
-    t << Qt::endl << "Machine name: " << Qt::endl;
-    const QString machineName = readStdin();
-
+    // Step 2a / 3: the owner account (controller mode). The machine name was
+    // asked once above (shared with the join path).
     Result c;
     if (mode == u"controller"_s) {
         t << "Username: " << Qt::endl;

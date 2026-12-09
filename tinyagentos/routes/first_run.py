@@ -15,7 +15,9 @@ route, which serves it during first boot and answers 409 once setup is complete.
 Slice 1 covers:
   GET  /api/setup/first-run        -> first-run state (mode, completion, machine name)
   POST /api/setup/first-run/mode   -> choose "controller" or "join"
-  POST /api/setup/first-run/join   -> pair against a controller (host[:port] reachability)
+  POST /api/setup/first-run/join   -> pair against a controller (real round-trip:
+                                      announce + pairing code; item 4)
+  GET  /api/setup/first-run/join/status -> poll the owner's approval (item 4)
   POST /api/setup/first-run/complete -> finish (create local owner account, mark done)
 
 Rules this router keeps (design "Rules this design must keep"):
@@ -138,6 +140,48 @@ def _reachable(host: str, port: int, timeout: float = 2.0) -> bool:
         return False
 
 
+def _default_worker_name() -> str:
+    """The worker name this machine announces with (the design's "<machine>").
+
+    The short hostname by default; the join route prefers a friendlier machine
+    name the person typed on the role page (the store's machine_name) when set.
+    """
+    return socket.gethostname().split(".")[0]
+
+
+def _worker_url() -> str:
+    """The URL a controller would use to reach this machine (its LAN address).
+
+    Best-effort: the local socket's outbound address. A machine with no route
+    to the internet (offline LAN) still gets its LAN IP here; only a truly
+    address-less machine falls back to loopback.
+    """
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        ip = "127.0.0.1"
+    return f"http://{ip}"
+
+
+def _worker_state_dir() -> Path:
+    """Where this machine's signing key lives (the worker agent reads it).
+
+    Same directory the worker CLI uses (tinyagentos.worker.pairing), so a
+    machine paired here authenticates with the same key the agent loads.
+    """
+    from tinyagentos.worker.pairing import default_state_dir
+    return default_state_dir()
+
+
+def _platform_name() -> str:
+    """The platform string this machine announces (matches the worker CLI)."""
+    import platform as _platform
+    return _platform.system().lower()
+
+
 def _is_taos_instance(name: str) -> bool:
     """True for a taOS controller instance name (taos or taos-xxxx, per the
     publisher's _HOSTNAME_PATTERN). Anything else on the LAN is ignored."""
@@ -214,13 +258,24 @@ async def first_run_state(request: Request):
         return JSONResponse({"error": "setup already complete"}, status_code=409)
     store = _store(request)
     state = store.get()
-    return JSONResponse({
+    body_out = {
         "complete": False,
         "mode": state["mode"],
         "machine_name": state["machine_name"],
         "joined_host": state["joined_host"],
         "safe_port_range": [SAFE_PORT_MIN, SAFE_PORT_MAX],
-    })
+    }
+    # A join pairing in progress (item 4): the code this machine shows and the
+    # owner's decision, so the Setup app can resume polling after a restart.
+    if state.get("pairing_code") and state.get("joined_host"):
+        body_out["join"] = {
+            "joined_host": state["joined_host"],
+            "pairing_code": state["pairing_code"],
+            "worker_name": state.get("worker_name"),
+            "worker_url": state.get("worker_url"),
+            "paired_ts": state.get("paired_ts"),
+        }
+    return JSONResponse(body_out)
 
 
 @router.get("/api/setup/first-run/discover")
@@ -266,12 +321,17 @@ async def first_run_set_mode(request: Request):
 
 @router.post("/api/setup/first-run/join")
 async def first_run_join(request: Request):
-    """Step 2b: pair this machine against an existing controller.
+    """Step 2b: pair this machine against an existing controller (item 4).
 
-    Accepts host[:port] (or host + port). Validates the port is in the safe
-    range and that the target is reachable before recording the join. The actual
-    PIN pairing rides the existing cluster pairing (announce/claim); this route
-    records the target and reports reachability so the Setup app can proceed.
+    Accepts host[:port] (or host + port), validates the port is in the safe
+    range and the target is reachable, then starts the real pairing round-trip
+    (lead msg 10077, manual PIN): this machine generates a pairing code and
+    shows it (design step 2b: "this machine shows a PIN, and the controller
+    asks its owner to approve"), while the controller owner types the code
+    into taOS > Cluster > Add worker. GET /api/setup/first-run/join/status
+    polls for the approval; on approval this machine claims its signing key
+    and registers itself as a worker, so a joined machine is actually
+    registered on the controller.
     """
     denied = _require_local(request)
     if denied is not None:
@@ -313,9 +373,105 @@ async def first_run_join(request: Request):
             status_code=424,
         )
     store = _store(request)
+    state = store.get()
+    # The worker identity this machine announces with: a machine name the
+    # person typed, else the hostname.
+    name = (
+        (body.get("machine_name") or "").strip()
+        or (state.get("machine_name") or "").strip()
+        or _default_worker_name()
+    )
+    worker_url = _worker_url()
+    platform = _platform_name()
+    # This machine shows the pairing code (design step 2b: "this machine shows
+    # a PIN"); the controller owner types it into taOS > Cluster > Add worker
+    # (the manual flow, lead msg 10077). The code is generated HERE, not by the
+    # controller, so no announce round-trip is needed before the owner decides.
+    from tinyagentos.worker.pairing import generate_pairing_code
+    code = generate_pairing_code()
     store.set_mode("join")
     store.set_joined_host(f"{host}:{port}")
-    return JSONResponse({"ok": True, "joined_host": f"{host}:{port}", "mode": "join"})
+    store.set_pairing(code, name, worker_url, platform)
+    return JSONResponse({
+        "ok": True,
+        "status": "awaiting_approval",
+        "pairing_code": code,
+        "worker_name": name,
+        "worker_url": worker_url,
+        "joined_host": f"{host}:{port}",
+        "mode": "join",
+    })
+
+
+@router.get("/api/setup/first-run/join/status")
+async def first_run_join_status(request: Request):
+    """Poll the join pairing round-trip (item 4, lead msg 10077).
+
+    The Setup app calls this while the controller owner decides. One manual-
+    claim poll per call: awaiting_approval keeps polling; on approval the
+    signing key is claimed, persisted to the worker state dir, and this
+    machine registers itself as a worker (paired). Console-only like the rest
+    of the first-run surface, and 409 once setup is complete.
+    """
+    denied = _require_local(request)
+    if denied is not None:
+        return denied
+    if not _is_first_boot(request):
+        return JSONResponse({"error": "setup already complete"}, status_code=409)
+    store = _store(request)
+    state = store.get()
+    if not state.get("pairing_code") or not state.get("joined_host"):
+        return JSONResponse({"error": "no join in progress"}, status_code=400)
+    if state.get("paired_ts"):
+        return JSONResponse({
+            "status": "paired",
+            "worker_name": state.get("worker_name"),
+            "joined_host": state.get("joined_host"),
+        })
+    host = state["joined_host"]
+    name = state["worker_name"]
+    code = state["pairing_code"]
+    worker_url = state.get("worker_url") or _worker_url()
+    platform = state.get("platform") or _platform_name()
+    state_dir = _worker_state_dir()
+    import tinyagentos.first_run_join as first_run_join_mod
+    import httpx
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        try:
+            result = await first_run_join_mod.claim_join_pairing(
+                client, f"http://{host}", name, code, state_dir
+            )
+        except RuntimeError as exc:
+            return JSONResponse(
+                {"error": f"pairing with the controller failed: {exc}"},
+                status_code=424,
+            )
+    if result["status"] == "paired":
+        # The owner approved: claim succeeded, the key is persisted; register
+        # this machine as a worker so the controller knows it.
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                await first_run_join_mod.register_join_worker(
+                    client, f"http://{host}", name, worker_url, platform,
+                    result["signing_key"],
+                )
+        except RuntimeError as exc:
+            return JSONResponse(
+                {"error": f"registration with the controller failed: {exc}"},
+                status_code=424,
+            )
+        store.mark_paired()
+        return JSONResponse({
+            "status": "paired",
+            "worker_name": name,
+            "joined_host": host,
+        })
+    return JSONResponse({
+        "status": "awaiting_approval",
+        "pairing_code": code,
+        "joined_host": host,
+    })
 
 
 @router.post("/api/setup/first-run/complete")

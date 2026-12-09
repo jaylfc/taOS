@@ -373,3 +373,147 @@ class TestFirstRunDiscover:
         controllers = r.json()["controllers"]
         assert len(controllers) == 1
         assert controllers[0]["name"] == "taos-a1b2"
+
+
+
+class TestFirstRunJoinPairing:
+    """Item 4 (lead msg 10077): the join must be a REAL pairing round-trip.
+
+    The lead pinned the manual PIN shape (msg 10052 item 4): "this machine
+    shows a PIN, the controller owner approves". POST /api/setup/first-run/join
+    generates the code this machine shows; GET /api/setup/first-run/join/status
+    polls the controller's manual-claim for the owner's approval (Cluster >
+    Add worker) and, on approval, claims the signing key and registers this
+    machine as a worker, so a joined machine is actually registered.
+    """
+
+    def _wire(self, monkeypatch, state_dir):
+        """Patch the network edges of the join route: reachability always OK,
+        identity fixed. The round-trip helpers are monkeypatched per test."""
+        import tinyagentos.routes.first_run as fr
+
+        monkeypatch.setattr(fr, "_reachable", lambda host, port, timeout=2.0: True)
+        monkeypatch.setattr(fr, "_default_worker_name", lambda: "testbox")
+        monkeypatch.setattr(fr, "_worker_url", lambda: "http://192.168.1.50")
+        monkeypatch.setattr(fr, "_worker_state_dir", lambda: state_dir)
+        monkeypatch.setattr(fr, "_platform_name", lambda: "linux")
+
+    def test_join_returns_a_pairing_code(self, client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        r = client.post("/api/setup/first-run/join",
+                        json={"url": "http://ctrl:30001"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # this machine shows its code; the owner approves it on the controller
+        assert body.get("status") == "awaiting_approval", r.text
+        code = body.get("pairing_code")
+        assert code, r.text
+        assert len(code) == 8, code
+        assert body.get("joined_host") == "ctrl:30001", r.text
+        assert body.get("worker_url") == "http://192.168.1.50", r.text
+        assert body.get("worker_name") == "testbox", r.text
+        assert body.get("mode") == "join", r.text
+
+    def test_join_persists_the_pairing_state(self, client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        r = client.post("/api/setup/first-run/join",
+                        json={"url": "http://ctrl:30001"})
+        assert r.status_code == 200, r.text
+        state = fresh_app.state.first_run.get()
+        # the code + identity survive a restart while the owner decides
+        assert state["pairing_code"] == r.json()["pairing_code"], state
+        assert state["worker_name"] == "testbox", state
+        assert state["worker_url"] == "http://192.168.1.50", state
+        assert state["joined_host"] == "ctrl:30001", state
+
+    def test_join_prefers_a_typed_machine_name(self, client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        r = client.post("/api/setup/first-run/join",
+                        json={"url": "http://ctrl:30001", "machine_name": "laptop"})
+        assert r.status_code == 200, r.text
+        state = fresh_app.state.first_run.get()
+        assert state["worker_name"] == "laptop", state
+
+    def test_join_status_awaiting_before_approval(self, client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        import tinyagentos.first_run_join as frj
+
+        polled = []
+
+        async def awaiting(client, url, name, code, state_dir):
+            polled.append((url, name, code))
+            return {"status": "awaiting_approval"}
+
+        monkeypatch.setattr(frj, "claim_join_pairing", awaiting)
+        r = client.post("/api/setup/first-run/join",
+                        json={"url": "http://ctrl:30001"})
+        assert r.status_code == 200, r.text
+        r2 = client.get("/api/setup/first-run/join/status")
+        assert r2.status_code == 200, r2.text
+        assert r2.json().get("status") == "awaiting_approval", r2.text
+        # exactly one manual-claim poll, with this machine's identity + code
+        assert len(polled) == 1, polled
+        assert polled[0] == ("http://ctrl:30001", "testbox",
+                             r.json()["pairing_code"]), polled
+
+    def test_join_status_paired_after_owner_approval(self, client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        import tinyagentos.first_run_join as frj
+
+        registered = []
+        key = b"\x01" * 32
+
+        async def paired(client, url, name, code, state_dir):
+            return {"status": "paired", "signing_key": key}
+
+        async def fake_register(client, url, name, worker_url, platform, k):
+            registered.append((url, name, worker_url, platform, k))
+
+        monkeypatch.setattr(frj, "claim_join_pairing", paired)
+        monkeypatch.setattr(frj, "register_join_worker", fake_register)
+        client.post("/api/setup/first-run/join",
+                    json={"url": "http://ctrl:30001"})
+        r = client.get("/api/setup/first-run/join/status")
+        assert r.status_code == 200, r.text
+        assert r.json().get("status") == "paired", r.text
+        # the machine registered itself as a worker (the round-trip's point)
+        assert len(registered) == 1, registered
+        assert registered[0] == ("http://ctrl:30001", "testbox",
+                                 "http://192.168.1.50", "linux", key), registered
+        # the store records the pairing as done
+        state = fresh_app.state.first_run.get()
+        assert state.get("paired_ts"), state
+
+    def test_join_status_reports_pairing_failure(self, client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        import tinyagentos.first_run_join as frj
+
+        async def boom(client, url, name, code, state_dir):
+            raise RuntimeError("connection refused")
+
+        monkeypatch.setattr(frj, "claim_join_pairing", boom)
+        client.post("/api/setup/first-run/join",
+                    json={"url": "http://ctrl:30001"})
+        r = client.get("/api/setup/first-run/join/status")
+        assert r.status_code == 424, r.text
+
+    def test_join_status_without_a_join_in_progress(self, client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        r = client.get("/api/setup/first-run/join/status")
+        assert r.status_code == 400, r.text
+
+    def test_join_status_is_console_only(self, lan_client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        r = lan_client.get("/api/setup/first-run/join/status")
+        assert r.status_code == 403, r.text
+
+    def test_join_status_409_after_setup(self, client, fresh_app, tmp_path, monkeypatch):
+        self._wire(monkeypatch, tmp_path / "worker-state")
+        # finish setup as a controller, then the join surface is closed
+        r = client.post("/api/setup/first-run/complete",
+                        json={"username": "owner",
+                              "password": "goodpassword123",
+                              "machine_name": "testbox"})
+        assert r.status_code == 200, r.text
+        r2 = client.get("/api/setup/first-run/join/status")
+        assert r2.status_code == 409, r2.text
