@@ -94,28 +94,6 @@ export type ProjectComment = {
   created_at: number;
 };
 
-export type ProjectTaskEvent = {
-  id: string;
-  task_id: string;
-  project_id: string;
-  // Denormalised context (tsk-jn37rt AMENDMENT): resolved at event time and
-  // returned by both /history and /api/history/search, so the wire shape is
-  // identical here.  Nullable: rows written before the amendment carry NULL.
-  project_name: string | null;
-  project_slug: string | null;
-  element_id: string | null;
-  task_title: string | null;
-  actor_id: string;
-  actor_kind: "agent" | "human";
-  actor_handle: string | null;
-  action: string;
-  field: string | null;
-  before: unknown;
-  after: unknown;
-  context: Record<string, unknown> | null;
-  ts: number;
-};
-
 export type ProjectRelationship = {
   id: string;
   project_id: string;
@@ -323,13 +301,6 @@ export const projectsApi = {
       http<ProjectRelationship>(`/api/projects/${pid}/tasks/${tid}/relationships`, {
         method: "POST",
         body: JSON.stringify(input),
-      }),
-    listHistory: (pid: string, tid: string) =>
-      http<{ items: ProjectTaskEvent[] }>(`/api/projects/${pid}/tasks/${tid}/history`).then((r) => r.items),
-    revertEvent: (pid: string, tid: string, eventId: string) =>
-      http<ProjectTaskEvent>(`/api/projects/${pid}/tasks/${tid}/revert`, {
-        method: "POST",
-        body: JSON.stringify({ event_id: eventId }),
       }),
     getContext: (tid: string) =>
       http<TaskContext>(`/api/projects/tasks/${tid}/context`),

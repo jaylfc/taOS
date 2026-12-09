@@ -8,10 +8,11 @@ from typing import TYPE_CHECKING, Literal
 
 from tinyagentos.projects.ids import new_id
 from tinyagentos.projects.strike_store import StrikeStore
+from tinyagentos.projects.task_history import TaskHistoryMixin
+from tinyagentos.projects.task_schema import TASK_SCHEMA
 from tinyagentos.projects.tx import ProjectsDBStore
 
 if TYPE_CHECKING:
-    from tinyagentos.agent_registry_store import AgentRegistryStore
     from tinyagentos.board_audit import BoardAuditLog
     from tinyagentos.events.bus import EventBus
     from tinyagentos.projects.events import ProjectEventBroker
@@ -23,119 +24,12 @@ logger = logging.getLogger(__name__)
 # routes/projects.py's parent-chain check.
 _MAX_ANCESTRY_DEPTH = 50
 
-
 class TaskStatus(StrEnum):
     OPEN = "open"
     CLAIMED = "claimed"
     CLOSED = "closed"
 
-TASK_SCHEMA = """
-CREATE TABLE IF NOT EXISTS project_tasks (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    parent_task_id TEXT,
-    title TEXT NOT NULL,
-    body TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'open',
-    priority INTEGER NOT NULL DEFAULT 0,
-    labels TEXT NOT NULL DEFAULT '[]',
-    assignee_id TEXT,
-    element_id TEXT,
-    claimed_by TEXT,
-    claimed_at REAL,
-    closed_at REAL,
-    closed_by TEXT,
-    close_reason TEXT,
-    created_by TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_tasks_project ON project_tasks(project_id, status);
-CREATE INDEX IF NOT EXISTS idx_tasks_parent ON project_tasks(parent_task_id);
-
-CREATE TABLE IF NOT EXISTS task_relationships (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    from_task_id TEXT NOT NULL,
-    to_task_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    UNIQUE (from_task_id, to_task_id, kind)
-);
-CREATE INDEX IF NOT EXISTS idx_rel_from ON task_relationships(from_task_id);
-CREATE INDEX IF NOT EXISTS idx_rel_to ON task_relationships(to_task_id);
-
-CREATE TABLE IF NOT EXISTS task_comments (
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL,
-    author_id TEXT NOT NULL,
-    body TEXT NOT NULL DEFAULT '',
-    replies_to_comment_id TEXT,
-    created_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_comments_task ON task_comments(task_id, created_at);
-
-CREATE VIEW IF NOT EXISTS ready_tasks AS
-SELECT t.*
-FROM project_tasks t
-WHERE t.status = 'open'
-  AND t.claimed_by IS NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM task_relationships r
-      JOIN project_tasks bt ON bt.id = r.to_task_id
-      WHERE r.from_task_id = t.id
-        AND r.kind = 'blocks'
-        AND bt.status NOT IN ('closed', 'cancelled')
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM json_each(t.labels) je
-      JOIN project_tasks bt
-        ON 'blocked-on:' || bt.id = je.value
-       AND bt.project_id = t.project_id
-      WHERE bt.status NOT IN ('closed', 'cancelled')
-  );
-
-CREATE TABLE IF NOT EXISTS task_checklist_items (
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL REFERENCES project_tasks(id),
-    text TEXT NOT NULL DEFAULT '',
-    done INTEGER NOT NULL DEFAULT 0,
-    verified INTEGER NOT NULL DEFAULT 0,
-    reported INTEGER NOT NULL DEFAULT 0,
-    archived INTEGER NOT NULL DEFAULT 0,
-    created_by TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_checklist_task
-  ON task_checklist_items(task_id, archived, done);
-
-CREATE TABLE IF NOT EXISTS task_events (
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    actor_id TEXT NOT NULL,
-    actor_kind TEXT NOT NULL DEFAULT 'human',
-    action TEXT NOT NULL,
-    field TEXT,
-    before_json TEXT,
-    after_json TEXT,
-    ts REAL NOT NULL,
-    project_name TEXT,
-    project_slug TEXT,
-    element_id TEXT,
-    task_title TEXT,
-    actor_handle TEXT,
-    context_json TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, ts);
-CREATE INDEX IF NOT EXISTS idx_task_events_project ON task_events(project_id, ts);
-CREATE INDEX IF NOT EXISTS idx_task_events_actor ON task_events(actor_id, ts);
-"""
-
 _TASK_JSON_FIELDS = ("labels",)
-
 
 def _row_to_task(row, description) -> dict:
     keys = [d[0] for d in description]
@@ -144,7 +38,6 @@ def _row_to_task(row, description) -> dict:
         if f in t and t[f] is not None:
             t[f] = json.loads(t[f])
     return t
-
 
 def _row_to_checklist_item(row, description) -> dict:
     keys = [d[0] for d in description]
@@ -155,15 +48,13 @@ def _row_to_checklist_item(row, description) -> dict:
     c["archived"] = bool(c.get("archived", 0))
     return c
 
-
 # Sentinel for update_task's nullable columns (assignee_id, parent_task_id,
 # element_id).  For those three, ``None`` is a VALUE -- "clear this to NULL" --
 # so "the caller did not mention this field" needs a marker of its own.  The
 # non-nullable columns keep the simpler ``None means unchanged`` convention.
 _UNCHANGED: object = object()
 
-
-class ProjectTaskStore(ProjectsDBStore):
+class ProjectTaskStore(TaskHistoryMixin, ProjectsDBStore):
     SCHEMA = TASK_SCHEMA
 
     def __init__(
@@ -175,25 +66,17 @@ class ProjectTaskStore(ProjectsDBStore):
         project_store: "ProjectStore | None" = None,
         strikes: "StrikeStore | None" = None,
         event_bus: "EventBus | None" = None,
-        agent_registry_store: "AgentRegistryStore | None" = None,
     ) -> None:
         super().__init__(db_path)
         self._broker = broker
         self._audit = audit
         self._project_store = project_store
         self._strikes = strikes
-        # tsk-jn37rt AMENDMENT: optional agent registry, used to resolve an
-        # agent actor's handle at event-write time (denormalised context).
-        self._agent_registry = agent_registry_store
         # tsk-yh36f7: optional OS-level bus. When present, every task mutation
         # is ALSO announced on the bus as projects.task.changed (kind + id +
         # project_id, never the payload), scoped to the project owner's channel
         # so /api/os/events delivers task changes per project.
         self._event_bus = event_bus
-        # tsk-jn37rt: optional taOSmd archive writer. When present, every task
-        # history event is mirrored to it best-effort after commit (memory is
-        # comms: kept forever, searchable). Late-bound via set_memory_archive.
-        self._archive = None
 
     def set_event_bus(self, event_bus: "EventBus") -> None:
         """Late-bind the OS-level event bus (tsk-yh36f7).
@@ -204,372 +87,6 @@ class ProjectTaskStore(ProjectsDBStore):
         its event emitter. Idempotent; safe to call more than once.
         """
         self._event_bus = event_bus
-
-    def set_memory_archive(self, archive) -> None:
-        """Late-bind the taOSmd archive writer (tsk-jn37rt).
-
-        Card history events are mirrored to the taOSmd archive best-effort
-        ("memory is comms": kept forever, searchable). The archive is opened by
-        the lifespan AFTER the stores are constructed, so the factory wires it
-        in here; ``None`` (no archive, or a store used outside the app) simply
-        skips the mirror. Idempotent; safe to call more than once.
-        """
-        self._archive = archive
-
-    def set_agent_registry(self, registry: "AgentRegistryStore") -> None:
-        """Late-bind the agent registry for handle resolution (tsk-jn37rt).
-
-        The registry store is built in the lifespan after the task store, so
-        the factory wires it in here (same late-binding pattern as the event
-        bus and the archive). When absent, agent actors simply record no
-        ``actor_handle`` -- the id is still captured.
-        """
-        self._agent_registry = registry
-
-    async def _resolve_actor_handle(self, actor_id: str) -> str | None:
-        """The actor's registry handle, or None for humans / unknown agents.
-
-        Best-effort: a registry miss or lookup failure leaves the handle NULL
-        rather than failing the mutation that is already inside its write
-        transaction.
-        """
-        if self._agent_registry is None or not actor_id:
-            return None
-        try:
-            record = await self._agent_registry.get(actor_id)
-        except Exception:
-            logger.debug("actor handle lookup failed for %s", actor_id, exc_info=True)
-            return None
-        if record is None:
-            return None
-        handle = record.get("handle") or None
-        return handle or None
-
-    async def _record_event(
-        self,
-        task_id: str,
-        project_id: str,
-        actor_id: str,
-        action: str,
-        *,
-        actor_kind: str = "human",
-        field: str | None = None,
-        before=None,
-        after=None,
-        actor: str | None = None,
-        context: dict | None = None,
-        actor_handle: str | None = None,
-        task_title: str | None = None,
-        element_id: str | None = None,
-    ) -> None:
-        """Append one append-only history event (tsk-jn37rt).
-
-        Called INSIDE the mutation's own ``async with self._tx():`` block so
-        the event commits with the change it describes (or not at all). Rows
-        are never updated or deleted: the only statements that touch
-        ``task_events`` are this INSERT and the SELECTs that read history.
-
-        ``actor`` overrides the recorded actor id (the lifecycle methods take
-        their own actor parameter name); when absent, ``actor_id`` is used.
-
-        Denormalised context (tsk-jn37rt AMENDMENT): the project name/slug,
-        the card title and element, and the actor's registry handle are
-        resolved AT EVENT TIME and written onto the row, so the event keeps
-        telling the truth after a later rename, move or delete. ``context``
-        carries the caller-supplied bundle (via, origin host, trace id,
-        reason); it is stored as one JSON object, or NULL when absent.
-        """
-        aid = actor if actor is not None else actor_id
-        project_name = None
-        project_slug = None
-        if self._project_store is not None and project_id:
-            try:
-                project = await self._project_store.get_project(project_id)
-            except Exception:
-                project = None
-            if project is not None:
-                project_name = project.get("name")
-                project_slug = project.get("slug")
-        if task_title is None or element_id is None:
-            # Read the row inside this event's own transaction: the mutation's
-            # writes are already visible to the owning task's reads, so this
-            # is the state AT EVENT TIME. A failure leaves the columns NULL
-            # rather than failing the mutation that already committed.
-            try:
-                async with self._read(
-                    "SELECT title, element_id FROM project_tasks WHERE id = ?",
-                    (task_id,),
-                ) as cur:
-                    trow = await cur.fetchone()
-                if trow is not None:
-                    if task_title is None:
-                        task_title = trow[0]
-                    if element_id is None:
-                        element_id = trow[1]
-            except Exception:
-                logger.debug("task context read failed for %s", task_id, exc_info=True)
-        if actor_handle is None and actor_kind == "agent":
-            actor_handle = await self._resolve_actor_handle(aid)
-        eid = await self._insert_with_retry(
-            """INSERT INTO task_events
-               (id, task_id, project_id, actor_id, actor_kind, action, field,
-                before_json, after_json, ts, project_name, project_slug,
-                element_id, task_title, actor_handle, context_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                new_id("evt"), task_id, project_id, aid, actor_kind, action,
-                field,
-                json.dumps(before) if before is not None or field is not None else None,
-                json.dumps(after) if after is not None else None,
-                time.time(),
-                project_name, project_slug, element_id, task_title,
-                actor_handle,
-                json.dumps(context) if context else None,
-            ),
-            id_index=0,
-            new_id_fn=lambda: new_id("evt"),
-        )
-        await self._mirror_event_to_archive(
-            eid, task_id, project_id, aid, actor_kind, action, field,
-            before, after, project_name, project_slug, element_id, task_title,
-            actor_handle, context,
-        )
-
-    async def _mirror_event_to_archive(self, *args) -> None:
-        """Queue a best-effort taOSmd mirror of one event; never blocks a write.
-
-        The archive lives in the controller's one-writer registry and may not be
-        open yet (or at all outside the app); a failure here must never roll
-        back or stall the task mutation that already committed, so the mirror
-        runs as a post-commit effect with its own error guard.  It is queued on
-        the enclosing transaction's after-commit list (NOT detached with
-        ``loop.create_task``): detached, it fired before the commit and survived
-        a rollback, mirroring events that never happened, and the dropped task
-        reference could be garbage-collected mid-run.  ``_after_commit`` keeps a
-        strong reference, runs the effect once the outermost scope commits, and
-        drops it when that scope rolls back.
-        """
-        if self._archive is None:
-            return
-        archive = self._archive  # narrowed: not None on this path
-        (
-            eid, task_id, project_id, aid, actor_kind, action, field,
-            before, after, project_name, project_slug, element_id, task_title,
-            actor_handle, context,
-        ) = args
-
-        async def _mirror() -> None:
-            try:
-                await archive.record(
-                    event_type="task_event",
-                    data={
-                        "event_id": eid,
-                        "task_id": task_id,
-                        "project_id": project_id,
-                        "project_name": project_name,
-                        "project_slug": project_slug,
-                        "element_id": element_id,
-                        "actor_id": aid,
-                        "actor_kind": actor_kind,
-                        "actor_handle": actor_handle,
-                        "action": action,
-                        "field": field,
-                        "before": before,
-                        "after": after,
-                        "task_title": task_title,
-                        "context": context,
-                    },
-                    agent_name="projects",
-                    summary=f"{action} {field or ''} on {task_id} by {aid}".strip(),
-                )
-            except Exception:
-                logger.warning(
-                    "task history archive mirror failed for event %s", eid,
-                    exc_info=True,
-                )
-
-        await self._after_commit(_mirror)
-
-    async def list_history(self, task_id: str) -> list[dict]:
-        """The task's history, NEWEST FIRST, with before/after parsed.
-
-        ``before_json``/``after_json`` are decoded back into their Python
-        values (``None`` stays ``None``) so consumers never re-parse JSON.
-        """
-        async with self._read(
-            "SELECT * FROM task_events WHERE task_id = ? ORDER BY ts DESC, id DESC",
-            (task_id,),
-        ) as cur:
-            rows = await cur.fetchall()
-            keys = [d[0] for d in cur.description]
-        out: list[dict] = []
-        for row in rows:
-            e = dict(zip(keys, row))
-            for f in ("before_json", "after_json"):
-                if e.get(f) is not None:
-                    try:
-                        e[f] = json.loads(e[f])
-                    except (ValueError, TypeError):
-                        pass  # legacy/corrupt payload: keep the raw text
-            out.append(e)
-        return out
-
-    _REVERTABLE_FIELDS = (
-        "title", "body", "priority", "labels", "assignee_id",
-        "parent_task_id", "element_id",
-    )
-
-    async def search_history(
-        self,
-        *,
-        project_ids: "list[str] | None" = None,
-        task_id: str | None = None,
-        actor_id: str | None = None,
-        action: str | None = None,
-        field: str | None = None,
-        ts_from: float | None = None,
-        ts_to: float | None = None,
-        query: str | None = None,
-        limit: int = 200,
-    ) -> list[dict]:
-        """Cross-project history search (tsk-jn37rt AMENDMENT).
-
-        Every filter is optional and they AND together: ``project_ids``
-        restricts to a set of projects (None = no restriction, caller's
-        responsibility to scope), ``task_id`` / ``actor_id`` / ``action`` /
-        ``field`` are exact matches, ``ts_from`` / ``ts_to`` bound the event
-        time, and ``query`` is free text matched (case-insensitive LIKE)
-        against the denormalised project name/slug, the card title, the actor
-        handle, and the before/after JSON payloads. Newest first.
-
-        Returns plain dicts with the stored column names; ``before_json`` /
-        ``after_json`` / ``context_json`` are parsed back to Python values so
-        consumers never re-parse.
-        """
-        if limit < 1 or limit > 500:
-            raise ValueError("limit must be between 1 and 500")
-        conds: list[str] = []
-        params: list = []
-        if project_ids is not None:
-            if not project_ids:
-                return []
-            placeholders = ",".join("?" for _ in project_ids)
-            conds.append(f"project_id IN ({placeholders})")
-            params.extend(project_ids)
-        if task_id is not None:
-            conds.append("task_id = ?")
-            params.append(task_id)
-        if actor_id is not None:
-            conds.append("actor_id = ?")
-            params.append(actor_id)
-        if action is not None:
-            conds.append("action = ?")
-            params.append(action)
-        if field is not None:
-            conds.append("field = ?")
-            params.append(field)
-        if ts_from is not None:
-            conds.append("ts >= ?")
-            params.append(ts_from)
-        if ts_to is not None:
-            conds.append("ts <= ?")
-            params.append(ts_to)
-        if query:
-            like = f"%{query}%"
-            conds.append(
-                "(project_name LIKE ? OR project_slug LIKE ? OR task_title LIKE ? "
-                "OR actor_handle LIKE ? OR before_json LIKE ? OR after_json LIKE ? "
-                "OR context_json LIKE ?)"
-            )
-            params.extend([like] * 7)
-        where = f"WHERE {' AND '.join(conds)}" if conds else ""
-        sql = (
-            f"SELECT * FROM task_events {where} "
-            "ORDER BY ts DESC, id DESC LIMIT ?"
-        )
-        params.append(limit)
-        async with self._read(sql, params) as cur:
-            rows = await cur.fetchall()
-            keys = [d[0] for d in cur.description]
-        out: list[dict] = []
-        for row in rows:
-            e = dict(zip(keys, row))
-            for f in ("before_json", "after_json", "context_json"):
-                if e.get(f) is not None:
-                    try:
-                        e[f] = json.loads(e[f])
-                    except (ValueError, TypeError):
-                        pass  # legacy/corrupt payload: keep the raw text
-            out.append(e)
-        return out
-
-    async def revert_event(
-        self, task_id: str, event_id: str, actor: str, *, actor_kind: str = "human"
-    ) -> dict:
-        """Restore one event's before value as a NEW event (tsk-jn37rt).
-
-        Field-scoped: only the event's own ``field`` column is written back,
-        through the same column the original mutation touched. The revert is
-        itself recorded (action ``task.reverted``, actor = the reverter, and
-        the reverted event id in the envelope) -- the history stays append-only.
-
-        Raises ValueError when the event is unknown, belongs to another task,
-        or carries no revertable field (lifecycle/comment/relationship events
-        have no single field to restore).
-        """
-        async with self._read(
-            "SELECT * FROM task_events WHERE id = ?", (event_id,)
-        ) as cur:
-            row = await cur.fetchone()
-            keys = [d[0] for d in cur.description]
-        if row is None:
-            raise ValueError(f"event not found: {event_id}")
-        event = dict(zip(keys, row))
-        if event["task_id"] != task_id:
-            raise ValueError("event does not belong to this task")
-        field = event.get("field")
-        if field not in self._REVERTABLE_FIELDS:
-            raise ValueError(
-                f"event action {event['action']!r} is not revertable"
-            )
-        try:
-            before = json.loads(event["before_json"]) if event["before_json"] is not None else None
-        except (ValueError, TypeError):
-            raise ValueError("event payload is not valid JSON") from None
-        project_id = event["project_id"]
-        now = time.time()
-        serialised = json.dumps(before) if field == "labels" else before
-        async with self._tx():
-            await self._db.execute(
-                f"UPDATE project_tasks SET {field} = ?, updated_at = ? WHERE id = ?",
-                (serialised, now, task_id),
-            )
-            await self._record_event(
-                task_id, project_id, actor, "task.reverted",
-                actor_kind=actor_kind, field=field,
-                before=before, after={"value": before, "reverts": event_id},
-                actor=actor,
-            )
-        eid_row = await self._read_last_event_id(task_id)
-        return {
-            "id": eid_row,
-            "task_id": task_id,
-            "project_id": project_id,
-            "actor_id": actor,
-            "actor_kind": actor_kind,
-            "action": "task.reverted",
-            "field": field,
-            "before": before,
-            "after": {"value": before, "reverts": event_id},
-        }
-
-    async def _read_last_event_id(self, task_id: str) -> str | None:
-        async with self._read(
-            "SELECT id FROM task_events WHERE task_id = ? ORDER BY ts DESC, id DESC LIMIT 1",
-            (task_id,),
-        ) as cur:
-            row = await cur.fetchone()
-        return row[0] if row else None
 
     async def _publish(self, project_id: str, kind: str, payload: dict) -> None:
         """Announce a mutation, once the write behind it has actually landed.
@@ -749,68 +266,8 @@ class ProjectTaskStore(ProjectsDBStore):
                 except sqlite3.OperationalError as e:
                     if "duplicate column" not in str(e):
                         raise
-        # tsk-jn37rt: task_events upgrade. Fresh installs already have the
-        # table from SCHEMA; databases created before this feature get it
-        # here (CREATE TABLE IF NOT EXISTS is a no-op on fresh installs).
-        # Then stamp ONE 'imported' event per pre-existing card that has no
-        # history at all, so the "nothing forgotten" rule covers cards that
-        # predate the feature. Idempotent: cards that already have events are
-        # skipped, so re-running init never duplicates the imported row.
-        async with self._tx():
-            await self._db.execute(
-                """CREATE TABLE IF NOT EXISTS task_events (
-                       id TEXT PRIMARY KEY,
-                       task_id TEXT NOT NULL,
-                       project_id TEXT NOT NULL,
-                       actor_id TEXT NOT NULL,
-                       actor_kind TEXT NOT NULL DEFAULT 'human',
-                       action TEXT NOT NULL,
-                       field TEXT,
-                       before_json TEXT,
-                       after_json TEXT,
-                       ts REAL NOT NULL
-                   )"""
-            )
-            await self._db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, ts)"
-            )
-            await self._db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_task_events_project ON task_events(project_id, ts)"
-            )
-            await self._db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_task_events_actor ON task_events(actor_id, ts)"
-            )
-            # tsk-jn37rt AMENDMENT: denormalised per-event context. Additive,
-            # nullable columns; existing databases (pre-fix-round) get them
-            # added here and their rows keep NULL context, which is correct --
-            # the context was never captured for them.
-            for col in (
-                "project_name TEXT", "project_slug TEXT", "element_id TEXT",
-                "task_title TEXT", "actor_handle TEXT", "context_json TEXT",
-            ):
-                try:
-                    await self._db.execute(
-                        f"ALTER TABLE task_events ADD COLUMN {col}"
-                    )
-                except sqlite3.OperationalError as e:
-                    if "duplicate column" not in str(e):
-                        raise
-            async with self._db.execute(
-                """SELECT t.id, t.project_id, t.created_by, t.created_at
-                   FROM project_tasks t
-                   WHERE NOT EXISTS (
-                       SELECT 1 FROM task_events e WHERE e.task_id = t.id
-                   )"""
-            ) as cur:
-                legacy = await cur.fetchall()
-            for tid, project_id, created_by, created_at in legacy:
-                await self._db.execute(
-                    """INSERT INTO task_events
-                       (id, task_id, project_id, actor_id, actor_kind, action, field,
-                        before_json, after_json, ts)
-                       VALUES (?, ?, ?, ?, 'human', 'imported', NULL, NULL, NULL, ?)""",
-                    (new_id("evt"), tid, project_id, created_by or "system", created_at),
-                )
+        # tsk-jn37rt: task_events upgrade lives in task_history.TaskHistoryMixin.
+        await self._upgrade_history_schema()
 
     async def create_task(
         self,
@@ -841,12 +298,9 @@ class ProjectTaskStore(ProjectsDBStore):
                 id_index=0,
                 new_id_fn=lambda: new_id("tsk"),
             )
-            await self._record_event(
-                tid, project_id, created_by, "task.created",
-                actor_kind=actor_kind,
-                after={"title": title},
-                actor=created_by,
-                context=context,
+            await self._record_created_event(
+                tid, project_id, created_by, title,
+                actor_kind=actor_kind, context=context,
                 actor_handle=actor_handle,
             )
         new_task = await self.get_task(tid)
@@ -952,7 +406,6 @@ class ProjectTaskStore(ProjectsDBStore):
                 counts[row[0]] = row[1]
         return counts
 
-
     async def update_task(
         self,
         task_id: str,
@@ -1009,24 +462,8 @@ class ProjectTaskStore(ProjectsDBStore):
             patch[col] = value
         if not sets:
             return
-        # History (tsk-jn37rt): capture the BEFORE values of every field about
-        # to change, INSIDE the transaction, so each field gets one event with
-        # a correct before/after pair. The read runs under the same transaction
-        # as the UPDATE below (the only writer in this scope): read outside it,
-        # a concurrent writer between the read and the write would make every
-        # event's before pair wrong. ``_read`` passes straight through for the
-        # task that already owns this connection's transaction.
-        before_values: dict = {}
         async with self._tx():
-            async with self._read(
-                "SELECT project_id, title, body, priority, labels, status, "
-                "assignee_id, parent_task_id, element_id FROM project_tasks WHERE id = ?",
-                (task_id,),
-            ) as cur:
-                row = await cur.fetchone()
-            if row is not None:
-                keys = [d[0] for d in cur.description]
-                before_values = dict(zip(keys, row))
+            before_values = await self._read_history_before_values(task_id)
             # A generic edit back to 'open' must also clear the claimer (as the
             # dedicated to-open transitions do): claim_task requires
             # claimed_by IS NULL, so a stale claimer leaves the card unclaimable.
@@ -1051,23 +488,10 @@ class ProjectTaskStore(ProjectsDBStore):
             )
             changed = cursor.rowcount == 1
             if changed:
-                project_id = before_values.get("project_id") or ""
-                # One event per changed field, with the pre-edit value as before.
-                for col, new_value in patch.items():
-                    if col in ("claimed_by", "claimed_at"):
-                        continue  # claim bookkeeping rides the status event
-                    old = before_values.get(col)
-                    if col == "labels" and isinstance(old, str):
-                        try:
-                            old = json.loads(old)
-                        except (ValueError, TypeError):
-                            pass
-                    await self._record_event(
-                        task_id, project_id, actor, "task.updated",
-                        actor_kind=actor_kind, field=col,
-                        before=old, after=new_value, actor=actor,
-                        context=context,
-                    )
+                await self._record_field_updates(
+                    task_id, before_values, patch, actor,
+                    actor_kind=actor_kind, context=context,
+                )
         if not changed:
             # The guard above refused the edit (the task was parked after the
             # pre-read), or the id does not exist.  Nothing committed, so there
@@ -1180,16 +604,9 @@ class ProjectTaskStore(ProjectsDBStore):
             )
             changed = cursor.rowcount == 1
             if changed:
-                async with self._read(
-                    "SELECT project_id FROM project_tasks WHERE id = ?", (task_id,)
-                ) as cur:
-                    prow = await cur.fetchone()
-                project_id = prow[0] if prow else ""
-                await self._record_event(
-                    task_id, project_id, claimer_id, "task.claimed",
-                    actor_kind=actor_kind, field="status",
-                    before="open", after="claimed", actor=claimer_id,
-                    context=context,
+                await self._record_status_event(
+                    task_id, claimer_id, "task.claimed", "open", "claimed",
+                    actor_kind=actor_kind, context=context,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1212,16 +629,9 @@ class ProjectTaskStore(ProjectsDBStore):
             )
             changed = cursor.rowcount == 1
             if changed:
-                async with self._read(
-                    "SELECT project_id FROM project_tasks WHERE id = ?", (task_id,)
-                ) as cur:
-                    prow = await cur.fetchone()
-                project_id = prow[0] if prow else ""
-                await self._record_event(
-                    task_id, project_id, releaser_id, "task.released",
-                    actor_kind=actor_kind, field="status",
-                    before="claimed", after="open", actor=releaser_id,
-                    context=context,
+                await self._record_status_event(
+                    task_id, releaser_id, "task.released", "claimed", "open",
+                    actor_kind=actor_kind, context=context,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1307,11 +717,9 @@ class ProjectTaskStore(ProjectsDBStore):
                     (task_id,),
                 )
                 if existing is not None:
-                    await self._record_event(
-                        task_id, existing["project_id"], actor, "task.parked",
-                        field="status", before=from_status, after="parked",
-                        actor=actor,
-                        context=context,
+                    await self._record_status_event(
+                        task_id, actor, "task.parked", from_status, "parked",
+                        context=context, project_id=existing["project_id"],
                     )
         if changed:
             if existing is not None:
@@ -1338,17 +746,7 @@ class ProjectTaskStore(ProjectsDBStore):
     ) -> bool:
         now = time.time()
         async with self._tx():
-            # History (tsk-jn37rt): read the pre-close row INSIDE the
-            # transaction (under BEGIN IMMEDIATE no other writer can move it
-            # between this read and the UPDATE below), so the event's before
-            # status is the real one.
-            async with self._read(
-                "SELECT project_id, status FROM project_tasks WHERE id = ?",
-                (task_id,),
-            ) as cur:
-                prow = await cur.fetchone()
-            project_id = prow[0] if prow else ""
-            from_status = prow[1] if prow else ""
+            project_id, from_status = await self._read_status_before(task_id)
             if force:
                 cursor = await self._db.execute(
                     """UPDATE project_tasks
@@ -1366,11 +764,10 @@ class ProjectTaskStore(ProjectsDBStore):
                 )
             changed = cursor.rowcount == 1
             if changed:
-                await self._record_event(
-                    task_id, project_id, closed_by, "task.closed",
-                    actor_kind=actor_kind, field="status",
-                    before=from_status, after="closed", actor=closed_by,
-                    context=context,
+                await self._record_status_event(
+                    task_id, closed_by, "task.closed", from_status, "closed",
+                    actor_kind=actor_kind, context=context,
+                    project_id=project_id,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1409,15 +806,7 @@ class ProjectTaskStore(ProjectsDBStore):
         """
         now = time.time()
         async with self._tx():
-            # History (tsk-jn37rt): the pre-reopen row, read inside the
-            # transaction (the WHERE status='closed' guard makes a non-match
-            # a no-op, so the event only lands on a real reopen).
-            async with self._read(
-                "SELECT project_id FROM project_tasks WHERE id = ? AND status = 'closed'",
-                (task_id,),
-            ) as cur:
-                prow = await cur.fetchone()
-            project_id = prow[0] if prow else ""
+            project_id = await self._read_project_id_if(task_id, "closed")
             cursor = await self._db.execute(
                 """UPDATE project_tasks
                    SET status = 'open', closed_by = NULL, closed_at = NULL, close_reason = NULL,
@@ -1427,11 +816,10 @@ class ProjectTaskStore(ProjectsDBStore):
             )
             changed = cursor.rowcount == 1
             if changed and project_id:
-                await self._record_event(
-                    task_id, project_id, reopened_by, "task.reopened",
-                    actor_kind=actor_kind, field="status",
-                    before="closed", after="open", actor=reopened_by,
-                    context=context,
+                await self._record_status_event(
+                    task_id, reopened_by, "task.reopened", "closed", "open",
+                    actor_kind=actor_kind, context=context,
+                    project_id=project_id,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1465,15 +853,7 @@ class ProjectTaskStore(ProjectsDBStore):
             else "status NOT IN ('closed', 'cancelled', 'quarantined')"
         )
         async with self._tx():
-            # History (tsk-jn37rt): the pre-quarantine row, read inside the
-            # transaction so the event's before status is the real one.
-            async with self._read(
-                "SELECT project_id, status FROM project_tasks WHERE id = ?",
-                (task_id,),
-            ) as cur:
-                prow = await cur.fetchone()
-            project_id = prow[0] if prow else ""
-            from_status = prow[1] if prow else ""
+            project_id, from_status = await self._read_status_before(task_id)
             cursor = await self._db.execute(
                 f"""UPDATE project_tasks
                     SET status = 'quarantined', updated_at = ?
@@ -1482,11 +862,10 @@ class ProjectTaskStore(ProjectsDBStore):
             )
             changed = cursor.rowcount == 1
             if changed:
-                await self._record_event(
-                    task_id, project_id, actor, "task.quarantined",
-                    actor_kind=actor_kind, field="status",
-                    before=from_status, after="quarantined", actor=actor,
-                    context=context,
+                await self._record_status_event(
+                    task_id, actor, "task.quarantined", from_status, "quarantined",
+                    actor_kind=actor_kind, context=context,
+                    project_id=project_id,
                 )
         if changed:
             existing = await self.get_task(task_id)
@@ -1534,15 +913,7 @@ class ProjectTaskStore(ProjectsDBStore):
         """
         now = time.time()
         async with self._tx():
-            # History (tsk-jn37rt): the pre-unquarantine row, read inside the
-            # transaction (the WHERE status='quarantined' guard makes a
-            # non-match a no-op, so the event only lands on a real transition).
-            async with self._read(
-                "SELECT project_id FROM project_tasks WHERE id = ? AND status = 'quarantined'",
-                (task_id,),
-            ) as cur:
-                prow = await cur.fetchone()
-            project_id = prow[0] if prow else ""
+            project_id = await self._read_project_id_if(task_id, "quarantined")
             cursor = await self._db.execute(
                 """UPDATE project_tasks
                    SET status = 'open', claimed_by = NULL, claimed_at = NULL, updated_at = ?
@@ -1551,11 +922,10 @@ class ProjectTaskStore(ProjectsDBStore):
             )
             changed = cursor.rowcount == 1
             if changed and project_id:
-                await self._record_event(
-                    task_id, project_id, actor, "task.unquarantined",
-                    actor_kind=actor_kind, field="status",
-                    before="quarantined", after="open", actor=actor,
-                    context=context,
+                await self._record_status_event(
+                    task_id, actor, "task.unquarantined", "quarantined", "open",
+                    actor_kind=actor_kind, context=context,
+                    project_id=project_id,
                 )
         if changed:
             if self._strikes is not None:
@@ -1602,16 +972,9 @@ class ProjectTaskStore(ProjectsDBStore):
                 id_index=0,
                 new_id_fn=lambda: new_id("rel"),
             )
-            # History (tsk-jn37rt): one event on the dependent task (the one
-            # the relationship blocks / relates to). The edge rides in
-            # after_json; reverting a relationship is refused (no single field).
-            await self._record_event(
-                from_task_id, project_id, created_by, "relationship.added",
-                field=None,
-                after={"id": rid, "to_task_id": to_task_id, "kind": kind},
-                actor=created_by,
-                actor_kind=actor_kind,
-                context=context,
+            await self._record_relationship_added_event(
+                from_task_id, project_id, created_by, rid, to_task_id, kind,
+                actor_kind=actor_kind, context=context,
             )
         await self._publish(project_id, "relationship.added", {"from": from_task_id, "to": to_task_id, "kind": kind})
         return {
@@ -1621,25 +984,7 @@ class ProjectTaskStore(ProjectsDBStore):
 
     async def remove_relationship(self, relationship_id: str, *, actor: str = "system") -> None:
         async with self._tx():
-            # History (tsk-jn37rt): read the edge before deleting it so the
-            # event records what was removed; the DELETE stays the only write.
-            async with self._read(
-                "SELECT from_task_id, to_task_id, kind, project_id FROM task_relationships WHERE id = ?",
-                (relationship_id,),
-            ) as cur:
-                row = await cur.fetchone()
-            keys = [d[0] for d in cur.description] if row is not None else []
-            edge = dict(zip(keys, row)) if row is not None else None
-            await self._db.execute(
-                "DELETE FROM task_relationships WHERE id = ?", (relationship_id,)
-            )
-            if edge is not None:
-                await self._record_event(
-                    edge["from_task_id"], edge["project_id"], actor, "relationship.removed",
-                    field=None,
-                    after={"id": relationship_id, "to_task_id": edge["to_task_id"], "kind": edge["kind"]},
-                    actor=actor,
-                )
+            await self._record_relationship_removed_event(relationship_id, actor)
 
     async def list_relationships(
         self,
@@ -1794,24 +1139,9 @@ class ProjectTaskStore(ProjectsDBStore):
                 id_index=0,
                 new_id_fn=lambda: new_id("cmt"),
             )
-            # History (tsk-jn37rt): one event for the comment, in the same
-            # transaction. The full comment rides in after_json so the History
-            # tab can show it; reverting a comment is refused (additive).
-            async with self._read(
-                "SELECT project_id FROM project_tasks WHERE id = ?", (task_id,)
-            ) as cur:
-                prow = await cur.fetchone()
-            project_id = prow[0] if prow else ""
-            await self._record_event(
-                task_id, project_id, author_id, "comment.added",
-                actor_kind=actor_kind,
-                field=None,
-                after={
-                    "id": cid, "body": body,
-                    "replies_to_comment_id": replies_to_comment_id,
-                },
-                actor=author_id,
-                context=context,
+            await self._record_comment_event(
+                task_id, author_id, cid, body, replies_to_comment_id,
+                actor_kind=actor_kind, context=context,
             )
         new_comment = {
             "id": cid, "task_id": task_id, "author_id": author_id, "body": body,

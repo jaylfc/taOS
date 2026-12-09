@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { projectsApi } from "../../../../lib/projects";
-import type { ProjectTaskEvent } from "../../../../lib/projects";
+import { projectsHistoryApi } from "../../../../lib/projectsHistory";
+import type { ProjectTaskEvent } from "../../../../lib/projectsHistory";
 
 export interface HistoryProps {
   projectId: string;
@@ -39,7 +39,7 @@ export function History({ projectId, taskId }: HistoryProps) {
 
   const load = useCallback(async () => {
     try {
-      const items = await projectsApi.tasks.listHistory(projectId, taskId);
+      const items = await projectsHistoryApi.listHistory(projectId, taskId);
       setEvents(items);
       setError(null);
     } catch (e) {
@@ -51,7 +51,7 @@ export function History({ projectId, taskId }: HistoryProps) {
     let cancelled = false;
     (async () => {
       try {
-        const items = await projectsApi.tasks.listHistory(projectId, taskId);
+        const items = await projectsHistoryApi.listHistory(projectId, taskId);
         if (!cancelled) {
           setEvents(items);
           setError(null);
@@ -67,7 +67,7 @@ export function History({ projectId, taskId }: HistoryProps) {
     setReverting(ev.id);
     setError(null);
     try {
-      await projectsApi.tasks.revertEvent(projectId, taskId, ev.id);
+      await projectsHistoryApi.revertEvent(projectId, taskId, ev.id);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "revert failed");

@@ -98,6 +98,8 @@ def register_all_routers(app):
 
     from tinyagentos.routes import projects as projects_routes
     app.include_router(projects_routes.router, dependencies=_csrf)
+    from tinyagentos.routes import task_history as task_history_routes  # tsk-jn37rt split
+    app.include_router(task_history_routes.router, dependencies=_csrf)
 
     from tinyagentos.routes.dispatcher import router as dispatcher_router
     app.include_router(dispatcher_router, dependencies=_csrf)
