@@ -161,6 +161,31 @@ class TestFirstBootScript:
         # Check that systemctl disable was called
         assert "systemctl disable taos-firstboot.service" in result.stdout or "disable" in result.stdout
 
+    def test_first_boot_does_not_start_the_controller(self, tmp_path):
+        """First boot installs the controller software but leaves it DISABLED and stopped.
+
+        Per the first-run setup design (first-run-setup-20261209.md): "First boot must NOT start
+        the controller service yet. Today it does, so this changes." install.sh enables the
+        controller unit, so first boot must disable (and stop, in case it was started) the
+        controller so it stays off until taOS Setup decides: "Start a new taOS" enables+starts it,
+        "Join an existing taOS" leaves it disabled. The first-boot service still disables itself.
+        """
+        result = self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        assert result.returncode == 0, f"Script failed: {result.stderr}"
+
+        stdout = result.stdout
+        # the controller unit must be disabled after install
+        assert "systemctl disable tinyagentos.service" in stdout or "disable tinyagentos" in stdout, (
+            f"first boot must disable the controller unit (tinyagentos.service) so it does not "
+            f"start before taOS Setup decides:\n{stdout}"
+        )
+        # and stopped, in case the install started it
+        assert "systemctl stop tinyagentos.service" in stdout or "stop tinyagentos" in stdout, (
+            f"first boot must stop the controller unit (tinyagentos.service) if it was started:\n{stdout}"
+        )
+        # the first-boot service still disables itself
+        assert "disable taos-firstboot.service" in stdout, "taos-firstboot.service must still self-disable"
+
     def test_failure_exits_nonzero_no_done_marker(self, tmp_path):
         """On failure: exits non-zero and writes no done marker."""
         result = self._run_firstboot(tmp_path, install_sh_exit_code=1)

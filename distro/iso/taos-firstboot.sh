@@ -101,6 +101,15 @@ fi
 
 log "Controller installed."
 
+# The controller software is installed but must NOT run yet: per the first-run setup design,
+# first boot leaves the controller disabled until taOS Setup decides. "Start a new taOS" enables
+# and starts it; "Join an existing taOS" leaves it disabled. install.sh enables the unit, so
+# disable (and stop, in case it was started) it here so it stays off until then.
+log "Leaving the controller disabled until taOS Setup decides..."
+$SYSTEMCTL_CMD disable tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
+$SYSTEMCTL_CMD stop tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
+log "Controller disabled (taOS Setup will start it if you choose 'Start a new taOS')."
+
 # Step 2: download the native desktop bundle (native-latest), verify the sha256, extract into /.
 # The bundle is the relocatable /opt/taos runtime (Qt shell and apps) published by the
 # native-bundle CI job; unpacking it into / lands /opt/taos and the desktop pieces.
