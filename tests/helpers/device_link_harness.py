@@ -46,7 +46,7 @@ class MeshTransport(httpx.AsyncBaseTransport):
 
 async def init_node_full(name: str, data_dir: Path):
     node = await make_node(name, data_dir)
-    for attr in ("notifications", "device_link", "auth_requests", "agent_scope_requests", "decision_store"):
+    for attr in ("notifications", "device_link", "auth_requests", "agent_scope_requests", "decision_store", "sso"):
         store = getattr(node.app.state, attr, None)
         if store is not None and getattr(store, "_db", None) is None:
             await store.init()
@@ -90,7 +90,7 @@ async def agent_token(node, name: str = "gate-agent") -> str:
 
 
 async def close_node_full(node) -> None:
-    for attr in ("device_link", "notifications", "auth_requests", "agent_scope_requests", "decision_store"):
+    for attr in ("device_link", "notifications", "auth_requests", "agent_scope_requests", "decision_store", "sso"):
         store = getattr(node.app.state, attr, None)
         if store is not None and getattr(store, "_db", None) is not None:
             await store.close()

@@ -1155,6 +1155,9 @@ def _is_exempt(method: str, path: str) -> bool:
         "/api/device-link/v1/notifications/state",
         "/api/device-link/v1/decisions/answer",
         "/api/device-link/v1/link/redeem",
+        # Cluster SSO issue (tsk-fmz7xa): bearer peer token + signed envelope,
+        # verified in-handler by device_link.verify_inbound (routes/cluster_sso.py).
+        "/api/cluster/sso/issue",
     ):
         return True
     return False

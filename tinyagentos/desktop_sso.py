@@ -122,6 +122,7 @@ class DesktopSessionService:
         trusted_uid: int = 0,
         owner_file: str | Path | None = DEFAULT_OWNER_FILE,
         peer_uid_fn: Callable[[socket.socket], int] = peer_uid,
+        remote_issuer: Callable[[str, str], object] | None = None,
     ):
         self.auth = auth_mgr
         self.links_path = Path(links_path)
@@ -129,6 +130,11 @@ class DesktopSessionService:
         self._trusted_uid = trusted_uid
         self.owner_file = Path(owner_file) if owner_file else None
         self._peer_uid = peer_uid_fn
+        # tsk-fmz7xa: async (username, remote controller url) -> the home
+        # controller's issue response dict. Injected by the app: it validates
+        # the url against the paired peers, signs the vouch envelope and calls
+        # the home controller. None means the remote op is refused.
+        self._remote_issuer = remote_issuer
         self._issued: dict[tuple[int, str], str] = {}
         self._server: asyncio.AbstractServer | None = None
 
@@ -153,7 +159,18 @@ class DesktopSessionService:
             pass
 
     # ---- request handling ------------------------------------------------
-    def _reply_for(self, uid: int, req: dict) -> dict:
+    def _username_for(self, uid: int) -> str | None:
+        """The taOS person *uid* is linked to, or None. Re-read on every call:
+        unlinking takes effect at the next request."""
+        links = load_links(self.links_path, self._trusted_uid)
+        if uid not in links and self.owner_file is not None:
+            if load_owner_uid(self.owner_file, self._trusted_uid) == uid:  # the install owner's Linux account
+                owner = self.auth.get_primary_user()
+                if owner:
+                    links[uid] = owner["username"]
+        return links.get(uid)
+
+    async def _reply_for(self, uid: int, req: dict) -> dict:
         op = req.get("op")
         kind = str(req.get("kind") or "desktop")
         if not re.fullmatch(r"[a-z0-9-]{1,16}", kind):
@@ -166,18 +183,29 @@ class DesktopSessionService:
             return {"ok": True}
         if op != "session":
             return {"error": "bad_request"}
-        # Re-read on every request: unlinking takes effect at the next renewal.
-        links = load_links(self.links_path, self._trusted_uid)
-        if uid not in links and self.owner_file is not None:
-            if load_owner_uid(self.owner_file, self._trusted_uid) == uid:  # the install owner's Linux account
-                owner = self.auth.get_primary_user()
-                if owner:
-                    links[uid] = owner["username"]
-        username = links.get(uid)
+        username = self._username_for(uid)
         if username is None:
             for k in [k for k in self._issued if k[0] == uid]:  # unlinked: every session of that uid goes
                 self.auth.revoke_session(self._issued.pop(k))
             return {"error": "unlinked"}
+        remote = req.get("remote")
+        if remote is not None:
+            # tsk-fmz7xa: ask the home controller for a session instead of
+            # minting a local one. The remote url must be a paired peer
+            # (validated in the app's issuer); the home controller decides who
+            # may be vouched for. Remote sessions are NOT tracked in _issued:
+            # their revocation lives on the home controller (unpair / owner
+            # sign-out), so `release` here only ends locally minted sessions.
+            if not isinstance(remote, str) or not remote:
+                return {"error": "bad_request"}
+            if self._remote_issuer is None:
+                return {"error": "remote_unavailable"}
+            try:
+                out = await self._remote_issuer(username, remote)
+            except Exception:
+                logger.exception("desktop sso: remote issue failed")
+                return {"error": "remote_error"}
+            return out if isinstance(out, dict) else {"error": "remote_error"}
         user = self.auth.find_user(username)
         if not user or user.get("pending_invite") or not user.get("id"):
             return {"error": "unlinked"}
@@ -202,7 +230,7 @@ class DesktopSessionService:
                 req = json.loads(line[:_MAX_REQUEST] or b"{}")
                 if not isinstance(req, dict):
                     raise ValueError
-                out = self._reply_for(uid, req)
+                out = await self._reply_for(uid, req)
             except (ValueError, asyncio.TimeoutError):
                 out = {"error": "bad_request"}
             writer.write(json.dumps(out).encode() + b"\n")

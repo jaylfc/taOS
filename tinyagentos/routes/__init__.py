@@ -194,6 +194,13 @@ def register_all_routers(app):
     app.include_router(device_link_wire_router)
     app.include_router(device_link_settings_router, dependencies=_csrf)
 
+    # Cluster SSO issue (tsk-fmz7xa): a paired node vouches for a linked local
+    # account. Bearer + Ed25519 envelope auth (verified in-handler via
+    # device_link.verify_inbound), so no CSRF dependency; the path is in the
+    # auth middleware's exempt tuple.
+    from tinyagentos.routes.cluster_sso import router as cluster_sso_router
+    app.include_router(cluster_sso_router)
+
     from tinyagentos.routes.relationships import router as relationships_router
     app.include_router(relationships_router, dependencies=_csrf)
 

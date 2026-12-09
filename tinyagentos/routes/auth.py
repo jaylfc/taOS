@@ -13485,8 +13485,16 @@ async def delete_pin(request: Request):
 async def logout(request: Request):
     auth_mgr = request.app.state.auth
     token = request.cookies.get("taos_session")
+    # Resolve the signing-out person BEFORE revoking, so the cluster-SSO hook
+    # (tsk-fmz7xa) can end exactly the sessions a paired node vouched for them.
+    signing_out_user = auth_mgr.validate_session(token) if token else None
     if token:
         auth_mgr.revoke_session(token)
+    # tsk-fmz7xa: the owner signing out at home ends every session a paired
+    # cluster node vouched for, so a vouched session cannot outlive the person.
+    from tinyagentos.routes.cluster_sso import revoke_user_node_sessions
+    if signing_out_user:
+        await revoke_user_node_sessions(request.app, signing_out_user)
     _set_console_locked(request, True)
     response = RedirectResponse("/auth/login", status_code=303)
     response.delete_cookie("taos_session")
