@@ -25,6 +25,12 @@ if readelf -d lib/libmid.so | grep -q -E 'RUNPATH|RPATH'; then
 fi
 cmake -DFILE=bin/app '-DRPATH=$ORIGIN/../lib' -P "$SET" >/dev/null 2>&1 && ok "rewrote a build RUNPATH" || bad "rewrite failed"
 readelf -d bin/app | grep -q '\$ORIGIN/../lib' && ok "the RUNPATH is relative" || bad "RUNPATH not relative"
+# A SHORT built RUNPATH cannot be grown by file(RPATH_SET) (it refuses a longer replacement); the long relative
+# runpath the installer writes must still land, via the patchelf fallback when it is available.
+cc -o bin/short main.c -Llib -lmid -ldep -Wl,--enable-new-dtags,-rpath,/short
+long='$ORIGIN/../lib:$ORIGIN/../../qt/lib'
+cmake -DFILE=bin/short "-DRPATH=$long" -P "$SET" >/dev/null 2>&1 && ok "grew a short RUNPATH to the long relative one" || bad "growing a short RUNPATH failed"
+readelf -d bin/short | grep -qF "$long" && ok "the grown RUNPATH is the long relative one" || bad "grown RUNPATH not written"
 printf '#!/bin/sh\necho hi\n' >bin/script
 cmake -DFILE=bin/script '-DRPATH=$ORIGIN' -DREQUIRE=1 -P "$SET" >/dev/null 2>&1 && ok "a script is left alone, even with REQUIRE" || bad "a script was refused"
 cmake -DFILE=lib/libmid.so '-DRPATH=$ORIGIN' -DREQUIRE=1 -P "$SET" >/dev/null 2>&1 && bad "a library with no RUNPATH passed REQUIRE" || ok "a library with no RUNPATH is an error with REQUIRE"

@@ -195,6 +195,18 @@ the notification source-to-app routing table (app logic), the project and
 agent-workspace trash routes beyond what delete needs (they are included
 because delete lands there), and WebSocket chat.
 
+## The relocatable runtime (relative RUNPATH, patchelf)
+
+`native/install-desktop.sh` (and `install-apps.sh --runpath`) rewrite every installed ELF's RUNPATH to paths
+relative to itself (`$ORIGIN/...`), so the bundle unpacked anywhere (the netinst first boot unpacks it into `/`)
+resolves its libraries without a build directory or a person's home. The rewrite goes through
+`native/set-runpath.cmake`. `file(RPATH_SET)` can only replace a RUNPATH entry with one of equal or shorter length;
+when the relative runpath is LONGER than the entry the file was built with (the web-apps engine links only a static
+core, so its built RUNPATH is short), the script falls back to `patchelf --set-rpath`, which writes any length. So
+`patchelf` must be installed wherever the bundle or the install scripts run (the CI `native-bundle`, `apps` and
+`kwin-component` jobs install it); without it the script fails loudly rather than leaving a file pointing into a build
+directory.
+
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)
 
 Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):
