@@ -88,7 +88,7 @@ int main(int argc, char *argv[])
         if (img.isNull() || !img.save(out + QLatin1Char('/') + name + QStringLiteral(".png"))) { qWarning("cannot save %s", qPrintable(name)); ++failures; }
     };
     const QStringList sections = {QStringLiteral("appearance"), QStringLiteral("display"), QStringLiteral("dock"), QStringLiteral("desktop"),
-                                  QStringLiteral("sound"), QStringLiteral("network"), QStringLiteral("apps"), QStringLiteral("about")};
+                                  QStringLiteral("sound"), QStringLiteral("network"), QStringLiteral("controller"), QStringLiteral("apps"), QStringLiteral("about")};
     for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
         rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
         for (const QString &s : sections) {

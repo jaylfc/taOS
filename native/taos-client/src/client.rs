@@ -126,7 +126,7 @@ impl ClientBuilder {
         Ok(Client {
             inner: Arc::new(Inner {
                 http,
-                base,
+                base: Mutex::new(base),
                 user_agent,
                 request_timeout: self.request_timeout,
                 bearer: Mutex::new(self.bearer),
@@ -138,7 +138,7 @@ impl ClientBuilder {
 
 struct Inner {
     http: reqwest::Client,
-    base: String,
+    base: Mutex<String>,
     user_agent: String,
     request_timeout: Duration,
     bearer: Mutex<Option<String>>,
@@ -155,7 +155,7 @@ pub struct Client {
 impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client")
-            .field("base_url", &self.inner.base)
+            .field("base_url", &self.base_url())
             .field("user_agent", &self.inner.user_agent)
             .field("signed_in", &self.is_signed_in())
             .finish()
@@ -185,8 +185,35 @@ impl Client {
     }
 
     /// The base URL requests go to (no trailing slash).
-    pub fn base_url(&self) -> &str {
-        &self.inner.base
+    pub fn base_url(&self) -> String {
+        self.inner
+            .base
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// Re-point every request at another controller (the Switch controller
+    /// flow of the native desktop). The cookie jar, the bearer token and the
+    /// `User-Agent` travel with the client, so an in-flight sign-in survives
+    /// the switch; an invalid URL leaves the client untouched and returns
+    /// [`Error::InvalidInput`]. Requests use absolute URLs, so the existing
+    /// connection pool simply opens a new one for the new controller.
+    pub fn set_base_url(&self, url: impl Into<String>) -> Result<()> {
+        let base = url.into().trim_end_matches('/').to_string();
+        let parsed = url::Url::parse(&base)
+            .map_err(|e| Error::InvalidInput(format!("base url `{base}`: {e}")))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(Error::InvalidInput(format!(
+                "base url `{base}` must be http or https"
+            )));
+        }
+        *self
+            .inner
+            .base
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = base;
+        Ok(())
     }
 
     /// The `User-Agent` this client sends.
@@ -206,7 +233,7 @@ impl Client {
         let token = jar.get(SESSION_COOKIE)?.to_string();
         let csrf = jar.get(CSRF_COOKIE).map(str::to_string);
         Some(Session::new(
-            self.inner.base.clone(),
+            self.base_url(),
             self.inner.user_agent.clone(),
             token,
             csrf,
@@ -283,7 +310,14 @@ impl Client {
     }
 
     pub(crate) fn url(&self, path: &str) -> String {
-        format!("{}{}", self.inner.base, path)
+        format!(
+            "{}{}",
+            self.inner
+                .base
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()),
+            path
+        )
     }
 
     /// Send a request, mapping every non-success status to an [`Error`].

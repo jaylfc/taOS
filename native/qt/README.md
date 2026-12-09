@@ -77,6 +77,14 @@ others). The first app to sign in writes it; the others pick it up (also while
 they are waiting at a sign-in prompt); sign-out deletes it; a session the
 controller refuses is dropped.
 
+Switching controller: `Session::switchController(url, user, password)` signs in
+on the new controller first; on success it re-points the `Client`
+(`Client::setBaseUrl`, which cancels replies still in flight) and rewrites the
+session snapshot with the new base URL, so every app's watcher follows without
+a second sign-in. On failure nothing changes and `signInFailed` is emitted. The
+password is only sent to that sign-in and never stored. Settings > Controller is
+the UI for it, and About shows the current controller.
+
 ## Replacing the credential source
 
 `Session` asks a `TokenSource` for credentials (`session.h`). Shipped: the desktop session

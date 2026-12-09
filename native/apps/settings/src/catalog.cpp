@@ -136,6 +136,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("audio"), tr("volume"), tr("speaker"), tr("microphone"), tr("headphones"), tr("mute")});
     sec(u"network", tr("Network and Bluetooth"), u"network", u"NetworkPage.qml",
         {tr("wifi"), tr("wi-fi"), tr("internet"), tr("wireless"), tr("bluetooth"), tr("ethernet")});
+    sec(u"controller", tr("Controller"), u"controller", u"ControllerPage.qml",
+        {tr("main controller"), tr("server"), tr("switch"), tr("sign in"), tr("address"), tr("pi")});
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
     sec(u"about", tr("About"), u"about", u"AboutPage.qml",
@@ -178,12 +180,15 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});
+    set(u"controller.current", u"controller", tr("Main controller"), tr("The controller this device is signed in to."), {tr("address"), tr("server"), tr("signed in")});
+    set(u"controller.switch", u"controller", tr("Switch controller"), tr("Sign in to another controller and move every app to it."), {tr("switch"), tr("sign in"), tr("address"), tr("move"), tr("pi")});
     set(u"apps.web", u"apps", tr("Web apps"), tr("Open, rename, clone, clear the data of or remove a web app."),
         {tr("youtube"), tr("website"), tr("clone"), tr("account"), tr("sign out"), tr("clear data")});
     set(u"apps.containers", u"apps", tr("Container apps"), tr("Apps installed on the controller."), {tr("docker"), tr("service"), tr("remove")});
     set(u"apps.native", u"apps", tr("taOS apps"), tr("The apps that come with taOS."), {tr("open"), tr("launch")});
     set(u"apps.plugins", u"apps", tr("Plugins"), tr("Switch off or remove the plugins you installed."), {tr("plugin"), tr("extension"), tr("add-on"), tr("airpods")});
     set(u"about.device", u"about", tr("Device name"), tr("The name this device has on your network."), {tr("hostname")});
+    set(u"about.controller", u"about", tr("Controller"), tr("The controller this device's apps are signed in to."), {tr("server"), tr("address"), tr("signed in")});
     set(u"about.version", u"about", tr("taOS version"), tr("The version of taOS that is running."), {tr("update"), tr("release")});
     set(u"about.hardware", u"about", tr("Hardware"), tr("Processor, memory and storage."), {tr("cpu"), tr("ram"), tr("disk"), tr("gpu")});
     set(u"about.activity", u"about", tr("Activity"), tr("Open live system activity."), {tr("monitor"), tr("usage"), tr("load")});
