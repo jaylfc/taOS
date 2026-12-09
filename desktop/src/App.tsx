@@ -14,6 +14,7 @@ import { useIsPwa } from "@/hooks/use-is-pwa";
 import { useLayoutStore } from "@/stores/layout-store";
 import { useThemeStore, restoreActiveTheme, installWebkitRepaintGuards } from "@/stores/theme-store";
 import { useOnAuthReady } from "@/hooks/use-on-auth-ready";
+import { useAuthReadyStore } from "@/stores/auth-ready-store";
 import { usePushClickHandler } from "@/hooks/use-push-click";
 import { useProcessStore } from "@/stores/process-store";
 import { useDockStore } from "@/stores/dock-store";
@@ -275,11 +276,21 @@ export function App() {
   usePerfAutoDetect();
 
   // Sync the persistent backend notification feed into the bell (desktop and
-  // mobile both render NotificationCentre under this component).
-  useServerNotifications();
-  // Open a persistent SSE connection for real-time OS updates. This is the
-  // primary push channel; useServerNotifications falls back to polling.
-  useEventStream();
+  // mobile both render NotificationCentre under this component), and open the
+  // persistent SSE connection for real-time OS updates (the primary push
+  // channel; useServerNotifications falls back to polling).
+  //
+  // Both are gated on auth readiness, the same flag LoginGate publishes for
+  // the session-scoped restore effects below (#1601/#1603): this component
+  // mounts as a sibling of LoginGate, before its /auth/status check resolves,
+  // so ungated they fired GET /api/notifications and EventSource
+  // /api/events/stream against a logged-out session and 401'd, and stayed
+  // open across a logout. Gating on `ready` means neither request happens
+  // until signed in, both connect once authenticated, and both tear down
+  // cleanly on logout (tsk-jbr7cm).
+  const authReady = useAuthReadyStore((s) => s.ready);
+  useServerNotifications(authReady);
+  useEventStream(authReady);
 
   // WebKit blanks backdrop-filter surfaces when the tab is hidden then shown
   // again (switching back into taOS); re-composite them on return. Not

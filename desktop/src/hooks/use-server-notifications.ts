@@ -12,13 +12,19 @@ const POLL_MS = 120_000;
  * mount, poll every 120s (fallback; SSE is primary), and refresh immediately
  * whenever the notification centre transitions to open. Mount once under the
  * desktop shell.
+ *
+ * `enabled` gates the whole sync: while false (no authenticated session) the
+ * hook does no fetching and starts no poll, and flipping it back to true
+ * starts a fresh session's sync. App passes the auth-ready flag so a
+ * logged-out shell never 401s against /api/notifications (tsk-jbr7cm).
  */
-export function useServerNotifications() {
+export function useServerNotifications(enabled: boolean = true) {
   const centreOpen = useNotificationStore((s) => s.centreOpen);
 
   // Mount: initial sync + polling loop.
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (!enabled) return;
 
     let cancelled = false;
     const sync = async () => {
@@ -54,7 +60,7 @@ export function useServerNotifications() {
       stopPolling();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, []);
+  }, [enabled]);
 
   // Refresh on open so the bell shows the latest without waiting for the poll.
   useEffect(() => {
