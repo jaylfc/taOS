@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The installer's backups and rollback, run for real against a fake root with fake binaries and a fake compositor:
+# The installer's backups and rollback, run for real against a fake root with fake binaries. The KWin static
+# check is stubbed to pass (this test is about backups and rollback, not the component check):
 #  * a backup interrupted half way (a cp that dies) must never be swapped in by the rollback, and must stop the install
 #    before anything is replaced;
 #  * a complete install can be rolled back, and rolled back again, without "Directory not empty";
@@ -13,19 +14,19 @@ trap 'rm -rf "$tmp"' EXIT
 fail=0
 ok() { echo "ok   - $1"; }
 bad() { echo "FAIL - $1"; fail=1; }
-mkdir -p "$tmp/shell" "$tmp/apps" "$tmp/root/etc/taos/sway" "$tmp/root/opt/taos/shell/bin" "$tmp/root/opt/taos/apps/bin" "$tmp/shim"
+mkdir -p "$tmp/shell" "$tmp/apps" "$tmp/root/opt/taos/shell/bin" "$tmp/root/opt/taos/apps/bin" "$tmp/shim"
 for p in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"
 done
-for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-store; do
+for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-store taos-projects; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/apps/$a"; chmod 755 "$tmp/apps/$a"
 done
-printf '#!/bin/sh\necho "Loading config"\nexit 0\n' >"$tmp/sway"; chmod 755 "$tmp/sway"
-printf 'set $mod Mod4\nbindsym $mod+space floating toggle\n' >"$tmp/root/etc/taos/sway/config"
+# a stub KWin static check that always passes (the real one is tested elsewhere)
+printf '#!/bin/sh\nexit 0\n' >"$tmp/kwin-check-pass"; chmod 755 "$tmp/kwin-check-pass"
 # what is installed now: a marker file per directory, and a second file so a partial copy is detectable
 for d in shell apps; do mkdir -p "$tmp/root/opt/taos/$d/bin"; echo old >"$tmp/root/opt/taos/$d/bin/OLD-MARKER"; echo old2 >"$tmp/root/opt/taos/$d/bin/OLD-MARKER2"; done
-export TAOS_VALIDATE_RENDER_NODE=/dev/null
-install() { sh "$native/install-desktop.sh" --root "$tmp/root" --sway "$tmp/sway" --shell-build "$tmp/shell" --apps-build "$tmp/apps" >"$tmp/out" 2>&1; }
+export TAOS_KWIN_CHECK="$tmp/kwin-check-pass"
+install() { sh "$native/install-desktop.sh" --root "$tmp/root" --shell-build "$tmp/shell" --apps-build "$tmp/apps" >"$tmp/out" 2>&1; }
 
 # 1. a backup that is interrupted half way
 cat >"$tmp/shim/cp" <<EOS
