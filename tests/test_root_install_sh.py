@@ -327,3 +327,45 @@ def test_install_sh_bash_syntax_valid():
         ["bash", "-n", str(INSTALL_SH)], check=False, capture_output=True, text=True
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_failed_clone_never_deletes_an_existing_install_dir(tmp_path: Path):
+    """A fresh-install clone runs whenever $INSTALL_DIR/.git is missing, so the
+    directory may already exist (e.g. only data/ left from an earlier install).
+    git clone refuses a non-empty directory; that failure must never delete it."""
+    repo, _old_sha, release_sha, _head_sha = _init_fake_taos_repo(tmp_path)
+    install_dir = tmp_path / "opt-taos"
+    (install_dir / "data").mkdir(parents=True)
+    keep = install_dir / "data" / "keep.db"
+    keep.write_text("user data")
+
+    proc = _run_install_fn(
+        'clone_and_checkout_taos "$INSTALL_DIR"',
+        extra_env={
+            "TAOS_INSTALL_DIR": str(install_dir),
+            "TAOS_REPO": str(repo),
+            "TAOS_INSTALL_COMMIT": release_sha,
+        },
+    )
+
+    assert proc.returncode != 0
+    assert keep.read_text() == "user data", "a failed clone deleted the existing install directory"
+
+
+def test_failed_checkout_removes_only_the_directory_the_clone_created(tmp_path: Path):
+    """When the clone created the directory and the checkout then fails, the
+    half-made clone is removed (the old behaviour), so a retry starts clean."""
+    repo, _old_sha, _release_sha, _head_sha = _init_fake_taos_repo(tmp_path)
+    install_dir = tmp_path / "opt-taos"
+
+    proc = _run_install_fn(
+        'clone_and_checkout_taos "$INSTALL_DIR"',
+        extra_env={
+            "TAOS_INSTALL_DIR": str(install_dir),
+            "TAOS_REPO": str(repo),
+            "TAOS_INSTALL_COMMIT": "0" * 40,
+        },
+    )
+
+    assert proc.returncode != 0
+    assert not install_dir.exists()

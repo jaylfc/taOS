@@ -108,12 +108,16 @@ print(tag)
 clone_and_checkout_taos() {
     local install_dir="${1:-$INSTALL_DIR}"
     local target_ref target_commit
+    # Remove the directory on failure ONLY if this clone created it: the fresh
+    # install path runs whenever .git is missing, so it may already hold data/.
+    local created_here=0
 
     target_ref=$(resolve_taos_install_ref) || return 1
 
     echo "Installing TinyAgentOS to $install_dir..."
+    [ -e "$install_dir" ] || created_here=1
     if ! git clone "$CATALOG_REPO" "$install_dir"; then
-        rm -rf "$install_dir"
+        echo "ERROR: git clone into $install_dir failed; nothing was removed." >&2
         return 1
     fi
 
@@ -122,7 +126,7 @@ clone_and_checkout_taos() {
         if ! git -C "$install_dir" checkout "$target_ref"; then
             echo "ERROR: Failed to checkout TAOS_INSTALL_COMMIT=$target_ref" >&2
             echo "  Verify the commit or tag exists in $CATALOG_REPO." >&2
-            rm -rf "$install_dir"
+            [ "$created_here" = 1 ] && rm -rf "$install_dir"
             return 1
         fi
     else
@@ -133,13 +137,13 @@ clone_and_checkout_taos() {
         if ! target_commit=$(git -C "$install_dir" rev-list -n 1 "refs/tags/$target_ref" 2>/dev/null) || [ -z "$target_commit" ]; then
             echo "ERROR: Release tag $target_ref could not be resolved to a commit in $CATALOG_REPO." >&2
             echo "  Override with TAOS_INSTALL_COMMIT=<commit-or-tag>." >&2
-            rm -rf "$install_dir"
+            [ "$created_here" = 1 ] && rm -rf "$install_dir"
             return 1
         fi
         if ! git -C "$install_dir" checkout --detach "$target_commit"; then
             echo "ERROR: Failed to checkout commit $target_commit for release $target_ref." >&2
             echo "  Override with TAOS_INSTALL_COMMIT=<commit-or-tag>." >&2
-            rm -rf "$install_dir"
+            [ "$created_here" = 1 ] && rm -rf "$install_dir"
             return 1
         fi
     fi
