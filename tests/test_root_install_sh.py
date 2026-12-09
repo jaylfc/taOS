@@ -119,7 +119,7 @@ def _init_fake_taos_repo(base: Path) -> tuple[Path, str, str, str]:
 
 def _run_install_fn(snippet: str, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Source install.sh in library mode and execute a shell snippet."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TAOS_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TAOS_") and k != "CATALOG_REPO"}
     env["TAOS_INSTALL_LIB_ONLY"] = "1"
     if extra_env:
         env.update(extra_env)
@@ -369,3 +369,52 @@ def test_failed_checkout_removes_only_the_directory_the_clone_created(tmp_path: 
 
     assert proc.returncode != 0
     assert not install_dir.exists()
+
+
+def test_failed_checkout_in_a_preexisting_empty_dir_leaves_no_git_behind(tmp_path: Path):
+    """An install dir that existed empty is kept, but a failed checkout must not
+    leave .git in it: a rerun would take the update path and install master."""
+    repo, _old_sha, _release_sha, _head_sha = _init_fake_taos_repo(tmp_path)
+    install_dir = tmp_path / "opt-taos"
+    install_dir.mkdir()
+
+    proc = _run_install_fn(
+        'clone_and_checkout_taos "$INSTALL_DIR"',
+        extra_env={
+            "TAOS_INSTALL_DIR": str(install_dir),
+            "TAOS_REPO": str(repo),
+            "TAOS_INSTALL_COMMIT": "0" * 40,
+        },
+    )
+
+    assert proc.returncode != 0
+    assert install_dir.is_dir(), "a pre-existing empty install dir must be kept"
+    assert list(install_dir.iterdir()) == [], "a failed checkout left files (.git) behind"
+
+
+def test_populated_non_git_install_dir_is_refused_before_cloning(tmp_path: Path):
+    """A populated directory without .git is refused with a clear message, untouched."""
+    repo, _old_sha, release_sha, _head_sha = _init_fake_taos_repo(tmp_path)
+    install_dir = tmp_path / "opt-taos"
+    (install_dir / "data").mkdir(parents=True)
+    (install_dir / "data" / "keep.db").write_text("user data")
+
+    proc = _run_install_fn(
+        'clone_and_checkout_taos "$INSTALL_DIR"',
+        extra_env={
+            "TAOS_INSTALL_DIR": str(install_dir),
+            "TAOS_REPO": str(repo),
+            "TAOS_INSTALL_COMMIT": release_sha,
+        },
+    )
+
+    assert proc.returncode != 0
+    assert "not empty" in proc.stderr
+    assert (install_dir / "data" / "keep.db").read_text() == "user data"
+    assert not (install_dir / ".git").exists()
+
+
+def test_service_unit_passes_the_data_dir():
+    """The generated systemd unit must carry TAOS_DATA_DIR, or a custom data dir is ignored."""
+    text = INSTALL_SH.read_text(encoding="utf-8")
+    assert "Environment=TAOS_DATA_DIR=$DATA_DIR" in text
