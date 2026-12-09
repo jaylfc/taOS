@@ -4,9 +4,11 @@
 # Runs once after the Debian 13 base install, on the first boot of the taOS netinst ISO:
 #   1. installs the taOS controller with the maintained scripts/install-server.sh at
 #      EXACTLY the commit the native bundle was built from (read from native-latest's
-#      manifest.tsv), so controller + desktop are always in lockstep (lead msg 10059);
+#      manifest.tsv, fetched from the plain /releases/download/ URL), so controller +
+#      desktop are always in lockstep (lead msg 10059; plain URLs only, lead msg 10080);
 #   2. downloads the native desktop bundle (the rolling `native-latest` prerelease asset
-#      taos-native-<version>-amd64.tar.zst), verifies its sha256, and extracts it into /;
+#      taos-native-<version>-amd64.tar.zst, named from the manifest's `# version`),
+#      verifies its sha256, and extracts it into /;
 #   3. runs the post-install steps and sets the desktop session to KWin from Debian 13
 #      (the preseed installs kwin-wayland and the minimal KDE session pieces, no full KDE).
 #
@@ -25,12 +27,23 @@ LOG_FILE="${TAOS_ROOT}/var/log/taos-firstboot.log"
 DONE_FILE="${TAOS_ROOT}/var/lib/taos/firstboot.done"
 SYSTEMCTL_CMD="systemctl"
 
-# The public taOS releases (network install only; override for testing)
+# The public taOS releases (network install only; override for testing).
+# Lead msg 10080: the plain, UNLIMITED release-download URLs, never the GitHub
+# JSON API. The anonymous GitHub API is rate-limited to 60 requests/hour per IP,
+# so behind a shared/CGNAT IP a real install fails (agy-dev hit 403 from this
+# LAN) and first boot died with "could not read the bundle git_sha". The
+# manifest, the bundle and its .sha256 all live at
+# https://github.com/<repo>/releases/download/native-latest/<name>.
 TAOS_REPO="${TAOS_REPO:-jaylfc/taOS}"
-GH_API="${GH_API:-https://api.github.com}"
+RELEASE_BASE="${TAOS_RELEASE_BASE:-https://github.com/${TAOS_REPO}/releases/download}"
 # The native desktop bundle is published to the rolling `native-latest` prerelease
 BUNDLE_TAG="${TAOS_BUNDLE_TAG:-native-latest}"
-BUNDLE_GLOB="${TAOS_BUNDLE_GLOB:-taos-native-*-amd64.tar.zst}"
+RELEASE_URL="${RELEASE_BASE}/${BUNDLE_TAG}"
+MANIFEST_URL="${RELEASE_URL}/manifest.tsv"
+# Retries for every download: the network can come up late on first boot (lead
+# msg 10080). Four attempts with a 5s/10s/20s backoff, then a clear failure.
+DOWNLOAD_ATTEMPTS="${TAOS_FIRSTBOOT_DOWNLOAD_ATTEMPTS:-4}"
+DOWNLOAD_BACKOFF_BASE="${TAOS_FIRSTBOOT_DOWNLOAD_BACKOFF:-5}"
 # The controller is installed with the maintained scripts/install-server.sh at EXACTLY
 # the commit the native bundle was built from (lead msg 10059): first boot downloads
 # native-latest's manifest.tsv first, reads its `# git_sha`, and installs the controller
@@ -52,6 +65,30 @@ console_msg() {
 log() {
     local msg="[$(date '+%Y-%m-%d %H:%M:%S')] $*"
     echo "$msg" | tee -a "$LOG_FILE"
+}
+
+# download_with_retry URL DEST: download with retries and backoff (lead msg
+# 10080: "Retry each download a few times with backoff (network can come up
+# late), and fail with a clear message naming the URL"). The caller's `set -e`
+# is suspended while the attempt runs so a failing curl is handled here rather
+# than killing the script; on success the DEST holds the body.
+download_with_retry() {
+    local url="$1" dest="$2" attempt=1 wait
+    while :; do
+        # curl --retry would help too, but the backoff here also covers the case
+        # where the network interface is not up yet at all.
+        if curl -fsSL --connect-timeout 15 --max-time 600 "$url" -o "$dest" 2>>"$LOG_FILE"; then
+            return 0
+        fi
+        if [[ "$attempt" -ge "$DOWNLOAD_ATTEMPTS" ]]; then
+            log "ERROR: download failed after ${attempt} attempts: ${url}"
+            return 1
+        fi
+        wait=$((DOWNLOAD_BACKOFF_BASE * (2 ** (attempt - 1))))
+        log "download failed (attempt ${attempt}/${DOWNLOAD_ATTEMPTS}): ${url} (retrying in ${wait}s)"
+        sleep "$wait"
+        attempt=$((attempt + 1))
+    done
 }
 
 die() {
@@ -81,30 +118,25 @@ export TAOS_DESKTOP=local
 # controller and the desktop are always in lockstep.
 log "Step 1/3: installing the taOS controller (scripts/install-server.sh at the bundle commit)..."
 
-# Resolve the build commit of the native-latest bundle from its manifest.tsv. The
-# manifest is a release asset whose first line is "# git_sha<TAB><full-sha>".
-resolve_bundle_git_sha() {
-    local api_url="${GH_API}/repos/${TAOS_REPO}/releases/tags/${BUNDLE_TAG}"
-    local manifest_url workdir manifest
-    # The manifest asset is served by id like every other release asset; resolve it from
-    # the asset list, then download it. Fall back to a direct raw URL if the listing fails.
+# Resolve the build commit of the native-latest bundle from its manifest.tsv, and
+# the bundle's version (the archive is named taos-native-<version>-amd64.tar.zst,
+# the same name the release publishes). The manifest is fetched from the plain,
+# unlimited release-download URL (lead msg 10080: the anonymous GitHub JSON API
+# is rate-limited 60/hour per IP and 403s behind shared/CGNAT IPs).
+# Prints "<sha> <version>"; the manifest line is "# git_sha<TAB><full-sha>" so it
+# is split on the TAB.
+resolve_bundle_manifest() {
+    local workdir manifest url="$MANIFEST_URL" sha version
     workdir=$(mktemp -d)
     manifest="${workdir}/manifest.tsv"
-    local asset_id
-    asset_id=$(curl -fsSL "$api_url" 2>/dev/null \
-        | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((str(a['id']) for a in d.get('assets',[]) if a['name']=='manifest.tsv'),''))" 2>/dev/null || true)
-    if [[ -n "$asset_id" ]]; then
-        manifest_url="${GH_API}/repos/${TAOS_REPO}/releases/assets/${asset_id}"
-        curl -fsSL -H "Accept: application/octet-stream" "$manifest_url" -o "$manifest" 2>>"$LOG_FILE" || true
-    elif [[ -n "${manifest_url:-}" ]]; then
-        # last resort: a direct URL that already names the manifest
-        curl -fsSL "${manifest_url}" -o "$manifest" 2>>"$LOG_FILE" || true
+    if ! download_with_retry "$url" "$manifest"; then
+        rm -rf "$workdir"
+        die "could not download the ${BUNDLE_TAG} manifest.tsv from ${url} (controller + desktop must be in lockstep)"
     fi
-    local sha
-    # the manifest line is "# git_sha<TAB><full-sha>"; split on the TAB so $2 is the sha
     sha=$(grep -m1 '^# git_sha' "$manifest" 2>/dev/null | awk -F'\t' '{print $2}' || true)
+    version=$(grep -m1 '^# version' "$manifest" 2>/dev/null | awk -F'\t' '{print $2}' || true)
     rm -rf "$workdir"
-    printf '%s\n' "$sha"
+    printf '%s %s\n' "$sha" "$version"
 }
 
 # Download the maintained installer at the pinned commit (raw.githubusercontent serves a
@@ -112,19 +144,27 @@ resolve_bundle_git_sha() {
 download_install_server() {
     local commit="$1" dest="$2"
     local url="https://raw.githubusercontent.com/${TAOS_REPO}/${commit}/scripts/install-server.sh"
-    curl -fsSL "$url" -o "$dest" 2>>"$LOG_FILE" || return 1
+    download_with_retry "$url" "$dest" || return 1
     chmod 0755 "$dest"
 }
 
 BUNDLE_GIT_SHA=""
+BUNDLE_VERSION=""
 if [[ "${TAOS_FIRSTBOOT_SKIP_NETWORK:-0}" == "1" ]]; then
     # Tests stub the network: no manifest resolve, no installer download. The setup-mode
     # drop-in, the enable/start and the marker below are local and still run.
     log "controller network install stubbed (TAOS_FIRSTBOOT_SKIP_NETWORK=1)"
 else
-    BUNDLE_GIT_SHA=$(resolve_bundle_git_sha)
+    # NOT `read ... < <(resolve_bundle_manifest)`: process substitution runs the
+    # function in a subshell, so its die() would exit only the subshell and the
+    # main script would continue with empty values. A result file keeps die() in
+    # this shell.
+    MANIFEST_RESULT=$(mktemp)
+    resolve_bundle_manifest > "$MANIFEST_RESULT"
+    read -r BUNDLE_GIT_SHA BUNDLE_VERSION < "$MANIFEST_RESULT"
+    rm -f "$MANIFEST_RESULT"
     if [[ -z "$BUNDLE_GIT_SHA" ]]; then
-        die "could not read the bundle git_sha from the ${BUNDLE_TAG} manifest.tsv (controller + desktop must be in lockstep)"
+        die "could not read the bundle git_sha from the ${BUNDLE_TAG} manifest.tsv at ${MANIFEST_URL} (controller + desktop must be in lockstep)"
     fi
     log "Bundle build commit (from manifest.tsv): $BUNDLE_GIT_SHA"
 fi
@@ -164,7 +204,7 @@ if [[ "${TAOS_FIRSTBOOT_SKIP_NETWORK:-0}" != "1" ]]; then
          TAOS_SKIP_QMD=1 \
          TAOS_DESKTOP=local \
          bash "$CONTROLLER_INSTALLER" 2>&1 | tee -a "$LOG_FILE"; then
-        die "controller installer (scripts/install-server.sh at $BUNDLE_GIT_SHA) failed"
+        die "controller installer (scripts/install-server.sh at https://raw.githubusercontent.com/${TAOS_REPO}/${BUNDLE_GIT_SHA}/scripts/install-server.sh) failed"
     fi
     rm -rf "$CONTROLLER_WORKDIR"
 
@@ -201,31 +241,25 @@ log "Created first-run marker: $FIRST_RUN_MARKER"
 # Step 2: download the native desktop bundle (native-latest), verify the sha256, extract into /.
 # The bundle is the relocatable /opt/taos runtime (Qt shell and apps) published by the
 # native-bundle CI job; unpacking it into / lands /opt/taos and the desktop pieces.
+# The archive is named taos-native-<version>-amd64.tar.zst, where <version> is the
+# manifest's `# version` field (the same name the release publishes), and its .sha256
+# sits beside it at the same /releases/download/ path (lead msg 10080: plain,
+# unlimited URLs only).
 log "Step 2/3: installing the native desktop bundle ($BUNDLE_TAG)..."
 
 download_bundle() {
     local workdir="$1"
-    local api_url="${GH_API}/repos/${TAOS_REPO}/releases/tags/${BUNDLE_TAG}"
-    # Resolve the bundle asset name and its download URL from the release's asset list.
-    local asset_name download_url sha_url
-    asset_name=$(curl -fsSL "$api_url" \
-        | grep -oE "\"name\": *\"${BUNDLE_GLOB}\"" \
-        | head -n 1 \
-        | sed -E 's/.*"name": *"([^"]+)".*/\1/')
-    if [[ -z "$asset_name" ]]; then
-        # fall back to the conventional name when the API listing is unavailable
-        asset_name=$(curl -fsSL "$api_url" \
-            | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((a['name'] for a in d.get('assets',[]) if a['name'].startswith('taos-native-') and a['name'].endswith('.tar.zst')),''))" 2>/dev/null || true)
+    local asset_name="taos-native-${BUNDLE_VERSION}-amd64.tar.zst"
+    local archive_url="${RELEASE_URL}/${asset_name}"
+    local sha_url="${archive_url}.sha256"
+    if [[ -z "$BUNDLE_VERSION" ]]; then
+        die "the ${BUNDLE_TAG} manifest.tsv has no '# version' field, so the bundle name (taos-native-<version>-amd64.tar.zst) cannot be resolved at ${MANIFEST_URL}"
     fi
-    if [[ -z "$asset_name" ]]; then
-        die "could not resolve the native desktop bundle asset on ${BUNDLE_TAG}"
-    fi
-    download_url="${GH_API}/repos/${TAOS_REPO}/releases/assets/$(curl -fsSL "$api_url" | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((str(a['id']) for a in d.get('assets',[]) if a['name']=='$asset_name'),''))" 2>/dev/null)"
-    sha_url="${download_url%/*}/${asset_name}.sha256"
-    log "downloading ${asset_name} from ${BUNDLE_TAG}"
-    # GitHub serves release assets by id with Accept: octet-stream (the /assets/<id> URL redirects)
-    curl -fsSL -H "Accept: application/octet-stream" "$download_url" -o "${workdir}/${asset_name}"
-    curl -fsSL "$sha_url" -o "${workdir}/${asset_name}.sha256"
+    log "downloading ${asset_name} from ${archive_url}"
+    download_with_retry "$archive_url" "${workdir}/${asset_name}" \
+        || die "could not download ${asset_name} from ${archive_url}"
+    download_with_retry "$sha_url" "${workdir}/${asset_name}.sha256" \
+        || die "could not download ${asset_name}.sha256 from ${sha_url}"
     printf '%s\n' "$asset_name"
 }
 

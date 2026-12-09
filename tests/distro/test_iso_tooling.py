@@ -299,7 +299,7 @@ class TestFirstBootScript:
         )
 
     def _run_firstboot_with_controller(self, tmp_path, manifest_sha="b6011513cc65deadbeef0123456789abcdef01",
-                                        controller_exit_code=0):
+                                        controller_exit_code=0, **kwargs):
         """Run taos-firstboot.sh with the controller-install network path stubbed.
 
         The lead (msg 10059) requires first boot to install the controller with the
@@ -331,11 +331,13 @@ class TestFirstBootScript:
         )
         fake_installer.chmod(0o755)
 
-        # a curl stub that serves the GitHub release API (asset-list JSON), the
-        # manifest.tsv, and the install-server.sh download from the stub dir, and records
-        # every call (so the test can assert the manifest was read first).
-        curl = stub / "curl"
-        # the asset-list JSON the release API returns: manifest.tsv + the bundle archive.
+        # a curl stub that serves the taOS release download URLs (the plain,
+        # unlimited /releases/download/<tag>/ path, lead msg 10080: the anonymous
+        # api.github.com JSON calls are rate-limited 60/hour and 403 behind
+        # shared/CGNAT IPs), records every call (so the test can assert the
+        # manifest was read first), and can be told to fail a given URL for the
+        # retry test (TAOS_STUB_CURL_FAIL_SUBSTR: the stub then fails once per
+        # call until TAOS_STUB_CURL_FAIL_AFTER calls have happened).
         asset_list = (
             '{"assets": ['
             '{"id": 111, "name": "manifest.tsv"}, '
@@ -343,21 +345,32 @@ class TestFirstBootScript:
             ']}'
         )
         (stub / "asset-list.json").write_text(asset_list)
+        curl = stub / "curl"
         curl.write_text(
             "#!/bin/bash\n"
             'echo "CURL $*" >> "' + str(calls) + '"\n'
             'args="$*"\n'
             # helper: extract the -o target from the args
             '_out=""; _prev=""; for _a in $args; do [[ "$_prev" == "-o" ]] && _out="$_a"; _prev="$_a"; done\n'
-            # the GitHub release API asset-list for the tag (releases/tags/<tag>)
-            'if [[ "$args" == *releases/tags/* ]]; then\n'
-            '    if [[ -n "$_out" ]]; then cp "' + str(stub / "asset-list.json") + '" "$_out"; else cat "' + str(stub / "asset-list.json") + '"; fi\n'
+            # retry simulation: fail the matching URL until the budget is spent
+            'fail_sub="${TAOS_STUB_CURL_FAIL_SUBSTR:-}"\n'
+            'fail_after="${TAOS_STUB_CURL_FAIL_AFTER:-0}"\n'
+            'if [[ -n "$fail_sub" && "$args" == *"$fail_sub"* ]]; then\n'
+            '    n=$(grep -c "CURL .*${fail_sub}" "' + str(calls) + '" 2>/dev/null || true)\n'
+            '    [[ "$n" -le "$fail_after" ]] && exit 22\n'
+            'fi\n'
+            # the plain release-download manifest (releases/download/<tag>/manifest.tsv)
+            'if [[ "$args" == *releases/download/* && "$args" == *manifest.tsv* ]]; then\n'
+            '    if [[ -n "$_out" ]]; then cp "' + str(stub / "manifest.tsv") + '" "$_out"; else cat "' + str(stub / "manifest.tsv") + '"; fi\n'
             '    exit 0\n'
             'fi\n'
-            # the manifest asset download (releases/assets/<id> with octet-stream, or a
-            # direct URL containing manifest.tsv)
-            'if [[ "$args" == *releases/assets/* || "$args" == *manifest.tsv* ]]; then\n'
-            '    if [[ -n "$_out" ]]; then cp "' + str(stub / "manifest.tsv") + '" "$_out"; else cat "' + str(stub / "manifest.tsv") + '"; fi\n'
+            # the bundle archive + its .sha256 (releases/download/<tag>/taos-native-...)
+            'if [[ "$args" == *releases/download/* && "$args" == *taos-native-* ]]; then\n'
+            '    if [[ "$args" == *.sha256 ]]; then\n'
+            '        if [[ -n "$_out" ]]; then printf "%s\\n" "deadbeef" > "$_out"; else printf "%s\\n" "deadbeef"; fi\n'
+            '    else\n'
+            '        if [[ -n "$_out" ]]; then cp "' + str(stub / "manifest.tsv") + '" "$_out"; else cat "' + str(stub / "manifest.tsv") + '"; fi\n'
+            '    fi\n'
             '    exit 0\n'
             'fi\n'
             # the install-server.sh download (raw.githubusercontent .../install-server.sh)
@@ -407,6 +420,12 @@ class TestFirstBootScript:
         # so do NOT set TAOS_FIRSTBOOT_SKIP_NETWORK; the bundle step stays stubbed via
         # TAOS_FIRSTBOOT_BUNDLE being unset + the curl stub serving nothing for it.
         env.pop("TAOS_FIRSTBOOT_SKIP_NETWORK", None)
+        # retry simulation knobs (lead msg 10080): the curl stub fails the URL
+        # matching TAOS_STUB_CURL_FAIL_SUBSTR until TAOS_STUB_CURL_FAIL_AFTER calls
+        # have happened, then succeeds.
+        for k in ("TAOS_STUB_CURL_FAIL_SUBSTR", "TAOS_STUB_CURL_FAIL_AFTER"):
+            if k in kwargs:
+                env[k] = str(kwargs[k])
 
         result = subprocess.run(
             [str(ISO_DIR / "taos-firstboot.sh")],
@@ -525,7 +544,7 @@ class TestFirstBootScript:
         done_file = tmp_path / "var" / "lib" / "taos" / "firstboot.done"
         assert not done_file.exists(), "firstboot.done should NOT be created on failure"
 
-    def test_failure_leaves_console_message(self, tmp_path):
+    def test_firstboot_failure_leaves_console_message(self, tmp_path):
         """On failure the script leaves a clear message for a person at the machine.
 
         The message goes to /run/endboot under the test root (the /dev/console write is a no-op
@@ -540,6 +559,103 @@ class TestFirstBootScript:
         text = endboot.read_text()
         assert "taOS first boot failed" in text, f"console message should say the boot failed: {text}"
         assert "retry" in text.lower(), f"console message should mention the retry: {text}"
+
+    def test_firstboot_has_no_api_github_com(self):
+        """First boot must not call the GitHub JSON API (lead msg 10080).
+
+        The anonymous api.github.com API is rate-limited to 60 requests/hour per
+        IP; behind shared/CGNAT IPs a real install fails (agy-dev hit 403 from
+        this LAN). VM run 3 on e0d1b5705 died with "could not read the bundle
+        git_sha" because the manifest resolve went through the API. First boot
+        must use the plain, unlimited /releases/download/native-latest/ URLs
+        instead (manifest.tsv, then the bundle named from the manifest's
+        `# version` + its .sha256).
+        """
+        content = (ISO_DIR / "taos-firstboot.sh").read_text()
+        assert "api.github.com" not in content, (
+            "taos-firstboot.sh must not call api.github.com (rate-limited 60/hour; "
+            "403 behind shared/CGNAT IPs - use the plain /releases/download/ URLs)"
+        )
+        assert "releases/tags/" not in content, (
+            "taos-firstboot.sh must not resolve the release through the API (releases/tags/ "
+            "is an api.github.com path; use releases/download/native-latest/)"
+        )
+        assert "releases/assets/" not in content, (
+            "taos-firstboot.sh must not download release assets by id (an api.github.com "
+            "path; name the asset from the manifest's `# version` instead)"
+        )
+
+    def test_firstboot_downloads_via_plain_release_urls(self, tmp_path):
+        """First boot downloads manifest.tsv + the bundle from /releases/download/native-latest/.
+
+        The bundle archive is named from the manifest's `# version` field
+        (taos-native-<version>-amd64.tar.zst) and its .sha256 sits beside it at
+        the same /releases/download/native-latest/ path (lead msg 10080).
+        """
+        result = self._run_firstboot_with_controller(
+            tmp_path, manifest_sha="b6011513cc65deadbeef0123456789abcdef01"
+        )
+        calls = result.stub_calls
+        assert "releases/download/native-latest/manifest.tsv" in calls, (
+            "first boot must fetch the manifest from the plain release-download URL:\n" + calls
+        )
+        # the bundle name comes from the manifest's `# version` (0.0.0 in the stub)
+        assert "taos-native-0.0.0-amd64.tar.zst" in calls, (
+            "first boot must name the bundle from the manifest's `# version` field "
+            "(taos-native-<version>-amd64.tar.zst):\n" + calls
+        )
+        assert "taos-native-0.0.0-amd64.tar.zst.sha256" in calls, (
+            "first boot must fetch the bundle's .sha256 from the same release-download path:\n" + calls
+        )
+        # and the install-server.sh still comes from raw.githubusercontent at the sha
+        assert "raw.githubusercontent.com" in calls, (
+            "the controller installer must still be fetched from raw.githubusercontent at the sha:\n" + calls
+        )
+
+    def test_firstboot_retries_failed_downloads(self, tmp_path):
+        """A failed download is retried with backoff (the network can come up late).
+
+        Lead msg 10080: "Retry each download a few times with backoff (network
+        can come up late), and fail with a clear message naming the URL." The
+        stub fails every manifest.tsv call up to the budget, then succeeds: first
+        boot must still get the manifest and install the controller.
+        """
+        result = self._run_firstboot_with_controller(
+            tmp_path,
+            manifest_sha="b6011513cc65deadbeef0123456789abcdef01",
+            TAOS_STUB_CURL_FAIL_SUBSTR="releases/download/native-latest/manifest.tsv",
+            TAOS_STUB_CURL_FAIL_AFTER=1,
+        )
+        calls = result.stub_calls
+        manifest_calls = [ln for ln in calls.splitlines() if "manifest.tsv" in ln]
+        assert len(manifest_calls) >= 2, (
+            "a failed manifest download must be retried (the network can come up "
+            f"late), not fail on the first try:\n{calls}"
+        )
+        assert "INSTALL_SERVER_RAN" in calls, (
+            "after the retry the controller install must proceed:\n" + calls
+        )
+
+    def test_firstboot_failure_message_names_the_url(self, tmp_path):
+        """When a download fails for good, the error names the URL it failed on.
+
+        Lead msg 10080: "fail with a clear message naming the URL." With the
+        manifest download failing persistently, the console/endboot message must
+        name the exact URL (the plain release-download path), not just "could not
+        read the bundle git_sha".
+        """
+        result = self._run_firstboot_with_controller(
+            tmp_path,
+            TAOS_STUB_CURL_FAIL_SUBSTR="releases/download/native-latest/manifest.tsv",
+            TAOS_STUB_CURL_FAIL_AFTER=99,
+        )
+        assert result.returncode != 0
+        endboot = tmp_path / "run" / "endboot"
+        assert endboot.exists(), "a console message should be left on failure"
+        text = endboot.read_text()
+        assert "releases/download/native-latest/manifest.tsv" in text, (
+            "the failure message must name the URL that failed:\n" + text
+        )
 
     def test_local_bundle_is_verified_and_extracted(self, tmp_path):
         """With TAOS_FIRSTBOOT_BUNDLE set, the script verifies the sha256 and extracts into the root.
@@ -1052,6 +1168,38 @@ class TestUnattendedPreseed:
         assert tasksel, "preseed.cfg must keep a tasksel/first line"
         assert "ssh-server" not in tasksel.group(1), (
             "the interactive ISO must not select the ssh-server task"
+        )
+
+    def test_unattended_pkgsel_include_is_a_superset_of_interactive(self):
+        """The unattended pkgsel/include must be the FULL interactive list + openssh-server.
+
+        The build concatenates preseed.cfg and preseed-unattended.cfg and the
+        LAST answer for a key wins, so a bare `d-i pkgsel/include string
+        openssh-server` REPLACES the interactive list: VM run 3 on e0d1b5705
+        lost curl, git, xwayland and every KWin package (verified `curl:
+        command not found` in the VM, lead msg 10080). The unattended line
+        must therefore repeat the whole interactive package list and add
+        openssh-server on top.
+        """
+        interactive = (ISO_DIR / "preseed.cfg").read_text()
+        unattended = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        i_line = re.search(r"^d-i\s+pkgsel/include\s+string\s+(.+)$", interactive, re.M)
+        u_line = re.search(r"^d-i\s+pkgsel/include\s+string\s+(.+)$", unattended, re.M)
+        assert i_line, "preseed.cfg must have a pkgsel/include line"
+        assert u_line, (
+            "the unattended preseed must carry a pkgsel/include line (it is the "
+            "only reliable route to openssh-server under the auto-install path)"
+        )
+        i_pkgs = set(i_line.group(1).split())
+        u_pkgs = set(u_line.group(1).split())
+        missing = sorted(i_pkgs - u_pkgs)
+        assert not missing, (
+            f"the unattended pkgsel/include must include every interactive package "
+            f"(the concatenated preseed's last answer wins, so a short unattended "
+            f"line strips them): missing {missing}"
+        )
+        assert "openssh-server" in u_pkgs, (
+            f"the unattended pkgsel/include must add openssh-server: {sorted(u_pkgs)}"
         )
 
     def test_default_preseed_does_not_contain_unattended_keys(self):
