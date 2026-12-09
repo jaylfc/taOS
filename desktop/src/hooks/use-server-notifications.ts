@@ -63,8 +63,10 @@ export function useServerNotifications(enabled: boolean = true) {
   }, [enabled]);
 
   // Refresh on open so the bell shows the latest without waiting for the poll.
+  // Gated on `enabled` too: a logged-out shell must not fire this fetch when
+  // the notification centre is opened (reviewer note on PR 4786).
   useEffect(() => {
-    if (typeof window === "undefined" || !centreOpen) return;
+    if (typeof window === "undefined" || !enabled || !centreOpen) return;
     let cancelled = false;
     void fetchServerNotifications().then((items) => {
       if (!cancelled) useNotificationStore.getState().mergeServerNotifications(items);
@@ -72,5 +74,5 @@ export function useServerNotifications(enabled: boolean = true) {
     return () => {
       cancelled = true;
     };
-  }, [centreOpen]);
+  }, [centreOpen, enabled]);
 }

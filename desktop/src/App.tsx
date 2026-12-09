@@ -275,19 +275,8 @@ export function App() {
   // box (#58). An explicit user choice is always honored and never overridden.
   usePerfAutoDetect();
 
-  // Sync the persistent backend notification feed into the bell (desktop and
-  // mobile both render NotificationCentre under this component), and open the
-  // persistent SSE connection for real-time OS updates (the primary push
-  // channel; useServerNotifications falls back to polling).
-  //
-  // Both are gated on auth readiness, the same flag LoginGate publishes for
-  // the session-scoped restore effects below (#1601/#1603): this component
-  // mounts as a sibling of LoginGate, before its /auth/status check resolves,
-  // so ungated they fired GET /api/notifications and EventSource
-  // /api/events/stream against a logged-out session and 401'd, and stayed
-  // open across a logout. Gating on `ready` means neither request happens
-  // until signed in, both connect once authenticated, and both tear down
-  // cleanly on logout (tsk-jbr7cm).
+  // Sync the notification feed + SSE push connection, gated on auth readiness
+  // (#1601/#1603) so a logged-out shell never 401s against /api/notifications.
   const authReady = useAuthReadyStore((s) => s.ready);
   useServerNotifications(authReady);
   useEventStream(authReady);
