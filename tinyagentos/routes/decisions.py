@@ -80,6 +80,9 @@ SERVER_OWNED_KINDS = (
     "project_create",
     "collab_delegation_gate",
     "memory_store_convert",
+    "broker_grant",
+    "share",
+    "store_submission",
 )
 
 
@@ -888,6 +891,9 @@ async def _finalize_answered_decision(
     routed_collab = await _apply_collab_delegation_grant(request, updated, stored_value)
     routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
     routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
+    routed_broker_grant = await _apply_broker_grant_grant(request, updated, stored_value)
+    routed_share = await _apply_share_grant(request, updated, stored_value)
+    routed_store_submission = await _apply_store_submission_grant(request, updated, stored_value)
     if answering_did:
         meta = updated.get("metadata") or {}
         kind = meta.get("kind") if isinstance(meta, dict) else None
