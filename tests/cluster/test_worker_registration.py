@@ -108,3 +108,52 @@ async def test_worker_register_accepts_lxc_capacity_fields(client, app, pair_and
     assert me["storage_used_bytes"] == 12_345_678
     assert me["bytes_deduped_total"] == 0
     assert me["worker_lxc_image_version"] == "ubuntu/24.04/amd64"
+
+
+@pytest.mark.asyncio
+async def test_kind_persisted_and_returned(client, app, pair_and_register_worker):
+    """Kind is persisted to the registry and returned in the workers API response."""
+    payload = {
+        "name": "desktop-worker-1",
+        "url": "http://192.168.1.51:6970",
+        "kind": "desktop",
+    }
+    resp = await pair_and_register_worker(client, app, payload)
+    assert resp.status_code == 200, resp.text
+    workers = (await client.get("/api/cluster/workers")).json()
+    me = next(w for w in workers if w["name"] == "desktop-worker-1")
+    assert me["kind"] == "desktop"
+    # sync_set should be 1 for desktop workers
+    assert me["sync_set"] == 1
+
+
+@pytest.mark.asyncio
+async def test_headless_worker_not_in_sync_set(client, app, pair_and_register_worker):
+    """Headless workers are not enrolled in the sync set by default."""
+    payload = {
+        "name": "headless-worker-1",
+        "url": "http://192.168.1.52:6970",
+        "kind": "headless",
+    }
+    resp = await pair_and_register_worker(client, app, payload)
+    assert resp.status_code == 200, resp.text
+    workers = (await client.get("/api/cluster/workers")).json()
+    me = next(w for w in workers if w["name"] == "headless-worker-1")
+    assert me["kind"] == "headless"
+    # sync_set should be 0 for headless workers (not enrolled)
+    assert me["sync_set"] == 0
+
+
+@pytest.mark.asyncio
+async def test_kind_defaults_to_headless_when_not_specified(client, app, pair_and_register_worker):
+    """When kind is not specified in the registration body, it defaults to headless."""
+    payload = {
+        "name": "auto-kind-worker",
+        "url": "http://192.168.1.53:6970",
+        # kind not specified
+    }
+    resp = await pair_and_register_worker(client, app, payload)
+    assert resp.status_code == 200, resp.text
+    workers = (await client.get("/api/cluster/workers")).json()
+    me = next(w for w in workers if w["name"] == "auto-kind-worker")
+    assert me["kind"] == "headless"

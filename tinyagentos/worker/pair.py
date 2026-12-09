@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json as _json
+import os
 import platform
 import sys
 from pathlib import Path
@@ -142,6 +143,10 @@ async def _run(args) -> None:
     state_dir = args.state_dir or default_state_dir()
     name = args.name or _hostname()
 
+    # Resolve kind from the installer's desktop session detection.
+    # TAOS_DESKTOP_SESSION is exported by install-worker.sh: 1 = desktop, 0 = headless.
+    kind = "desktop" if os.environ.get("TAOS_DESKTOP_SESSION") == "1" else "headless"
+
     # Resolve advertised URL — use provided, or infer from LAN IP.
     if args.url:
         worker_url = args.url
@@ -192,7 +197,7 @@ async def _run(args) -> None:
     print(f"\n[pair] paired successfully as '{name}'. Signing key saved to {state_dir}")
 
     if args.register_after:
-        await _signed_register(args.controller, name, worker_url, args.platform_name, key)
+        await _signed_register(args.controller, name, worker_url, args.platform_name, key, kind)
 
 
 async def _signed_register(
@@ -201,6 +206,7 @@ async def _signed_register(
     worker_url: str,
     plat: str,
     key: bytes,
+    kind: str = "headless",
 ) -> None:
     """POST /api/cluster/workers with HMAC auth so the worker is known before incus-enroll."""
     import httpx
@@ -217,6 +223,7 @@ async def _signed_register(
         "backends": [],
         "capabilities": [],
         "models": [],
+        "kind": kind,
     }
     body = _json.dumps(payload).encode()
     headers = sign_request_headers(key, name, "POST", path, body)

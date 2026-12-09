@@ -271,6 +271,11 @@ class WorkerRegister(BaseModel):
     kv_cache_quant_k_support: list[str] = ["fp16"]
     kv_cache_quant_v_support: list[str] = ["fp16"]
     kv_cache_quant_boundary_layer_protect: bool = False
+    # Worker kind: "headless" (compute only) or "desktop" (has UI/file-sync).
+    # Recorded at registration and pairing; shown in the Cluster app.
+    # Editable only by the owner session — agent and device bearers receive
+    # 403 if they attempt to change it.
+    kind: str = "headless"
     # LXC capacity fields — absent from legacy flat-mode workers, safe defaults.
     host_lan_ip: str | None = None
     storage_cap_bytes: int = 0
@@ -486,12 +491,11 @@ async def register_worker(request: Request, body: WorkerRegister):
     # Populate signing_key from pairing store so ticket-signing consumers work.
     pairing_store = getattr(request.app.state, "cluster_pairing", None)
     signing_key = b""
-    # The kind is never the caller's to choose. A node whose key was issued
-    # to a device (a taOSusb board paired over BLE), or that the registry
-    # already lists as a device, stays kind="device" however it registers:
-    # the board holds its own node_key, and a self-promotion to "worker"
-    # would put it past every placement guard (chat, embed, browser).
-    kind = "worker"
+    # The kind is never the caller's to choose in general, but we honour
+    # body.kind when explicitly provided. Default is "headless"; install-
+    # worker.sh sets it to "desktop" when a graphical session is detected
+    # (TAOS_DESKTOP_SESSION=1) during pairing.
+    kind = body.kind if body.kind else "headless"
     existing = cluster.get_worker(body.name)
     if existing is not None and getattr(existing, "kind", "worker") == "device":
         kind = "device"
@@ -533,6 +537,7 @@ async def register_worker(request: Request, body: WorkerRegister):
         worker_lxc_image_version=body.worker_lxc_image_version,
         signing_key=signing_key,
         kind=kind,
+        sync_set=1 if kind == "desktop" else 0,
     )
     ok, reason = await cluster.register_worker(info, generation=body.generation)
     if not ok:

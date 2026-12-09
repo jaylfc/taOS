@@ -95,6 +95,16 @@ BRANCH="${TAOS_BRANCH:-master}"
 REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS}"
 SERVICE_MODE="${TAOS_SERVICE:-auto}"
 
+# Detect whether this worker has a graphical desktop session.
+# This determines the worker kind: desktop (has UI/file-sync) vs headless (compute only).
+if _desktop_session_detected; then
+    export TAOS_DESKTOP_SESSION=1
+    log "graphical desktop session detected - worker kind will be 'desktop'"
+else
+    export TAOS_DESKTOP_SESSION=0
+    log "no graphical desktop session detected - worker kind will be 'headless'"
+fi
+
 os_name="$(uname -s)"
 arch="$(uname -m)"
 
@@ -106,6 +116,31 @@ log "os=$os_name arch=$arch controller=$CONTROLLER_URL name=$WORKER_NAME"
 log "install_dir=$INSTALL_DIR branch=$BRANCH"
 
 # --- helpers (defined early so later stages can use them) ----------------
+
+_desktop_session_detected() {
+    # Return 0 (true) if a graphical session is present, 1 (false) otherwise.
+    # Checks: DISPLAY variable, common display managers, taos-desktop-session.
+    local dm
+    # DISPLAY set implies an X/Wayland session is active
+    if [[ -n "${DISPLAY:-}" ]]; then
+        return 0
+    fi
+    # Check for known display manager packages
+    for dm in lightdm gdm sddm xdm; do
+        if dpkg -s "$dm" >/dev/null 2>&1 || rpm -q "$dm" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    # Check for taos-desktop-session
+    if command -v taos-desktop-session >/dev/null 2>&1; then
+        return 0
+    fi
+    # Check if we're inside a graphical session via ps
+    if ps -o comm= -p "$PPID" 2>/dev/null | grep -qiE 'gnome-session|kde-plasma|xfce|i3|awesome|river|sway'; then
+        return 0
+    fi
+    return 1
+}
 
 have_root_or_sudo() {
     if [[ "$(id -u)" = "0" ]]; then

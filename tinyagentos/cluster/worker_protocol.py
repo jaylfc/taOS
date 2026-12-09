@@ -137,6 +137,11 @@ class WorkerInfo:
     # Used by claim_lease to count leases granted during heartbeat transit.
     # None = unknown (legacy workers, or receipts without age).
     vram_sampled_at: float | None = None
+    # Desktop / headless kind: "headless" (compute only) or "desktop" (has UI/file-sync).
+    kind: str = "worker"
+    # File-sync membership: 1 = member of owner's sync set (desktop workers),
+    # 0 = not a member (headless workers). Set at registration based on kind.
+    sync_set: int = 0
 
 
 @dataclass
