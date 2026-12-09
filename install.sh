@@ -1,6 +1,21 @@
 #!/bin/bash
-# TinyAgentOS installer — for users on stock Armbian/Debian who want to install without a pre-built image.
-# Usage: curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/install.sh | bash
+# TinyAgentOS installer for stock Armbian/Debian systems without a pre-built image.
+# Note: scripts/install-server.sh is the maintained Linux + macOS controller
+# installer for the same job; keep both consistent (prefer scripts/install-server.sh
+# for full controller + systemd + Incus provisioning).
+#
+# Usage:
+#     curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/install.sh | sudo bash
+#
+# Environment overrides:
+#     TAOS_INSTALL_DIR       where to install (default: /opt/tinyagentos)
+#     TAOS_DATA_DIR          data directory (default: $TAOS_INSTALL_DIR/data)
+#     TAOS_REPO              git remote (default: https://github.com/jaylfc/taOS.git)
+#     TAOS_INSTALL_COMMIT    explicit commit hash or tag to check out; when unset,
+#                            resolves the latest published GitHub release tag at
+#                            install time (no token) and checks out that tag's commit
+#     TAOS_RELEASES_API_URL  GitHub releases API endpoint override
+#                            (default: https://api.github.com/repos/jaylfc/taOS/releases/latest)
 #
 # Hailo-10H NPU backend (Raspberry Pi 5 + AI HAT+2):
 #     TAOS_HAILO_SETUP    set to 1/true to auto-run scripts/install-hailo.sh when a Hailo-10H is detected
@@ -8,16 +23,147 @@
 
 set -e
 
-INSTALL_DIR="/opt/tinyagentos"
-DATA_DIR="/opt/tinyagentos/data"
-CATALOG_REPO="https://github.com/jaylfc/tinyagentos.git"
+INSTALL_DIR="${TAOS_INSTALL_DIR:-/opt/tinyagentos}"
+DATA_DIR="${TAOS_DATA_DIR:-$INSTALL_DIR/data}"
+TAOS_REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS.git}"
+CATALOG_REPO="${CATALOG_REPO:-$TAOS_REPO}"
+_DEFAULT_RELEASES_API_URL="https://api.github.com/repos/jaylfc/taOS/releases/latest"
+TAOS_RELEASES_API_URL="${TAOS_RELEASES_API_URL:-$_DEFAULT_RELEASES_API_URL}"
+if [ -z "${TAOS_RELEASES_WEB_URL+x}" ]; then
+    if [ "$TAOS_RELEASES_API_URL" = "$_DEFAULT_RELEASES_API_URL" ]; then
+        TAOS_RELEASES_WEB_URL="https://github.com/jaylfc/taOS/releases/latest"
+    else
+        TAOS_RELEASES_WEB_URL=""
+    fi
+fi
+TAOS_INSTALL_COMMIT="${TAOS_INSTALL_COMMIT:-}"
 
-# Pinned commit hash for installation integrity.
-# Each release this script is updated with the current master HEAD so that
-# `git clone` + `git checkout` always fetches a known-good revision.
-# To update: git ls-remote https://github.com/jaylfc/tinyagentos.git HEAD | awk '{print $1}'
-TAOS_INSTALL_COMMIT="${TAOS_INSTALL_COMMIT:-66accad8bb725e3c86ab92db1fbde553040364fc}"
+# Resolve the target ref to check out on a fresh install.
+# Uses TAOS_INSTALL_COMMIT when explicitly set; otherwise queries the public
+# GitHub releases API (no token) for the latest published release tag, falling
+# back to the rate-limit-free GitHub /releases/latest web redirect if the API
+# is rate-limited (e.g. HTTP 403 on shared IPs). Never falls back silently to
+# an arbitrary branch head if release resolution fails.
+resolve_taos_install_ref() {
+    if [ -n "${TAOS_INSTALL_COMMIT:-}" ]; then
+        printf '%s\n' "$TAOS_INSTALL_COMMIT"
+        return 0
+    fi
 
+    local api_url="${TAOS_RELEASES_API_URL:-$_DEFAULT_RELEASES_API_URL}"
+    local web_url="${TAOS_RELEASES_WEB_URL:-}"
+    local payload tag final_url
+
+    if payload=$(curl -fsSL \
+        -H "Accept: application/vnd.github+json" \
+        -H "User-Agent: taOS-installer" \
+        "$api_url" 2>/dev/null); then
+        if tag=$(printf '%s' "$payload" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+tag = data.get("tag_name") if isinstance(data, dict) else None
+if not isinstance(tag, str):
+    sys.exit(1)
+tag = tag.strip()
+if not tag or any(c.isspace() for c in tag):
+    sys.exit(1)
+print(tag)
+'); then
+            printf '%s\n' "$tag"
+            return 0
+        fi
+    fi
+
+    if [ -n "$web_url" ]; then
+        if final_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
+            -H "User-Agent: taOS-installer" \
+            "$web_url" 2>/dev/null); then
+            if tag=$(printf '%s' "$final_url" | python3 -c '
+import sys, urllib.parse
+url = sys.stdin.read().strip()
+path = urllib.parse.urlsplit(url).path.rstrip("/")
+marker = "/releases/tag/"
+if marker not in path:
+    sys.exit(1)
+tag = urllib.parse.unquote(path.split(marker, 1)[1]).strip()
+if not tag or "/" in tag or any(c.isspace() for c in tag):
+    sys.exit(1)
+print(tag)
+'); then
+                printf '%s\n' "$tag"
+                return 0
+            fi
+        fi
+    fi
+
+    echo "ERROR: Could not resolve the latest published taOS release from $api_url." >&2
+    echo "  Refusing to fall back to an arbitrary branch head." >&2
+    echo "  Check network access or set TAOS_INSTALL_COMMIT=<tag-or-commit> to override." >&2
+    return 1
+}
+
+clone_and_checkout_taos() {
+    local install_dir="${1:-$INSTALL_DIR}"
+    local target_ref target_commit
+
+    target_ref=$(resolve_taos_install_ref) || return 1
+
+    echo "Installing TinyAgentOS to $install_dir..."
+    if ! git clone "$CATALOG_REPO" "$install_dir"; then
+        rm -rf "$install_dir"
+        return 1
+    fi
+
+    if [ -n "${TAOS_INSTALL_COMMIT:-}" ]; then
+        echo "Checking out requested revision $target_ref..."
+        if ! git -C "$install_dir" checkout "$target_ref"; then
+            echo "ERROR: Failed to checkout TAOS_INSTALL_COMMIT=$target_ref" >&2
+            echo "  Verify the commit or tag exists in $CATALOG_REPO." >&2
+            rm -rf "$install_dir"
+            return 1
+        fi
+    else
+        echo "Checking out latest published release $target_ref..."
+        if ! git -C "$install_dir" rev-parse --verify "refs/tags/$target_ref" >/dev/null 2>&1; then
+            git -C "$install_dir" fetch origin "refs/tags/$target_ref:refs/tags/$target_ref" >/dev/null 2>&1 || true
+        fi
+        if ! target_commit=$(git -C "$install_dir" rev-list -n 1 "refs/tags/$target_ref" 2>/dev/null) || [ -z "$target_commit" ]; then
+            echo "ERROR: Release tag $target_ref could not be resolved to a commit in $CATALOG_REPO." >&2
+            echo "  Override with TAOS_INSTALL_COMMIT=<commit-or-tag>." >&2
+            rm -rf "$install_dir"
+            return 1
+        fi
+        if ! git -C "$install_dir" checkout --detach "$target_commit"; then
+            echo "ERROR: Failed to checkout commit $target_commit for release $target_ref." >&2
+            echo "  Override with TAOS_INSTALL_COMMIT=<commit-or-tag>." >&2
+            rm -rf "$install_dir"
+            return 1
+        fi
+    fi
+}
+
+ensure_taos_config() {
+    local install_dir="${1:-$INSTALL_DIR}"
+    local data_dir="${2:-$DATA_DIR}"
+
+    mkdir -p "$data_dir"
+    if [ ! -f "$data_dir/config.yaml" ]; then
+        echo "Creating default config..."
+        if [ -f "$install_dir/data/config.yaml.example" ]; then
+            cp "$install_dir/data/config.yaml.example" "$data_dir/config.yaml"
+        elif [ -f "$install_dir/data/config.yaml" ]; then
+            cp "$install_dir/data/config.yaml" "$data_dir/config.yaml"
+        else
+            echo "ERROR: Missing config template: $install_dir/data/config.yaml.example" >&2
+            return 1
+        fi
+    fi
+}
+
+main() {
 echo "======================================"
 echo "  TinyAgentOS Installer"
 echo "======================================"
@@ -91,16 +237,7 @@ if [ -d "$INSTALL_DIR/.git" ]; then
         fi
     fi
 else
-    echo "Installing TinyAgentOS to $INSTALL_DIR..."
-    git clone "$CATALOG_REPO" "$INSTALL_DIR"
-    echo "Checking out pinned commit $TAOS_INSTALL_COMMIT..."
-    if ! git -C "$INSTALL_DIR" checkout "$TAOS_INSTALL_COMMIT"; then
-        echo "ERROR: Failed to checkout pinned commit $TAOS_INSTALL_COMMIT" >&2
-        echo "  The commit may have been garbage-collected or the hash is incorrect." >&2
-        echo "  Override with TAOS_INSTALL_COMMIT=<valid-hash> or set TAOS_INSTALL_COMMIT=HEAD" >&2
-        rm -rf "$INSTALL_DIR"
-        exit 1
-    fi
+    clone_and_checkout_taos "$INSTALL_DIR"
 fi
 
 cd "$INSTALL_DIR"
@@ -115,14 +252,8 @@ fi
 echo "Installing Python dependencies..."
 "$INSTALL_DIR/venv/bin/pip" install -e "." -q
 
-# Create data directory
-mkdir -p "$DATA_DIR"
-
-# Create default config if it doesn't exist
-if [ ! -f "$DATA_DIR/config.yaml" ]; then
-    echo "Creating default config..."
-    cp "$INSTALL_DIR/data/config.yaml" "$DATA_DIR/config.yaml"
-fi
+# Create data directory and default config if it doesn't exist
+ensure_taos_config "$INSTALL_DIR" "$DATA_DIR"
 
 # Run bridge subnet collision probe before touching the firewall.
 if command -v incus >/dev/null 2>&1; then
@@ -137,8 +268,10 @@ echo ""
 echo "Installing host firewall scripts..."
 mkdir -p /opt/tinyagentos/scripts
 for fw_script in host-firewall-up.sh host-firewall-down.sh incus-bridge-probe.sh; do
-    cp "$INSTALL_DIR/scripts/$fw_script" /opt/tinyagentos/scripts/
-    chmod +x /opt/tinyagentos/scripts/$fw_script
+    if [ ! "$INSTALL_DIR/scripts/$fw_script" -ef "/opt/tinyagentos/scripts/$fw_script" ]; then
+        cp "$INSTALL_DIR/scripts/$fw_script" "/opt/tinyagentos/scripts/$fw_script"
+    fi
+    chmod +x "/opt/tinyagentos/scripts/$fw_script"
 done
 for fw_unit in tinyagentos-host-firewall.service tinyagentos-host-firewall.path tinyagentos-host-firewall.timer; do
     cp "$INSTALL_DIR/systemd/$fw_unit" /etc/systemd/system/
@@ -158,7 +291,9 @@ fi
 # Install disk quota scanner script and systemd units
 echo ""
 echo "Installing disk quota scanner..."
-cp "$INSTALL_DIR/scripts/disk-quota-scan.sh" /opt/tinyagentos/scripts/
+if [ ! "$INSTALL_DIR/scripts/disk-quota-scan.sh" -ef "/opt/tinyagentos/scripts/disk-quota-scan.sh" ]; then
+    cp "$INSTALL_DIR/scripts/disk-quota-scan.sh" /opt/tinyagentos/scripts/disk-quota-scan.sh
+fi
 chmod +x /opt/tinyagentos/scripts/disk-quota-scan.sh
 for dq_unit in tinyagentos-disk-quota.service tinyagentos-disk-quota.timer; do
     cp "$INSTALL_DIR/systemd/$dq_unit" /etc/systemd/system/
@@ -266,3 +401,8 @@ echo ""
 echo "  Service: systemctl status tinyagentos"
 echo "  Logs:    journalctl -u tinyagentos -f"
 echo ""
+}
+
+if [ "${TAOS_INSTALL_LIB_ONLY:-0}" != "1" ]; then
+    main "$@"
+fi
