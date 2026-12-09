@@ -391,9 +391,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # taOS #640: worker registry persistence + generation counter
     from tinyagentos.cluster.worker_registry_store import WorkerRegistryStore
     worker_registry_store = WorkerRegistryStore(data_dir / "cluster_workers.db")
-    # tsk-fmz7xa: cluster-SSO issue record + audit (node -> linked user sessions)
-    from tinyagentos.sso_store import ClusterSsoStore
-    sso_store = ClusterSsoStore(data_dir / "cluster_sso.db")
+    from tinyagentos.cluster_sso_wiring import ClusterSsoStore, make_remote_issuer, open_sso_store  # noqa: F401 (store-wiring gate names ClusterSsoStore here)
+    sso_store = open_sso_store(data_dir)
     # taOS #640: circuit breaker for failing workers
     from tinyagentos.cluster.failure_tracker import FailureTracker
     failure_tracker = FailureTracker()
@@ -818,7 +817,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.auth_broker = auth_broker_store
         app.state.cluster_pairing = cluster_pairing_store
         app.state.worker_registry = worker_registry_store
-        app.state.sso = sso_store
         # capability_map_store, metrics_store, notif_store and notif_push_store
         # initialising above via the registry init_all (bounded parallel).
         # qmd_client is not a BaseStore; keep its own init.
@@ -1920,20 +1918,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         try:
             from tinyagentos import desktop_sso
 
-            # tsk-fmz7xa: the remote= op asks a PAIRED remote controller for a
-            # session (cluster SSO). The issuer validates the url against the
-            # active peers, signs the vouch envelope and calls the remote's
-            # /api/cluster/sso/issue; an unpaired url or a refusal is an error
-            # dict, never a session.
-            async def _remote_issuer(username: str, remote_url: str) -> dict:
-                try:
-                    return await device_link_store.vouch_remote_session(username, remote_url)
-                except Exception as exc:  # noqa: BLE001 - the socket answers with an error dict
-                    from tinyagentos.device_link import DeviceLinkAuthError
-                    if isinstance(exc, DeviceLinkAuthError):
-                        return {"error": exc.code}
-                    return {"error": "remote_unavailable"}
-
             # Always listening: the link file is read on every request, so it may appear later (an install or
             # update links the owner) with no controller restart; an unlinked uid is simply refused.
             _sso = desktop_sso.DesktopSessionService(
@@ -1941,7 +1925,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 os.environ.get("TAOS_ACCOUNT_LINKS", desktop_sso.DEFAULT_LINKS),
                 os.environ.get("TAOS_DESKTOP_SSO_SOCKET", desktop_sso.DEFAULT_SOCKET),
                 owner_file=os.environ.get("TAOS_OWNER_LINUX_FILE", desktop_sso.DEFAULT_OWNER_FILE),
-                remote_issuer=_remote_issuer,
+                remote_issuer=make_remote_issuer(device_link_store),
             )
             if _sso.socket_path.parent.is_dir():  # no socket directory (not a systemd install): nothing to serve
                 await _sso.start()

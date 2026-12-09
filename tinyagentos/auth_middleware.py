@@ -39,6 +39,7 @@ from tinyagentos.device_scopes import (
 )
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
+from tinyagentos.routes.cluster_sso import SSO_ISSUE_EXEMPT_PATH as CLUSTER_SSO_ISSUE_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -1155,9 +1156,7 @@ def _is_exempt(method: str, path: str) -> bool:
         "/api/device-link/v1/notifications/state",
         "/api/device-link/v1/decisions/answer",
         "/api/device-link/v1/link/redeem",
-        # Cluster SSO issue (tsk-fmz7xa): bearer peer token + signed envelope,
-        # verified in-handler by device_link.verify_inbound (routes/cluster_sso.py).
-        "/api/cluster/sso/issue",
+        CLUSTER_SSO_ISSUE_PATH,
     ):
         return True
     return False

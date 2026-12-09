@@ -27,11 +27,20 @@ import logging
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from tinyagentos.device_link import DOMAIN_SSO_ISSUE, DeviceLinkAuthError
+from tinyagentos.device_link import DeviceLinkAuthError
+from tinyagentos.device_link_sso import DOMAIN_SSO_ISSUE
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["cluster-sso"])
+
+# The session-auth middleware bypass for this route (tsk-fmz7xa). The route
+# authenticates with the device-link bearer peer token plus an Ed25519-signed
+# envelope, verified in-handler by DeviceLinkStore.verify_inbound, so it must
+# skip the session gate; auth_middleware._is_exempt imports this path by name
+# (kept here so the cluster-SSO surface lives in one module, not inline in the
+# middleware's device-link tuple).
+SSO_ISSUE_EXEMPT_PATH = "/api/cluster/sso/issue"
 
 # User-Agent the issued session is bound to, so a stolen session token is only
 # replayable from the same client class. Distinct from the local socket's
@@ -153,3 +162,18 @@ async def revoke_user_node_sessions(app, user_id: str) -> None:
     for token in tokens:
         auth.revoke_session(token)
     await sso.mark_revoked(tokens)
+
+
+async def signout(request, auth_mgr, token: str | None) -> None:
+    """Cluster-SSO sign-out hook (tsk-fmz7xa), called by the logout route.
+
+    Resolves the signing-out person and ends every session a paired cluster
+    node vouched for them, so a vouched session cannot outlive the person. The
+    session token is still LIVE here (the caller resolves before revoking the
+    local session), which is what ``validate_session`` needs. Kept in this
+    module so the logout route carries one call instead of the resolve-and-revoke
+    block inline (file-size ratchet).
+    """
+    user = auth_mgr.validate_session(token) if token else None
+    if user:
+        await revoke_user_node_sessions(request.app, user)
