@@ -24,6 +24,7 @@ namespace Taos {
 
 int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml)
 {
+    App::dropInheritedShellIntegration(); // before the application reads it
     QGuiApplication app(argc, argv);
     App::configure(info);
     SingleInstance single(info.appId);

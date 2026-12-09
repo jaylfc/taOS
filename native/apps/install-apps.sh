@@ -9,6 +9,8 @@
 #   --runtime-app-dir  the app directory as the running system sees it, written into the wrappers
 #                 (default: --app-dir; differs only when installing into a staging root)
 #   --bin-dir     a build directory to search for the binaries (repeatable; searched recursively)
+#   --runpath R   rewrite the RUNPATH of each installed binary to R (native/set-runpath.cmake) before it is put in place,
+#                 so no installed binary points into a build directory
 #   --lib-dir     a directory whose lib*.so* files are copied to <app-dir>/lib (repeatable): the private copy of
 #                 libzim and libxapian that Survival Studio loads through its RPATH ($ORIGIN/../lib)
 #
@@ -28,12 +30,14 @@ runtime_dir=""
 bin_dirs=""
 lib_dirs=""
 icon_cache=1
+runpath=""
 while [ $# -gt 0 ]; do
     case $1 in
         --app-dir) app_dir=${2:?}; shift 2 ;;
         --runtime-app-dir) runtime_dir=${2:?}; shift 2 ;;
         --bin-dir) bin_dirs="$bin_dirs
 ${2:?}"; shift 2 ;;
+        --runpath) runpath=${2:?}; shift 2 ;;
         --lib-dir) lib_dirs="$lib_dirs
 ${2:?}"; shift 2 ;;
         --no-icon-cache) icon_cache=0; shift ;;
@@ -54,6 +58,9 @@ first_exe() { # <name>: the first executable file of that name under any --bin-d
     }
 }
 
+fix_runpath() { # <file>: only when --runpath was given
+    [ -z "$runpath" ] || cmake "-DFILE=$1" "-DRPATH=$runpath" -P "$here/../set-runpath.cmake" >/dev/null || { echo "install-apps: could not set the runpath of $1" >&2; exit 1; }
+}
 apps="taos-dashboard:my.taos.dashboard taos-notifications:my.taos.notifications taos-decisions:my.taos.decisions taos-settings:my.taos.settings taos-agents:my.taos.agents taos-messages:my.taos.messages taos-projects:my.taos.projects taos-store:my.taos.store taos-survival:my.taos.survival"
 found=0
 mkdir -p "$app_dir/bin" "$prefix/bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/scalable/apps"
@@ -68,6 +75,7 @@ for pair in $apps; do
     found=$((found + 1))
     # copy beside, then rename: a running copy of the app keeps working (no "text file busy")
     install -m 0755 "$src" "$app_dir/bin/$name.new"
+    fix_runpath "$app_dir/bin/$name.new"
     mv -f "$app_dir/bin/$name.new" "$app_dir/bin/$name"
     sed -e "s|@NAME@|$name|g" -e "s|@APP_DIR@|$runtime_dir|g" "$here/packaging/app-wrapper.in" >"$prefix/bin/$name.tmp"
     chmod 0755 "$prefix/bin/$name.tmp"
@@ -85,6 +93,7 @@ for name in taos-webapp taos-survival-cli taos-session; do
         continue
     fi
     install -m 0755 "$src" "$app_dir/bin/$name.new"
+    fix_runpath "$app_dir/bin/$name.new"
     mv -f "$app_dir/bin/$name.new" "$app_dir/bin/$name"
     sed -e "s|@NAME@|$name|g" -e "s|@APP_DIR@|$runtime_dir|g" "$here/packaging/app-wrapper.in" >"$prefix/bin/$name.tmp"
     chmod 0755 "$prefix/bin/$name.tmp"
@@ -98,7 +107,8 @@ while IFS= read -r d; do
     mkdir -p "$app_dir/lib"
     for so in "$d"/lib*.so*; do
         [ -e "$so" ] || continue
-        cp -a "$so" "$app_dir/lib/$(basename "$so").new" && mv -f "$app_dir/lib/$(basename "$so").new" "$app_dir/lib/$(basename "$so")"
+        cp -a --no-preserve=ownership "$so" "$app_dir/lib/$(basename "$so").new"
+        mv -f "$app_dir/lib/$(basename "$so").new" "$app_dir/lib/$(basename "$so")"
         echo "installed library $(basename "$so") -> $app_dir/lib"
     done
 done <<EOF

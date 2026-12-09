@@ -19,6 +19,11 @@ using namespace Qt::StringLiterals;
 
 namespace Taos {
 
+void App::dropInheritedShellIntegration()
+{
+    qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
+}
+
 void App::configure(const AppInfo &info)
 {
     QCoreApplication::setApplicationName(info.appId);

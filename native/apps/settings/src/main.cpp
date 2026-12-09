@@ -21,6 +21,7 @@ using namespace Qt::StringLiterals;
 
 int main(int argc, char *argv[])
 {
+    Taos::App::dropInheritedShellIntegration(); // an app is never a layer surface, whatever started it
     QGuiApplication app(argc, argv);
     Taos::App::configure({u"my.taos.settings"_s, u"Settings"_s, u"0.1"_s});
     const QStringList args = app.arguments().mid(1);
