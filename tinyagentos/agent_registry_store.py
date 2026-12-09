@@ -703,6 +703,35 @@ def _check_reserved_handle(handle: str) -> None:
         )
 
 
+class HandleConflict(ValueError):
+    """Raised when a handle is already owned by another active agent."""
+
+
+_HANDLE_BODY_RE = re.compile(r"^[A-Za-z0-9-]*$")
+
+
+def _handle_body(handle: str) -> str:
+    """Return *handle* with a single leading '@' addressing sigil stripped.
+
+    The '@' is bus addressing syntax, not part of the handle charset, so it is
+    ignored for validation and for case-insensitive comparison. The stored value
+    is left untouched.
+    """
+    return (handle or "").lstrip("@")
+
+
+def _check_handle_charset(handle: str) -> None:
+    """Raise ValueError if *handle*'s body is not in the [A-Za-z0-9-] charset.
+
+    Empty handles are allowed: an agent may not have chosen one yet.
+    """
+    body = _handle_body(handle)
+    if body and not _HANDLE_BODY_RE.fullmatch(body):
+        raise ValueError(
+            f"handle {handle!r} must use only the [A-Za-z0-9-] charset"
+        )
+
+
 def _check_reserved_prefix(
     slug: str,
     raw_name: str = "",
@@ -862,6 +891,7 @@ class AgentRegistryStore(BaseStore):
 
         if not allow_service_handle:
             _check_reserved_handle(handle)
+        _check_handle_charset(handle)
         async with self._write_lock:
             capabilities = capabilities or []
             now_utc = datetime.now(timezone.utc)
@@ -876,6 +906,16 @@ class AgentRegistryStore(BaseStore):
             base_id = mint_canonical_id(slug, now_utc)
             canonical_id = base_id
             created_ts = now_utc.isoformat()
+
+            # Case-insensitive handle uniqueness: an active row already owning
+            # this handle (any '@' spelling, any case) refuses the registration.
+            if handle:
+                holder = await self._handle_casefold_holder(handle)
+                if holder is not None:
+                    raise HandleConflict(
+                        f"handle {handle!r} is already owned by another active agent "
+                        f"({holder['canonical_id']})"
+                    )
 
             # Collision guard: if the same slug+second already exists, append a
             # 2-char hex suffix to break the tie.
@@ -925,6 +965,12 @@ class AgentRegistryStore(BaseStore):
                         suffix_n += 1
                         canonical_id = f"{base_id}-{suffix_n:02x}"
                         continue
+                    # Handle unique-index collision on an exact (or raced)
+                    # handle write: translate to a client conflict.
+                    if handle and await self._handle_casefold_holder(handle):
+                        raise HandleConflict(
+                            f"handle {handle!r} is already owned by another active agent"
+                        ) from exc
                     raise
             else:
                 if last_integrity_error is not None:
@@ -1246,6 +1292,29 @@ class AgentRegistryStore(BaseStore):
         for row in rows:
             rec = _row_to_dict(row)
             if _slugify(rec.get("handle") or "") == want:
+                return rec
+        return None
+
+    async def _handle_casefold_holder(
+        self, handle: str, *, exclude_canonical_id: Optional[str] = None
+    ) -> Optional[dict]:
+        """Return an active agent (other than *exclude*) that owns *handle*
+        case-insensitively, or ``None``.
+
+        Comparison strips the leading '@' addressing sigil and lowercases, so
+        '@taOS-dev', '@TAOS-DEV' and 'taos-dev' all name the same handle.
+        """
+        want = _handle_body(handle).lower()
+        if not want:
+            return None
+        cursor = await self._db.execute(
+            "SELECT * FROM agent_registry WHERE status = 'active' AND handle != '' ORDER BY id"
+        )
+        for row in await cursor.fetchall():
+            rec = _row_to_dict(row)
+            if rec.get("canonical_id") == exclude_canonical_id:
+                continue
+            if _handle_body(rec.get("handle") or "").lower() == want:
                 return rec
         return None
 
