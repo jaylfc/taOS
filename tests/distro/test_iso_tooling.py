@@ -528,3 +528,22 @@ class TestBuildIsoScript:
         subprocess.run(["gunzip", "-c", str(initrd_gz)], stdout=open(initrd_extract / "initrd", "wb"), check=True)
         subprocess.run(["cpio", "-id", "-H", "newc", "-F", str(initrd_extract / "initrd")], cwd=initrd_extract, check=True)
         assert (initrd_extract / "preseed.cfg").exists(), "preseed.cfg should be in initrd.gz cpio archive"
+
+def test_preseed_late_command_creates_every_target_directory():
+    """Every `cp ... /target/<dir>/<file>` in the preseed late_command needs /target/<dir> to exist.
+
+    RED before the fix: the late_command made /target/taos but copied install.sh into
+    /target/usr/local/share/taos/, which Debian does not create, so the cp failed, the
+    installer's late_command errored and taOS was never set up (found by the lead 2026-12-09).
+    """
+    import re
+    text = (ISO_DIR / "preseed.cfg").read_text()
+    late = text.split("preseed/late_command", 1)[1]
+    made = {m.rstrip(";") for m in re.findall(r"mkdir -p ((?:/target)?/\S+)", late)}
+    for dest in re.findall(r"\bcp \S+ (/target/\S+)", late):
+        parent = dest.rsplit("/", 1)[0].rstrip(";")
+        stock = ("/target/usr/local/sbin", "/target/etc/systemd/system", "/target/usr/local/bin")
+        assert parent in stock or parent in made, (
+            f"late_command copies into {parent} but never creates it (mkdir -p {parent})"
+        )
+
