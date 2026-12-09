@@ -256,6 +256,38 @@ class TestPersistentSessionsCache:
         # restore for good measure (patch context already exited)
         assert real_exists is not None
 
+    def test_cache_hit_returns_copied_entry_dicts_not_shared_refs(self, tmp_path):
+        """RED (tsk-ykecy4 round 3 defect a): a cache hit must not hand out the
+        cached entry dicts themselves.
+
+        The filtered-snapshot hit path returns ``{token: entry}`` where ``entry`` is
+        the SAME dict object stored in ``_cached_data``. A caller that mutates the
+        entry in place (``data[tok]["user_id"] = "evil"``) therefore writes through to
+        the shared cache, corrupting every later reader. The snapshot must copy each
+        entry dict. Legacy single-user entries are bare floats (not dicts), so the
+        copy must be ``dict(v) if isinstance(v, dict) else v`` -- a blind ``dict(v)``
+        would raise on a float.
+        """
+        sessions = _PersistentSessions(tmp_path / ".auth_sessions")
+        # A dict entry AND a legacy bare-float entry (single-user sessions).
+        sessions._path.write_text(json.dumps({
+            "tokD": {"user_id": "user1", "expires_at": 9999999999, "long_lived": True},
+            "tokF": 1234567890.0,
+        }))
+        sessions._load()  # populate the cache
+        snapshot = sessions._load()  # cache hit
+        # Mutating the returned entry dict must NOT write through to the cache.
+        snapshot["tokD"]["user_id"] = "evil"
+        fresh = sessions._load()
+        assert fresh["tokD"]["user_id"] == "user1", (
+            "DEFECT (round 3 a): the cache-hit snapshot handed out the shared entry "
+            "dict; an in-place caller mutation corrupted the cache"
+        )
+        # The legacy float entry must survive the copy (not raise, not be dropped).
+        assert fresh["tokF"] == 1234567890.0, (
+            "a legacy bare-float entry must be passed through by the snapshot copy"
+        )
+
 
 class TestAuthSessionCsrfWiring:
     """Prove AuthMiddleware memoizes validated session on request.state

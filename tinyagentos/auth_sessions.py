@@ -75,11 +75,13 @@ class _PersistentSessions:
         # writers and concurrent readers (the lock is non-reentrant and held by
         # mutators). Expiry is still enforced on EVERY lookup: expired entries are
         # filtered out of the returned snapshot and stay in the cache until the next
-        # reload or a write invalidates it.
+        # reload or a write invalidates it. Each entry dict is COPIED (round 3,
+        # defect a) so an in-place caller mutation cannot write through to the shared
+        # cache; legacy bare-float entries pass through unchanged (dict() would raise).
         now = time.time()
         cached = self._cached_data or {}
         return {
-            token: entry
+            token: (dict(entry) if isinstance(entry, dict) else entry)
             for token, entry in cached.items()
             if not self._is_expired(entry, now)
         }
