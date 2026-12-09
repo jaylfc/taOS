@@ -38,7 +38,6 @@ from tinyagentos.device_scopes import (
     effective_scopes,
 )
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
-from tinyagentos.lock_feed_store import LOCK_FEED_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
 
 logger = logging.getLogger(__name__)
@@ -212,7 +211,7 @@ async def _stamp_local_token_identity(request: Request, auth_mgr, presented: str
 # password. See routes.auth.swipe_unlock.
 # Note /auth/pin (set/clear a PIN) is deliberately absent from this set: those
 # require a live session and must stay gated here.
-EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations"}
+EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations", "/api/cluster/lock-feed"}
 
 # Registry feed endpoints accept EITHER an admin session OR a registry JWT.
 # When a Bearer token is present for these paths the request bypasses the
@@ -885,7 +884,7 @@ _CAST_MEDIA_PREFIX = "/cast/media/"
 # request.state.is_admin and short-circuit the route's check. The agent-model
 # surface (/v1/models) is credential-owned too, but its dependency reads only the
 # consent key and ignores is_admin, so it needs no exclusion here.
-_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS})
+_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, "/api/cluster/lock-feed"})
 
 
 def _unauthenticated(path: str, body: dict) -> JSONResponse:
@@ -1408,30 +1407,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # using cookies.
         if auth_header.lower().startswith("bearer "):
             presented = auth_header[7:].strip()
-            # 0) Lock-feed token (tsk-iwcu2s): a dedicated revocable read-only
-            # token kind, valid ONLY for GET /api/cluster/lock-feed. Every
-            # other path falls through to the uniform 401 below, so the token
-            # reaches nothing else. Unknown or revoked tokens fail closed the
-            # same way. The route reads request.state.lock_feed_owner; user_id
-            # stays None so no current_user consumer sees the owner.
-            if (
-                request.method == "GET"
-                and path == "/api/cluster/lock-feed"
-                and presented.startswith(LOCK_FEED_TOKEN_PREFIX)
-            ):
-                lock_feed_store = getattr(request.app.state, "lock_feed_store", None)
-                record = None
-                if lock_feed_store is not None:
-                    try:
-                        record = await lock_feed_store.resolve(presented)
-                    except Exception:
-                        record = None
-                if record is not None:
-                    request.state.user_id = None
-                    request.state.is_admin = False
-                    request.state.lock_feed_owner = record["owner_user_id"]
-                    request.state.via = "lock_feed"
-                    return await call_next(request)
             if presented and auth_mgr.validate_local_token(presented):
                 # A valid local token IS valid auth (same-host trust: the
                 # token file is 0600, possession = the host user). It maps to

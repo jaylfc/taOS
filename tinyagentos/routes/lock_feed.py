@@ -23,9 +23,10 @@ from tinyagentos.lock_feed_store import LOCK_FEED_TOKEN_PREFIX
 
 router = APIRouter()
 
-#: The single route a lock_feed token may reach. The auth middleware only
-#: passes the token through for this exact path; every other route answers
-#: 401 for it.
+#: The single route a lock_feed token may reach. The path is a credential-owned
+#: exempt path (see auth_middleware._CREDENTIAL_OWNED_EXEMPT_PATHS): the session
+#: gate lets it through without a credential and the ROUTE resolves the ``lft_``
+#: bearer itself, so every other route still answers 401 for the token.
 LOCK_FEED_PATH = "/api/cluster/lock-feed"
 
 
@@ -105,13 +106,28 @@ async def _agent_feed_entry(request: Request, agent: dict, owner_user_id: str,
 
 @router.get(LOCK_FEED_PATH)
 async def get_lock_feed(request: Request):
-    """The pre-sign-in lock-screen feed. Lock_feed token only (the middleware
-    stamps request.state.lock_feed_owner); anonymous and session callers get
-    401."""
-    owner_user_id = getattr(request.state, "lock_feed_owner", None)
-    if not owner_user_id:
-        from fastapi.responses import JSONResponse
+    """The pre-sign-in lock-screen feed. The ROUTE owns its credential check
+    (the credential-owned exempt path idiom, like the cluster HMAC routes and
+    the LLM gateway): the path is exempt from the session gate, so this handler
+    resolves the presented ``lft_`` bearer itself and stamps
+    ``request.state.lock_feed_owner``. A session, device, registry or local
+    bearer is not a lock_feed credential and gets 401; so does a missing or
+    revoked one (fail closed)."""
+    from fastapi.responses import JSONResponse
 
+    store = getattr(request.app.state, "lock_feed_store", None)
+    owner_user_id = None
+    auth_header = request.headers.get("authorization", "")
+    if store is not None and auth_header.lower().startswith("bearer "):
+        presented = auth_header[7:].strip()
+        if presented.startswith(LOCK_FEED_TOKEN_PREFIX):
+            try:
+                record = await store.resolve(presented)
+            except Exception:
+                record = None
+            if record is not None:
+                owner_user_id = record["owner_user_id"]
+    if not owner_user_id:
         return JSONResponse({"error": "lock_feed token required"}, status_code=401)
 
     node_name = _controller_node_name()

@@ -1248,7 +1248,7 @@ framework, model, persona and every other agent field are excluded even when
 the underlying records carry them (pinned by `tests/test_lock_feed.py`).
 
 **The token kind.** A dedicated `lock_feed` credential class, a fourth
-passthrough beside registry JWT, device bearer and session:
+credential beside registry JWT, device bearer and session:
 
 - Mint: `POST /api/cluster/lock-feed/tokens` with body `{"label": "..."}`,
   OWNER SESSION ONLY (a signed-in user's session cookie; agent, registry,
@@ -1260,10 +1260,11 @@ passthrough beside registry JWT, device bearer and session:
   the next request with that token gets 401.
 - The store (`tinyagentos/lock_feed_store.py`, `lock_feed_tokens.db`) keeps
   only a SHA-256 hash of each token. Tokens are `lft_`-prefixed.
-- Scope: valid ONLY for `GET /api/cluster/lock-feed`. The auth middleware
-  passes an `lft_` bearer through for that exact method+path and nothing else;
-  every other route answers 401 for it. Unknown or revoked tokens fail closed
-  the same way.
+- Scope: valid ONLY for `GET /api/cluster/lock-feed`. That path is a
+  credential-owned exempt path (like the cluster HMAC routes and the LLM
+  gateway): the session gate lets it through without a credential and the
+  ROUTE resolves the `lft_` bearer itself, so every other route still answers
+  401 for the token. Unknown or revoked tokens fail closed the same way.
 
 ## Console-only PIN sign-in (third passthrough, narrowest)
 

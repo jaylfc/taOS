@@ -14,9 +14,9 @@ import uuid
 
 from tinyagentos.base_store import BaseStore
 
-#: Prefix that marks a lock-feed token. The auth middleware recognises this
-#: prefix and routes the token ONLY to GET /api/cluster/lock-feed; every other
-#: route never sees it and answers 401.
+#: Prefix that marks a lock-feed token. The lock-feed route (a credential-owned
+#: exempt path) recognises this prefix and is the ONLY route that resolves a
+#: lock_feed token; every other route never sees one and answers 401.
 LOCK_FEED_TOKEN_PREFIX = "lft_"
 
 TOKEN_TTL_SECS = 60 * 60 * 24 * 90  # 90 days; the owner can revoke at any time
