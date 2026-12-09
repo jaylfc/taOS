@@ -25,7 +25,14 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_drain_lock = asyncio.Lock()
+_drain_lock: asyncio.Lock | None = None
+
+
+def _get_drain_lock() -> asyncio.Lock:
+    global _drain_lock
+    if _drain_lock is None:
+        _drain_lock = asyncio.Lock()
+    return _drain_lock
 
 
 def _spool_default(obj: Any) -> dict:
@@ -87,13 +94,17 @@ async def record_lossless(
     agent_name: str | None = None,
     summary: str | None = None,
     spool_path: Path,
-) -> None:
+) -> bool:
     """Call archive.record with the given arguments; on ANY exception, spool the event.
 
     The event is appended as one JSON line to spool_path with the exact same
     arguments that were passed to archive.record, plus a UTC timestamp and the
     exception message. The spool file is opened in append mode, flushed, and
     fsynced for durability. Never raises into the caller.
+
+    Returns True when the event is durably recorded (archive write succeeded or
+    the failure was durably spooled). Returns False when both the archive write
+    and the spool append failed.
 
     Args:
         archive: The taOSmd Archive instance (must have a .record method).
@@ -110,6 +121,7 @@ async def record_lossless(
             agent_name=agent_name,
             summary=summary,
         )
+        return True
     except Exception as e:  # noqa: BLE001
         logger.error("archive.record failed for event_type=%s: %s", event_type, e)
         utc_now = datetime.now(UTC).isoformat()
@@ -124,6 +136,7 @@ async def record_lossless(
         try:
             line = json.dumps(spool_entry, ensure_ascii=False, default=_spool_default)
             await asyncio.to_thread(_append_spool_line, spool_path, line)
+            return True
         except Exception as spool_e:  # noqa: BLE001
             logger.critical(
                 "archive spool append failed for event_type=%s spool_path=%s error=%s",
@@ -131,6 +144,7 @@ async def record_lossless(
                 spool_path,
                 spool_e,
             )
+            return False
 
 
 async def drain_spool(archive: Any, spool_path: Path) -> None:
@@ -152,9 +166,39 @@ async def drain_spool(archive: Any, spool_path: Path) -> None:
         archive: The taOSmd Archive instance (must have a .record method).
         spool_path: Path to the spool JSONL file.
     """
-    async with _drain_lock:
+    async with _get_drain_lock():
         draining_path = spool_path.with_name(spool_path.name + ".draining")
-        replay_path = spool_path.with_name(f".replay.{os.getpid()}")
+        replay_path = spool_path.with_name(spool_path.name + f".replay.{os.getpid()}")
+
+        # Recover orphaned replay files left by a crash between rename-to-replay
+        # and replay-file unlink. Append their contents back to the spool so the
+        # normal claim path will replay them (at-least-once).
+        replay_glob = spool_path.name + ".replay.*"
+        for orphan in sorted(spool_path.parent.glob(replay_glob)):
+            if orphan == replay_path:
+                continue
+            try:
+                orphan_content = await asyncio.to_thread(orphan.read_text, encoding="utf-8")
+            except Exception as e:  # noqa: BLE001
+                logger.critical(
+                    "archive spool: failed to read orphan replay file %s error=%s",
+                    orphan,
+                    e,
+                )
+                continue
+            try:
+                for orphan_line in orphan_content.splitlines():
+                    if not orphan_line.strip():
+                        continue
+                    await asyncio.to_thread(_append_spool_line, spool_path, orphan_line)
+                await asyncio.to_thread(orphan.unlink)
+            except Exception as e:  # noqa: BLE001
+                logger.critical(
+                    "archive spool: failed to recover orphan replay file %s error=%s",
+                    orphan,
+                    e,
+                )
+                return
 
         # If a .draining file exists from a crashed earlier drain, use it
         if draining_path.exists():

@@ -528,7 +528,7 @@ class BridgeSessionRegistry:
                     if self._archive is not None:
                         data_dir = self._data_dir
                         if data_dir is not None:
-                            await record_lossless(
+                            recorded = await record_lossless(
                                 self._archive,
                                 "final",
                                 {
@@ -542,7 +542,10 @@ class BridgeSessionRegistry:
                                 summary=final_content[:120] if final_content else "",
                                 spool_path=data_dir / "archive" / "spool.jsonl",
                             )
-                            if reply_id is not None:
+                            # Mark seen only after a durable write or durable spool.
+                            # If both archive and spool fail, do not mark seen so a
+                            # replay of this reply_id can be retried.
+                            if recorded and reply_id is not None:
                                 session.mark_archive_id_seen(reply_id)
                         else:
                             logger.debug("archive spool: data_dir not set on BridgeSessionRegistry, skipping spool for final")
