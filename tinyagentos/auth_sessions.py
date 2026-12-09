@@ -45,11 +45,18 @@ class _PersistentSessions:
         return (st.st_mtime_ns, st.st_size, st.st_ino)
 
     def _load(self) -> dict:
-        if not self._path.exists():
+        # No ``exists()`` guard (round 3, tsk-ykecy4 defect 4): an exists()-then-stat
+        # pair is a TOCTOU race -- the file can vanish (or its stat fail) between the
+        # two and ``stat()`` raises ``FileNotFoundError``, 500ing the request. Call
+        # ``stat()`` directly and fail closed on any ``OSError`` (which covers the
+        # missing-file ``FileNotFoundError``), caching nothing so a later lookup
+        # retries once the file is back.
+        try:
+            key = self._stat_file()
+        except OSError:
             self._cache_key = None
             self._cached_data = {}
             return {}
-        key = self._stat_file()
         if self._cache_key != key or self._cached_data is None:
             try:
                 data = json.loads(self._path.read_text())

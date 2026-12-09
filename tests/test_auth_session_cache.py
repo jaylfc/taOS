@@ -233,6 +233,29 @@ class TestPersistentSessionsCache:
         t1.join(timeout=2)
         assert not errors, f"concurrent hit/write corrupted the cache: {errors!r}"
 
+    def test_stat_file_race_fails_closed_not_raises(self, tmp_path):
+        """RED (tsk-ykecy4 round 3 defect 4): a stat/exists race must not raise.
+
+        ``_load()`` checks ``self._path.exists()`` and then calls ``_stat_file()``
+        (``self._path.stat()``). If the file is deleted (or its stat fails) between
+        the two, ``stat()`` raises ``FileNotFoundError`` and the whole request 500s.
+        The guard must be removed: call ``stat()`` directly and fail closed to an
+        empty set (``OSError``/``FileNotFoundError`` handled, nothing cached).
+        """
+        sessions = _PersistentSessions(tmp_path / ".auth_sessions")
+        # The file does NOT exist; force ``exists()`` to lie (return True) so the
+        # old code proceeds past the guard, then ``stat()`` raises FileNotFoundError.
+        real_exists = sessions._path.exists
+        with patch.object(type(sessions._path), "exists", return_value=True):
+            # stat() on a missing file raises FileNotFoundError (an OSError).
+            result = sessions._load()  # must NOT raise
+        assert result == {}, "a stat race must fail closed to an empty session set"
+        assert sessions._cache_key is None, (
+            "DEFECT 4: a stat race must not cache the empty fallback"
+        )
+        # restore for good measure (patch context already exited)
+        assert real_exists is not None
+
 
 class TestAuthSessionCsrfWiring:
     """Prove AuthMiddleware memoizes validated session on request.state
