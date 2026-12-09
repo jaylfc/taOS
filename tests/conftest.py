@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import importlib.util
 import json as _json
+import logging
 import os
 import socket
 import sqlite3
