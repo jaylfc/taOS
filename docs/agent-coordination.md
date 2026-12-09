@@ -419,6 +419,28 @@ The `label_pin` is only sent in the confirm body when the input is non-empty. Wh
 `pin_required` is true from the start response, the Confirm button is disabled until
 the Label PIN has 4-12 digits.
 
+## Pairing identity proof (mDNS discovery, #119)
+
+`POST /api/cluster/pairing/identity-proof` is auth-exempt, like announce and
+claim: a worker that found the controller through the `_tinyagentos._tcp`
+mDNS service holds only an unauthenticated TXT record, and anyone on the LAN
+can advertise the same service type with a copied fingerprint string. The
+worker challenges the controller at the advertised URL with a random nonce
+(32-128 lowercase hex, otherwise 400); the controller answers with its hub
+fingerprint, signing public key and an Ed25519 signature over the
+domain-separated message `taos-pairing-identity-proof:<nonce>`
+(`tinyagentos.hub.identity.build_pairing_proof`). The signature is the proof
+and only public material leaves the node -- the same key material the TXT
+record already broadcasts.
+
+The worker side (`tinyagentos/worker/pairing.py`, `verify_controller_proof`)
+fails closed: the returned key must hash to the advertised fingerprint AND
+the signature must verify. Verification runs before the pairing announce
+whenever a fingerprint is known (a discovered candidate, or
+`--expect-fingerprint`; `scripts/install-worker.sh` plumbs the fingerprint
+out of `discovery --pick`), so an impostor is refused before any pairing
+state is created. The pairing code and admin approval flow are unchanged.
+
 ## Spend model tokens on judgement, not on waiting
 
 An agent working this repo pays for every turn it takes. Reserve those turns for
@@ -530,14 +552,28 @@ Two details of the agent path are load-bearing, so do not "tidy" either one:
   The send response includes `credential_forwarded: bool` so the caller can
   tell whether the proxy actually forwarded its credential.
 
-Humans obtain an assertion via `POST /api/a2a/bus/human-assertion` (requires a
-valid session). For a human principal the controller derives the sender from the
-credential: `_resolve_send_identity` resolves the token's `user_id` to
-`@<username>`, and no credential is forwarded to the bus. The assertion is a
-compact EdDSA JWT verified through the same chain as agent tokens, but the bus's
-principal-spelling policy for humans is still open (taosmd
-`a2a-bus-auth-transition`, open question 1), so forwarding it would present a
-credential whose `sub` cannot match the `@<username>` `from` it accompanies.
+Humans obtain an assertion via `POST /api/a2a/bus/human-assertion`. It is
+minted ONLY for a human session (the session cookie): a per-agent local token,
+the host local token, a device bearer and a registry JWT all get 403, so an
+agent can never obtain a `principal_type="human"` credential. Claims:
+`principal_type` "human", `sub` `human:<user_id>`, integer `iat` and `exp`
+(600 s, never more than 900 s apart), `aud` the bus id. Clients keep it in
+memory only and refresh at 2/3 of its life or on a 401.
+
+The bus id is the fixed logical name of the bus, never derived from the host:
+config `a2a.bus_id` or env `TAOS_A2A_BUS_ID` (env wins). It must equal the
+bus's own `bus_id` (taOSmd `bus_id` / `TAOSMD_BUS_ID`). With none set the
+endpoint answers 503 "bus id not configured" and never mints an assertion
+without `aud`; the bus proxies refuse any human token whose `aud` is not the
+configured bus id, whose `sub` lacks the `human:` form or whose lifetime is
+over 900 s (legacy never-expiring assertions no longer work).
+
+Where taOS posts on a human's behalf with a human assertion, the sender is the
+assertion's `sub`: `from` = `human:<user_id>` (no more `@<username>`), the
+assertion is forwarded to the bus as the proof, and the bus enforces
+`from == sub`. The UI maps `human:<uid>` to a display name. Admin session and
+agent sends are unchanged. Deploy order: ship this, set the bus id on the bus
+host and in taOS, then enable the bus-side human rules.
 
 ## Reading the bus
 Read through the controller with your own registry token, not the raw bus port:
@@ -547,10 +583,16 @@ Read through the controller with your own registry token, not the raw bus port:
   channel. A named channel cannot show you a thread created after you started watching.
 - `since` is the cursor and takes a message **ts** (a float), not an id. Passing an id
   reads as a 1970 timestamp and quietly returns everything, every poll.
+- To read from the beginning, pass `since=0` (or omit `since` entirely). The controller
+  treats any `since <= 0` as "no cursor" and omits it upstream, so a new agent can
+  fetch the full channel history without knowing the first message timestamp.
 - Any other query param is a `400`. An unrecognised cursor param is never silently
   ignored, because an ignored cursor is indistinguishable from one that works.
 - An empty result for a **named** channel carries `channel_known`. If it is `false`, the
   channel name is wrong; a quiet channel and a typo are otherwise identical.
+- A bus-side 4xx error (bad cursor, unknown channel, etc.) is surfaced as an error
+  response with the bus's status code and message, not as `available: false`. Only
+  genuine outages (connection failure, 5xx) return `available: false`.
 
 If the bus is silent, check `channel_known` and your cursor before concluding nobody is
 talking. A read that returns `200` with nothing is the failure mode that looks like peace.
@@ -683,6 +725,18 @@ fails the update loudly). Two consequences for agents:
 
 An admin session may also call it and set an explicit `from`. On a bus failure
 the proxy returns 502 (the read proxies degrade to an empty 200 instead).
+
+**The controller drains politely ahead of a restart.** `POST /api/system/drain`
+(admin or host local token, plus the loopback systemd stop hook) flips the
+controller into draining: `DrainMiddleware` (`tinyagentos/middleware/drain.py`)
+then refuses new non-exempt requests with `503` + `Retry-After: 2` and
+`{"reason": "draining"}` while in-flight requests finish normally, and
+`GET /api/system/drain` reports `{draining, in_flight, oldest_s}`. The drain and
+health routes stay exempt and keep answering. The endpoints live in
+`tinyagentos/routes/drain.py` and the wiring helper in `middleware/drain.py`
+(moved out of `routes/system.py` / `app.py` for the file-size ratchet); drain
+state lives on `app.state` and persists until the process restarts, which is
+exactly when the controller is bounced after draining.
 
 ## The OS-native agent's identity
 Every install mints an identity for the built-in taOS agent at first boot. No admin step, no prompt: if the install has an owner, the agent has an identity.
@@ -1624,6 +1678,21 @@ Creation
 surfaces a bell notification (`source: agent_scope_requests`) to the owner/admin,
 retired when the request is decided.
 
+### The `taos-` team-member exception (`verified_team_member`)
+
+Canonical-id registration normally blocks every reserved prefix (`user-`,
+`human-`, `admin-`, `taos-`) so an agent cannot squat a namespace that belongs
+to a class of identities. The `taos-` prefix has one exception for the OS team's
+own agents: when an approving owner/admin checks `verified_team_member: true` on
+the approval body (`POST /api/agents/registry/{canonical_id}/scope-requests/{req_id}/approve`,
+and the equivalent auth-request approve), the reserved-prefix check permits an
+explicit `taos-*` team-member name (e.g. `taos-quickfix`) while bare `taos` and
+all other reserved prefixes stay strictly blocked. The flag is owner/admin-only
+and is the mechanism by which a human can grant a team agent a `taos-` canonical
+id; an agent can never set it for itself. Code: `_check_reserved_prefix` in
+`tinyagentos/agent_registry_store.py` (`allow_taos_team_prefix`), wired from
+`verified_team_member` in `tinyagentos/routes/agent_auth_requests.py`.
+
 ## User resource sharing (share routes)
 
 Users can share resources with each other through the `/api/shares` endpoints
@@ -1945,9 +2014,13 @@ subscribe. `503` while `app.state.event_bus` is still starting.
   stream delivered silence. Filtering happens as events enter the per-connection
   buffer, not as they leave it, so an unrequested kind can never occupy a slot
   and evict something the subscriber did ask for.
-- Frame shape is `data: {"kind": ..., "id": ..., "ts": ...}` and nothing else.
-  **The payload never crosses the wire** -- `id` is the event's trace id, so a
-  subscriber learns that something changed and must refetch to learn what.
+- Frame shape is `data: {"kind": ..., "id": ..., "ts": ...}`, plus an optional
+  `project_id` scalar on project-scoped change events (see below). **The payload
+  never crosses the wire** -- `id` is the event's trace id, so a subscriber
+  learns that something changed and must refetch to learn what. The one scalar
+  exception is `project_id`, lifted out of the payload only when present, so a
+  `projects.task.changed` frame tells the client WHICH project changed without
+  carrying the task body.
 - A comment frame `:keepalive` is sent every 10 s so proxies do not close an
   idle stream. A data frame `{"kind": "events.heartbeat", "ts": ...}` is sent
   alongside it so the client can detect a half-open connection that the native
@@ -2042,6 +2115,21 @@ subscriber's ids and hand that subscriber a replayed event it already handled
 -- a refetch for nothing. Per subscriber, each caller keeps the window it had
 when it owned a stream of its own, and the same window is what makes the
 overlap during a filter widening invisible to callers.
+
+**Producer side: task changes (tsk-yh36f7).** `ProjectTaskStore` (the board
+task store) is wired to the bus via `set_event_bus` in the app factory. Every
+committed task mutation (created / updated / claimed / etc.) is therefore
+announced on the bus as a `projects.task.changed` event carrying
+`{project_id, task_id, change}` -- never the task body. The event is published
+ONLY to the project owner's `user:<id>` channel (owner resolved through the
+project store's `user_id`, the same entitlement key the project routes use), so
+a user's `/api/os/events` stream receives task changes for projects they own and
+nothing else; a project with no resolvable owner is announced to nobody rather
+than broadcast. The relay then lifts the `project_id` scalar into the frame (the
+one payload exception above), so a subscriber can tell which project changed
+without refetching. The per-project `ProjectEventBroker` still gets its own
+in-project events unchanged; the bus bridge is additive and rides the same
+`_after_commit` gate, so neither audience can see a transition that rolled back.
 
 ## Model Activity feed (`/api/activity/models`, session-only)
 
@@ -2935,6 +3023,14 @@ Device bearers: the author is forced to the device's user (author_id=user_id,
     local token with `via == "local_token"`, loopback, registry JWT variants)
     keeps today's dev behaviour: the body author is stored as sent.
 
+## Per-user unread, notification levels and unread ticks (taOStalk P1a)
+
+`GET /api/chat/unread` and `POST /api/chat/channels/{id}/mark-read` (`tinyagentos/routes/chat.py`) now track the AUTHENTICATED CALLER'S read cursor (`_chat_caller_id`: the session's user id, falling back to the literal `user` only when no user id is present, i.e. auth disabled or an id-less legacy caller) instead of the hardcoded `user` every caller shared. Channels carrying the legacy `user` member token stay in the candidate set for id-bearing callers (they belong to the install owner or the DM's recorded owner); `caller_can_read_channel` still decides visibility, so non-readers never see a row.
+
+- The unread response keeps `unread: {channel_id: n}` and adds `mentions: {channel_id: n}` (unread messages that @-mention the caller, matched by user id or username, boundary-guarded) and `notification_levels: {channel_id: level}` for every visible channel.
+- `GET/PUT /api/chat/channels/{id}/notification-level` stores a per-user level in `channel_notification_prefs` (`all` | `mentions` | `muted`, default `all`). Both routes 404 on an unknown channel, 403 when the caller cannot read the channel, and PUT 400s on a level outside the three values.
+- After every chat message (WebSocket or HTTP `POST /api/chat/messages`), the controller emits a lightweight `unread_tick` frame `{type, channel_id, mention}` to every connected user whose user satisfies the channel-read rule for that channel but has NO socket joined to it (`_fan_out_unread_tick`, background, best-effort): joined sockets already receive the message frame via the hub broadcast, so the tick exists for background sidebar channels, whose badges update live. The author and users whose read cursor is already past the message are skipped. Sockets whose user cannot read the channel get nothing, so a private channel's existence never leaks. The read rule lives in one function (`_user_can_read_channel`) that both `caller_can_read_channel` (HTTP) and the fanout delegate to, so the two paths cannot drift.
+
 ## Self-only chat session routes (`chat_session` scope)
 
 A registry agent (for example a self-joined external CLI) can take part in chat
@@ -3388,3 +3484,11 @@ change carry no expiry and keep working; they gain one at their next renewal.
 Each agent may use its own memory shelf (the name it is deployed under) and no
 other. A person can read an agent they own by opting in with
 `PUT /api/agents/{name}/memory-read` (and withdraw with `DELETE`).
+
+## Device link (controller-to-controller mirroring)
+
+Link management (`/api/settings/device-link/*`) is a person-only surface: it needs a signed-in owner session. Per-agent local tokens, the host local token, registry tokens and device bearers get 403 on every route, so an agent has no path to create, enable, repoint or remove a link. Details, the link-bundle flow and the wire routes are in [docs/device-link.md](device-link.md).
+
+Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`) are refused. See [docs/device-link.md](device-link.md).
+
+A successful sign-in at an unlocked screen counts as the fresh unlock that answering over a device link requires (60 seconds).

@@ -9,7 +9,7 @@ const FRAMEWORK_EMOJI: Record<string, string> = {
   pocketflow: "\u{1F517}",        // 🔗
   langroid: "\u{1F333}",          // 🌳
   "openai-agents-sdk": "\u{1F4AC}", // 💬
-  agent_zero: "\u{1F9E0}",        // 🧠
+  "agent-zero": "\u{1F9E0}",       // 🧠
   hermes: "\u{1F4EE}",            // 📮
   ironclaw: "\u{1F9F2}",          // 🧲
   microclaw: "\u{1F9A0}",         // 🦠

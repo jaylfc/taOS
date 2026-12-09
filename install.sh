@@ -1,6 +1,6 @@
 #!/bin/bash
 # TinyAgentOS installer — for users on stock Armbian/Debian who want to install without a pre-built image.
-# Usage: curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/install.sh | bash
+# Usage: curl -sL https://raw.githubusercontent.com/jaylfc/taOS/master/install.sh | bash
 #
 # Hailo-10H NPU backend (Raspberry Pi 5 + AI HAT+2):
 #     TAOS_HAILO_SETUP    set to 1/true to auto-run scripts/install-hailo.sh when a Hailo-10H is detected
@@ -10,12 +10,12 @@ set -e
 
 INSTALL_DIR="/opt/tinyagentos"
 DATA_DIR="/opt/tinyagentos/data"
-CATALOG_REPO="https://github.com/jaylfc/tinyagentos.git"
+CATALOG_REPO="https://github.com/jaylfc/taOS.git"
 
 # Pinned commit hash for installation integrity.
 # Each release this script is updated with the current master HEAD so that
 # `git clone` + `git checkout` always fetches a known-good revision.
-# To update: git ls-remote https://github.com/jaylfc/tinyagentos.git HEAD | awk '{print $1}'
+# To update: git ls-remote https://github.com/jaylfc/taOS.git HEAD | awk '{print $1}'
 TAOS_INSTALL_COMMIT="${TAOS_INSTALL_COMMIT:-66accad8bb725e3c86ab92db1fbde553040364fc}"
 
 echo "======================================"

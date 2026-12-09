@@ -9,12 +9,26 @@ import pytest
 import respx
 from httpx import ASGITransport, AsyncClient
 from httpx import Response as HttpxResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from tinyagentos.middleware.security_headers import SecurityHeadersMiddleware
 
 
 @pytest.fixture
 def security_app(app):
     """Use the shared app fixture — SecurityHeadersMiddleware is always wired in."""
     return app
+
+
+class TestSecurityHeadersMiddlewareIsPureASGI:
+    """SecurityHeadersMiddleware must be a pure ASGI middleware, not a
+    BaseHTTPMiddleware subclass. BaseHTTPMiddleware adds an extra anyio task
+    group and stream hop to every request and streaming response, which is
+    unnecessary overhead for a header-injection middleware.
+    """
+
+    def test_not_basehttpmiddleware(self):
+        assert not issubclass(SecurityHeadersMiddleware, BaseHTTPMiddleware)
 
 
 class TestSecurityHeaders:
@@ -118,6 +132,49 @@ class TestProxyFrameSrc:
         # A crafted Host header must not be interpolatable into the CSP.
         for h in ("evil.com; script-src *", "a b", "x'y", 'x"y', "a;b", "a,b"):
             assert not _SAFE_HOST_RE.fullmatch(h)
+
+    @staticmethod
+    def _proxy_app():
+        from starlette.applications import Starlette
+        from starlette.responses import JSONResponse
+        from starlette.routing import Route
+
+        from tinyagentos.middleware.security_headers import SecurityHeadersMiddleware
+
+        async def route(request):
+            return JSONResponse({"ok": True})
+
+        app = Starlette(routes=[Route("/api/thing", route)])
+        app.add_middleware(SecurityHeadersMiddleware)
+        app.state.main_port = 6969
+        app.state.browser_proxy_port = 6970
+        return app
+
+    async def _get(self, path, host="taos.local"):
+        transport = ASGITransport(app=self._proxy_app())
+        async with AsyncClient(
+            transport=transport, base_url="http://test", headers={"host": host}
+        ) as ac:
+            return await ac.get(path)
+
+    @staticmethod
+    def _frame_src(csp: str) -> list[str]:
+        for directive in csp.split(";"):
+            parts = directive.split()
+            if parts and parts[0] == "frame-src":
+                return parts[1:]
+        raise AssertionError(f"no frame-src in {csp!r}")
+
+    @pytest.mark.asyncio
+    async def test_frame_src_has_http_and_https_proxy_origin_once(self):
+        resp = await self._get("/api/thing")
+        assert resp.status_code == 200
+        tokens = self._frame_src(resp.headers["content-security-policy"])
+        assert "http://taos.local:6970" in tokens
+        assert "https://taos.local:6970" in tokens
+        # Each proxy origin must appear exactly once: no duplicated scheme token.
+        assert tokens.count("http://taos.local:6970") == 1
+        assert tokens.count("https://taos.local:6970") == 1
 
 
 _DESKTOP_DIR = Path(__file__).resolve().parents[1] / "desktop"

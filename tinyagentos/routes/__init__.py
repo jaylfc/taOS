@@ -16,7 +16,7 @@ def register_all_routers(app):
 
     from tinyagentos.routes.system import router as system_router
     app.include_router(system_router, dependencies=_csrf)
-
+    from tinyagentos.routes.drain import router as drain_router; app.include_router(drain_router, dependencies=_csrf)
     from tinyagentos.routes.offline_model import router as offline_model_router
     app.include_router(offline_model_router, dependencies=_csrf)
 
@@ -182,6 +182,17 @@ def register_all_routers(app):
 
     from tinyagentos.routes.notifications import router as notifications_router
     app.include_router(notifications_router, dependencies=_csrf)
+
+    # Device-link wire routes are bearer + Ed25519 signed (no cookies, CSRF-exempt);
+    # Settings management routes stay behind session auth + CSRF.
+    from tinyagentos.routes.device_link import (
+        settings_router as device_link_settings_router,
+    )
+    from tinyagentos.routes.device_link import (
+        wire_router as device_link_wire_router,
+    )
+    app.include_router(device_link_wire_router)
+    app.include_router(device_link_settings_router, dependencies=_csrf)
 
     from tinyagentos.routes.relationships import router as relationships_router
     app.include_router(relationships_router, dependencies=_csrf)

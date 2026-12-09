@@ -73,7 +73,7 @@ taOS is a self-hosted operating system for AI agents. It runs on the user's own 
 | Device TLS port | 6974 (`TAOS_DEVICE_TLS_PORT`) |
 | qmd model service | port 7832 |
 | rkllama (NPU models) | port 7833 on new installs; 8080 on installs from before June 2026 |
-| Model routing | LLM gateway `127.0.0.1:4000/v1` (chat+embeddings); LiteLLM 7834 (4000 pre-June 2026) |
+| Model routing | LLM gateway (in-process) `127.0.0.1:4000/v1` chat+embeddings; host listener 7838 |
 | Agent frameworks | OpenClaw (default), Hermes, SmolAgents, Langroid, PocketFlow, OpenAI Agents SDK |
 | Memory system | taOSmd, long-term memory shared by all agents |
 | Install command | `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh \| sudo bash` |

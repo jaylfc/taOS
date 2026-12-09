@@ -3,7 +3,7 @@ name: Image Generation Tool
 type: plugin
 version: 0.1.0
 description: "MCP tool for agents to generate images via Stable Diffusion on the local NPU/GPU"
-homepage: https://github.com/jaylfc/tinyagentos
+homepage: https://github.com/jaylfc/taOS
 license: MIT
 
 requires:
