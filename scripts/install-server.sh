@@ -1380,15 +1380,22 @@ _apt_install_docker_official_repo() {
     # containerd} and /usr/sbin/containerd, so installing them together
     # leaves dpkg half-configured. Match Docker's official upgrade
     # guide: remove the distro packages before installing docker-ce.
-    # Record WHICH of the trio are actually installed before removing them, so
+    # Debian's docker-buildx is in the list too: on trixie docker.io ->
+    # docker-cli Recommends docker-buildx, and Debian's docker-buildx owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the SAME path Docker's
+    # docker-buildx-plugin installs. Leaving it in place made apt hit "trying
+    # to overwrite ... which is also in package docker-buildx", roll back, and
+    # end with "Docker Compose v2 is unavailable" + an unreachable daemon
+    # (VM run 4, lead msg 10096 item 2).
+    # Record WHICH of these are actually installed before removing them, so
     # the failure paths below can put them back. The caller installs docker.io
     # moments before entering this fallback (trixie ships docker.io -- only the
     # compose plugin is missing, which is why we are here at all), so removing
     # them and then failing left the host with NO Docker at all: strictly worse
     # than before the installer ran.
-    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc 2>/dev/null \
+    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc docker-buildx 2>/dev/null \
         | awk '/^ii/{print $2}' \
-        | grep -E '^(docker\.io|containerd|runc)$' | tr '\n' ' ' || true)"
+        | grep -E '^(docker\.io|containerd|runc|docker-buildx)$' | tr '\n' ' ' || true)"
     if [[ -n "$_docker_removed_pkgs" ]]; then
         log "removing distro packages before installing docker-ce: $_docker_removed_pkgs"
         # shellcheck disable=SC2086
