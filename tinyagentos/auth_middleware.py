@@ -1000,6 +1000,20 @@ def _is_exempt(method: str, path: str) -> bool:
     return False
 
 
+# First-run setup (slice 1): the taOS Setup app and the taos-setup --tui
+# fallback drive first-run setup over /api/setup/first-run/... These routes are
+# reachable ONLY during first boot (before the install has an owner account),
+# the same window the existing /auth/setup route serves. They are NOT added to
+# the static EXEMPT_PATHS (which would leave them open forever); the exemption
+# below is gated on "no account yet", so once setup completes the install has a
+# session-gated surface and these paths fall through to the normal auth gate.
+_FIRST_RUN_PREFIX = "/api/setup/first-run"
+
+
+def _is_first_run_path(path: str) -> bool:
+    return path == _FIRST_RUN_PREFIX or path.startswith(_FIRST_RUN_PREFIX + "/")
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         """Authenticate, or say plainly that we cannot.
@@ -1190,6 +1204,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.user_id = None
             request.state.is_admin = False
             request.state.via = "exempt"
+            return await call_next(request)
+
+        # First-run setup (slice 1): /api/setup/first-run/... is reachable ONLY
+        # during first boot (no owner account yet), the same window /auth/setup
+        # serves. Gated on "no account yet" so once setup completes these paths
+        # fall through to the normal auth gate (and the routes answer 409). The
+        # routes carry no blanket CSRF dependency (a first-boot caller has no
+        # session to protect), matching the device-pair and cluster-pairing shape.
+        if _is_first_run_path(path) and not auth_mgr.is_configured():
+            request.state.user_id = None
+            request.state.is_admin = False
+            request.state.via = "first_run"
             return await call_next(request)
 
         # Loopback-only shutdown drain: POST /api/system/prepare-shutdown from

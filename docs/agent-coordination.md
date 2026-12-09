@@ -311,6 +311,42 @@ runs setup. `/auth/setup` remains the no-JS fallback. API callers still receive
 hitting an API before setup should treat `onboarding_required` as "no owner yet",
 not as an expired session.
 
+**First-run setup has its own API surface (`/api/setup/first-run/...`).** The
+native taOS Setup app and the `taos-setup --tui` fallback drive first-run setup
+over these routes so an agent can drive setup on a person's behalf (agent
+parity: every step has an `/api/setup/...` route). Design: the first-run setup
+design (slice 1). The routes live in `tinyagentos/routes/first_run.py`, backed
+by `tinyagentos/first_run_store.py` (a small JSON store in the data dir; the
+completion flag stays the existing `.setup_complete` marker):
+
+- `GET /api/setup/first-run` - the current state: `mode` (null | "controller" |
+  "join"), `machine_name`, `joined_host`, `complete`, and the safe port range.
+- `POST /api/setup/first-run/mode` - Step 1: choose what this machine is,
+  `{"mode": "controller"}` (the first install is the controller) or
+  `{"mode": "join"}` (join an existing taOS). Anything else is a 400.
+- `POST /api/setup/first-run/join` - Step 2b: pair against an existing
+  controller. Body `{"host": "...", "port": N}` or `{"address": "host[:port]"}`.
+  The port must be in the safe range 30000-32767 (400 otherwise) and the target
+  must be reachable (424 when it is not). The actual PIN pairing rides the
+  existing cluster pairing (announce/claim); this route records the target and
+  reports reachability.
+- `POST /api/setup/first-run/complete` - finish. For a controller machine:
+  `{"username", "password", "machine_name"}` creates the local owner account on
+  THIS controller (password >= 8 chars, 400 otherwise), records the machine name
+  and marks first boot complete. For a join machine: `{"machine_name"}` only -
+  a joining machine never runs a second controller and creates no local account;
+  it pairs against the controller.
+
+These routes are reachable ONLY during first boot (before the install has an
+owner account), the same window `/auth/setup` serves. The exemption in
+`tinyagentos/auth_middleware.py` is gated on `not auth.is_configured()`, so once
+setup completes the paths fall through to the normal auth gate and the routes
+answer 409/401 - the surface closes when setup is done. They carry no blanket
+CSRF dependency (a first-boot caller has no session to protect), matching the
+device-pair and cluster-pairing shape. An agent driving setup reads
+`onboarding_required` on the other APIs as "no owner yet" and uses these routes
+to complete first run.
+
 **A malformed JSON body to an auth route is a 400, not a 500.** `request.json()`
 happily parses `null`, `[]`, `1` and `"x"` - all valid JSON, none of them an
 object - and the `body.get()` that follows then raises `AttributeError`. Six
