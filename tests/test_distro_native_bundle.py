@@ -8,7 +8,12 @@ unpacked into a fake root and that every installed ELF resolves its libraries fr
 
 The ldd property is the one that matters for the netinst ISO: the first boot downloads the
 native-latest bundle, unpacks it into /, and the desktop must run from /opt/taos with no build
-tree, no LD_LIBRARY_PATH and no distribution Qt of the wrong version.
+tree, no LD_LIBRARY_PATH and no distribution Qt of the wrong version. The relocation test builds
+a shared library into the bundle's qt/lib, links an executable against it through a relative
+$ORIGIN RUNPATH (exactly what install-desktop.sh guarantees), packs and unpacks the bundle, and
+proves ldd resolves that library from the RUNPATH alone: no copy of it exists anywhere on the
+system the test controls, so a bundle that did not carry the runtime, or an ELF that did not get
+a RUNPATH, would show 'not found'.
 """
 from __future__ import annotations
 
@@ -39,58 +44,70 @@ def test_bundle_script_exists():
 
 @pytest.mark.skipif(not _have_tool("ldd"), reason="ldd is not available")
 def test_bundle_unpacks_and_every_elf_resolves_from_opt_taos():
-    """RED until STEP 2.
+    """RED until STEP 2: the ldd acceptance test the netinst ISO depends on.
 
-    Build a small fake-root bundle the way the job does (a shell binary and an app binary linked
-    against a staged Qt runtime under /opt/taos), pack it with the bundle script, unpack it into a
-    fresh fake root, and assert that every installed ELF resolves every library: ldd must show no
-    'not found' for any file under the unpacked root.
+    Build a fake staged root the way install-desktop.sh does: a shared library under
+    opt/taos/qt/lib and an executable under opt/taos/shell/bin linked against it through the
+    relative RUNPATH $ORIGIN/../../qt/lib (the installer's shell_runpath). Pack it with the
+    bundle script, unpack it into a fresh fake root, and assert:
+
+      * the unpacked tree carries the library and the executable (the bundle is complete);
+      * ldd on every installed ELF shows no 'not found' (nothing is missing from the bundle);
+      * the executable's library resolves from the RUNPATH inside the unpacked root, and the
+        RUNPATH on disk is the relative one (the bundle is relocatable, not build-tree-bound).
+
+    The library is built into the bundle only: no copy of it exists on the system the test
+    controls, so a bundle that dropped the runtime, or an ELF that never got a RUNPATH, would
+    fail with 'not found'.
     """
     if not BUNDLE_SCRIPT.is_file():
         pytest.fail(
             "native/ci/build-native-bundle.sh is missing: the bundle job (STEP 2) has not landed"
         )
+    c = shutil.which("cc") or shutil.which("gcc")
+    if c is None:
+        pytest.skip("no C compiler to build the relocation test")
+    assert c is not None  # narrows str | None -> str for the type checker
 
     with tempfile.TemporaryDirectory(prefix="taos-bundle-test-") as tmp:
         tmp_path = Path(tmp)
-        # a fake staged root with a tiny ELF that has a RUNPATH into /opt/taos (the property the
-        # real installer guarantees): we only need *some* ELF whose resolution we can check.
         src = tmp_path / "src"
-        root = tmp_path / "root"
-        (src / "opt" / "taos" / "shell" / "bin").mkdir(parents=True)
-        (src / "opt" / "taos" / "apps" / "bin").mkdir(parents=True)
-        # a real ELF compiled here, with a RUNPATH relative to itself, copied into the fake root
-        c = shutil.which("cc") or shutil.which("gcc")
-        if c is None:
-            pytest.skip("no C compiler to make a test ELF")
-        assert c is not None
-        elf = tmp_path / "taos-bar"
+        qt_lib = src / "opt" / "taos" / "qt" / "lib"
+        shell_bin = src / "opt" / "taos" / "shell" / "bin"
+        qt_lib.mkdir(parents=True)
+        shell_bin.mkdir(parents=True)
+
+        # a shared library that lives ONLY in the bundle's qt/lib (no system copy); the .so
+        # dev symlink is what -l: needs, the .so.6 soname is what the executable records
+        lib = qt_lib / "libtaostest.so.6"
         subprocess.run(
-            [c, "-x", "c", "-o", str(elf), "-"],
-            input=b"int main(void){return 0;}\n",
+            [c, "-shared", "-fPIC", "-Wl,-soname,libtaostest.so.6", "-o", str(lib), "-x", "c", "-"],
+            input=b"int taostest_answer(void){return 42;}\n",
             check=True,
             cwd=tmp,
         )
-        # give it a RUNPATH relative to itself (what the installer does)
+        (qt_lib / "libtaostest.so").symlink_to("libtaostest.so.6")
+        # an executable linked against it through the installer's relative shell RUNPATH
+        exe = shell_bin / "taos-bar"
         subprocess.run(
             [
-                str(c), "-x", "c", "-o", str(elf), "-Wl,--enable-new-dtags,-rpath,$ORIGIN/../../qt/lib", "-",
+                c, "-o", str(exe), "-x", "c", "-",
+                "-Wl,-rpath,$ORIGIN/../../qt/lib",
+                f"-Wl,-rpath-link,{qt_lib}",
+                f"-L{qt_lib}", "-l:libtaostest.so.6",
             ],
-            input=b"int main(void){return 0;}\n",
+            input=b"int taostest_answer(void);\nint main(void){return taostest_answer()==42?0:1;}\n",
             check=True,
             cwd=tmp,
         )
-        shutil.copy2(elf, src / "opt" / "taos" / "shell" / "bin" / "taos-bar")
-        shutil.copy2(elf, src / "opt" / "taos" / "apps" / "bin" / "taos-dashboard")
 
         # pack it the way the job packs the real bundle
         out_dir = tmp_path / "out"
         out_dir.mkdir()
-        env = dict(os.environ, TAOS_BUNDLE_OUT=str(out_dir))
         subprocess.run(
             ["sh", str(BUNDLE_SCRIPT), "--root", str(src), "--out", str(out_dir)],
             check=True,
-            env=env,
+            env=dict(os.environ),
             cwd=REPO,
         )
         archives = list(out_dir.glob("taos-native-*-amd64.tar.zst"))
@@ -100,18 +117,48 @@ def test_bundle_unpacks_and_every_elf_resolves_from_opt_taos():
         manifest = out_dir / "manifest.tsv"
         assert manifest.is_file(), "the bundle script produced no manifest"
 
-        # unpack into a fresh fake root and ldd-check every ELF
+        # unpack into a fresh fake root and check the tree, then ldd every ELF
         fake = tmp_path / "fake"
         fake.mkdir()
         subprocess.run(["tar", "--zstd", "-xf", str(archives[0]), "-C", str(fake)], check=True)
+
+        packed_lib = fake / "opt" / "taos" / "qt" / "lib" / "libtaostest.so.6"
+        packed_exe = fake / "opt" / "taos" / "shell" / "bin" / "taos-bar"
+        assert packed_lib.is_file(), "the bundle did not carry the qt/lib runtime library"
+        assert packed_exe.is_file(), "the bundle did not carry the shell binary"
+
+        # the RUNPATH on disk is the relative one (relocatable, not build-tree-bound)
+        if _have_tool("readelf"):
+            dyn = subprocess.run(
+                ["readelf", "-d", str(packed_exe)], capture_output=True, text=True, check=True
+            ).stdout
+            assert "RUNPATH" in dyn or "RPATH" in dyn, (
+                "the packed executable has no RUNPATH: it cannot find its libraries when relocated"
+            )
+            assert "$ORIGIN/../../qt/lib" in dyn, (
+                f"the packed executable's RUNPATH is not the relative one the installer sets:\n{dyn}"
+            )
+
         elfs = [p for p in fake.rglob("*") if p.is_file() and _is_elf(p)]
         assert elfs, "the unpacked bundle contains no ELF files"
         missing = []
         for e in elfs:
-            r = subprocess.run(["ldd", str(e)], capture_output=True, text=True)
+            r = subprocess.run(
+                ["ldd", str(e)], capture_output=True, text=True,
+                env={"LD_LIBRARY_PATH": "", "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+            )
             if "not found" in r.stdout + r.stderr:
-                missing.append(str(e.relative_to(fake)))
+                missing.append(f"{e.relative_to(fake)}: {r.stdout.strip() or r.stderr.strip()}")
         assert not missing, f"ELF files with unresolved libraries: {missing}"
+
+        # the library resolves from the RUNPATH inside the unpacked root (self-contained bundle)
+        r = subprocess.run(
+            ["ldd", str(packed_exe)], capture_output=True, text=True,
+            env={"LD_LIBRARY_PATH": "", "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+        )
+        assert "libtaostest.so.6 =>" in r.stdout, (
+            f"the library did not resolve from the bundle's RUNPATH (the bundle is not self-contained):\n{r.stdout}{r.stderr}"
+        )
 
 
 def _is_elf(path: Path) -> bool:
