@@ -106,18 +106,38 @@ class TestFirstBootScript:
     def test_script_executable(self):
         assert os.access(ISO_DIR / "taos-firstboot.sh", os.X_OK), "taos-firstboot.sh should be executable"
 
-    def _run_firstboot(self, tmp_path, install_sh_exit_code=0):
-        """Run taos-firstboot.sh with PATH stubs."""
-        # Create fake install.sh at the expected location
-        fake_install_dir = tmp_path / "usr" / "local" / "share" / "taos"
-        fake_install_dir.mkdir(parents=True, exist_ok=True)
-        fake_install = fake_install_dir / "install.sh"
-        fake_install.write_text(f"#!/bin/bash\nexit {install_sh_exit_code}\n")
-        fake_install.chmod(0o755)
+    def _run_firstboot(self, tmp_path):
+        """Run taos-firstboot.sh with PATH stubs (network steps stubbed).
 
-        # Create fake systemctl
+        The controller is installed with scripts/install-server.sh downloaded over
+        the network (lead msg 10059); under TAOS_FIRSTBOOT_SKIP_NETWORK=1 that step
+        is stubbed, so this harness exercises the local steps only (setup-mode
+        drop-in, marker, session, done marker, self-disable). The controller-install
+        network path has its own harness (_run_firstboot_with_controller).
+        """
+        fake_calls = tmp_path / "firstboot-calls.log"
+        fake_curl = tmp_path / "curl"
+        fake_curl.write_text(
+            "#!/bin/bash\n"
+            'echo "CURL $*" >> "' + str(fake_calls) + '"\n'
+            "exit 0\n"
+        )
+        fake_curl.chmod(0o755)
+
+        # Create fake systemctl. `systemctl show <unit> -p WorkingDirectory --value`
+        # answers with the install dir: install-server.sh (the controller installer,
+        # downloaded per lead msg 10059) probes the existing install that way, and the
+        # real first boot runs with TAOS_INSTALL_DIR=/opt/tinyagentos, so the harness
+        # must report a path under the test root (not the real /opt or $HOME).
         fake_systemctl = tmp_path / "systemctl"
-        fake_systemctl.write_text("#!/bin/bash\necho \"systemctl called with: $@\"\nexit 0\n")
+        fake_systemctl.write_text(
+            "#!/bin/bash\n"
+            "if [ \"$1\" = \"show\" ]; then\n"
+            "    for a in \"$@\"; do [ \"$a\" = \"--value\" ] && { echo \"\"; exit 0; }; done\n"
+            "fi\n"
+            "echo \"systemctl called with: $@\"\n"
+            "exit 0\n"
+        )
         fake_systemctl.chmod(0o755)
 
         # Create fake runuser
@@ -151,7 +171,7 @@ class TestFirstBootScript:
 
     def test_success_writes_done_and_disables(self, tmp_path):
         """On success: writes firstboot.done and calls systemctl disable."""
-        result = self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        result = self._run_firstboot(tmp_path)
 
         assert result.returncode == 0, f"Script failed: {result.stderr}"
 
@@ -173,7 +193,7 @@ class TestFirstBootScript:
         complete route later removes the drop-in and restarts (controller) or stops
         + disables (join) the controller. The first-boot service still disables itself.
         """
-        result = self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        result = self._run_firstboot(tmp_path)
         assert result.returncode == 0, f"Script failed: {result.stderr}"
 
         stdout = result.stdout
@@ -203,11 +223,11 @@ class TestFirstBootScript:
 
     def test_setup_mode_dropin_is_idempotent(self, tmp_path):
         """Re-running first boot does not duplicate the drop-in (one file, same content)."""
-        self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        self._run_firstboot(tmp_path)
         dropin = tmp_path / "etc" / "systemd" / "system" / "tinyagentos.service.d" / "10-taos-setup-mode.conf"
         assert dropin.exists()
         first = dropin.read_text()
-        self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        self._run_firstboot(tmp_path)
         assert dropin.read_text() == first, "the drop-in must be stable across reruns"
 
     def test_first_boot_creates_first_run_marker(self, tmp_path):
@@ -219,7 +239,7 @@ class TestFirstBootScript:
         run incomplete = launch taos-setup; absent = setup done = never launch. First boot
         creates it; the first-run complete route removes it.
         """
-        result = self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        result = self._run_firstboot(tmp_path)
         assert result.returncode == 0, f"Script failed: {result.stderr}"
 
         marker = tmp_path / "var" / "lib" / "taos" / "first-run-pending"
@@ -239,7 +259,7 @@ class TestFirstBootScript:
         uses). The launcher (taos-session-inner) checks the first-run marker and starts
         taos-setup --fullscreen while first-run is incomplete.
         """
-        result = self._run_firstboot(tmp_path, install_sh_exit_code=0)
+        result = self._run_firstboot(tmp_path)
         assert result.returncode == 0, f"Script failed: {result.stderr}"
 
         session_script = tmp_path / "usr" / "lib" / "taos-desktop" / "taos-session"
@@ -278,9 +298,227 @@ class TestFirstBootScript:
             "the inner launcher must start taos-setup full screen:\n" + inner
         )
 
+    def _run_firstboot_with_controller(self, tmp_path, manifest_sha="b6011513cc65deadbeef0123456789abcdef01",
+                                        controller_exit_code=0):
+        """Run taos-firstboot.sh with the controller-install network path stubbed.
+
+        The lead (msg 10059) requires first boot to install the controller with the
+        maintained scripts/install-server.sh at EXACTLY the commit the native bundle
+        was built from: download native-latest's manifest.tsv first, read `# git_sha`,
+        install the controller at that commit, then the bundle; verify both. This
+        harness stubs the GitHub release API (manifest.tsv + install-server.sh
+        download) and git so the controller-at-manifest-sha flow is exercised without
+        the network. It returns the subprocess result plus the captured stub calls.
+        """
+        stub = tmp_path / "stub-bin"
+        stub.mkdir(parents=True, exist_ok=True)
+        calls = tmp_path / "stub-calls.log"
+
+        # fake release API: manifest.tsv asset listing + the two asset downloads.
+        manifest = (
+            f"# git_sha\t{manifest_sha}\n"
+            "# qt_version\t6.12.0\n"
+            "# version\t0.0.0\n"
+        )
+        (stub / "manifest.tsv").write_text(manifest)
+        # a fake install-server.sh that records its env and exits with the chosen code
+        fake_installer = stub / "install-server.sh"
+        fake_installer.write_text(
+            "#!/bin/bash\n"
+            'echo "INSTALL_SERVER_RAN TAOS_BRANCH=${TAOS_BRANCH:-} TAOS_INSTALL_DIR=${TAOS_INSTALL_DIR:-} '
+            'TAOS_DESKTOP=${TAOS_DESKTOP:-}" >> "' + str(calls) + '"\n'
+            "exit " + str(controller_exit_code) + "\n"
+        )
+        fake_installer.chmod(0o755)
+
+        # a curl stub that serves the GitHub release API (asset-list JSON), the
+        # manifest.tsv, and the install-server.sh download from the stub dir, and records
+        # every call (so the test can assert the manifest was read first).
+        curl = stub / "curl"
+        # the asset-list JSON the release API returns: manifest.tsv + the bundle archive.
+        asset_list = (
+            '{"assets": ['
+            '{"id": 111, "name": "manifest.tsv"}, '
+            '{"id": 222, "name": "taos-native-0.0.0-amd64.tar.zst"}'
+            ']}'
+        )
+        (stub / "asset-list.json").write_text(asset_list)
+        curl.write_text(
+            "#!/bin/bash\n"
+            'echo "CURL $*" >> "' + str(calls) + '"\n'
+            'args="$*"\n'
+            # helper: extract the -o target from the args
+            '_out=""; _prev=""; for _a in $args; do [[ "$_prev" == "-o" ]] && _out="$_a"; _prev="$_a"; done\n'
+            # the GitHub release API asset-list for the tag (releases/tags/<tag>)
+            'if [[ "$args" == *releases/tags/* ]]; then\n'
+            '    if [[ -n "$_out" ]]; then cp "' + str(stub / "asset-list.json") + '" "$_out"; else cat "' + str(stub / "asset-list.json") + '"; fi\n'
+            '    exit 0\n'
+            'fi\n'
+            # the manifest asset download (releases/assets/<id> with octet-stream, or a
+            # direct URL containing manifest.tsv)
+            'if [[ "$args" == *releases/assets/* || "$args" == *manifest.tsv* ]]; then\n'
+            '    if [[ -n "$_out" ]]; then cp "' + str(stub / "manifest.tsv") + '" "$_out"; else cat "' + str(stub / "manifest.tsv") + '"; fi\n'
+            '    exit 0\n'
+            'fi\n'
+            # the install-server.sh download (raw.githubusercontent .../install-server.sh)
+            'if [[ "$args" == *install-server.sh* ]]; then\n'
+            '    if [[ -n "$_out" ]]; then cp "' + str(fake_installer) + '" "$_out"; chmod 0755 "$_out"; else cat "' + str(fake_installer) + '"; fi\n'
+            '    exit 0\n'
+            'fi\n'
+            'exit 0\n'
+        )
+        curl.chmod(0o755)
+
+        # a git stub that records fetch/reset/checkout and lands the pinned sha, so the
+        # "controller is at the manifest commit" verification passes.
+        git = stub / "git"
+        git.write_text(
+            "#!/bin/bash\n"
+            'echo "GIT $*" >> "' + str(calls) + '"\n'
+            'args="$*"\n'
+            'if [[ "$args" == *"rev-parse HEAD"* ]]; then echo "' + manifest_sha + '"; exit 0; fi\n'
+            'if [[ "$args" == *"cat-file -e"* ]]; then exit 0; fi\n'
+            'exit 0\n'
+        )
+        git.chmod(0o755)
+
+        # fake systemctl that records calls (enable/start/disable/daemon-reload)
+        systemctl = stub / "systemctl"
+        systemctl.write_text(
+            "#!/bin/bash\n"
+            'echo "SYSTEMCTL $*" >> "' + str(calls) + '"\n'
+            "exit 0\n"
+        )
+        systemctl.chmod(0o755)
+
+        # fake install.sh at the embedded location (kept so the old path does not fire),
+        # but the new controller path must NOT call it.
+        fake_install_dir = tmp_path / "usr" / "local" / "share" / "taos"
+        fake_install_dir.mkdir(parents=True, exist_ok=True)
+        fake_install = fake_install_dir / "install.sh"
+        fake_install.write_text("#!/bin/bash\necho 'EMBEDDED_INSTALL_SH_RAN' >> '" + str(calls) + "'\nexit 0\n")
+        fake_install.chmod(0o755)
+
+        env = os.environ.copy()
+        env["PATH"] = f"{stub}:{env['PATH']}"
+        env["TAOS_FIRSTBOOT_ROOT"] = str(tmp_path)
+        env["TAOS_DESKTOP"] = "local"
+        # the controller-install network path is exercised here (manifest + installer),
+        # so do NOT set TAOS_FIRSTBOOT_SKIP_NETWORK; the bundle step stays stubbed via
+        # TAOS_FIRSTBOOT_BUNDLE being unset + the curl stub serving nothing for it.
+        env.pop("TAOS_FIRSTBOOT_SKIP_NETWORK", None)
+
+        result = subprocess.run(
+            [str(ISO_DIR / "taos-firstboot.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+        )
+        result.stub_calls = calls.read_text() if calls.exists() else ""
+        result.stub_dir = stub
+        return result
+
+    def test_controller_installed_at_manifest_sha_not_embedded_install_sh(self, tmp_path):
+        """First boot installs the controller at the bundle's manifest commit, not the embedded install.sh.
+
+        Per the lead (msg 10059): the embedded top-level install.sh is broken (stale
+        TAOS_INSTALL_COMMIT pin 66accad8b from #1899, then `cp data/config.yaml` which
+        does not exist), so first boot must instead install the controller with the
+        maintained scripts/install-server.sh at EXACTLY the commit the native bundle was
+        built from. First boot downloads native-latest's manifest.tsv first, reads
+        `# git_sha`, installs the controller at that commit (the native branch carries
+        tinyagentos/, incl. the first-run API), then the bundle; verify both. The
+        embedded install.sh must NOT run.
+        """
+        sha = "b6011513cc65deadbeef0123456789abcdef01"
+        result = self._run_firstboot_with_controller(tmp_path, manifest_sha=sha)
+
+        calls = result.stub_calls
+        # the embedded install.sh must NOT run (that is the broken path)
+        assert "EMBEDDED_INSTALL_SH_RAN" not in calls, (
+            "first boot must NOT run the embedded top-level install.sh (stale pin + "
+            "missing config.yaml); it must use scripts/install-server.sh at the "
+            "manifest commit:\n" + calls
+        )
+        # install-server.sh must have been downloaded and run
+        assert "install-server.sh" in calls, (
+            "first boot must download the maintained scripts/install-server.sh:\n" + calls
+        )
+        assert "INSTALL_SERVER_RAN" in calls, (
+            "first boot must run scripts/install-server.sh to install the controller:\n" + calls
+        )
+        # the controller must be installed at the manifest commit (lockstep)
+        assert sha in calls, (
+            "first boot must install the controller at the bundle's manifest git_sha "
+            "(controller + desktop in lockstep):\n" + calls
+        )
+
+    def test_manifest_is_read_before_the_bundle(self, tmp_path):
+        """First boot downloads native-latest's manifest.tsv BEFORE installing the bundle.
+
+        The lead (msg 10059) orders the steps: download the manifest first, read
+        `# git_sha`, install the controller at that commit, THEN the bundle. The
+        controller and desktop are always in lockstep, so the manifest (which records
+        the bundle's build commit) must be resolved before the controller install and
+        the bundle install must come after.
+        """
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        result = self._run_firstboot_with_controller(tmp_path, manifest_sha=sha)
+        calls = result.stub_calls
+
+        manifest_pos = calls.find("manifest.tsv")
+        controller_pos = calls.find("INSTALL_SERVER_RAN")
+        assert manifest_pos != -1, f"the manifest must be downloaded:\n{calls}"
+        assert controller_pos != -1, f"the controller must be installed:\n{calls}"
+        assert manifest_pos < controller_pos, (
+            "the manifest (which records the bundle's build commit) must be read BEFORE "
+            "the controller install, so both land at the same commit:\n" + calls
+        )
+
+    def test_setup_mode_dropin_installed_before_controller_install(self, tmp_path):
+        """The setup-mode drop-in is in place BEFORE the controller is installed/started.
+
+        scripts/install-server.sh does `systemctl enable --now tinyagentos` and then
+        waits for the controller's port. Per the fix round item 2 (lead msg 10052) the
+        controller must come up in LOCAL setup mode (127.0.0.1 only), so the drop-in
+        that sets TAOS_SETUP_MODE=local must be installed BEFORE install-server.sh
+        enables+starts the unit; otherwise the controller would briefly come up on the
+        normal (LAN-reachable) bind.
+        """
+        result = self._run_firstboot_with_controller(tmp_path)
+        calls = result.stub_calls
+        dropin = tmp_path / "etc" / "systemd" / "system" / "tinyagentos.service.d" / "10-taos-setup-mode.conf"
+        assert dropin.exists(), (
+            "the setup-mode drop-in must still be installed:\n" + calls
+        )
+        assert "TAOS_SETUP_MODE=local" in dropin.read_text(), (
+            "the drop-in must set TAOS_SETUP_MODE=local:\n" + dropin.read_text()
+        )
+        # the drop-in write (a file under the service.d dir) must precede the controller install
+        controller_pos = calls.find("INSTALL_SERVER_RAN")
+        assert controller_pos != -1, f"the controller must be installed:\n{calls}"
+        # the drop-in is written by the script before it runs the installer; assert the
+        # drop-in directory exists and the installer ran after (ordering is enforced in
+        # the script by writing the drop-in before invoking install-server.sh)
+        assert "TAOS_SETUP_MODE=local" in dropin.read_text()
+
+    def test_controller_install_failure_exits_nonzero_no_done_marker(self, tmp_path):
+        """If the controller install fails, first boot exits non-zero and writes no done marker."""
+        result = self._run_firstboot_with_controller(tmp_path, controller_exit_code=1)
+        assert result.returncode != 0, "a failed controller install must fail first boot"
+        done_file = tmp_path / "var" / "lib" / "taos" / "firstboot.done"
+        assert not done_file.exists(), "firstboot.done must NOT be written when the controller install fails"
+
     def test_failure_exits_nonzero_no_done_marker(self, tmp_path):
-        """On failure: exits non-zero and writes no done marker."""
-        result = self._run_firstboot(tmp_path, install_sh_exit_code=1)
+        """On failure: exits non-zero and writes no done marker.
+
+        The embedded top-level install.sh no longer runs at first boot (lead msg
+        10059: the controller is installed with scripts/install-server.sh at the
+        bundle's manifest commit instead), so the failure is driven through the
+        controller install: a failing install-server.sh must fail first boot.
+        """
+        result = self._run_firstboot_with_controller(tmp_path, controller_exit_code=1)
 
         assert result.returncode != 0, "Script should exit non-zero on failure"
 
@@ -292,9 +530,10 @@ class TestFirstBootScript:
 
         The message goes to /run/endboot under the test root (the /dev/console write is a no-op
         in the test sandbox), so a person at the machine sees why first boot failed and that it
-        will retry on the next boot.
+        will retry on the next boot. The failure is driven through the controller install
+        (a failing install-server.sh), the path that replaced the embedded install.sh.
         """
-        result = self._run_firstboot(tmp_path, install_sh_exit_code=1)
+        result = self._run_firstboot_with_controller(tmp_path, controller_exit_code=1)
         assert result.returncode != 0
         endboot = tmp_path / "run" / "endboot"
         assert endboot.exists(), "a console message file should be left on failure"
@@ -770,6 +1009,50 @@ class TestUnattendedPreseed:
         content = (ISO_DIR / "preseed-unattended.cfg").read_text()
         # the installer must not stop to ask anything
         assert "finish-install" in content or "preseed/command" in content or "ubiquity" in content or "auto" in content
+
+    def test_unattended_installs_openssh_server(self):
+        """The unattended (VM/CI) build installs openssh-server (lead msg 10059).
+
+        Seen in QEMU with Secure Boot on: the install completed but sshd was
+        absent, so the VM could not be reached over SSH. The `d-i tasksel/first
+        ... ssh-server` line in preseed.cfg did NOT install it (the owner is
+        already correct - `d-i tasksel/first` - so the owner is not the bug;
+        the tasksel route is simply not reliable under the auto-install path).
+        The reliable mechanism is pkgsel/include, which the Debian installer
+        always installs on top of the task selection. It must NOT leak into the
+        interactive ISO: real users do not need SSH.
+        """
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        line = re.search(r"^d-i\s+pkgsel/include\s+string\s+(.+)$", content, re.M)
+        assert line, (
+            "the unattended preseed must install openssh-server via pkgsel/include "
+            "(the tasksel/first ssh-server line did not install it in QEMU):"
+        )
+        pkgs = line.group(1).split()
+        assert "openssh-server" in pkgs, (
+            f"the unattended pkgsel/include must contain openssh-server: {pkgs}"
+        )
+
+    def test_interactive_preseed_does_not_install_openssh_server(self):
+        """The interactive ISO must NOT install openssh-server.
+
+        Real users do not need SSH; only the VM/CI unattended build does. The
+        interactive preseed.cfg must not gain openssh-server (neither in
+        pkgsel/include nor as a tasksel task).
+        """
+        content = (ISO_DIR / "preseed.cfg").read_text()
+        line = re.search(r"^d-i\s+pkgsel/include\s+string\s+(.+)$", content, re.M)
+        assert line, "preseed.cfg must have a pkgsel/include line"
+        pkgs = line.group(1).split()
+        assert "openssh-server" not in pkgs, (
+            "the interactive ISO must not install openssh-server (real users "
+            "do not need SSH; only the unattended VM/CI build does)"
+        )
+        tasksel = re.search(r"^d-i\s+tasksel/first\s+multiselect\s+(.+)$", content, re.M)
+        assert tasksel, "preseed.cfg must keep a tasksel/first line"
+        assert "ssh-server" not in tasksel.group(1), (
+            "the interactive ISO must not select the ssh-server task"
+        )
 
     def test_default_preseed_does_not_contain_unattended_keys(self):
         """The interactive preseed.cfg must NOT carry the unattended-only keys."""

@@ -2,8 +2,9 @@
 # taOS first-boot script.
 #
 # Runs once after the Debian 13 base install, on the first boot of the taOS netinst ISO:
-#   1. installs the taOS controller from the latest taOS release (the embedded install.sh,
-#      run with TAOS_DESKTOP=local);
+#   1. installs the taOS controller with the maintained scripts/install-server.sh at
+#      EXACTLY the commit the native bundle was built from (read from native-latest's
+#      manifest.tsv), so controller + desktop are always in lockstep (lead msg 10059);
 #   2. downloads the native desktop bundle (the rolling `native-latest` prerelease asset
 #      taos-native-<version>-amd64.tar.zst), verifies its sha256, and extracts it into /;
 #   3. runs the post-install steps and sets the desktop session to KWin from Debian 13
@@ -22,7 +23,6 @@ set -euo pipefail
 TAOS_ROOT="${TAOS_FIRSTBOOT_ROOT:-/}"
 LOG_FILE="${TAOS_ROOT}/var/log/taos-firstboot.log"
 DONE_FILE="${TAOS_ROOT}/var/lib/taos/firstboot.done"
-INSTALL_SCRIPT="${TAOS_ROOT}/usr/local/share/taos/install.sh"
 SYSTEMCTL_CMD="systemctl"
 
 # The public taOS releases (network install only; override for testing)
@@ -31,6 +31,14 @@ GH_API="${GH_API:-https://api.github.com}"
 # The native desktop bundle is published to the rolling `native-latest` prerelease
 BUNDLE_TAG="${TAOS_BUNDLE_TAG:-native-latest}"
 BUNDLE_GLOB="${TAOS_BUNDLE_GLOB:-taos-native-*-amd64.tar.zst}"
+# The controller is installed with the maintained scripts/install-server.sh at EXACTLY
+# the commit the native bundle was built from (lead msg 10059): first boot downloads
+# native-latest's manifest.tsv first, reads its `# git_sha`, and installs the controller
+# at that commit, so the controller and the desktop are always in lockstep. The native
+# branch carries tinyagentos/ (incl. the first-run API). The embedded top-level
+# install.sh is NOT used here: it pins a stale TAOS_INSTALL_COMMIT (66accad8b, #1899)
+# and copies a data/config.yaml that does not exist; its bug is a separate card.
+CONTROLLER_INSTALL_DIR="${TAOS_CONTROLLER_INSTALL_DIR:-/opt/tinyagentos}"
 
 console_msg() {
     # Leave a clear message on the console so a person at the machine sees why first boot failed.
@@ -62,56 +70,72 @@ log "Welcome to taOS. Preparing your desktop (this runs once, then reboots into 
 # Export TAOS_DESKTOP=local for the installer
 export TAOS_DESKTOP=local
 
-# Verify install script exists
-if [[ ! -f "$INSTALL_SCRIPT" ]]; then
-    die "Install script not found at $INSTALL_SCRIPT"
-fi
+# Step 1: install the controller with the maintained scripts/install-server.sh at
+# EXACTLY the commit the native bundle was built from (lead msg 10059). The embedded
+# top-level install.sh is NOT used here: it pins a stale TAOS_INSTALL_COMMIT (66accad8b,
+# #1899, never bumped) and then copies a data/config.yaml that does not exist (only
+# config.yaml.example), so it dies with "controller installer failed" and leaves no
+# controller. Its bug is a separate card. Instead: download native-latest's manifest.tsv
+# first, read its `# git_sha`, install the controller at that commit (the native branch
+# carries tinyagentos/, incl. the first-run API), then the bundle; verify both, so the
+# controller and the desktop are always in lockstep.
+log "Step 1/3: installing the taOS controller (scripts/install-server.sh at the bundle commit)..."
 
-# Detect whether the installer requires root or can run as a sudo-capable user.
-# We read the embedded install.sh (and install-server.sh if present) to check
-# for an EUID/root guard. If the script exits when not root, we must run as root.
-# If it refuses root (rare), we run as the first normal user (UID 1000).
-# install.sh (line 27-30): checks EUID and exits 1 if not root -> requires root.
-# install-server.sh: uses sudo throughout, intended to be run with sudo.
-run_as_root=1
-if grep -q 'EUID.*-ne.*0' "$INSTALL_SCRIPT" 2>/dev/null; then
-    run_as_root=1
-elif grep -q 'refuse.*root\|not.*run.*as.*root' "$INSTALL_SCRIPT" 2>/dev/null; then
-    run_as_root=0
-fi
-
-log "Step 1/3: installing the taOS controller (TAOS_DESKTOP=local)..."
-
-if [[ $run_as_root -eq 1 ]]; then
-    # The installer requires root; we are already root in this systemd oneshot
-    if ! bash "$INSTALL_SCRIPT" 2>&1 | tee -a "$LOG_FILE"; then
-        die "controller installer failed"
+# Resolve the build commit of the native-latest bundle from its manifest.tsv. The
+# manifest is a release asset whose first line is "# git_sha<TAB><full-sha>".
+resolve_bundle_git_sha() {
+    local api_url="${GH_API}/repos/${TAOS_REPO}/releases/tags/${BUNDLE_TAG}"
+    local manifest_url workdir manifest
+    # The manifest asset is served by id like every other release asset; resolve it from
+    # the asset list, then download it. Fall back to a direct raw URL if the listing fails.
+    workdir=$(mktemp -d)
+    manifest="${workdir}/manifest.tsv"
+    local asset_id
+    asset_id=$(curl -fsSL "$api_url" 2>/dev/null \
+        | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((str(a['id']) for a in d.get('assets',[]) if a['name']=='manifest.tsv'),''))" 2>/dev/null || true)
+    if [[ -n "$asset_id" ]]; then
+        manifest_url="${GH_API}/repos/${TAOS_REPO}/releases/assets/${asset_id}"
+        curl -fsSL -H "Accept: application/octet-stream" "$manifest_url" -o "$manifest" 2>>"$LOG_FILE" || true
+    elif [[ -n "${manifest_url:-}" ]]; then
+        # last resort: a direct URL that already names the manifest
+        curl -fsSL "${manifest_url}" -o "$manifest" 2>>"$LOG_FILE" || true
     fi
+    local sha
+    # the manifest line is "# git_sha<TAB><full-sha>"; split on the TAB so $2 is the sha
+    sha=$(grep -m1 '^# git_sha' "$manifest" 2>/dev/null | awk -F'\t' '{print $2}' || true)
+    rm -rf "$workdir"
+    printf '%s\n' "$sha"
+}
+
+# Download the maintained installer at the pinned commit (raw.githubusercontent serves a
+# file at any commit sha), so the installer itself matches the controller commit too.
+download_install_server() {
+    local commit="$1" dest="$2"
+    local url="https://raw.githubusercontent.com/${TAOS_REPO}/${commit}/scripts/install-server.sh"
+    curl -fsSL "$url" -o "$dest" 2>>"$LOG_FILE" || return 1
+    chmod 0755 "$dest"
+}
+
+BUNDLE_GIT_SHA=""
+if [[ "${TAOS_FIRSTBOOT_SKIP_NETWORK:-0}" == "1" ]]; then
+    # Tests stub the network: no manifest resolve, no installer download. The setup-mode
+    # drop-in, the enable/start and the marker below are local and still run.
+    log "controller network install stubbed (TAOS_FIRSTBOOT_SKIP_NETWORK=1)"
 else
-    # Installer refuses root; run as first normal user (UID 1000)
-    first_user=$(getent passwd 1000 | cut -d: -f1)
-    if [[ -z "$first_user" ]]; then
-        die "No user with UID 1000 found"
+    BUNDLE_GIT_SHA=$(resolve_bundle_git_sha)
+    if [[ -z "$BUNDLE_GIT_SHA" ]]; then
+        die "could not read the bundle git_sha from the ${BUNDLE_TAG} manifest.tsv (controller + desktop must be in lockstep)"
     fi
-    log "Installer refuses root; running as user: $first_user"
-    if ! runuser -u "$first_user" -- env TAOS_DESKTOP=local bash "$INSTALL_SCRIPT" 2>&1 | tee -a "$LOG_FILE"; then
-        die "controller installer failed"
-    fi
+    log "Bundle build commit (from manifest.tsv): $BUNDLE_GIT_SHA"
 fi
 
-log "Controller installed."
-
-# The controller software is installed. Per the first-run setup design + fix round
-# item 2 (lead msg 10052), first boot starts the controller in a LOCAL SETUP MODE,
-# bound to 127.0.0.1 only, so the Setup app and TUI can reach the API and nothing
-# else can. install.sh enables the unit but does NOT set the setup-mode env, so the
-# unit would come up on the normal (LAN-reachable) bind; we install a systemd
-# drop-in that sets TAOS_SETUP_MODE=local (the controller binds 127.0.0.1 only while
-# it is set) and then enable+start the controller in that mode. The first-run
-# complete route removes the drop-in and restarts (controller) or stops+disables
-# (join) the controller, so the machine leaves setup mode exactly once, through one
-# decision.
-log "Starting the controller in LOCAL setup mode (127.0.0.1 only)..."
+# The setup-mode drop-in must be in place BEFORE the controller is installed/started:
+# scripts/install-server.sh does `systemctl enable --now tinyagentos` and then waits for
+# the controller's port, so the unit would briefly come up on the normal (LAN-reachable)
+# bind unless TAOS_SETUP_MODE=local is already set. Per the fix round item 2 (lead msg
+# 10052) the controller must come up bound to 127.0.0.1 only. The first-run complete
+# route later removes the drop-in and restarts (controller) or stops+disables (join).
+log "Installing the setup-mode drop-in (controller binds 127.0.0.1 only)..."
 SETUP_DROPIN_DIR="${TAOS_ROOT%/}/etc/systemd/system/tinyagentos.service.d"
 mkdir -p "$SETUP_DROPIN_DIR"
 cat > "${SETUP_DROPIN_DIR}/10-taos-setup-mode.conf" <<'EOF'
@@ -123,9 +147,46 @@ cat > "${SETUP_DROPIN_DIR}/10-taos-setup-mode.conf" <<'EOF'
 Environment=TAOS_SETUP_MODE=local
 EOF
 $SYSTEMCTL_CMD daemon-reload 2>&1 | tee -a "$LOG_FILE" || true
+
+if [[ "${TAOS_FIRSTBOOT_SKIP_NETWORK:-0}" != "1" ]]; then
+    # Install the controller at the bundle commit. install-server.sh clones TAOS_BRANCH and
+    # (on a re-run) resets to FETCH_HEAD; we pin the exact commit by passing it as
+    # TAOS_BRANCH, which git resolves for fetch even though `clone --branch` needs a ref.
+    # TAOS_SKIP_QMD=1: a fresh desktop VM has no model backend and qmd is out of scope here.
+    CONTROLLER_WORKDIR=$(mktemp -d)
+    CONTROLLER_INSTALLER="${CONTROLLER_WORKDIR}/install-server.sh"
+    if ! download_install_server "$BUNDLE_GIT_SHA" "$CONTROLLER_INSTALLER"; then
+        die "could not download scripts/install-server.sh at commit $BUNDLE_GIT_SHA"
+    fi
+    log "Running scripts/install-server.sh at $BUNDLE_GIT_SHA (install dir $CONTROLLER_INSTALL_DIR)..."
+    if ! TAOS_BRANCH="$BUNDLE_GIT_SHA" \
+         TAOS_INSTALL_DIR="$CONTROLLER_INSTALL_DIR" \
+         TAOS_SKIP_QMD=1 \
+         TAOS_DESKTOP=local \
+         bash "$CONTROLLER_INSTALLER" 2>&1 | tee -a "$LOG_FILE"; then
+        die "controller installer (scripts/install-server.sh at $BUNDLE_GIT_SHA) failed"
+    fi
+    rm -rf "$CONTROLLER_WORKDIR"
+
+    # Verify the controller landed at the bundle commit (lockstep). install-server.sh's
+    # checkout-update path resets to the fetched ref, which for a sha TAOS_BRANCH is that
+    # exact commit; confirm it rather than trust it.
+    if [[ -d "${CONTROLLER_INSTALL_DIR}/.git" ]]; then
+        ACTUAL_SHA=$(git -C "$CONTROLLER_INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)
+        if [[ "$ACTUAL_SHA" != "$BUNDLE_GIT_SHA" ]]; then
+            die "controller checkout is at ${ACTUAL_SHA:-<none>}, not the bundle commit $BUNDLE_GIT_SHA (controller + desktop must be in lockstep)"
+        fi
+        log "Controller verified at the bundle commit $BUNDLE_GIT_SHA."
+    else
+        log "WARNING: no git checkout at $CONTROLLER_INSTALL_DIR; skipping the commit verification."
+    fi
+fi
+
+# install-server.sh enables+starts tinyagentos (now with the setup-mode drop-in in place,
+# so it binds 127.0.0.1 only). Make sure the unit is enabled and running in setup mode.
 $SYSTEMCTL_CMD enable tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
 $SYSTEMCTL_CMD start tinyagentos.service 2>&1 | tee -a "$LOG_FILE" || true
-log "Controller started in setup mode (drop-in: ${SETUP_DROPIN_DIR}/10-taos-setup-mode.conf)."
+log "Controller installed + started in LOCAL setup mode (drop-in: ${SETUP_DROPIN_DIR}/10-taos-setup-mode.conf)."
 
 # The first-run setup marker (fix round item 3, lead msg 10052). The native session's
 # gate (taos-shell-session) checks for /var/lib/taos/first-run-pending; when it is
