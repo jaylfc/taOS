@@ -1200,7 +1200,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # endpoints, cluster heartbeat). Without this, a cached old client
         # could bypass onboarding by hitting an /api endpoint that the
         # not-configured branch used to allow through unconditionally.
-        #
         # Exempt paths do not require auth, but if a valid session cookie is
         # present we preserve the caller's identity so route handlers can serve
         # a reduced view to unauthenticated callers and the full view to
@@ -1217,11 +1216,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         user_record.get("is_admin") if user_record else False
                     )
                     request.state.via = "session"
-                    # Cookie-only session validation memo (tsk-ykecy4 r3 defect 1):
-                    # verify_csrf() reuses ONLY this marker, never the generic
-                    # user_id, so bearer/local-token auth (which also sets user_id)
-                    # is never mistaken for a validated cookie session.
-                    request.state.session_validated = True
+                    request.state.session_validated = True  # cookie-only memo for verify_csrf
                     return await call_next(request)
             # taOS #3227: on exempt GET paths, a valid bearer token also
             # authenticates the caller. Headless integrations (local token,
@@ -1596,7 +1591,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         # 4) Session cookie
-        # Check session cookie
         token = request.cookies.get("taos_session")
         if token:
             user_agent = request.headers.get("user-agent", "")
@@ -1608,9 +1602,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     user_record.get("is_admin") if user_record else False
                 )
                 request.state.via = "session"
-                # Cookie-only session validation memo (tsk-ykecy4 r3 defect 1):
-                # verify_csrf() reuses ONLY this marker, never the generic user_id.
-                request.state.session_validated = True
+                request.state.session_validated = True  # cookie-only memo for verify_csrf
                 return await call_next(request)
 
         # First boot: no user yet. Browsers go to the desktop, whose OOBE
