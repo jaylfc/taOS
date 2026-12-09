@@ -115,6 +115,11 @@ def get_host_id() -> Optional[str]:
     return (_load() or {}).get("host_id") or None
 
 
+def get_account_id() -> Optional[str]:
+    """The taos.my account id this host is joined to, or None."""
+    return (_load() or {}).get("account_id") or None
+
+
 def has_mesh_credentials() -> bool:
     """True once this host has joined an account mesh (a controller token exists)."""
     return get_controller_token() is not None
