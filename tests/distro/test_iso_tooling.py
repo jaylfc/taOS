@@ -579,6 +579,12 @@ class TestUnattendedPreseed:
         assert "partman-auto/init_automatically_partition" in content or "guided" in content
         assert "partman-basicfilesystems" in content or "partman-commit" in content or "partman-lvm" in content
 
+    def test_unattended_answers_the_target_keyboard_variant(self):
+        """After the base system is installed, keyboard-configuration asks for a
+        layout variant; unanswered, the install waits forever (seen in QEMU)."""
+        content = (ISO_DIR / "preseed-unattended.cfg").read_text()
+        assert re.search(r"^d-i\s+keyboard-configuration/variant\s+select\s+English \(US\)\s*$", content, re.M)
+
     def test_unattended_partitions_whichever_disk_is_first(self):
         """The first disk is found at install time, never hardcoded.
 
