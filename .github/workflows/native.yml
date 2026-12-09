@@ -101,6 +101,8 @@ jobs:
           native/kwin/tests/test_static_check.sh
       - name: Desktop installer on KWin (fake root)
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf
           native/tests/check-install-desktop.sh
           sh native/shell/notifyd/tests/check-installer-notifyd.sh
       - name: "Session package (real dpkg into a private root: fresh, upgrade from sway, hand-restored)"
@@ -225,7 +227,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config ccache curl \
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config ccache curl patchelf \
             libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
             libdbus-1-dev libfontconfig1-dev libfreetype-dev libpulse-dev libgl1 libegl1 libxkbcommon0 libfontconfig1 \
             libzim-dev zlib1g-dev
@@ -303,7 +305,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config ccache \
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config ccache patchelf \
             libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
             libdbus-1-dev libfontconfig1-dev libfreetype-dev libpulse-dev libgl1 libegl1 libxkbcommon0 libfontconfig1 \
             libzim-dev zlib1g-dev zstd
