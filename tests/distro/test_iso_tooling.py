@@ -59,6 +59,23 @@ class TestPreseedCfg:
         assert "taos-firstboot.service" in content, "late_command should reference taos-firstboot.service"
         assert "systemctl enable" in content, "late_command should enable the service"
 
+    def test_pkgsel_includes_kwin_session_pieces(self):
+        """pkgsel/include must carry the KWin Wayland session pieces (no full KDE desktop).
+
+        The taOS desktop runs on KWin from Debian 13: the preseed installs kwin-wayland and the
+        minimal KDE session pieces, not the full KDE desktop task (tasksel stays standard + ssh).
+        """
+        content = (ISO_DIR / "preseed.cfg").read_text()
+        pkgsel_lines = [line for line in content.splitlines() if "pkgsel/include" in line]
+        assert pkgsel_lines, "pkgsel/include line should exist"
+        pkgsel_line = pkgsel_lines[0]
+        assert "kwin-wayland" in pkgsel_line, "pkgsel/include should install kwin-wayland (the taOS desktop compositor)"
+        # the full KDE desktop task must NOT be selected (tasksel stays standard + ssh-server)
+        tasksel_lines = [line for line in content.splitlines() if "tasksel/first" in line]
+        assert tasksel_lines, "tasksel/first line should exist"
+        for line in tasksel_lines:
+            assert "kde" not in line.lower(), f"tasksel must not select the full KDE desktop: {line}"
+
 
 class TestFirstBootService:
     """Tests for taos-firstboot.service."""
@@ -118,6 +135,9 @@ class TestFirstBootScript:
         env["PATH"] = f"{tmp_path}:{env['PATH']}"
         env["TAOS_FIRSTBOOT_ROOT"] = str(tmp_path)
         env["TAOS_DESKTOP"] = "local"
+        # the network steps (release lookup, bundle download, KWin session write) are stubbed:
+        # the test exercises the controller-install path, not the live GitHub API
+        env["TAOS_FIRSTBOOT_SKIP_NETWORK"] = "1"
 
         # Run the script
         result = subprocess.run(
@@ -150,6 +170,102 @@ class TestFirstBootScript:
         done_file = tmp_path / "var" / "lib" / "taos" / "firstboot.done"
         assert not done_file.exists(), "firstboot.done should NOT be created on failure"
 
+    def test_failure_leaves_console_message(self, tmp_path):
+        """On failure the script leaves a clear message for a person at the machine.
+
+        The message goes to /run/endboot under the test root (the /dev/console write is a no-op
+        in the test sandbox), so a person at the machine sees why first boot failed and that it
+        will retry on the next boot.
+        """
+        result = self._run_firstboot(tmp_path, install_sh_exit_code=1)
+        assert result.returncode != 0
+        endboot = tmp_path / "run" / "endboot"
+        assert endboot.exists(), "a console message file should be left on failure"
+        text = endboot.read_text()
+        assert "taOS first boot failed" in text, f"console message should say the boot failed: {text}"
+        assert "retry" in text.lower(), f"console message should mention the retry: {text}"
+
+    def test_local_bundle_is_verified_and_extracted(self, tmp_path):
+        """With TAOS_FIRSTBOOT_BUNDLE set, the script verifies the sha256 and extracts into the root.
+
+        This exercises the native-latest install path without the network: a pre-downloaded
+        archive + .sha256 pair is verified and unpacked into the test root, landing /opt/taos.
+        """
+        # build a small fake bundle: /opt/taos/opt/taos/shell/bin/taos-bar, packed as tar.zst
+        # (tar --zstd, not tarfile: this Python's tarfile has no zstd compression)
+        import hashlib
+        import subprocess as _sp
+        src = tmp_path / "bundle-src"
+        (src / "opt" / "taos" / "shell" / "bin").mkdir(parents=True)
+        (src / "opt" / "taos" / "shell" / "bin" / "taos-bar").write_text("#!/bin/sh\nexit 0\n")
+        archive = tmp_path / "taos-native-0.0.0-amd64.tar.zst"
+        _sp.run(["tar", "--zstd", "-cf", str(archive), "-C", str(src), "opt"], check=True)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (tmp_path / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n")
+
+        env = os.environ.copy()
+        env["PATH"] = f"{tmp_path}:{os.environ['PATH']}"
+        env["TAOS_FIRSTBOOT_ROOT"] = str(tmp_path)
+        env["TAOS_DESKTOP"] = "local"
+        env["TAOS_FIRSTBOOT_SKIP_NETWORK"] = "1"
+        env["TAOS_FIRSTBOOT_BUNDLE"] = str(archive)
+        # stub install.sh so the controller step succeeds
+        install_dir = tmp_path / "usr" / "local" / "share" / "taos"
+        install_dir.mkdir(parents=True, exist_ok=True)
+        fake_install = install_dir / "install.sh"
+        fake_install.write_text("#!/bin/bash\nexit 0\n")
+        fake_install.chmod(0o755)
+        fake_systemctl = tmp_path / "systemctl"
+        fake_systemctl.write_text("#!/bin/bash\nexit 0\n")
+        fake_systemctl.chmod(0o755)
+
+        result = subprocess.run(
+            [str(ISO_DIR / "taos-firstboot.sh")],
+            env=env, capture_output=True, text=True, cwd=tmp_path,
+        )
+        assert result.returncode == 0, f"script failed: {result.stderr}"
+        # the bundle's /opt/taos landed in the test root
+        assert (tmp_path / "opt" / "taos" / "shell" / "bin" / "taos-bar").exists(), (
+            "the bundle's /opt/taos should be extracted into the root"
+        )
+
+    def test_bad_sha256_aborts_without_done_marker(self, tmp_path):
+        """A corrupt bundle (sha256 mismatch) aborts first boot and writes no done marker."""
+        import hashlib
+        import subprocess as _sp
+        src = tmp_path / "bundle-src"
+        (src / "opt" / "taos" / "shell" / "bin").mkdir(parents=True)
+        (src / "opt" / "taos" / "shell" / "bin" / "taos-bar").write_text("#!/bin/sh\nexit 0\n")
+        archive = tmp_path / "taos-native-0.0.0-amd64.tar.zst"
+        _sp.run(["tar", "--zstd", "-cf", str(archive), "-C", str(src), "opt"], check=True)
+        # a WRONG sha256
+        (tmp_path / (archive.name + ".sha256")).write_text(
+            "0" * 64 + f"  {archive.name}\n"
+        )
+
+        env = os.environ.copy()
+        env["PATH"] = f"{tmp_path}:{os.environ['PATH']}"
+        env["TAOS_FIRSTBOOT_ROOT"] = str(tmp_path)
+        env["TAOS_DESKTOP"] = "local"
+        env["TAOS_FIRSTBOOT_SKIP_NETWORK"] = "1"
+        env["TAOS_FIRSTBOOT_BUNDLE"] = str(archive)
+        install_dir = tmp_path / "usr" / "local" / "share" / "taos"
+        install_dir.mkdir(parents=True, exist_ok=True)
+        fake_install = install_dir / "install.sh"
+        fake_install.write_text("#!/bin/bash\nexit 0\n")
+        fake_install.chmod(0o755)
+        fake_systemctl = tmp_path / "systemctl"
+        fake_systemctl.write_text("#!/bin/bash\nexit 0\n")
+        fake_systemctl.chmod(0o755)
+
+        result = subprocess.run(
+            [str(ISO_DIR / "taos-firstboot.sh")],
+            env=env, capture_output=True, text=True, cwd=tmp_path,
+        )
+        assert result.returncode != 0, "a sha256 mismatch must abort first boot"
+        done_file = tmp_path / "var" / "lib" / "taos" / "firstboot.done"
+        assert not done_file.exists(), "no done marker on a failed bundle verify"
+
 
 class TestBuildIsoScript:
     """Tests for build-iso.sh."""
@@ -169,19 +285,148 @@ class TestBuildIsoScript:
         )
         assert result.returncode == 0, f"bash -n failed: {result.stderr}"
 
-    def test_exits_2_when_xorriso_missing(self):
-        """With xorriso absent from PATH, exits 2 and names xorriso."""
+    def test_exits_2_when_xorriso_missing(self, tmp_path):
+        """With xorriso absent from PATH, exits 2 and names xorriso.
+
+        The PATH must really lack xorriso: an empty temp dir on PATH (plus the coreutils the
+        script needs to run) simulates "xorriso not installed". Setting PATH=/usr/bin:/bin does
+        NOT, because on a machine where xorriso is installed in /usr/bin the check passes and the
+        script runs --help and exits 0 instead of 2.
+        """
+        # an empty dir on PATH: xorriso (and cpio, gzip) are not findable through it
+        empty = tmp_path / "empty-bin"
+        empty.mkdir()
+        # the script needs a shell and a few coreutils to even reach the xorriso check; link only
+        # those, never xorriso/cpio/gzip, so the check_tool xorriso branch is the one that fires
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        for tool in ("sh", "bash", "dirname", "pwd", "command", "cat", "exit", "echo"):
+            real = shutil.which(tool)
+            if real:
+                (bindir / tool).symlink_to(real)
         env = os.environ.copy()
-        # Remove xorriso from PATH by using a minimal PATH
-        env["PATH"] = "/usr/bin:/bin"
+        env["PATH"] = f"{bindir}:{empty}"
         result = subprocess.run(
             [str(ISO_DIR / "build-iso.sh"), "--help"],
             env=env,
             capture_output=True,
             text=True,
         )
-        assert result.returncode == 2, f"Expected exit code 2, got {result.returncode}"
+        assert result.returncode == 2, f"Expected exit code 2, got {result.returncode}: {result.stderr}"
         assert "xorriso" in result.stderr.lower(), f"Error message should mention xorriso: {result.stderr}"
+
+    def test_output_iso_has_el_torito_boot_catalog_and_efi_image(self, tmp_path):
+        """The remastered ISO must boot: an El Torito boot catalog and an EFI boot image.
+
+        RED until BLOCKER 1 is fixed: build-iso.sh used `-map <tree> / -boot_image any replay`,
+        and with the map first xorriso discards the old session's boot image, so the output ISO
+        has no El Torito catalog and cannot boot. This test builds a fake netinst WITH a BIOS boot
+        image and an EFI/UEFI boot image, remasters it, and checks the output keeps both: an El
+        Torito boot record, a BIOS boot image, and a UEFI/EFI boot image (the Debian netinst ships
+        one). It also checks the taOS files (/taos/install.sh) and the injected preseed land.
+        """
+        if not shutil.which("xorriso"):
+            pytest.skip("xorriso not installed")
+
+        # a fake netinst tree with a BIOS boot image and an EFI boot image
+        tree = tmp_path / "tree"
+        (tree / "install.amd").mkdir(parents=True)
+        (tree / "efi" / "boot").mkdir(parents=True)
+        empty_cpio = tmp_path / "empty.cpio"
+        subprocess.run(["cpio", "-H", "newc", "-o", "-F", str(empty_cpio)], input=b"", check=True)
+        subprocess.run(["gzip", "-c", str(empty_cpio)], stdout=open(tree / "install.amd" / "initrd.gz", "wb"), check=True)
+        (tree / "md5sum.txt").write_text("")
+        (tree / "boot.bin").write_bytes(b"\x7fELF fake bios boot image\n")
+        (tree / "efi" / "boot" / "bootx64.efi").write_bytes(b"\x7fELF fake efi boot image\n")
+
+        fake_iso = tmp_path / "fake-netinst.iso"
+        # no -boot-info-table: with an -eltorito-alt-boot UEFI image the info table cannot be
+        # written for the second image and xorriso returns a MISHAP (exit 32) even though the ISO
+        # is valid; the Debian netinst's real catalog is what build-iso.sh replays, and this fake
+        # only needs a BIOS image and a UEFI image to prove the replay carries both.
+        subprocess.run([
+            "xorriso", "-as", "mkisofs", "-o", str(fake_iso),
+            "-b", "boot.bin", "-c", "boot.cat", "-no-emul-boot", "-boot-load-size", "4",
+            "-eltorito-alt-boot", "-e", "efi/boot/bootx64.efi", "-no-emul-boot",
+            "-r", "-J", str(tree),
+        ], check=True, capture_output=True)
+
+        out_iso = tmp_path / "taos-amd64.iso"
+        result = subprocess.run([
+            str(ISO_DIR / "build-iso.sh"),
+            "--netinst", str(fake_iso), "--out", str(out_iso),
+        ], capture_output=True, text=True)
+        assert result.returncode == 0, f"build-iso.sh failed: {result.stderr}"
+
+        # the output must carry an El Torito boot record, a BIOS image and a UEFI/EFI image.
+        # xorriso splits the report: "Boot record" goes to stderr, the catalog and boot images to
+        # stdout, so capture both or the boot-record line is missed.
+        proc = subprocess.run(
+            ["xorriso", "-indev", str(out_iso), "-report_el_torito", "plain"],
+            capture_output=True, text=True,
+        )
+        report = proc.stdout + proc.stderr
+        assert "Boot record  : El Torito" in report, (
+            f"the output ISO has no El Torito boot catalog (it would not boot):\n{report}"
+        )
+        assert "El Torito boot img" in report, f"the output ISO has no boot image:\n{report}"
+        assert "BIOS" in report, f"the output ISO has no BIOS boot image:\n{report}"
+        assert "UEFI" in report, f"the output ISO has no UEFI/EFI boot image:\n{report}"
+
+        # the taOS files and the injected preseed must land
+        extract_dir = tmp_path / "extract"
+        extract_dir.mkdir()
+        subprocess.run([
+            "xorriso", "-osirrox", "on", "-indev", str(out_iso), "-extract", "/", str(extract_dir),
+        ], check=True, capture_output=True)
+        assert (extract_dir / "taos" / "install.sh").exists(), "output ISO should contain /taos/install.sh"
+        initrd_gz = extract_dir / "install.amd" / "initrd.gz"
+        assert initrd_gz.exists(), "initrd.gz should exist in the output ISO"
+        initrd_extract = tmp_path / "initrd_extract"
+        initrd_extract.mkdir()
+        subprocess.run(["gunzip", "-c", str(initrd_gz)], stdout=open(initrd_extract / "initrd", "wb"), check=True)
+        subprocess.run(["cpio", "-id", "-H", "newc", "-F", str(initrd_extract / "initrd")], cwd=initrd_extract, check=True)
+        assert (initrd_extract / "preseed.cfg").exists(), "preseed.cfg should be in the initrd.gz cpio archive"
+
+    def test_build_applies_taos_branding(self, tmp_path):
+        """The remastered ISO carries taOS branding: the banner file and the volume id.
+
+        Text only, per the brief (no invented logos): the build drops /taos/BRANDING and
+        /taos/BRANDING_TITLE into the tree and sets the ISO volume id to taOS_13_amd64, so the
+        media is recognisable and the installer/first-boot can show the taOS banner.
+        """
+        if not shutil.which("xorriso"):
+            pytest.skip("xorriso not installed")
+        tree = tmp_path / "tree"
+        (tree / "install.amd").mkdir(parents=True)
+        empty_cpio = tmp_path / "empty.cpio"
+        subprocess.run(["cpio", "-H", "newc", "-o", "-F", str(empty_cpio)], input=b"", check=True)
+        subprocess.run(["gzip", "-c", str(empty_cpio)], stdout=open(tree / "install.amd" / "initrd.gz", "wb"), check=True)
+        (tree / "md5sum.txt").write_text("")
+        fake_iso = tmp_path / "fake-netinst.iso"
+        subprocess.run(["xorriso", "-as", "mkisofs", "-o", str(fake_iso), "-r", "-J", str(tree)], check=True, capture_output=True)
+
+        out_iso = tmp_path / "taos-amd64.iso"
+        result = subprocess.run([
+            str(ISO_DIR / "build-iso.sh"), "--netinst", str(fake_iso), "--out", str(out_iso),
+        ], capture_output=True, text=True)
+        assert result.returncode == 0, f"build-iso.sh failed: {result.stderr}"
+
+        extract_dir = tmp_path / "extract"
+        extract_dir.mkdir()
+        subprocess.run(["xorriso", "-osirrox", "on", "-indev", str(out_iso), "-extract", "/", str(extract_dir)], check=True, capture_output=True)
+        assert (extract_dir / "taos" / "BRANDING").exists(), "the ISO should carry the taOS branding banner"
+        assert "taOS" in (extract_dir / "taos" / "BRANDING").read_text(), "the banner should say taOS"
+        assert (extract_dir / "taos" / "BRANDING_TITLE").exists(), "the ISO should carry the taOS branding title"
+        # the volume id is set to taOS (read it from the ISO9660 system-area / volume report)
+        volid = subprocess.run(
+            ["xorriso", "-indev", str(out_iso), "-report_system_area", "plain"],
+            capture_output=True, text=True,
+        )
+        combined = volid.stdout + volid.stderr
+        assert "taOS_13_amd64" in combined, (
+            f"the ISO volume id should be taOS_13_amd64:\n{combined}"
+        )
 
     def test_builds_iso_with_xorriso(self, tmp_path):
         """If xorriso is installed, build a fake netinst and verify output."""
@@ -197,9 +442,8 @@ class TestBuildIsoScript:
         # Create minimal ISO structure
         install_amd = tree / "install.amd"
         install_amd.mkdir(parents=True)
-        initrd = install_amd / "initrd"
-        initrd.mkdir()
-        # Create empty cpio for initrd.gz
+        # Create empty cpio for initrd.gz (no stray "initrd" directory: build-iso.sh gunizes
+        # initrd.gz to initrd, and a pre-existing directory of that name collides with it)
         empty_cpio = tmp_path / "empty.cpio"
         subprocess.run(["cpio", "-H", "newc", "-o", "-F", str(empty_cpio)], input=b"", check=True)
         subprocess.run(["gzip", "-c", str(empty_cpio)], stdout=open(install_amd / "initrd.gz", "wb"), check=True)

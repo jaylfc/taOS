@@ -67,9 +67,38 @@ cd distro/iso
    - `echo preseed.cfg | cpio -H newc -o -A -F initrd`
    - `gzip` the initrd back
 5. Copies the repo's `install.sh`, `taos-firstboot.sh`, `taos-firstboot.service` into `<tree>/taos/`
-6. Regenerates `md5sum.txt`
-7. Repacks the ISO replaying the original boot setup:
-   - `xorriso -indev <in> -outdev <out> -map <tree> / -boot_image any replay`
-8. All temp directories under `mktemp -d`, cleaned up by `trap`
+6. Applies taOS branding (text only): rewrites the isolinux/syslinux and grub boot-menu labels to
+   taOS where they exist, drops `<tree>/taos/BRANDING` and `<tree>/taos/BRANDING_TITLE`, and sets
+   the ISO volume id to `taOS_13_amd64`. No invented logos; the installed-system branding assets
+   (issue, motd) live on the `lead/distro-branding` branch as the `taos-branding` package.
+7. Regenerates `md5sum.txt`
+8. Repacks the ISO replaying the original boot setup, THEN mapping the taOS tree:
+   - `xorriso -indev <in> -outdev <out> -boot_image any replay -map <tree> / -volid taOS_13_amd64`
+   - The order matters: `-boot_image any replay` must run BEFORE `-map <tree> /`. With the map
+     first, xorriso discards the old session's boot image and the output ISO has no El Torito boot
+     catalog, so it cannot boot. The replay carries the Debian netinst's boot catalog (BIOS and,
+     when present, the UEFI/EFI boot image) into the output.
+   - The build then verifies the El Torito boot catalog survived (`xorriso -indev <out> -report_el_torito
+     plain`) and exits 3 if it did not, rather than shipping an unbootable ISO. (Skipped when the
+     input netinst had no catalog: a remaster must not fail just because the source was not bootable.)
+9. All temp directories under `mktemp -d`, cleaned up by `trap`
 
 No `sudo` is used anywhere in the build process.
+
+## First boot
+
+On first boot after the Debian base install, `taos-firstboot.service` (a oneshot, condition
+`/var/lib/taos/firstboot.done` absent) runs `/usr/local/sbin/taos-firstboot`, which:
+
+1. installs the taOS controller from the latest taOS release (the embedded `install.sh`, run with
+   `TAOS_DESKTOP=local`);
+2. downloads the native desktop bundle (the rolling `native-latest` prerelease asset
+   `taos-native-*-amd64.tar.zst`), verifies its sha256, and extracts it into `/` (landing the
+   relocatable `/opt/taos` runtime);
+3. runs the post-install steps and sets the desktop session to KWin from Debian 13 (the preseed
+   installed `kwin-wayland` and the minimal KDE session pieces, no full KDE desktop).
+
+It logs to `/var/log/taos-firstboot.log`. On success it creates the done marker and disables the
+service. On failure it leaves a clear message on the console (`/dev/console` and `/run/endboot`)
+and exits non-zero WITHOUT the done marker, so the service retries on the next boot. Network
+install only: nothing secret, no hostname, no IP, no account is baked into the ISO.

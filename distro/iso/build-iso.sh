@@ -107,11 +107,76 @@ cp "$REPO_ROOT/install.sh" "$TREE/taos/install.sh"
 cp "$SCRIPT_DIR/taos-firstboot.sh" "$TREE/taos/taos-firstboot.sh"
 cp "$SCRIPT_DIR/taos-firstboot.service" "$TREE/taos/taos-firstboot.service"
 
+log "Applying taOS branding (boot menu title, installer banner; text only, no invented logos)..."
+# The boot menu title and the installer banner say taOS. The Debian netinst's boot menu text
+# lives in the isolinux/syslinux config and the grub config inside the tree; rewrite the visible
+# strings to taOS where they exist, and set the ISO volume id so the media is recognisable. The
+# distro branding branch (lead/distro-branding) carries the taos-branding package assets (issue,
+# motd) for the installed system; this ISO-side branding is text only, per the brief: no invented
+# logos, only the strings that already have a place in the boot and installer flow.
+brand_tree() {
+    local tree="$1"
+    # isolinux/syslinux boot menu: the Debian netinst ships isolinux/isolinux.cfg or syslinux.cfg
+    for cfg in "$tree"/isolinux/isolinux.cfg "$tree"/syslinux/syslinux.cfg "$tree"/boot/isolinux/isolinux.cfg; do
+        [ -f "$cfg" ] || continue
+        # the menu title and any visible "Debian" labels become taOS
+        sed -i -E 's/(menu title[[:space:]]+).*/\1taOS GNU\/Linux 13 amd64 (netinst)/I' "$cfg" 2>/dev/null || true
+        sed -i -E 's/(^[[:space:]]*menu begin[[:space:]]+).*/\1taOS installation/I' "$cfg" 2>/dev/null || true
+    done
+    # grub boot menu (grub.cfg or a custom menu entry): the visible entry text says taOS
+    for gcfg in "$tree"/boot/grub/grub.cfg "$tree"/boot/grub/grub.conf; do
+        [ -f "$gcfg" ] || continue
+        # rewrite a menuentry label to taOS (the label is the first quoted string after menuentry)
+        sed -i -E "s/(menuentry[[:space:]]+)'[^']*'/\1'taOS GNU\/Linux 13 amd64 (netinst)'/" "$gcfg" 2>/dev/null || true
+    done
+    # the installer banner: Debian's netinst shows a welcome; drop a taOS banner the installer and
+    # first boot can show (read by the preseed late_command and taos-firstboot.sh)
+    mkdir -p "$tree/taos"
+    printf '%s\n' "taOS GNU/Linux 13 (trixie) netinst" > "$tree/taos/BRANDING"
+    printf '%s\n' "taOS" > "$tree/taos/BRANDING_TITLE"
+}
+brand_tree "$TREE"
+
 log "Regenerating md5sum.txt..."
 cd "$TREE"
 find . -type f ! -name "md5sum.txt" -print0 2>/dev/null | xargs -0 md5sum > md5sum.txt 2>/dev/null || true
 
-log "Repacking ISO..."
-xorriso -indev "$NETINST_ISO" -outdev "$OUT_ISO" -map "$TREE" / -boot_image any replay
+log "Repacking ISO (replaying the original boot setup, then mapping the taOS tree)..."
+# The order matters: -boot_image any replay must run BEFORE -map <tree> /. With the map first,
+# xorriso discards the old session's boot image ("Discarded boot image from old session") and the
+# output ISO has no El Torito catalog, so it cannot boot. Replaying first carries the Debian
+# netinst's boot catalog (BIOS and, when present, the UEFI/EFI boot image) into the output; the
+# map then replaces the filesystem tree with the taOS-modified one. See the El Torito test in
+# tests/distro/test_iso_tooling.py, which is RED when the catalog is lost.
+#
+# Only demand a boot catalog when the INPUT netinst had one: a remaster must not fail just because
+# the source ISO was not bootable (a hand-built fixture, or a corrupted download). The real Debian
+# netinst always carries a catalog, so this guard is about not breaking non-bootable inputs.
+input_has_boot=$(xorriso -indev "$NETINST_ISO" -report_el_torito plain 2>&1 || true)
+input_bootable=0
+if printf '%s\n' "$input_has_boot" | grep -q 'Boot record  : El Torito'; then
+    input_bootable=1
+fi
+xorriso -indev "$NETINST_ISO" -outdev "$OUT_ISO" -boot_image any replay -map "$TREE" / -volid "taOS_13_amd64"
+
+# Verify the boot catalog survived: an ISO without an El Torito boot catalog cannot boot, which is
+# the whole point of the replay. Fail the build loudly rather than ship an unbootable ISO (only
+# when the source was bootable: see above).
+if [ "$input_bootable" -eq 1 ]; then
+    log "Verifying the El Torito boot catalog survived the remaster..."
+    boot_report=$(xorriso -indev "$OUT_ISO" -report_el_torito plain 2>&1 || true)
+    if ! printf '%s\n' "$boot_report" | grep -q 'Boot record  : El Torito'; then
+        echo "ERROR: the output ISO has no El Torito boot catalog: it would not boot." >&2
+        printf '%s\n' "$boot_report" >&2
+        exit 3
+    fi
+    if ! printf '%s\n' "$boot_report" | grep -q 'El Torito boot img'; then
+        echo "ERROR: the output ISO has an El Torito catalog but no boot image." >&2
+        exit 3
+    fi
+    log "Boot catalog verified: $(printf '%s\n' "$boot_report" | grep -c 'El Torito boot img') boot image(s) kept"
+else
+    log "Input netinst had no El Torito catalog: skipping the boot-catalog check (output is not bootable, as the input was not)"
+fi
 
 log "Done! Output: $OUT_ISO"
