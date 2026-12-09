@@ -1,3 +1,6 @@
 ### Added
 - Lock-screen feed route GET /api/cluster/lock-feed (tsk-iwcu2s): a temporary pre-sign-in feed on the home controller for the phone lock screen, returning an explicit allowlist of pre-sign-in agent fields (id, name, emoji, avatar_url, color, status, node, unread) plus approvals_pending and notifications_unread, with message previews, task titles, approval contents, framework, model and persona excluded server-side.
 - Dedicated revocable read-only lock_feed tokens (lft_ prefix, SHA-256 hash stored): mint via POST /api/cluster/lock-feed/tokens with an owner session (token returned once), list via GET /api/cluster/lock-feed/tokens (label, created_at, last_used_at only), revoke via DELETE /api/cluster/lock-feed/tokens/{id} (immediate). The token kind is valid only for GET /api/cluster/lock-feed; every other route refuses it.
+
+### Changed
+- Lock-feed and drain wiring refactored into helpers (tsk-iwcu2s rework, no behavior change): the device + lock-feed stores now open/close as a DeviceStores holder (tinyagentos/device_stores.py) and the cluster/drain/lock-feed routers plus the drain middleware wiring are grouped in tinyagentos/routes/cluster_group.py, replacing semicolon statement-joins in app.py and routes/__init__.py that had been used to stay under the file-size ratchet.

@@ -16,7 +16,6 @@ def register_all_routers(app):
 
     from tinyagentos.routes.system import router as system_router
     app.include_router(system_router, dependencies=_csrf)
-    from tinyagentos.routes.drain import router as drain_router; app.include_router(drain_router, dependencies=_csrf)
     from tinyagentos.routes.offline_model import router as offline_model_router
     app.include_router(offline_model_router, dependencies=_csrf)
 
@@ -218,8 +217,9 @@ def register_all_routers(app):
     from tinyagentos.routes.import_data import router as import_router
     app.include_router(import_router, dependencies=_csrf)
 
-    from tinyagentos.routes.cluster import router as cluster_router; from tinyagentos.routes.lock_feed import router as lock_feed_router
-    app.include_router(cluster_router, dependencies=_csrf); app.include_router(lock_feed_router, dependencies=_csrf)
+    # cluster + drain + lock_feed routers wired together (tsk-iwcu2s rework).
+    from tinyagentos.routes.cluster_group import include_cluster_routers
+    include_cluster_routers(app, _csrf)
 
     from tinyagentos.routes.cluster_migrate import router as cluster_migrate_router
     app.include_router(cluster_migrate_router, dependencies=_csrf)

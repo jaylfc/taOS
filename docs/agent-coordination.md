@@ -733,8 +733,10 @@ then refuses new non-exempt requests with `503` + `Retry-After: 2` and
 `{"reason": "draining"}` while in-flight requests finish normally, and
 `GET /api/system/drain` reports `{draining, in_flight, oldest_s}`. The drain and
 health routes stay exempt and keep answering. The endpoints live in
-`tinyagentos/routes/drain.py` and the wiring helper in `middleware/drain.py`
-(moved out of `routes/system.py` / `app.py` for the file-size ratchet); drain
+`tinyagentos/routes/drain.py`; the drain middleware wiring (`wire_drain`) and the
+drain/cluster/lock-feed router includes are grouped in
+`tinyagentos/routes/cluster_group.py` (moved out of `app.py` /
+`routes/__init__.py` for the file-size ratchet, tsk-iwcu2s rework); drain
 state lives on `app.state` and persists until the process restarts, which is
 exactly when the controller is bounced after draining.
 
@@ -1259,7 +1261,10 @@ credential beside registry JWT, device bearer and session:
 - Revoke: `DELETE /api/cluster/lock-feed/tokens/{id}` takes effect IMMEDIATELY:
   the next request with that token gets 401.
 - The store (`tinyagentos/lock_feed_store.py`, `lock_feed_tokens.db`) keeps
-  only a SHA-256 hash of each token. Tokens are `lft_`-prefixed.
+  only a SHA-256 hash of each token. Tokens are `lft_`-prefixed. It is opened,
+  initialised and closed by the `DeviceStores` holder
+  (`tinyagentos/device_stores.py`) and attached to `app.state.lock_feed_store`
+  (tsk-iwcu2s rework: moved out of `app.py` for the file-size ratchet).
 - Scope: valid ONLY for `GET /api/cluster/lock-feed`. That path is a
   credential-owned exempt path (like the cluster HMAC routes and the LLM
   gateway): the session gate lets it through without a credential and the
