@@ -72,6 +72,74 @@ def spoof_client(fresh_app):
         yield c
 
 
+class TestFirstRunSetupModeTransition:
+    """Fix round item 2 (lead msg 10052): completing setup leaves setup mode.
+
+    A fresh install runs the controller in LOCAL setup mode (TAOS_SETUP_MODE=local,
+    bound 127.0.0.1 only). Completing setup must leave that mode exactly once:
+    mode controller -> the drop-in is removed and the controller restarted in
+    normal mode (normal bind + enabled); mode join -> the controller is stopped
+    and disabled. The transition is recorded on app.state so the route is testable
+    without a live systemd, and runs best-effort (a failed systemctl never breaks
+    the completed setup).
+    """
+
+    def test_complete_controller_leaves_setup_mode(self, client, tmp_path, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            "tinyagentos.setup_mode._service_ctl",
+            lambda *a, **k: calls.append(a),
+        )
+        monkeypatch.setenv("TAOS_SETUP_MODE", "local")
+        r = client.post("/api/setup/first-run/complete",
+                        json={"username": "owner", "password": "goodpassword123",
+                              "machine_name": "laptop"})
+        assert r.status_code == 200, r.text
+        # the transition ran: drop-in removed, controller restarted (normal mode)
+        assert calls and calls[0][0] == "remove-dropin", calls
+        assert any(c[0] == "restart" for c in calls), calls
+        assert not any(c[0] == "stop" for c in calls), calls
+
+    def test_complete_join_stops_and_disables_controller(self, client, tmp_path, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            "tinyagentos.setup_mode._service_ctl",
+            lambda *a, **k: calls.append(a),
+        )
+        monkeypatch.setenv("TAOS_SETUP_MODE", "local")
+        # choose join, then complete as a join (no local owner account)
+        client.post("/api/setup/first-run/mode", json={"mode": "join"})
+        r = client.post("/api/setup/first-run/complete",
+                        json={"machine_name": "laptop"})
+        assert r.status_code == 200, r.text
+        assert calls and calls[0][0] == "remove-dropin", calls
+        assert any(c[0] == "stop" for c in calls), calls
+        assert any(c[0] == "disable" for c in calls), calls
+
+    def test_complete_without_setup_mode_does_not_touch_service(self, client, monkeypatch):
+        # a normal (non-firstboot) install completing setup must not run systemctl
+        calls = []
+        monkeypatch.setattr(
+            "tinyagentos.setup_mode._service_ctl",
+            lambda *a, **k: calls.append(a),
+        )
+        monkeypatch.delenv("TAOS_SETUP_MODE", raising=False)
+        r = client.post("/api/setup/first-run/complete",
+                        json={"username": "owner", "password": "goodpassword123"})
+        assert r.status_code == 200, r.text
+        assert calls == [], calls
+
+    def test_transition_failure_does_not_break_complete(self, client, monkeypatch):
+        # a failed systemctl (no systemd, permission) must not break setup
+        def boom(*a, **k):
+            raise OSError("no systemd here")
+        monkeypatch.setattr("tinyagentos.setup_mode._service_ctl", boom)
+        monkeypatch.setenv("TAOS_SETUP_MODE", "local")
+        r = client.post("/api/setup/first-run/complete",
+                        json={"username": "owner", "password": "goodpassword123"})
+        assert r.status_code == 200, r.text
+
+
 class TestFirstRunLoopbackGate:
     """Fix round item 1 (lead msg 10052): the first-run surface is loopback-only
     until setup completes.

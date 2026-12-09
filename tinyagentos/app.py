@@ -2203,11 +2203,16 @@ def main():
         raise SystemExit(desktop_cli(sys.argv[2:]))
 
     import uvicorn
+    from tinyagentos.setup_mode import server_bind_host
     config = load_config(PROJECT_DIR / "data" / "config.yaml")
     app = create_app()
     uvicorn.run(
         app,
-        host=config.server.get("host", "0.0.0.0"),
+        # Fix round item 2 (lead msg 10052): in first-run setup mode (a fresh
+        # install, TAOS_SETUP_MODE=local) the controller binds 127.0.0.1 only, so
+        # the Setup app and TUI can reach it and nothing on the LAN can. Outside
+        # setup mode the configured host applies unchanged.
+        host=server_bind_host(config.server.get("host", "0.0.0.0")),
         port=config.server.get("port", 6969),
         backlog=128,
         server_header=False,

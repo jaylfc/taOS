@@ -35,6 +35,7 @@ from fastapi.responses import JSONResponse
 from tinyagentos.auth_middleware import _is_loopback_client
 from tinyagentos.first_boot import is_first_boot, mark_setup_complete
 from tinyagentos.first_run_store import first_run_store_for
+from tinyagentos.setup_mode import leave_setup_mode
 
 router = APIRouter()
 
@@ -319,6 +320,10 @@ async def first_run_complete(request: Request):
             return JSONResponse({"error": "machine_name is required"}, status_code=400)
         store.set_machine_name(machine_name)
         mark_setup_complete(_data_dir(request))
+        # Fix round item 2 (lead msg 10052): leave setup mode. A join stops and
+        # disables the controller (a joining machine never runs a second one).
+        transition = leave_setup_mode("join")
+        request.app.state.first_run_transition = transition
         return JSONResponse({"ok": True, "mode": "join", "machine_name": machine_name})
 
     # controller (or unset): create the local owner account on this controller.
@@ -338,4 +343,8 @@ async def first_run_complete(request: Request):
         store.set_machine_name(machine_name)
     store.mark_completed(machine_name or username)
     mark_setup_complete(_data_dir(request))
+    # Fix round item 2 (lead msg 10052): leave setup mode. A controller restarts
+    # the controller so it comes back up in normal mode (normal bind + enabled).
+    transition = leave_setup_mode("controller")
+    request.app.state.first_run_transition = transition
     return JSONResponse({"ok": True, "mode": "controller", "machine_name": machine_name or username})
