@@ -123,6 +123,31 @@ else
 fi
 ```
 
+## Native desktop bundle
+
+The native desktop (Qt shell and apps, the `native/` tree) ships as a rolling
+prerelease bundle, separate from the semver beta releases above. The
+`native-bundle` job in `.github/workflows/native.yml` (on push to `native` and
+`workflow_dispatch` only) builds the shell and apps against the cached Qt 6.12
+toolchain, installs them into a fake root with `native/install-desktop.sh` (the
+relocatable `/opt/taos` runtime and the relative RUNPATH), packs the result with
+`native/ci/build-native-bundle.sh` into `taos-native-<version>-amd64.tar.zst`
+plus a `.sha256` and a `manifest.tsv`, and publishes it to the `native-latest`
+prerelease (plus a dated `native-<sha>` tag). The netinst ISO first boot
+downloads `native-latest`, verifies the sha256, and unpacks it into `/`.
+
+`tests/test_distro_native_bundle.py` is the acceptance test: it is RED until the
+bundle job exists, then unpacks the bundle and checks every installed ELF resolves
+its libraries from `/opt/taos` (ldd shows no "not found"). To verify a built
+bundle by hand:
+
+```bash
+gh release download native-latest --pattern '*.tar.zst' --pattern '*.sha256'
+sha256sum -c taos-native-*-amd64.tar.zst.sha256
+TAOS_NATIVE_BUNDLE=$(realpath taos-native-*-amd64.tar.zst) \
+  python3 -m pytest tests/test_distro_native_bundle.py -q
+```
+
 ## Notes
 
 - The install-count ping reports the installed version per device, so each release bump gives per-build telemetry without any extra work.
