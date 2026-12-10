@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shape panel spike (web canvas)</title>
+    <style>
+      :root { color-scheme: dark; --bg: #111318; --panel: #1a1d24; --line: #2a2f3a; --fg: #e8eaee; --muted: #9aa3b2; --accent: #4cc9f0; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; background: var(--bg); color: var(--fg); height: 100vh; display: grid; grid-template-columns: 320px 1fr; }
+      #panel { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-width: 0; }
+      header { padding: 14px 14px 10px; border-bottom: 1px solid var(--line); }
+      header h1 { margin: 0; font-size: 13px; font-weight: 600; }
+      header p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+      .section { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+      .section h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+      #outline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+      #outline button { width: 100%; text-align: left; background: transparent; color: var(--fg); border: 1px solid transparent; padding: 7px 8px; border-radius: 6px; cursor: pointer; font: inherit; }
+      #outline button:hover { background: #232833; }
+      #outline button.active { background: #1f2d3a; border-color: #2e5f7a; }
+      #outline .kind { color: var(--muted); font-size: 11px; margin-left: 6px; }
+      .row { display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 8px; margin-bottom: 8px; }
+      .row label { color: var(--muted); font-size: 11px; }
+      .row input { width: 100%; background: #111318; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+      .row input:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+      .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+      .xyz input { min-width: 0; }
+      #status { margin-top: auto; padding: 10px 14px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); }
+      #status.ok { color: #7dd97d; }
+      #status.err { color: #f28b82; }
+      #viewport { position: relative; min-width: 0; }
+      #viewport canvas { display: block; width: 100%; height: 100%; }
+      #empty { color: var(--muted); font-size: 12px; padding: 8px 0; }
+    </style>
+  </head>
+  <body>
+    <aside id="panel">
+      <header>
+        <h1>Shape</h1>
+        <p>Outline + properties (drives live scene)</p>
+      </header>
+      <div class="section">
+        <h2>Outline</h2>
+        <ul id="outline"></ul>
+      </div>
+      <div class="section">
+        <h2>Properties</h2>
+        <div id="props"><div id="empty">Select a shape.</div></div>
+      </div>
+      <div id="status">Connecting...</div>
+    </aside>
+    <main id="viewport"></main>
+
+    <script type="module">
+      import * as THREE from "./three.module.js";
+
+      const WS_URL = `ws://${location.host}`;
+      const outlineEl = document.getElementById("outline");
+      const propsEl = document.getElementById("props");
+      const statusEl = document.getElementById("status");
+
+      let shapes = [];
+      let selectedId = "";
+      let ws = null;
+      let suppress = false;
+
+      // --- web-canvas scene ---
+      const viewport = document.getElementById("viewport");
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      viewport.appendChild(renderer.domElement);
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x171a20);
+      const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+      camera.position.set(0, 3, 6);
+      camera.lookAt(0, 0.5, 0);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 0.9));
+      const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+      sun.position.set(3, 5, 4);
+      scene.add(sun);
+      const grid = new THREE.GridHelper(10, 10, 0x334455, 0x223344);
+      scene.add(grid);
+
+      const meshes = new Map(); // id -> Mesh
+
+      function meshFor(shape) {
+        let geom;
+        if (shape.type === "sphere") geom = new THREE.SphereGeometry(0.5, 32, 24);
+        else if (shape.type === "plane") geom = new THREE.PlaneGeometry(1, 1);
+        else geom = new THREE.BoxGeometry(1, 1, 1);
+        const mat = new THREE.MeshStandardMaterial({ color: shape.color, roughness: 0.55, metalness: 0.1 });
+        const mesh = new THREE.Mesh(geom, mat);
+        if (shape.type === "plane") mesh.rotation.x = -Math.PI / 2;
+        mesh.userData.baseRotationX = mesh.rotation.x;
+        return mesh;
+      }
+
+      function syncScene(nextShapes) {
+        const seen = new Set();
+        for (const s of nextShapes) {
+          seen.add(s.id);
+          let m = meshes.get(s.id);
+          if (!m || m.userData.shapeType !== s.type) {
+            if (m) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+            m = meshFor(s);
+            m.userData.shapeType = s.type;
+            meshes.set(s.id, m);
+            scene.add(m);
+          }
+          const baseRx = s.type === "plane" ? -Math.PI / 2 : 0;
+          m.position.set(s.position.x, s.position.y, s.position.z);
+          m.rotation.set(
+            baseRx + THREE.MathUtils.degToRad(s.rotation.x),
+            THREE.MathUtils.degToRad(s.rotation.y),
+            THREE.MathUtils.degToRad(s.rotation.z),
+          );
+          m.scale.set(s.scale.x, s.scale.y, s.scale.z);
+          m.material.color.set(s.color);
+          m.material.emissive.set(s.id === selectedId ? 0x223344 : 0x000000);
+        }
+        for (const [id, m] of meshes) {
+          if (!seen.has(id)) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); meshes.delete(id); }
+        }
+      }
+
+      function resize() {
+        const w = viewport.clientWidth;
+        const h = viewport.clientHeight;
+        renderer.setSize(w, h, false);
+        camera.aspect = w / Math.max(h, 1);
+        camera.updateProjectionMatrix();
+      }
+      window.addEventListener("resize", resize);
+
+      function frame() {
+        resize();
+        renderer.render(scene, camera);
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+
+      // --- panel ---
+      function renderOutline() {
+        outlineEl.innerHTML = "";
+        for (const s of shapes) {
+          const li = document.createElement("li");
+          const btn = document.createElement("button");
+          btn.className = s.id === selectedId ? "active" : "";
+          btn.dataset.id = s.id;
+          btn.innerHTML = `${escapeHtml(s.name)} <span class="kind">${escapeHtml(s.type)}</span>`;
+          btn.onclick = () => select(s.id);
+          li.appendChild(btn);
+          outlineEl.appendChild(li);
+        }
+      }
+
+      function escapeHtml(v) {
+        return String(v).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      }
+
+      function select(id) {
+        selectedId = id;
+        sendMsg({ op: "select", id });
+        renderOutline();
+        renderProps();
+      }
+
+      function renderProps() {
+        const s = shapes.find((x) => x.id === selectedId);
+        if (!s) { propsEl.innerHTML = '<div id="empty">Select a shape.</div>'; return; }
+        propsEl.innerHTML = "";
+        propsEl.appendChild(textRow("Name", "name", s.name));
+        propsEl.appendChild(vecRow("Position", "position", s.position));
+        propsEl.appendChild(vecRow("Rotation", "rotation", s.rotation));
+        propsEl.appendChild(vecRow("Scale", "scale", s.scale));
+        propsEl.appendChild(colorRow("Color", s.color));
+      }
+
+      function textRow(label, prop, value) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `<label>${label}</label>`;
+        const input = document.createElement("input");
+        input.value = value;
+        input.addEventListener("change", () => sendSet(prop, input.value));
+        row.appendChild(input);
+        return row;
+      }
+
+      function vecRow(label, prop, vec) {
+        const row = document.createElement("div");
+        row.className = "row";
+        const lab = document.createElement("label");
+        lab.textContent = label;
+        const wrap = document.createElement("div");
+        wrap.className = "xyz";
+        for (const axis of ["x", "y", "z"]) {
+          const input = document.createElement("input");
+          input.type = "number";
+          input.step = "0.1";
+          input.value = String(vec[axis]);
+          input.dataset.prop = `${prop}.${axis}`;
+          input.addEventListener("change", () => sendSet(`${prop}.${axis}`, Number(input.value)));
+          wrap.appendChild(input);
+        }
+        row.appendChild(lab);
+        row.appendChild(wrap);
+        return row;
+      }
+
+      function colorRow(label, value) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `<label>${label}</label>`;
+        const input = document.createElement("input");
+        input.type = "color";
+        input.value = value;
+        input.addEventListener("input", () => sendSet("color", input.value));
+        row.appendChild(input);
+        return row;
+      }
+
+      function sendSet(prop, value) {
+        if (!selectedId) return;
+        sendMsg({ op: "set", id: selectedId, prop, value });
+      }
+
+      function sendMsg(msg) {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+      }
+
+      function applyScene(msg) {
+        suppress = true;
+        shapes = msg.shapes || [];
+        if (msg.selected !== undefined) selectedId = msg.selected || selectedId;
+        if (!selectedId && shapes.length) selectedId = shapes[0].id;
+        syncScene(shapes);
+        renderOutline();
+        renderProps();
+        suppress = false;
+      }
+
+      function connect() {
+        ws = new WebSocket(WS_URL);
+        ws.onopen = () => { statusEl.textContent = "Connected to scene bridge"; statusEl.className = "ok"; ws.send(JSON.stringify({ op: "list" })); };
+        ws.onclose = () => { statusEl.textContent = "Disconnected. Retrying..."; statusEl.className = "err"; setTimeout(connect, 1000); };
+        ws.onerror = () => { statusEl.textContent = "Bridge error"; statusEl.className = "err"; };
+        ws.onmessage = (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.op === "scene") applyScene(msg);
+          if (msg.op === "error") { statusEl.textContent = msg.message; statusEl.className = "err"; }
+        };
+      }
+
+      connect();
+    </script>
+  </body>
+</html>
