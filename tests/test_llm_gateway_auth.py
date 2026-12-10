@@ -460,6 +460,30 @@ class TestHappyPaths:
         _assert_openai_401(await bare.get(MODELS, headers=_b(key)))
 
 
+@_ASYNC
+class TestAppKeys:
+    @respx.mock
+    async def test_app_key_minted_with_allowed_models_and_enforced(self, bare, app):
+        upstream = respx.post(UPSTREAM_CHAT).mock(
+            return_value=httpx.Response(200, json=_completion("gpt-small")))
+        key = gw.mint_gateway_key(
+            bound_to="app-1", kind="app", allowed_models=["gpt-small", "qwen3-8b"],
+            data_dir=app.state.data_dir,
+        )
+        assert key.startswith(gw.GATEWAY_KEY_PREFIX)
+        caller = _resolve(app, key)
+        assert caller.kind == "app"
+        assert caller.caller_id == "app-1"
+        assert caller.allowed_models == frozenset({"gpt-small", "qwen3-8b"})
+        ok = await bare.post(CHAT, json=_chat("gpt-small"), headers=_b(key))
+        assert ok.status_code == 200, ok.text
+        assert upstream.called
+        refused = await bare.post(CHAT, json=_chat("claude-x"), headers=_b(key))
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["code"] == "model_not_permitted"
+        # The refusal happens before any forward: only the allowed call reached upstream.
+        assert upstream.call_count == 1
+
 
 @_ASYNC
 @respx.mock
