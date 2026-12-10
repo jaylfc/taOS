@@ -30,7 +30,7 @@ Item {
         }
         Txt {
             Layout.fillWidth: true
-            text: qsTr("A controller runs taOS and answers for this machine. A join connects to a controller that already exists.")
+            text: qsTr("Choose how this machine runs taOS. You can change this later.")
             color: TaosStyle.textSecondary
             font.pixelSize: TaosStyle.smallSize
             wrapMode: Text.Wrap
