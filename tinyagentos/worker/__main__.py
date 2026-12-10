@@ -31,12 +31,78 @@ def _run_headless(controller: str, name: str | None) -> None:
         agent.stop()
 
 
+def _run_join_in_place(
+    controller: str,
+    name: str | None,
+    incus_port: int | None,
+    incus_address: str | None,
+    replace_incus_listener: bool,
+) -> None:
+    """Join this machine as a worker in place (no worker LXC).
+
+    Pairs over the manual-PIN flow, advertises the engines already running,
+    and enrolls this machine's incus daemon as a controller remote. The PIN is
+    printed; the controller owner types the address + PIN into
+    taOS > Cluster > Add worker.
+    """
+    import asyncio
+
+    from tinyagentos.worker.join_in_place import run_join_in_place_daemon
+
+    kwargs = {}
+    if incus_port is not None:
+        kwargs["incus_port"] = incus_port
+    if incus_address is not None:
+        kwargs["incus_address"] = incus_address
+    if replace_incus_listener:
+        kwargs["replace_incus_listener"] = True
+    try:
+        asyncio.run(run_join_in_place_daemon(controller, name, **kwargs))
+    except KeyboardInterrupt:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description="TinyAgentOS Worker")
     parser.add_argument("controller", help="Controller URL (e.g. http://192.168.1.100:6969)")
     parser.add_argument("--name", help="Worker name (default: hostname)")
     parser.add_argument("--headless", action="store_true", help="Run without system tray (server mode)")
+    parser.add_argument(
+        "--join-in-place",
+        action="store_true",
+        help="Join this machine as a worker in place (no worker LXC): pair over "
+        "the manual-PIN flow, advertise the engines already running, and enroll "
+        "this machine's incus daemon as a controller remote",
+    )
+    parser.add_argument(
+        "--incus-port",
+        type=int,
+        default=None,
+        help="Safe-range port for the incus HTTPS listener (join-in-place only; "
+        "default 30900)",
+    )
+    parser.add_argument(
+        "--incus-address",
+        default=None,
+        help="Single address the incus listener binds (join-in-place only; "
+        "default: the local address the controller reaches this machine on). "
+        "Never a wildcard.",
+    )
+    parser.add_argument(
+        "--replace-incus-listener",
+        action="store_true",
+        help="Replace an existing core.https_address listener instead of "
+        "refusing (join-in-place only; an existing listener may serve other "
+        "clients)",
+    )
     args = parser.parse_args()
+
+    if args.join_in_place:
+        _run_join_in_place(
+            args.controller, args.name, args.incus_port,
+            args.incus_address, args.replace_incus_listener,
+        )
+        return
 
     if args.headless or _is_headless_env():
         _run_headless(args.controller, args.name)
