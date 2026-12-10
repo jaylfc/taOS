@@ -53,10 +53,18 @@ Every host port comes from the taOS safe range 30000-32767 (Jay's rule;
 routes/first_run.py SAFE_PORT_MIN/MAX). Two ports are involved:
 
 - The incus daemon HTTPS endpoint that the controller pins, configured to a
-  safe-range port (default 30900, configurable). This is the "safe-range port"
-  the inbox doc means: "the Pi adds taosdesktop as an incus remote over a
-  safe-range port with a pinned certificate." The incus default (:8443) is a
-  popular port and is not used.
+  safe-range port (default 30900, configurable) on ONE address: the local
+  address the controller reaches this machine on (resolved from the route to
+  the controller host, or `--incus-address` explicitly), never a wildcard.
+  This is the "safe-range port" the inbox doc means: "the Pi adds taosdesktop
+  as an incus remote over a safe-range port with a pinned certificate." The
+  incus default (:8443) is a popular port and is not used. Fix round (msg
+  10116, security): an earlier draft bound the wildcard `:<port>`, exposing
+  the listener on every interface (LAN, Tailscale, any bridge); the set value
+  is now `<that-ip>:<port>` and wildcard addresses are refused. A non-empty
+  `core.https_address` already pointing elsewhere is NOT clobbered (an
+  existing listener may serve other clients): the join refuses with the
+  current value named unless `--replace-incus-listener` is passed.
 - The daemon itself binds NO separate HTTP listener. Pairing, engine
   advertisement and enrollment are all outbound to the controller; the only
   inbound surface is the pinned incus endpoint above. This keeps the attack

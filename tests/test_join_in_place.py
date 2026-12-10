@@ -16,15 +16,12 @@ tests/test_container_migration.py). No real controller, no real incus daemon.
 from __future__ import annotations
 
 import json as _json
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from tinyagentos.worker import join_in_place as jip
 from tinyagentos.worker.pairing import (
-    generate_pairing_code,
-    load_signing_key,
     save_signing_key,
     sign_request_headers,
 )
@@ -253,37 +250,79 @@ async def test_enroll_propagates_controller_rejection(tmp_path):
 
 
 # ======================================================================
-# safe-range incus listener + the whole-sequence orchestrator
+# safe-range incus listener (single address, no clobber) + orchestrator
 # ======================================================================
 @pytest.mark.asyncio
 async def test_listener_rejects_out_of_safe_range_port():
     """The incus endpoint must live in 30000-32767; a popular port is refused
     before any incus call."""
     with patch.object(jip.containers, "_run", new=AsyncMock()) as mock_run:
-        result = await jip.ensure_incus_listener(8443)
+        result = await jip.ensure_incus_listener(8443, "10.0.0.5")
     assert result["ok"] is False
     assert "safe range" in result["detail"]
     mock_run.assert_not_awaited()  # nothing touched before the range check
 
 
 @pytest.mark.asyncio
-async def test_listener_sets_safe_port_when_different():
-    """A listener not yet on the safe-range port is moved there (one set call)."""
+async def test_listener_binds_single_address_not_wildcard():
+    """Fix round (msg 10116 item 1, security): the listener binds to ONE
+    address - the local address the controller reaches this machine on - and
+    the set value is "<that-ip>:<port>", never the wildcard ":<port>" that
+    exposed every interface (LAN, Tailscale, any bridge)."""
     with patch.object(jip.containers, "_run",
-                      new=AsyncMock(side_effect=[(0, ":8443"), (0, "")])) as mock_run:
-        result = await jip.ensure_incus_listener(30900)
+                      new=AsyncMock(side_effect=[(0, ""), (0, "")])) as mock_run:
+        result = await jip.ensure_incus_listener(30900, "10.0.0.5")
     assert result["ok"] is True
     cmds = [c.args[0] for c in mock_run.call_args_list]
-    assert ["incus", "config", "get", "core.https_address"] in cmds
-    assert ["incus", "config", "set", "core.https_address=:30900"] in cmds
+    assert ["incus", "config", "set", "core.https_address=10.0.0.5:30900"] in cmds
+    # Never the wildcard form.
+    assert not any(c[-1] == "core.https_address=:30900" for c in cmds)
 
 
 @pytest.mark.asyncio
-async def test_listener_idempotent_when_already_on_port():
-    """A listener already on the safe-range port is left alone (no set call)."""
+@pytest.mark.parametrize("wildcard", ["", "   ", "0.0.0.0", "::", "*", ":30900"])
+async def test_listener_refuses_wildcard_addresses(wildcard):
+    """An empty or wildcard address is refused before any incus call: binding
+    "" / 0.0.0.0 / :: / * / :port exposes the listener on every interface."""
+    with patch.object(jip.containers, "_run", new=AsyncMock()) as mock_run:
+        result = await jip.ensure_incus_listener(30900, wildcard)
+    assert result["ok"] is False
+    assert "wildcard" in result["detail"]
+    mock_run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_listener_refuses_to_clobber_existing():
+    """Fix round (msg 10116 item 2): an existing core.https_address may serve
+    other clients - refuse to replace it, with a clear message naming the
+    current value and the replace flag. Nothing is set."""
     with patch.object(jip.containers, "_run",
-                      new=AsyncMock(return_value=(0, ":30900"))) as mock_run:
-        result = await jip.ensure_incus_listener(30900)
+                      new=AsyncMock(return_value=(0, "192.168.1.99:8443"))) as mock_run:
+        result = await jip.ensure_incus_listener(30900, "10.0.0.5")
+    assert result["ok"] is False
+    assert "192.168.1.99:8443" in result["detail"]
+    assert "--replace-incus-listener" in result["detail"]
+    assert mock_run.await_count == 1  # only the get ran
+    assert all(c.args[0][2] != "set" for c in mock_run.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_listener_replaces_when_flag_passed():
+    """--replace-incus-listener replaces an existing listener."""
+    with patch.object(jip.containers, "_run",
+                      new=AsyncMock(side_effect=[(0, "192.168.1.99:8443"), (0, "")])) as mock_run:
+        result = await jip.ensure_incus_listener(30900, "10.0.0.5", replace=True)
+    assert result["ok"] is True
+    cmds = [c.args[0] for c in mock_run.call_args_list]
+    assert ["incus", "config", "set", "core.https_address=10.0.0.5:30900"] in cmds
+
+
+@pytest.mark.asyncio
+async def test_listener_idempotent_when_already_on_target():
+    """A listener already on <address>:<port> is left alone (only the get)."""
+    with patch.object(jip.containers, "_run",
+                      new=AsyncMock(return_value=(0, "10.0.0.5:30900"))) as mock_run:
+        result = await jip.ensure_incus_listener(30900, "10.0.0.5")
     assert result["ok"] is True
     assert mock_run.await_count == 1  # only the get, no set
 
@@ -304,8 +343,8 @@ async def test_join_in_place_sequence_pairs_and_reports_engines(tmp_path):
                      "url": "http://127.0.0.1:30180", "status": "ok"}]
 
     client = _FakeClient()
-    with patch.object(jip, "ensure_incus_listener",
-                      new=AsyncMock(return_value={"ok": True, "detail": "listener set to :30900"})), \
+    listener_mock = AsyncMock(return_value={"ok": True, "detail": "listener set to 10.0.0.5:30900"})
+    with patch.object(jip, "ensure_incus_listener", new=listener_mock), \
          patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
         result = await jip.join_in_place(
             client=client,
@@ -319,6 +358,12 @@ async def test_join_in_place_sequence_pairs_and_reports_engines(tmp_path):
     assert result["pair"]["status"] == "paired"
     assert result["incus_listener"]["ok"] is True
     assert result["incus_port"] == 30900
+    assert result["incus_address"] == "10.0.0.5"
+    # Fix round (msg 10116 item 1): the orchestrator passes the SINGLE
+    # resolved address to the listener, never a wildcard, and forwards the
+    # replace flag.
+    assert listener_mock.call_args.args == (30900, "10.0.0.5")
+    assert listener_mock.call_args.kwargs == {"replace": False}
     assert [b["name"] for b in result["engines"]] == ["strata-engine"]
     # No HTTP round-trip at all: pairing was already done and enrollment is
     # deliberately not part of this step.

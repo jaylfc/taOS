@@ -31,7 +31,13 @@ def _run_headless(controller: str, name: str | None) -> None:
         agent.stop()
 
 
-def _run_join_in_place(controller: str, name: str | None, incus_port: int | None) -> None:
+def _run_join_in_place(
+    controller: str,
+    name: str | None,
+    incus_port: int | None,
+    incus_address: str | None,
+    replace_incus_listener: bool,
+) -> None:
     """Join this machine as a worker in place (no worker LXC).
 
     Pairs over the manual-PIN flow, advertises the engines already running,
@@ -46,6 +52,10 @@ def _run_join_in_place(controller: str, name: str | None, incus_port: int | None
     kwargs = {}
     if incus_port is not None:
         kwargs["incus_port"] = incus_port
+    if incus_address is not None:
+        kwargs["incus_address"] = incus_address
+    if replace_incus_listener:
+        kwargs["replace_incus_listener"] = True
     try:
         asyncio.run(run_join_in_place_daemon(controller, name, **kwargs))
     except KeyboardInterrupt:
@@ -71,10 +81,27 @@ def main():
         help="Safe-range port for the incus HTTPS listener (join-in-place only; "
         "default 30900)",
     )
+    parser.add_argument(
+        "--incus-address",
+        default=None,
+        help="Single address the incus listener binds (join-in-place only; "
+        "default: the local address the controller reaches this machine on). "
+        "Never a wildcard.",
+    )
+    parser.add_argument(
+        "--replace-incus-listener",
+        action="store_true",
+        help="Replace an existing core.https_address listener instead of "
+        "refusing (join-in-place only; an existing listener may serve other "
+        "clients)",
+    )
     args = parser.parse_args()
 
     if args.join_in_place:
-        _run_join_in_place(args.controller, args.name, args.incus_port)
+        _run_join_in_place(
+            args.controller, args.name, args.incus_port,
+            args.incus_address, args.replace_incus_listener,
+        )
         return
 
     if args.headless or _is_headless_env():

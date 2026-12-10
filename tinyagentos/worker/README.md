@@ -58,10 +58,13 @@ taOS > Cluster > Add worker), registers with the controller, and advertises
 the engines already running on the host, discovered live by the worker
 agent's backend probe (defaults, `TAOS_EXTRA_BACKENDS`, and the worker
 manifest). It then puts this machine's incus HTTPS listener on a
-safe-range port (default 30900; override with `--incus-port`) and enrolls
+safe-range port (default 30900; override with `--incus-port`) bound to ONE
+address - the local address the controller reaches this machine on
+(override with `--incus-address`; a wildcard is refused) - and enrolls
 it as a controller remote with a pinned certificate, so the controller can
-manage this machine's incus containers. No root, no LXC, no
-`install-worker.sh`.
+manage this machine's incus containers. An existing `core.https_address`
+pointing elsewhere is not clobbered (pass `--replace-incus-listener` to
+replace it). No root, no LXC, no `install-worker.sh`.
 
 Enrollment needs the worker registered first, so the daemon registers
 before it enrolls; if the controller's incus-enroll route rejects the call

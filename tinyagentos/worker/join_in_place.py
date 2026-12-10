@@ -173,6 +173,39 @@ def _safe_port(port: int) -> bool:
     return SAFE_PORT_MIN <= port <= SAFE_PORT_MAX
 
 
+# Addresses that bind the listener on every interface (LAN, Tailscale, any
+# bridge). The fix round (msg 10116 item 1) binds ONE address instead.
+_WILDCARD_ADDRESSES = {"", "*", "0.0.0.0", "::", "[::]"}
+
+
+def _check_bind_address(address: str) -> str | None:
+    """Validate a single bind address. Returns an error message or None.
+
+    The listener must bind ONE address - the local address the controller
+    reaches this machine on - never a wildcard: "" / 0.0.0.0 / :: / * /
+    :port expose the endpoint on every interface. A hostname is not an
+    address either; the route to the controller resolves to an IP.
+    """
+    import ipaddress
+
+    addr = (address or "").strip()
+    if addr in _WILDCARD_ADDRESSES or addr.startswith(":"):
+        return (
+            f"address {address!r} is a wildcard: the listener would bind every "
+            "interface. Pass the single local address the controller reaches "
+            "this machine on (resolved from the route, or --incus-address)."
+        )
+    try:
+        ipaddress.ip_address(addr)
+    except ValueError:
+        return (
+            f"address {address!r} is not a single IP address (a wildcard or a "
+            "hostname is not accepted): pass the local address the controller "
+            "reaches this machine on."
+        )
+    return None
+
+
 def _lan_ip_for(controller_url: str) -> str:
     """The source address the kernel would use to reach the controller.
 
@@ -193,21 +226,46 @@ def _lan_ip_for(controller_url: str) -> str:
         return "127.0.0.1"
 
 
-async def ensure_incus_listener(port: int = DEFAULT_INCUS_PORT) -> dict:
-    """Point the local incus daemon's HTTPS listener at a safe-range port.
+async def ensure_incus_listener(
+    port: int,
+    address: str,
+    *,
+    replace: bool = False,
+) -> dict:
+    """Point the local incus daemon's HTTPS listener at ONE safe-range address.
 
-    The join-in-place machine's incus endpoint is what the controller pins, so
-    it must live in the taOS safe range (30000-32767), never on the incus
-    default (:8443, a popular port). Idempotent: a listener already on *port*
-    is left alone. Returns ``{"ok": bool, "detail": str}``.
+    Fix round (msg 10116, security): ``address`` is the single local address
+    the controller reaches this machine on. The set value is
+    ``<address>:<port>`` - never the wildcard ``:<port>`` (an earlier round
+    bound every interface: LAN, Tailscale, any bridge). Wildcard and
+    non-IP addresses are refused before any incus call.
+
+    No clobber (msg 10116 item 2): if ``core.https_address`` is already set
+    to something else, this refuses (an existing listener may serve other
+    clients) unless ``replace`` is passed. A listener already on
+    ``<address>:<port>`` is left alone. Returns ``{"ok": bool, "detail": str}``.
     """
     if not _safe_port(port):
         return {"ok": False, "detail": f"port {port} outside safe range {SAFE_PORT_MIN}-{SAFE_PORT_MAX}"}
-    want = f":{port}"
+    addr_err = _check_bind_address(address)
+    if addr_err is not None:
+        return {"ok": False, "detail": addr_err}
+
+    want = f"{address}:{port}"
     code, out = await containers._run(["incus", "config", "get", "core.https_address"])
     current = out.strip() if code == 0 else ""
     if current == want:
         return {"ok": True, "detail": f"listener already on {want}"}
+    if current and not replace:
+        return {
+            "ok": False,
+            "detail": (
+                f"core.https_address is already set to {current!r}; refusing to "
+                f"replace an existing listener (it may serve other clients). "
+                "Pass --replace-incus-listener to replace it with "
+                f"{want!r}."
+            ),
+        }
     code, out = await containers._run(["incus", "config", "set", f"core.https_address={want}"])
     if code != 0:
         return {"ok": False, "detail": f"incus config set failed: {out.strip()[:200]}"}
@@ -221,6 +279,8 @@ async def join_in_place(
     state_dir: Path,
     *,
     incus_port: int = DEFAULT_INCUS_PORT,
+    incus_address: str | None = None,
+    replace_incus_listener: bool = False,
     advertise_ip: str | None = None,
     agent=None,
     print_fn=print,
@@ -232,20 +292,31 @@ async def join_in_place(
     incus-enroll route 404s until the worker is registered. The caller
     registers first, then enrolls via ``enroll_incus_remote``.
 
+    The incus listener binds ONE address (fix round, msg 10116): the route's
+    local address toward the controller, or ``incus_address`` when given
+    explicitly - never a wildcard.
+
     Returns a status dict: ``worker_url`` (what the agent advertises),
-    ``pair``, ``incus_listener`` (ok + detail), ``engines`` (live backend
-    list, empty when no agent was passed).
+    ``pair``, ``incus_listener`` (ok + detail), ``incus_address`` (the single
+    bound address), ``engines`` (live backend list, empty when no agent was
+    passed).
     """
     advertise_ip = advertise_ip or _lan_ip_for(controller_url)
+    # The listener binds the same single address the worker advertises on:
+    # the local address the controller reaches this machine on (fix round,
+    # msg 10116 item 1). An explicit --incus-address overrides.
+    incus_address = incus_address or advertise_ip
     worker_url = f"http://{advertise_ip}"
-    result: dict = {"worker_url": worker_url}
+    result: dict = {"worker_url": worker_url, "incus_address": incus_address}
 
     pair = await pair_join_controller(
         client, controller_url, name, worker_url, state_dir, print_fn=print_fn,
     )
     result["pair"] = pair
 
-    listener = await ensure_incus_listener(incus_port)
+    listener = await ensure_incus_listener(
+        incus_port, incus_address, replace=replace_incus_listener,
+    )
     result["incus_listener"] = listener
     result["incus_port"] = incus_port
 
@@ -260,6 +331,8 @@ async def run_join_in_place_daemon(
     state_dir: Path | None = None,
     *,
     incus_port: int = DEFAULT_INCUS_PORT,
+    incus_address: str | None = None,
+    replace_incus_listener: bool = False,
     advertise_ip: str | None = None,
     extra_capabilities: list[str] | None = None,
 ) -> None:
@@ -289,6 +362,8 @@ async def run_join_in_place_daemon(
             name,
             state_dir,
             incus_port=incus_port,
+            incus_address=incus_address,
+            replace_incus_listener=replace_incus_listener,
             advertise_ip=advertise_ip,
         )
     print(f"[join] paired as '{name}' -> {controller_url}")
@@ -320,12 +395,14 @@ async def run_join_in_place_daemon(
         )
 
     # Worker registered -> enroll the incus remote (pinned certificate).
-    # Skipped cleanly when no safe-range listener is available (incus absent,
-    # bad port): the machine still pairs and advertises engines.
+    # The enroll URL uses the SAME single address the listener bound to (fix
+    # round, msg 10116 item 1), so the controller's host-match check against
+    # the registered worker address passes. Skipped cleanly when no safe-range
+    # listener is available (incus absent, refused address, existing listener):
+    # the machine still pairs and advertises engines.
     listener = result.get("incus_listener", {})
     if listener.get("ok"):
-        host = result["worker_url"].split("://", 1)[-1].split(":", 1)[0]
-        incus_url = f"https://{host}:{result['incus_port']}"
+        incus_url = f"https://{result['incus_address']}:{result['incus_port']}"
         async with httpx.AsyncClient(timeout=15) as client:
             enroll = await enroll_incus_remote(
                 client, controller_url, name, incus_url, state_dir,
