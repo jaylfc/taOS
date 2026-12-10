@@ -8,10 +8,11 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "formfactor.h"
 #include "theme.h"
 
-DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent)
-    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme) {}
+DockManager::DockManager(DockController *c, Theme *theme, QObject *parent)
+    : QObject(parent), m_c(c), m_theme(theme) {}
 
 bool DockManager::taskbar() const { return m_theme && m_theme->dockMode() == QLatin1String("taskbar"); }   // "cells" is the floating dock, drawn differently
 
@@ -61,6 +62,7 @@ void DockManager::start() {
     });
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &DockManager::addScreen);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &DockManager::removeScreen);
+    connect(qGuiApp, &QGuiApplication::screenGeometryChanged, this, &DockManager::updateFormFactor);
     connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, [this] {
         for (QScreen *s : QGuiApplication::screens())
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
@@ -70,7 +72,19 @@ void DockManager::start() {
 
 void DockManager::addScreen(QScreen *s) {
     if (m_views.contains(s) || !wanted(s)) return;
-    auto *v = new QQuickView(m_engine, nullptr);
+    // One QQuickView (and its own QQmlEngine) per output, so each output gets its own FormFactor
+    // singleton exposed to that output's QML. A phone driving an external monitor reports desktop
+    // on the external output and phone on its built-in screen.
+    auto *v = new QQuickView(nullptr, nullptr);
+    QQmlEngine *engine = v->engine();
+    engine->addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
+    const QSize screenPx = s->geometry().size();
+    const qreal dpr = s->devicePixelRatio();
+    const QSize logicalDp(dpr > 0.0 ? screenPx.width() / dpr : screenPx.width(),
+                          dpr > 0.0 ? screenPx.height() / dpr : screenPx.height());
+    auto *ff = new FormFactor(logicalDp, dpr, FormFactor::inputsFromDevices(), this);
+    engine->rootContext()->setContextProperty(QStringLiteral("FormFactor"), ff);
+    m_formFactors.insert(s, ff);
     v->setScreen(s);
     v->setColor(Qt::transparent);
     v->setFlag(Qt::FramelessWindowHint);
@@ -81,6 +95,8 @@ void DockManager::addScreen(QScreen *s) {
     v->setSource(QUrl(taskbar() ? QStringLiteral("qrc:/taos/dock/qml/Taskbar.qml") : QStringLiteral("qrc:/taos/dock/qml/Dock.qml")));
     if (v->status() != QQuickView::Ready) {
         for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: qml: %s\n", qPrintable(e.toString()));
+        m_formFactors.remove(s);
+        delete ff;
         delete v;
         return;
     }
@@ -95,6 +111,7 @@ void DockManager::removeScreen(QScreen *s) {
     if (s == m_menuScreen) closeMenu();
     QQuickView *v = m_views.take(s);
     if (!v) return;
+    delete m_formFactors.take(s);
     v->destroy();
     delete v;
 }
@@ -154,6 +171,16 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
 
 void DockManager::apply() {
     for (auto it = m_views.begin(); it != m_views.end(); ++it) configure(it.value(), it.key());
+}
+
+void DockManager::updateFormFactor(QScreen *s) {
+    FormFactor *ff = m_formFactors.value(s);
+    if (!ff) return;
+    const QSize screenPx = s->geometry().size();
+    const qreal dpr = s->devicePixelRatio();
+    const QSize logicalDp(dpr > 0.0 ? screenPx.width() / dpr : screenPx.width(),
+                          dpr > 0.0 ? screenPx.height() / dpr : screenPx.height());
+    ff->setSize(logicalDp);
 }
 
 void DockManager::openMenu(qreal x, qreal y, int) { openOverlay(QStringLiteral("DockMenu.qml"), QPointF(x, y)); }

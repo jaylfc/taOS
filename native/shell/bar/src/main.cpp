@@ -28,6 +28,7 @@
 #include "menuhost.h"
 #include "nmclient.h"
 #include "network.h"
+#include "formfactor.h"
 #include "theme.h"
 #include "thememanager.h"
 #include "workspaces.h"
@@ -164,6 +165,18 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Workspaces", &workspaces);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
+    // FormFactor: one form-factor source the bar QML reads instead of its own width.
+    {
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QSize logicalDp(1920, 1080);
+        qreal dpr = 1.0;
+        if (screen) {
+            dpr = screen->devicePixelRatio();
+            logicalDp = QSize(qRound(screen->size().width() / dpr), qRound(screen->size().height() / dpr));
+        }
+        FormFactor formFactor(logicalDp, dpr, FormFactor::inputsFromDevices());
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "FormFactor", &formFactor);
+    }
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Clock", &clock);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
