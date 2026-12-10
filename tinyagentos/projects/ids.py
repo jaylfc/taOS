@@ -4,7 +4,7 @@ import re
 import secrets
 import time
 
-ID_PREFIXES = ("prj", "tsk", "cmt", "rel", "cve", "dec", "doc", "ent", "lst", "rev", "cs", "rtn", "elm", "note", "str", "crq", "cki")
+ID_PREFIXES = ("prj", "tsk", "cmt", "rel", "cve", "dec", "doc", "ent", "lst", "rev", "cs", "rtn", "elm", "note", "str", "crq", "cki", "evt")
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 
 

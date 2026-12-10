@@ -31,6 +31,7 @@ from tinyagentos.projects.folders import (
 )
 from tinyagentos.projects.project_store import ProjectConflict
 from tinyagentos.projects.task_store import TaskStatus
+from tinyagentos.routes.task_context import _mutation_history
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -979,12 +980,10 @@ async def create_task(
     store = request.app.state.project_task_store
     pstore = request.app.state.project_store
     estore = request.app.state.project_element_store
-    actor_or_err = await _authorize_task_actor(
-        request, pstore, project_id, scope="project_tasks_create"
-    )
+    actor_or_err = await _authorize_task_actor(request, pstore, project_id, scope="project_tasks_create")
     if isinstance(actor_or_err, JSONResponse):
         return actor_or_err
-    actor_id, _is_agent, _project = actor_or_err
+    actor_id, is_agent, _project = actor_or_err
     if payload.parent_task_id is not None:
         parent = await store.get_task(payload.parent_task_id)
         if parent is None or parent["project_id"] != project_id:
@@ -1003,7 +1002,7 @@ async def create_task(
         assignee_id=payload.assignee_id,
         parent_task_id=payload.parent_task_id,
         element_id=element_id,
-        created_by=actor_id,
+        created_by=actor_id, **_mutation_history(request, is_agent)
     )
     _beads_mark_dirty(request, project_id)
     await pstore.log_activity(project_id, actor_id, "task.created", {"task_id": t["id"], "title": t["title"]})
@@ -1242,9 +1241,7 @@ async def update_task(
     # bound to THIS project. The agent gate (authorship/lead) and field
     # whitelist are enforced below.
     pstore = request.app.state.project_store
-    auth = await _authorize_task_actor(
-        request, pstore, project_id, scope="project_tasks_update"
-    )
+    auth = await _authorize_task_actor(request, pstore, project_id, scope="project_tasks_update")
     if isinstance(auth, JSONResponse):
         return auth
     actor_id, is_agent, project = auth
@@ -1314,7 +1311,7 @@ async def update_task(
                 return el_check
             update_fields["element_id"] = payload.element_id
 
-    await store.update_task(task_id, **update_fields)
+    await store.update_task(task_id, **update_fields, actor=actor_id, **_mutation_history(request, is_agent))
     _beads_mark_dirty(request, project_id)
     return await store.get_task(task_id)
 
@@ -1338,7 +1335,7 @@ async def claim_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    ok = await store.claim_task(task_id, claimer_id)
+    ok = await store.claim_task(task_id, claimer_id, **_mutation_history(request, is_agent))
     if not ok:
         # Distinguish "task taken by someone else" from "you already hold an
         # active task" so the agent knows to finish or release it first.
@@ -1389,7 +1386,7 @@ async def mark_task_claimable(
     auth = await _authorize_project_lead(request, pstore, project_id)
     if isinstance(auth, JSONResponse):
         return auth
-    actor_id, _is_agent, _project = auth
+    actor_id, is_agent, _project = auth
     store = request.app.state.project_task_store
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
@@ -1403,7 +1400,7 @@ async def mark_task_claimable(
         labels = [lbl for lbl in labels if lbl not in ("claimable", "fleet:claimable")]
     else:
         return await store.get_task(task_id)  # already in the requested state
-    await store.update_task(task_id, labels=labels)
+    await store.update_task(task_id, labels=labels, actor=actor_id, **_mutation_history(request, is_agent))
     _beads_mark_dirty(request, project_id)
     await pstore.log_activity(
         project_id, actor_id, "task.claimable", {"task_id": task_id, "claimable": payload.claimable}
@@ -1439,7 +1436,7 @@ async def release_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    ok = await store.release_task(task_id, releaser_id, strike=payload.strike)
+    ok = await store.release_task(task_id, releaser_id, strike=payload.strike, **_mutation_history(request, is_agent))
     if not ok:
         return JSONResponse({"error": "not claimed by releaser"}, status_code=409)
     _beads_mark_dirty(request, project_id)
@@ -1480,7 +1477,7 @@ async def close_task(
             {"error": "only the card's author, the project lead, owner or an admin may close an unclaimed card"},
             status_code=403,
         )
-    ok = await store.close_task(task_id, closed_by=closed_by, reason=payload.reason, force=force)
+    ok = await store.close_task(task_id, closed_by=closed_by, reason=payload.reason, force=force, **_mutation_history(request, is_agent, reason=payload.reason))
     if not ok:
         if existing.get("claimed_by") and existing["claimed_by"] != closed_by:
             return JSONResponse({"error": "not claimed by you"}, status_code=409)
@@ -1524,7 +1521,7 @@ async def reopen_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    ok = await store.reopen_task(task_id, reopened_by=actor)
+    ok = await store.reopen_task(task_id, reopened_by=actor, **_mutation_history(request, is_agent))
     if not ok:
         return JSONResponse({"error": "task is not closed"}, status_code=409)
     _beads_mark_dirty(request, project_id)
@@ -1556,12 +1553,12 @@ async def unquarantine_task(
     auth = await _authorize_project_lead(request, pstore, project_id)
     if isinstance(auth, JSONResponse):
         return auth
-    actor_id, _is_agent, _project = auth
+    actor_id, is_agent, _project = auth
     store = request.app.state.project_task_store
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    ok = await store.unquarantine_task(task_id, actor_id)
+    ok = await store.unquarantine_task(task_id, actor_id, **_mutation_history(request, is_agent))
     if not ok:
         return JSONResponse({"error": "task is not quarantined"}, status_code=409)
     _beads_mark_dirty(request, project_id)
@@ -1657,7 +1654,7 @@ async def add_relationship(
             from_task_id=task_id,
             to_task_id=payload.to_task_id,
             kind=payload.kind,
-            created_by=user.user_id,
+            created_by=user.user_id, **_mutation_history(request, False)
         )
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
@@ -1775,6 +1772,7 @@ async def add_comment(
             author_id=author_id,
             body=payload.body,
             replies_to_comment_id=payload.replies_to_comment_id,
+            **_mutation_history(request, is_agent)
         )
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)

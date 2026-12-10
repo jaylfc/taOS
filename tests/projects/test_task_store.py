@@ -435,7 +435,7 @@ async def test_can_archive_after_verification_and_report(store):
 @pytest.mark.asyncio
 async def test_survives_agent_restart(store):
     t = await store.create_task(project_id="p", title="Objective", created_by="u")
-    item = await store.create_checklist_item(task_id=t["id"], text="Persistent item", created_by="u")
+    await store.create_checklist_item(task_id=t["id"], text="Persistent item", created_by="u")
     items = await store.list_checklist_items(task_id=t["id"])
     assert len(items) == 1
     assert items[0]["text"] == "Persistent item"
@@ -718,29 +718,29 @@ async def test_park_closed_task_is_noop(store):
 
 @pytest.mark.asyncio
 async def test_create_task_retries_on_id_collision(store, monkeypatch):
-    """new_id collision must be retried, not surfaced as IntegrityError."""
+    """new_id collision must be retried, not surfaced as IntegrityError.
+
+    tsk-jn37rt: the fake is scoped to ``tsk`` ids only -- create_task also
+    allocates a ``task_events`` id, which would eat the collision budget.
+    """
     import tinyagentos.projects.task_store as task_store_mod
 
+    real_new_id = task_store_mod.new_id
     call_count = 0
-    duplicate_id = "tsk-collision"
-    fresh_id = "tsk-fresh"
+    duplicate_id, fresh_id = "tsk-collision", "tsk-fresh"
 
     def fake_new_id(prefix):
         nonlocal call_count
+        if prefix != "tsk":
+            return real_new_id(prefix)
         call_count += 1
-        if call_count <= 2:
-            return duplicate_id
-        return fresh_id
+        return duplicate_id if call_count <= 2 else fresh_id
 
     monkeypatch.setattr(task_store_mod, "new_id", fake_new_id)
-
     t1 = await store.create_task(project_id="p", title="T1", created_by="u")
     assert t1["id"] == duplicate_id
-
     t2 = await store.create_task(project_id="p", title="T2", created_by="u")
-    assert t2["id"] == fresh_id
-    assert call_count == 3
-
+    assert t2["id"] == fresh_id and call_count == 3
 
 # ---------------------------------------------------------------------------
 # tsk-yh36f7 (S2 producer side): a task mutation must surface on the OS-level

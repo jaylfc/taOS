@@ -1,9 +1,7 @@
 def register_all_routers(app):
-    """Register all application routers on the FastAPI app.
-
-    Imports are kept function-local (mirroring the original inline block in
-    create_app) to preserve lazy import behaviour and avoid circular imports
-    at package import time.
+    """Register all application routers on the FastAPI app. Imports are
+    function-local (mirroring create_app) to preserve lazy import behaviour
+    and avoid circular imports at package import time.
     """
     from fastapi import Depends
 
@@ -97,7 +95,9 @@ def register_all_routers(app):
     app.include_router(store_router, dependencies=_csrf)
 
     from tinyagentos.routes import projects as projects_routes
+    from tinyagentos.routes.task_history import router as task_history_router  # tsk-jn37rt split
     app.include_router(projects_routes.router, dependencies=_csrf)
+    app.include_router(task_history_router, dependencies=_csrf)
 
     from tinyagentos.routes.dispatcher import router as dispatcher_router
     app.include_router(dispatcher_router, dependencies=_csrf)

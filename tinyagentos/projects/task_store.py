@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Literal
 
 from tinyagentos.projects.ids import new_id
 from tinyagentos.projects.strike_store import StrikeStore
+from tinyagentos.projects.task_history import TaskHistoryMixin
+from tinyagentos.projects.task_schema import TASK_SCHEMA
 from tinyagentos.projects.tx import ProjectsDBStore
 
 if TYPE_CHECKING:
@@ -22,97 +24,12 @@ logger = logging.getLogger(__name__)
 # routes/projects.py's parent-chain check.
 _MAX_ANCESTRY_DEPTH = 50
 
-
 class TaskStatus(StrEnum):
     OPEN = "open"
     CLAIMED = "claimed"
     CLOSED = "closed"
 
-TASK_SCHEMA = """
-CREATE TABLE IF NOT EXISTS project_tasks (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    parent_task_id TEXT,
-    title TEXT NOT NULL,
-    body TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'open',
-    priority INTEGER NOT NULL DEFAULT 0,
-    labels TEXT NOT NULL DEFAULT '[]',
-    assignee_id TEXT,
-    element_id TEXT,
-    claimed_by TEXT,
-    claimed_at REAL,
-    closed_at REAL,
-    closed_by TEXT,
-    close_reason TEXT,
-    created_by TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_tasks_project ON project_tasks(project_id, status);
-CREATE INDEX IF NOT EXISTS idx_tasks_parent ON project_tasks(parent_task_id);
-
-CREATE TABLE IF NOT EXISTS task_relationships (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    from_task_id TEXT NOT NULL,
-    to_task_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    UNIQUE (from_task_id, to_task_id, kind)
-);
-CREATE INDEX IF NOT EXISTS idx_rel_from ON task_relationships(from_task_id);
-CREATE INDEX IF NOT EXISTS idx_rel_to ON task_relationships(to_task_id);
-
-CREATE TABLE IF NOT EXISTS task_comments (
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL,
-    author_id TEXT NOT NULL,
-    body TEXT NOT NULL DEFAULT '',
-    replies_to_comment_id TEXT,
-    created_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_comments_task ON task_comments(task_id, created_at);
-
-CREATE VIEW IF NOT EXISTS ready_tasks AS
-SELECT t.*
-FROM project_tasks t
-WHERE t.status = 'open'
-  AND t.claimed_by IS NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM task_relationships r
-      JOIN project_tasks bt ON bt.id = r.to_task_id
-      WHERE r.from_task_id = t.id
-        AND r.kind = 'blocks'
-        AND bt.status NOT IN ('closed', 'cancelled')
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM json_each(t.labels) je
-      JOIN project_tasks bt
-        ON 'blocked-on:' || bt.id = je.value
-       AND bt.project_id = t.project_id
-      WHERE bt.status NOT IN ('closed', 'cancelled')
-  );
-
-CREATE TABLE IF NOT EXISTS task_checklist_items (
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL REFERENCES project_tasks(id),
-    text TEXT NOT NULL DEFAULT '',
-    done INTEGER NOT NULL DEFAULT 0,
-    verified INTEGER NOT NULL DEFAULT 0,
-    reported INTEGER NOT NULL DEFAULT 0,
-    archived INTEGER NOT NULL DEFAULT 0,
-    created_by TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_checklist_task
-  ON task_checklist_items(task_id, archived, done);
-"""
-
 _TASK_JSON_FIELDS = ("labels",)
-
 
 def _row_to_task(row, description) -> dict:
     keys = [d[0] for d in description]
@@ -121,7 +38,6 @@ def _row_to_task(row, description) -> dict:
         if f in t and t[f] is not None:
             t[f] = json.loads(t[f])
     return t
-
 
 def _row_to_checklist_item(row, description) -> dict:
     keys = [d[0] for d in description]
@@ -132,15 +48,13 @@ def _row_to_checklist_item(row, description) -> dict:
     c["archived"] = bool(c.get("archived", 0))
     return c
 
-
 # Sentinel for update_task's nullable columns (assignee_id, parent_task_id,
 # element_id).  For those three, ``None`` is a VALUE -- "clear this to NULL" --
 # so "the caller did not mention this field" needs a marker of its own.  The
 # non-nullable columns keep the simpler ``None means unchanged`` convention.
 _UNCHANGED: object = object()
 
-
-class ProjectTaskStore(ProjectsDBStore):
+class ProjectTaskStore(TaskHistoryMixin, ProjectsDBStore):
     SCHEMA = TASK_SCHEMA
 
     def __init__(
@@ -352,6 +266,8 @@ class ProjectTaskStore(ProjectsDBStore):
                 except sqlite3.OperationalError as e:
                     if "duplicate column" not in str(e):
                         raise
+        # tsk-jn37rt: task_events upgrade lives in task_history.TaskHistoryMixin.
+        await self._upgrade_history_schema()
 
     async def create_task(
         self,
@@ -364,6 +280,9 @@ class ProjectTaskStore(ProjectsDBStore):
         assignee_id: str | None = None,
         parent_task_id: str | None = None,
         element_id: str | None = None,
+        actor_kind: str = "human",
+        context: dict | None = None,
+        actor_handle: str | None = None,
     ) -> dict:
         now = time.time()
         async with self._tx():
@@ -378,6 +297,11 @@ class ProjectTaskStore(ProjectsDBStore):
                 ),
                 id_index=0,
                 new_id_fn=lambda: new_id("tsk"),
+            )
+            await self._record_created_event(
+                tid, project_id, created_by, title,
+                actor_kind=actor_kind, context=context,
+                actor_handle=actor_handle,
             )
         new_task = await self.get_task(tid)
         await self._publish(project_id, "task.created", {"id": new_task["id"], "task": new_task})
@@ -482,7 +406,6 @@ class ProjectTaskStore(ProjectsDBStore):
                 counts[row[0]] = row[1]
         return counts
 
-
     async def update_task(
         self,
         task_id: str,
@@ -494,6 +417,9 @@ class ProjectTaskStore(ProjectsDBStore):
         assignee_id: str | None | object = _UNCHANGED,
         parent_task_id: str | None | object = _UNCHANGED,
         element_id: str | None | object = _UNCHANGED,
+        actor: str = "system",
+        actor_kind: str = "human",
+        context: dict | None = None,
     ) -> None:
         # Reject generic status transitions from parked: parked is permanent
         # and such a transition would clear claim fields and return the task
@@ -536,30 +462,36 @@ class ProjectTaskStore(ProjectsDBStore):
             patch[col] = value
         if not sets:
             return
-        # A generic edit back to 'open' must also clear the claimer (as the
-        # dedicated to-open transitions do): claim_task requires
-        # claimed_by IS NULL, so a stale claimer leaves the card unclaimable.
-        if status == "open":
-            sets.append("claimed_by = ?")
-            params.append(None)
-            patch["claimed_by"] = None
-            sets.append("claimed_at = ?")
-            params.append(None)
-            patch["claimed_at"] = None
-        sets.append("updated_at = ?")
-        params.append(time.time())
-        params.append(task_id)
-        where = "id = ?"
-        if status is not None:
-            # Close the read-then-write gap on the parked guard above: if the
-            # task was parked between that read and this write, the status edit
-            # must not land (it was decided against a stale row).
-            where += " AND status != 'parked'"
         async with self._tx():
+            before_values = await self._read_history_before_values(task_id)
+            # A generic edit back to 'open' must also clear the claimer (as the
+            # dedicated to-open transitions do): claim_task requires
+            # claimed_by IS NULL, so a stale claimer leaves the card unclaimable.
+            if status == "open":
+                sets.append("claimed_by = ?")
+                params.append(None)
+                patch["claimed_by"] = None
+                sets.append("claimed_at = ?")
+                params.append(None)
+                patch["claimed_at"] = None
+            sets.append("updated_at = ?")
+            params.append(time.time())
+            params.append(task_id)
+            where = "id = ?"
+            if status is not None:
+                # Close the read-then-write gap on the parked guard above: if the
+                # task was parked between that read and this write, the status edit
+                # must not land (it was decided against a stale row).
+                where += " AND status != 'parked'"
             cursor = await self._db.execute(
                 f"UPDATE project_tasks SET {', '.join(sets)} WHERE {where}", params
             )
             changed = cursor.rowcount == 1
+            if changed:
+                await self._record_field_updates(
+                    task_id, before_values, patch, actor,
+                    actor_kind=actor_kind, context=context,
+                )
         if not changed:
             # The guard above refused the edit (the task was parked after the
             # pre-read), or the id does not exist.  Nothing committed, so there
@@ -653,7 +585,7 @@ class ProjectTaskStore(ProjectsDBStore):
             row = await cur.fetchone()
         return row[0] if row else None
 
-    async def claim_task(self, task_id: str, claimer_id: str) -> bool:
+    async def claim_task(self, task_id: str, claimer_id: str, *, actor_kind: str = "human", context: dict | None = None) -> bool:
         now = time.time()
         # Flow protection: an agent must complete (close) or release a task
         # before claiming another. The NOT EXISTS guard makes the one-active-
@@ -671,6 +603,11 @@ class ProjectTaskStore(ProjectsDBStore):
                 (claimer_id, now, now, task_id, claimer_id),
             )
             changed = cursor.rowcount == 1
+            if changed:
+                await self._record_status_event(
+                    task_id, claimer_id, "task.claimed", "open", "claimed",
+                    actor_kind=actor_kind, context=context,
+                )
         if changed:
             existing = await self.get_task(task_id)
             if existing is not None:
@@ -681,7 +618,7 @@ class ProjectTaskStore(ProjectsDBStore):
             )
         return changed
 
-    async def release_task(self, task_id: str, releaser_id: str, *, strike: bool = True) -> bool:
+    async def release_task(self, task_id: str, releaser_id: str, *, strike: bool = True, actor_kind: str = "human", context: dict | None = None) -> bool:
         now = time.time()
         async with self._tx():
             cursor = await self._db.execute(
@@ -691,6 +628,11 @@ class ProjectTaskStore(ProjectsDBStore):
                 (now, task_id, releaser_id),
             )
             changed = cursor.rowcount == 1
+            if changed:
+                await self._record_status_event(
+                    task_id, releaser_id, "task.released", "claimed", "open",
+                    actor_kind=actor_kind, context=context,
+                )
         if changed:
             existing = await self.get_task(task_id)
             if existing is not None:
@@ -716,7 +658,8 @@ class ProjectTaskStore(ProjectsDBStore):
                         # between the check and the quarantine, and the
                         # quarantine would then swallow that worker's live claim.
                         await self.quarantine_task(
-                            task_id, "system", only_if_unclaimed=True
+                            task_id, "system", only_if_unclaimed=True,
+                            actor_kind="agent",
                         )
                 except Exception:
                     logger.warning(
@@ -727,7 +670,7 @@ class ProjectTaskStore(ProjectsDBStore):
         return changed
 
     async def park_task(
-        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False
+        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False, context: dict | None = None
     ) -> bool:
         """Permanently park a task.
 
@@ -774,6 +717,11 @@ class ProjectTaskStore(ProjectsDBStore):
                        WHERE id = ? AND status = 'parked'""",
                     (task_id,),
                 )
+                if existing is not None:
+                    await self._record_status_event(
+                        task_id, actor, "task.parked", from_status, "parked",
+                        context=context, project_id=existing["project_id"],
+                    )
         if changed:
             if existing is not None:
                 await self._publish(
@@ -794,9 +742,12 @@ class ProjectTaskStore(ProjectsDBStore):
         reason: str | None = None,
         *,
         force: bool = False,
+        actor_kind: str = "human",
+        context: dict | None = None,
     ) -> bool:
         now = time.time()
         async with self._tx():
+            project_id, from_status = await self._read_status_before(task_id)
             if force:
                 cursor = await self._db.execute(
                     """UPDATE project_tasks
@@ -813,6 +764,12 @@ class ProjectTaskStore(ProjectsDBStore):
                     (closed_by, now, reason, now, task_id, closed_by),
                 )
             changed = cursor.rowcount == 1
+            if changed:
+                await self._record_status_event(
+                    task_id, closed_by, "task.closed", from_status, "closed",
+                    actor_kind=actor_kind, context=context,
+                    project_id=project_id,
+                )
         if changed:
             existing = await self.get_task(task_id)
             if existing is not None:
@@ -836,7 +793,7 @@ class ProjectTaskStore(ProjectsDBStore):
             )
         return changed
 
-    async def reopen_task(self, task_id: str, reopened_by: str) -> bool:
+    async def reopen_task(self, task_id: str, reopened_by: str, *, actor_kind: str = "human", context: dict | None = None) -> bool:
         """Undo a close: a closed task returns to the open pool (claimer stays
         cleared, so a free agent can pick it up again). Only acts on a closed
         task; returns False otherwise.
@@ -850,6 +807,7 @@ class ProjectTaskStore(ProjectsDBStore):
         """
         now = time.time()
         async with self._tx():
+            project_id = await self._read_project_id_if(task_id, "closed")
             cursor = await self._db.execute(
                 """UPDATE project_tasks
                    SET status = 'open', closed_by = NULL, closed_at = NULL, close_reason = NULL,
@@ -858,6 +816,12 @@ class ProjectTaskStore(ProjectsDBStore):
                 (now, task_id),
             )
             changed = cursor.rowcount == 1
+            if changed and project_id:
+                await self._record_status_event(
+                    task_id, reopened_by, "task.reopened", "closed", "open",
+                    actor_kind=actor_kind, context=context,
+                    project_id=project_id,
+                )
         if changed:
             existing = await self.get_task(task_id)
             if existing is not None:
@@ -869,7 +833,7 @@ class ProjectTaskStore(ProjectsDBStore):
         return changed
 
     async def quarantine_task(
-        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False
+        self, task_id: str, actor: str, *, only_if_unclaimed: bool = False, actor_kind: str = "human", context: dict | None = None
     ) -> bool:
         """Move a task into the ``quarantined`` status.
 
@@ -890,6 +854,7 @@ class ProjectTaskStore(ProjectsDBStore):
             else "status NOT IN ('closed', 'cancelled', 'quarantined')"
         )
         async with self._tx():
+            project_id, from_status = await self._read_status_before(task_id)
             cursor = await self._db.execute(
                 f"""UPDATE project_tasks
                     SET status = 'quarantined', updated_at = ?
@@ -897,6 +862,12 @@ class ProjectTaskStore(ProjectsDBStore):
                 (now, task_id),
             )
             changed = cursor.rowcount == 1
+            if changed:
+                await self._record_status_event(
+                    task_id, actor, "task.quarantined", from_status, "quarantined",
+                    actor_kind=actor_kind, context=context,
+                    project_id=project_id,
+                )
         if changed:
             existing = await self.get_task(task_id)
             if existing is not None:
@@ -931,7 +902,7 @@ class ProjectTaskStore(ProjectsDBStore):
             )
         return changed
 
-    async def unquarantine_task(self, task_id: str, actor: str) -> bool:
+    async def unquarantine_task(self, task_id: str, actor: str, *, actor_kind: str = "human", context: dict | None = None) -> bool:
         """Return a quarantined task to the open pool and clear its strikes.
 
         This is the explicit un-quarantine / retry action: the card re-enters
@@ -943,6 +914,7 @@ class ProjectTaskStore(ProjectsDBStore):
         """
         now = time.time()
         async with self._tx():
+            project_id = await self._read_project_id_if(task_id, "quarantined")
             cursor = await self._db.execute(
                 """UPDATE project_tasks
                    SET status = 'open', claimed_by = NULL, claimed_at = NULL, updated_at = ?
@@ -950,6 +922,12 @@ class ProjectTaskStore(ProjectsDBStore):
                 (now, task_id),
             )
             changed = cursor.rowcount == 1
+            if changed and project_id:
+                await self._record_status_event(
+                    task_id, actor, "task.unquarantined", "quarantined", "open",
+                    actor_kind=actor_kind, context=context,
+                    project_id=project_id,
+                )
         if changed:
             if self._strikes is not None:
                 try:
@@ -976,6 +954,8 @@ class ProjectTaskStore(ProjectsDBStore):
         to_task_id: str,
         kind: str,
         created_by: str,
+        actor_kind: str = "human",
+        context: dict | None = None,
     ) -> dict:
         if kind not in ("blocks", "relates_to", "duplicates", "supersedes"):
             raise ValueError(f"invalid relationship kind: {kind}")
@@ -993,17 +973,19 @@ class ProjectTaskStore(ProjectsDBStore):
                 id_index=0,
                 new_id_fn=lambda: new_id("rel"),
             )
+            await self._record_relationship_added_event(
+                from_task_id, project_id, created_by, rid, to_task_id, kind,
+                actor_kind=actor_kind, context=context,
+            )
         await self._publish(project_id, "relationship.added", {"from": from_task_id, "to": to_task_id, "kind": kind})
         return {
             "id": rid, "project_id": project_id, "from_task_id": from_task_id,
             "to_task_id": to_task_id, "kind": kind, "created_by": created_by, "created_at": now,
         }
 
-    async def remove_relationship(self, relationship_id: str) -> None:
+    async def remove_relationship(self, relationship_id: str, *, actor: str = "system") -> None:
         async with self._tx():
-            await self._db.execute(
-                "DELETE FROM task_relationships WHERE id = ?", (relationship_id,)
-            )
+            await self._record_relationship_removed_event(relationship_id, actor)
 
     async def list_relationships(
         self,
@@ -1136,6 +1118,9 @@ class ProjectTaskStore(ProjectsDBStore):
         author_id: str,
         body: str,
         replies_to_comment_id: str | None = None,
+        *,
+        actor_kind: str = "human",
+        context: dict | None = None,
     ) -> dict:
         if replies_to_comment_id is not None:
             async with self._read(
@@ -1154,6 +1139,10 @@ class ProjectTaskStore(ProjectsDBStore):
                 (new_id("cmt"), task_id, author_id, body, replies_to_comment_id, now),
                 id_index=0,
                 new_id_fn=lambda: new_id("cmt"),
+            )
+            await self._record_comment_event(
+                task_id, author_id, cid, body, replies_to_comment_id,
+                actor_kind=actor_kind, context=context,
             )
         new_comment = {
             "id": cid, "task_id": task_id, "author_id": author_id, "body": body,

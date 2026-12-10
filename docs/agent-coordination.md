@@ -865,6 +865,14 @@ The registry-JWT surface, by scope:
 
 - **project_tasks** (the kanban board): `GET /api/projects/{pid}/tasks`,
   `.../tasks/ready`, `.../tasks/{id}`, `.../tasks/{id}/comments` (GET + POST),
+  `.../tasks/{id}/history` (GET, the append-only mutation log, newest first,
+  with the denormalised per-event context),
+  `POST .../tasks/{id}/revert` (restore one history event's before value as a
+  NEW event; comment events are refused),
+  `GET /api/history/search` (cross-project history search: filter by project,
+  card, actor, action, field, time window, or free text; owner/admin search
+  every project, a plain member is scoped to the projects they own or belong
+  to),
   `POST .../tasks/{id}/(claim|release|close|reopen)`, and
   `GET /api/projects/tasks/{id}/context`. This is read + lifecycle + comments
   only. Granting project_tasks also makes the agent a project member.

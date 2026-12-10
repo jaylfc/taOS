@@ -24,6 +24,7 @@ interface Props {
   metadataSlot?: ReactNode;
   subtasksSlot?: ReactNode;
   relationshipsSlot?: ReactNode;
+  historySlot?: ReactNode;
   activitySlot?: ReactNode;
 }
 
@@ -45,9 +46,10 @@ function primaryActionFor(status: string): { label: string; next: string } {
 /**
  * Full-screen mobile task modal shell.
  *
- * Top bar (prev / title / next / close), five collapsible sections
- * (Hero, Metadata, SubTasks, Relationships, Activity — Activity collapsed by
- * default), and a sticky bottom action bar whose label depends on task status.
+ * Top bar (prev / title / next / close), six collapsible sections
+ * (Hero, Metadata, SubTasks, Relationships, History, Activity: Activity and
+ * History collapsed by default), and a sticky bottom action bar whose label
+ * depends on task status.
  *
  * Each section accepts an optional slot to override the default content; the
  * defaults render directly from the `task` prop.
@@ -64,6 +66,7 @@ export function MobileTaskModal({
   metadataSlot,
   subtasksSlot,
   relationshipsSlot,
+  historySlot,
   activitySlot,
 }: Props) {
   const action = primaryActionFor(task.status);
@@ -199,6 +202,10 @@ export function MobileTaskModal({
 
         <Section label="Relationships" defaultOpen>
           {relationshipsSlot ?? <Empty>No relationships</Empty>}
+        </Section>
+
+        <Section label="History" defaultOpen={false}>
+          {historySlot ?? <Empty>No history yet</Empty>}
         </Section>
 
         <Section label="Activity" defaultOpen={false}>
