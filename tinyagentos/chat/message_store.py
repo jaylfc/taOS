@@ -154,6 +154,17 @@ class ChatMessageStore(BaseStore):
             _log = logging.getLogger(__name__)
             _log.warning("chat_messages: could not create remote dedup index — "
                          "pre-existing data may violate uniqueness constraint")
+        # Bridge final-reply idempotency: lookup by the reply id recorded in
+        # metadata (see find_message_by_reply_id). Expression index so the
+        # lookup stays indexed as chat history grows.
+        try:
+            await self._db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_chat_messages_reply_id "
+                "ON chat_messages(json_extract(metadata, '$.reply_id'))"
+            )
+            await self._db.commit()
+        except Exception:
+            pass
 
     async def send_message(
         self,
@@ -290,6 +301,24 @@ class ChatMessageStore(BaseStore):
         ) as cursor:
             row = await cursor.fetchone()
         return int(row[0])
+
+    async def find_message_by_reply_id(self, reply_id: str) -> dict | None:
+        """Return the newest message whose metadata records *reply_id*, else None.
+
+        Lets the openclaw bridge detect that a retried final reply was already
+        committed (the first attempt failed after the INSERT but before it
+        could mark the reply id seen) and skip the duplicate write.
+        """
+        async with self._db.execute(
+            "SELECT * FROM chat_messages "
+            "WHERE json_extract(metadata, '$.reply_id') = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (reply_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            return _parse(row, cursor.description)
 
     async def get_message(self, message_id: str) -> dict | None:
         async with self._db.execute(
