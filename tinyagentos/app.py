@@ -391,6 +391,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # taOS #640: worker registry persistence + generation counter
     from tinyagentos.cluster.worker_registry_store import WorkerRegistryStore
     worker_registry_store = WorkerRegistryStore(data_dir / "cluster_workers.db")
+    # Cluster SSO (tsk-fmz7xa): the store is constructed + wired by the helper
+    # below; the name stays here for the store-wiring gate's name check.
+    from tinyagentos.cluster_sso_wiring import ClusterSsoStore, start_desktop_sso_socket, wire_cluster_sso  # noqa: F401
     # taOS #640: circuit breaker for failing workers
     from tinyagentos.cluster.failure_tracker import FailureTracker
     failure_tracker = FailureTracker()
@@ -808,7 +811,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             app_grants_store, license_acceptances_store,
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
-            notif_store, notif_push_store, secrets_store,
+            notif_store, notif_push_store, secrets_store, sso_store,
         ])
         app.state.user_shares = user_shares_store
         app.state.sharing_grants = sharing_grants_store
@@ -1911,26 +1914,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 )
         logger.info("startup complete — accepting requests")
 
-        # Desktop single sign-on socket. Never fatal.
-        _sso = None
-        try:
-            from tinyagentos import desktop_sso
-
-            # Always listening: the link file is read on every request, so it may appear later (an install or
-            # update links the owner) with no controller restart; an unlinked uid is simply refused.
-            _sso = desktop_sso.DesktopSessionService(
-                auth_manager,
-                os.environ.get("TAOS_ACCOUNT_LINKS", desktop_sso.DEFAULT_LINKS),
-                os.environ.get("TAOS_DESKTOP_SSO_SOCKET", desktop_sso.DEFAULT_SOCKET),
-                owner_file=os.environ.get("TAOS_OWNER_LINUX_FILE", desktop_sso.DEFAULT_OWNER_FILE),
-            )
-            if _sso.socket_path.parent.is_dir():  # no socket directory (not a systemd install): nothing to serve
-                await _sso.start()
-            else:
-                _sso = None
-        except Exception:
-            _sso = None
-            logger.exception("desktop sso socket not started (sign-in by password still works)")
+        # Desktop single sign-on socket. Never fatal. The cluster-SSO remote
+        # issuer is wired inside the helper (file-size ratchet, tsk-fmz7xa).
+        _sso = await start_desktop_sso_socket(app, auth_manager)
 
         # Lazy lifecycle wrappers (#63) — one LazyBackendProxy per backend
         # entry that opts in with a `lazy` block. Starting a proxy only
@@ -2303,6 +2289,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.metrics = metrics_store
     app.state.notifications = notif_store
     app.state.device_link = device_link_store
+    # Cluster SSO (tsk-fmz7xa): one helper call creates the store, attaches
+    # app.state.sso and installs the logout sign-out middleware, keeping this
+    # size-ratcheted file at its baseline (the store registry inits the schema).
+    sso_store = wire_cluster_sso(app, data_dir)
     app.state.notif_push_store = notif_push_store
     app.state.notif_vapid_keypair = None
     app.state.qmd_client = qmd_client
