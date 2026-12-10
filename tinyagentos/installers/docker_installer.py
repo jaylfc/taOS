@@ -413,17 +413,16 @@ class DockerInstaller(AppInstaller):
 
         image = install_config.get("image", "")
         if catalog_sourced and not self._has_digest_pin(image):
-            if self._is_floating_tag(image):
-                return {
-                    "success": False,
-                    "error": (
-                        f"Catalog-sourced install for {app_id} requires a "
-                        f"digest-pinned image reference (repo@sha256:...), "
-                        f"but got tag-only ref: {image}.  "
-                        f"Custom/unlisted installs may skip pins after an "
-                        f"explicit consent prompt."
-                    ),
-                }
+            return {
+                "success": False,
+                "error": (
+                    f"Catalog-sourced install for {app_id} requires a "
+                    f"digest-pinned image reference (repo@sha256:...), "
+                    f"but got tag-only ref: {image}.  "
+                    f"Custom/unlisted installs may skip pins after an "
+                    f"explicit consent prompt."
+                ),
+            }
 
         app_dir = self.apps_dir / app_id
         app_dir.mkdir(parents=True, exist_ok=True)
