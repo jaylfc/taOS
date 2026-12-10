@@ -450,3 +450,50 @@ async def test_backend_catalog_marks_unhealthy_stale():
         assert entries[0].models == [{"name": "m1"}]
     finally:
         await catalog.stop()
+
+
+def test_rknn_backend_reports_async_runtime_label():
+    """The RKNN/NPU backend advertises the ez_rknn_async runtime label (#61).
+
+    Catalog side: the rkllama capability entry carries the runtime label so
+    the catalog can report an async NPU runtime identity. Shape side: the
+    label flows into the BackendResourceShape from make_rk3588_npu_shape so
+    the core-aware scheduler sees the same identity. Non-NPU backends carry
+    no label (no behaviour change outside the NPU path).
+    """
+    from tinyagentos.scheduler.backend_catalog import (
+        BACKEND_RUNTIME_LABELS,
+        BackendEntry,
+        runtime_label_for,
+    )
+    from tinyagentos.scheduler.resource_shape import (
+        get_default_shape,
+        make_cpu_shape,
+        make_rk3588_npu_shape,
+    )
+
+    # Catalog side: the rknn capability entry carries the label.
+    assert BACKEND_RUNTIME_LABELS["rkllama"] == "ez_rknn_async"
+    assert runtime_label_for("rkllama") == "ez_rknn_async"
+    entry = BackendEntry(
+        name="npu",
+        type="rkllama",
+        url="http://localhost:7833",
+        status="ok",
+        capabilities={"llm-chat"},
+        models=[],
+        priority=1,
+    )
+    assert entry.runtime_label == "ez_rknn_async"
+    assert entry.to_dict()["runtime_label"] == "ez_rknn_async"
+
+    # Shape side: the label flows into the NPU shape.
+    shape = make_rk3588_npu_shape()
+    assert shape.runtime_label == "ez_rknn_async"
+    assert shape.to_dict()["runtime_label"] == "ez_rknn_async"
+    assert get_default_shape("rkllama").runtime_label == "ez_rknn_async"
+    assert entry.get_resource_shape().runtime_label == "ez_rknn_async"
+
+    # Non-NPU paths unchanged: no runtime label.
+    assert runtime_label_for("llama-cpp") is None
+    assert make_cpu_shape().runtime_label is None
