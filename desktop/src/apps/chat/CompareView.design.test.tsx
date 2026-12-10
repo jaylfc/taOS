@@ -118,6 +118,95 @@ describe("compare design round (#137)", () => {
     expect(dots.length).toBe(3);
   });
 
+  // ---- msg 10285 phone acceptance (390-430 px): (a) one pane per screen,
+  // (b) header name + metrics on ONE line (metrics never wrap), (c) reply
+  // fully readable in a scrolling card, (d) pager row. RED-first.
+
+  const longSend = async (paneId: string) => ({
+    content: "LONG ".repeat(200) + `tail-${paneId}`,
+    tokens: 1000,
+    latencyMs: 56,
+  });
+
+  it("phone: metrics render on one line with the '· N ms' format and never wrap", async () => {
+    render(
+      React.createElement(CompareView, {
+        panes: [{ id: "p1", agent: "Atlas" }],
+        agents: AGENTS,
+        send: longSend,
+        phone: true,
+      }),
+    );
+    const input = screen.getByLabelText(/prompt/i);
+    fireEvent.change(input, { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: /^compare$/i }));
+    const metrics = await screen.findByTestId("pane-metrics-p1");
+    // One line, no wrapping: the metrics span must carry whitespace-nowrap.
+    expect(metrics.className).toMatch(/whitespace-nowrap/);
+    // Format: "1000 tokens · 56 ms" (middle dot, spaced ms), not "1000 tokens - 56ms".
+    expect(metrics.textContent).toMatch(/1000 tokens · 56 ms/);
+  });
+
+  it("phone: the pane body scrolls (overflow-y-auto) so a long reply is not clipped", async () => {
+    render(
+      React.createElement(CompareView, {
+        panes: [{ id: "p1", agent: "Atlas" }],
+        agents: AGENTS,
+        send: longSend,
+        phone: true,
+      }),
+    );
+    const input = screen.getByLabelText(/prompt/i);
+    fireEvent.change(input, { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: /^compare$/i }));
+    const body = await screen.findByTestId("pane-stream-p1");
+    // The reply is present in full and the body is a scroll container.
+    expect(body.textContent).toContain("tail-p1");
+    expect(body.className).toMatch(/overflow-y-auto/);
+  });
+
+  it("phone: the agent name truncates with an ellipsis instead of pushing metrics off-screen", async () => {
+    render(
+      React.createElement(CompareView, {
+        panes: [{ id: "p1", agent: "Atlas" }],
+        agents: AGENTS,
+        send: longSend,
+        phone: true,
+      }),
+    );
+    const input = screen.getByLabelText(/prompt/i);
+    fireEvent.change(input, { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: /^compare$/i }));
+    // The picker trigger shows the name and truncates it (truncate on the name).
+    const picker = screen.getByRole("combobox");
+    const nameEl = picker.querySelector("span");
+    expect(nameEl?.className).toMatch(/truncate/);
+    expect(picker.textContent).toContain("Atlas");
+  });
+
+  it("phone: one pane per screen (a single snap card, never 4 columns)", async () => {
+    render(
+      React.createElement(CompareView, {
+        panes: [
+          { id: "p1", agent: "Atlas" },
+          { id: "p2", agent: "Brisk" },
+          { id: "p3", agent: "Cinder" },
+          { id: "p4", agent: "Dune" },
+        ],
+        agents: AGENTS,
+        send: okSend,
+        phone: true,
+      }),
+    );
+    // The phone scroller exists and each pane is a full-width snap card.
+    const scroller = screen.getByTestId("compare-phone-scroller");
+    expect(scroller.className).toMatch(/snap-x/);
+    const cards = scroller.querySelectorAll(":scope > div");
+    expect(cards.length).toBe(4);
+    // Every card is full width (w-full) so exactly one shows per screen.
+    cards.forEach((c) => expect((c as HTMLElement).className).toMatch(/w-full/));
+  });
+
   it("fanOutPrompt still fans one prompt to N panes (regression)", async () => {
     const send = vi.fn(async (paneId: string) => ({
       content: `r-${paneId}`, tokens: 1, latencyMs: 1,

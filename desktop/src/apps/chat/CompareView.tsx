@@ -239,8 +239,11 @@ export function CompareView({
             onSelect={(name) => setPaneAgent(pane.id, name)}
           />
           {r?.status === "done" && (
-            <span className="shrink-0 text-[11px] text-shell-text-tertiary" data-testid={`pane-metrics-${pane.id}`}>
-              {r.tokens} tokens - {r.latencyMs}ms
+            <span
+              className="shrink-0 whitespace-nowrap text-[11px] text-shell-text-tertiary"
+              data-testid={`pane-metrics-${pane.id}`}
+            >
+              {r.tokens} tokens · {r.latencyMs} ms
             </span>
           )}
           {canRemove && (
