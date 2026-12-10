@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from tinyagentos.session_turns import stamp_turn
 
@@ -137,11 +137,13 @@ async def search_messages(request: Request, q: str = "", limit: int = 8):
     """
     if not q or len(q) < 2:
         return {"results": [], "query": q}
+    user = getattr(request.state, "user_id", None)
+    if user is None:
+        raise HTTPException(status_code=401, detail="authentication required")
     chat_messages = getattr(request.app.state, "chat_messages", None)
     chat_channels = getattr(request.app.state, "chat_channels", None)
     if chat_messages is None or chat_channels is None:
         return {"results": [], "query": q}
-    user = getattr(request.state, "user_id", None) or "anon"
     channels = await chat_channels.list_channels(member_id=user)
     results = []
     for channel in channels:
@@ -168,6 +170,8 @@ async def search_files(request: Request, q: str = "", limit: int = 8):
     """
     if not q or len(q) < 2:
         return {"results": [], "query": q}
+    if getattr(request.state, "user_id", None) is None:
+        raise HTTPException(status_code=401, detail="authentication required")
     library_store = getattr(request.app.state, "library_store", None)
     if library_store is None:
         return {"results": [], "query": q}

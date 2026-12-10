@@ -1,4 +1,7 @@
 import pytest
+from unittest.mock import MagicMock
+
+from fastapi import HTTPException
 
 
 class TestGlobalSearch:
@@ -89,3 +92,49 @@ class TestUnifiedSearchMessagesFiles:
         results = resp.json()["results"]
         assert any(it.get("title") == "Quarterly Report" for it in results)
         assert not any(it.get("title") == "Unrelated Notes" for it in results)
+
+    @pytest.mark.asyncio
+    async def test_messages_search_401_without_user_id(self, app):
+        """Route-level fail-closed: no user_id on the request -> 401, never anon.
+
+        The auth guard middleware usually 401s before the route, but the
+        endpoint must not silently fall back to the "anon" member if it is
+        ever reached without an identity (lead review of #4811).
+        """
+        from starlette.requests import Request
+        from tinyagentos.routes.search import search_messages
+
+        class _State:
+            chat_messages = MagicMock()
+            chat_channels = MagicMock()
+
+        class _App:
+            state = _State()
+
+        req = Request({
+            "type": "http", "method": "GET", "path": "/api/search/messages",
+            "headers": [], "query_string": b"", "app": _App(), "state": {},
+        })
+        with pytest.raises(HTTPException) as exc:
+            await search_messages(req, q="report")
+        assert exc.value.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_files_search_401_without_user_id(self, app):
+        """Route-level fail-closed for /api/search/files (lead review of #4811)."""
+        from starlette.requests import Request
+        from tinyagentos.routes.search import search_files
+
+        class _State:
+            library_store = MagicMock()
+
+        class _App:
+            state = _State()
+
+        req = Request({
+            "type": "http", "method": "GET", "path": "/api/search/files",
+            "headers": [], "query_string": b"", "app": _App(), "state": {},
+        })
+        with pytest.raises(HTTPException) as exc:
+            await search_files(req, q="report")
+        assert exc.value.status_code == 401
