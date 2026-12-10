@@ -7,6 +7,10 @@ export interface AgentModel {
   name: string;
   host?: string;
   hostKind?: "controller" | "worker" | "cloud";
+  /** TurboQuant KV quantization preset the manifest recommends (taOS #144).
+   *  The deploy wizard preselects it for K/V when the cluster supports it;
+   *  undefined/"" = no recommendation. Carried from /api/models. */
+  recommended_kv_quant?: string;
 }
 
 interface Props {
