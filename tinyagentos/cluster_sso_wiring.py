@@ -107,7 +107,14 @@ def install_logout_signout(app: Any) -> None:
             auth_mgr = getattr(request.app.state, "auth", None)
             token = request.cookies.get("taos_session")
             if auth_mgr is not None and token:
-                user_id = auth_mgr.validate_session(token)
+                # Pass the request's User-Agent exactly as AuthMiddleware does,
+                # so a session bound to a User-Agent (#3120 hardening) resolves
+                # here too.  Without it validate_session() reads a stored UA hash
+                # against a missing header as a mismatch and returns None, which
+                # would both misread a live session as stale AND silently skip
+                # revoking the person's vouched cluster sessions on logout.
+                user_agent = request.headers.get("user-agent", "")
+                user_id = auth_mgr.validate_session(token, user_agent=user_agent)
         response = await call_next(request)
         # Only revoke on a successful logout, so a CSRF-refused or otherwise
         # failed logout leaves the vouched sessions intact.
