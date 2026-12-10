@@ -230,6 +230,51 @@ check "TAOS_SHELL_NO_PLUGINS leaves it out" test ! -e "$T/plugins-args"
 "$SESSION" stop 2>/dev/null
 rm -f "$T/bin/taos-plugins"
 
+# 8. first-run autostart: taos-setup launches at the first graphical login while
+#    first-run is incomplete, and never after (fix round item 3, lead msg 10052).
+#    The gate is a marker file (TAOS_FIRST_RUN_MARKER, default
+#    /var/lib/taos/first-run-pending): present = first run incomplete = launch
+#    taos-setup; absent = setup done = never launch.
+cat >"$T/bin/taos-setup" <<EOS
+#!/bin/sh
+echo "\$*" >"$T/setup-args"
+trap 'kill \$p 2>/dev/null; exit 0' TERM
+sleep 1000 >/dev/null 2>&1 &
+p=\$!
+wait \$p
+EOS
+chmod +x "$T/bin/taos-setup"
+export TAOS_FIRST_RUN_MARKER="$T/first-run-pending"
+
+# 8a. first run incomplete (marker present): taos-setup is launched
+: >"$TAOS_FIRST_RUN_MARKER"
+echo run >"$T/mode"; reset; rm -f "$T/setup-args"
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8"
+check "taos-setup launches at first login (marker present)" wait_for 10 test -e "$T/setup-args"
+check "taos-setup is supervised (a supervisor pidfile exists)" wait_for 10 test -e "$STATE/supervisor-taos-setup.pid"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/setup-args"
+
+# 8b. setup complete (marker absent): taos-setup is NEVER launched
+rm -f "$TAOS_FIRST_RUN_MARKER"
+reset; rm -f "$T/setup-args"
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8b"
+check "stubc still runs after setup" wait_for 10 test -e "$STATE/stubc.pid"
+sleep 0.5
+check "taos-setup is NOT launched after setup (marker absent)" test ! -e "$T/setup-args"
+check "no taos-setup supervisor after setup" sh -c '! ls "$0"/supervisor-taos-setup.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+
+# 8c. the gate is found by name: an install without taos-setup is unchanged
+rm -f "$T/bin/taos-setup"
+: >"$TAOS_FIRST_RUN_MARKER"
+reset
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8c"
+check "stubc runs with no taos-setup installed" wait_for 10 test -e "$STATE/stubc.pid"
+check "no taos-setup supervisor without the app" sh -c '! ls "$0"/supervisor-taos-setup.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+rm -f "$TAOS_FIRST_RUN_MARKER"
+
 # 5. the script never signals by name
 check "no pkill or killall in the script" sh -c '! grep -E "(^|[^A-Za-z_-])(pkill|killall)([^A-Za-z_-]|$)" "$0"' "$SESSION"
 check "script is POSIX sh" sh -c 'head -n 1 "$0" | grep -q "^#!/bin/sh"' "$SESSION"

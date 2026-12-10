@@ -38,6 +38,17 @@ def main() -> None:
         host = config.server.get("host", "0.0.0.0")
         port = config.server.get("port", 6969)
 
+    # First-run setup mode (fix round item 2, lead msg 10052): a fresh install's
+    # systemd drop-in sets TAOS_SETUP_MODE=local BEFORE the unit starts, and
+    # install-server.sh injects TAOS_HOST=0.0.0.0 into the unit's environment.
+    # Setup mode must win over both: the controller binds 127.0.0.1 only, so the
+    # Setup app and TUI can reach the API and nothing on the LAN can. Outside
+    # setup mode the env/config host applies unchanged (this is the same helper
+    # app.main() uses, so the console-script and systemd paths cannot drift).
+    from tinyagentos.setup_mode import server_bind_host
+
+    host = server_bind_host(host)
+
     # Browser-proxy origin port. Precedence: TAOS_BROWSER_PROXY_PORT env >
     # config server.browser_proxy_port > default 6970. Set to 0 (or empty)
     # to disable the second origin entirely and degrade to single-port:

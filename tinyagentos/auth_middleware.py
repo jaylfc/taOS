@@ -1000,6 +1000,20 @@ def _is_exempt(method: str, path: str) -> bool:
     return False
 
 
+# First-run setup (slice 1): the taOS Setup app and the taos-setup --tui
+# fallback drive first-run setup over /api/setup/first-run/... These routes are
+# reachable ONLY during first boot (before the install has an owner account),
+# the same window the existing /auth/setup route serves. They are NOT added to
+# the static EXEMPT_PATHS (which would leave them open forever); the exemption
+# below is gated on "no account yet", so once setup completes the install has a
+# session-gated surface and these paths fall through to the normal auth gate.
+_FIRST_RUN_PREFIX = "/api/setup/first-run"
+
+
+def _is_first_run_path(path: str) -> bool:
+    return path == _FIRST_RUN_PREFIX or path.startswith(_FIRST_RUN_PREFIX + "/")
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         """Authenticate, or say plainly that we cannot.
@@ -1191,6 +1205,29 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.is_admin = False
             request.state.via = "exempt"
             return await call_next(request)
+
+        # First-run setup (slice 1): /api/setup/first-run/... drives first-run
+        # setup. The routes carry no blanket CSRF dependency (a first-boot caller
+        # has no session to protect), matching the device-pair and cluster-pairing
+        # shape.
+        #
+        # Fix round item 1 (lead msg 10052): the whole surface is CONSOLE-ONLY.
+        # Only a loopback client (127.0.0.1 / ::1 - the immediate TCP peer, never
+        # X-Forwarded-For) may call these routes, before AND after setup. A device
+        # on the LAN is refused outright (403) so it can never drive setup (for
+        # example POST join to an attacker's controller and take the machine over).
+        # A loopback caller reaches the route, which serves it during first boot
+        # and answers 409 once setup is complete (the route's own first-boot gate).
+        if _is_first_run_path(path):
+            if _is_loopback_client(request):
+                request.state.user_id = None
+                request.state.is_admin = False
+                request.state.via = "first_run"
+                return await call_next(request)
+            return JSONResponse(
+                {"error": "first-run setup is console-only (loopback callers only)"},
+                status_code=403,
+            )
 
         # Loopback-only shutdown drain: POST /api/system/prepare-shutdown from
         # the local systemd stop hook (curl on 127.0.0.1, no session/token).

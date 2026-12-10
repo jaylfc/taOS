@@ -207,6 +207,34 @@ core, so its built RUNPATH is short), the script falls back to `patchelf --set-r
 `kwin-component` jobs install it); without it the script fails loudly rather than leaving a file pointing into a build
 directory.
 
+## taOS Setup (the first-run wizard)
+
+`native/apps/setup/` is the taOS Setup app: the first-run wizard a person (or an
+agent on their behalf) runs once to decide what the machine is. It is a pure QML
+app over the controller's `/api/setup/first-run/...` routes
+(`tinyagentos/routes/first_run.py`); it keeps no state of its own. Five pages:
+a branded welcome (the taOS mark and one line of what taOS is), role (a new
+controller, or a join), connect (the peer URL; a join shows the pairing code and
+waits, then an approved success state with a Continue), account (the owner), and
+done. The two role cards carry drawn marks (`NewTaosMark`, `JoinMark`), one
+button style is used everywhere (`Btn`, primary and secondary kinds), and the
+step bar marks completed steps with a check and the current step. The window is
+responsive: a step rail on desktop, a step row on phone width. The desktop entry
+is `my.taos.setup.desktop`; the binary is `taos-setup`. First boot leaves the
+controller disabled until setup decides (see `distro/iso/taos-firstboot.sh`), so
+the wizard is the only way the controller starts on a fresh machine.
+
+Join pairing (item 4, manual PIN): joining is a real round-trip, not just an
+address. The wizard requires a machine name (the worker identity), POSTs
+`/api/setup/first-run/join`, and shows the pairing code the machine generated;
+the controller owner enters that code and the machine's address in taOS >
+Cluster > Add worker (the manual pairing route, `POST /api/cluster/pairing/
+manual`). The wizard polls `/api/setup/first-run/join/status`, which claims the
+signing key once the owner approves, persists it to the worker state dir, and
+registers the machine as a worker (`POST /api/cluster/workers`, HMAC). A
+restart resumes the pending pairing: `/api/setup/first-run` reports it and the
+wizard returns to the join page. `taos-setup --tui` walks the same steps.
+
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)
 
 Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):

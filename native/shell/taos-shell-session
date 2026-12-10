@@ -51,7 +51,7 @@ SLEEP_REAL=sleep
 BACKOFF_STEPS="1 2 5 30"
 MAX_FAILS=10
 WINDOW=300
-ONESHOT=${TAOS_SHELL_ONESHOT:-taos-session taos-plugins}
+ONESHOT=${TAOS_SHELL_ONESHOT:-taos-session taos-plugins taos-setup}
 HEALTHY_AFTER=60
 GIVEUP_RETRY=${TAOS_SHELL_GIVEUP_RETRY:-300}   # seconds to wait after giving up, then start again
 NOTIFY_CMD=${TAOS_SHELL_NOTIFY_CMD:-notify-send}
@@ -126,6 +126,21 @@ if [ -z "${TAOS_SHELL_NO_PLUGINS:-}" ] && [ -n "$(find_bin taos-plugins)" ]; the
 fi
 TAOS_SHELL_ARGS_TAOS_PLUGINS=${TAOS_SHELL_ARGS_TAOS_PLUGINS:-host}
 export TAOS_SHELL_ARGS_TAOS_PLUGINS
+
+# The first-run setup wizard (taos-setup) launches at the first graphical login while first-run is
+# incomplete, and never after (fix round item 3, lead msg 10052). The gate is a marker file:
+# TAOS_FIRST_RUN_MARKER (default /var/lib/taos/first-run-pending), present while first run is
+# incomplete. Found by name, so an install without taos-setup is unchanged. It runs oneshot: when
+# the person finishes setup the wizard exits 0 and is not restarted (the marker is gone anyway).
+FIRST_RUN_MARKER=${TAOS_FIRST_RUN_MARKER:-/var/lib/taos/first-run-pending}
+if [ -z "${TAOS_SHELL_NO_FIRST_RUN:-}" ] && [ -f "$FIRST_RUN_MARKER" ] && [ -n "$(find_bin taos-setup)" ]; then
+    case " $COMPONENTS " in *" taos-setup "*) ;; *) COMPONENTS="$COMPONENTS taos-setup" ;; esac
+    # The wizard opens full screen for the first login (fix round item 3).
+    if [ -z "${TAOS_SHELL_ARGS_TAOS_SETUP:-}" ]; then
+        TAOS_SHELL_ARGS_TAOS_SETUP=--fullscreen
+    fi
+    export TAOS_SHELL_ARGS_TAOS_SETUP
+fi
 
 # --- supervisor: runs one component, restarts it on failure -----------------
 

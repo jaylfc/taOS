@@ -430,6 +430,15 @@ def register_all_routers(app):
     from tinyagentos.routes.setup import router as setup_router
     app.include_router(setup_router, dependencies=_csrf)
 
+    # First-run setup (slice 1): the taOS Setup app and the taos-setup --tui
+    # fallback drive first-run setup over /api/setup/first-run/... so an agent
+    # can drive setup on a person's behalf (agent parity). Registered WITHOUT
+    # the blanket CSRF dependency: this is a first-boot-only surface (no session
+    # exists yet to protect), the same shape as the device-pair and cluster-
+    # pairing routers. The routes themselves answer 409 once setup is complete.
+    from tinyagentos.routes.first_run import router as first_run_router
+    app.include_router(first_run_router)
+
     from tinyagentos.routes.gh_webhook import router as gh_webhook_router
     app.include_router(gh_webhook_router, dependencies=_csrf)
 
