@@ -1,0 +1,31 @@
+#!/bin/sh
+# taOS (KWin): is a remote attach holding the display right now?
+# Exit 0 when $XDG_RUNTIME_DIR/taos/display-attached exists, parses as one
+# JSON object whose pid is alive, exit 1 otherwise (no file, bad JSON, dead
+# or missing pid). A crashed holder never blocks sleep or wake.
+# With -v, print the physical output name the virtual output replaces.
+# No side effects.
+set -u
+
+[ -n "${XDG_RUNTIME_DIR:-}" ] || exit 1
+file="$XDG_RUNTIME_DIR/taos/display-attached"
+[ -r "$file" ] || exit 1
+
+info=$(python3 - "$file" 2>/dev/null <<'EOF'
+import json, sys
+try:
+    with open(sys.argv[1]) as fh:
+        data = json.load(fh)
+except Exception:
+    sys.exit(1)
+pid = data.get("pid")
+if not isinstance(pid, int) or isinstance(pid, bool):
+    sys.exit(1)
+print(f"{pid} {data.get('replaces', '')}")
+EOF
+) || exit 1
+
+pid=${info%% *}
+kill -0 "$pid" 2>/dev/null || exit 1
+[ "${1:-}" = "-v" ] && printf '%s\n' "${info#* }"
+exit 0
