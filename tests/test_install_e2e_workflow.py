@@ -82,3 +82,10 @@ def test_assertions_present() -> None:
     assert "http://127.0.0.1:6969/api/health" in text
     assert "seq 1 60" in text and "sleep 2" in text  # ~2 minute retry window
     assert "docker compose version" in text
+
+
+def test_docker_failure_markers_are_asserted() -> None:
+    text = _run_text()
+    assert "docker info" in text
+    assert "Docker Compose v2 is unavailable" in text
+    assert "rolling back the partial repo config" in text

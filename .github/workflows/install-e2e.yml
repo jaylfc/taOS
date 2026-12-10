@@ -7,6 +7,9 @@ name: Install E2E
 #   1. `systemctl is-active tinyagentos.service`
 #   2. GET http://127.0.0.1:6969/api/health returns 200 (retried ~2 minutes)
 #   3. `docker compose version` exits 0
+#   4. `docker info` reaches the daemon and install.log carries none of the
+#      installer's Docker failure markers (it degrades gracefully, so 1-3 alone
+#      can pass after a failed Docker step)
 #
 # Where systemd comes from (the environment choice, stated plainly):
 #   * Ubuntu 24.04 row: the GitHub runner VM itself. It is a full VM with a real
@@ -160,6 +163,17 @@ jobs:
 
           echo "--- docker compose version"
           run_in docker compose version || fail=1
+
+          echo "--- docker daemon reachable (docker info)"
+          run_in docker info >/dev/null || fail=1
+
+          # The installer degrades gracefully when its Docker step fails (it rolls
+          # back to distro packages and carries on), so the three checks above can
+          # still pass. Fail on the installer's own Docker failure markers too.
+          echo "--- installer log must not report a Docker failure"
+          if grep -E "Docker Compose v2 is unavailable|rolling back the partial repo config|daemon isn't reachable" install.log; then
+            fail=1
+          fi
 
           exit "$fail"
 
