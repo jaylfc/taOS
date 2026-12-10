@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 
 import { listAgents } from "@/lib/browser-agent-api";
-import { fanOutPrompt, type ComparePane, type PaneSender } from "@/lib/compare";
+import { fanOutPrompt, type AgentOption, type ComparePane, type PaneSender } from "@/lib/compare";
 
 /**
  * Split-view comparison state for the Messages app (taOS #137, tsk-rjy7r4).
@@ -37,8 +37,10 @@ export function makeCompareSender(): PaneSender {
 export interface CompareMode {
   active: boolean;
   panes: ComparePane[];
+  agents: AgentOption[];
   send: PaneSender;
   toggle: () => void;
+  setPanes: (panes: ComparePane[]) => void;
   fanOut: typeof fanOutPrompt;
 }
 
@@ -46,18 +48,25 @@ export interface CompareMode {
 export function useCompareMode(): CompareMode {
   const [active, setActive] = useState(false);
   const [panes, setPanes] = useState<ComparePane[]>([]);
+  const [agents, setAgents] = useState<AgentOption[]>([]);
   const send = makeCompareSender();
 
   const toggle = useCallback(() => {
-    setActive((v) => {
-      if (!v && panes.length === 0) {
-        listAgents().then((agents) =>
-          setPanes(agents.slice(0, 4).map((a) => ({ id: a.id, agent: a.name }))),
-        );
-      }
-      return !v;
-    });
-  }, [panes.length]);
+    const opening = !active;
+    setActive(opening);
+    // Lazy-load the agent list on first open. The fetch is kicked off OUTSIDE
+    // the setActive updater: side effects inside a state-updater function are
+    // unsafe (React may call it during render or double-invoke it), which is
+    // what dropped the pane seeding before.
+    if (opening && agents.length === 0) {
+      listAgents().then((list) => {
+        const mapped = list.map((a) => ({ id: a.id, name: a.name }));
+        setAgents(mapped);
+        // Seed the pane list from the first two agents on first open.
+        setPanes((prev) => (prev.length === 0 ? mapped.slice(0, 2).map((a) => ({ id: a.id, agent: a.name })) : prev));
+      });
+    }
+  }, [active, agents.length]);
 
-  return { active, panes, send, toggle, fanOut: fanOutPrompt };
+  return { active, panes, agents, send, toggle, setPanes, fanOut: fanOutPrompt };
 }

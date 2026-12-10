@@ -14,8 +14,25 @@ export interface ComparePane {
   model?: string;
 }
 
+/** An agent offered by the per-pane picker (from /api/agents). */
+export interface AgentOption {
+  id: string;
+  name: string;
+}
+
 export interface CompareResult {
   paneId: string;
+  content: string;
+  tokens: number;
+  latencyMs: number;
+  error?: string;
+}
+
+/** Per-pane live state: the result once settled, a thinking flag while the
+ *  send is in flight, or an error with a retry affordance (design round). */
+export interface PaneResult {
+  paneId: string;
+  status: "idle" | "thinking" | "done" | "error";
   content: string;
   tokens: number;
   latencyMs: number;

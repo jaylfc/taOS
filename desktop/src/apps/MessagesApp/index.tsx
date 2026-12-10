@@ -3229,13 +3229,11 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
         onToggleCompare={compare.toggle}
         compareActive={compare.active}
       />
-      {compare.active && (
+      {compare.active ? (
         <div className="flex-1 min-h-0">
-          <CompareView panes={compare.panes} send={compare.send} />
+          <CompareView panes={compare.panes} send={compare.send} agents={compare.agents} phone={isMobile} onPanesChange={compare.setPanes} />
         </div>
-      )}
-
-      {/* Master-detail — MobileSplitView handles mobile single-pane + desktop split */}
+      ) : (
       <div className="flex-1 min-h-0 overflow-hidden">
         <MobileSplitView
           selectedId={selectedChannel ?? busSelected}
@@ -3260,6 +3258,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
           detail={messageAreaUI}
         />
       </div>
+      )}
 
       {/* ---- Message Overflow Menu ---- */}
       {overflowMenu && (() => {
