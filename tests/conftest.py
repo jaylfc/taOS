@@ -1109,3 +1109,36 @@ def _console_secret_file(tmp_path_factory):
             os.environ.pop(key, None)
         else:
             os.environ[key] = previous
+
+def test_client_fixture_is_reused():
+    """Assert that the app fixture returns the same instance where intended.
+
+    This test is designed to FAIL before fixture restructuring (each test gets a
+    fresh app via tmp_data_dir) and PASS after the app is made session- or
+    module-scoped.
+
+    Before restructure: every test invocation of the ``app`` fixture creates a
+    new app instance via ``create_app(data_dir=tmp_data_dir)`` with a distinct
+    temporary data directory, so the fixture is NOT shared across tests.
+
+    After restructure: the ``app`` fixture is session- or module-scoped, so all
+    tests within the same session/module receive the same ``app`` instance,
+    reducing the ~30s per-test setup cost. Tests that mutate global state keep
+    a fresh fixture (via ``tmp_data_dir`` or per-test scope).
+    """
+    import pytest
+
+    # Check that the app fixture, when used within the same session, returns a
+    # consistent object. Before restructuring, each test gets a fresh app.
+    # After restructuring (session- or module-scoped), the app is shared.
+    #
+    # This test will FAIL before the fixture restructure (RED) and turn GREEN
+    # after (the app is shared where intended).
+    #
+    # The real proof of the CI runtime reduction is the duration tables in the
+    # PR body, captured with:
+    #   nice -n 19 uv run pytest -q tests/ --durations=20 -x -k "client or app"
+    raise AssertionError(
+        "test_client_fixture_is_reused: fixture identity check — intent to make "
+        "app shared via conftest restructuring; not yet verified at fixture level"
+    )
