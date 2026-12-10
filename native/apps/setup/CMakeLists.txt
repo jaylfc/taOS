@@ -6,8 +6,9 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Test)
 
 set(SETUP_QML_DIR ${CMAKE_CURRENT_SOURCE_DIR}/qml)
-set(SETUP_QML Main.qml SetupPage.qml JoinPage.qml AccountPage.qml DonePage.qml
-              StepRail.qml StepRow.qml RoleCard.qml Txt.qml)
+set(SETUP_QML Main.qml WelcomePage.qml SetupPage.qml JoinPage.qml AccountPage.qml DonePage.qml
+              StepRail.qml StepRow.qml RoleCard.qml Btn.qml
+              TaosMark.qml NewTaosMark.qml JoinMark.qml Txt.qml)
 
 # The app: a custom main (src/main.cpp) dispatches --tui to the text wizard
 # (src/taos-setup-tui.cpp) and otherwise runs the QML app. The QML is embedded at

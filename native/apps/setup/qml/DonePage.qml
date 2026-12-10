@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Style 1.0
 
@@ -11,9 +10,12 @@ Item {
     signal finished()
     property string statusText
 
+    // Phone width: compact margins so everything stays above the fold.
+    readonly property bool narrowMode: parent ? parent.width < 640 : false
+
     ColumnLayout {
-        anchors { fill: parent; margins: 28 }
-        spacing: 18
+        anchors { fill: parent; margins: page.narrowMode ? 20 : 28 }
+        spacing: page.narrowMode ? 12 : 18
 
         Rectangle {
             width: 56; height: 56; radius: 28
@@ -23,6 +25,7 @@ Item {
                 text: "\u2713"
                 color: TaosStyle.ground
                 font.pixelSize: 28
+                font.weight: Font.Bold
             }
         }
         Txt {
@@ -43,9 +46,8 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
-            C.Button {
+            Btn {
                 text: qsTr("Start using taOS")
-                highlighted: true
                 onClicked: page.finished()
                 Accessible.name: qsTr("Start using taOS")
             }

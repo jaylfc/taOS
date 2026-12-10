@@ -19,9 +19,12 @@ Item {
     property bool busy
     property string errorText
 
+    // Phone width: compact margins so everything stays above the fold.
+    readonly property bool narrowMode: parent ? parent.width < 640 : false
+
     ColumnLayout {
-        anchors { fill: parent; margins: 28 }
-        spacing: 18
+        anchors { fill: parent; margins: page.narrowMode ? 20 : 28 }
+        spacing: page.narrowMode ? 12 : 18
 
         Txt {
             text: qsTr("Your account")
@@ -72,7 +75,7 @@ Item {
                 id: passField
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
-                placeholderText: qsTr("Choose a password")
+                placeholderText: qsTr("Choose a password (8 characters or more)")
                 text: page.password
                 echoMode: TextInput.Password
                 onTextChanged: page.passwordEdited(text)
@@ -136,16 +139,16 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
-            C.Button {
+            Btn {
+                kind: "secondary"
                 text: qsTr("Back")
                 enabled: !page.busy
                 onClicked: page.back()
                 Accessible.name: qsTr("Back")
             }
             Item { Layout.fillWidth: true }
-            C.Button {
+            Btn {
                 text: qsTr("Finish")
-                highlighted: true
                 enabled: !page.busy && page.username.length > 0 && page.password.length > 0
                 onClicked: page.finish()
                 Accessible.name: qsTr("Finish")

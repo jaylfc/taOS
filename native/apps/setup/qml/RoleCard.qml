@@ -3,12 +3,15 @@ import QtQuick
 import QtQuick.Layouts
 import Taos.Style 1.0
 
-// One role card on the first page: a title, a subtitle, a chosen highlight.
+// One role card on the first page: an icon mark, a title, a subtitle, a
+// chosen highlight. The mark replaces the old empty grey circle (msg 10125
+// item 1): the canvas-drawn "new taOS" and "join" marks.
 Item {
     id: card
     signal activated()
     property string title
     property string subtitle
+    property string mark: ""      // "new" | "join"
     property bool chosen
 
     Rectangle {
@@ -21,15 +24,24 @@ Item {
     }
     ColumnLayout {
         anchors { fill: parent; margins: 18 }
-        spacing: 8
+        spacing: 10
+        // The mark tile: a quiet rounded square holding the drawn mark.
         Rectangle {
-            width: 26; height: 26; radius: 13
-            color: card.chosen ? TaosStyle.accent : TaosStyle.track
-            Txt {
+            width: 44; height: 44; radius: 12
+            color: card.chosen ? TaosStyle.raised : TaosStyle.track
+            border.width: 1
+            border.color: card.chosen ? TaosStyle.accent : "transparent"
+            NewTaosMark {
+                visible: card.mark === "new"
                 anchors.centerIn: parent
-                text: card.chosen ? "\u2713" : ""
-                color: TaosStyle.accentText
-                font.pixelSize: 15
+                width: 26; height: 26
+                color: card.chosen ? TaosStyle.text : TaosStyle.textSecondary
+            }
+            JoinMark {
+                visible: card.mark === "join"
+                anchors.centerIn: parent
+                width: 26; height: 26
+                color: card.chosen ? TaosStyle.text : TaosStyle.textSecondary
             }
         }
         Txt {

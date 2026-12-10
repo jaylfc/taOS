@@ -5,7 +5,8 @@ import QtQuick.Layouts
 import Taos.Style 1.0
 
 // Page 1: what is this machine? A new taOS controller, or a join to one that
-// already exists (the design's step 1, first-run-setup-20261209.md).
+// already exists (the design's step 1, first-run-setup-20261209.md). Wording
+// and marks per the polish pass (msg 10125 item 6, item 1).
 Item {
     id: page
     signal continueSetup(string role)
@@ -15,9 +16,12 @@ Item {
     property bool busy
     property string errorText
 
+    // Phone width: compact margins so everything stays above the fold.
+    readonly property bool narrowMode: parent ? parent.width < 640 : false
+
     ColumnLayout {
-        anchors { fill: parent; margins: 28 }
-        spacing: 18
+        anchors { fill: parent; margins: page.narrowMode ? 20 : 28 }
+        spacing: page.narrowMode ? 12 : 18
 
         Txt {
             text: qsTr("What is this machine?")
@@ -32,30 +36,32 @@ Item {
             wrapMode: Text.Wrap
         }
 
-        // Two big role cards.
+        // Two role cards, each with its drawn mark (msg 10125 items 1 and 6).
         RowLayout {
             Layout.fillWidth: true
             spacing: 14
 
             RoleCard {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 150
-                title: qsTr("This is a new machine")
-                subtitle: qsTr("Run taOS here and be the controller.")
+                Layout.preferredHeight: page.narrowMode ? 140 : 150
+                mark: "new"
+                title: qsTr("Start a new taOS")
+                subtitle: qsTr("This machine becomes the controller.")
                 chosen: page.role === "controller"
                 onActivated: page.continueSetup("controller")
             }
             RoleCard {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 150
-                title: qsTr("Join another machine")
+                Layout.preferredHeight: page.narrowMode ? 140 : 150
+                mark: "join"
+                title: qsTr("Join an existing taOS")
                 subtitle: qsTr("Connect to a taOS controller that already exists.")
                 chosen: page.role === "join"
                 onActivated: page.continueSetup("join")
             }
         }
 
-        // Machine name.
+        // Machine name, with a hint (msg 10125 item 6).
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 6
@@ -64,7 +70,7 @@ Item {
                 id: nameField
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
-                placeholderText: qsTr("Name this machine")
+                placeholderText: qsTr("For example: living-room, studio, office")
                 text: page.machineName
                 onTextChanged: page.machineNameEdited(text)
                 color: TaosStyle.text
@@ -81,6 +87,13 @@ Item {
                 }
                 Accessible.name: qsTr("Machine name")
                 Accessible.role: Accessible.EditableText
+            }
+            Txt {
+                Layout.fillWidth: true
+                text: qsTr("This is how the machine shows up on your network.")
+                color: TaosStyle.textTertiary
+                font.pixelSize: TaosStyle.smallSize
+                wrapMode: Text.Wrap
             }
         }
 
@@ -99,9 +112,8 @@ Item {
             Layout.fillWidth: true
             spacing: 12
             Item { Layout.fillWidth: true }
-            C.Button {
+            Btn {
                 text: qsTr("Continue")
-                highlighted: true
                 enabled: !page.busy && page.role.length > 0
                 onClicked: page.continueSetup(page.role)
                 Accessible.name: qsTr("Continue")

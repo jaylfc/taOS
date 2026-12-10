@@ -212,11 +212,15 @@ directory.
 `native/apps/setup/` is the taOS Setup app: the first-run wizard a person (or an
 agent on their behalf) runs once to decide what the machine is. It is a pure QML
 app over the controller's `/api/setup/first-run/...` routes
-(`tinyagentos/routes/first_run.py`); it keeps no state of its own. Four pages:
-role (a new controller, or a join), connect (the peer URL; a join shows the
-pairing code and waits), account (the owner), and done. The window is responsive:
-a step rail on desktop, a step row on phone width. The desktop entry is
-`my.taos.setup.desktop`; the binary is `taos-setup`. First boot leaves the
+(`tinyagentos/routes/first_run.py`); it keeps no state of its own. Five pages:
+a branded welcome (the taOS mark and one line of what taOS is), role (a new
+controller, or a join), connect (the peer URL; a join shows the pairing code and
+waits, then an approved success state with a Continue), account (the owner), and
+done. The two role cards carry drawn marks (`NewTaosMark`, `JoinMark`), one
+button style is used everywhere (`Btn`, primary and secondary kinds), and the
+step bar marks completed steps with a check and the current step. The window is
+responsive: a step rail on desktop, a step row on phone width. The desktop entry
+is `my.taos.setup.desktop`; the binary is `taos-setup`. First boot leaves the
 controller disabled until setup decides (see `distro/iso/taos-firstboot.sh`), so
 the wizard is the only way the controller starts on a fresh machine.
 
