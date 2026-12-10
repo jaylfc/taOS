@@ -207,6 +207,57 @@ describe("compare design round (#137)", () => {
     cards.forEach((c) => expect((c as HTMLElement).className).toMatch(/w-full/));
   });
 
+  // ---- msg 10293 fix 1: desktop picker room. Metrics move OUT of the pane
+  // header into a footer line, so the header is just [picker][remove] and the
+  // picker keeps a ~140px floor (full names, not "B…"). RED-first.
+
+  it("desktop: metrics render in a per-pane footer, not in the header", async () => {
+    render(
+      React.createElement(CompareView, {
+        panes: [
+          { id: "p1", agent: "Atlas" },
+          { id: "p2", agent: "Brisk" },
+        ],
+        agents: AGENTS,
+        send: okSend,
+      }),
+    );
+    const input = screen.getByLabelText(/prompt/i);
+    fireEvent.change(input, { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: /^compare$/i }));
+    // A footer metrics element exists per pane (separate from the header).
+    const footer = await screen.findByTestId("pane-footer-p1");
+    expect(footer.textContent).toMatch(/7 tokens/);
+    // The footer sits BELOW the pane body (last child of the pane), not in the
+    // header row that holds the picker.
+    const pane = screen.getByTestId("pane-p1") ?? footer.closest("[data-pane-id]");
+    expect(pane).toBeTruthy();
+    const header = pane!.querySelector("[data-pane-header]");
+    expect(header?.textContent).not.toMatch(/tokens/);
+  });
+
+  it("desktop: the picker keeps a ~140px floor so full names show at 4 panes", async () => {
+    render(
+      React.createElement(CompareView, {
+        panes: [
+          { id: "p1", agent: "Atlas" },
+          { id: "p2", agent: "Brisk" },
+          { id: "p3", agent: "Cinder" },
+          { id: "p4", agent: "Dune" },
+        ],
+        agents: AGENTS,
+        send: okSend,
+      }),
+    );
+    // The picker trigger carries a min-width floor (min-w-[140px] or similar).
+    const pickers = screen.getAllByRole("combobox");
+    expect(pickers.length).toBe(4);
+    pickers.forEach((p) => {
+      const cls = (p as HTMLElement).className;
+      expect(cls).toMatch(/min-w-\[1[0-9][0-9]px\]|min-w-\[2[0-9][0-9]px\]/);
+    });
+  });
+
   it("fanOutPrompt still fans one prompt to N panes (regression)", async () => {
     const send = vi.fn(async (paneId: string) => ({
       content: `r-${paneId}`, tokens: 1, latencyMs: 1,

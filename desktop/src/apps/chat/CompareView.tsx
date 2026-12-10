@@ -229,23 +229,21 @@ export function CompareView({
         key={pane.id}
         className="flex h-full min-w-0 flex-col bg-shell-base"
         data-pane-id={pane.id}
+        data-testid={`pane-${pane.id}`}
       >
-        {/* Pane header: agent picker + metrics + remove */}
-        <div className="mb-2 flex items-center gap-2 border-b border-shell-border px-3 py-2">
+        {/* Pane header: agent picker + remove ONLY (metrics moved to the footer
+            so the picker keeps room for full names, lead msg 10293 fix 1). */}
+        <div
+          className="mb-2 flex items-center gap-2 border-b border-shell-border px-3 py-2"
+          data-pane-header
+        >
           <AgentPicker
             label={`Agent for pane ${pane.agent}`}
             value={pane.agent}
             options={agents}
             onSelect={(name) => setPaneAgent(pane.id, name)}
+            triggerClassName="min-w-[140px] flex-1"
           />
-          {r?.status === "done" && (
-            <span
-              className="shrink-0 whitespace-nowrap text-[11px] text-shell-text-tertiary"
-              data-testid={`pane-metrics-${pane.id}`}
-            >
-              {r.tokens} tokens · {r.latencyMs} ms
-            </span>
-          )}
           {canRemove && (
             <button
               type="button"
@@ -286,6 +284,21 @@ export function CompareView({
             <span className="text-shell-text-tertiary">Waiting for the prompt...</span>
           )}
         </div>
+        {/* Pane footer: token count + latency on one line (below the body). */}
+        {r?.status === "done" && (
+          <div
+            className="shrink-0 border-t border-shell-border px-3 py-1.5"
+            data-pane-footer
+            data-testid={`pane-footer-${pane.id}`}
+          >
+            <span
+              className="whitespace-nowrap text-[11px] text-shell-text-tertiary"
+              data-testid={`pane-metrics-${pane.id}`}
+            >
+              {r.tokens} tokens · {r.latencyMs} ms
+            </span>
+          </div>
+        )}
       </div>
     );
   };
