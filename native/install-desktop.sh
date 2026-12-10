@@ -497,6 +497,23 @@ cat >"$stage/fc.conf" <<'FC'
 </fontconfig>
 FC
 put "$stage/fc.conf" "$fc_dir/60-taos-theme-fonts.conf" 0644
+# JetBrainsMono Nerd Font is the default monospace for taOS terminals (foot today, taOSterm later):
+# fontconfig prepends it to monospace family requests, so any terminal shows Nerd glyphs, and falls
+# back through it (and then the rest of the stack) for glyphs it lacks.
+cat >"$stage/fc.conf" <<'FC'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<!-- Installed by native/install-desktop.sh: JetBrainsMono Nerd Font (bundled by the parallax theme,
+     OFL 1.1, fonts/OFL-JetBrainsMonoNerdFont.txt) is the default monospace for taOS terminals, with
+     fontconfig fallback so any terminal gets the Nerd glyphs. -->
+<fontconfig>
+  <match target="pattern">
+    <test name="family"><string>monospace</string></test>
+    <edit name="family" mode="prepend" binding="strong"><string>JetBrainsMono Nerd Font</string></edit>
+  </match>
+</fontconfig>
+FC
+put "$stage/fc.conf" "$fc_dir/61-taos-nerd-monospace.conf" 0644
 if [ -z "$root" ] && command -v fc-cache >/dev/null 2>&1; then
     fc-cache -s "$themes_dir" 2>/dev/null && echo "fontconfig cache refreshed for $themes_dir"
 fi
