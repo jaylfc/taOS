@@ -1,0 +1,348 @@
+"""RED-first tests for join-in-place worker mode (queue item 2, lead msg 10113).
+
+A machine that already runs engines joins a controller as a worker WITHOUT the
+privileged worker LXC. Three card targets, three module functions in
+tinyagentos.worker.join_in_place:
+
+1. pair_join_controller  - manual-PIN pairing reusing the existing flow.
+2. advertise_engines     - the engines already running, discovered live.
+3. enroll_incus_remote   - the machine's incus daemon as a controller remote
+                           (pinned certificate), via the signed incus-enroll.
+
+All HTTP is driven through an injected client (the repo's test convention);
+the incus CLI is stubbed through tinyagentos.containers._run (the pattern in
+tests/test_container_migration.py). No real controller, no real incus daemon.
+"""
+from __future__ import annotations
+
+import json as _json
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from tinyagentos.worker import join_in_place as jip
+from tinyagentos.worker.pairing import (
+    generate_pairing_code,
+    load_signing_key,
+    save_signing_key,
+    sign_request_headers,
+)
+
+
+# ----------------------------------------------------------------------
+# fakes
+# ----------------------------------------------------------------------
+class _FakeResponse:
+    def __init__(self, status_code=200, payload=None, text=""):
+        self.status_code = status_code
+        self._payload = payload if payload is not None else {}
+        self.text = text or _json.dumps(self._payload)
+
+    def json(self):
+        return self._payload
+
+
+class _FakeClient:
+    """Records every request; replays queued responses in order."""
+
+    def __init__(self, responses=None):
+        self.responses = list(responses or [])
+        self.calls = []  # (method, url, kwargs)
+
+    async def post(self, url, **kwargs):
+        self.calls.append(("POST", url, kwargs))
+        if self.responses:
+            return self.responses.pop(0)
+        return _FakeResponse(200, {})
+
+    async def get(self, url, **kwargs):
+        self.calls.append(("GET", url, kwargs))
+        if self.responses:
+            return self.responses.pop(0)
+        return _FakeResponse(200, {})
+
+
+def _hmac_ok(client, name, key, method, path):
+    """True when the last call to `path` carried a valid HMAC for `key`."""
+    for m, url, kwargs in client.calls:
+        if not url.endswith(path):
+            continue
+        headers = kwargs.get("headers") or {}
+        if headers.get("X-TAOS-Worker-Name") != name:
+            return False
+        body = kwargs.get("content", b"")
+        expected = sign_request_headers(key, name, method, _url_path(url), body)
+        return headers.get("X-TAOS-Signature") == expected["X-TAOS-Signature"]
+    return False
+
+
+def _url_path(url):
+    from urllib.parse import urlsplit
+    return urlsplit(url).path
+
+
+# ======================================================================
+# 1. pairing
+# ======================================================================
+@pytest.mark.asyncio
+async def test_pair_uses_manual_pin_flow_and_persists_key(tmp_path):
+    """pair_join_controller drives the existing manual-PIN round-trip and the
+    signing key lands in the state dir (0600), reusing run_manual_pairing."""
+    key = b"\x11" * 32
+    seen = {}
+
+    async def fake_run_manual_pairing(client, controller_url, name, url, state_dir, **kw):
+        seen["args"] = (client, controller_url, name, url, state_dir)
+        return key
+
+    with patch.object(jip, "run_manual_pairing", fake_run_manual_pairing):
+        result = await jip.pair_join_controller(
+            client=object(),
+            controller_url="http://pi:6969",
+            name="taosdesktop",
+            worker_url="http://10.0.0.5:30900",
+            state_dir=tmp_path,
+        )
+
+    assert result["status"] == "paired"
+    assert result["signing_key"] == key
+    assert seen["args"][1] == "http://pi:6969"
+    assert seen["args"][2] == "taosdesktop"
+    assert seen["args"][3] == "http://10.0.0.5:30900"
+    assert seen["args"][4] == tmp_path
+
+
+@pytest.mark.asyncio
+async def test_pair_is_idempotent_when_key_already_present(tmp_path):
+    """A signing key already in the state dir means this machine paired before:
+    no round-trip runs, the result is paired with the stored key."""
+    key = b"\x22" * 32
+    save_signing_key(tmp_path, key)
+
+    async def never(*a, **k):
+        raise AssertionError("must not poll when a key is already present")
+
+    with patch.object(jip, "run_manual_pairing", never):
+        result = await jip.pair_join_controller(
+            client=object(),
+            controller_url="http://pi:6969",
+            name="taosdesktop",
+            worker_url="http://10.0.0.5:30900",
+            state_dir=tmp_path,
+        )
+
+    assert result["status"] == "paired"
+    assert result["signing_key"] == key
+
+
+# ======================================================================
+# 2. engine advertisement
+# ======================================================================
+@pytest.mark.asyncio
+async def test_advertise_engines_reports_live_backends_from_agent_probe():
+    """advertise_engines returns the live backend list the WorkerAgent probe
+    discovered (the engines already running on this host)."""
+    live = [
+        {"name": "strata-engine", "type": "llama-cpp", "url": "http://127.0.0.1:30180",
+         "status": "ok", "models": [{"name": "strata"}]},
+        {"name": "review-3060", "type": "llama-cpp", "url": "http://127.0.0.1:30184",
+         "status": "ok", "models": []},
+        {"name": "sd-cpp", "type": "sd-cpp", "url": "http://127.0.0.1:30450",
+         "status": "ok", "models": []},
+    ]
+
+    class _FakeAgent:
+        async def detect_backends(self):
+            return live
+
+    result = await jip.advertise_engines(agent=_FakeAgent())
+    assert result == live
+
+
+@pytest.mark.asyncio
+async def test_advertise_engines_filters_stopped_and_empty():
+    """A declared-but-stopped engine is reported as stopped, not dropped, and a
+    backend with no type is never advertised."""
+    mixed = [
+        {"name": "up", "type": "llama-cpp", "url": "http://127.0.0.1:1", "status": "ok"},
+        {"name": "down", "type": "llama-cpp", "url": "http://127.0.0.1:2", "status": "stopped"},
+        {"name": "notype", "url": "http://127.0.0.1:3", "status": "ok"},
+    ]
+
+    class _FakeAgent:
+        async def detect_backends(self):
+            return mixed
+
+    result = await jip.advertise_engines(agent=_FakeAgent())
+    names = {b["name"] for b in result}
+    assert names == {"up", "down"}  # stopped kept, typeless dropped
+    by_name = {b["name"]: b for b in result}
+    assert by_name["down"]["status"] == "stopped"
+
+
+# ======================================================================
+# 3. incus remote registration (pinned certificate)
+# ======================================================================
+@pytest.mark.asyncio
+async def test_enroll_generates_trust_token_and_signed_enroll(tmp_path):
+    """enroll_incus_remote generates a one-time incus trust token on this host
+    and POSTs the signed /api/cluster/workers/{name}/incus-enroll with the
+    incus URL + token, so the controller pins this machine's certificate."""
+    key = b"\x33" * 32
+    save_signing_key(tmp_path, key)
+    client = _FakeClient(responses=[_FakeResponse(200, {"ok": True})])
+
+    trust_output = "Certificate added\nJwjMzYPKTYIO:5qlq+abc123token\n"
+    with patch.object(jip, "remote_generate_token",
+                      new=AsyncMock(return_value={"success": True, "token": "TOK123",
+                                                  "output": trust_output})):
+        result = await jip.enroll_incus_remote(
+            client=client,
+            controller_url="http://pi:6969",
+            name="taosdesktop",
+            incus_url="https://10.0.0.5:30900",
+            state_dir=tmp_path,
+        )
+
+    assert result["enrolled"] is True
+    # The enroll call went to the right path, signed with the worker key.
+    enroll_calls = [c for c in client.calls if c[1].endswith("/incus-enroll")]
+    assert len(enroll_calls) == 1
+    method, url, kwargs = enroll_calls[0]
+    body = kwargs.get("content", b"")
+    payload = _json.loads(body)
+    assert payload["incus_url"] == "https://10.0.0.5:30900"
+    assert payload["token"] == "TOK123"
+    assert _hmac_ok(client, "taosdesktop", key, "POST", "/api/cluster/workers/taosdesktop/incus-enroll")
+
+
+@pytest.mark.asyncio
+async def test_enroll_refuses_when_not_paired(tmp_path):
+    """No signing key means no enrollment: fail closed, no HTTP call."""
+    client = _FakeClient()
+    with patch.object(jip, "remote_generate_token",
+                      new=AsyncMock(return_value={"success": True, "token": "T", "output": "x"})):
+        result = await jip.enroll_incus_remote(
+            client=client,
+            controller_url="http://pi:6969",
+            name="taosdesktop",
+            incus_url="https://10.0.0.5:30900",
+            state_dir=tmp_path,
+        )
+    assert result["enrolled"] is False
+    assert client.calls == []  # nothing sent
+
+
+@pytest.mark.asyncio
+async def test_enroll_propagates_controller_rejection(tmp_path):
+    """A non-2xx enroll response is surfaced, not swallowed."""
+    key = b"\x44" * 32
+    save_signing_key(tmp_path, key)
+    client = _FakeClient(responses=[_FakeResponse(403, {"error": "forbidden"})])
+    with patch.object(jip, "remote_generate_token",
+                      new=AsyncMock(return_value={"success": True, "token": "T", "output": "x"})):
+        with pytest.raises(RuntimeError):
+            await jip.enroll_incus_remote(
+                client=client,
+                controller_url="http://pi:6969",
+                name="taosdesktop",
+                incus_url="https://10.0.0.5:30900",
+                state_dir=tmp_path,
+            )
+
+
+# ======================================================================
+# safe-range incus listener + the whole-sequence orchestrator
+# ======================================================================
+@pytest.mark.asyncio
+async def test_listener_rejects_out_of_safe_range_port():
+    """The incus endpoint must live in 30000-32767; a popular port is refused
+    before any incus call."""
+    with patch.object(jip.containers, "_run", new=AsyncMock()) as mock_run:
+        result = await jip.ensure_incus_listener(8443)
+    assert result["ok"] is False
+    assert "safe range" in result["detail"]
+    mock_run.assert_not_awaited()  # nothing touched before the range check
+
+
+@pytest.mark.asyncio
+async def test_listener_sets_safe_port_when_different():
+    """A listener not yet on the safe-range port is moved there (one set call)."""
+    with patch.object(jip.containers, "_run",
+                      new=AsyncMock(side_effect=[(0, ":8443"), (0, "")])) as mock_run:
+        result = await jip.ensure_incus_listener(30900)
+    assert result["ok"] is True
+    cmds = [c.args[0] for c in mock_run.call_args_list]
+    assert ["incus", "config", "get", "core.https_address"] in cmds
+    assert ["incus", "config", "set", "core.https_address=:30900"] in cmds
+
+
+@pytest.mark.asyncio
+async def test_listener_idempotent_when_already_on_port():
+    """A listener already on the safe-range port is left alone (no set call)."""
+    with patch.object(jip.containers, "_run",
+                      new=AsyncMock(return_value=(0, ":30900"))) as mock_run:
+        result = await jip.ensure_incus_listener(30900)
+    assert result["ok"] is True
+    assert mock_run.await_count == 1  # only the get, no set
+
+
+@pytest.mark.asyncio
+async def test_join_in_place_sequence_pairs_and_reports_engines(tmp_path):
+    """The orchestrator pairs, puts the listener on the safe port, and reports
+    the live engines; the worker_url it advertises is the LAN address. It does
+    NOT enroll: the controller's incus-enroll route 404s until the worker is
+    registered, so enrollment happens after registration (the daemon owns it).
+    """
+    key = b"\x55" * 32
+    save_signing_key(tmp_path, key)  # already paired: no PIN polling
+
+    class _FakeAgent:
+        async def detect_backends(self):
+            return [{"name": "strata-engine", "type": "llama-cpp",
+                     "url": "http://127.0.0.1:30180", "status": "ok"}]
+
+    client = _FakeClient()
+    with patch.object(jip, "ensure_incus_listener",
+                      new=AsyncMock(return_value={"ok": True, "detail": "listener set to :30900"})), \
+         patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        result = await jip.join_in_place(
+            client=client,
+            controller_url="http://pi:6969",
+            name="taosdesktop",
+            state_dir=tmp_path,
+            incus_port=30900,
+            agent=_FakeAgent(),
+        )
+    assert result["worker_url"] == "http://10.0.0.5"
+    assert result["pair"]["status"] == "paired"
+    assert result["incus_listener"]["ok"] is True
+    assert result["incus_port"] == 30900
+    assert [b["name"] for b in result["engines"]] == ["strata-engine"]
+    # No HTTP round-trip at all: pairing was already done and enrollment is
+    # deliberately not part of this step.
+    assert client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_join_in_place_reports_listener_unavailable(tmp_path):
+    """No usable incus listener (incus absent, bad port) still pairs and
+    reports engines; the listener detail explains why enrollment is skipped."""
+    key = b"\x66" * 32
+    save_signing_key(tmp_path, key)
+    client = _FakeClient()
+    with patch.object(jip, "ensure_incus_listener",
+                      new=AsyncMock(return_value={"ok": False, "detail": "incus not installed"})), \
+         patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        result = await jip.join_in_place(
+            client=client,
+            controller_url="http://pi:6969",
+            name="taosdesktop",
+            state_dir=tmp_path,
+        )
+    assert result["pair"]["status"] == "paired"
+    assert result["incus_listener"]["ok"] is False
+    assert result["incus_listener"]["detail"] == "incus not installed"
+    assert result["engines"] == []  # no agent passed: nothing to probe
+    assert client.calls == []
