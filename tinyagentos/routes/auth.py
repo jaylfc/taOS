@@ -41,7 +41,6 @@ from tinyagentos.auth import (
 )
 from tinyagentos.demo_mode import demo_env
 from tinyagentos.middleware.csrf import session_csrf_ok, verify_csrf
-from tinyagentos.routes.cluster_sso import signout as _cluster_sso_signout
 from tinyagentos.routes.onscreen_keyboard import OSK_SCRIPT, osk_assets
 from tinyagentos.taos_agent_runtime import system_agent_framework
 
@@ -13486,7 +13485,6 @@ async def delete_pin(request: Request):
 async def logout(request: Request):
     auth_mgr = request.app.state.auth
     token = request.cookies.get("taos_session")
-    await _cluster_sso_signout(request, auth_mgr, token)
     if token:
         auth_mgr.revoke_session(token)
     _set_console_locked(request, True)

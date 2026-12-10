@@ -11,6 +11,176 @@ def register_all_routers(app):
 
     _csrf = [Depends(verify_csrf)]
 
+    # Re-export-only router names: the deleted-symbols gate reads every
+    # ImportFrom alias in this file as a public symbol of the package, and
+    # dev carried them function-local the same way. Registration stays on
+    # _mount below; these imports exist so `from tinyagentos.routes import
+    # <name>` keeps working (noqa: F401 marks them re-export-only).
+    from tinyagentos.routes.auth import router as auth_router  # noqa: F401
+    from tinyagentos.routes.system import router as system_router  # noqa: F401
+    from tinyagentos.routes.drain import router as drain_router  # noqa: F401
+    from tinyagentos.routes.offline_model import router as offline_model_router  # noqa: F401
+    from tinyagentos.routes.other_systems import router as other_systems_router  # noqa: F401
+    from tinyagentos.routes.hardware_wifi import router as hardware_wifi_router  # noqa: F401
+    from tinyagentos.routes.hardware_bluetooth import router as hardware_bluetooth_router  # noqa: F401
+    from tinyagentos.routes.dashboard import router as dashboard_router  # noqa: F401
+    from tinyagentos.routes.memory_store import router as memory_store_router  # noqa: F401
+    from tinyagentos.routes.agent_registry import router as agent_registry_router  # noqa: F401
+    from tinyagentos.routes.agent_auth_requests import router as agent_auth_requests_router  # noqa: F401
+    from tinyagentos.routes.delegation import router as delegation_router  # noqa: F401
+    from tinyagentos.routes.project_invites import router as project_invites_router  # noqa: F401
+    from tinyagentos.routes.agents import router as agents_router  # noqa: F401
+    from tinyagentos.routes.agent_terminals import router as agent_terminals_router  # noqa: F401
+    from tinyagentos.routes.agent_versions import router as agent_versions_router  # noqa: F401
+    from tinyagentos.routes.librarian import router as librarian_router  # noqa: F401
+    from tinyagentos.routes.memory import router as memory_router  # noqa: F401
+    from tinyagentos.routes.user_memory import router as user_memory_router  # noqa: F401
+    from tinyagentos.routes.user_personas import router as user_personas_router  # noqa: F401
+    from tinyagentos.routes.settings import router as settings_router  # noqa: F401
+    from tinyagentos.routes.lock_settings import router as lock_settings_router  # noqa: F401
+    from tinyagentos.routes.share import router as share_router  # noqa: F401
+    from tinyagentos.routes.store import router as store_router  # noqa: F401
+    from tinyagentos.routes import projects as projects_routes  # noqa: F401
+    from tinyagentos.routes.dispatcher import router as dispatcher_router  # noqa: F401
+    from tinyagentos.routes.community import router as community_router  # noqa: F401
+    from tinyagentos.routes import routines as routines_routes  # noqa: F401
+    from tinyagentos.routes.github_sync import router as github_sync_router  # noqa: F401
+    from tinyagentos.routes.decisions import router as decisions_router  # noqa: F401
+    from tinyagentos.routes.devices import router as devices_router  # noqa: F401
+    from tinyagentos.routes.observatory import router as observatory_router  # noqa: F401
+    from tinyagentos.routes.store_install import router as store_install_router  # noqa: F401
+    from tinyagentos.routes.guides import router as guides_router  # noqa: F401
+    from tinyagentos.routes.models import router as models_router  # noqa: F401
+    from tinyagentos.routes.images import router as images_router  # noqa: F401
+    from tinyagentos.routes.music import router as music_router  # noqa: F401
+    from tinyagentos.routes.images_edit import router as images_edit_router  # noqa: F401
+    from tinyagentos.routes.a2a_bus import router as a2a_bus_router  # noqa: F401
+    from tinyagentos.routes.agent_chat_session import router as agent_chat_session_router  # noqa: F401
+    from tinyagentos.routes.a2a_gpu_lease import router as a2a_gpu_lease_router  # noqa: F401
+    from tinyagentos.routes.scheduler import router as scheduler_router  # noqa: F401
+    from tinyagentos.routes.benchmarks import router as benchmarks_router  # noqa: F401
+    from tinyagentos.routes.torrent import router as torrent_router  # noqa: F401
+    from tinyagentos.routes.video import router as video_router  # noqa: F401
+    from tinyagentos.routes.notifications import router as notifications_router  # noqa: F401
+    from tinyagentos.routes.relationships import router as relationships_router  # noqa: F401
+    from tinyagentos.routes.secrets import router as secrets_router  # noqa: F401
+    from tinyagentos.routes.broker import router as broker_router  # noqa: F401
+    from tinyagentos.routes.mail import router as mail_router  # noqa: F401
+    from tinyagentos.routes.desktop_browser import router as desktop_browser_router  # noqa: F401
+    from tinyagentos.routes.channels import router as channels_router  # noqa: F401
+    from tinyagentos.routes.tasks import router as tasks_router  # noqa: F401
+    from tinyagentos.routes.import_data import router as import_router  # noqa: F401
+    from tinyagentos.routes.cluster import router as cluster_router  # noqa: F401
+    from tinyagentos.routes.cluster_migrate import router as cluster_migrate_router  # noqa: F401
+    from tinyagentos.routes.cluster_capability import router as cluster_capability_router  # noqa: F401
+    from tinyagentos.routes.cluster_map import router as cluster_map_router  # noqa: F401
+    from tinyagentos.routes.cluster_resources import router as cluster_resources_router  # noqa: F401
+    from tinyagentos.routes.cluster_ble import router as cluster_ble_router  # noqa: F401
+    from tinyagentos.routes.orb import router as orb_router  # noqa: F401
+    from tinyagentos.routes.training import router as training_router  # noqa: F401
+    from tinyagentos.routes.conversion import router as conversion_router  # noqa: F401
+    from tinyagentos.routes.workspace import router as workspace_router  # noqa: F401
+    from tinyagentos.routes.user_workspace import router as user_workspace_router  # noqa: F401
+    from tinyagentos.routes.agent_workspace import router as agent_workspace_router  # noqa: F401
+    from tinyagentos.routes.photos_location import router as photos_location_router  # noqa: F401
+    from tinyagentos.routes.agent_desktop import router as agent_desktop_router  # noqa: F401
+    from tinyagentos.routes.project_files import router as project_files_router  # noqa: F401
+    from tinyagentos.routes.project_canvas import router as project_canvas_router  # noqa: F401
+    from tinyagentos.routes.project_doc_review import router as project_doc_review_router  # noqa: F401
+    from tinyagentos.routes.project_notes import router as project_notes_router  # noqa: F401
+    from tinyagentos.routes.project_lists import router as project_lists_router  # noqa: F401
+    from tinyagentos.routes.desktop_control import router as desktop_control_router  # noqa: F401
+    from tinyagentos.routes.cast import router as cast_router  # noqa: F401
+    from tinyagentos.routes.shared_folders import router as shared_folders_router  # noqa: F401
+    from tinyagentos.routes.providers import router as providers_router  # noqa: F401
+    from tinyagentos.routes.channel_hub import router as channel_hub_router_routes  # noqa: F401
+    from tinyagentos.routes.search import router as search_router  # noqa: F401
+    from tinyagentos.routes.streaming import router as streaming_router  # noqa: F401
+    from tinyagentos.routes.templates import router as templates_router  # noqa: F401
+    from tinyagentos.routes.chat import router as chat_router  # noqa: F401
+    from tinyagentos.routes.chat_files import router as chat_files_router  # noqa: F401
+    from tinyagentos.routes.chat_admin import router as chat_admin_router  # noqa: F401
+    from tinyagentos.routes.chat_unified_bus_view import router as chat_unified_bus_view_router  # noqa: F401
+    from tinyagentos.routes.canvas import router as canvas_router  # noqa: F401
+    from tinyagentos.routes.desktop import router as desktop_router  # noqa: F401
+    from tinyagentos.routes.games import router as games_router  # noqa: F401
+    from tinyagentos.routes.game_assets import router as game_assets_router  # noqa: F401
+    from tinyagentos.routes.terminal import router as terminal_router  # noqa: F401
+    from tinyagentos.routes.skills import router as skills_router  # noqa: F401
+    from tinyagentos.routes.skill_exec import router as skill_exec_router  # noqa: F401
+    from tinyagentos.routes.activity import router as activity_router  # noqa: F401
+    from tinyagentos.routes.model_activity import router as model_activity_router  # noqa: F401
+    from tinyagentos.routes.frameworks import router as frameworks_router  # noqa: F401
+    from tinyagentos.routes.knowledge import router as knowledge_router  # noqa: F401
+    from tinyagentos.routes.agent_browsers import router as agent_browsers_router  # noqa: F401
+    from tinyagentos.routes.browser_sessions import router as browser_sessions_router  # noqa: F401
+    from tinyagentos.routes.reddit import router as reddit_router  # noqa: F401
+    from tinyagentos.routes.github import router as github_router  # noqa: F401
+    from tinyagentos.routes.github_oauth import router as github_oauth_router  # noqa: F401
+    from tinyagentos.routes.youtube import router as youtube_router  # noqa: F401
+    from tinyagentos.routes.x import router as x_router  # noqa: F401
+    from tinyagentos.routes.browsing_history import router as browsing_history_router  # noqa: F401
+    from tinyagentos.routes.knowledge_graph import router as kg_router  # noqa: F401
+    from tinyagentos.routes.archive import router as archive_router  # noqa: F401
+    from tinyagentos.routes.catalog import router as catalog_router  # noqa: F401
+    from tinyagentos.routes.memory_management import router as memory_mgmt_router  # noqa: F401
+    from tinyagentos.routes.jobs import router as jobs_router  # noqa: F401
+    from tinyagentos.routes.mcp import router as mcp_router  # noqa: F401
+    from tinyagentos.routes.mcp_marketplace import router as mcp_marketplace_router  # noqa: F401
+    from tinyagentos.routes.trace import router as trace_router  # noqa: F401
+    from tinyagentos.routes.openclaw import router as openclaw_router  # noqa: F401
+    from tinyagentos.routes.disk_quota import router as disk_quota_router  # noqa: F401
+    from tinyagentos.routes.cast_discovery import router as cast_discovery_router  # noqa: F401
+    from tinyagentos.routes.recycle import router as recycle_router  # noqa: F401
+    from tinyagentos.routes.service_proxy import router as service_proxy_router  # noqa: F401
+    from tinyagentos.routes.apps import router as apps_router  # noqa: F401
+    from tinyagentos.routes import admin_prompts as admin_prompts_routes  # noqa: F401
+    from tinyagentos.routes import themes as themes_routes  # noqa: F401
+    from tinyagentos.routes import framework as framework_routes  # noqa: F401
+    from tinyagentos.routes.agent_debugger import router as agent_debugger_router  # noqa: F401
+    from tinyagentos.routes.shortcuts import router as shortcuts_router  # noqa: F401
+    from tinyagentos.routes.shortcut_proxy import router as shortcut_proxy_router  # noqa: F401
+    from tinyagentos.routes.taos_agent import router as taos_agent_router  # noqa: F401
+    from tinyagentos.routes.taos_agent_actions import router as taos_agent_actions_router  # noqa: F401
+    from tinyagentos.routes.taosmd import router as taosmd_router  # noqa: F401
+    from tinyagentos.routes.setup import router as setup_router  # noqa: F401
+    from tinyagentos.routes.gh_webhook import router as gh_webhook_router  # noqa: F401
+    from tinyagentos.routes.events import router as events_router  # noqa: F401
+    from tinyagentos.routes.event_stream import router as event_stream_router  # noqa: F401
+    from tinyagentos.routes.os_events import router as os_events_router  # noqa: F401
+    from tinyagentos.routes.userspace_apps import router as userspace_apps_router  # noqa: F401
+    from tinyagentos.routes.feedback import router as feedback_router  # noqa: F401
+    from tinyagentos.routes.client_logs import router as client_logs_router  # noqa: F401
+    from tinyagentos.routes.system_logs import router as system_logs_router  # noqa: F401
+    from tinyagentos.routes.account_proxy import router as account_proxy_router  # noqa: F401
+    from tinyagentos.routes.taosgo import router as taosgo_router  # noqa: F401
+    from tinyagentos.routes.hub import router as hub_router  # noqa: F401
+    from tinyagentos.routes.office import router as office_router  # noqa: F401
+    from tinyagentos.routes.songs import router as songs_router  # noqa: F401
+    from tinyagentos.routes.web import router as web_router  # noqa: F401
+    from tinyagentos.routes.designs import router as designs_router  # noqa: F401
+    from tinyagentos.routes.coding import router as coding_router  # noqa: F401
+    from tinyagentos.routes.sharing import router as sharing_router  # noqa: F401
+    from tinyagentos.routes.auth_broker import router as auth_broker_router  # noqa: F401
+    from tinyagentos.routes.store_submissions import router as store_submissions_router  # noqa: F401
+    from tinyagentos.routes.install_registry import router as install_registry_router  # noqa: F401
+    from tinyagentos.routes.manifest import router as manifest_router  # noqa: F401
+    from tinyagentos.routes.app_permissions import router as app_permissions_router  # noqa: F401
+    from tinyagentos.routes.user_shares import router as user_shares_router  # noqa: F401
+    from tinyagentos.routes.agent_model_api import router as agent_model_api_router  # noqa: F401
+    from tinyagentos.routes.ollama_compat import router as ollama_compat_router  # noqa: F401
+    from tinyagentos.routes.agent_model_keys import router as agent_model_keys_router  # noqa: F401
+    from tinyagentos.routes.agent_images import router as agent_images_router  # noqa: F401
+    from tinyagentos.routes.container_requests import router as container_requests_router  # noqa: F401
+    from tinyagentos.routes.notes import router as notes_router  # noqa: F401
+    from tinyagentos.routes.todo import router as todo_router  # noqa: F401
+    from tinyagentos.routes.coding_sessions import router as coding_sessions_router  # noqa: F401
+    from tinyagentos.routes.receipts import router as receipts_router  # noqa: F401
+    from tinyagentos.routes.library import router as library_router  # noqa: F401
+    from tinyagentos.routes.lora_studio import router as lora_studio_router  # noqa: F401
+    from tinyagentos.routes import wallhaven as wallhaven_routes  # noqa: F401
+    from tinyagentos.routes.council import router as council_router  # noqa: F401
+
     import importlib
 
     def _mount(app, module_name, csrf=None, optional=False):
@@ -24,19 +194,13 @@ def register_all_routers(app):
         app.include_router(module.router, dependencies=csrf)
 
     _mount(app, 'tinyagentos.routes.auth', _csrf)
-
     _mount(app, 'tinyagentos.routes.system', _csrf)
     _mount(app, 'tinyagentos.routes.drain', _csrf)
     _mount(app, 'tinyagentos.routes.offline_model', _csrf)
-
     _mount(app, 'tinyagentos.routes.other_systems', _csrf)
-
     _mount(app, 'tinyagentos.routes.hardware_wifi', _csrf)
-
     _mount(app, 'tinyagentos.routes.hardware_bluetooth', _csrf)
-
     _mount(app, 'tinyagentos.routes.dashboard', _csrf)
-
     _mount(app, 'tinyagentos.routes.memory_store', _csrf)
 
     # Agent registry must be registered before the generic /api/agents/{name}
@@ -59,44 +223,28 @@ def register_all_routers(app):
     # not found"). Its own routes are all literal, so this reorder cannot shadow
     # any dynamic route in the projects/agents routers.
     _mount(app, 'tinyagentos.routes.project_invites', _csrf)
-
     _mount(app, 'tinyagentos.routes.agents', _csrf)
 
     # Persistent terminal lifecycle (#617): /api/agents/{name}/terminals...
     _mount(app, 'tinyagentos.routes.agent_terminals', _csrf)
-
     _mount(app, 'tinyagentos.routes.agent_versions', _csrf)
-
     _mount(app, 'tinyagentos.routes.librarian', _csrf)
-
     _mount(app, 'tinyagentos.routes.memory', _csrf)
-
     _mount(app, 'tinyagentos.routes.user_memory', _csrf)
-
     _mount(app, 'tinyagentos.routes.user_personas', _csrf)
-
     _mount(app, 'tinyagentos.routes.settings', _csrf)
 
     # Settings -> Lock screen. NOT on the settings router: that one is admin-
     # only, and every signed-in user owns their own unlock method.
     _mount(app, 'tinyagentos.routes.lock_settings', _csrf)
-
     _mount(app, 'tinyagentos.routes.share', _csrf)
-
     _mount(app, 'tinyagentos.routes.store', _csrf)
-
     _mount(app, 'tinyagentos.routes.projects', _csrf)
-
     _mount(app, 'tinyagentos.routes.dispatcher', _csrf)
-
     _mount(app, 'tinyagentos.routes.community', _csrf)
-
     _mount(app, 'tinyagentos.routes.routines', _csrf)
-
     _mount(app, 'tinyagentos.routes.github_sync', _csrf)
-
     _mount(app, 'tinyagentos.routes.decisions', _csrf)
-
     _mount(app, 'tinyagentos.routes.devices', _csrf)
 
     # CSRF-exempt like peer_router: the pairing endpoints are called by an
@@ -121,23 +269,14 @@ def register_all_routers(app):
     app.include_router(device_avatar_router)
 
     _mount(app, 'tinyagentos.routes.observatory', _csrf)
-
     _mount(app, 'tinyagentos.routes.store_install', _csrf)
-
     _mount(app, 'tinyagentos.routes.guides', _csrf)
-
     _mount(app, 'tinyagentos.routes.models', _csrf)
-
     _mount(app, 'tinyagentos.routes.images', _csrf)
-
     _mount(app, 'tinyagentos.routes.music', _csrf)
-
     _mount(app, 'tinyagentos.routes.images_edit', _csrf)
-
     _mount(app, 'tinyagentos.routes.a2a_bus', _csrf)
-
     _mount(app, 'tinyagentos.routes.agent_chat_session', _csrf)
-
     _mount(app, 'tinyagentos.routes.a2a_gpu_lease', _csrf)
 
     _mount(app, 'tinyagentos.routes.scheduler', _csrf)

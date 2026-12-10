@@ -38,7 +38,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from tinyagentos.device_link_bundle import BOOTSTRAP_DDL
 from tinyagentos.device_link_decisions import DecisionLinkMixin
 from tinyagentos.device_link_policy import FailureWindow, validate_peer_base_url
-from tinyagentos.device_link_sso import SsoLinkMixin
 from tinyagentos.rate_limit import MovingWindowLimiter
 
 logger = logging.getLogger(__name__)
@@ -157,7 +156,7 @@ def load_or_create_keypair(key_path: Path) -> tuple[Ed25519PrivateKey, str, str]
     return priv, pub_pem, _derive_device_id(pub)
 
 
-class DeviceLinkStore(DecisionLinkMixin, SsoLinkMixin):
+class DeviceLinkStore(DecisionLinkMixin):
     """SQLite-backed peer links, durable outbox, nonce store, and sender."""
 
     def __init__(self, data_dir: Path, *, debounce_secs: float = OUTBOX_DEBOUNCE_SECS) -> None:

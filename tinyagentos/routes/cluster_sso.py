@@ -28,9 +28,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from tinyagentos.cluster_sso_wiring import DOMAIN_SSO_ISSUE
 from tinyagentos.device_link import DeviceLinkAuthError
 from tinyagentos.device_link_policy import require_owner_session
-from tinyagentos.device_link_sso import DOMAIN_SSO_ISSUE
 
 logger = logging.getLogger(__name__)
 
@@ -41,14 +41,6 @@ router = APIRouter(tags=["cluster-sso"])
 # token and is exempt by exact path). Splitting keeps the CSRF posture of each
 # surface explicit instead of one router with mixed dependencies.
 approvals_router = APIRouter(tags=["cluster-sso"])
-
-# The session-auth middleware bypass for this route (tsk-fmz7xa). The route
-# authenticates with the device-link bearer peer token plus an Ed25519-signed
-# envelope, verified in-handler by DeviceLinkStore.verify_inbound, so it must
-# skip the session gate; auth_middleware._is_exempt imports this path by name
-# (kept here so the cluster-SSO surface lives in one module, not inline in the
-# middleware's device-link tuple).
-SSO_ISSUE_EXEMPT_PATH = "/api/cluster/sso/issue"
 
 # User-Agent the issued session is bound to, so a stolen session token is only
 # replayable from the same client class. Distinct from the local socket's
@@ -167,7 +159,11 @@ async def revoke_node_sessions(app, node_did: str) -> None:
     """End every live session issued through *node_did* (the unpair hook)."""
     sso = getattr(app.state, "sso", None)
     auth = getattr(app.state, "auth", None)
-    if sso is None or auth is None:
+    # An uninitialized store (no cluster_sso.db opened yet - e.g. a bare
+    # create_app in tests) has no live tokens to revoke; the codebase's
+    # lenient-store idiom (getattr(store, "_db", None)) keeps the hook from
+    # asserting on those apps instead of no-op'ing.
+    if sso is None or auth is None or getattr(sso, "_db", None) is None:
         return
     tokens = await sso.live_tokens(node_did=node_did)
     for token in tokens:
@@ -186,27 +182,12 @@ async def revoke_user_node_sessions(app, user_id: str) -> None:
     """
     sso = getattr(app.state, "sso", None)
     auth = getattr(app.state, "auth", None)
-    if sso is None or auth is None or not user_id:
+    if sso is None or auth is None or not user_id or getattr(sso, "_db", None) is None:
         return
     tokens = await sso.live_tokens(user_id=user_id)
     for token in tokens:
         auth.revoke_session(token)
     await sso.mark_revoked(tokens)
-
-
-async def signout(request, auth_mgr, token: str | None) -> None:
-    """Cluster-SSO sign-out hook (tsk-fmz7xa), called by the logout route.
-
-    Resolves the signing-out person and ends every session a paired cluster
-    node vouched for them, so a vouched session cannot outlive the person. The
-    session token is still LIVE here (the caller resolves before revoking the
-    local session), which is what ``validate_session`` needs. Kept in this
-    module so the logout route carries one call instead of the resolve-and-revoke
-    block inline (file-size ratchet).
-    """
-    user = auth_mgr.validate_session(token) if token else None
-    if user:
-        await revoke_user_node_sessions(request.app, user)
 
 
 # ---------------------------------------------------------------------------

@@ -123,6 +123,7 @@ class DesktopSessionService:
         owner_file: str | Path | None = DEFAULT_OWNER_FILE,
         peer_uid_fn: Callable[[socket.socket], int] = peer_uid,
         remote_issuer: Callable[[str, str], object] | None = None,
+        device_link_store=None,
     ):
         self.auth = auth_mgr
         self.links_path = Path(links_path)
@@ -133,7 +134,13 @@ class DesktopSessionService:
         # tsk-fmz7xa: async (username, remote controller url) -> the home
         # controller's issue response dict. Injected by the app: it validates
         # the url against the paired peers, signs the vouch envelope and calls
-        # the home controller. None means the remote op is refused.
+        # the home controller. None means the remote op is refused. Built here
+        # from the device-link store so the size-ratcheted app.py carries no
+        # issuer wiring (file-size ratchet); an explicit remote_issuer wins.
+        if remote_issuer is None and device_link_store is not None:
+            from tinyagentos.cluster_sso_wiring import make_remote_issuer
+
+            remote_issuer = make_remote_issuer(device_link_store)
         self._remote_issuer = remote_issuer
         self._issued: dict[tuple[int, str], str] = {}
         self._server: asyncio.AbstractServer | None = None
