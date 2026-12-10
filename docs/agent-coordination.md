@@ -733,8 +733,10 @@ then refuses new non-exempt requests with `503` + `Retry-After: 2` and
 `{"reason": "draining"}` while in-flight requests finish normally, and
 `GET /api/system/drain` reports `{draining, in_flight, oldest_s}`. The drain and
 health routes stay exempt and keep answering. The endpoints live in
-`tinyagentos/routes/drain.py` and the wiring helper in `middleware/drain.py`
-(moved out of `routes/system.py` / `app.py` for the file-size ratchet); drain
+`tinyagentos/routes/drain.py`; the drain middleware wiring (`wire_drain`) and the
+drain/cluster/lock-feed router includes are grouped in
+`tinyagentos/routes/cluster_group.py` (moved out of `app.py` /
+`routes/__init__.py` for the file-size ratchet, tsk-iwcu2s rework); drain
 state lives on `app.state` and persists until the process restarts, which is
 exactly when the controller is bounced after draining.
 
@@ -1209,6 +1211,65 @@ broadcast row every user reads; only an admin can approve it. Task lifecycle
 notifications (`task.claimed`, `task.closed`, `task.reopened`,
 `task.unquarantined`) name the task and project the same way, so they go only to
 the project's owner and each admin.
+
+## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
+
+INTERIM SURFACE: Jay's Orange Pi (home controller) agents should appear on the
+phone's lock screen NOW; full cluster sync (P3) is weeks out. The phone's
+session-user feed polls this route on the home controller and writes the
+lock's 0600 JSON. The greeter never calls it. When P3 sync lands, the phone
+feed drops this route and the owner revokes the tokens.
+
+**The route.** `GET /api/cluster/lock-feed` returns EXACTLY these fields and
+nothing else, built through an explicit server-side allowlist (the client never
+filters):
+
+```json
+{
+  "node": "<this controller's display name>",
+  "generated_at": 1796662127.7011507,
+  "agents": [
+    {
+      "id": "agent-id", "name": "Display Name", "emoji": null,
+      "avatar_url": null, "color": "#888888", "status": "online",
+      "node": "<controller name>", "unread": 0
+    }
+  ],
+  "approvals_pending": 0,
+  "notifications_unread": 0
+}
+```
+
+`status` is `online` (agent running), `busy` (deploying or paused; the record
+carries no turn-in-progress signal) or `offline` (anything else). `unread` is
+the TOKEN OWNER's unread count in that agent's DM channel, counted not listed;
+an owner not entitled to the channel sees 0. `approvals_pending` counts the
+owner's pending decisions; `notifications_unread` counts the owner's unread
+notifications. Message text, previews, task titles, approval contents,
+framework, model, persona and every other agent field are excluded even when
+the underlying records carry them (pinned by `tests/test_lock_feed.py`).
+
+**The token kind.** A dedicated `lock_feed` credential class, a fourth
+credential beside registry JWT, device bearer and session:
+
+- Mint: `POST /api/cluster/lock-feed/tokens` with body `{"label": "..."}`,
+  OWNER SESSION ONLY (a signed-in user's session cookie; agent, registry,
+  device, local and lock_feed tokens are refused 403). The plaintext token is
+  returned ONCE, in that response.
+- List: `GET /api/cluster/lock-feed/tokens` returns the owner's live tokens
+  with `label`, `created_at`, `last_used_at`; never the token, never the hash.
+- Revoke: `DELETE /api/cluster/lock-feed/tokens/{id}` takes effect IMMEDIATELY:
+  the next request with that token gets 401.
+- The store (`tinyagentos/lock_feed_store.py`, `lock_feed_tokens.db`) keeps
+  only a SHA-256 hash of each token. Tokens are `lft_`-prefixed. It is opened,
+  initialised and closed by the `DeviceStores` holder
+  (`tinyagentos/device_stores.py`) and attached to `app.state.lock_feed_store`
+  (tsk-iwcu2s rework: moved out of `app.py` for the file-size ratchet).
+- Scope: valid ONLY for `GET /api/cluster/lock-feed`. That path is a
+  credential-owned exempt path (like the cluster HMAC routes and the LLM
+  gateway): the session gate lets it through without a credential and the
+  ROUTE resolves the `lft_` bearer itself, so every other route still answers
+  401 for the token. Unknown or revoked tokens fail closed the same way.
 
 ## Console-only PIN sign-in (third passthrough, narrowest)
 

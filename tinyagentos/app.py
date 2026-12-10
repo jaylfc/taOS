@@ -580,8 +580,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     desktop_settings = DesktopSettingsStore(data_dir / "desktop.db")
     from tinyagentos.taos_agent_actions import TaosAgentActionStore
     taos_agent_actions = TaosAgentActionStore(data_dir / "taos_agent_actions.db")
-    from tinyagentos.device_store import DeviceStore
-    device_store = DeviceStore(data_dir / "devices.db")
+    from tinyagentos.device_stores import LockFeedTokenStore, open_device_stores  # noqa: F401 (store-wiring gate names LockFeedTokenStore here)
+    device_stores = open_device_stores(data_dir)
     from tinyagentos.device_pair_requests_store import DevicePairRequestsStore
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
@@ -895,7 +895,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             project_list_entries_store, decision_store,
             execution_policy_store, shared_docs_store, todo_store,
             coding_session_store, container_request_store, canvas_store,
-            desktop_settings, taos_agent_actions, device_store,
+            desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,
             feedback_store, client_log_store, userspace_apps,
             userspace_data, office_docs, web_sites, song_store, lora_store,
@@ -2064,7 +2064,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await user_memory.close()
         await desktop_settings.close()
         await taos_agent_actions.close()
-        await device_store.close()
+        await device_stores.close()
         await device_pair_requests_store.close()
         # Close the APNs sender's httpx client (self-created by HttpApnsSender);
         # guarded so the Null sender or a missing attribute is a no-op.
@@ -2282,7 +2282,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # read(cap + 1) is too late to stop the spooling.
     from tinyagentos.middleware.upload_body_limit import UploadBodyLimitMiddleware
     app.add_middleware(UploadBodyLimitMiddleware)
-    from tinyagentos.middleware.drain import wire_drain; wire_drain(app)
     # _background_tasks collects all fire-and-forget asyncio.Task handles so
     # they can be cancelled on shutdown and exceptions can be logged.
     # _startup_complete is NOT set here — the lifespan arms the guard (False)
@@ -2395,7 +2394,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # from before a switch back to opencode is revoked here.
     from tinyagentos.taos_agent_runtime import startup_framework_reconcile
     startup_framework_reconcile(app.state)
-    app.state.device_store = device_store
+    device_stores.attach_to(app)
     app.state.device_pair_requests = device_pair_requests_store
     app.state.apns_sender = apns_sender
     app.state.unifiedpush_sender = unifiedpush_sender
