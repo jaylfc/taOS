@@ -199,7 +199,7 @@ allowlist of commands, shared by the controller route and the worker gate
 
 | Command | Removes | Keeps |
 |---|---|---|
-| `uninstall-ollama` | `taos-ollama.service`, `$INSTALL_DIR/backends/ollama/{bin,lib}` | downloaded models, any system `ollama.service` |
+| `uninstall-ollama` | TAOS layout: `taos-ollama.service`, `$INSTALL_DIR/backends/ollama/{bin,lib,.download}`; official layout: `ollama.service`, `/usr/local/bin/ollama`, `/usr/local/lib/ollama` | downloaded models (`$INSTALL_DIR/backends/ollama/models`, `/usr/share/ollama/.ollama`, `~/.ollama`) |
 | `uninstall-llama-cpp` | `$INSTALL_DIR/llama-cpp-turboquant` (checkout and build) | cmake and compilers |
 | `uninstall-vllm` | the `vllm` package in the worker venv | the venv and vLLM's dependencies |
 | `uninstall-rknpu` | `rkllama.service` and the `rkllama-env` venv it names | `librknnrt.so`, the rkllama checkout, models |

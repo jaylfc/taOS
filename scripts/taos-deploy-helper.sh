@@ -245,16 +245,50 @@ _remove_unit() {
 }
 
 cmd_uninstall_ollama() {
-    # Only the TAOS-namespaced Ollama (taos-ollama.service plus the bundle under
-    # $INSTALL_DIR/backends/ollama). A system ollama.service is never touched.
+    # Removes BOTH Ollama layouts when present:
+    #  (a) TAOS-namespaced (install-worker.sh): taos-ollama.service plus
+    #      $INSTALL_DIR/backends/ollama/{bin,lib,.download}.
+    #  (b) Official (install-ollama via ollama.com/install.sh): ollama.service
+    #      plus the binary and lib dir below.
+    # Models are always kept: $INSTALL_DIR/backends/ollama/models,
+    # /usr/share/ollama/.ollama and $HOME/.ollama are never touched.
+    # TAOS_SYSTEMD_UNIT_DIR, TAOS_OLLAMA_BIN and TAOS_OLLAMA_LIB_DIR are
+    # test-only overrides (sudo resets the environment by default, so they
+    # have no effect on the sudoers-allowlisted production path).
     local ollama_dir="$INSTALL_DIR/backends/ollama"
-    log "uninstalling TAOS-namespaced Ollama"
-    _remove_unit taos-ollama.service
+    local official_bin="${TAOS_OLLAMA_BIN:-/usr/local/bin/ollama}"
+    local official_lib="${TAOS_OLLAMA_LIB_DIR:-/usr/local/lib/ollama}"
+    local found=0
+
+    # (a) TAOS-namespaced layout
+    if [[ -f "$SYSTEMD_UNIT_DIR/taos-ollama.service" ]]; then
+        found=1
+        _remove_unit taos-ollama.service
+    fi
     if [[ -e "$ollama_dir/bin" || -e "$ollama_dir/lib" || -e "$ollama_dir/.download" ]]; then
+        found=1
         rm -rf "$ollama_dir/bin" "$ollama_dir/lib" "$ollama_dir/.download"
         log "removed Ollama binaries from $ollama_dir (models in $ollama_dir/models kept)"
-    else
-        log "Ollama binaries not installed at $ollama_dir; nothing to remove"
+    fi
+
+    # (b) Official deploy-installed layout
+    if [[ -f "$SYSTEMD_UNIT_DIR/ollama.service" ]]; then
+        found=1
+        _remove_unit ollama.service
+    fi
+    if [[ -e "$official_bin" || -L "$official_bin" ]]; then
+        found=1
+        rm -f "$official_bin"
+        log "removed $official_bin"
+    fi
+    if [[ -e "$official_lib" ]]; then
+        found=1
+        rm -rf "$official_lib"
+        log "removed $official_lib (models in /usr/share/ollama/.ollama and ~/.ollama kept)"
+    fi
+
+    if [[ "$found" -eq 0 ]]; then
+        log "Ollama not installed (neither TAOS-namespaced nor official layout); nothing to remove"
     fi
 }
 
@@ -294,7 +328,7 @@ cmd_uninstall_rknpu() {
         || die "$unit was not written by install-rknpu.sh; refusing to touch it"
     workdir="$(sed -n 's/^WorkingDirectory=//p' "$unit" | head -n 1)"
     _remove_unit rkllama.service
-    if [[ "$workdir" == /* && -d "$workdir/rkllama-env" ]]; then
+    if [[ "$workdir" == /* && "$workdir" != "/" && -d "$workdir/rkllama-env" ]]; then
         rm -rf "$workdir/rkllama-env"
         log "removed rkllama venv at $workdir/rkllama-env"
     fi

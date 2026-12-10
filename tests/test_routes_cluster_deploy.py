@@ -214,6 +214,8 @@ class _Sandbox:
             "HOME": str(self.root),
             "TAOS_INSTALL_DIR": str(self.install_dir),
             "TAOS_SYSTEMD_UNIT_DIR": str(self.unit_dir),
+            "TAOS_OLLAMA_BIN": str(self.root / "usr-local" / "bin" / "ollama"),
+            "TAOS_OLLAMA_LIB_DIR": str(self.root / "usr-local" / "lib" / "ollama"),
             "STUB_LOG": str(self.log),
         }
         return subprocess.run(
@@ -263,31 +265,64 @@ def test_helper_uninstall_twice_is_idempotent(sandbox, command):
     _assert_ok(sandbox.run(command))
 
 
-def test_helper_uninstall_ollama_present(sandbox):
+def test_helper_uninstall_ollama_taos_layout(sandbox):
     ollama_dir = sandbox.install_dir / "backends" / "ollama"
     (ollama_dir / "bin").mkdir(parents=True)
     (ollama_dir / "bin" / "ollama").write_text("binary")
     (ollama_dir / "lib" / "ollama").mkdir(parents=True)
+    (ollama_dir / ".download").mkdir()
     (ollama_dir / "models" / "blobs").mkdir(parents=True)
     (ollama_dir / "models" / "blobs" / "weights").write_text("model data")
     unit = sandbox.unit_dir / "taos-ollama.service"
     unit.write_text("[Service]\nExecStart=ollama serve\n")
-    # A user's own system ollama unit must never be touched.
-    foreign = sandbox.unit_dir / "ollama.service"
-    foreign.write_text("[Service]\nExecStart=/usr/local/bin/ollama serve\n")
 
-    result = sandbox.run("uninstall-ollama")
-    _assert_ok(result)
+    _assert_ok(sandbox.run("uninstall-ollama"))
 
     assert not unit.exists()
     assert not (ollama_dir / "bin").exists()
     assert not (ollama_dir / "lib").exists()
+    assert not (ollama_dir / ".download").exists()
     assert (ollama_dir / "models" / "blobs" / "weights").read_text() == "model data"
-    assert foreign.exists()
     calls = sandbox.calls()
     assert "systemctl disable --now taos-ollama.service" in calls
     assert "systemctl daemon-reload" in calls
     assert not any(" ollama.service" in c for c in calls)
+
+    second = sandbox.run("uninstall-ollama")
+    _assert_ok(second)
+    assert "not installed" in second.stdout
+
+
+def test_helper_uninstall_ollama_official_layout(sandbox):
+    bin_path = sandbox.root / "usr-local" / "bin" / "ollama"
+    lib_dir = sandbox.root / "usr-local" / "lib" / "ollama"
+    bin_path.parent.mkdir(parents=True)
+    bin_path.write_text("binary")
+    (lib_dir / "cuda").mkdir(parents=True)
+    (lib_dir / "cuda" / "libx.so").write_text("lib")
+    unit = sandbox.unit_dir / "ollama.service"
+    unit.write_text("[Service]\nExecStart=/usr/local/bin/ollama serve\n")
+    home_models = sandbox.root / ".ollama" / "models"
+    home_models.mkdir(parents=True)
+    (home_models / "w").write_text("home model")
+    svc_models = sandbox.root / "usr-share-ollama" / ".ollama" / "models"
+    svc_models.mkdir(parents=True)
+    (svc_models / "w").write_text("service model")
+    taos_models = sandbox.install_dir / "backends" / "ollama" / "models"
+    taos_models.mkdir(parents=True)
+    (taos_models / "w").write_text("taos model")
+
+    _assert_ok(sandbox.run("uninstall-ollama"))
+
+    assert not unit.exists()
+    assert not bin_path.exists()
+    assert not lib_dir.exists()
+    assert (home_models / "w").read_text() == "home model"
+    assert (svc_models / "w").read_text() == "service model"
+    assert (taos_models / "w").read_text() == "taos model"
+    calls = sandbox.calls()
+    assert "systemctl disable --now ollama.service" in calls
+    assert "systemctl daemon-reload" in calls
 
     second = sandbox.run("uninstall-ollama")
     _assert_ok(second)
@@ -382,3 +417,8 @@ def test_helper_usage_lists_uninstall_commands(sandbox):
 def test_helper_is_executable_by_bash():
     assert HELPER.is_file()
     assert os.access(HELPER, os.R_OK)
+    assert os.access(HELPER, os.X_OK)
+    result = subprocess.run(
+        ["bash", "-n", str(HELPER)], capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stderr
