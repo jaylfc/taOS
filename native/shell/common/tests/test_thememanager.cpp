@@ -30,7 +30,9 @@ private slots:
         QCOMPARE(m.themeId(), QStringLiteral("graphite"));
         QCOMPARE(m.mode(), QStringLiteral("dark"));
         QCOMPARE(m.variant(), QStringLiteral("dark"));
-        QCOMPARE(t.ground().name().toUpper(), QStringLiteral("#0B0B0C"));
+        QCOMPARE(t.ground().name().toUpper(), QStringLiteral("#181A1F"));
+        QCOMPARE(t.surface().name().toUpper(), QStringLiteral("#21242B"));
+        QCOMPARE(t.raised().name().toUpper(), QStringLiteral("#2A2E37"));
     }
     void systemDefaultSeedsANewPerson() {
         TestHome h;
@@ -128,7 +130,7 @@ private slots:
         c.setData("import QtQuick\nItem { property color bg: Theme.ground; property color fg: Theme.text; property color dim: Qt.rgba(Theme.accent.r, 0, 0, 1) }", QUrl());
         QScopedPointer<QObject> o(c.create());
         QVERIFY2(o, qPrintable(c.errorString()));
-        QCOMPARE(o->property("bg").value<QColor>(), QColor("#0B0B0C"));
+        QCOMPARE(o->property("bg").value<QColor>(), QColor("#181A1F"));
         writeAppearance(h.appearance(), "graphite", "light");
         QTRY_VERIFY_WITH_TIMEOUT(o->property("bg").value<QColor>() == QColor("#EBEBEC"), 3000);
         QCOMPARE(o->property("fg").value<QColor>(), QColor("#161617"));
@@ -190,10 +192,11 @@ private slots:
         ThemeManager m(&t, baseOpts());
         QVERIFY(m.start());
         QVariantList themes = m.themes();
-        QCOMPARE(themes.size(), 3);
+        QCOMPARE(themes.size(), 4);
         QCOMPARE(themes[0].toMap()["name"].toString(), QStringLiteral("Graphite"));
         QCOMPARE(themes[1].toMap()["name"].toString(), QStringLiteral("Graphite + Ice"));
-        QCOMPARE(themes[2].toMap()["name"].toString(), QStringLiteral("Warm Graphite"));
+        QCOMPARE(themes[2].toMap()["name"].toString(), QStringLiteral("Graphite Mono"));
+        QCOMPARE(themes[3].toMap()["name"].toString(), QStringLiteral("Warm Graphite"));
         QVERIFY(themes[0].toMap()["current"].toBool());
         QVERIFY(!themes[1].toMap()["current"].toBool());
         QCOMPARE(themes[1].toMap()["swatches"].toList().size(), 3);
@@ -253,10 +256,10 @@ private slots:
         Theme t;
         ThemeManager m(&t, baseOpts());
         QVERIFY(m.start());
-        QCOMPARE(m.themes().size(), 3);
+        QCOMPARE(m.themes().size(), 4);
         QSignalSpy list(&m, &ThemeManager::themesChanged);
         writeTheme(h.userThemes(), "mine", goodTheme("mine"));
-        QTRY_VERIFY_WITH_TIMEOUT(m.themes().size() == 4, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(m.themes().size() == 5, 3000);
         QVERIFY(m.setTheme("mine"));
         QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#7FB2FF"));
     }

@@ -126,16 +126,32 @@ private slots:
         QVERIFY2(c.refused().isEmpty(), qPrintable(c.refused().value(0).message));
         QStringList ids;
         for (const ThemeDef &d : c.themes()) ids << d.id;
-        QCOMPARE(ids, QStringList({"graphite", "graphite-ice", "graphite-warm"}));
+        QCOMPARE(ids, QStringList({"graphite", "graphite-ice", "graphite-mono", "graphite-warm"}));
         QVERIFY(!c.find("taos-default"));
         QCOMPARE(c.find("graphite")->name, QStringLiteral("Graphite"));
         QCOMPARE(c.find("graphite-ice")->name, QStringLiteral("Graphite + Ice"));
+        QCOMPARE(c.find("graphite-mono")->name, QStringLiteral("Graphite Mono"));
         QCOMPARE(c.find("graphite-warm")->name, QStringLiteral("Warm Graphite"));
         for (const ThemeDef &d : c.themes()) {
             QVERIFY(!d.description.isEmpty());
             QCOMPARE(d.variants, QStringList({"dark", "light"}));
             for (const QString &v : d.variants) QCOMPARE(d.swatches.value(v).size(), 3);
         }
+    }
+    // Review blocker A (#4730): graphite-ice dark raised must match the charcoal-slate
+    // ramp (#2A2E37), not the old near-black #1A1A1C. Pins the ice theme's raised token
+    // so a future edit cannot silently drop it back below the surface luminance.
+    void graphiteIceDarkRaisedMatchesRamp() {
+        TestHome h;
+        ThemeCatalog c;
+        c.scan(ThemeCatalog::standardDirs(true));
+        const ThemeDef *ice = c.find("graphite-ice");
+        QVERIFY(ice);
+        const TokenSet &d = ice->colors.value("dark");
+        QCOMPARE(d[ThemeTokens::Raised].name().toUpper(), QStringLiteral("#2A2E37"));
+        // Raised must sit above surface in luminance (the ramp invariant the card names).
+        QVERIFY2(Contrast::luminance(d[ThemeTokens::Raised]) > Contrast::luminance(d[ThemeTokens::Surface]),
+                 "graphite-ice dark raised must be lighter than surface");
     }
     void warmWarningIsNotTheAccent() {
         TestHome h;
@@ -221,7 +237,17 @@ private slots:
         QSignalSpy spy(&t, &Theme::changed);
         QVERIFY(t.apply(*c.find("graphite"), "dark", false));
         QCOMPARE(spy.count(), 1);
-        QCOMPARE(t.ground().name().toUpper(), QStringLiteral("#0B0B0C"));
+        QCOMPARE(t.ground().name().toUpper(), QStringLiteral("#181A1F"));
+        QCOMPARE(t.surface().name().toUpper(), QStringLiteral("#21242B"));
+        QCOMPARE(t.raised().name().toUpper(), QStringLiteral("#2A2E37"));
+        QCOMPARE(t.text().name().toUpper(), QStringLiteral("#ECEEF2"));
+        QCOMPARE(t.textSecondary().name().toUpper(), QStringLiteral("#A6ACB8"));
+        QCOMPARE(t.textTertiary().name().toUpper(), QStringLiteral("#A0A7B5"));
+        QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#6EA8FE"));
+        QCOMPARE(t.accentText().name().toUpper(), QStringLiteral("#111318"));
+        QCOMPARE(t.ok().name().toUpper(), QStringLiteral("#62C58E"));
+        QCOMPARE(t.warning().name().toUpper(), QStringLiteral("#E2B15B"));
+        QCOMPARE(t.danger().name().toUpper(), QStringLiteral("#E0786F"));
         QCOMPARE(t.barBackground().alpha(), 184);
         QVERIFY(t.apply(*c.find("graphite"), "dark", false));  // same again: nothing happens
         QCOMPARE(spy.count(), 1);
@@ -233,6 +259,28 @@ private slots:
         QVERIFY(t.apply(*c.find("graphite-warm"), "dark", false));
         QCOMPARE(t.scrim().red(), t.ground().red());
         QCOMPARE(t.scrim().alpha(), 89);
+    }
+    void graphiteMonoVariant() {
+        TestHome h;
+        ThemeCatalog c;
+        c.scan(ThemeCatalog::standardDirs(true));
+        const ThemeDef *m = c.find("graphite-mono");
+        QVERIFY(m);
+        QCOMPARE(m->name, QStringLiteral("Graphite Mono"));
+        QVERIFY(m->description.contains(QStringLiteral("monochrome")));
+        const TokenSet &d = m->colors.value("dark");
+        QCOMPARE(d[ThemeTokens::Ground].name().toUpper(), QStringLiteral("#181A1F"));
+        QCOMPARE(d[ThemeTokens::Surface].name().toUpper(), QStringLiteral("#21242B"));
+        QCOMPARE(d[ThemeTokens::Raised].name().toUpper(), QStringLiteral("#2A2E37"));
+        QCOMPARE(d[ThemeTokens::Accent].name().toUpper(), QStringLiteral("#ECEEF2"));
+        QCOMPARE(d[ThemeTokens::AccentText].name().toUpper(), QStringLiteral("#111318"));
+        QCOMPARE(d[ThemeTokens::FocusRing].name().toUpper(), QStringLiteral("#ECEEF2"));
+        QCOMPARE(d[ThemeTokens::Live].name().toUpper(), QStringLiteral("#ECEEF2"));
+        QVERIFY(Contrast::ratio(d[ThemeTokens::Text], d[ThemeTokens::Surface]) >= 4.5);
+        QVERIFY(Contrast::ratio(d[ThemeTokens::AccentText], d[ThemeTokens::Accent]) >= 4.5);
+        Theme t;
+        QVERIFY(t.apply(*m, "dark", false));
+        QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#ECEEF2"));
     }
     void crossFade() {
         TestHome h;

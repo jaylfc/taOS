@@ -40,3 +40,4 @@ CardTile 1.0 CardTile.qml
 BoardColumn 1.0 BoardColumn.qml
 MoveMenu 1.0 MoveMenu.qml
 Inspector 1.0 Inspector.qml
+TaosScrollBar 1.0 TaosScrollBar.qml
