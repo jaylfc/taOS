@@ -29,6 +29,7 @@ from tinyagentos.device_link import DeviceLinkAuthError, DeviceLinkStore
 from tinyagentos.device_link_bundle import LinkError, create_bundle, redeem_outbound
 from tinyagentos.device_link_decisions import UNLOCK_FRESH_SECS
 from tinyagentos.device_link_policy import require_owner_session
+from tinyagentos.routes.cluster_sso import revoke_node_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +134,8 @@ async def update_device_link_peer(request: Request, peer_did: str, body: PeerPat
 async def delete_device_link_peer(request: Request, peer_did: str):
     await _own_peer(request, peer_did)
     await get_store(request).remove_peer(peer_did)
+    # tsk-fmz7xa: unpairing a node ends every session it vouched for.
+    await revoke_node_sessions(request.app, peer_did)
     deleted_rows = await request.app.state.notifications.delete_mirrored_by_origin(peer_did)
     return {"ok": True, "peer_did": peer_did, "deleted_mirrored": deleted_rows}
 
@@ -146,6 +149,8 @@ async def flush_device_link_outbox(request: Request) -> dict[str, Any]:
 async def revoke_device_link_peer(request: Request, peer_did: str):
     await _own_peer(request, peer_did)
     await get_store(request).revoke_peer(peer_did)
+    # tsk-fmz7xa: unpairing a node ends every session it vouched for.
+    await revoke_node_sessions(request.app, peer_did)
     return {"ok": True, "peer_did": peer_did, "status": "revoked"}
 
 
