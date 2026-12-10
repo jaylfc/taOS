@@ -14,6 +14,8 @@ class PipInstaller(AppInstaller):
         self.apps_dir = apps_dir or Path(__file__).parents[2] / "apps"
 
     async def install(self, app_id: str, install_config: dict, **kwargs) -> dict:
+        catalog_sourced = kwargs.pop("catalog_sourced", False)
+
         app_dir = self.apps_dir / app_id
         venv_dir = app_dir / "venv"
         app_dir.mkdir(parents=True, exist_ok=True)
@@ -29,7 +31,12 @@ class PipInstaller(AppInstaller):
         extras = install_config.get("extras", [])
         pkg_spec = f"{package}[{','.join(extras)}]" if extras else package
 
-        code, output = await run_cmd([pip, "install", pkg_spec])
+        args = [pip, "install"]
+        if catalog_sourced:
+            args.append("--require-hashes")
+        args.append(pkg_spec)
+
+        code, output = await run_cmd(args)
         if code != 0:
             return {"success": False, "error": f"pip install failed: {output}"}
 
