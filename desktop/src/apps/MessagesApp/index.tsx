@@ -64,8 +64,8 @@ import { AttachmentGallery } from "../chat/AttachmentGallery";
 import {
   pinMessage, unpinMessage, listPins,
   editMessage as apiEditMessage, deleteMessage as apiDeleteMessage,
-  editAgentReply as apiEditAgentReply,
-  markUnread as apiMarkUnread,
+  editAgentReply as apiEditAgentReply, markUnread as apiMarkUnread,
+  forkConversation as apiForkConversation,
 } from "@/lib/chat-messages-api";
 import { getReceipts, markSeen, type Receipt } from "@/lib/a2a-receipts-api";
 import { projectsApi, type Project } from "@/lib/projects";
@@ -2527,6 +2527,16 @@ export function MessagesApp({
     }
   };
 
+  const handleFork = async (msgId: string) => {
+    setOverflowMenu(null);
+    const ch = selectedChannel;
+    if (!ch) return;
+    try {
+      const newChannelId = await apiForkConversation(ch, msgId);
+      if (newChannelId) { await fetchChannels(); setSelectedChannel(newChannelId); }
+    } catch (e) { setSendError((e as Error).message); }
+  };
+
   const handlePinRequest = async (msgId: string) => {
     try {
       await pinMessage(msgId);
@@ -3265,7 +3275,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
             onCopyLink={() => handleCopyLink(msg.id)}
             onCopyText={() => handleCopyText(msg.id)}
             onPin={() => handlePin(msg)}
-            onMarkUnread={() => handleMarkUnread(msg.id)}
+            onMarkUnread={() => handleMarkUnread(msg.id)} onFork={() => handleFork(msg.id)}
             onClose={() => setOverflowMenu(null)}
           />
         );

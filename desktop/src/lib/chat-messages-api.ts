@@ -56,3 +56,20 @@ export async function markUnread(channelId: string, beforeMessageId: string): Pr
   });
   await _ensureOk(r);
 }
+
+/** Copy the conversation up to ``messageId`` into a new, independent conversation
+ *  (fork-as-copy; taOS #142). Returns the new channel id, or null on failure. */
+export async function forkConversation(
+  channelId: string,
+  messageId: string,
+  name?: string,
+): Promise<string | null> {
+  const r = await fetch(`/api/chat/channels/${channelId}/fork`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message_id: messageId, ...(name ? { name } : {}) }),
+  });
+  if (!r.ok) return null;
+  const body = await r.json();
+  return body?.channel_id ?? null;
+}
