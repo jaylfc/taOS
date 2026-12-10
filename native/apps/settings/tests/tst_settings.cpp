@@ -5,9 +5,22 @@
 #include <QtTest>
 
 #include "instance.h"
+#include "idlepage.h"
 #include "rig.h"
 
 using namespace TaosSettings;
+
+// A fake idle source for the Power & display page test: pushes a status map like the
+// org.taos.IdleWatch daemon would, without a live daemon.
+class FakeIdleSource : public IdleSource {
+public:
+    QVariantMap rep;
+    bool up = false;
+    QVariantMap status(bool *ok) override { if (ok) *ok = up; return rep; }
+    void refresh() override { emit statusChanged(); }
+    void push(const QVariantMap &m) { rep = m; up = true; emit statusChanged(); }
+    void down() { up = false; emit availableChanged(); emit statusChanged(); }
+};
 
 static QJsonObject readJson(const QString &p)
 {
@@ -306,6 +319,68 @@ private slots:
         QVERIFY2(joined.contains("Fake Core 9, 2 cores"), qPrintable(joined));
         QVERIFY2(joined.contains("17 GB") || joined.contains("16 GB"), qPrintable(joined));
         QVERIFY2(joined.contains("Storage="), qPrintable(joined));
+    }
+
+    // ---- power & display (tsk-6q742s): the idle-blocker page model ---------------------------
+    void idlePageReadsTheDaemonReport() {
+        FakeIdleSource src;
+        IdlePage page(&src);
+        // No daemon yet: unavailable, no summary.
+        QCOMPARE(page.state(), QStringLiteral("unavailable"));
+        QVERIFY(page.summary().isEmpty());
+        QVERIFY(page.blockers().isEmpty());
+        // The daemon comes up with one blocker (the card's owner-report wording).
+        src.push({
+            {QStringLiteral("idle"), false},
+            {QStringLiteral("screenStaysOn"), true},
+            {QStringLiteral("summary"), QStringLiteral("Screen stays on: kept awake by Chromium (Internet apps) playing video")},
+            {QStringLiteral("timers"), QVariantMap{{QStringLiteral("lockAfter"), 900}, {QStringLiteral("screenOffAfter"), 1200}}},
+            {QStringLiteral("blockers"), QVariantList{QVariantMap{
+                {QStringLiteral("id"), QStringLiteral("win-42")},
+                {QStringLiteral("appId"), QStringLiteral("Chromium")},
+                {QStringLiteral("appGroup"), QStringLiteral("Chromium (Internet apps)")},
+                {QStringLiteral("title"), QStringLiteral("playing video")},
+                {QStringLiteral("kind"), QStringLiteral("wayland-inhibitor")}}}},
+            {QStringLiteral("allBlockers"), QVariantList{QVariantMap{
+                {QStringLiteral("id"), QStringLiteral("win-42")},
+                {QStringLiteral("appId"), QStringLiteral("Chromium")},
+                {QStringLiteral("appGroup"), QStringLiteral("Chromium (Internet apps)")},
+                {QStringLiteral("title"), QStringLiteral("playing video")},
+                {QStringLiteral("kind"), QStringLiteral("wayland-inhibitor")}}}},
+            {QStringLiteral("ignore"), QVariantMap{{QStringLiteral("appsAllowed"), true}, {QStringLiteral("ignoredApps"), QVariantList()}}},
+        });
+        QCOMPARE(page.state(), QStringLiteral("ready"));
+        QVERIFY(page.available());
+        QVERIFY(page.summary().contains(QStringLiteral("Chromium")));
+        QCOMPARE(page.blockers().size(), 1);
+        QCOMPARE(page.blockers().first().toMap()[QStringLiteral("appId")].toString(), QStringLiteral("Chromium"));
+        QCOMPARE(page.lockAfterSeconds(), static_cast<qint64>(900));
+        QCOMPARE(page.screenOffAfterSeconds(), static_cast<qint64>(1200));
+        QVERIFY(page.appsAllowed());
+        QCOMPARE(page.ignoredBlockers().size(), 0);
+        // The daemon pushes an ignore: the blocker leaves the effective list, lands in ignored.
+        src.push({
+            {QStringLiteral("idle"), false},
+            {QStringLiteral("screenStaysOn"), false},
+            {QStringLiteral("summary"), QStringLiteral("Screen can sleep.")},
+            {QStringLiteral("timers"), QVariantMap{{QStringLiteral("lockAfter"), 900}, {QStringLiteral("screenOffAfter"), 1200}}},
+            {QStringLiteral("blockers"), QVariantList()},
+            {QStringLiteral("allBlockers"), QVariantList{QVariantMap{
+                {QStringLiteral("id"), QStringLiteral("win-42")},
+                {QStringLiteral("appId"), QStringLiteral("Chromium")},
+                {QStringLiteral("appGroup"), QStringLiteral("Chromium (Internet apps)")},
+                {QStringLiteral("title"), QStringLiteral("playing video")},
+                {QStringLiteral("kind"), QStringLiteral("wayland-inhibitor")}}}},
+            {QStringLiteral("ignore"), QVariantMap{{QStringLiteral("appsAllowed"), true}, {QStringLiteral("ignoredApps"), QVariantList{QStringLiteral("chromium")}}}},
+        });
+        QCOMPARE(page.blockers().size(), 0);
+        QCOMPARE(page.ignoredBlockers().size(), 1);
+        QCOMPARE(page.ignoredBlockers().first().toMap()[QStringLiteral("ignored")].toBool(), true);
+        QCOMPARE(page.ignoredApps(), QVariantList{QStringLiteral("chromium")});
+        // The daemon goes away: unavailable again.
+        src.down();
+        QCOMPARE(page.state(), QStringLiteral("unavailable"));
+        QVERIFY(!page.available());
     }
 };
 

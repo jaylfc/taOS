@@ -59,6 +59,16 @@ Item {
             VolumeIcon { level: Audio.level; anchors.verticalCenter: parent.verticalCenter }
         }
         BarItem {
+            id: idleItem
+            visible: Idle.available && Idle.screenStaysOn
+            interactive: true
+            hPad: 4
+            accessibleName: Idle.description.length ? Idle.description : qsTr("Something is keeping the screen awake")
+            accessibleHint: qsTr("Opens Settings to Power and display to see and control what keeps the screen awake")
+            onActivated: MenuHost.openSettings("power")
+            CoffeeCupIcon { staysOn: Idle.screenStaysOn; anchors.verticalCenter: parent.verticalCenter }
+        }
+        BarItem {
             width: Math.round(Theme.fontSize * 3.6) + Math.round((20) * Theme.spacingFactor)
             hPad: 0
             accessibleName: qsTr("Date and time: %1 %2").arg(Clock.date).arg(Clock.time)

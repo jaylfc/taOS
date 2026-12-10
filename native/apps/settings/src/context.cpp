@@ -39,6 +39,17 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
     DisplayConfigFile cfg = o.displayConf.isEmpty() ? DisplayConfigFile() : DisplayConfigFile(o.displayConf);
     m_display = std::make_unique<DisplayPage>(sway, cfg, o.drmRoot, o.displayClock, o.watchOutputs);
 
+    // Power & display (tsk-6q742s): the idle-blocker report. A D-Bus client on the
+    // session bus in production; the test rig injects a fake through Options::idleSource.
+    IdleSource *idleSrc = o.idleSource;
+    if (!idleSrc) {
+        m_ownIdleSrc = std::make_unique<DbusIdleSource>(
+            o.sessionBusAddress.isEmpty() ? QDBusConnection::sessionBus()
+                                          : QDBusConnection::connectToBus(o.sessionBusAddress, u"taos-settings-idle"_s));
+        idleSrc = m_ownIdleSrc.get();
+    }
+    m_idle = std::make_unique<IdlePage>(idleSrc);
+
     AudioBackend *backend = o.audioBackend;
     if (!backend) {
         m_ownAudio = std::make_unique<PulseBackend>(o.pulseServer);

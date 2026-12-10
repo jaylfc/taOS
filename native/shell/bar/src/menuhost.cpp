@@ -6,6 +6,7 @@
 #include <QQuickItem>
 #include <QScreen>
 
+#include "applaunch.h"
 #include "audio.h"
 #include "bluezclient.h"
 #include "network.h"
@@ -47,6 +48,14 @@ void MenuHost::setOpen(bool on, const QString &kind) {
 void MenuHost::openNetwork(const QString &output, qreal anchorRight) { emit openRequested(QStringLiteral("network"), output, anchorRight); }
 void MenuHost::openAudio(const QString &output, qreal anchorRight) { emit openRequested(QStringLiteral("audio"), output, anchorRight); }
 void MenuHost::openDisplay(const QString &output, qreal anchorRight) { emit openRequested(QStringLiteral("display"), output, anchorRight); }
+void MenuHost::openSettings(const QString &section) {
+    // The shell's one launch helper: a clean app environment and an own scope. Settings parses
+    // --section, so the idle indicator can open straight to Power & display.
+    QString err;
+    const QStringList args = section.isEmpty() ? QStringList() : QStringList{QStringLiteral("--section=") + section};
+    if (!taos::launchApp(QStringLiteral("taos-settings"), args, &err))
+        qWarning().noquote() << "taos-bar: could not open Settings:" << err;
+}
 void MenuHost::finishClose() { emit closeFinished(); }
 
 void MenuHost::announce(QQuickItem *item, const QString &text) {

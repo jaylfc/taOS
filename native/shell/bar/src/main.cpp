@@ -18,6 +18,7 @@
 #include "audio.h"
 #include "baripc.h"
 #include "battery.h"
+#include "idle.h"
 #include "pulsebackend.h"
 #include "clock.h"
 #include "displaycontroller.h"
@@ -150,6 +151,10 @@ int main(int argc, char **argv) {
     nm.start();
     bluez.start();
     Battery battery;
+    // Idle (tsk-6q742s): the coffee-cup indicator. Reads org.taos.IdleWatch on the session
+    // bus; hides itself when the daemon is not up or nothing keeps the screen awake.
+    DbusIdleFeed idleFeed(QDBusConnection::sessionBus());
+    Idle idle(&idleFeed);
     Launcher launcher;
     launcher.setCommand(p.value(optLauncher));
 
@@ -175,6 +180,7 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Idle", &idle);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Launcher", &launcher);
 
     BarManager::Options o;

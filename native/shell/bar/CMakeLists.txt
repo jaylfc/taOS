@@ -15,6 +15,7 @@ add_library(taosbar_core STATIC
     src/pulsebackend.cpp src/pulsebackend.h
     src/baripc.cpp src/baripc.h
     src/battery.cpp src/battery.h
+    src/idle.cpp src/idle.h
     src/launcher.cpp src/launcher.h
     src/workspaces.cpp src/workspaces.h)
 target_include_directories(taosbar_core PUBLIC src)
@@ -49,6 +50,7 @@ qt_add_resources(taos-bar bar_resources
         qml/AudioMenu.qml
         qml/DisplayMenu.qml
         qml/MonitorGlyph.qml
+        qml/CoffeeCupIcon.qml
         qml/ChoiceChip.qml
         qml/SwatchChip.qml
         qml/AppearanceSection.qml
@@ -91,6 +93,7 @@ taos_bar_test(test_baripc)
 taos_bar_test(test_pulsebackend)
 taos_bar_test(test_nmclient)
 taos_bar_test(test_bluezclient)
+taos_bar_test(test_idle)
 find_program(TAOS_DBUS_DAEMON dbus-daemon)
 foreach(t test_nmclient test_bluezclient)
     target_link_libraries(${t} PRIVATE Qt6::DBus)
