@@ -1449,6 +1449,15 @@ discarded. Sessions persist as channel rows, per (user, agent).
   Optional JSON body `{"project_id": "..."}` files the new channel
   under that project so project-scoped windows keep it visible.
 
+**Fork conversation (copy).** `POST /api/chat/channels/{channel_id}/fork`
+(tinyagentos/routes/chat_fork.py, taOS #142) copies the thread up to a chosen
+message into a new, independent conversation (copy semantics): later messages in
+either conversation never touch the other. Body `{"message_id": "<fork-point
+message id>", "name": "<optional>"}`; returns `{"channel_id": "<new
+conversation id>"}`, 400 when `message_id` is missing, 404 when the fork-point
+message is absent. The new channel records a `forked_from` source link in its
+settings. Requires a person session (`current_user`).
+
 **Auth model.** A person's session only: agent-bound tokens and
 registry JWTs are refused (403), as is any caller with no person
 identity. The channel's human member and `created_by` are the
