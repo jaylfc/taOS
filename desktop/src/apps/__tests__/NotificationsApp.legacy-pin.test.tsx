@@ -9,15 +9,14 @@
  * regression anywhere along the chain (a restore that normalises the pin id
  * away, a launch that lands on the wrong app) turns this red (#2677).
  *
- * tsk-cq63gg (S3 slice of jaylfc/taOS#2143) folds Notification History back
- * into the Notifications app as a tab: the pin now opens the Notifications app
- * on its History tab, carrying `section: "history"`.
+ * The Notifications Archive tab is gone (tsk-i5gygp): the pin now opens the
+ * standalone Notification History app, with no section.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import React from "react";
 import { Dock } from "@/components/Dock";
-import { NotificationsApp } from "../NotificationsApp";
+import { NotificationHistoryApp } from "../NotificationHistoryApp";
 import { useSessionPersistence } from "@/hooks/use-session-persistence";
 import { useDockStore } from "@/stores/dock-store";
 import { useProcessStore } from "@/stores/process-store";
@@ -92,22 +91,23 @@ afterEach(() => {
 });
 
 describe("legacy notification-archive dock pin (#2677)", () => {
-  it("opens the Notifications app on its History tab when the restored pin is clicked", async () => {
+  it("opens the Notification History app when the restored pin is clicked", async () => {
     mockFetch();
 
     render(<DesktopShell />);
 
-    const icon = await screen.findByLabelText("Open Notifications");
+    const icon = await screen.findByLabelText("Open Notification History");
     fireEvent.click(icon);
 
-    const win = useProcessStore.getState().windows.find((w) => w.appId === "notifications");
+    const win = useProcessStore.getState().windows.find((w) => w.appId === "notification-history");
     expect(win).toBeDefined();
-    expect(win!.props ?? {}).toEqual({ section: "history" });
+    expect(useProcessStore.getState().windows.some((w) => w.appId === "notifications")).toBe(false);
+    expect(win!.props ?? {}).not.toHaveProperty("section");
 
-    render(<NotificationsApp windowId={win!.id} section="history" />);
+    render(<NotificationHistoryApp windowId={win!.id} />);
 
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: /history/i })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("heading", { name: "Notification History" })).toBeInTheDocument();
     });
   });
 
@@ -116,7 +116,7 @@ describe("legacy notification-archive dock pin (#2677)", () => {
 
     render(<DesktopShell />);
 
-    await screen.findByLabelText("Open Notifications");
+    await screen.findByLabelText("Open Notification History");
 
     act(() => {
       useDockStore.getState().setIconSize("large");
@@ -137,10 +137,10 @@ describe("legacy notification-archive dock pin (#2677)", () => {
 
     render(<DesktopShell />);
 
-    fireEvent.click(await screen.findByLabelText("Open Notifications"));
+    fireEvent.click(await screen.findByLabelText("Open Notification History"));
 
     await waitFor(() => {
-      expect(screen.getAllByLabelText("Open Notifications")).toHaveLength(1);
+      expect(screen.getAllByLabelText("Open Notification History")).toHaveLength(1);
     });
   });
 });

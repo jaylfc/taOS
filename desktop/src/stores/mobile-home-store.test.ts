@@ -30,14 +30,11 @@ describe("mobile-home-store", () => {
   it("excludes tier-3 registry apps from the default home grid (#2517)", () => {
     const ids = defaultGridAppIds();
     // Assert on REAL registry ids: these platform-plumbing apps are discoverable
-    // via Store/search, not the default mobile home surface. notification-history
-    // is no longer tier 3: tsk-cq63gg retired its manifest entry (folded into
-    // the Notifications app's History tab), so it is not in the registry at all.
-    const tier3Ids = getAllApps().filter((a) => a.tier === 3).map((a) => a.id);
-    expect(tier3Ids).toEqual(
-      expect.arrayContaining(["providers", "mcp", "channels"]),
-    );
-    expect(getAllApps().some((a) => a.id === "notification-history")).toBe(false);
+    // via Store/search, not the default mobile home surface.
+const tier3Ids = getAllApps().filter((a) => a.tier === 3).map((a) => a.id);
+  expect(tier3Ids).toEqual(
+    expect.arrayContaining(["providers", "mcp", "channels", "notification-history"]),
+  );
     for (const id of tier3Ids) {
       expect(ids.has(id), `tier-3 app "${id}" should NOT be in default grid`).toBe(false);
     }

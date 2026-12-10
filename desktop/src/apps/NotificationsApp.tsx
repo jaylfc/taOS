@@ -1,9 +1,14 @@
 import { useState, useEffect, useMemo } from "react";
-import { X, Bell, BellOff, CheckCheck, Trash2 } from "lucide-react";
+import { X, Bell, BellOff, CheckCheck, Trash2, History } from "lucide-react";
 import { useNotificationStore, type Notification } from "@/stores/notification-store";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
-import { markServerRead, markAllServerRead, fetchServerNotifications } from "@/lib/server-notifications";
+import {
+  markServerRead,
+  markAllServerRead,
+  fetchServerNotifications,
+  fetchNotificationHistory,
+} from "@/lib/server-notifications";
 import {
   getPushState,
   enableNotificationsPush,
@@ -14,7 +19,13 @@ import { SetupChecklist } from "@/components/SetupChecklist";
 import { ConsentActions, consentPayload } from "@/components/ConsentActions";
 import { SignInActions, signInPayload } from "@/components/SignInActions";
 import { useOsEvents } from "@/hooks/use-os-events";
-import { NotificationHistoryPanel } from "./NotificationHistoryApp";
+
+// tsk-cq63gg HYBRID (Jay's ruling 12-10 on PR 4805): the History tab is a
+// compact preview. The full view with filters and search lives in the
+// standalone Notification History app; this tab shows the last
+// HISTORY_PREVIEW_LIMIT notifications newest-first and hands off via the
+// "More history" button.
+const HISTORY_PREVIEW_LIMIT = 20;
 
 function formatTime(ts: number): string {
   const delta = Date.now() - ts;
@@ -160,7 +171,89 @@ function NotificationItem({
   );
 }
 
-export function NotificationsApp({ windowId: _windowId, section }: { windowId: string; section?: string }) {
+// tsk-cq63gg HYBRID: compact History preview for the Notifications app tab.
+// Newest-first, capped at HISTORY_PREVIEW_LIMIT, with a hand-off button to
+// the full Notification History app (filters and search live there).
+function HistoryPreview() {
+  const openWindow = useProcessStore((s) => s.openWindow);
+  const [items, setItems] = useState<Notification[] | null>(null);
+  const [error, setError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setError(false);
+    fetchNotificationHistory({ limit: HISTORY_PREVIEW_LIMIT })
+      .then((page) => {
+        if (!alive) return;
+        const sorted = [...page.items].sort((a, b) => b.timestamp - a.timestamp);
+        setItems(sorted.slice(0, HISTORY_PREVIEW_LIMIT));
+      })
+      .catch(() => {
+        if (alive) setError(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [reloadKey]);
+
+  const openFullHistory = () => {
+    const size = getApp("notification-history")?.defaultSize ?? { w: 900, h: 600 };
+    openWindow("notification-history", size);
+  };
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0">
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        {items === null && !error && (
+          <div className="px-4 py-12 text-center">
+            <History size={24} className="mx-auto text-shell-text-tertiary mb-2" />
+            <p className="text-xs text-shell-text-tertiary">Loading history...</p>
+          </div>
+        )}
+        {error && (
+          <div className="px-4 py-12 text-center">
+            <p className="text-xs text-shell-text-tertiary mb-2">Could not load history.</p>
+            <button
+              onClick={() => setReloadKey((k) => k + 1)}
+              className="text-[11px] font-medium text-accent hover:underline"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {items !== null && items.length === 0 && !error && (
+          <div className="px-4 py-12 text-center">
+            <History size={24} className="mx-auto text-shell-text-tertiary mb-2" />
+            <p className="text-xs text-shell-text-tertiary">No history yet</p>
+          </div>
+        )}
+        {items?.map((n) => (
+          <div key={n.id} className="border-b border-white/5 px-4 py-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-medium text-shell-text truncate">{n.title}</span>
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-[10px] text-shell-text-tertiary">{formatTime(n.timestamp)}</span>
+              <span className="text-[10px] text-shell-text-tertiary">.</span>
+              <span className="text-[10px] text-shell-text-tertiary">{n.source}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-white/10 px-3 py-2">
+        <button
+          onClick={openFullHistory}
+          className="w-full px-3 py-1.5 text-xs font-medium rounded text-accent hover:bg-accent/10 transition-colors"
+        >
+          More history
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function NotificationsApp({ windowId: _windowId }: { windowId: string }) {
   const notifications = useNotificationStore((s) => s.notifications);
   const markRead = useNotificationStore((s) => s.markRead);
   const markAllRead = useNotificationStore((s) => s.markAllRead);
@@ -169,10 +262,11 @@ export function NotificationsApp({ windowId: _windowId, section }: { windowId: s
   const archiveRead = useNotificationStore((s) => s.archiveRead);
   const openWindow = useProcessStore((s) => s.openWindow);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
-  // tsk-cq63gg: the History tab. A dock pin or redirect can open this app on a
-  // section (APP_REDIRECTS carries `section`); "history" selects that tab,
-  // anything else (or nothing) lands on the live Inbox.
-  const [tab, setTab] = useState<"inbox" | "history">(section === "history" ? "history" : "inbox");
+  // tsk-cq63gg HYBRID: Inbox + History tabs. The History tab is a compact
+  // preview; the full view is the standalone Notification History app, which
+  // opens via the tab's "More history" button (and via the dock / redirects,
+  // which target that app directly, not this one).
+  const [tab, setTab] = useState<"inbox" | "history">("inbox");
 
   const active = useMemo(() => notifications.filter((n) => !n.archived), [notifications]);
 
@@ -276,9 +370,7 @@ export function NotificationsApp({ windowId: _windowId, section }: { windowId: s
           </div>
         </>
       ) : (
-        <div className="flex-1 overflow-hidden">
-          <NotificationHistoryPanel />
-        </div>
+        <HistoryPreview />
       )}
     </div>
   );

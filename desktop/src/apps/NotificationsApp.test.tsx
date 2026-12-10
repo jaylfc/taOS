@@ -137,11 +137,15 @@ describe("NotificationsApp", () => {
   });
 });
 
-// tsk-cq63gg (S3 slice of jaylfc/taOS#2143): Notification History folds into
-// the Notifications app as a tab via APP_REDIRECTS, reversing tsk-i5gygp's
-// standalone-app move. These tests are RED on dev: there is no History tab and
-// the notification-history id does not redirect into Notifications yet.
-describe("Notification History as a tab (tsk-cq63gg)", () => {
+// tsk-cq63gg HYBRID (Jay's ruling 12-10 on PR 4805): the standalone
+// Notification History app STAYS (tsk-i5gygp behaviour restored: it is the
+// full view with filters and search, and both notification ids open THAT
+// app); the Notifications app keeps Inbox + History tabs, but the History tab
+// is a compact preview: the last 20 notifications newest-first plus a
+// "More history" button that opens the full app. These tests are RED on
+// db7af69ad: the tab embeds the full panel with no cap or More button, and
+// the redirects point at the tab instead of the app.
+describe("Notification History tab: compact preview (tsk-cq63gg HYBRID)", () => {
   const MockEventSourceCtor = vi.fn().mockImplementation(function (this: any) {
     this.url = "";
     this.onopen = null;
@@ -159,28 +163,22 @@ describe("Notification History as a tab (tsk-cq63gg)", () => {
     MockEventSourceCtor.mockClear();
   });
 
-  it("Notification History renders as a tab inside Notifications via APP_REDIRECTS", async () => {
+  it("notification-history is the standalone app again, and notification-archive redirects to it with no section", async () => {
     const mod = await import("@/registry/app-registry");
-    // The notification-history id must redirect into the Notifications app's
-    // history tab (the card's mechanism), not open a standalone window.
-    expect(mod.APP_REDIRECTS["notification-history"]).toEqual({
-      appId: "notifications",
-      section: "history",
-    });
-    // ...and the target must consume the section it declares.
-    expect(mod.pinnedLaunchProps("notification-history")).toEqual({ section: "history" });
+    // HYBRID: the tsk-i5gygp shape is restored. `notification-history` is a
+    // registered app again (it opens the full view directly, no redirect),
+    // and the legacy `notification-archive` id redirects to THAT app with no
+    // section, so the anti-inert gate stays strict.
+    expect(mod.getApp("notification-history")?.id).toBe("notification-history");
+    expect(mod.APP_REDIRECTS["notification-archive"]).toEqual({ appId: "notification-history" });
+    expect(mod.APP_REDIRECTS["notification-history"]).toBeUndefined();
+    expect(mod.pinnedLaunchProps("notification-archive")).toBeUndefined();
   });
 
   it("renders Inbox and History tabs", () => {
     render(<NotificationsApp windowId="w1" />);
     expect(screen.getByRole("tab", { name: /inbox/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /history/i })).toBeInTheDocument();
-  });
-
-  it("opens on the History tab when the section prop says history", () => {
-    render(<NotificationsApp windowId="w1" section="history" />);
-    const historyTab = screen.getByRole("tab", { name: /history/i });
-    expect(historyTab).toHaveAttribute("aria-selected", "true");
   });
 
   it("opens on the Inbox tab by default and shows live notifications there", () => {
@@ -190,39 +188,63 @@ describe("Notification History as a tab (tsk-cq63gg)", () => {
     expect(screen.getByText("Live note")).toBeInTheDocument();
   });
 
-  it("View history switches to the History tab instead of opening a window", () => {
-    useNotificationStore.setState({ notifications: [notif({ id: "srv-1", title: "Live note" })] });
+  it("the History tab shows the last 20 notifications newest-first and caps at 20", async () => {
+    const { fetchNotificationHistory } = await import("@/lib/server-notifications");
+    const many = Array.from({ length: 25 }, (_, i) =>
+      notif({ id: `srv-${24 - i}`, title: `Hist ${24 - i}`, timestamp: Date.now() - i * 60_000 }),
+    );
+    (fetchNotificationHistory as ReturnType<typeof vi.fn>).mockImplementation(async () => ({
+      items: many,
+      nextBefore: null,
+    }));
     render(<NotificationsApp windowId="w1" />);
     fireEvent.click(screen.getByRole("tab", { name: /history/i }));
-    expect(screen.getByRole("tab", { name: /history/i })).toHaveAttribute("aria-selected", "true");
-    expect(openWindow).not.toHaveBeenCalled();
+    // Newest first, capped at 20: Hist 24 is the newest, Hist 5 the 20th,
+    // Hist 4..0 are beyond the cap and must not render. findByText waits for
+    // the preview's history fetch to land.
+    expect(await screen.findByText("Hist 24")).toBeInTheDocument();
+    expect(screen.getByText("Hist 5")).toBeInTheDocument();
+    expect(screen.queryByText("Hist 4")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hist 0")).not.toBeInTheDocument();
+    // The preview asks the history endpoint for exactly 20 rows.
+    expect(fetchNotificationHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 20 }),
+    );
+  });
+
+  it("the More history button opens the standalone Notification History app", async () => {
+    const { fetchNotificationHistory } = await import("@/lib/server-notifications");
+    (fetchNotificationHistory as ReturnType<typeof vi.fn>).mockImplementation(async () => ({
+      items: [notif({ id: "srv-1", title: "Hist 1" })],
+      nextBefore: null,
+    }));
+    render(<NotificationsApp windowId="w1" />);
+    fireEvent.click(screen.getByRole("tab", { name: /history/i }));
+    fireEvent.click(screen.getByRole("button", { name: /more history/i }));
+    expect(openWindow).toHaveBeenCalledTimes(1);
+    const [appId] = openWindow.mock.calls[0];
+    expect(appId).toBe("notification-history");
   });
 });
 
 describe("APP_REDIRECTS", () => {
-  // The anti-inert-field gate (c01c1e5). A redirect's `section` is only
-  // honest if the target app consumes it. tsk-cq63gg gives the Notifications
-  // app a History tab that consumes `section: "history"` (proven by the
-  // "opens on the History tab when the section prop says history" test above),
-  // so that one section is no longer inert. Any OTHER declared section is still
-  // refused here until a target app grows its own gate that proves it is used.
-  const CONSUMED_SECTIONS: Record<string, string> = {
-    notifications: "history",
-  };
-  it("only declares sections the target app consumes, and lands on a registered app", async () => {
+  // The anti-inert-field gate (c01c1e5), kept STRICT per Jay's HYBRID ruling:
+  // a redirect's `section` is only honest if the target app consumes it, and
+  // the HYBRID declares no sections at all (both notification ids open the
+  // standalone app's default view), so any declared section is inert by
+  // construction and is refused here until a target app grows its own gate
+  // that proves it is consumed.
+  it("declares no section, and every redirect lands on a registered app", async () => {
     const mod = await import("@/registry/app-registry");
     for (const [pinId, entry] of Object.entries(mod.APP_REDIRECTS)) {
-      expect(mod.getApp(entry.appId)?.id, `redirect "${pinId}" must land on a registered app`).toBe(entry.appId);
       if (entry.section) {
-        expect(
-          CONSUMED_SECTIONS[entry.appId],
+        throw new Error(
           `redirect "${pinId}" declares section "${entry.section}" on app "${entry.appId}", ` +
             "which no gate proves is consumed. Add that gate beside the target app's tests first.",
-        ).toBe(entry.section);
-        expect(mod.pinnedLaunchProps(pinId)).toEqual({ section: entry.section });
-      } else {
-        expect(mod.pinnedLaunchProps(pinId)).toBeUndefined();
+        );
       }
+      expect(mod.getApp(entry.appId)?.id).toBe(entry.appId);
+      expect(mod.pinnedLaunchProps(pinId)).toBeUndefined();
     }
   });
 });

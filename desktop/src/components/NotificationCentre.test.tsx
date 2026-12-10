@@ -170,7 +170,7 @@ describe("NotificationCentre click routing", () => {
     expect(authEl2.compareDocumentPosition(note0El2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("renders a View history button that opens the Notifications app on its History tab", () => {
+  it("renders a View history button that opens the notification-history window with no section", () => {
     notifications = [
       notif({ id: "srv-1", title: "Active note" }),
       { ...notif({ id: "srv-x", title: "Old note" }), archived: true } as Notification,
@@ -184,9 +184,9 @@ describe("NotificationCentre click routing", () => {
 
     expect(openWindow).toHaveBeenCalledTimes(1);
     const [appId, size, props] = openWindow.mock.calls[0];
-    expect(appId).toBe("notifications");
+    expect(appId).toBe("notification-history");
     expect(size).toEqual(expect.objectContaining({ w: 900, h: 600 }));
-    expect(props).toEqual({ section: "history" });
+    expect(props).toBeUndefined();
   });
 
   it("renders inline consent actions for an auth_requests notification", () => {
