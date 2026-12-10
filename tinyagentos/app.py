@@ -1148,6 +1148,16 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
         _create_supervised_task(prune_loop(app.state.guest_outbox), app.state._background_tasks)
 
+        # Watched-folder Library ingestor (taOS #128, tsk-7tvmao); degrades silently.
+        try:
+            from tinyagentos.library_watcher import LibraryWatcher; from tinyagentos.library_store import LibraryStore
+            _lib_dir = data_dir / "library"; _lib_dir.mkdir(parents=True, exist_ok=True)
+            _lib_store = LibraryStore(_lib_dir / "library.db"); await _lib_store.init()
+            app.state.library_store = _lib_store; app.state.library_watcher = LibraryWatcher(_lib_store, _lib_dir, _lib_dir / "watched", _lib_dir / "watcher_config.json")
+            _create_supervised_task(app.state.library_watcher.start(), app.state._background_tasks)
+        except Exception:
+            logger.exception("library watcher start failed (non-fatal)")
+
         # Per-agent state lives on the host and is mounted into containers.
         # See docs/design/framework-agnostic-runtime.md.
         app.state.agent_workspaces_dir.mkdir(parents=True, exist_ok=True)
