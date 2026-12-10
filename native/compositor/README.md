@@ -65,6 +65,22 @@ option when the request arrives, and guards the removal with `.notify`. With the
 under any reload. `sway/46-taos-window-minimize.conf` turns the option on; install it only after the patched
 compositor is running. Needs the `patch` tool at build time.
 
+`patches/swayfx-0.6.1-resize-margin.patch` (applied by `build.sh`, sha256-pinned there) adds an invisible resize
+margin around every floating, resizable toplevel so frameless client-side-decorated windows (Electron apps with
+`frame:false`, which report border `csd`) and thin `pixel 1` borders can be grabbed from just outside the visible
+edge. Stock swayfx returns no resize edge for `csd`/`none` borders or a zero-thickness border, so those windows
+cannot be resized at all (the owner's report: frameless app windows could not be resized or corner-dragged). The
+patch gives a floating toplevel an invisible, fully transparent scene rect (the margin) that is hit-tested like the
+border rects, and adds the margin band (with corner combination) in `find_resize_edge` for floating windows in
+every border mode; `find_edge` stays stock so the on-border / on-contents click semantics are unchanged. Tiled
+windows keep the stock border-only path byte-for-byte, and because the margin rect is the first (lowest) child of
+each window's `border.tree`, a touching window's content always wins where windows overlap. A config knob
+`resize_margin <0-64>` (default 8) controls the band. `test-resize-margin.sh` is a stub-harness RED/GREEN unit test
+of the resize hit-test geometry that runs on any host (no render node needed); `verify-resize-margin.sh` checks the
+knob and the margin geometry on a host with a DRM render node. NOT live-verified on the build host (no accessible
+render node): the drag-to-resize interaction and the cursor-shape-on-hover still need a GPU host to confirm. Needs
+the `patch` tool at build time.
+
 ## Install
 
 As root, on the target machine:

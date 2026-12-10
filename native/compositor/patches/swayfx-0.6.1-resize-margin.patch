@@ -1,0 +1,204 @@
+diff -ruN a/include/sway/commands.h b/include/sway/commands.h
+--- a/include/sway/commands.h
++++ b/include/sway/commands.h
+@@ -189,6 +189,7 @@
+ sway_cmd cmd_reload;
+ sway_cmd cmd_rename;
+ sway_cmd cmd_resize;
++sway_cmd cmd_resize_margin;
+ sway_cmd cmd_scratchpad;
+ sway_cmd cmd_scratchpad_minimize;
+ sway_cmd cmd_seamless_mouse;
+diff -ruN a/include/sway/config.h b/include/sway/config.h
+--- a/include/sway/config.h
++++ b/include/sway/config.h
+@@ -513,6 +513,9 @@
+ 
+ 	bool titlebar_separator;
+ 	bool scratchpad_minimize;
++	// Invisible resize margin (px) around floating resizable toplevels so
++	// frameless csd/none windows can be grabbed. Tiled windows are unaffected.
++	int resize_margin;
+ 
+ 	list_t *layer_criteria;
+ 
+diff -ruN a/include/sway/tree/container.h b/include/sway/tree/container.h
+--- a/include/sway/tree/container.h
++++ b/include/sway/tree/container.h
+@@ -91,6 +91,10 @@
+ 		struct wlr_scene_rect *bottom;
+ 		struct wlr_scene_rect *left;
+ 		struct wlr_scene_rect *right;
++		// Invisible grab band around floating resizable toplevels (tsk-udt73f).
++		// Allocated for every container with a view, but only sized/positioned
++		// and hit-tested while the container floats (see transaction.c).
++		struct wlr_scene_rect *margin;
+ 	} border;
+ 
+ 	struct wlr_scene_blur *blur;
+diff -ruN a/sway/commands.c b/sway/commands.c
+--- a/sway/commands.c
++++ b/sway/commands.c
+@@ -153,6 +153,7 @@
+ 	{ "reload", cmd_reload },
+ 	{ "rename", cmd_rename },
+ 	{ "resize", cmd_resize },
++	{ "resize_margin", cmd_resize_margin },
+ 	{ "scratchpad", cmd_scratchpad },
+ 	{ "shortcuts_inhibitor", cmd_shortcuts_inhibitor },
+ 	{ "split", cmd_split },
+diff -ruN a/sway/config.c b/sway/config.c
+--- a/sway/config.c
++++ b/sway/config.c
+@@ -374,6 +374,7 @@
+ 
+ 	config->titlebar_separator = true;
+ 	config->scratchpad_minimize = false;
++	config->resize_margin = 8;
+ 
+ 	if (!(config->layer_criteria = create_list())) {
+ 		goto cleanup;
+diff -ruN a/sway/desktop/transaction.c b/sway/desktop/transaction.c
+--- a/sway/desktop/transaction.c
++++ b/sway/desktop/transaction.c
+@@ -668,6 +668,23 @@
+ 		wlr_scene_node_set_position(&con->border.right->node,
+ 			width - border_right, border_top + vert_border_offset);
+ 
++		// Invisible resize margin (tsk-udt73f): a grab band outside the visible
++		// edge, only for floating resizable toplevels. Sized to cover the window
++		// plus config->resize_margin on every side, positioned at -margin so it
++		// extends beyond the scene tree origin. Disabled for tiled windows so
++		// their hit-testing is byte-for-byte unchanged.
++		if (con->border.margin) {
++			if (container_is_floating(con) && config->resize_margin > 0) {
++				int m = config->resize_margin;
++				wlr_scene_node_set_position(&con->border.margin->node, -m, -m);
++				wlr_scene_rect_set_size(con->border.margin,
++					width + 2 * m, height + 2 * m);
++				wlr_scene_node_set_enabled(&con->border.margin->node, true);
++			} else {
++				wlr_scene_node_set_enabled(&con->border.margin->node, false);
++			}
++		}
++
+ 		int content_width = width - border_left - border_right;
+ 		int content_height = height - border_top - border_bottom;
+ 
+diff -ruN a/sway/input/seatop_default.c b/sway/input/seatop_default.c
+--- a/sway/input/seatop_default.c
++++ b/sway/input/seatop_default.c
+@@ -114,6 +114,35 @@
+ 	if (edge && !container_is_floating(cont) && edge_is_external(cont, edge)) {
+ 		return WLR_EDGE_NONE;
+ 	}
++
++	// Floating resizable toplevels get an invisible resize margin so frameless
++	// csd/none windows (and thin pixel borders) are grabbable from just outside
++	// the visible edge (tsk-udt73f). find_edge stays stock (it also drives the
++	// on_border / on_contents click semantics), so the margin band and its
++	// corner combination live here, where the floating resize trigger and the
++	// hover cursor read them. The matching scene rect is sized in
++	// _arrange_container; a margin point over empty space only reaches this
++	// container through scene hit-testing, so a touching window's content still
++	// wins. Tiled windows are untouched.
++	if (container_is_floating(cont) && config->resize_margin > 0 &&
++			!cont->pending.fullscreen_mode) {
++		int m = config->resize_margin;
++		enum wlr_edges margin_edge = 0;
++		if (cursor->cursor->x < cont->pending.x + m) {
++			margin_edge |= WLR_EDGE_LEFT;
++		}
++		if (cursor->cursor->y < cont->pending.y + m) {
++			margin_edge |= WLR_EDGE_TOP;
++		}
++		if (cursor->cursor->x >= cont->pending.x + cont->pending.width - m) {
++			margin_edge |= WLR_EDGE_RIGHT;
++		}
++		if (cursor->cursor->y >= cont->pending.y + cont->pending.height - m) {
++			margin_edge |= WLR_EDGE_BOTTOM;
++		}
++		edge |= margin_edge;
++	}
++
+ 	return edge;
+ }
+ 
+diff -ruN a/sway/meson.build b/sway/meson.build
+--- a/sway/meson.build
++++ b/sway/meson.build
+@@ -107,6 +107,7 @@
+ 	'commands/reload.c',
+ 	'commands/rename.c',
+ 	'commands/resize.c',
++	'commands/resize_margin.c',
+ 	'commands/scratchpad.c',
+ 	'commands/scratchpad_minimize.c',
+ 	'commands/seat.c',
+diff -ruN a/sway/sway.5.scd b/sway/sway.5.scd
+--- a/sway/sway.5.scd
++++ b/sway/sway.5.scd
+@@ -709,6 +709,14 @@
+ *smart_corner_radius* enable|disable
+ 	Set corner radius only if there are gaps around the window.
+ 
++*resize_margin* <pixels>
++	Invisible resize margin (0-64, default 8) around every floating, resizable
++	toplevel, used for all border modes including csd and none, so frameless
++	windows can be grabbed from just outside their edge. The cursor shows the
++	resize shape on hover. Does not affect tiled windows and never steals a
++	click from an adjacent window's content where windows touch. Config-time
++	setting.
++
+ *default_dim_inactive* <value>
+ 	Adjusts the dimming of inactive windows between 0.0 (no dimming) and 1.0
+ 	(fully dimmed) while 0.0 is the default value.
+diff -ruN a/sway/tree/container.c b/sway/tree/container.c
+--- a/sway/tree/container.c
++++ b/sway/tree/container.c
+@@ -85,6 +85,16 @@
+ 
+ 	if (view) {
+ 		// only containers with views can have borders
++		// The invisible resize margin is allocated FIRST so it is the first
++		// child of border.tree: scene hit-testing walks children topmost-first
++		// and this rect renders below the window's own border and content, so a
++		// touching window's content always wins over this window's margin.
++		c->border.margin = alloc_rect_node(c->border.tree, &failed);
++		if (c->border.margin) {
++			// invisible, but still hit-testable (see transaction.c)
++			static const float invisible[4] = {0.f, 0.f, 0.f, 0.f};
++			wlr_scene_rect_set_color(c->border.margin, invisible);
++		}
+ 		c->border.top = alloc_rect_node(c->border.tree, &failed);
+ 		c->border.bottom = alloc_rect_node(c->border.tree, &failed);
+ 		c->border.left = alloc_rect_node(c->border.tree, &failed);
+diff -ruN a/sway/commands/resize_margin.c b/sway/commands/resize_margin.c
+--- a/sway/commands/resize_margin.c
++++ b/sway/commands/resize_margin.c
+@@ -0,0 +1,25 @@
++#include <stdlib.h>
++#include "sway/commands.h"
++#include "sway/config.h"
++#include "sway/tree/arrange.h"
++
++// resize_margin <px>: invisible grab band around floating resizable toplevels.
++// Config-time setting; changing it re-arranges the root so the margin scene
++// rects pick up the new size. Tiled windows are never affected.
++struct cmd_results *cmd_resize_margin(int argc, char **argv) {
++	struct cmd_results *error = NULL;
++	if ((error = checkarg(argc, "resize_margin", EXPECTED_EQUAL_TO, 1))) {
++		return error;
++	}
++
++	char *inv = NULL;
++	long value = strtol(argv[0], &inv, 10);
++	if (inv == argv[0] || *inv != '\0' || value < 0 || value > 64) {
++		return cmd_results_new(CMD_FAILURE,
++			"Invalid resize_margin, expected an integer 0-64");
++	}
++
++	config->resize_margin = (int)value;
++	arrange_root();
++	return cmd_results_new(CMD_SUCCESS, NULL);
++}

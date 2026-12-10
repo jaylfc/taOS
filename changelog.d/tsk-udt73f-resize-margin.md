@@ -1,0 +1,3 @@
+### Fixed
+
+- Compositor (swayfx): floating windows with no visible border can be resized again. Frameless client-side-decorated apps (Electron windows with `frame:false`, which sway reports as border `csd`) and thin `pixel 1` borders had no resize grab area at all, so they could not be resized from the edge or the corners. The carried swayfx build now gives every floating, resizable toplevel an invisible resize margin (`resize_margin`, default 8 px) around its visible edge, in every border mode, and shows the resize cursor on hover. Tiled windows are unchanged, and a margin never steals a click from a touching window's content.
