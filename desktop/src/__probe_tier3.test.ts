@@ -19,9 +19,11 @@ describe("tier-3 search discoverability", () => {
     }
   });
 
-  it("notification-history is searchable as a tier-3 app", () => {
-    const ids = getSearchableApps(new Set()).map((a) => a.id);
-    expect(ids).toContain("notification-history");
+  it("notification-history is retired: not searchable, not launchable (tsk-cq63gg)", () => {
+    const searchable = getSearchableApps(new Set()).map((a) => a.id);
+    const launchable = getLaunchableApps(new Set()).map((a) => a.id);
+    expect(searchable).not.toContain("notification-history");
+    expect(launchable).not.toContain("notification-history");
   });
 
   // Regression for the #2680 fix-forward: installed optional apps must stay

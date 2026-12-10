@@ -303,12 +303,13 @@ export function NotificationCentre() {
               />
             ))
           )}
-          {/* View history footer: opens the standalone Notification History app */}
+          {/* View history footer: opens the Notifications app on its History tab
+              (tsk-cq63gg folded the standalone Notification History app in) */}
           <div className="border-t border-white/10 px-3 py-2">
             <button
               onClick={() => {
-                const size = getApp("notification-history")?.defaultSize ?? { w: 900, h: 600 };
-                openWindow("notification-history", size);
+                const size = getApp("notifications")?.defaultSize ?? { w: 900, h: 600 };
+                openWindow("notifications", size, { section: "history" });
               }}
               aria-label="View history"
               className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-accent hover:bg-white/5 rounded transition-colors"

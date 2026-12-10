@@ -143,7 +143,7 @@ function HistoryRow({
   );
 }
 
-export function NotificationHistoryApp({ windowId: _windowId }: { windowId: string }) {
+export function NotificationHistoryPanel() {
   const idPrefix = useId();
   const [searchInput, setSearchInput] = useState("");
   const [q, setQ] = useState("");
@@ -519,4 +519,13 @@ export function NotificationHistoryApp({ windowId: _windowId }: { windowId: stri
        </div>
     </div>
   );
+}
+
+/**
+ * Standalone shell kept for back-compat: the registry no longer lists this app
+ * (tsk-cq63gg folds History into the Notifications app as a tab), but the
+ * component stays importable so existing windows and tests keep working.
+ */
+export function NotificationHistoryApp({ windowId: _windowId }: { windowId: string }) {
+  return <NotificationHistoryPanel />;
 }

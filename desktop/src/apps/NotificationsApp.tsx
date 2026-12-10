@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { X, Bell, BellOff, CheckCheck, Trash2, History } from "lucide-react";
+import { X, Bell, BellOff, CheckCheck, Trash2 } from "lucide-react";
 import { useNotificationStore, type Notification } from "@/stores/notification-store";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
@@ -14,6 +14,7 @@ import { SetupChecklist } from "@/components/SetupChecklist";
 import { ConsentActions, consentPayload } from "@/components/ConsentActions";
 import { SignInActions, signInPayload } from "@/components/SignInActions";
 import { useOsEvents } from "@/hooks/use-os-events";
+import { NotificationHistoryPanel } from "./NotificationHistoryApp";
 
 function formatTime(ts: number): string {
   const delta = Date.now() - ts;
@@ -159,7 +160,7 @@ function NotificationItem({
   );
 }
 
-export function NotificationsApp({ windowId: _windowId }: { windowId: string }) {
+export function NotificationsApp({ windowId: _windowId, section }: { windowId: string; section?: string }) {
   const notifications = useNotificationStore((s) => s.notifications);
   const markRead = useNotificationStore((s) => s.markRead);
   const markAllRead = useNotificationStore((s) => s.markAllRead);
@@ -168,6 +169,10 @@ export function NotificationsApp({ windowId: _windowId }: { windowId: string }) 
   const archiveRead = useNotificationStore((s) => s.archiveRead);
   const openWindow = useProcessStore((s) => s.openWindow);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
+  // tsk-cq63gg: the History tab. A dock pin or redirect can open this app on a
+  // section (APP_REDIRECTS carries `section`); "history" selects that tab,
+  // anything else (or nothing) lands on the live Inbox.
+  const [tab, setTab] = useState<"inbox" | "history">(section === "history" ? "history" : "inbox");
 
   const active = useMemo(() => notifications.filter((n) => !n.archived), [notifications]);
 
@@ -198,11 +203,6 @@ export function NotificationsApp({ windowId: _windowId }: { windowId: string }) 
     void markAllServerRead();
   };
 
-  const openHistory = () => {
-    const size = getApp("notification-history")?.defaultSize ?? { w: 900, h: 600 };
-    openWindow("notification-history", size);
-  };
-
   return (
     <div className="flex flex-col h-full bg-shell-bg text-shell-text">
       {stale && (
@@ -214,54 +214,72 @@ export function NotificationsApp({ windowId: _windowId }: { windowId: string }) 
       {!checklistDismissed && (
         <SetupChecklist onDismissed={() => setChecklistDismissed(true)} />
       )}
-      <div className="flex-1 overflow-y-auto">
-        {active.length === 0 ? (
-          <div className="px-4 py-12 text-center">
-            <Bell size={24} className="mx-auto text-shell-text-tertiary mb-2" />
-            <p className="text-xs text-shell-text-tertiary">No notifications</p>
-          </div>
-        ) : (
-          <>
-            {active.map((n) => (
-              <NotificationItem
-                key={n.id}
-                n={n}
-                onDismiss={dismiss}
-                onResolveConsent={archiveRead}
-                onItemClick={handleItemClick}
-              />
-            ))}
-          </>
-        )}
-      </div>
-      <div className="border-t border-white/10 px-3 py-2 flex items-center gap-2">
-        {active.length > 0 && (
-          <>
-            <button
-              onClick={handleMarkAllRead}
-              className="p-1.5 rounded hover:bg-white/5"
-              title="Mark all read"
-            >
-              <CheckCheck size={14} className="text-shell-text-tertiary" />
-            </button>
-            <button
-              onClick={clearAll}
-              className="p-1.5 rounded hover:bg-white/5"
-              title="Clear all"
-            >
-              <Trash2 size={14} className="text-shell-text-tertiary" />
-            </button>
-          </>
-        )}
+      <div role="tablist" aria-label="Notification views" className="shrink-0 flex items-center gap-1 px-3 py-2 border-b border-white/10">
         <button
-          onClick={openHistory}
-          aria-label="View history"
-          className="flex-1 flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-accent hover:bg-white/5 rounded transition-colors"
+          role="tab"
+          aria-selected={tab === "inbox"}
+          onClick={() => setTab("inbox")}
+          className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${tab === "inbox" ? "bg-accent/20 text-accent" : "text-shell-text-secondary hover:bg-white/5"}`}
         >
-          <History size={13} aria-hidden="true" />
-          View history
+          Inbox
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "history"}
+          onClick={() => setTab("history")}
+          className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${tab === "history" ? "bg-accent/20 text-accent" : "text-shell-text-secondary hover:bg-white/5"}`}
+        >
+          History
         </button>
       </div>
+      {tab === "inbox" ? (
+        <>
+          <div className="flex-1 overflow-y-auto">
+            {active.length === 0 ? (
+              <div className="px-4 py-12 text-center">
+                <Bell size={24} className="mx-auto text-shell-text-tertiary mb-2" />
+                <p className="text-xs text-shell-text-tertiary">No notifications</p>
+              </div>
+            ) : (
+              <>
+                {active.map((n) => (
+                  <NotificationItem
+                    key={n.id}
+                    n={n}
+                    onDismiss={dismiss}
+                    onResolveConsent={archiveRead}
+                    onItemClick={handleItemClick}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+          <div className="border-t border-white/10 px-3 py-2 flex items-center gap-2">
+            {active.length > 0 && (
+              <>
+                <button
+                  onClick={handleMarkAllRead}
+                  className="p-1.5 rounded hover:bg-white/5"
+                  title="Mark all read"
+                >
+                  <CheckCheck size={14} className="text-shell-text-tertiary" />
+                </button>
+                <button
+                  onClick={clearAll}
+                  className="p-1.5 rounded hover:bg-white/5"
+                  title="Clear all"
+                >
+                  <Trash2 size={14} className="text-shell-text-tertiary" />
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="flex-1 overflow-hidden">
+          <NotificationHistoryPanel />
+        </div>
+      )}
     </div>
   );
 }

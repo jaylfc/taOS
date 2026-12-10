@@ -115,7 +115,7 @@ describe("isDefaultSurfaceApp (shared default-surface tier rule)", () => {
   });
 
   it("excludes tier 3 apps (discoverable via Store/search)", () => {
-    for (const id of ["providers", "mcp", "channels", "notification-history"]) {
+    for (const id of ["providers", "mcp", "channels"]) {
       expect(isDefaultSurfaceApp(getApp(id)!), `tier-3 app "${id}" should NOT be a default-surface app`).toBe(false);
     }
   });
@@ -259,8 +259,9 @@ describe("APP_REDIRECTS", () => {
     expect(typeof APP_REDIRECTS).toBe("object");
   });
 
-  it("redirects notification-archive to the Notification History app with no section", () => {
-    expect(APP_REDIRECTS["notification-archive"]).toEqual({ appId: "notification-history" });
+  it("redirects notification-archive and notification-history into the Notifications History tab", () => {
+    expect(APP_REDIRECTS["notification-archive"]).toEqual({ appId: "notifications", section: "history" });
+    expect(APP_REDIRECTS["notification-history"]).toEqual({ appId: "notifications", section: "history" });
   });
 });
 
@@ -285,15 +286,15 @@ describe("resolvePinnedId", () => {
     delete APP_REDIRECTS["legacy-id"];
   });
 
-  it("resolves notification-archive to notification-history via APP_REDIRECTS", () => {
-    expect(resolvePinnedId("notification-archive")).toEqual({ id: "notification-history" });
+  it("resolves notification-archive to the Notifications History tab via APP_REDIRECTS", () => {
+    expect(resolvePinnedId("notification-archive")).toEqual({ id: "notifications", section: "history" });
   });
 });
 
 describe("pinnedAppId", () => {
   it("returns the app a pin renders and launches as", () => {
     expect(pinnedAppId("messages")).toBe("messages");
-    expect(pinnedAppId("notification-archive")).toBe("notification-history");
+    expect(pinnedAppId("notification-archive")).toBe("notifications");
   });
 
   it("keeps the pin id when no app claims it yet", () => {
@@ -308,8 +309,8 @@ describe("pinnedLaunchProps", () => {
     delete APP_REDIRECTS["legacy-id"];
   });
 
-  it("is undefined for the notification-archive pin, which opens History's default view", () => {
-    expect(pinnedLaunchProps("notification-archive")).toBeUndefined();
+  it("carries the history section for the notification-archive pin (tsk-cq63gg)", () => {
+    expect(pinnedLaunchProps("notification-archive")).toEqual({ section: "history" });
   });
 
   it("is undefined for a pin that opens the app's default view", () => {
@@ -326,9 +327,9 @@ describe("pinnedLaunchProps", () => {
   });
 });
 
-describe("notification-archive tier and launcher visibility", () => {
-  it("has tier 3 in the manifest", () => {
-    expect(getApp("notification-history")?.tier).toBe(3);
+describe("notification-history retirement (tsk-cq63gg)", () => {
+  it("has no standalone manifest entry (folded into the Notifications History tab)", () => {
+    expect(getApp("notification-history")).toBeUndefined();
   });
 
   it("is absent from launcher listings", () => {
@@ -336,8 +337,8 @@ describe("notification-archive tier and launcher visibility", () => {
     expect(ids).not.toContain("notification-history");
   });
 
-  it("pinnedAppId resolves notification-archive to notification-history", () => {
-    expect(pinnedAppId("notification-archive")).toBe("notification-history");
+  it("pinnedAppId resolves notification-archive to the notifications app", () => {
+    expect(pinnedAppId("notification-archive")).toBe("notifications");
   });
 
   it("notifications app is present and launchable", () => {
@@ -364,14 +365,14 @@ describe("Import app retirement (tsk-6gtsvj)", () => {
 });
 
 describe("getSearchableApps", () => {
-  it("excludes notification-archive when no optional apps installed", () => {
+  it("excludes the retired notification ids when no optional apps installed", () => {
     const apps = getSearchableApps(new Set());
     expect(apps.some((a) => a.id === "notification-archive")).toBe(false);
-    expect(apps.some((a) => a.id === "notification-history")).toBe(true);
+    expect(apps.some((a) => a.id === "notification-history")).toBe(false);
   });
 });
 
 it("notification-archive is resolved via pinnedAppId", () => {
   expect(getApp("notification-archive")).toBeUndefined();
-  expect(pinnedAppId("notification-archive")).toBe("notification-history");
+  expect(pinnedAppId("notification-archive")).toBe("notifications");
 });

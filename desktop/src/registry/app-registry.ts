@@ -97,8 +97,7 @@ export const apps: AppManifest[] = [
   { id: "agent-browsers", name: "Browsers", icon: "globe", category: "platform", component: () => import("@/apps/AgentBrowsersApp").then((m) => ({ default: m.AgentBrowsersApp })), defaultSize: { w: 1000, h: 650 }, minSize: { w: 550, h: 400 }, singleton: true, pinned: false, launchpadOrder: 16 },
   { id: "feedback", name: "Feedback", icon: "flag", category: "platform", component: () => import("@/apps/FeedbackApp").then((m) => ({ default: m.FeedbackApp })), defaultSize: { w: 700, h: 560 }, minSize: { w: 420, h: 400 }, singleton: true, pinned: false, launchpadOrder: 16.5 },
   { id: "decisions", name: "Decisions", icon: "inbox", category: "platform", component: () => import("@/apps/DecisionsApp").then((m) => ({ default: m.DecisionsApp })), defaultSize: { w: 640, h: 620 }, minSize: { w: 420, h: 400 }, singleton: true, pinned: false, launchpadOrder: 16.6 },
-  { id: "notification-history", name: "Notification History", icon: "history", category: "platform", component: () => import("@/apps/NotificationHistoryApp").then((m) => ({ default: m.NotificationHistoryApp })), defaultSize: { w: 900, h: 600 }, minSize: { w: 500, h: 400 }, singleton: true, pinned: false, launchpadOrder: 16.64, tier: 3 },
-  { id: "observatory", name: "Observatory", icon: "radar", category: "platform", component: () => import("@/apps/ObservatoryApp").then((m) => ({ default: m.ObservatoryApp })), defaultSize: { w: 620, h: 600 }, minSize: { w: 420, h: 400 }, singleton: true, pinned: false, launchpadOrder: 16.7, tier: 2, group: "System" },
+  { id: "observatory", name: "Observatory", icon: "radar", category: "platform", component: () => import("@/apps/ObservatoryApp").then((m) => ({ default: m.ObservatoryApp })), defaultSize: { w: 620, h: 600 }, minSize: { w: 500, h: 400 }, singleton: true, pinned: false, launchpadOrder: 16.7, tier: 2, group: "System" },
   { id: "notes", name: "Notes", icon: "sticky-note", category: "platform", component: () => import("@/apps/NotesApp").then((m) => ({ default: m.NotesApp })), defaultSize: { w: 860, h: 620 }, minSize: { w: 520, h: 400 }, singleton: true, pinned: false, launchpadOrder: 16.8 },
   { id: "todo", name: "Todo", icon: "list-checks", category: "platform", component: () => import("@/apps/TodoApp").then((m) => ({ default: m.TodoApp })), defaultSize: { w: 860, h: 620 }, minSize: { w: 520, h: 400 }, singleton: true, pinned: false, launchpadOrder: 16.85 },
   { id: "hub", name: "Hub", icon: "users", category: "platform", component: () => import("@/apps/HubApp/HubApp").then((m) => ({ default: m.HubApp })), defaultSize: { w: 760, h: 640 }, minSize: { w: 480, h: 420 }, singleton: true, pinned: false, launchpadOrder: 16.9 },
@@ -197,11 +196,16 @@ export type PinnedLaunchProps = { section?: string };
  * `pinnedLaunchProps` for the launch.
  *
  * `notification-archive` used to open the Notifications app on its Archive
- * tab. That tab is gone (tsk-i5gygp): the pin now opens the standalone
- * Notification History app, which needs no section.
+ * tab. tsk-i5gygp retired that tab and made Notification History a standalone
+ * app. tsk-cq63gg (S3 slice of jaylfc/taOS#2143) folds History back into the
+ * Notifications app as a tab: both the live `notification-history` id and the
+ * legacy `notification-archive` pin now redirect to the Notifications app's
+ * History tab, which consumes the `section` prop (the anti-inert-section gate
+ * c01c1e5 is satisfied by NotificationsApp's own tab tests).
  */
 export const APP_REDIRECTS: Record<string, { appId: string; section?: string }> = {
-  "notification-archive": { appId: "notification-history" },
+  "notification-archive": { appId: "notifications", section: "history" },
+  "notification-history": { appId: "notifications", section: "history" },
 };
 
 /**
