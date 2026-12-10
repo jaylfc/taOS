@@ -27,6 +27,7 @@ from tinyagentos.rate_limit import MovingWindowLimiter, rate_limited_response
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.task_utils import _create_supervised_task
 from tinyagentos.trace_store import TraceWriteError
+from tinyagentos.worker.deploy import CONTROLLER_DEPLOY_COMMANDS
 
 logger = logging.getLogger(__name__)
 
@@ -1269,16 +1270,8 @@ class WorkerRemoteRequest(BaseModel):
     timeout: int = 30
 
 
-DEPLOY_COMMANDS = {
-    "install-ollama",
-    "install-exo",
-    "install-llama-cpp",
-    "install-llama-cpp --cuda",
-    "install-vllm",
-    "install-rknpu",
-    "update-worker",
-    "status",
-}
+# Single source shared with the worker gate (install-* and uninstall-* backends).
+DEPLOY_COMMANDS = CONTROLLER_DEPLOY_COMMANDS
 
 REMOTE_EXEC_ALLOWLIST = [
     "systemctl status",
@@ -1308,7 +1301,7 @@ _worker_deploy_locks: dict[str, asyncio.Lock] = collections.defaultdict(asyncio.
 
 @router.post("/api/cluster/workers/{name}/deploy", dependencies=_ADMIN)
 async def deploy_backend(request: Request, name: str, body: DeployRequest):
-    """Trigger a backend install on a remote worker.
+    """Trigger a backend install or uninstall on a remote worker.
 
     The controller proxies this to the worker's deploy endpoint. The
     worker runs taos-deploy-helper.sh via passwordless sudo. Only
