@@ -1,0 +1,153 @@
+# Join-in-place worker mode (design spec)
+
+Status: DRAFT for lead + Jay review. Prerequisite for the taosdesktop-to-Pi
+migration (Order step 1). Author: taOS-quickfix.
+
+Card: queue item 2 (lead msg 10113), prerequisite for the taosdesktop-to-Pi
+migration (inbox/taosdesktop-agents-to-pi-20261209.md, Target + Order step 1).
+Goal: a machine that already runs engines (taosdesktop: strata-engine on the
+3090, the reviewer on the 3060, image generation) joins a controller (the Pi)
+as a worker WITHOUT the privileged worker LXC, and lets the controller manage
+this machine's incus containers as a remote with a pinned certificate.
+
+Base: fresh origin/dev (b4791b9b8). The whole pairing / worker / incus-enroll
+stack already lives on dev (worker/pairing.py, worker/pair.py, worker/enroll.py,
+worker/agent.py, routes/cluster.py manual-claim + workers + incus-enroll,
+routes/cluster_migrate.py remotes, containers.remote_add). This card adds the
+host-side join-in-place service on top of it; it does not fork the pairing flow.
+
+## What runs where
+
+Joining machine (taosdesktop), one small host daemon `taos-join` (systemd
+service, runs as a normal user, no root, no LXC):
+
+1. Pair (outbound). First run shows this machine's LAN address + a pairing PIN
+   and polls the controller's manual-claim endpoint until the controller owner
+   approves. On approval it collects a 32-byte signing key and stores it 0600 in
+   the worker state dir. This is the existing manual-PIN pairing (the same flow
+   the #4794 first-run join drives), reused as-is via
+   `worker.pairing.run_manual_pairing`.
+2. Advertise engines (outbound). After pairing the daemon runs the existing
+   `WorkerAgent` loop: signed `POST /api/cluster/workers` registration, then a
+   heartbeat every few seconds. The engines already running on the host are
+   discovered by `WorkerAgent.detect_backends` (see below) and ride in the
+   registration + every heartbeat, so the controller's cluster view shows what
+   this machine actually runs, live.
+3. Incus remote trust (the safe-range port + pinned certificate). The daemon
+   brings up the machine's incus daemon HTTPS listener on a safe-range port,
+   generates a one-time trust token, and POSTs the signed
+   `/api/cluster/workers/{name}/incus-enroll` with that URL + token. The
+   controller runs `incus remote add <name> <url> --token <token>
+   --accept-certificate`, which pins this machine's incus certificate. From then
+   on the controller can create / start / stop / migrate this machine's incus
+   containers over that remote (service_migrator.migrate_service already targets
+   a registered remote).
+
+Controller (the Pi): unchanged. It already serves manual-claim, the signed
+workers register/heartbeat, the HMAC-gated incus-enroll, and the incus remote
+add. This card adds no controller route.
+
+## Ports
+
+Every host port comes from the taOS safe range 30000-32767 (Jay's rule;
+routes/first_run.py SAFE_PORT_MIN/MAX). Two ports are involved:
+
+- The incus daemon HTTPS endpoint that the controller pins, configured to a
+  safe-range port (default 30900, configurable). This is the "safe-range port"
+  the inbox doc means: "the Pi adds taosdesktop as an incus remote over a
+  safe-range port with a pinned certificate." The incus default (:8443) is a
+  popular port and is not used.
+- The daemon itself binds NO separate HTTP listener. Pairing, engine
+  advertisement and enrollment are all outbound to the controller; the only
+  inbound surface is the pinned incus endpoint above. This keeps the attack
+  surface at one cert-pinned listener instead of two.
+
+Disclosed design choice: msg 10113 says "a small host service on a safe-range
+port". I read the safe-range port as the incus endpoint the service brings up
+and enrolls (matching the inbox doc), not a second listener the daemon binds.
+If the lead wants the daemon itself to be reachable (a minimal health/status
+listener on a safe-range port), that is a small add-on; say the word and I will
+add it. I did not build it unasked to avoid a second inbound surface.
+
+## Auth
+
+- Pairing: manual PIN. The controller owner types the machine's address + PIN
+  into taOS > Cluster > Add worker (admin session); the machine polls
+  manual-claim with name + code. A wrong code is indistinguishable from waiting
+  (both 202), so the PIN cannot be probed. The claimed signing key is per-worker
+  and stored 0600.
+- Registration / heartbeat / enroll: HMAC-SHA256 over
+  `<ts>.<METHOD>.<path>.<sha256(body)>` with the signing key (worker_auth).
+  The body name must equal the header worker name, so a paired worker cannot act
+  as another. 409 on register (already registered) counts as success.
+- Incus remote: a one-time trust token generated on the joining machine
+  (`incus config trust add`), handed to the controller once via the signed
+  enroll call. The controller's `incus remote add --accept-certificate` pins the
+  machine's certificate; later calls are certificate-authenticated, not token.
+  The enroll endpoint is HMAC-gated and host-matched (the incus_url host must
+  equal the registered worker address), so a paired worker cannot enroll an
+  arbitrary remote.
+- Controller-to-machine container management: over the pinned incus certificate,
+  not over the worker HTTP API. No new controller-to-worker HTTP route is added.
+
+## How engines are discovered
+
+`WorkerAgent.detect_backends` probes, live, three sources and reports only what
+answers:
+
+1. Default candidates (ollama, llama-cpp, vllm, exo, mlx, lmstudio, whisper,
+   kokoro, moss, rkllama, hailo-ollama, sd-cpp) on their standard loopback ports.
+2. `TAOS_EXTRA_BACKENDS="type=url,..."` for engines on non-default ports. URLs
+   must be loopback or private-LAN (no hostnames, no link-local/cloud-metadata);
+   at most 16 entries. This is how taosdesktop's non-standard engines are
+   declared: strata-engine, review-3060 and the image-generation server each get
+   a `type=url` entry pointing at their safe-range loopback port.
+3. The worker manifest `/etc/taos/worker-models.json` (models the machine CAN
+   run, with health URLs), probed the same way.
+
+Each live backend carries its loaded model list, so the heartbeat reports what
+is actually loaded now, not a static declaration. A declared-but-stopped engine
+shows as `stopped` rather than vanishing. For taosdesktop the card's three
+engines map onto probeable types (strata/reviewer as their server type, image
+generation as sd-cpp); the exact `type=url` entries are operator config for the
+live rollout, not hardcoded here.
+
+## Incus remote trust setup (the trust chain)
+
+1. Joining machine: `incus config trust add <controller-enroll>` -> one-time
+   token (the daemon runs this only if incus is present; macOS/Windows skip).
+2. Joining machine: signed `POST /api/cluster/workers/{name}/incus-enroll`
+   `{incus_url: https://<lan-ip>:<safe-port>, token}`.
+3. Controller: `containers.remote_add(name, url, token)` ->
+   `incus remote add <name> <url> --token <token> --accept-certificate`,
+   pinning the machine's certificate. Idempotent: a remote already pointing at
+   the same URL is a no-op; a different URL is refused.
+4. The controller's existing privileged-LXC check (security.privileged /
+   nesting on the `taos-worker` container) only sets `worker.degraded`; it does
+   NOT fail enrollment. Join-in-place has no `taos-worker` LXC, so the check
+   takes its "incus info failed, do not flag" branch and enrollment completes
+   clean. This is exactly the "without the privileged worker LXC" property the
+   card asks for.
+
+## Rollback
+
+- Stop + disable the `taos-join` service. The engines keep running standalone
+  exactly as before; nothing on the host is modified or deleted by the join.
+- Controller side: remove the remote (`DELETE /api/cluster/remotes/<name>` or
+  `incus remote remove`) and unregister the worker
+  (`DELETE /api/cluster/workers/<name>`, which revokes the signing key and ends
+  its sessions).
+- The signing key and any state live under the worker state dir; removing the
+  service leaves them in place but unused. No data is destroyed on rollback.
+- Per the migration plan's standing rule, a retired service stays disabled (not
+  deleted) for 7 days.
+
+## Scope of this card
+
+Ships: the host-side join-in-place daemon (pair + advertise + enroll), RED-first
+tests for pairing, engine advertisement and remote registration, the worker
+README section, and a changelog fragment. Does NOT ship: any live change to the
+Pi or taosdesktop (the card forbids it), any controller route, the agent
+containers themselves (later migration steps), or a dedicated status listener
+(offer above). The live `type=url` engine config and the incus port config are
+operator steps for the rollout, documented here, not executed by this card.
