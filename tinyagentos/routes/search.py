@@ -125,3 +125,59 @@ async def global_search(request: Request, q: str = "", limit: int = 5):
             break
 
     return {"results": unique[:limit * 2], "query": q, "total": len(unique)}
+
+
+@router.get("/api/search/messages")
+async def search_messages(request: Request, q: str = "", limit: int = 8):
+    """Substring search over chat messages (taOS #140, tsk-lzlusg).
+
+    Searches the conversations the caller is a member of, so a unified
+    message search never leaks another conversation's content. Plain
+    substring semantics (the #140 slice: messages + files, not FTS).
+    """
+    if not q or len(q) < 2:
+        return {"results": [], "query": q}
+    chat_messages = getattr(request.app.state, "chat_messages", None)
+    chat_channels = getattr(request.app.state, "chat_channels", None)
+    if chat_messages is None or chat_channels is None:
+        return {"results": [], "query": q}
+    user = getattr(request.state, "user_id", None) or "anon"
+    channels = await chat_channels.list_channels(member_id=user)
+    results = []
+    for channel in channels:
+        cid = str(channel.get("id", ""))
+        if not cid:
+            continue
+        try:
+            found = await chat_messages.search(cid, q, limit=max(limit, 8))
+        except Exception:
+            continue
+        for m in found:
+            m["channel_name"] = channel.get("name", "")
+            results.append(m)
+    results.sort(key=lambda m: str(m.get("created_at", "")), reverse=True)
+    return {"results": results[:limit], "query": q}
+
+
+@router.get("/api/search/files")
+async def search_files(request: Request, q: str = "", limit: int = 8):
+    """Substring search over library item titles (taOS #140, tsk-lzlusg).
+
+    Queries the library index by title substring. Plain substring
+    semantics (the #140 slice); the source document body is not indexed.
+    """
+    if not q or len(q) < 2:
+        return {"results": [], "query": q}
+    library_store = getattr(request.app.state, "library_store", None)
+    if library_store is None:
+        return {"results": [], "query": q}
+    needle = q.lower()
+    try:
+        items = await library_store.list_items(limit=500)
+    except Exception:
+        return {"results": [], "query": q}
+    results = [
+        it for it in items
+        if needle in str(it.get("title", "")).lower()
+    ]
+    return {"results": results[:limit], "query": q}
