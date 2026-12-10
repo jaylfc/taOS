@@ -96,6 +96,8 @@ import { A2aBusMessageView, useBusChannels } from "../chat/A2aBusPanel";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useDecisionEventsStore } from "@/stores/decision-events-store";
 import { MobileMessagesToolbar } from "./MobileMessages";
+import { CompareView } from "../chat/CompareView";
+import { useCompareMode } from "../chat/use-compare-mode";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -1247,6 +1249,7 @@ export function MessagesApp({
   const [input, setInput] = useState("");
   const [wsStatus, setWsStatus] = useState<WsStatus>("disconnected");
   const [showCreate, setShowCreate] = useState(false);
+  const compare = useCompareMode(); // #137 split-view comparison
   const [showEmoji, setShowEmoji] = useState<{ messageId: string; rect: DOMRect } | null>(null); // message id + anchor
   const [viewingCanvas, setViewingCanvas] = useState<{ url: string; title?: string } | null>(null);
   const [newChannel, setNewChannel] = useState({ name: "", type: "topic" as "topic" | "group", topic: "" });
@@ -3223,9 +3226,14 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
         hasSelectedChannel={selectedChannel !== null}
         title={title}
         onNewChannel={() => setShowCreate(true)}
+        onToggleCompare={compare.toggle}
+        compareActive={compare.active}
       />
-
-      {/* Master-detail — MobileSplitView handles mobile single-pane + desktop split */}
+      {compare.active ? (
+        <div className="flex-1 min-h-0">
+          <CompareView panes={compare.panes} send={compare.send} agents={compare.agents} phone={isMobile} onPanesChange={compare.setPanes} />
+        </div>
+      ) : (
       <div className="flex-1 min-h-0 overflow-hidden">
         <MobileSplitView
           selectedId={selectedChannel ?? busSelected}
@@ -3250,6 +3258,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
           detail={messageAreaUI}
         />
       </div>
+      )}
 
       {/* ---- Message Overflow Menu ---- */}
       {overflowMenu && (() => {
