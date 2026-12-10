@@ -145,12 +145,11 @@ done
 # 5. ldd: no carried library may resolve outside PREFIX (or its staged copy).
 #    The staged copy of PREFIX does not exist at PREFIX yet, so point the loader
 #    at it for this check only; on an installed tree plain ldd gives the same.
+. "$HERE/ldd_carrying.sh"
 echo "==> ldd $PREFIX/bin/sway (carried libraries only)"
 LDD="$(LD_LIBRARY_PATH="$ROOT/lib" ldd "$ROOT/bin/sway")"
-echo "$LDD" | grep -E 'libwayland|libdrm|libpixman|libwlroots|libscenefx|not found' || true
-bad="$(echo "$LDD" | grep -E 'libwayland|libdrm|libpixman|libwlroots|libscenefx|not found' \
-  | grep -v -F -e "=> $ROOT/" -e "=> $PREFIX/" || true)"
-if [ -n "$bad" ]; then
-  echo "CARRIED LIBRARIES RESOLVING OUTSIDE $PREFIX:" >&2; echo "$bad" >&2; exit 1; fi
+if ! check_ldd_carrying "$PREFIX" <<< "$LDD"; then
+  echo "CARRIED LIBRARIES RESOLVING OUTSIDE $PREFIX:" >&2
+  exit 1; fi
 echo "carried libraries resolving outside $PREFIX: (none)"
 echo "==> done: $ROOT"
