@@ -23,10 +23,11 @@ name: Install E2E
 #     overlay-on-overlay. systemd, dockerd and `docker compose` all really run.
 #
 # What is trimmed so the job is hermetic and finishes in minutes: TAOS_SKIP_QMD=1
-# (no model backend or multi-GB model downloads), TAOS_PREFETCH_BASE_IMAGE=0 (no
-# agent base image pull) and TAOS_NO_INCUS=1 (agent containers need nested
-# virtualisation the CI container cannot offer). The Docker, venv, Node, desktop
-# bundle and systemd unit install paths all run unmodified.
+# (no model backend or multi-GB model downloads) and TAOS_PREFETCH_BASE_IMAGE=0
+# (no agent base image pull). The Docker, venv, Node, desktop bundle and systemd
+# unit install paths all run unmodified. `USER=root` is set for the container
+# exec only because `docker exec` has no login shell and the installer reads
+# $USER under `set -u`.
 #
 # The checkout is installed by cloning it locally (TAOS_REPO=file://...), so the
 # installer under test is the one in the PR, not whatever is on the default branch.
@@ -124,11 +125,11 @@ jobs:
           INSTALL_ENV=(
             "TAOS_REPO=file://$SRC" TAOS_BRANCH=e2e-under-test
             TAOS_INSTALL_DIR=/opt/tinyagentos TAOS_SERVICE=system
-            TAOS_SKIP_QMD=1 TAOS_PREFETCH_BASE_IMAGE=0 TAOS_NO_INCUS=1
+            TAOS_SKIP_QMD=1 TAOS_PREFETCH_BASE_IMAGE=0
           )
           if [ -n "$IMAGE" ]; then
             docker exec "$CT" git config --system --add safe.directory '*'
-            docker exec -w /src "$CT" env "${INSTALL_ENV[@]}" sh scripts/install-server.sh 2>&1 | tee install.log
+            docker exec -w /src "$CT" env USER=root "${INSTALL_ENV[@]}" sh scripts/install-server.sh 2>&1 | tee install.log
           else
             sudo git config --system --add safe.directory '*'
             echo "preinstalled docker: $(docker --version)"
