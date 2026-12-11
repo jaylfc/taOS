@@ -2063,6 +2063,21 @@ The desktop side is `desktop/src/hooks/use-os-events.ts`:
 in the same window, returns `connected` / `stale`, dedupes by event id, and
 reconnects with exponential backoff.
 
+Change events emitted from the store layer (not just the route layer), so
+agent-driven transitions announce too (parity law, jaylfc/taOS#2094):
+`tinyagentos/agents_events.py` publishes `agent.status_changed` (every
+lifecycle transition: approve/reject/suspend/reactivate/revoke),
+`agent.created` (a membership addition), and `agent.deleted` (a membership
+removal) from `AgentRegistryStore.set_status` / `register` / `delete`, after
+the commit and best-effort (an emit never breaks the mutation). A status or
+membership change through the store publishes regardless of which path drove
+it. The frame carries `canonical_id` (the entity id) in the payload, never the
+entity body. The desktop Agents app subscribes to these kinds plus
+`agent.archived` / `agent.restored`; those two are container-level lifecycle
+events served by `routes/agents.py` (a different, baselined file), so the
+registry store does not emit them yet -- a subscriber to them simply will not
+see a registry-driven archive/restore until that layer publishes too.
+
 The stream is opened with `?kinds=` set to the UNION of every live
 subscriber's list, and each subscriber's own list is applied again in the
 browser so it only sees what it asked for. The union is what goes on the wire

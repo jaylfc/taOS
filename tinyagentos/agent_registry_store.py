@@ -25,6 +25,7 @@ from typing import Optional
 
 import aiosqlite
 
+from tinyagentos.agents_events import AgentEventBusMixin
 from tinyagentos.base_store import BaseStore
 from tinyagentos.config import slugify_agent_name
 
@@ -757,7 +758,7 @@ def _row_to_dict(row: aiosqlite.Row) -> dict:
     return d
 
 
-class AgentRegistryStore(BaseStore):
+class AgentRegistryStore(AgentEventBusMixin, BaseStore):
     """Persistent store for the canonical agent registry.
 
     Keeps track of registered agents (canonical_id, signing token, metadata).
@@ -936,6 +937,11 @@ class AgentRegistryStore(BaseStore):
                     (canonical_id,),
                 )
             ).fetchone()
+            # tsk-g4ad2b (#2094): announce the new membership (parity law), post-commit.
+            from tinyagentos.agents_events import publish_agent_created
+            await publish_agent_created(
+                self._event_bus, canonical_id, row["status"] if row else "active", row["framework"] if row else "",
+            )
             return _row_to_dict(row)
 
     async def adopt(
@@ -1113,6 +1119,9 @@ class AgentRegistryStore(BaseStore):
                 "DELETE FROM agent_registry WHERE canonical_id = ?", (canonical_id,)
             )
             await self._db.commit()
+            # tsk-g4ad2b (#2094): announce the membership removal (parity law), post-commit.
+            from tinyagentos.agents_events import publish_agent_deleted
+            await publish_agent_deleted(self._event_bus, canonical_id)
 
     async def get(self, canonical_id: str) -> Optional[dict]:
         """Return the record for *canonical_id*, or ``None``."""
@@ -1540,6 +1549,9 @@ class AgentRegistryStore(BaseStore):
                     f"lifecycle transition conflict: {canonical_id!r} is no longer "
                     f"in state {before_status!r}"
                 )
+            # tsk-g4ad2b (#2094): announce the transition (parity law), post-commit.
+            from tinyagentos.agents_events import publish_agent_status_changed
+            await publish_agent_status_changed(self._event_bus, canonical_id, new_status)
             return await self.get(canonical_id)  # type: ignore[return-value]
 
     async def revert_activation(self, canonical_id: str) -> bool:
