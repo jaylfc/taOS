@@ -512,3 +512,20 @@ async def test_send_refuses_host_that_resolves_to_cgnat_at_send_time():
     assert ok is False
     assert "called" not in seen
     await client.aclose()
+
+
+def test_app_wires_http_sender_when_distributor_configured(tmp_path, monkeypatch):
+    from tinyagentos.app import create_app
+    from tinyagentos.push.unifiedpush import HttpUnifiedPushSender, NullUnifiedPushSender
+
+    monkeypatch.setenv("TAOS_UNIFIEDPUSH_DISTRIBUTOR", "https://push.example.com/distributor")
+    configured = create_app(data_dir=tmp_path / "configured")
+    sender = getattr(configured.state, "unifiedpush_sender", None)
+    assert isinstance(sender, HttpUnifiedPushSender), type(sender)
+    assert not isinstance(sender, NullUnifiedPushSender)
+
+    monkeypatch.delenv("TAOS_UNIFIEDPUSH_DISTRIBUTOR", raising=False)
+    unconfigured = create_app(data_dir=tmp_path / "unconfigured")
+    sender = getattr(unconfigured.state, "unifiedpush_sender", None)
+    assert isinstance(sender, NullUnifiedPushSender), type(sender)
+    assert not isinstance(sender, HttpUnifiedPushSender)
