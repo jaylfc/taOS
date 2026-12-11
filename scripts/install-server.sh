@@ -1128,9 +1128,128 @@ _start_incusd() {
     fi
 }
 
+# Resolve the container runtime the install will use (jaylfc/taOS#122).
+#
+# Jay's decision 2026-12-09: "installer --runtime lxc|docker + capability-matrix
+# doc + clear capability error; LXC stays default". LXC (incus) is the default;
+# --runtime docker opts into the Docker backend. The choice is echoed to stdout
+# (so callers/tests can capture it), exported as TAOS_CONTAINER_RUNTIME (so the
+# controller picks it up via the backend env override), and persisted into the
+# systemd unit's Environment block by the caller. An unavailable runtime is a
+# hard, clear capability error -- never a silent fallback to a different runtime.
+#
+# Resolution order: --runtime flag (space or = form) > TAOS_CONTAINER_RUNTIME
+# env > default "lxc". Accepts only lxc|docker (the installer contract); the
+# settings API keeps the wider auto|apple|lxc|docker|podman|native vocabulary.
+runtime_available() {
+    # Availability probe for a runtime name. Overridable in tests (the harness
+    # stubs AVAIL); in production it checks the runtime's CLI on PATH.
+    local probe
+    case "$1" in
+        lxc)    probe="incus" ;;
+        docker) probe="docker" ;;
+        *)      probe="$1" ;;
+    esac
+    command -v "$probe" >/dev/null 2>&1
+}
+
+resolve_container_runtime() {
+    local requested="${TAOS_CONTAINER_RUNTIME:-}"
+    # Record whether the choice was EXPLICITLY pinned by the user (--runtime flag
+    # or a TAOS_CONTAINER_RUNTIME env set for unattended installs). The default
+    # (no flag, no env) is NOT pinned, so the post-install verify warns and
+    # continues instead of dying (lead msg 10590). Read the env BEFORE resolve
+    # exports it below, so a second call can't false-positive.
+    local pinned=0
+    [[ -n "$requested" ]] && pinned=1
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --runtime)
+                requested="${2:-}"
+                pinned=1
+                shift 2
+                ;;
+            --runtime=*)
+                requested="${1#--runtime=}"
+                pinned=1
+                shift
+                ;;
+            *)
+                # Ignore unknown args here; the main arg parser owns them.
+                shift
+                ;;
+        esac
+    done
+    if [[ -z "$requested" ]]; then
+        requested="lxc"
+    fi
+    case "$requested" in
+        lxc|docker) ;;
+        *)
+            die "--runtime '$requested' is not valid; expected one of: lxc, docker (LXC stays the default)"
+            ;;
+    esac
+    # NOTE: no capability check here. On a fresh host the chosen runtime is NOT
+    # installed YET -- ensure_container_runtime installs it below. The capability
+    # check runs AFTER the install attempt, in verify_container_runtime_available,
+    # so a fresh host with no flag resolves lxc, gets incus installed, and only
+    # dies if incus is STILL absent (lead msg 10587).
+    # Echo the resolved runtime to stdout for callers/tests, export it for the
+    # controller, and persist it for the systemd unit (read by the caller).
+    echo "$requested"
+    export TAOS_CONTAINER_RUNTIME="$requested"
+    RESOLVED_CONTAINER_RUNTIME="$requested"
+    export RUNTIME_PINNED="$pinned"
+    log "container runtime: $requested (--runtime $requested; pinned=$pinned; capability check deferred to post-install)"
+}
+
+# Verify the chosen runtime is actually present AFTER the install attempt.
+# Called by the main flow after ensure_container_runtime has tried to install
+# the chosen runtime.
+#
+# Die ONLY when the runtime was EXPLICITLY pinned (--runtime flag or
+# TAOS_CONTAINER_RUNTIME env set by the user). With no pin (default lxc), a
+# runtime still absent after install WARNS and CONTINUES -- container setup is
+# optional on hosts like WSL/minimal VMs, and the pre-flag behaviour must be
+# preserved (lead msg 10590). Darwin skips the check entirely: ensure_
+# container_runtime returns 0 there (Apple Containerization, no incus), so a
+# capability check would break every Mac install.
+verify_container_runtime_available() {
+    if [[ "${os_name:-}" == "Darwin" ]]; then
+        log "container runtime: macOS - skipping the post-install capability check (Apple Containerization framework)"
+        return 0
+    fi
+    local requested="${RESOLVED_CONTAINER_RUNTIME:-lxc}"
+    if runtime_available "$requested"; then
+        log "container runtime '$requested' available after install"
+        return 0
+    fi
+    local probe
+    case "$requested" in
+        lxc)    probe="incus" ;;
+        docker) probe="docker" ;;
+        *)      probe="$requested" ;;
+    esac
+    if [[ "${RUNTIME_PINNED:-0}" == "1" ]]; then
+        die "container runtime '$requested' is unavailable on this host: the '$probe' command was not found on PATH even after the install attempt. Install it (e.g. 'sudo apt install incus' for lxc, or 'sudo apt install docker.io' for docker) or pick another runtime with --runtime (lxc|docker)."
+    fi
+    warn "container runtime '$requested' is unavailable on this host (the '$probe' command was not found after the install attempt) - continuing; agent containers may be unavailable. Pass --runtime to pin a runtime you have installed."
+    return 0
+}
+
 ensure_container_runtime() {
     if [[ "$os_name" == "Darwin" ]]; then
         log "container runtime: macOS — Apple Containerization framework (macOS 26+) will be used"
+        return 0
+    fi
+
+    # An explicit --runtime docker pin (jaylfc/taOS#122) installs the Docker
+    # Engine as the chosen runtime instead of the default incus path. The pin is
+    # validated by resolve_container_runtime (name only); the capability check
+    # runs after this function returns (verify_container_runtime_available).
+    if [[ "${RESOLVED_CONTAINER_RUNTIME:-}" == "docker" ]]; then
+        _install_docker_engine_as_runtime
+        COW_EFFECTIVE_MODE="docker"
         return 0
     fi
 
@@ -1347,6 +1466,37 @@ ensure_container_runtime() {
             warn "incus admin init --auto failed — you may need to configure storage manually"
             warn "  see: https://linuxcontainers.org/incus/docs/main/howto/initialize/"
         fi
+    fi
+}
+
+# Install the Docker Engine as the chosen container runtime (jaylfc/taOS#122).
+# Called by ensure_container_runtime when --runtime docker is pinned. Uses the
+# in-distro engine (docker.io on Debian/Ubuntu, moby-engine on Fedora, etc.) so
+# the controller is self-contained and headless; on macOS the Docker Engine can't
+# run natively so this is a no-op warning. Capability is NOT checked here -- the
+# post-install verify_container_runtime_available step dies if docker is still
+# absent after this attempt.
+_install_docker_engine_as_runtime() {
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+        warn "macOS: the Docker Engine can't run natively -- install Docker Desktop or colima, then re-run; agent containers use the Apple Containerization framework"
+        return 0
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        log "container runtime: docker already present ($(docker --version 2>/dev/null | head -1))"
+        return 0
+    fi
+    log "installing Docker Engine as the chosen container runtime (--runtime docker)"
+    if command -v apt-get >/dev/null 2>&1; then
+        sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq docker.io \
+            || warn "apt install docker.io failed -- see /var/log/apt/term.log"
+    elif command -v dnf >/dev/null 2>&1; then
+        sudo dnf install -y -q moby-engine || warn "dnf install moby-engine failed"
+    elif command -v pacman >/dev/null 2>&1; then
+        sudo pacman -Sy --noconfirm --needed docker || warn "pacman install docker failed"
+    elif command -v apk >/dev/null 2>&1; then
+        sudo apk add --no-cache docker || warn "apk add docker failed"
+    else
+        warn "unrecognised package manager -- install Docker manually (docker.io / moby-engine)"
     fi
 }
 
@@ -1873,10 +2023,27 @@ ensure_docker_for_apps() {
     fi
 }
 
+# Resolve the operator's --runtime choice (jaylfc/taOS#122) BEFORE the runtime
+# install logic, so a pinned runtime is honored. This validates the NAME only
+# (lxc|docker, else die) -- it does NOT capability-check, because on a fresh
+# host the chosen runtime is not installed yet. LXC stays the default when no
+# flag is set. The resolved name lands in RESOLVED_CONTAINER_RUNTIME /
+# TAOS_CONTAINER_RUNTIME.
+resolve_container_runtime "$@" || die "container runtime resolution failed"
+
 # Container/Docker setup is optional for the core controller. On hosts where it
 # cannot complete (WSL without systemd, minimal VMs, incus/docker iptables that
 # fail under set -e), warn and continue rather than aborting the whole install.
 ensure_container_runtime || warn "container runtime setup did not complete -- agent containers may be unavailable; continuing"
+
+# Capability check AFTER the install attempt (lead msg 10587/10590): the chosen
+# runtime is installed by ensure_container_runtime above. verify_
+# container_runtime_available dies with a clear capability error ONLY when the
+# runtime was explicitly pinned and is STILL absent; with no pin (default) it
+# warns and continues, and it skips entirely on Darwin. A fresh host with no
+# flag gets incus installed here and passes.
+verify_container_runtime_available
+
 ensure_docker_for_apps || warn "Docker setup did not complete -- Store Docker apps will be unavailable; continuing"
 
 # --- clone / update the repo ---------------------------------------------
@@ -2607,7 +2774,9 @@ install_linux_systemd_system() {
     # Inject bind host/port + proxy port into the unit's Environment block.
     # ExecStart now runs `python -m tinyagentos`, which reads these (rather
     # than uvicorn CLI args), so the dual-port browser-proxy origin starts.
-    $sudo_cmd sed -i "s|^Environment=PYTHONUNBUFFERED=1|Environment=PYTHONUNBUFFERED=1\nEnvironment=TAOS_HOST=0.0.0.0\nEnvironment=TAOS_PORT=$TAOS_PORT\nEnvironment=TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT\nEnvironment=TAOS_SPA_DIR=$INSTALL_DIR/static/desktop|" "$unit"
+    # TAOS_CONTAINER_RUNTIME persists the --runtime pin (jaylfc/taOS#122) so the
+    # controller's backend env override selects it on every restart.
+    $sudo_cmd sed -i "s|^Environment=PYTHONUNBUFFERED=1|Environment=PYTHONUNBUFFERED=1\nEnvironment=TAOS_HOST=0.0.0.0\nEnvironment=TAOS_PORT=$TAOS_PORT\nEnvironment=TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT\nEnvironment=TAOS_SPA_DIR=$INSTALL_DIR/static/desktop\nEnvironment=TAOS_CONTAINER_RUNTIME=${RESOLVED_CONTAINER_RUNTIME:-lxc}|" "$unit"
     log "installed $unit (system unit, runs as 'taos')"
 
     # Install desktop-rebuild service (runs async after controller starts; taOS #807)
@@ -2674,7 +2843,8 @@ install_linux_systemd_user() {
     # Inject bind host/port + proxy port into the unit's Environment block.
     # ExecStart now runs `python -m tinyagentos`, which reads these (rather
     # than uvicorn CLI args), so the dual-port browser-proxy origin starts.
-    sed -i "s|^Environment=PYTHONUNBUFFERED=1|Environment=PYTHONUNBUFFERED=1\nEnvironment=TAOS_HOST=0.0.0.0\nEnvironment=TAOS_PORT=$TAOS_PORT\nEnvironment=TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT\nEnvironment=TAOS_SPA_DIR=$INSTALL_DIR/static/desktop|" "$unit"
+    # TAOS_CONTAINER_RUNTIME persists the --runtime pin (jaylfc/taOS#122).
+    sed -i "s|^Environment=PYTHONUNBUFFERED=1|Environment=PYTHONUNBUFFERED=1\nEnvironment=TAOS_HOST=0.0.0.0\nEnvironment=TAOS_PORT=$TAOS_PORT\nEnvironment=TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT\nEnvironment=TAOS_SPA_DIR=$INSTALL_DIR/static/desktop\nEnvironment=TAOS_CONTAINER_RUNTIME=${RESOLVED_CONTAINER_RUNTIME:-lxc}|" "$unit"
     log "installed $unit (user unit fallback — sudo unavailable)"
 
     # Install desktop-rebuild service (runs async after controller starts; taOS #807)

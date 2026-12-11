@@ -148,6 +148,30 @@ container_runtime: auto  # auto | lxc | docker | podman
 
 `auto` runs the detection logic. An explicit value skips detection. Stored in config and editable from the settings page.
 
+### Installer `--runtime` flag (jaylfc/taOS#122)
+
+`scripts/install-server.sh` accepts `--runtime lxc|docker` (LXC stays the default, per Jay's 2026-12-09 decision). The flag is capability-checked at install time: requesting a runtime whose CLI is absent is a hard, clear error naming the missing command, never a silent fallback. The choice is exported as `TAOS_CONTAINER_RUNTIME` and persisted into the systemd unit's `Environment=` block, so the controller's `configure_container_runtime()` honours it on every restart (the env pin wins over `config.container_runtime` and auto-detect).
+
+### Capability matrix
+
+Which runtimes support which deploy features, per platform. "Yes" = supported; "No" = not available; "-" = not applicable.
+
+| Deploy feature            | LXC (incus) | Docker | Podman | Apple (macOS) | Native |
+|---------------------------|-------------|--------|--------|---------------|--------|
+| Agent container deploy    | Yes         | Yes    | Yes    | Yes           | Yes    |
+| Pre-built framework image | No¹         | Yes    | Yes    | No            | No     |
+| Volume bind mounts        | No²         | Yes    | Yes    | No            | n/a    |
+| systemd inside container  | Yes         | No³    | No³    | No            | n/a    |
+| GPU passthrough           | Yes⁴        | Yes    | Yes    | n/a           | Yes    |
+| Default on Linux SBC/bare | Yes         | No     | No     | No            | No     |
+| Default on VPS/cloud      | No⁵         | Yes    | Yes    | No            | No     |
+
+¹ LXC deploys install deps via `apt-get` inside the container from a base image; the curated pre-built framework images are Docker-only today.
+² LXC containers store files internally; the Docker bind-mount pattern (`/workspace`, `/memory`, `/shared`) is Docker-only. LXC could adopt the same pattern but it is not required.
+³ Docker containers run a supervisor (supervisord) inside the image, not systemd; the LXC flow pushes a systemd unit and starts it with `systemctl`.
+⁴ GPU passthrough on LXC uses incus device passthrough (`nvidia.runtime`, etc.); on Docker it uses `--gpus`.
+⁵ LXC needs privileged host access or nested virtualisation; most VPS providers only offer Docker.
+
 ### Settings page
 
 A card in the settings page shows:

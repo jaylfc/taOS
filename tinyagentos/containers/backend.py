@@ -300,6 +300,11 @@ def configure_container_runtime(config: object = None) -> str | None:
     (every host is bare-metal-capable, so auto-detect would shadow LXC/Docker).
     Set ``container_runtime: native`` explicitly in taOS config to use it.
 
+    The ``TAOS_CONTAINER_RUNTIME`` environment variable (jaylfc/taOS#122, set
+    by the installer's ``--runtime lxc|docker`` flag and persisted into the
+    systemd unit) is an explicit pin that wins over config and auto-detect, so
+    the operator's choice survives restarts without a config-file round-trip.
+
     Returns the runtime name (``"apple"``, ``"lxc"``, ``"docker"``,
     ``"podman"``, ``"native"``), or ``None`` (after logging a warning) if no
     runtime is available.
@@ -308,6 +313,9 @@ def configure_container_runtime(config: object = None) -> str | None:
     from tinyagentos.containers.lxc import LXCBackend
 
     runtime = getattr(config, "container_runtime", "auto")
+    env_pin = os.environ.get("TAOS_CONTAINER_RUNTIME", "").strip()
+    if env_pin:
+        runtime = env_pin
     if runtime == "auto":
         runtime = detect_runtime()
     if runtime == "apple":
