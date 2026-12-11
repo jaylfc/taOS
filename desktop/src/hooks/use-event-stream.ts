@@ -41,10 +41,16 @@ const handlers: Record<string, EventHandler> = {
  * per session.  On a hard close (e.g. HTTP error response) the shared
  * `createSseConnection` reconnects manually with backoff. Unmount closes the
  * connection cleanly and cancels any pending reconnect.
+ *
+ * `enabled` gates the connection: while false (no authenticated session) no
+ * EventSource is opened, and flipping it back to true opens a fresh one. The
+ * effect cleanup closes the connection on logout, so a logged-out shell never
+ * holds /api/events/stream open (tsk-jbr7cm).
  */
 
-export function useEventStream(): void {
+export function useEventStream(enabled: boolean = true): void {
   useEffect(() => {
+    if (!enabled) return;
     const seenIds: string[] = [];
     const seen = new Set<string>();
 
@@ -86,5 +92,5 @@ export function useEventStream(): void {
         }
       },
     });
-  }, []);
+  }, [enabled]);
 }
