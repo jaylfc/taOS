@@ -146,6 +146,8 @@ from tinyagentos.webhook_notifier import WebhookNotifier
 
 PROJECT_DIR = Path(__file__).parent.parent
 
+SPA_INDEX = PROJECT_DIR / "static" / "desktop" / "index.html"
+
 
 def resolve_data_dir(data_dir: Path | None = None) -> Path:
     """Resolve the taOS data directory.
@@ -2617,12 +2619,13 @@ def main():
         raise SystemExit(desktop_cli(sys.argv[2:]))
 
     import uvicorn
-    config = load_config(PROJECT_DIR / "data" / "config.yaml")
+    config = load_config(resolve_data_dir() / "config.yaml")
     app = create_app()
+    port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
     uvicorn.run(
         app,
         host=config.server.get("host", "0.0.0.0"),
-        port=config.server.get("port", 6969),
+        port=port,
         backlog=128,
         server_header=False,
     )
@@ -2634,7 +2637,7 @@ def gui():
     import sys
     import webbrowser
 
-    spa_index = PROJECT_DIR / "static" / "desktop" / "index.html"
+    spa_index = SPA_INDEX
     if not spa_index.exists():
         print(
             "Desktop shell not built -- the SPA bundle is missing. "
@@ -2643,7 +2646,8 @@ def gui():
         )
         raise SystemExit(503)
 
-    port = 6969
+    config = load_config(resolve_data_dir() / "config.yaml")
+    port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
     url = f"http://localhost:{port}"
     # Try Chromium in app mode first (cleanest look), fall back to default browser
     for browser in ["chromium-browser", "chromium", "google-chrome"]:
