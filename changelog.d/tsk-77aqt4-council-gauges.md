@@ -1,0 +1,2 @@
+### Added
+- Council gauge store and routes: GaugeStore records role-benchmark results per (role, model) with submitter, suite version and a trust flag, and GET/POST /api/council/gauges exposes them for the taOS Teams S3 backend (tsk-77aqt4, jaylfc/taOS#2142).

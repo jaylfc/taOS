@@ -309,6 +309,16 @@ candidate outputs, grading transcript) is retained locally under
 `data/council/artifacts/{record_id}/` so a score is always auditable; only
 its hash travels.
 
+**Landed (tsk-77aqt4, S3 backend slice):** the local record store is
+`tinyagentos/council/gauge_store.py` (`GaugeStore`, one row per
+`(role_slug, model_id)` audition result with `submitter`, `suite_version` and
+a `trusted` flag), exposed over `GET /api/council/gauges` (filters `role`,
+`model`, `trusted`) and `POST /api/council/gauges` (validates the role slug
+against the registry, score 0..100). It is the local-history half only: the
+artifact bundle, the Ed25519 signature and the N-confirm community-trust path
+above are later slices and are NOT implemented here. The store is wired through
+`tinyagentos/council_wiring.py` so `app.py` stays at its file-size baseline.
+
 ## The gauge harness
 
 The harness is how the primary model runs auditions. It is the codification

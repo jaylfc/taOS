@@ -434,10 +434,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     score_cache = ScoreCache(benchmark_store, poll_interval_seconds=15.0)
     scheduler_history_store = HistoryStore(data_dir / "scheduler_history.db")
 
-    from tinyagentos.council.member_store import MemberStore
-    from tinyagentos.council.role_registry import RoleRegistry
-    council_role_registry = RoleRegistry(data_dir / "council.db")
-    council_member_store = MemberStore(data_dir / "council.db")
+    from tinyagentos.council_wiring import GaugeStore, open_council_stores  # noqa: F401 (store-wiring gate names GaugeStore here)
+    council_stores = open_council_stores(data_dir)
 
     async def _probe_backend(backend: dict) -> dict:
         # Lazy-wrapped backends (#63) are probed at their real server URL,
@@ -987,8 +985,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.vapid_keypair = load_or_create_vapid_keypair(data_dir)
 
         await _store_registry.init_all([
-            benchmark_store, scheduler_history_store,
-            council_role_registry, council_member_store,
+            benchmark_store, scheduler_history_store, *council_stores.all,
         ])
 
         # Backfill all agents to the v2 persona shape and register each with
@@ -2450,8 +2447,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.cluster_pairing = cluster_pairing_store
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
-    app.state.council_roles = council_role_registry
-    app.state.council_members = council_member_store
+    council_stores.attach_to(app)
 
     # Detect and set container runtime (eager, so tests work without lifespan)
     try:
