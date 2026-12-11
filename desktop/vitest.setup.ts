@@ -84,3 +84,39 @@ if (typeof HTMLCanvasElement !== "undefined") {
   } as HTMLCanvasElement["getContext"];
   HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,";
 }
+
+// JSDOM does not implement EventSource. Apps that subscribe to the OS event
+// stream (NotificationsApp, DecisionsApp, and as of tsk-g4ad2b AgentsApp) open
+// one on mount, and without a stub every such suite would attempt real network
+// I/O against /api/os/events. Provide an inert no-op stream by default so those
+// mounts are harmless; suites that exercise stream behaviour stub EventSource
+// per-suite with a controllable mock (vi.stubGlobal overrides this).
+if (typeof globalThis.EventSource === "undefined") {
+  class NoopEventSource {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSED = 2;
+    readonly url: string;
+    readonly withCredentials = false;
+    readyState = 0;
+    onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
+    onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
+    onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
+    constructor(url: string | URL, _init?: EventSourceInit) {
+      this.url = String(url);
+    }
+    close(): void {
+      this.readyState = NoopEventSource.CLOSED;
+    }
+    addEventListener(): void {}
+    removeEventListener(): void {}
+    dispatchEvent(): boolean {
+      return false;
+    }
+  }
+  Object.defineProperty(globalThis, "EventSource", {
+    value: NoopEventSource,
+    configurable: true,
+    writable: true,
+  });
+}

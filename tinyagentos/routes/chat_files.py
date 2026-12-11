@@ -16,8 +16,13 @@ from filelock import FileLock
 from tinyagentos.atomic_io import atomic_write_text
 from tinyagentos.auth_context import current_user, require_agent_owner_or_admin
 from tinyagentos.routes.project_files import _authorize_files_actor
+from tinyagentos.routes.chat_fork import router as chat_fork_router
 
 router = APIRouter()
+# The conversation-fork endpoint (taOS #142) lives in its own small module and
+# is mounted transitively here, so routes/__init__.py stays at its size
+# baseline (no extra _mount line) while the fork route keeps its own home.
+router.include_router(chat_fork_router)
 
 _MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024  # 100 MB
 _REGISTRY_NAME = "chat-files-project-registry.json"
