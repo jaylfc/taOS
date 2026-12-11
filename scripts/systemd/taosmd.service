@@ -1,0 +1,56 @@
+# taosmd.service - shared taOSmd memory / A2A bus service
+#
+# Runs the taOSmd HTTP/REST memory API and A2A bus as a dedicated systemd
+# system unit under the unprivileged 'taos' system account, so the bus no
+# longer drifts under whichever account happened to run the installer (the
+# 2026-07-20 production defect behind #2073). The account contract lives in
+# docs/design/service-account-contract.md; tests/test_service_units.py is its
+# enforceable slice.
+#
+# Install (the /opt/taos migration is a later epic step, out of scope here):
+#     sudo cp scripts/systemd/taosmd.service /etc/systemd/system/taosmd.service
+#     sudo systemctl daemon-reload
+#     sudo systemctl enable --now taosmd.service
+#
+# Configuration: edit /etc/default/taosmd to change host, port or data dir
+# without touching this unit. Defaults below bind localhost only and keep the
+# data dir inside the install tree, matching the controller's data layout.
+#
+# NOTE: TAOS_INSTALL_DIR / TAOS_PYTHON are install-time placeholders, the same
+# convention tinyagentos.service uses. This card ships the template + contract
+# only; wiring install-server.sh to substitute them (and to enable the unit) is
+# a later epic step, so until then copy the unit by hand and substitute the two
+# placeholders for your install tree.
+[Unit]
+Description=taOSmd shared memory + A2A bus service
+Documentation=https://github.com/jaylfc/taOS/blob/dev/docs/design/service-account-contract.md
+After=network.target qmd.service
+Wants=network.target
+
+[Service]
+Type=simple
+# Runs as the dedicated 'taos' system account created by install-server.sh
+# (useradd -r -M -s /usr/sbin/nologin). Not the installer's $USER.
+User=taos
+Group=taos
+WorkingDirectory=TAOS_INSTALL_DIR
+# Bind and port come from /etc/default/taosmd when present; the defaults below
+# keep the bus on localhost:7900 (the A2A bus port TAOS_BUS_PORT) so a fresh
+# install is not reachable from the network until the operator opts in.
+EnvironmentFile=-/etc/default/taosmd
+Environment=TAOSMD_HOST=127.0.0.1
+Environment=TAOSMD_PORT=7900
+Environment=TAOSMD_DATA_DIR=TAOS_INSTALL_DIR/data/taosmd
+# Launch via the module entrypoint so the service survives independent of the
+# console-script PATH (taosmd's own __main__ documents this for supervisors).
+ExecStart=TAOS_PYTHON -m taosmd serve --host ${TAOSMD_HOST} --port ${TAOSMD_PORT}
+Restart=always
+RestartSec=3
+# Slow boot on low-end ARM SBCs; the bus can be slow to open its SQLite index.
+TimeoutStartSec=120
+TimeoutStopSec=30
+PrivateTmp=yes
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
