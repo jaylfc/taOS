@@ -20,7 +20,7 @@ describe("BackendStatusProvider recovery wiring", () => {
     vi.restoreAllMocks();
   });
 
-  it("dispatches taos:backend-up, bumps recoveredAt, and never reloads when the backend recovers", async () => {
+  it("dispatches taos:backend-up, bumps recoveredAt, and reloads when the backend recovers", async () => {
     const fetchMock = vi.fn()
       .mockRejectedValueOnce(new TypeError("network"))
       .mockResolvedValue(new Response("{}", { status: 200, headers: { "X-Taos-Version": "1.0.0" } }));
@@ -45,14 +45,14 @@ describe("BackendStatusProvider recovery wiring", () => {
       // Next probe succeeds -> recovery.
       await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
       expect(handler).toHaveBeenCalledTimes(1);
-      expect(reload).not.toHaveBeenCalled();
+      expect(reload).toHaveBeenCalledTimes(1);
       expect(result.current.status).toBe("up");
       expect(result.current.recoveredAt).toBe(1);
 
       // Further healthy probes do not re-fire.
       await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
       expect(handler).toHaveBeenCalledTimes(1);
-      expect(reload).not.toHaveBeenCalled();
+      expect(reload).toHaveBeenCalledTimes(1);
       expect(result.current.recoveredAt).toBe(1);
     } finally {
       window.removeEventListener("taos:backend-up", handler);
@@ -95,13 +95,13 @@ describe("BackendStatusProvider recovery wiring", () => {
       expect(result.current.status).toBe("up");
       expect(result.current.recoveredAt).toBe(2);
       expect(handler).toHaveBeenCalledTimes(2);
-      expect(reload).not.toHaveBeenCalled();
+      expect(reload).toHaveBeenCalledTimes(2);
     } finally {
       window.removeEventListener("taos:backend-up", handler);
     }
   });
 
-  it("calls consumer loader exactly once on recovery and never reloads the page", async () => {
+  it("calls consumer loader exactly once on recovery and reloads the page", async () => {
     // This test simulates an app that loads data on mount and uses
     // useOnBackendRecovered to re-fetch when the backend recovers.
     const fetchMock = vi.fn()
@@ -130,6 +130,6 @@ describe("BackendStatusProvider recovery wiring", () => {
 
     // The loader should have been called exactly once due to recovery
     expect(load).toHaveBeenCalledTimes(1);
-    expect(reload).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
