@@ -1520,6 +1520,7 @@ _docker_apt_restore() {
 # held deps) leaves the host worse off than before the installer ran.
 _docker_restore_distro_pkgs() {
     local pkgs="$1"
+    local repo_pkgs_before="${2:-}"
     [[ -n "$pkgs" ]] || return 0
     log "restoring the distro Docker packages: $pkgs"
     # A docker-ce install that failed AFTER unpacking a Docker-repo package
@@ -1528,15 +1529,24 @@ _docker_restore_distro_pkgs() {
     # docker-buildx owns -- so reinstalling the distro packages on top of it
     # hits the file conflict and fails. Purge any leftover Docker-repo package
     # first so the restore below lands cleanly (CodeRabbit Major on #4814/#4815).
-    local _docker_leftover
+    # A Docker-repo package that was ALREADY installed before the fallback ran
+    # (e.g. a host carrying docker-ce + Debian docker-buildx) must NOT be
+    # purged -- that would remove a working engine -- so the purge list is the
+    # leftover packages minus the pre-fallback snapshot (round-2 CodeRabbit
+    # Major on #4814/#4815).
+    local _docker_leftover _docker_purge
     _docker_leftover="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
         | awk '$1 ~ /^i/{print $2}' \
-        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' | tr '\n' ' ' || true)"
-    if [[ -n "$_docker_leftover" ]]; then
-        log "purging leftover Docker-repo packages before restoring distro ones: $_docker_leftover"
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' || true)"
+    _docker_purge="$(comm -23 \
+        <(printf '%s\n' "$_docker_leftover" | sort -u) \
+        <(printf '%s\n' "$repo_pkgs_before" | tr ' ' '\n' | sort -u) \
+        | tr '\n' ' ')"
+    if [[ -n "$_docker_purge" ]]; then
+        log "purging leftover Docker-repo packages before restoring distro ones: $_docker_purge"
         # shellcheck disable=SC2086
-        sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" purge -y -qq $_docker_leftover \
-            || warn "could not purge $_docker_leftover -- the distro reinstall below may still conflict"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" purge -y -qq $_docker_purge \
+            || warn "could not purge $_docker_purge -- the distro reinstall below may still conflict"
     fi
     # shellcheck disable=SC2086
     if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq $pkgs; then
@@ -1657,6 +1667,13 @@ _apt_install_docker_official_repo() {
     local _docker_created_keyring=0
     local _docker_created_list=0
     local _docker_removed_pkgs=""
+    # Snapshot the Docker-repo packages installed BEFORE this fallback mutates
+    # anything, so the rollback purges only packages THIS run left behind and
+    # never a pre-existing engine (round-2 CodeRabbit Major on #4814/#4815).
+    local _docker_repo_pkgs_before=""
+    _docker_repo_pkgs_before="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' | tr '\n' ' ' || true)"
     if [[ -e "$_docker_keyring" ]]; then
         _docker_keyring_backup="$_docker_bak_dir/docker.asc"
         if ! sudo cp -a "$_docker_keyring" "$_docker_keyring_backup"; then
@@ -1723,7 +1740,7 @@ _apt_install_docker_official_repo() {
         warn "apt-get update failed after adding Docker's repo -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq \
@@ -1731,7 +1748,7 @@ _apt_install_docker_official_repo() {
         warn "apt install from Docker's repo failed -- see /var/log/apt/term.log -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     log "Docker Engine + Compose v2 plugin installed via Docker's official repo"

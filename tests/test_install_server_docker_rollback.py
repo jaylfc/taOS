@@ -1,213 +1,26 @@
-"""Regression tests for the Docker official-repo fallback in install-server.sh.
+"""Regression tests for the install-server.sh Docker rollback guarantees.
 
-The fallback (`_apt_install_docker_official_repo`, added for Debian/Armbian
-trixie — taOS#2) writes /etc/apt/keyrings/docker.asc and
-/etc/apt/sources.list.d/docker.list, then rolls the repo config back when
-`apt-get update` or `apt-get install` fails.
-
-The rollback originally tracked "did we successfully write this file", not
-"did this file exist beforehand", so a host that already carried a customised
-Docker repo (an internal mirror, a pinned suite, a corporate signing key) had
-that configuration OVERWRITTEN and then DELETED by the failure path. These
-tests run the real function against a fake apt root with stubbed
-sudo/curl/gpg/apt-get and assert the host is left exactly as it was found:
-
-* pre-existing docker.asc / docker.list are restored byte-for-byte on failure
-* files this invocation created are still deleted on failure
-* the success path leaves Docker's own repo config in place
-
-The fallback also removes the distro docker.io/containerd/runc to make room
-for docker-ce. The caller installs docker.io immediately before entering the
-fallback, so a failure after that removal used to leave the host with NO
-Docker at all -- strictly worse than before the installer ran. The package
-rollback is covered here too.
+A failed Docker official-repo fallback must leave the host exactly as it was
+found: pre-existing apt config restored byte-for-byte, files this invocation
+created deleted, and the distro Docker packages (docker.io/containerd/runc,
+plus Debian's docker-buildx on trixie) removed for docker-ce put back. A
+docker-ce install that failed AFTER unpacking a Docker-repo package must not
+leave that package behind to collide with the distro reinstall. The official-
+repo happy path is covered in test_install_server_docker_fallback.py.
 """
+
 import os
 import subprocess
-from pathlib import Path
 
 import pytest
 
-INSTALL_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "install-server.sh"
-
-PREEXISTING_KEY = "PRE-EXISTING-CORPORATE-DOCKER-KEY\n"
-PREEXISTING_LIST = "deb [signed-by=/etc/apt/keyrings/docker.asc] https://mirror.internal/docker bookworm stable\n"
-
-# The fingerprint the script pins for download.docker.com's signing key; the
-# gpg stub below must echo it or the function bails before touching apt.
-DOCKER_FP = "9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
-
-
-def _extract_func(name: str) -> str:
-    """Return the shell source text for a single function from install-server.sh.
-
-    Extracts from `name() {` up to and including the closing `}` on its own
-    line (standard bash function layout used throughout install-server.sh).
-    """
-    lines = INSTALL_SCRIPT.read_text().splitlines()
-    collecting = False
-    brace_depth = 0
-    collected: list[str] = []
-    for line in lines:
-        if not collecting:
-            if line.startswith(f"{name}()"):
-                collecting = True
-        if collecting:
-            collected.append(line)
-            brace_depth += line.count("{") - line.count("}")
-            if brace_depth <= 0 and len(collected) > 1:
-                break
-    return "\n".join(collected)
-
-
-# Stubs standing in for everything the fallback shells out to. `sudo` just
-# drops a leading VAR=value env prefix and exec's the rest unprivileged; the
-# /etc/apt prefix is redirected onto a temp root by _APT_ROOT_SUB below, so
-# the test exercises the real control flow without touching the host.
-_PREAMBLE = r"""
-set -euo pipefail
-log()  { printf '[log] %s\n' "$*" >&2; }
-warn() { printf '[warn] %s\n' "$*" >&2; }
-
-sudo() {
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            [A-Z_]*=*) shift; continue ;;
-        esac
-        break
-    done
-    "$@"
-}
-
-lsb_release() { echo "trixie"; }
-
-# `dpkg -l` output the fallback greps for ^ii to decide what to remove.
-# With DOCKER_BUILDX=1 the host also carries Debian's docker-buildx -- on
-# trixie `docker.io` -> `docker-cli` -> `Recommends: docker-buildx`, and
-# Debian's docker-buildx owns /usr/libexec/docker/cli-plugins/docker-buildx,
-# the SAME path Docker's docker-buildx-plugin installs (VM run 4, lead msg
-# 10096 item 2: dpkg "trying to overwrite ... which is also in package
-# docker-buildx", rollback, "Docker Compose v2 is unavailable").
-dpkg() {
-    [[ "$DISTRO_PKGS" == "1" ]] || return 0
-    printf 'ii  docker.io   20.10.25  amd64  Linux container runtime\n'
-    printf 'ii  containerd  1.6.20    amd64  daemon to control runC\n'
-    printf 'ii  runc        1.1.5     amd64  Open Container runtime\n'
-    if [[ "${DOCKER_BUILDX:-0}" == "1" ]]; then
-        printf 'ii  docker-buildx  0.13.1+ds1-2  amd64  Docker CLI plugin for extended build capabilities\n'
-    fi
-}
-
-curl() {
-    local out=""
-    while [[ $# -gt 0 ]]; do
-        [[ "$1" == "-o" ]] && { out="$2"; shift 2; continue; }
-        shift
-    done
-    printf 'DOCKER-COM-OFFICIAL-KEY\n' > "$out"
-}
-
-gpg() { printf 'fpr:::::::::%s:\n' "$DOCKER_FP"; }
-
-# Every apt-get invocation is journalled so the tests can assert that the
-# distro packages were removed and then put back. Only the docker-ce install
-# is failable -- a reinstall of docker.io must be able to succeed while the
-# docker-ce transaction that triggered the rollback fails.
-apt-get() {
-    printf '%s\n' "$*" >> "$APT_LOG"
-    for a in "$@"; do
-        case "$a" in
-            update)    return "$APT_UPDATE_RC" ;;
-            remove)    return 0 ;;
-            docker-ce) return "$APT_INSTALL_RC" ;;
-        esac
-    done
-    return 0
-}
-"""
-
-
-def _run_preexisting_docker_compose_path(tmp_path):
-    script = "\n".join([
-        "set -euo pipefail",
-        "log()  { printf '[log] %s\\n' \"$*\" >&2; }",
-        "warn() { printf '[warn] %s\\n' \"$*\" >&2; }",
-        "sudo() {",
-        "    while [[ $# -gt 0 ]]; do",
-        "        case \"$1\" in",
-        "            [A-Z_]*=*) shift; continue ;;",
-        "        esac",
-        "        break",
-        "    done",
-        "    \"$@\"",
-        "}",
-        "uname() { echo Linux; }",
-        "apt-cache() { return 1; }",
-        "apt-get() { return 0; }",
-        "systemctl() { return 0; }",
-        "compose_available=0",
-        "OFFICIAL_REPO_CALLED=0",
-        "docker() {",
-        "    case \"${1:-}\" in",
-        "        --version) echo 'Docker version 27.0.0' ;;",
-        "        info) return 0 ;;",
-        "        compose)",
-        "            if [[ \"${2:-}\" == version && \"$compose_available\" == 1 ]]; then",
-        "                echo 'Docker Compose version v2.30.0'",
-        "                return 0",
-        "            fi",
-        "            echo \"docker: 'compose' is not a docker command\" >&2",
-        "            return 1",
-        "            ;;",
-        "    esac",
-        "}",
-        "_docker_running() { sudo docker info; }",
-        _extract_func("_apt_install_compose"),
-        _extract_func("_install_compose_v2"),
-        _extract_func("ensure_docker_for_apps"),
-        "_apt_install_docker_official_repo() {",
-        "    OFFICIAL_REPO_CALLED=1",
-        "    compose_available=1",
-        "}",
-        "ensure_rc=0",
-        "ensure_docker_for_apps || ensure_rc=$?",
-        "compose_rc=0",
-        "docker compose version >/dev/null 2>&1 || compose_rc=$?",
-        "printf 'ensure_rc=%s official_repo_called=%s compose_rc=%s\\n' \\",
-        "    \"$ensure_rc\" \"$OFFICIAL_REPO_CALLED\" \"$compose_rc\"",
-    ])
-    proc = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "USER": "root", "SUDO_USER": "root", "arch": "aarch64"},
-        timeout=30,
-    )
-    assert "ensure_rc=" in proc.stdout, (
-        f"ensure_docker_for_apps never completed.\nstdout={proc.stdout}\nstderr={proc.stderr}"
-    )
-    values = dict(
-        item.split("=", 1)
-        for item in proc.stdout.strip().split()
-        if "=" in item
-    )
-    return proc, {key: int(value) for key, value in values.items()}
-
-
-@pytest.mark.skipif(os.name != "posix", reason="bash-only test")
-def test_bookworm_arm64_preexisting_docker_gets_compose_from_official_repo(tmp_path):
-    proc, values = _run_preexisting_docker_compose_path(tmp_path)
-
-    assert proc.returncode == 0, f"wrapper failed: {proc.stderr}"
-    assert values["ensure_rc"] == 0, f"installer Docker setup failed: {proc.stderr}"
-    assert values["official_repo_called"] == 1, (
-        "a pre-existing Docker install with no distro Compose package must use "
-        f"Docker's official repo fallback; stdout={proc.stdout!r} stderr={proc.stderr!r}"
-    )
-    assert values["compose_rc"] == 0, (
-        "bookworm ARM64-shaped path left 'docker compose' unavailable; "
-        f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
-    )
+from install_server_docker_harness import (
+    DOCKER_FP,
+    PREEXISTING_KEY,
+    PREEXISTING_LIST,
+    _PREAMBLE,
+    _extract_func,
+)
 
 
 def _run_fallback(
@@ -238,7 +51,7 @@ def _run_fallback(
         listfile.write_text(PREEXISTING_LIST)
 
     # The fallback hardcodes absolute /etc/apt paths (correct in production,
-    # untestable in place — `[[ -e ]]` is a builtin, so a sudo stub cannot
+    # untestable in place - `[[ -e ]]` is a builtin, so a sudo stub cannot
     # redirect it). Rebase that one prefix onto the temp root; every branch,
     # backup and restore below is the script's own code, unmodified.
     apt_log = tmp_path / "apt.log"
@@ -483,15 +296,20 @@ class TestRestorePurgesLeftoverDockerRepoPkgs:
     """
 
     @staticmethod
-    def _restore_script(tmp_path, dpkg_body):
-        """Run the real _docker_restore_distro_pkgs against a stubbed dpkg."""
+    def _restore_script(tmp_path, dpkg_body, before=""):
+        """Run the real _docker_restore_distro_pkgs against a stubbed dpkg.
+
+        `before` is the snapshot of Docker-repo packages installed BEFORE the
+        fallback mutated anything; the restore must purge (leftover minus
+        before). Empty by default, which keeps the pre-round-2 callers valid.
+        """
         apt_log = tmp_path / "apt.log"
         apt_log.touch()
         script = "\n".join([
             _PREAMBLE,
             dpkg_body,
             _extract_func("_docker_restore_distro_pkgs"),
-            '_docker_restore_distro_pkgs "docker.io containerd runc docker-buildx"',
+            f'_docker_restore_distro_pkgs "docker.io containerd runc docker-buildx" "{before}"',
         ])
         env = os.environ.copy()
         env["APT_LOG"] = str(apt_log)
@@ -499,6 +317,18 @@ class TestRestorePurgesLeftoverDockerRepoPkgs:
             ["bash", "-c", script], capture_output=True, text=True, env=env, timeout=30
         )
         return proc, apt_log.read_text().splitlines()
+
+    @staticmethod
+    def _purged_pkgs(apt):
+        """Exact package tokens passed to any `apt-get purge` in the log."""
+        pkgs = []
+        for ln in apt:
+            parts = ln.split()
+            if "purge" not in parts:
+                continue
+            idx = parts.index("purge")
+            pkgs.extend(t for t in parts[idx + 1:] if not t.startswith("-"))
+        return pkgs
 
     def test_leftover_plugin_purged_before_distro_restore(self, tmp_path):
         """Plugin unpacked by a failed install is purged before the distro reinstall."""
@@ -540,3 +370,32 @@ class TestRestorePurgesLeftoverDockerRepoPkgs:
             if " install " in f" {ln} " and "docker-buildx" in ln and "docker-ce" not in ln
         ]
         assert installs, f"the distro packages were still not reinstalled; apt={apt}"
+
+    def test_preexisting_docker_ce_not_purged_but_new_plugin_is(self, tmp_path):
+        """A Docker-repo package installed BEFORE the fallback must survive.
+
+        A host can already carry docker-ce (plus Debian's docker-buildx) with
+        no compose/buildx plugins; the fallback runs to add Compose. If the
+        docker-ce install then fails, the rollback must NOT purge the
+        pre-existing docker-ce -- that would remove a working engine. It must
+        still purge a docker-buildx-plugin the failed install unpacked. The
+        purge list is therefore (leftover Docker-repo packages) minus (a
+        snapshot taken before the fallback mutated anything) (round-2 CodeRabbit
+        Major on #4814/#4815).
+        """
+        dpkg_body = (
+            "dpkg() {\n"
+            "    printf 'ii  docker-ce             27.0.0  amd64  Docker Engine (pre-existing)\\n'\n"
+            "    printf 'iU  docker-buildx-plugin  27.0.0  amd64  Docker Buildx plugin (newly unpacked)\\n'\n"
+            "}\n"
+        )
+        proc, apt = self._restore_script(tmp_path, dpkg_body, before="docker-ce")
+        purged = self._purged_pkgs(apt)
+        assert "docker-buildx-plugin" in purged, (
+            "the newly unpacked docker-buildx-plugin was not purged; "
+            f"apt={apt}\nstderr={proc.stderr}"
+        )
+        assert "docker-ce" not in purged, (
+            "a pre-existing docker-ce was purged -- the rollback removed a "
+            f"working engine; purged={purged}\nstderr={proc.stderr}"
+        )
