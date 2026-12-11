@@ -1155,14 +1155,23 @@ runtime_available() {
 
 resolve_container_runtime() {
     local requested="${TAOS_CONTAINER_RUNTIME:-}"
+    # Record whether the choice was EXPLICITLY pinned by the user (--runtime flag
+    # or a TAOS_CONTAINER_RUNTIME env set for unattended installs). The default
+    # (no flag, no env) is NOT pinned, so the post-install verify warns and
+    # continues instead of dying (lead msg 10590). Read the env BEFORE resolve
+    # exports it below, so a second call can't false-positive.
+    local pinned=0
+    [[ -n "$requested" ]] && pinned=1
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --runtime)
                 requested="${2:-}"
+                pinned=1
                 shift 2
                 ;;
             --runtime=*)
                 requested="${1#--runtime=}"
+                pinned=1
                 shift
                 ;;
             *)
@@ -1184,20 +1193,32 @@ resolve_container_runtime() {
     # installed YET -- ensure_container_runtime installs it below. The capability
     # check runs AFTER the install attempt, in verify_container_runtime_available,
     # so a fresh host with no flag resolves lxc, gets incus installed, and only
-    # dies if incus is STILL absent after the install (lead msg 10587).
+    # dies if incus is STILL absent (lead msg 10587).
     # Echo the resolved runtime to stdout for callers/tests, export it for the
     # controller, and persist it for the systemd unit (read by the caller).
     echo "$requested"
     export TAOS_CONTAINER_RUNTIME="$requested"
     RESOLVED_CONTAINER_RUNTIME="$requested"
-    log "container runtime: $requested (--runtime $requested; capability check deferred to post-install)"
+    export RUNTIME_PINNED="$pinned"
+    log "container runtime: $requested (--runtime $requested; pinned=$pinned; capability check deferred to post-install)"
 }
 
 # Verify the chosen runtime is actually present AFTER the install attempt.
 # Called by the main flow after ensure_container_runtime has tried to install
-# the chosen runtime. Dies with a clear capability error naming the runtime and
-# the missing CLI only if it is STILL absent -- never a silent fallthrough.
+# the chosen runtime.
+#
+# Die ONLY when the runtime was EXPLICITLY pinned (--runtime flag or
+# TAOS_CONTAINER_RUNTIME env set by the user). With no pin (default lxc), a
+# runtime still absent after install WARNS and CONTINUES -- container setup is
+# optional on hosts like WSL/minimal VMs, and the pre-flag behaviour must be
+# preserved (lead msg 10590). Darwin skips the check entirely: ensure_
+# container_runtime returns 0 there (Apple Containerization, no incus), so a
+# capability check would break every Mac install.
 verify_container_runtime_available() {
+    if [[ "${os_name:-}" == "Darwin" ]]; then
+        log "container runtime: macOS - skipping the post-install capability check (Apple Containerization framework)"
+        return 0
+    fi
     local requested="${RESOLVED_CONTAINER_RUNTIME:-lxc}"
     if runtime_available "$requested"; then
         log "container runtime '$requested' available after install"
@@ -1209,7 +1230,11 @@ verify_container_runtime_available() {
         docker) probe="docker" ;;
         *)      probe="$requested" ;;
     esac
-    die "container runtime '$requested' is unavailable on this host: the '$probe' command was not found on PATH even after the install attempt. Install it (e.g. 'sudo apt install incus' for lxc, or 'sudo apt install docker.io' for docker) or pick another runtime with --runtime (lxc|docker)."
+    if [[ "${RUNTIME_PINNED:-0}" == "1" ]]; then
+        die "container runtime '$requested' is unavailable on this host: the '$probe' command was not found on PATH even after the install attempt. Install it (e.g. 'sudo apt install incus' for lxc, or 'sudo apt install docker.io' for docker) or pick another runtime with --runtime (lxc|docker)."
+    fi
+    warn "container runtime '$requested' is unavailable on this host (the '$probe' command was not found after the install attempt) - continuing; agent containers may be unavailable. Pass --runtime to pin a runtime you have installed."
+    return 0
 }
 
 ensure_container_runtime() {
@@ -2011,11 +2036,13 @@ resolve_container_runtime "$@" || die "container runtime resolution failed"
 # fail under set -e), warn and continue rather than aborting the whole install.
 ensure_container_runtime || warn "container runtime setup did not complete -- agent containers may be unavailable; continuing"
 
-# Capability check AFTER the install attempt (lead msg 10587): the chosen
-# runtime is installed by ensure_container_runtime above; die with a clear
-# capability error only if it is STILL absent. A fresh host with no flag gets
-# incus installed here and passes; only a genuinely broken install dies.
-verify_container_runtime_available || die "container runtime unavailable after install"
+# Capability check AFTER the install attempt (lead msg 10587/10590): the chosen
+# runtime is installed by ensure_container_runtime above. verify_
+# container_runtime_available dies with a clear capability error ONLY when the
+# runtime was explicitly pinned and is STILL absent; with no pin (default) it
+# warns and continues, and it skips entirely on Darwin. A fresh host with no
+# flag gets incus installed here and passes.
+verify_container_runtime_available
 
 ensure_docker_for_apps || warn "Docker setup did not complete -- Store Docker apps will be unavailable; continuing"
 
