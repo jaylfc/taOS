@@ -313,7 +313,7 @@
   "tests/worker/test_pairing.py": 619,
   "tinyagentos/adapters/acp_adapter.py": 504,
   "tinyagentos/agent_loop.py": 514,
-  "tinyagentos/agent_registry_store.py": 1879,
+  "tinyagentos/agent_registry_store.py": 1891,
   "tinyagentos/agent_token_auth.py": 570,
   "tinyagentos/app.py": 2666,
   "tinyagentos/auth.py": 1708,
