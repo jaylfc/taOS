@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS cluster_workers (
     degraded_reason     TEXT,
     free_vram_mb        INTEGER,
     used_vram_mb        INTEGER,
-    kind                TEXT NOT NULL DEFAULT 'worker'
+    kind                TEXT NOT NULL DEFAULT 'worker',
+    sync_set            INTEGER NOT NULL DEFAULT 0  -- 1=member (desktop), 0=non-member (headless)
 );
 
 -- Controller generation table for split-brain protection (Fix 2).
@@ -118,7 +119,7 @@ class WorkerRegistryStore(BaseStore):
                 worker_url, signing_key, tls_cert_provider,
                 host_lan_ip, storage_cap_bytes, storage_used_bytes,
                 bytes_deduped_total, worker_lxc_image_version,
-                degraded, degraded_reason, free_vram_mb, used_vram_mb, kind
+                degraded, degraded_reason, free_vram_mb, used_vram_mb, kind, sync_set
             ) VALUES (
                 :name, :url, :hardware, :backends, :models, :available_models,
                 :capabilities, :status, :last_heartbeat, :registered_at, :load,
@@ -128,7 +129,7 @@ class WorkerRegistryStore(BaseStore):
                 :worker_url, :signing_key, :tls_cert_provider,
                 :host_lan_ip, :storage_cap_bytes, :storage_used_bytes,
                 :bytes_deduped_total, :worker_lxc_image_version,
-                :degraded, :degraded_reason, :free_vram_mb, :used_vram_mb, :kind
+                :degraded, :degraded_reason, :free_vram_mb, :used_vram_mb, :kind, :sync_set
             )
             ON CONFLICT(name) DO UPDATE SET
                 url              = excluded.url,
@@ -160,13 +161,14 @@ class WorkerRegistryStore(BaseStore):
                 degraded_reason  = excluded.degraded_reason,
                 free_vram_mb     = excluded.free_vram_mb,
                 used_vram_mb     = excluded.used_vram_mb,
-                kind             = excluded.kind
+                kind             = excluded.kind,
+                sync_set         = excluded.sync_set
             """,
             # A caller that predates the device kind (the ClusterManager
             # persistence path, older snapshots) sends no "kind"; it is an
             # ordinary worker, the same default the column migration uses.
             # Binding :kind without it raised and stopped workers persisting.
-            {**info, "kind": info.get("kind") or "worker"},
+            {**info, "kind": info.get("kind") or "worker", "sync_set": 1 if info.get("kind") == "desktop" else 0},
         )
         await self._db.commit()
 

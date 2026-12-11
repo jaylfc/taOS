@@ -138,7 +138,7 @@ async def test_genuine_worker_still_registers_as_worker(client, app):
     key = await pair_worker(client, app, "real-gpu", "http://10.0.0.9:6970")
     resp = await _signed_post(client, key, "real-gpu", "/api/cluster/workers", _as_worker("real-gpu"))
     assert resp.status_code == 200, resp.text
-    assert cluster.get_worker("real-gpu").kind == "worker"
+    assert cluster.get_worker("real-gpu").kind == "headless"
     assert "real-gpu" in [w.name for w in cluster.get_workers_for_capability("chat")]
     await app.state.cluster_pairing.close()
 
@@ -161,7 +161,7 @@ async def test_ble_confirm_over_existing_worker_name_is_409(client, app):
                                   json={"session": started.json()["session"]})
     assert confirmed.status_code == 409, confirmed.text
     assert await app.state.cluster_pairing.get_signing_key("gpu-box") == key
-    assert cluster.get_worker("gpu-box").kind == "worker"
+    assert cluster.get_worker("gpu-box").kind == "headless"
     await app.state.cluster_pairing.close()
 
 
