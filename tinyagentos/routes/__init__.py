@@ -234,6 +234,9 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.user_personas', _csrf)
     _mount(app, 'tinyagentos.routes.settings', _csrf)
 
+    from tinyagentos.routes.storage import router as storage_router
+    app.include_router(storage_router, dependencies=_csrf)
+
     # Settings -> Lock screen. NOT on the settings router: that one is admin-
     # only, and every signed-in user owns their own unlock method.
     _mount(app, 'tinyagentos.routes.lock_settings', _csrf)
