@@ -1468,6 +1468,13 @@ rule as `require_agent_owner_or_admin`) or hold an accepted share for
 it; listing returns only the caller's own sessions (an admin's list
 also includes the legacy `user`-membered sessions they own).
 
+## Library watched folder (taOS #128)
+
+The watched-folder ingestor (`tinyagentos/library_watcher.py`, `tinyagentos/routes/library_watcher_config.py`) monitors a configured folder and feeds new or changed files into the existing Library pipeline (`create_item` + `run_pipeline`) with no explicit `/api/library/ingest` call. Config lives at `<library dir>/watcher_config.json`; the watcher starts on app lifespan and degrades silently when unconfigured.
+
+- `GET /api/library/watched-folder`: returns `{"watched_dir": "..."}` (empty string when unset).
+- `PUT /api/library/watched-folder`: admin-only (`require_admin`); sets the watched folder (`{"watched_dir": "<path>"}`) and retargets the live watcher when one is running.
+
 ## Share destinations (device bearer)
 
 `GET /api/share/destinations` lets a paired device DISCOVER share destinations. It is
