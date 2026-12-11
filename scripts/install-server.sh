@@ -1224,8 +1224,34 @@ _docker_apt_restore() {
 # held deps) leaves the host worse off than before the installer ran.
 _docker_restore_distro_pkgs() {
     local pkgs="$1"
+    local repo_pkgs_before="${2:-}"
     [[ -n "$pkgs" ]] || return 0
     log "restoring the distro Docker packages: $pkgs"
+    # A docker-ce install that failed AFTER unpacking a Docker-repo package
+    # can leave that package installed (e.g. docker-buildx-plugin). It owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the same file Debian's
+    # docker-buildx owns -- so reinstalling the distro packages on top of it
+    # hits the file conflict and fails. Purge any leftover Docker-repo package
+    # first so the restore below lands cleanly (CodeRabbit Major on #4814/#4815).
+    # A Docker-repo package that was ALREADY installed before the fallback ran
+    # (e.g. a host carrying docker-ce + Debian docker-buildx) must NOT be
+    # purged -- that would remove a working engine -- so the purge list is the
+    # leftover packages minus the pre-fallback snapshot (round-2 CodeRabbit
+    # Major on #4814/#4815).
+    local _docker_leftover _docker_purge
+    _docker_leftover="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' || true)"
+    _docker_purge="$(comm -23 \
+        <(printf '%s\n' "$_docker_leftover" | sort -u) \
+        <(printf '%s\n' "$repo_pkgs_before" | tr ' ' '\n' | sort -u) \
+        | tr '\n' ' ')"
+    if [[ -n "$_docker_purge" ]]; then
+        log "purging leftover Docker-repo packages before restoring distro ones: $_docker_purge"
+        # shellcheck disable=SC2086
+        sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq $_docker_purge \
+            || warn "could not purge $_docker_purge -- the distro reinstall below may still conflict"
+    fi
     # shellcheck disable=SC2086
     if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $pkgs; then
         return 0
@@ -1341,6 +1367,13 @@ _apt_install_docker_official_repo() {
     local _docker_created_keyring=0
     local _docker_created_list=0
     local _docker_removed_pkgs=""
+    # Snapshot the Docker-repo packages installed BEFORE this fallback mutates
+    # anything, so the rollback purges only packages THIS run left behind and
+    # never a pre-existing engine (round-2 CodeRabbit Major on #4814/#4815).
+    local _docker_repo_pkgs_before=""
+    _docker_repo_pkgs_before="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' | tr '\n' ' ' || true)"
     if [[ -e "$_docker_keyring" ]]; then
         _docker_keyring_backup="$_docker_bak_dir/docker.asc"
         if ! sudo cp -a "$_docker_keyring" "$_docker_keyring_backup"; then
@@ -1380,15 +1413,22 @@ _apt_install_docker_official_repo() {
     # containerd} and /usr/sbin/containerd, so installing them together
     # leaves dpkg half-configured. Match Docker's official upgrade
     # guide: remove the distro packages before installing docker-ce.
-    # Record WHICH of the trio are actually installed before removing them, so
+    # Debian's docker-buildx is in the list too: on trixie docker.io ->
+    # docker-cli Recommends docker-buildx, and Debian's docker-buildx owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the SAME path Docker's
+    # docker-buildx-plugin installs. Leaving it in place made apt hit "trying
+    # to overwrite ... which is also in package docker-buildx", roll back, and
+    # end with "Docker Compose v2 is unavailable" + an unreachable daemon
+    # (VM run 4, lead msg 10096 item 2).
+    # Record WHICH of these are actually installed before removing them, so
     # the failure paths below can put them back. The caller installs docker.io
     # moments before entering this fallback (trixie ships docker.io -- only the
     # compose plugin is missing, which is why we are here at all), so removing
     # them and then failing left the host with NO Docker at all: strictly worse
     # than before the installer ran.
-    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc 2>/dev/null \
+    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc docker-buildx 2>/dev/null \
         | awk '/^ii/{print $2}' \
-        | grep -E '^(docker\.io|containerd|runc)$' | tr '\n' ' ' || true)"
+        | grep -E '^(docker\.io|containerd|runc|docker-buildx)$' | tr '\n' ' ' || true)"
     if [[ -n "$_docker_removed_pkgs" ]]; then
         log "removing distro packages before installing docker-ce: $_docker_removed_pkgs"
         # shellcheck disable=SC2086
@@ -1400,7 +1440,7 @@ _apt_install_docker_official_repo() {
         warn "apt-get update failed after adding Docker's repo -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     if ! sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
@@ -1408,7 +1448,7 @@ _apt_install_docker_official_repo() {
         warn "apt install from Docker's repo failed -- see /var/log/apt/term.log -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     log "Docker Engine + Compose v2 plugin installed via Docker's official repo"
