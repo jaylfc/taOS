@@ -467,3 +467,76 @@ class TestTrixieBuildxOverwrite:
         assert removals and not any("docker-buildx" in ln for ln in removals), (
             f"no docker-buildx on the host, so it must not be removed; removals={removals}"
         )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bash-only test")
+class TestRestorePurgesLeftoverDockerRepoPkgs:
+    """A failed docker-ce install can leave Docker-repo packages unpacked.
+
+    docker-buildx-plugin owns /usr/libexec/docker/cli-plugins/docker-buildx --
+    the SAME file Debian's docker-buildx owns (VM run 4, lead msg 10096 item 2).
+    If the docker-ce install unpacked the plugin and THEN failed, the rollback's
+    reinstall of the recorded distro packages (docker.io/containerd/runc/
+    docker-buildx) hits that file conflict and fails too, leaving the host with
+    no working buildx. The restore must purge any leftover Docker-repo package
+    BEFORE reinstalling the distro ones (CodeRabbit Major on #4814/#4815).
+    """
+
+    @staticmethod
+    def _restore_script(tmp_path, dpkg_body):
+        """Run the real _docker_restore_distro_pkgs against a stubbed dpkg."""
+        apt_log = tmp_path / "apt.log"
+        apt_log.touch()
+        script = "\n".join([
+            _PREAMBLE,
+            dpkg_body,
+            _extract_func("_docker_restore_distro_pkgs"),
+            '_docker_restore_distro_pkgs "docker.io containerd runc docker-buildx"',
+        ])
+        env = os.environ.copy()
+        env["APT_LOG"] = str(apt_log)
+        proc = subprocess.run(
+            ["bash", "-c", script], capture_output=True, text=True, env=env, timeout=30
+        )
+        return proc, apt_log.read_text().splitlines()
+
+    def test_leftover_plugin_purged_before_distro_restore(self, tmp_path):
+        """Plugin unpacked by a failed install is purged before the distro reinstall."""
+        dpkg_body = (
+            "dpkg() {\n"
+            "    printf 'iU  docker-buildx-plugin  27.0.0  amd64  Docker Buildx plugin\\n'\n"
+            "}"
+        )
+        proc, apt = self._restore_script(tmp_path, dpkg_body)
+        purges = [
+            ln for ln in apt
+            if " purge " in f" {ln} " and "docker-buildx-plugin" in ln
+        ]
+        assert purges, (
+            "a leftover docker-buildx-plugin was not purged before restoring the "
+            f"distro packages -- the reinstall would hit the file conflict. apt={apt}"
+        )
+        installs = [
+            ln for ln in apt
+            if " install " in f" {ln} " and "docker-buildx" in ln and "docker-ce" not in ln
+        ]
+        assert installs, (
+            f"the distro docker-buildx was not reinstalled; apt={apt}\nstderr={proc.stderr}"
+        )
+        assert apt.index(purges[0]) < apt.index(installs[-1]), (
+            f"the purge did not precede the distro reinstall; apt={apt}"
+        )
+
+    def test_no_purge_when_no_docker_repo_package_present(self, tmp_path):
+        """A clean failure (no plugin unpacked) does not purge anything."""
+        dpkg_body = "dpkg() { return 0; }"
+        proc, apt = self._restore_script(tmp_path, dpkg_body)
+        purges = [ln for ln in apt if " purge " in f" {ln} "]
+        assert not purges, (
+            f"no Docker-repo package was present, so nothing should be purged; apt={apt}"
+        )
+        installs = [
+            ln for ln in apt
+            if " install " in f" {ln} " and "docker-buildx" in ln and "docker-ce" not in ln
+        ]
+        assert installs, f"the distro packages were still not reinstalled; apt={apt}"
