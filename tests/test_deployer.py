@@ -3,7 +3,14 @@ from pathlib import Path
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from tinyagentos.deployer import deploy_agent, undeploy_agent, DeployRequest, _splice_taosmd_block, AGENTS_MD_PATHS
+from tinyagentos.deployer import (
+    deploy_agent,
+    undeploy_agent,
+    DeployRequest,
+    _splice_taosmd_block,
+    _idmap_subid_range_ok,
+    AGENTS_MD_PATHS,
+)
 
 
 def _req(**overrides) -> DeployRequest:

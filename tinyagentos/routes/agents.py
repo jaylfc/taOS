@@ -1156,6 +1156,8 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                     taos_host=deploy_taos_host,
                     memory_mode=body.memory_mode,
                     agent_token=agent_jwt,
+                    hermes_tag=new_agent.get("framework_version_tag"),
+                    hermes_commit=new_agent.get("framework_version_sha"),
                     registry_canonical_id=canonical_id,
                 ))
                 agent = find_agent(config, body.name)
