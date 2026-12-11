@@ -109,6 +109,14 @@ export function MusicStudioApp({ windowId: _windowId }: { windowId: string }) {
     );
   }, []);
 
+  const handleImport = useCallback(
+    (track: ComposedTrack) => {
+      engine.importComposedTrack(track.prompt, track.url);
+      setView("studio");
+    },
+    [engine],
+  );
+
   const handleSave = useCallback(async () => {
     setSaving(true);
     setSaveStatus("idle");
@@ -217,6 +225,7 @@ export function MusicStudioApp({ windowId: _windowId }: { windowId: string }) {
               needsBackend={needsBackend}
               onGenerate={runCompose}
               onOpenStore={openStore}
+              onImport={handleImport}
             />
           )}
           {view === "sounds" && <SoundsView engine={engine} />}
