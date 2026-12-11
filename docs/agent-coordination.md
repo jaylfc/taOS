@@ -1068,6 +1068,26 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
   An already delivered phone push or desktop toast cannot be withdrawn (no
   recall path exists yet).
+- **Decision action log, delayed commit, and Undo/Revoke.** Every human
+  approval of a grant-bearing decision is written to the append-only action log
+  (`tinyagentos/decisions/action_log.py`, table `decision_action_log`): who
+  approved, when, the device, the decision_id, the risk_tier, and the exact
+  grants/tokens/members/links created. Raw token secrets are never stored; each
+  entry maps to its inverse operation (execution/shell/delegation/app-grant
+  revocation, invite revocation) so the grant can be rolled back.
+  `GET /api/decisions/{id}/action-log` returns a decision's entries (owner
+  session or admin only; agent and device bearers get 403).
+  High-risk approvals (agent auth, scope grants, shell or execution gates) are
+  committed on a 10-second delay that matches the toast Undo window, so Undo
+  within 10s cancels the commit before any agent can exercise the grant.
+  Low-risk approvals commit immediately and Undo runs the inverse.
+  `POST /api/decisions/{id}/undo` and `POST /api/decisions/{id}/revoke` move an
+  answered decision to the terminal `reverted` state (only via the action-log
+  path), append an audit note, run the inverse when the grant was committed, and
+  report `already_exercised` so the owner knows immediately if anything ran.
+  Both are owner-session-only: agent and device bearers get 403. A decision
+  declared `reversible: false` with an `irreversible_reason` returns 409 on
+  undo or revoke.
 - **observatory_control**: the Observatory fleet dials.
   `GET|POST /api/observatory/pause`, `GET|POST /api/observatory/throttle`,
   `GET|POST /api/observatory/approval-mode`, `GET /api/observatory/fleet`,
