@@ -106,7 +106,9 @@
         },
         "wait_for_mounts": {
           "type": "array",
-          "items": {"type": "string"},
+          "items": {
+            "type": "string"
+          },
           "description": "List of host mount paths that must exist before the container service starts. A start hook waits for these paths."
         },
         "service_name": {
@@ -115,7 +117,9 @@
         },
         "ports": {
           "type": "array",
-          "items": {"type": "integer"},
+          "items": {
+            "type": "integer"
+          },
           "description": "Container ports to publish via incus proxy devices."
         },
         "ui_port": {
@@ -134,6 +138,33 @@
         "gitea_version": {
           "type": "string",
           "description": "Gitea version for Gitea-specific LXC installs."
+        },
+        "mounts": {
+          "type": "array",
+          "description": "Container bind mounts declared by name and container path. Host paths are supplied per install; manifest carries no host paths.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Mount name used to look up the per-install host path."
+              },
+              "path": {
+                "type": "string",
+                "description": "Absolute path inside the container."
+              },
+              "readonly": {
+                "type": "boolean",
+                "description": "Mount read-only when true.",
+                "default": false
+              }
+            },
+            "required": [
+              "name",
+              "path"
+            ],
+            "additionalProperties": true
+          }
         }
       },
       "additionalProperties": true

@@ -197,6 +197,8 @@ class LXCInstaller(AppInstaller):
         restore_tarball: str | None = None,
         target_remote: str | None = None,
         gpu_pci_addresses: list[str] | None = None,
+        host_mounts: dict[str, str] | None = None,
+        host_uid: int | None = None,
     ) -> dict:
         """Install app_id into a new LXC container.
 
@@ -218,6 +220,13 @@ class LXCInstaller(AppInstaller):
             - ui_port: container port for UI (used for proxy)
             - ui_path: UI path for proxy
             - state_paths: list of container paths to create for state
+            - mounts: list of mount declarations with name, path, readonly
+            - host_mounts:
+              Per-install mapping of mount name to host path. Required when the
+              manifest declares mounts.
+            - host_uid:
+              Host UID for id mapping so non-root container services can read
+              host-owned files.
         admin_password:
             Password for the initial service admin account. Required for Gitea
             installs unless restore_tarball is set.
@@ -317,6 +326,8 @@ class LXCInstaller(AppInstaller):
         ui_port = install_config.get("ui_port")
         ui_path = install_config.get("ui_path", "/")
         state_paths = install_config.get("state_paths", [])
+        mounts = install_config.get("mounts", [])
+        host_mounts = install_config.get("host_mounts")
 
         # If GPU is requested, validate nvidia-container-toolkit and driver
         if gpu_pci_addresses:
@@ -337,6 +348,9 @@ class LXCInstaller(AppInstaller):
             image=image,
             memory_limit=memory_limit,
             cpu_limit=cpu_limit,
+            mounts=mounts,
+            host_mounts=host_mounts,
+            host_uid=host_uid,
             devices=gpu_devices,
         )
         if not result.get("success"):

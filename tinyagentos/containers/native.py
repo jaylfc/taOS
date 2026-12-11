@@ -305,7 +305,7 @@ class NativeBackend(ContainerBackend):
         image: str = "images:debian/bookworm",
         memory_limit: str | None = None,
         cpu_limit: int | None = None,
-        mounts: list[tuple[str, str]] | None = None,
+        mounts: list[tuple[str, str] | dict] | None = None,
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
