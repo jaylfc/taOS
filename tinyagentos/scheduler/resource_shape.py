@@ -14,6 +14,7 @@ Usage::
     shape = make_rk3588_npu_shape()
     # shape.cores == [0, 1, 2]
     # shape.has_cores() == True
+    # shape.runtime_label == "ez_rknn_async"
 
     shape = make_cuda_shape(gpu_count=2)
     # shape.gpu_ids == [0, 1]
@@ -27,6 +28,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional
+
+#: Runtime identity label the RK3588 NPU backend advertises (#61): the
+#: async ez_rknn runtime. Shared with backend_catalog.py so the catalog
+#: entry and the shape report the same identity.
+RKNN_ASYNC_RUNTIME_LABEL = "ez_rknn_async"
 
 
 @dataclass
@@ -44,12 +50,16 @@ class BackendResourceShape:
             backends (llama-cpp/cuda, vllm). None for other backends.
         memory_mb: total memory budget in MB for this backend on the
             device. None means unconstrained or unknown.
+        runtime_label: runtime identity label the backend advertises,
+            e.g. "ez_rknn_async" for the RK3588 NPU. None for backends
+            that carry no runtime label (#61).
     """
 
     backend_type: str
     cores: Optional[list[int]] = None         # [0, 1, 2] for RK3588 NPU
     gpu_ids: Optional[list[int]] = None       # [0, 1, ...] for CUDA
     memory_mb: Optional[int] = None           # total budget if known
+    runtime_label: Optional[str] = None       # "ez_rknn_async" for RK3588 NPU
 
     def has_cores(self) -> bool:
         """True when the backend exposes discrete NPU cores."""
@@ -69,6 +79,7 @@ class BackendResourceShape:
             "cores": self.cores,
             "gpu_ids": self.gpu_ids,
             "memory_mb": self.memory_mb,
+            "runtime_label": self.runtime_label,
         }
 
 
@@ -81,13 +92,14 @@ def make_rk3588_npu_shape(memory_mb: Optional[int] = None) -> BackendResourceSha
 
     Three physical compute cores (0, 1, 2). Tensor-parallel mode
     ('tp_mode') is chosen at load time and cannot be changed while the
-    model is resident.
+    model is resident. Carries the ez_rknn_async runtime label (#61).
     """
     return BackendResourceShape(
         backend_type="rkllama",
         cores=[0, 1, 2],
         gpu_ids=None,
         memory_mb=memory_mb,
+        runtime_label=RKNN_ASYNC_RUNTIME_LABEL,
     )
 
 

@@ -22,7 +22,11 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
 
 from tinyagentos.scheduler.loaded_model import parse_ttl_seconds
-from tinyagentos.scheduler.resource_shape import BackendResourceShape, get_default_shape
+from tinyagentos.scheduler.resource_shape import (
+    RKNN_ASYNC_RUNTIME_LABEL,
+    BackendResourceShape,
+    get_default_shape,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +63,20 @@ BACKEND_CAPABILITIES: dict[str, set[str]] = {
     "kokoro": {"tts"},
     "moss": {"tts"},
 }
+
+# Runtime identity labels per backend type (#61). Separate from
+# BACKEND_CAPABILITIES: those are protocol contracts for what a type can
+# serve, while this names the runtime the type executes on. The RKNN NPU
+# backend advertises its async runtime (ez_rknn_async) so the scheduler
+# and the catalog can report an async NPU runtime identity.
+BACKEND_RUNTIME_LABELS: dict[str, str] = {
+    "rkllama": RKNN_ASYNC_RUNTIME_LABEL,
+}
+
+
+def runtime_label_for(backend_type: str) -> Optional[str]:
+    """Runtime identity label for a backend type, or None if it has none."""
+    return BACKEND_RUNTIME_LABELS.get(backend_type)
 
 
 def _ttl_seconds_from(backend: dict) -> Optional[float]:
@@ -112,6 +130,16 @@ class BackendEntry:
                 return True
         return False
 
+    @property
+    def runtime_label(self) -> Optional[str]:
+        """Runtime identity label for this backend type (#61), or None.
+
+        Derived from BACKEND_RUNTIME_LABELS so every construction path
+        (probe, error, synthetic cold-start entry) reports the same
+        identity, e.g. "ez_rknn_async" for the RKNN NPU backend.
+        """
+        return runtime_label_for(self.type)
+
     def get_resource_shape(self) -> BackendResourceShape:
         """Return the hardware resource shape for this backend type.
 
@@ -131,6 +159,7 @@ class BackendEntry:
             "url": self.url,
             "status": self.status,
             "capabilities": sorted(self.capabilities),
+            "runtime_label": self.runtime_label,
             "models": self.models,
             "priority": self.priority,
             "last_healthy": self.last_healthy,
