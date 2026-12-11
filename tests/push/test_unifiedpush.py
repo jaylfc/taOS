@@ -5,7 +5,6 @@ import pytest
 
 from tinyagentos.push import (
     NullUnifiedPushSender,
-    UnifiedPushSender,
     build_unifiedpush_payload,
     send_device_push,
 )
@@ -520,12 +519,28 @@ def test_app_wires_http_sender_when_distributor_configured(tmp_path, monkeypatch
 
     monkeypatch.setenv("TAOS_UNIFIEDPUSH_DISTRIBUTOR", "https://push.example.com/distributor")
     configured = create_app(data_dir=tmp_path / "configured")
-    sender = getattr(configured.state, "unifiedpush_sender", None)
+    sender = configured.state.unifiedpush_sender
     assert isinstance(sender, HttpUnifiedPushSender), type(sender)
     assert not isinstance(sender, NullUnifiedPushSender)
+    assert sender.endpoint == "https://push.example.com/distributor"
+
+
+def test_app_wires_null_sender_when_distributor_unset(tmp_path, monkeypatch):
+    from tinyagentos.app import create_app
+    from tinyagentos.push.unifiedpush import HttpUnifiedPushSender, NullUnifiedPushSender
 
     monkeypatch.delenv("TAOS_UNIFIEDPUSH_DISTRIBUTOR", raising=False)
     unconfigured = create_app(data_dir=tmp_path / "unconfigured")
-    sender = getattr(unconfigured.state, "unifiedpush_sender", None)
+    sender = unconfigured.state.unifiedpush_sender
     assert isinstance(sender, NullUnifiedPushSender), type(sender)
     assert not isinstance(sender, HttpUnifiedPushSender)
+
+
+def test_app_wires_null_sender_when_distributor_blank(tmp_path, monkeypatch):
+    from tinyagentos.app import create_app
+    from tinyagentos.push.unifiedpush import NullUnifiedPushSender
+
+    monkeypatch.setenv("TAOS_UNIFIEDPUSH_DISTRIBUTOR", "   ")
+    unconfigured = create_app(data_dir=tmp_path / "blank")
+    sender = unconfigured.state.unifiedpush_sender
+    assert isinstance(sender, NullUnifiedPushSender), type(sender)

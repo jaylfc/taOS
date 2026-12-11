@@ -589,12 +589,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
     apns_sender = apns_sender_from_env()
-    from tinyagentos.push.unifiedpush import HttpUnifiedPushSender, NullUnifiedPushSender
-    distributor = os.environ.get("TAOS_UNIFIEDPUSH_DISTRIBUTOR", "").strip()
-    if distributor:
-        unifiedpush_sender = HttpUnifiedPushSender()
-    else:
-        unifiedpush_sender = NullUnifiedPushSender()
+    from tinyagentos.push.unifiedpush import unifiedpush_sender_from_env
+    unifiedpush_sender = unifiedpush_sender_from_env()
     user_memory = UserMemoryStore(data_dir / "user_memory.db")
     user_memory.set_owner_lookup(lambda: (auth_manager.get_primary_user() or {}).get("id"))
     user_personas = UserPersonaStore(data_dir / "user_personas.db")
