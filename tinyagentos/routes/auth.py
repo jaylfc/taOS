@@ -2596,7 +2596,9 @@ _PIN_PANEL_SCRIPT = r"""
     }).then(function (res) {
       busy = false;
       if (res.status === 200 && res.body && res.body.ok) {
-        window.location.assign(nextUrl);
+        // replace(), not assign(): the lock page must not stay in session
+        // history behind the destination (tsk-ucux46).
+        window.location.replace(nextUrl);
         return;
       }
       // 404 means PIN sign-in is not available from here at all; say so plainly
@@ -6706,7 +6708,9 @@ _LOCK_SCREEN_SCRIPT = r"""
         body: "{}"
       }).then(function (r) {
         swipeBusy = false;
-        if (r.ok) { window.location.assign(unlockNext()); return; }
+        // replace(), not assign(): the lock page must not stay in session
+        // history behind the destination (tsk-ucux46).
+        if (r.ok) { window.location.replace(unlockNext()); return; }
         // Refused (the server's answer wins over this page's attribute):
         // fall back to the password, never to nothing.
         openPasswordSheet(r.status === 429
@@ -6717,6 +6721,28 @@ _LOCK_SCREEN_SCRIPT = r"""
         openPasswordSheet("Could not reach taOS. Sign in with your password.");
       });
     }
+
+    // tsk-ucux46: Back from the desktop must not return here. A successful
+    // password sign-in POSTs the form and the server's 303 to the destination
+    // leaves /auth/login in session history behind it, so the handset's Back
+    // button lands on this page again over a live session. When the show came
+    // from a back/forward navigation, ask the server whether the session still
+    // signs in; if it does, REPLACE this history entry with the destination
+    // instead of showing the lock screen. A normal load never asks, and a 401
+    // or an unreachable server leaves the lock screen up, which is the right
+    // face for someone who is signed out.
+    function leaveLockIfSignedIn(event) {
+      var backForward = !!(event && event.persisted);
+      if (!backForward && performance.getEntriesByType) {
+        var nav = performance.getEntriesByType("navigation");
+        backForward = !!(nav && nav.length && nav[0].type === "back_forward");
+      }
+      if (!backForward) return;
+      fetch("/auth/me", { credentials: "same-origin" }).then(function (r) {
+        if (r.ok) window.location.replace(unlockNext());
+      }).catch(function () { /* signed out or offline: the lock screen stays */ });
+    }
+    window.addEventListener("pageshow", leaveLockIfSignedIn);
 
     function openPasscode() {
       if (UNLOCK === "swipe") { swipeUnlock(); return; }
