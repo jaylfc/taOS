@@ -190,6 +190,25 @@ only accepts the helper's own pre-update checkpoint tags
 Per-worker deploy locks prevent concurrent install/restart calls on the same
 worker from double-installing.
 
+## Backend install and uninstall commands
+
+`POST /api/cluster/workers/{name}/deploy` (admin-only) accepts a fixed
+allowlist of commands, shared by the controller route and the worker gate
+(`CONTROLLER_DEPLOY_COMMANDS` in `tinyagentos/worker/deploy.py`). Each one runs
+`sudo taos-deploy-helper.sh <command>` on the worker.
+
+| Command | Removes | Keeps |
+|---|---|---|
+| `uninstall-ollama` | TAOS layout: `taos-ollama.service`, `$INSTALL_DIR/backends/ollama/{bin,lib,.download}`; official layout: `ollama.service`, `/usr/local/bin/ollama`, `/usr/local/lib/ollama` | downloaded models (`$INSTALL_DIR/backends/ollama/models`, `/usr/share/ollama/.ollama`, `~/.ollama`) |
+| `uninstall-llama-cpp` | `$INSTALL_DIR/llama-cpp-turboquant` (checkout and build) | cmake and compilers |
+| `uninstall-vllm` | the `vllm` package in the worker venv | the venv and vLLM's dependencies |
+| `uninstall-rknpu` | `rkllama.service` and the `rkllama-env` venv it names | `librknnrt.so`, the rkllama checkout, models |
+
+Uninstall is idempotent: when the backend is absent the helper logs
+"not installed" and exits 0 without stopping or deleting anything.
+`uninstall-rknpu` refuses (non-zero exit) to touch an `rkllama.service` that
+was not written by `install-rknpu.sh`. The install commands are unchanged.
+
 ## Extra backends (`TAOS_EXTRA_BACKENDS`)
 
 Probe backends beyond the default ports with comma-separated `type=url` pairs, e.g. `TAOS_EXTRA_BACKENDS="ollama=http://192.168.1.20:11434,llama-cpp=http://127.0.0.1:9000"`. At most 16 entries are used.

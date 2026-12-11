@@ -12,6 +12,10 @@
 #   taos-deploy-helper.sh install-llama-cpp [--cuda]
 #   taos-deploy-helper.sh install-vllm
 #   taos-deploy-helper.sh install-rknpu
+#   taos-deploy-helper.sh uninstall-ollama
+#   taos-deploy-helper.sh uninstall-llama-cpp
+#   taos-deploy-helper.sh uninstall-vllm
+#   taos-deploy-helper.sh uninstall-rknpu
 #   taos-deploy-helper.sh update-worker
 #   taos-deploy-helper.sh status
 #   taos-deploy-helper.sh checkpoint
@@ -29,6 +33,7 @@ set -euo pipefail
 INSTALL_DIR="${TAOS_INSTALL_DIR:-$HOME/.local/share/tinyagentos-worker}"
 REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS}"
 BRANCH="${TAOS_BRANCH:-master}"
+SYSTEMD_UNIT_DIR="${TAOS_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 
 # Absolute path to this script.  A detached job (see _schedule_detached) runs
 # in its own process, so it has to re-invoke the helper by path rather than by
@@ -219,6 +224,115 @@ cmd_install_rknpu() {
         bash "$_tmp"
     fi
     log "RKNPU stack installed"
+}
+
+# --- Backend uninstall (taOS #65) -------------------------------------------
+# Every uninstall is idempotent: an absent backend logs "not installed" and
+# exits 0. Only files, units and packages the matching install-* created are
+# removed; downloaded models and shared system packages are always kept.
+
+# _remove_unit <unit-name>: stop, disable and delete a taOS-written unit.
+_remove_unit() {
+    local name="$1" unit="$SYSTEMD_UNIT_DIR/$1"
+    if [[ ! -f "$unit" ]]; then
+        log "$name not installed; no service to remove"
+        return 0
+    fi
+    systemctl disable --now "$name" || die "could not stop $name; leaving $unit in place"
+    rm -f "$unit"
+    systemctl daemon-reload
+    log "removed $unit"
+}
+
+cmd_uninstall_ollama() {
+    # Removes BOTH Ollama layouts when present:
+    #  (a) TAOS-namespaced (install-worker.sh): taos-ollama.service plus
+    #      $INSTALL_DIR/backends/ollama/{bin,lib,.download}.
+    #  (b) Official (install-ollama via ollama.com/install.sh): ollama.service
+    #      plus the binary and lib dir below.
+    # Models are always kept: $INSTALL_DIR/backends/ollama/models,
+    # /usr/share/ollama/.ollama and $HOME/.ollama are never touched.
+    # TAOS_SYSTEMD_UNIT_DIR, TAOS_OLLAMA_BIN and TAOS_OLLAMA_LIB_DIR are
+    # test-only overrides (sudo resets the environment by default, so they
+    # have no effect on the sudoers-allowlisted production path).
+    local ollama_dir="$INSTALL_DIR/backends/ollama"
+    local official_bin="${TAOS_OLLAMA_BIN:-/usr/local/bin/ollama}"
+    local official_lib="${TAOS_OLLAMA_LIB_DIR:-/usr/local/lib/ollama}"
+    local found=0
+
+    # (a) TAOS-namespaced layout
+    if [[ -f "$SYSTEMD_UNIT_DIR/taos-ollama.service" ]]; then
+        found=1
+        _remove_unit taos-ollama.service
+    fi
+    if [[ -e "$ollama_dir/bin" || -e "$ollama_dir/lib" || -e "$ollama_dir/.download" ]]; then
+        found=1
+        rm -rf "$ollama_dir/bin" "$ollama_dir/lib" "$ollama_dir/.download"
+        log "removed Ollama binaries from $ollama_dir (models in $ollama_dir/models kept)"
+    fi
+
+    # (b) Official deploy-installed layout
+    if [[ -f "$SYSTEMD_UNIT_DIR/ollama.service" ]]; then
+        found=1
+        _remove_unit ollama.service
+    fi
+    if [[ -e "$official_bin" || -L "$official_bin" ]]; then
+        found=1
+        rm -f "$official_bin"
+        log "removed $official_bin"
+    fi
+    if [[ -e "$official_lib" ]]; then
+        found=1
+        rm -rf "$official_lib"
+        log "removed $official_lib (models in /usr/share/ollama/.ollama and ~/.ollama kept)"
+    fi
+
+    if [[ "$found" -eq 0 ]]; then
+        log "Ollama not installed (neither TAOS-namespaced nor official layout); nothing to remove"
+    fi
+}
+
+cmd_uninstall_llama_cpp() {
+    local llama_dir="$INSTALL_DIR/llama-cpp-turboquant"
+    if [[ ! -e "$llama_dir" ]]; then
+        log "llama.cpp not installed at $llama_dir; nothing to remove"
+        return 0
+    fi
+    rm -rf "$llama_dir"
+    log "removed llama.cpp checkout and build at $llama_dir (cmake and compilers kept)"
+}
+
+cmd_uninstall_vllm() {
+    local pip="$INSTALL_DIR/.venv/bin/pip"
+    if [[ ! -x "$pip" ]]; then
+        log "worker venv not found at $INSTALL_DIR/.venv; vLLM not installed"
+        return 0
+    fi
+    if ! "$pip" show vllm > /dev/null 2>&1; then
+        log "vLLM not installed in worker venv; nothing to remove"
+        return 0
+    fi
+    "$pip" uninstall -y vllm
+    log "vLLM removed from worker venv (its dependencies are kept)"
+}
+
+cmd_uninstall_rknpu() {
+    # Removes rkllama.service and the rkllama venv. librknnrt.so, the rkllama
+    # checkout and any models are kept: they may be shared or hold user data.
+    local unit="$SYSTEMD_UNIT_DIR/rkllama.service" workdir=""
+    if [[ ! -f "$unit" ]]; then
+        log "rkllama.service not installed; nothing to remove"
+        return 0
+    fi
+    grep -q 'rkllama_server' "$unit" \
+        || die "$unit was not written by install-rknpu.sh; refusing to touch it"
+    workdir="$(sed -n 's/^WorkingDirectory=//p' "$unit" | head -n 1)"
+    _remove_unit rkllama.service
+    if [[ "$workdir" == /* && "$workdir" != "/" && -d "$workdir/rkllama-env" ]]; then
+        rm -rf "$workdir/rkllama-env"
+        log "removed rkllama venv at $workdir/rkllama-env"
+    fi
+    log "RKNPU backend removed (librknnrt.so, rkllama checkout and models kept)"
 }
 
 cmd_update_worker() {
@@ -737,6 +851,10 @@ case "${1:-help}" in
     install-llama-cpp) shift; cmd_install_llama_cpp "$@" ;;
     install-vllm)     cmd_install_vllm ;;
     install-rknpu)    cmd_install_rknpu ;;
+    uninstall-ollama) cmd_uninstall_ollama ;;
+    uninstall-llama-cpp) cmd_uninstall_llama_cpp ;;
+    uninstall-vllm)   cmd_uninstall_vllm ;;
+    uninstall-rknpu)  cmd_uninstall_rknpu ;;
     update-worker)    cmd_update_worker ;;
     status)           cmd_status ;;
     checkpoint)       cmd_checkpoint ;;
@@ -749,6 +867,8 @@ case "${1:-help}" in
         echo "usage: taos-deploy-helper.sh <command>"
         echo "commands: install-ollama, install-exo, install-llama-cpp [--cuda],"
         echo "          install-vllm, install-rknpu, update-worker, status"
+        echo "          uninstall-ollama, uninstall-llama-cpp, uninstall-vllm,"
+        echo "          uninstall-rknpu"
         echo "          checkpoint, rollback [<tag>], restart-self,"
         echo "          restart-and-verify [<tag>], health-check,"
         echo "          trigger-update <target_ref> [--no-graceful]"

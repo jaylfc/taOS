@@ -21,15 +21,25 @@ logger = logging.getLogger(__name__)
 
 DEPLOY_HELPER = "/usr/local/bin/taos-deploy-helper"
 
-ALLOWED_COMMANDS = {
+# Commands the controller's deploy route forwards (routes/cluster.py imports
+# this set as DEPLOY_COMMANDS so the two allowlists cannot drift apart).
+# Every uninstall-* is idempotent: an absent backend is a no-op success.
+CONTROLLER_DEPLOY_COMMANDS = frozenset({
     "install-ollama",
     "install-exo",
     "install-llama-cpp",
     "install-llama-cpp --cuda",
     "install-vllm",
     "install-rknpu",
+    "uninstall-ollama",
+    "uninstall-llama-cpp",
+    "uninstall-vllm",
+    "uninstall-rknpu",
     "update-worker",
     "status",
+})
+
+ALLOWED_COMMANDS = CONTROLLER_DEPLOY_COMMANDS | {
     # Worker self-update subcommands (taOS #890 C3).
     "checkpoint",
     "rollback",
