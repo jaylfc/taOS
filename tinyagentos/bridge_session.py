@@ -25,10 +25,12 @@ import logging
 import time
 import uuid
 from collections import OrderedDict
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
 
 from tinyagentos.prompt_assembly import assemble_system_prompt
+from tinyagentos.archive_spool import record_lossless
 from tinyagentos.session_turns import stamp_event, stamp_turn
 from tinyagentos.turn_ingest import enqueue_turn
 
@@ -165,6 +167,7 @@ class BridgeSessionRegistry:
         archive=None,
         session_turns=None,
         turn_ingest=None,
+        data_dir: Path | None = None,
     ) -> None:
         self._session_turns = session_turns
         self._turn_ingest = turn_ingest
@@ -173,6 +176,7 @@ class BridgeSessionRegistry:
         self._chat_channels = chat_channels
         self._chat_hub = chat_hub
         self._archive = archive
+        self._data_dir = data_dir
         self._sessions: dict[str, _AgentSession] = {}
         self._lock = asyncio.Lock()
         self._router = None
@@ -522,10 +526,12 @@ class BridgeSessionRegistry:
                         text=final_content or "", fields=_fields,
                     )
                     if self._archive is not None:
-                        try:
-                            await self._archive.record(
-                                event_type="final",
-                                data={
+                        data_dir = self._data_dir
+                        if data_dir is not None:
+                            recorded = await record_lossless(
+                                self._archive,
+                                "final",
+                                {
                                     "content": final_content,
                                     "trace_id": trace_id,
                                     "reply_id": reply_id,
@@ -534,13 +540,32 @@ class BridgeSessionRegistry:
                                 },
                                 agent_name=slug,
                                 summary=final_content[:120] if final_content else "",
+                                spool_path=data_dir / "archive" / "spool.jsonl",
                             )
-                            # Mark as archived only after successful write (not on failure),
-                            # so a failed archive write is retried.
-                            if reply_id is not None:
+                            # Mark seen only after a durable write or durable spool.
+                            # If both archive and spool fail, do not mark seen so a
+                            # replay of this reply_id can be retried.
+                            if recorded and reply_id is not None:
                                 session.mark_archive_id_seen(reply_id)
-                        except Exception:
-                            logger.exception("archive dual-write failed (final)")
+                        else:
+                            logger.debug("archive spool: data_dir not set on BridgeSessionRegistry, skipping spool for final")
+                            try:
+                                await self._archive.record(
+                                    event_type="final",
+                                    data={
+                                        "content": final_content,
+                                        "trace_id": trace_id,
+                                        "reply_id": reply_id,
+                                        "channel_id": channel_id,
+                                        **_fields,
+                                    },
+                                    agent_name=slug,
+                                    summary=final_content[:120] if final_content else "",
+                                )
+                                if reply_id is not None:
+                                    session.mark_archive_id_seen(reply_id)
+                            except Exception:
+                                logger.exception("archive dual-write failed (final)")
                     elif reply_id is not None:
                         # No archive: the queued turn is the write, so a repeat
                         # of this reply id must not allocate another turn.
@@ -646,10 +671,12 @@ class BridgeSessionRegistry:
                 _fields = await stamp_event(
                     self._session_turns, channel_id, owner=slug,
                 )
-                try:
-                    await self._archive.record(
-                        event_type="tool_call",
-                        data={
+                data_dir = self._data_dir
+                if data_dir is not None:
+                    await record_lossless(
+                        self._archive,
+                        "tool_call",
+                        {
                             "tool": tool_name,
                             "args": body.get("args") or {},
                             "trace_id": trace_id,
@@ -657,9 +684,24 @@ class BridgeSessionRegistry:
                         },
                         agent_name=slug,
                         summary=tool_name,
+                        spool_path=data_dir / "archive" / "spool.jsonl",
                     )
-                except Exception:
-                    logger.exception("archive dual-write failed (tool_call)")
+                else:
+                    logger.debug("archive spool: data_dir not set on BridgeSessionRegistry, skipping spool for tool_call")
+                    try:
+                        await self._archive.record(
+                            event_type="tool_call",
+                            data={
+                                "tool": tool_name,
+                                "args": body.get("args") or {},
+                                "trace_id": trace_id,
+                                **_fields,
+                            },
+                            agent_name=slug,
+                            summary=tool_name,
+                        )
+                    except Exception:
+                        logger.exception("archive dual-write failed (tool_call)")
 
         elif kind == "tool_result":
             channel_id = body.get("channel_id") or await self._resolve_channel(slug)
@@ -680,10 +722,12 @@ class BridgeSessionRegistry:
                 _fields = await stamp_event(
                     self._session_turns, channel_id, owner=slug,
                 )
-                try:
-                    await self._archive.record(
-                        event_type="tool_result",
-                        data={
+                data_dir = self._data_dir
+                if data_dir is not None:
+                    await record_lossless(
+                        self._archive,
+                        "tool_result",
+                        {
                             "tool": tool_name,
                             "result": body.get("result"),
                             "success": body.get("success", True),
@@ -692,9 +736,25 @@ class BridgeSessionRegistry:
                         },
                         agent_name=slug,
                         summary=tool_name,
+                        spool_path=data_dir / "archive" / "spool.jsonl",
                     )
-                except Exception:
-                    logger.exception("archive dual-write failed (tool_result)")
+                else:
+                    logger.debug("archive spool: data_dir not set on BridgeSessionRegistry, skipping spool for tool_result")
+                    try:
+                        await self._archive.record(
+                            event_type="tool_result",
+                            data={
+                                "tool": tool_name,
+                                "result": body.get("result"),
+                                "success": body.get("success", True),
+                                "trace_id": trace_id,
+                                **_fields,
+                            },
+                            agent_name=slug,
+                            summary=tool_name,
+                        )
+                    except Exception:
+                        logger.exception("archive dual-write failed (tool_result)")
 
             # Attach a read-only decision content block to the in-flight chat
             # message when the agent raises a decision via the request_decision
@@ -739,19 +799,35 @@ class BridgeSessionRegistry:
                 _fields = await stamp_event(
                     self._session_turns, channel_id, owner=slug,
                 )
-                try:
-                    await self._archive.record(
-                        event_type="error",
-                        data={
+                data_dir = self._data_dir
+                if data_dir is not None:
+                    await record_lossless(
+                        self._archive,
+                        "error",
+                        {
                             "error": error_text,
                             "trace_id": trace_id,
                             **_fields,
                         },
                         agent_name=slug,
                         summary=error_text,
+                        spool_path=data_dir / "archive" / "spool.jsonl",
                     )
-                except Exception:
-                    logger.exception("archive dual-write failed (error)")
+                else:
+                    logger.debug("archive spool: data_dir not set on BridgeSessionRegistry, skipping spool for error")
+                    try:
+                        await self._archive.record(
+                            event_type="error",
+                            data={
+                                "error": error_text,
+                                "trace_id": trace_id,
+                                **_fields,
+                            },
+                            agent_name=slug,
+                            summary=error_text,
+                        )
+                    except Exception:
+                        logger.exception("archive dual-write failed (error)")
             # Set any pending message to error state.
             pending_msg_id = session.pop_pending_msg(trace_id)
             if pending_msg_id and self._chat_messages:
@@ -778,19 +854,35 @@ class BridgeSessionRegistry:
                 _fields = await stamp_event(
                     self._session_turns, channel_id, owner=slug,
                 )
-                try:
-                    await self._archive.record(
-                        event_type="reasoning",
-                        data={
+                data_dir = self._data_dir
+                if data_dir is not None:
+                    await record_lossless(
+                        self._archive,
+                        "reasoning",
+                        {
                             "text": content,
                             "trace_id": trace_id,
                             **_fields,
                         },
                         agent_name=slug,
                         summary=content[:120] if content else "",
+                        spool_path=data_dir / "archive" / "spool.jsonl",
                     )
-                except Exception:
-                    logger.exception("archive dual-write failed (reasoning)")
+                else:
+                    logger.debug("archive spool: data_dir not set on BridgeSessionRegistry, skipping spool for reasoning")
+                    try:
+                        await self._archive.record(
+                            event_type="reasoning",
+                            data={
+                                "text": content,
+                                "trace_id": trace_id,
+                                **_fields,
+                            },
+                            agent_name=slug,
+                            summary=content[:120] if content else "",
+                        )
+                    except Exception:
+                        logger.exception("archive dual-write failed (reasoning)")
         # "delta" without a matching kind is silently ignored.
 
     def _chat_seed(self, channel_id):
