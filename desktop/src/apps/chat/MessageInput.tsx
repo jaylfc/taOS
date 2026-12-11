@@ -76,6 +76,8 @@ export interface MessageInputProps {
   onEditLast?: () => void;
   /** Optional paste handler (e.g. image upload from clipboard). */
   onPaste?: (e: React.ClipboardEvent) => void;
+  /** Voice capture control, supplied by the chat app (no wake word). */
+  voiceButton?: React.ReactNode;
 
   /* ---- mobile context row (all optional; only used when isMobile) ---- */
   liveAgents?: LiveAgent[];
@@ -121,6 +123,7 @@ export function MessageInput({
   onSlashClose,
   onEditLast,
   onPaste,
+  voiceButton,
   liveAgents,
   archivedAgents,
   onOpenSettings,
@@ -415,6 +418,7 @@ export function MessageInput({
               >
                 <Plus size={20} aria-hidden="true" />
               </button>
+              {voiceButton}
               <div className="flex-1 min-w-0 flex items-end rounded-[22px] bg-shell-bg pl-4 pr-1.5 min-h-10">
                 <Textarea
                   ref={textareaRef}
@@ -518,6 +522,7 @@ export function MessageInput({
             >
               <Paperclip size={16} />
             </Button>
+            {voiceButton}
             <Textarea
               ref={textareaRef}
               value={value}
