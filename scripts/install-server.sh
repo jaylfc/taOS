@@ -1522,6 +1522,22 @@ _docker_restore_distro_pkgs() {
     local pkgs="$1"
     [[ -n "$pkgs" ]] || return 0
     log "restoring the distro Docker packages: $pkgs"
+    # A docker-ce install that failed AFTER unpacking a Docker-repo package
+    # can leave that package installed (e.g. docker-buildx-plugin). It owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the same file Debian's
+    # docker-buildx owns -- so reinstalling the distro packages on top of it
+    # hits the file conflict and fails. Purge any leftover Docker-repo package
+    # first so the restore below lands cleanly (CodeRabbit Major on #4814/#4815).
+    local _docker_leftover
+    _docker_leftover="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' | tr '\n' ' ' || true)"
+    if [[ -n "$_docker_leftover" ]]; then
+        log "purging leftover Docker-repo packages before restoring distro ones: $_docker_leftover"
+        # shellcheck disable=SC2086
+        sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" purge -y -qq $_docker_leftover \
+            || warn "could not purge $_docker_leftover -- the distro reinstall below may still conflict"
+    fi
     # shellcheck disable=SC2086
     if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq $pkgs; then
         return 0
