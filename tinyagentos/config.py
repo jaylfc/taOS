@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 
 VALID_ON_WORKER_FAILURE = {"pause", "fallback", "escalate-immediately"}
 
+_MODEL_ROUTING_VALUES = frozenset({"split", "home", "phone"})
+
 # Module-level flag to emit the github_app_private_key deprecation warning
 # only once per process, not on every config reload.
 _deprecation_warned_github_key = False
@@ -137,7 +139,7 @@ class AppConfig:
     # (services/mdns_reflector.py). Opt-in: off unless ``enabled`` is true.
     # Optional ``interfaces`` (names to bridge) and ``silence_window_s``.
     mdns_reflector: dict = field(default_factory=lambda: {"enabled": False})
-    # mDNS publisher for advertising the controller as taos.local on the LAN.
+    #     mDNS publisher for advertising the controller as taos.local on the LAN.
     # Enabled by default; set ``enabled: false`` to disable. Can also be
     # overridden by the TAOS_MDNS=0 environment variable.
     mdns: dict = field(default_factory=lambda: {"enabled": True})
@@ -148,6 +150,12 @@ class AppConfig:
     # Orb catalog settings. ``catalog_url`` is the base URL of the signed Orb
     # catalog (https only; empty = cache only, no remote fetch).
     orb: dict = field(default_factory=lambda: {"catalog_url": ""})
+    # Where the agent's work runs: ``split`` (default -- phone for commands,
+    # reads and state checks, home GPU for edits, state changes, multi-step
+    # tasks and long conversations), ``home`` (everything to the home GPU when
+    # reachable, queued offline, phone only if the person asks), or ``phone``
+    # (everything on the phone). See tinyagentos.model_routing.
+    model_routing: str = "split"
     config_path: Path | None = None
 
     def to_dict(self) -> dict:
@@ -188,6 +196,8 @@ class AppConfig:
             d["a2a"] = self.a2a
         if self.orb != {"catalog_url": ""}:
             d["orb"] = self.orb
+        if self.model_routing != "split":
+            d["model_routing"] = self.model_routing
         return d
 
 # rkllama's taOS default port moved from the upstream 8080 to 7833. Installs
@@ -236,6 +246,13 @@ def _migrate_legacy_rkllama_backend_name(backends: list[dict]) -> None:
                 "migrating rkllama backend name local-npu to local-rkllama so "
                 "installed RKLLM models resolve in LiteLLM (#1710)",
             )
+
+
+def _model_routing_value(value) -> str:
+    """Return *value* if it is a valid model_routing, else the default."""
+    if isinstance(value, str) and value in _MODEL_ROUTING_VALUES:
+        return value
+    return "split"
 
 
 def load_config(path: Path) -> AppConfig:
@@ -323,6 +340,7 @@ def load_config(path: Path) -> AppConfig:
             dict(data["orb"]) if isinstance(data.get("orb"), dict)
             else {"catalog_url": ""}
         ),
+        model_routing=_model_routing_value(data.get("model_routing")),
         config_path=path,
         wallhaven_api_key=wallhaven_api_key,
     )
@@ -640,6 +658,11 @@ def auto_register_from_manifest(
 
 def validate_config(config: AppConfig) -> list[str]:
     errors = []
+    if config.model_routing not in _MODEL_ROUTING_VALUES:
+        errors.append(
+            f"model_routing: must be one of {sorted(_MODEL_ROUTING_VALUES)}, "
+            f"got {config.model_routing!r}"
+        )
     for i, b in enumerate(config.backends):
         if "url" not in b:
             errors.append(f"backends[{i}]: missing 'url'")
