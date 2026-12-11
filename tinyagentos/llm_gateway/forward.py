@@ -536,14 +536,85 @@ def _status_error(resp: httpx.Response, route: Route, api_key: str | None) -> Ga
         return upstream_error(f"the backend for model {route.model_name!r} failed (HTTP {status})")
     return None
 
+async def _apply_model_settings(
+    body: dict,
+    principal: str,
+    route: Route,
+    state: Any,
+    chat_id: str | None = None,
+) -> tuple[dict, str | None]:
+    """Resolve and apply model settings for a request.
+
+    Returns (modified_body, dropped_header_value).
+    """
+    from tinyagentos.model_settings import resolve_settings, apply_settings
+
+    model_settings_store = getattr(state, "model_settings_store", None)
+    if model_settings_store is None or getattr(model_settings_store, "_db", None) is None:
+        return body, None
+
+    try:
+        resolved = await resolve_settings(
+            store=model_settings_store,
+            caller_id=principal,
+            model_name=route.model_name,
+            chat_id=chat_id,
+            request_body=body,
+            route=route,
+        )
+        return apply_settings(body, resolved, route)
+    except ValueError as e:
+        from tinyagentos.llm_gateway.errors import bad_request
+        raise bad_request(str(e))
+
+
+async def _get_chat_id_for_request(state: Any, principal: str, request: Any | None) -> str | None:
+    """Get the chat_id for a request from header or turn registry.
+
+    Priority:
+    1. x-taos-chat-id header (if caller is member of that channel)
+    2. Turn registry (if exactly one active turn for this agent)
+    """
+    from tinyagentos.model_settings.turn_registry import get_turn_registry
+    if request is not None:
+        headers = getattr(request, "headers", None)
+        if headers:
+            chat_id = headers.get("x-taos-chat-id")
+            if chat_id:
+                channel_store = getattr(state, "chat_channels", None)
+                if channel_store:
+                    try:
+                        channel = await channel_store.get_channel(chat_id)
+                    except Exception:
+                        channel = None
+                    members = (channel or {}).get("members") or []
+                    if channel and principal in members:
+                        return chat_id
+                # Not a member or missing channel: ignore header silently.
+
+    if isinstance(principal, str) and principal.startswith("agent:"):
+        turn_registry = get_turn_registry()
+        channel = await turn_registry.get_channel_for_agent(principal)
+        if channel and channel != "ambiguous":
+            return channel
+
+    return None
+
 
 async def _chat_completion_one(
     route: Route,
     body: dict,
     principal: str,
     state: Any,
-) -> dict:
-    """Single non-streaming attempt against one backend, with ITS OWN key."""
+    request: Any | None = None,
+) -> tuple[dict, str | None]:
+    """Single non-streaming attempt against one backend, with ITS OWN key.
+
+    Returns (response_data, dropped_settings_header).
+    """
+    chat_id = await _get_chat_id_for_request(state, principal, request)
+    body, dropped_header = await _apply_model_settings(body, principal, route, state, chat_id)
+
     # Handle offline model: ensure it's running and add enable_thinking=false
     metadata = getattr(route, "metadata", {}) or {}
     if metadata.get("offline"):
@@ -616,7 +687,7 @@ async def _chat_completion_one(
             # Cancellation, a client disconnect or an error in tracing must
             # not leave a request.start without its request.finish.
             _finish(reason="aborted")
-    return data
+    return data, dropped_header
 
 
 def _event_stream_for_route(
@@ -779,6 +850,20 @@ def _event_stream_for_route(
     return _gen()
 
 
+
+async def _event_stream_for_route_with_settings(
+    route: Route,
+    body: dict,
+    principal: str,
+    state: Any,
+    request: Any | None = None,
+) -> AsyncGenerator[bytes, None]:
+    """Apply model settings, then stream from one backend."""
+    chat_id = await _get_chat_id_for_request(state, principal, request)
+    body, _dropped_header = await _apply_model_settings(body, principal, route, state, chat_id)
+    async for chunk in _event_stream_for_route(route, body, principal, state):
+        yield chunk
+
 _NDJSON_FINISH = {"stop": "stop", "length": "length"}
 
 
@@ -878,10 +963,10 @@ async def _ndjson_to_sse(
 
 async def _call_with_retry(
     routes: list[Route],
-    call_one: Callable[[Route], Awaitable[dict]],
+    call_one: Callable[[Route], Awaitable[Any]],
     state: Any = None,
     principal: str = "",
-) -> dict:
+) -> Any:
     deadline = time.monotonic() + _DEADLINE_SECONDS
     last_exc: GatewayError | None = None
 
@@ -1009,17 +1094,19 @@ def _caller_error(resp: httpx.Response, route: Route, api_key: str | None) -> Ga
     return GatewayError(status, _redact(message, api_key, route.api_base), type=type_, code=code)
 
 
-async def chat_completion(routes: list[Route], body: dict, principal: str, state: Any) -> dict:
+async def chat_completion(routes: list[Route], body: dict, principal: str, state: Any, request: Any | None = None) -> tuple[dict, str | None]:
     """One non-streaming POST with retry/failover across backends.
 
     Tries each candidate in order on connect error, timeout, or upstream 5xx.
     4xx errors are returned as-is. A backend that fails goes into a short
     cooldown so the next request does not pay the timeout again. Each
     attempt resolves and sends only that backend's own key.
+
+    Returns (response_data, dropped_settings_header).
     """
     return await _call_with_retry(
         routes,
-        lambda route: _chat_completion_one(route, body, principal, state),
+        lambda route: _chat_completion_one(route, body, principal, state, request),
         state,
         principal,
     )
@@ -1036,6 +1123,7 @@ async def chat_completion_stream(
     body: dict,
     principal: str,
     state: Any,
+    request: Any | None = None,
 ) -> Any:
     """One SSE stream with retry/failover across backends.
 
@@ -1047,7 +1135,7 @@ async def chat_completion_stream(
 
     gen = _stream_with_retry(
         routes,
-        lambda route: _event_stream_for_route(route, body, principal, state),
+        lambda route: _event_stream_for_route_with_settings(route, body, principal, state, request),
         state,
         principal,
     )

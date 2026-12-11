@@ -514,6 +514,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     adapter_manager = AdapterManager(channel_hub_router)
     chat_messages = ChatMessageStore(data_dir / "chat.db")
     chat_channels = ChatChannelStore(data_dir / "chat.db")
+    from tinyagentos.model_settings.store import ModelSettingsStore
+    model_settings_store = ModelSettingsStore(data_dir / "model_settings.db")
     from tinyagentos.session_turns import SessionTurnStore
     session_turns = SessionTurnStore(data_dir / "session_turns.db")
     channel_hub_router.set_session_turns(session_turns)
@@ -904,7 +906,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             userspace_data, office_docs, web_sites, song_store, lora_store,
             design_docs, contacts_store, coding_workspaces_store,
             install_registry_store, app_containers_store, store_submissions,
-            skills, themes, knowledge_store, mcp_store,
+            skills, themes, knowledge_store, mcp_store, model_settings_store,
         ])
         await guest_outbox.prune()
         app.state.mail_store = mail_store
@@ -1711,6 +1713,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # is announced on /api/os/events as projects.task.changed (project-scoped).
         project_task_store.set_event_bus(app.state.event_bus)
 
+        # Wire model settings store to event bus for audit events
+        if hasattr(app.state, "model_settings_store"):
+            app.state.model_settings_store.set_event_bus(app.state.event_bus)
+
         # Model Activity feed (#208): bounded in-process ring buffer that the
         # scheduler and LLM gateway record into; the Activity app reads it via
         # GET /api/activity/models and the SSE stream. No init()/close(): it is
@@ -2332,6 +2338,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.idempotency_cache = IdempotencyCache()
     app.state.chat_messages = chat_messages
     app.state.chat_channels = chat_channels
+    app.state.model_settings_store = model_settings_store
     app.state.session_turns = session_turns
     app.state.turn_ingest = turn_ingest
     app.state.project_store = project_store
