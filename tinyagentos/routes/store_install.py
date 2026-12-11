@@ -1042,6 +1042,25 @@ async def install_app(request: Request):
     if refused is not None:
         return refused
 
+# Consent gate for custom/unlisted installs that skip pins.
+    # Catalog installs MUST pin Docker digests + pip hashes (enforced by
+    # the installers above). Custom installs (no catalog manifest) may skip
+    # pins only after an explicit consent prompt.
+    catalog_sourced = manifest is not None
+    if not catalog_sourced and not body.get("consent", False):
+        return JSONResponse(
+            {
+                "needs_pin_consent": True,
+                "detail": (
+                    "This is a custom/unlisted install that will skip Docker "
+                    "digests and pip hashes. Confirm you want to proceed "
+                    "without supply-chain pins by sending {\"consent\": true} "
+                    "in the request body."
+                ),
+            },
+            status_code=412,
+        )
+
     # Non-model manifests use the legacy method-driven path.
     if getattr(manifest, "type", "model") != "model":
         progress.update(install_id, state="unpacking", detail=f"installing {manifest.type}")

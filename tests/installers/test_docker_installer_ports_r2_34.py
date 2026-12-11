@@ -18,6 +18,9 @@ import yaml
 
 from tinyagentos.installers.docker_installer import DockerInstaller
 
+import asyncio
+
+
 _CATALOG_ROOT = Path(__file__).resolve().parents[2] / "app-catalog"
 
 
@@ -135,3 +138,5 @@ class TestRequiresPortsRemovedFromCatalogManifests:
                 f"{manifest_path.relative_to(_CATALOG_ROOT)}: declares both "
                 "requires.ports and install.ports -- pick one source of truth"
             )
+
+

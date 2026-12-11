@@ -132,6 +132,9 @@ class DockerInstaller(AppInstaller):
         digest-pinned reference (``repo@sha256:...``) is an exact pin even
         though it has no colon tag, so it never floats.
         """
+        # A digest pin (``@sha256:...``) is an exact pin — it never floats.
+        if "@sha256:" in image:
+            return False
         ref = image.split("@", 1)[0]
         # Only the part after the final slash can hold a tag; a registry host
         # may itself contain a colon (e.g. ``localhost:5000/app``).
@@ -139,6 +142,16 @@ class DockerInstaller(AppInstaller):
         if ":" not in name:
             return True
         return name.rsplit(":", 1)[1] == "latest"
+
+    @staticmethod
+    def _has_digest_pin(image: str) -> bool:
+        """True when an image reference carries a SHA256 digest pin.
+
+        Returns ``True`` for references like ``repo@sha256:abcdef`` exact pins,
+        regardless of whether a tag is also present.  Returns ``False`` for
+        tag-only refs (``:latest``, no tag) or references pinned only by tag.
+        """
+        return "@sha256:" in image
 
     @staticmethod
     def _is_named_volume(source: str) -> bool:
@@ -396,6 +409,21 @@ class DockerInstaller(AppInstaller):
         return compose, allocated_host_port
 
     async def install(self, app_id: str, install_config: dict, **kwargs) -> dict:
+        catalog_sourced = kwargs.pop("catalog_sourced", False)
+
+        image = install_config.get("image", "")
+        if catalog_sourced and not self._has_digest_pin(image):
+            return {
+                "success": False,
+                "error": (
+                    f"Catalog-sourced install for {app_id} requires a "
+                    f"digest-pinned image reference (repo@sha256:...), "
+                    f"but got tag-only ref: {image}.  "
+                    f"Custom/unlisted installs may skip pins after an "
+                    f"explicit consent prompt."
+                ),
+            }
+
         app_dir = self.apps_dir / app_id
         app_dir.mkdir(parents=True, exist_ok=True)
 
