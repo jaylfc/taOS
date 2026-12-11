@@ -1,0 +1,17 @@
+[Unit]
+Description=tinyagentos controller listen socket
+Documentation=man:systemd.socket(5)
+
+[Socket]
+# Held by systemd so a successor controller can inherit it (LISTEN_FD) during
+# a start-first handover: the port stays bound and never refuses a connection.
+ListenStream=6969
+# Backlog large enough for the brief moment both old and successor accept.
+ListenBacklog=128
+# One service instance accepts on the shared socket (Accept=no); the successor
+# is handed the fd explicitly by the predecessor rather than spawning
+# per-connection instances.
+Accept=no
+
+[Install]
+WantedBy=sockets.target

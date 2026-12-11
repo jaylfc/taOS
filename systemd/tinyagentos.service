@@ -2,6 +2,8 @@
 Description=TinyAgentOS Controller
 After=network-online.target
 Wants=network-online.target
+Requires=tinyagentos.socket
+After=tinyagentos.socket
 
 [Service]
 Type=simple
