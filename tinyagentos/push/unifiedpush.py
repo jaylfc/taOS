@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import Protocol
 from urllib.parse import urlparse
 
@@ -89,3 +90,23 @@ class HttpUnifiedPushSender:
     async def aclose(self) -> None:
         if self._owns_client and self._client is not None:
             await self._client.aclose()
+
+
+def unifiedpush_sender_from_env() -> UnifiedPushSender:
+    """Build the configured sender; the null sender stays the default.
+
+    tsk-fl4vcs (S2 remainder of jaylfc/taOS#2128): TAOS_UP_DISTRIBUTOR_URL
+    selects HttpUnifiedPushSender; anything unset, malformed, or non-http(s)
+    degrades to NullUnifiedPushSender so a bad config can never crash startup
+    (mirrors apns_sender_from_env's degrade-to-null behaviour).
+    """
+    url = os.environ.get("TAOS_UP_DISTRIBUTOR_URL", "").strip()
+    if url:
+        parsed = urlparse(url)
+        if parsed.scheme in ("http", "https") and parsed.hostname:
+            return HttpUnifiedPushSender()
+        logger.warning(
+            "TAOS_UP_DISTRIBUTOR_URL is not a valid http(s) URL; UnifiedPush "
+            "stays disabled (null sender)"
+        )
+    return NullUnifiedPushSender()
