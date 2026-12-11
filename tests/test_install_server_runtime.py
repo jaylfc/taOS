@@ -66,6 +66,29 @@ def _run_resolution(args: list[str], avail: str) -> subprocess.CompletedProcess:
     )
 
 
+def _run_verify(runtime: str, avail: str) -> subprocess.CompletedProcess:
+    """Extract the real verify function and run it for the given runtime.
+
+    ``runtime`` is the resolved runtime name (lxc|docker) the verify step probes;
+    ``avail`` is the space-separated list of runtimes the stubbed host has. The
+    capability check lives here (post-install), not in resolve (lead msg 10587).
+    """
+    func = _extract_func("verify_container_runtime_available")
+    script = "\n".join([
+        _PREAMBLE,
+        func,
+        f"RESOLVED_CONTAINER_RUNTIME={runtime}",
+        "verify_container_runtime_available",
+    ])
+    return subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "AVAIL": avail},
+        timeout=30,
+    )
+
+
 @pytest.mark.skipif(os.name != "posix", reason="bash-only test")
 def test_runtime_flag_selects_backend_and_defaults_to_lxc():
     """The card's named test: --runtime docker selects docker, no flag defaults
@@ -90,14 +113,23 @@ def test_runtime_flag_selects_backend_and_defaults_to_lxc():
         f"no-flag run did not default to lxc; got {proc.stdout!r}"
     )
 
-    # (3) An unavailable runtime produces the clear capability error.
-    proc = _run_resolution(["--runtime", "docker"], avail="lxc")
+    # (3) An unavailable runtime produces the clear capability error. The
+    # capability check lives in verify_container_runtime_available (AFTER the
+    # install attempt), NOT in resolve -- resolve validates the name only so a
+    # fresh host with no flag can still get incus installed (lead msg 10587).
+    proc = _run_verify("docker", avail="lxc")
     assert proc.returncode != 0, (
-        "requesting docker on a host without docker must fail, not silently "
-        f"fall through; stdout={proc.stdout!r}"
+        "requesting docker on a host without docker must fail the post-install "
+        f"verify, not silently fall through; stdout={proc.stdout!r}"
     )
     assert "docker" in proc.stderr.lower(), (
         f"capability error must name the unavailable runtime; stderr={proc.stderr!r}"
+    )
+    # And resolve itself accepts the name without capability-checking.
+    proc = _run_resolution(["--runtime", "docker"], avail="lxc")
+    assert proc.returncode == 0, (
+        "resolve must validate the name only (capability is checked post-install); "
+        f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
     )
 
 
@@ -139,3 +171,197 @@ def test_runtime_flag_equals_form_and_env_fallback():
     )
     assert proc.returncode == 0, f"env fallback failed: {proc.stderr}"
     assert proc.stdout.strip().splitlines()[-1] == "docker"
+
+
+# --- fresh-host ordering tests (lead msg 10587) ----------------------------
+#
+# The resolution function must NOT capability-check: on a fresh host with no
+# flag the default is lxc, but incus is not installed YET (ensure_container_
+# runtime installs it). A capability check up front would die on every fresh
+# install. The capability check belongs AFTER the install attempt, in a separate
+# verify step. These tests pin that ordering with a fresh-host simulation that
+# follows the test_install_server_incus_pkg.py harness pattern: stub the package
+# manager so `install` creates the runtime binary, run with a controlled PATH
+# that has NO incus/docker, and assert the flow succeeds with lxc.
+
+import shutil
+from pathlib import Path
+
+
+def _fresh_host_flow(args: list[str], pm: str, provide: str) -> subprocess.CompletedProcess:
+    """Simulate a fresh host: controlled PATH with no incus/docker, the package
+    manager stubbed so `install` creates the ``provide`` runtime binary, and the
+    real resolve + ensure + verify functions extracted from install-server.sh.
+
+    ``args`` are passed to resolve_container_runtime (e.g. [] for no flag).
+    ``pm`` is the package manager to stub (apt-get / apk / pacman / dnf).
+    ``provide`` is the runtime binary the stubbed install creates (incus/docker).
+    """
+    tmp = Path(os.environ.get("PYTEST_TMPDIR", "/tmp")) / f"fresh-{provide}-{pm}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    b = tmp / "bin"
+    b.mkdir(exist_ok=True)
+    # Symlink the basic tools the installer functions need, but NOT incus/docker.
+    for tool in ["grep", "sed", "head", "awk", "cat", "mktemp", "mv", "rm", "tr",
+                 "chmod", "bash", "sh", "env", "mkdir", "rmdir", "uname", "dpkg"]:
+        p = shutil.which(tool)
+        if p:
+            link = b / tool
+            if not link.exists():
+                os.symlink(p, link)
+
+    # The stubbed package manager: `install`/`add`/`-S` creates the runtime binary
+    # on PATH (so the post-install verify step finds it); probes return a candidate.
+    make_rt = (
+        f"echo '#!/bin/sh' > {b}/{provide} && "
+        f"echo 'exit 0' >> {b}/{provide} && "
+        f"chmod +x {b}/{provide}"
+    )
+    def stub(name, body):
+        (b / name).write_text(f'#!/bin/sh\n{body}\n')
+        (b / name).chmod(0o755)
+
+    stub("sudo", 'eval "$*"')
+    if pm == "apt-get":
+        stub("apt-get", f'case "$*" in *install*) {make_rt} ;; esac')
+        stub("apt-cache", 'echo "incus-base | 6.0 | http://deb"')
+    elif pm == "apk":
+        stub("apk", f'case "$1" in search) echo "incus-7.0.1-r1" ;; add) {make_rt} ;; esac')
+    elif pm == "pacman":
+        stub("pacman", f'case "$1" in -Si) exit 0 ;; -S) {make_rt} ;; esac')
+    elif pm == "dnf":
+        stub("dnf", make_rt)
+
+    text = INSTALL_SCRIPT.read_text()
+    parts = []
+    for fn in ["runtime_available", "resolve_container_runtime", "verify_container_runtime_available",
+               "_start_incusd", "ensure_container_runtime", "_install_docker_engine_as_runtime"]:
+        if f"{fn}() {{" not in text:
+            continue
+        parts.append(_extract_func(fn))
+    script = "\n".join([
+        "set -uo pipefail",
+        'log(){ echo "[log] $*"; }',
+        'warn(){ echo "[warn] $*" >&2; }',
+        'die(){ echo "[taos-install] FATAL: $*" >&2; exit 1; }',
+        "_incus_storage_init(){ :; }",
+        "os_name=Linux",
+        "COW_FS_TYPE=ext4",
+        "APT_RETRY=(-o Acquire::Retries=3)",
+        *parts,
+        'resolve_container_runtime "$@" || exit $?',
+        'ensure_container_runtime || echo "ENSURE_WARNED"',
+        'verify_container_runtime_available || exit $?',
+        'echo "RESOLVED=$RESOLVED_CONTAINER_RUNTIME"',
+    ])
+    w = tmp / "flow.sh"
+    w.write_text(script)
+    return subprocess.run(
+        ["bash", str(w), *args],
+        env={"PATH": str(b), "HOME": str(tmp)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bash-only test")
+def test_fresh_host_no_flag_succeeds_with_lxc(tmp_path):
+    """Lead msg 10587 RED: a fresh host (no incus, no docker on PATH) with NO
+    flag must SUCCEED with lxc -- the install step provides incus, and the
+    capability check must run AFTER it, not before."""
+    # Point the harness at this test's tmp_path
+    os.environ["PYTEST_TMPDIR"] = str(tmp_path)
+    proc = _fresh_host_flow([], pm="apt-get", provide="incus")
+    assert proc.returncode == 0, (
+        "fresh host with no flag must succeed (lxc); the capability check must "
+        f"not die before the install step. stdout={proc.stdout!r} stderr={proc.stderr!r}"
+    )
+    assert "RESOLVED=lxc" in proc.stdout, (
+        f"fresh host with no flag must resolve lxc; got {proc.stdout!r}"
+    )
+    # The install step actually ran and provided incus.
+    assert "incus" in proc.stdout or "incus" in proc.stderr, (
+        f"the install step should have provided incus; stdout={proc.stdout!r}"
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bash-only test")
+def test_fresh_host_runtime_docker_installs_docker(tmp_path):
+    """--runtime docker on a fresh host installs docker (not incus) and the
+    post-install capability check passes."""
+    os.environ["PYTEST_TMPDIR"] = str(tmp_path)
+    proc = _fresh_host_flow(["--runtime", "docker"], pm="apt-get", provide="docker")
+    assert proc.returncode == 0, (
+        f"--runtime docker on a fresh host must install docker and succeed; "
+        f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+    )
+    assert "RESOLVED=docker" in proc.stdout, (
+        f"--runtime docker must resolve docker; got {proc.stdout!r}"
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bash-only test")
+def test_fresh_host_runtime_absent_after_install_dies_clearly(tmp_path):
+    """If the chosen runtime is STILL absent after the install attempt, the
+    verify step dies with a clear capability error naming the runtime."""
+    os.environ["PYTEST_TMPDIR"] = str(tmp_path)
+    # apt-get stub that does NOT provide the runtime (install is a no-op).
+    tmp = Path(os.environ["PYTEST_TMPDIR"]) / "fresh-absent"
+    # Re-run with a stub whose install provides nothing: emulate by using a
+    # provide name that never gets created -> pass an empty provide via a custom
+    # flow. Simplest: build the script inline with a no-op install stub.
+    b = tmp / "bin"
+    b.mkdir(parents=True, exist_ok=True)
+    for tool in ["grep", "sed", "head", "awk", "cat", "mktemp", "mv", "rm", "tr",
+                 "chmod", "bash", "sh", "env", "mkdir", "rmdir", "uname", "dpkg"]:
+        p = shutil.which(tool)
+        if p:
+            link = b / tool
+            if not link.exists():
+                os.symlink(p, link)
+    (b / "sudo").write_text('#!/bin/sh\neval "$*"\n')
+    (b / "sudo").chmod(0o755)
+    # apt-get install is a no-op (provides nothing)
+    (b / "apt-get").write_text('#!/bin/sh\nexit 0\n')
+    (b / "apt-get").chmod(0o755)
+    (b / "apt-cache").write_text('#!/bin/sh\necho "incus-base | 6.0 | http://deb"\n')
+    (b / "apt-cache").chmod(0o755)
+
+    text = INSTALL_SCRIPT.read_text()
+    parts = []
+    for fn in ["runtime_available", "resolve_container_runtime", "verify_container_runtime_available",
+               "_start_incusd", "ensure_container_runtime", "_install_docker_engine_as_runtime"]:
+        if f"{fn}() {{" in text:
+            parts.append(_extract_func(fn))
+    script = "\n".join([
+        "set -uo pipefail",
+        'log(){ echo "[log] $*"; }',
+        'warn(){ echo "[warn] $*" >&2; }',
+        'die(){ echo "[taos-install] FATAL: $*" >&2; exit 1; }',
+        "_incus_storage_init(){ :; }",
+        "os_name=Linux",
+        "COW_FS_TYPE=ext4",
+        "APT_RETRY=(-o Acquire::Retries=3)",
+        *parts,
+        'resolve_container_runtime "$@" || exit $?',
+        'ensure_container_runtime || echo "ENSURE_WARNED"',
+        'verify_container_runtime_available || exit $?',
+        'echo "RESOLVED=$RESOLVED_CONTAINER_RUNTIME"',
+    ])
+    w = tmp / "flow.sh"
+    w.write_text(script)
+    proc = subprocess.run(
+        ["bash", str(w), "--runtime", "docker"],
+        env={"PATH": str(b), "HOME": str(tmp)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode != 0, (
+        "a runtime still absent after the install attempt must die; "
+        f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+    )
+    assert "docker" in proc.stderr.lower(), (
+        f"the capability error must name the unavailable runtime; stderr={proc.stderr!r}"
+    )
