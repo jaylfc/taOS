@@ -105,6 +105,15 @@ def family_from_manifest(manifest_or_id: object) -> str:
     return first_token or _FAMILY_FALLBACK
 
 
+def existing_subdir(name: str) -> Path:
+    """``<root>/<name>`` for the first models root that already has that folder,
+    else under the home. Keeps a folder with its data after the home moves."""
+    for root in model_roots():
+        if (root / name).is_dir():
+            return root / name
+    return models_root() / name
+
+
 def scan_roots(primary: Path, snapshot: object | None = None) -> list[Path]:
     """Roots a listing walks: the legacy ``primary`` dir, the startup snapshot
     of the layout root if it differs, then every live models root (deduped)."""

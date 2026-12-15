@@ -193,11 +193,15 @@ def test_real_callers_after_the_home_moves(http, admin, world, app, monkeypatch)
     held = mp.backend_model_dir("llama-cpp", "qwen3.5-9b")
     held.mkdir(parents=True)
     (held / "qwen.gguf").write_text("x")
+    (old / "loras").mkdir()
     assert _adopt(http, admin, world["ids"]["a"], ["models"]).status_code == 201
     assert http.put("/api/storage/content/models", json={"area_id": world["ids"]["a"]},
                     headers=admin).status_code == 200
     new_home = world["paths"]["ext4a"] / "taos" / "models"
 
+    from tinyagentos.routes import lora_studio
+
+    assert lora_studio.loras_root() == old / "loras"  # stays with its data
     listed = models_routes._scan_all_roots(models_routes._scan_roots(types.SimpleNamespace(app=app)))
     assert str(held / "qwen.gguf") in {m["path"] for m in listed}
 
