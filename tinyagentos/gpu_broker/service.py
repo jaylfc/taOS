@@ -22,7 +22,7 @@ async def get_broker(app):
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster
     from tinyagentos.gpu_broker.queue_store import QueueStore
     from tinyagentos.gpu_broker.registry import parse_engine_specs
-    from tinyagentos.gpu_placement_store import GpuPlacementStore
+    from tinyagentos.gpu_broker.placement_service import get_placement_store
     from tinyagentos.gpu_probe import probe_gpus
 
     server = getattr(app.state.config, "server", None) or {}
@@ -48,8 +48,7 @@ async def get_broker(app):
     data_dir = app.state.data_dir
     store = QueueStore(data_dir / "gpu_queue.db")
     await store.init()
-    placement = GpuPlacementStore(data_dir / "gpu_placement.db")
-    await placement.init()
+    placement = await get_placement_store(app)
     poster = ChatImagePoster(data_dir=data_dir, chat_messages=app.state.chat_messages,
                              chat_channels=app.state.chat_channels, chat_hub=app.state.chat_hub)
     default = next((s.name for s in specs if s.default), None)

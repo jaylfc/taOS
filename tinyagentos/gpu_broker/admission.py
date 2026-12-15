@@ -1,0 +1,86 @@
+"""Admission: pick the card a queued job runs on, or say why it cannot.
+
+Placement (model -> engine -> app) is intersected with the cards present. An
+empty answer is final: the job gets a 'blocked' event with the reason and fails
+at once. A non-empty answer whose cards are all in use makes the job wait in
+status 'blocked' (with the reason) until a card frees up, the placement changes
+or the job is cancelled. A waiting job holds no worker, so it never blocks the
+jobs behind it.
+"""
+from __future__ import annotations
+
+import asyncio
+
+from tinyagentos.gpu_broker.placement_resolve import PlacementRefused, engine_label, resolve
+
+
+class Cancelled(Exception):
+    """The job was cancelled while it waited."""
+
+
+def _fixed_card(comfy) -> str | None:
+    """The card an engine without a lifecycle controller is stuck on."""
+    return comfy.spec.gpu if comfy.ctl is None else None
+
+
+async def _candidates(b, comfy, job, devs, checkpoints):
+    """(devices, model) for the first model placement lets run, else the refusal."""
+    need = await comfy.memory_needed(job)
+    kw = dict(engine=b.image_engine, fixed_card=_fixed_card(comfy), need_mb=need)
+    if checkpoints is None:  # managed server not started yet: models are filtered once it lists them
+        res = await resolve(b.placement, devs, **kw)
+        return res, None
+    first = None
+    for ck in checkpoints:
+        res = await resolve(b.placement, devs, model=ck, **kw)
+        if res.devices:
+            return res, ck
+        first = first or res
+    return first, None
+
+
+async def choose_checkpoint(b, job, comfy, dev, checkpoints) -> str:
+    """After a managed server lists its models: the first one placement allows on *dev*."""
+    need, why = await comfy.memory_needed(job), None
+    for ck in checkpoints:
+        res = await resolve(b.placement, [dev], engine=b.image_engine, model=ck, need_mb=need,
+                            fixed_card=_fixed_card(comfy))
+        if res.devices:
+            return ck
+        why = why or res.reason
+    raise PlacementRefused(why or "no image model installed in ComfyUI")
+
+
+async def admit(b, job, comfy, checkpoints):
+    """Block until a card is free for the job; returns (device, blockers, model) with the card locked."""
+    job_id, said = job["id"], None
+    while True:
+        woke = b.wake_event()  # taken before reading placement, so a change during the read is not lost
+        if (await b.store.get_job(job_id))["status"] == "cancelled":
+            raise Cancelled
+        devs = await asyncio.to_thread(b._probe)
+        if not devs:
+            raise PlacementRefused("GPU probe unavailable: cannot confirm free VRAM")
+        res, model = await _candidates(b, comfy, job, devs, checkpoints)
+        if not res.devices:
+            await b._event(job_id, "blocked", {"reason": res.reason, "fatal": True})
+            raise PlacementRefused(res.reason)
+        free = [d for d in res.devices if not b.lock_for(d.uuid).locked()]
+        if free:
+            blockers = {d.uuid: b.blockers_for(d, comfy) for d in free}
+            dev = ([d for d in free if not blockers[d.uuid]] or free)[0]
+            await b.lock_for(dev.uuid).acquire()
+            if not await b.store.claim_job(job_id):  # cancelled between the check and the claim
+                b.lock_for(dev.uuid).release()
+                raise Cancelled
+            return dev, blockers[dev.uuid], model
+        reason = f"waiting for {', '.join(d.name for d in res.devices)}, in use by another job"
+        if reason != said:
+            said = reason
+            await b._status(job_id, "blocked")
+            await b._event(job_id, "blocked", {"reason": reason, "fatal": False,
+                                               "engine": engine_label(b.image_engine)})
+        try:
+            await asyncio.wait_for(woke.wait(), timeout=b.t.blocked_poll_s)
+        except asyncio.TimeoutError:
+            pass

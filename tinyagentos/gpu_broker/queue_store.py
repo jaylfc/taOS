@@ -45,6 +45,21 @@ class QueueStore(BaseStore):
                                (*fields.values(), time.time(), job_id))
         await self._db.commit()
 
+    async def cancel_job(self, job_id: str) -> bool:
+        """Mark a queued or blocked job cancelled. One statement, so it cannot race the start."""
+        return await self._transition(job_id, "cancelled")
+
+    async def claim_job(self, job_id: str) -> bool:
+        """A worker takes a queued or blocked job; False if it was cancelled meanwhile."""
+        return await self._transition(job_id, "starting")
+
+    async def _transition(self, job_id: str, to: str) -> bool:
+        cur = await self._db.execute(
+            "UPDATE gpu_queue_jobs SET status = ?, updated_at = ? WHERE id = ? AND status IN ('queued','blocked')",
+            (to, time.time(), job_id))
+        await self._db.commit()
+        return cur.rowcount > 0
+
     async def get_job(self, job_id: str) -> dict | None:
         async with self._db.execute(f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs WHERE id = ?",
                                     (job_id,)) as cur:

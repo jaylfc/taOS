@@ -1,9 +1,10 @@
 """GPU queue API: async image jobs and the queue/event log. All 404 unless TAOS_GPU_QUEUE=on."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from tinyagentos.auth_context import current_user, require_owner_or_admin
 from tinyagentos.gpu_broker.service import get_broker, queue_enabled
 
 router = APIRouter()
@@ -42,6 +43,19 @@ async def get_image_job(request: Request, job_id: str):
     if job is None:
         raise HTTPException(404, "no such job")
     return job
+
+
+@router.delete("/api/images/jobs/{job_id}")
+async def cancel_image_job(request: Request, job_id: str, user=Depends(current_user)):
+    """Cancel a queued or blocked job. Its owner or an admin may; a job that already started cannot be."""
+    broker = await _broker(request)
+    job = await broker.store.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "no such job")
+    require_owner_or_admin(user, job["user_id"] or "")
+    if not await broker.cancel_job(job_id):
+        raise HTTPException(409, f"job is {job['status']} and can no longer be cancelled")
+    return await broker.store.get_job(job_id)
 
 
 @router.get("/api/gpu/queue")
