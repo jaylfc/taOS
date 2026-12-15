@@ -28,6 +28,7 @@ from collections import OrderedDict
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
 
+from tinyagentos.decision_id import extract_decision_id
 from tinyagentos.prompt_assembly import assemble_system_prompt
 from tinyagentos.session_turns import stamp_event, stamp_turn
 from tinyagentos.turn_ingest import enqueue_turn
@@ -67,25 +68,6 @@ def _now_iso() -> str:
 
 def _new_id() -> str:
     return uuid.uuid4().hex
-
-
-def _extract_decision_id(result: Any) -> str | None:
-    """Extract decision_id from a request_decision tool_result.
-
-    The result may arrive as a dict (``{"ok": True, "decision_id": "...", ...}``)
-    or as a JSON string (openclaw serialises non-trivial payloads).  Any other
-    shape or a missing key returns None.
-    """
-    if isinstance(result, str):
-        try:
-            result = json.loads(result)
-        except (json.JSONDecodeError, TypeError):
-            return None
-    if isinstance(result, dict):
-        did = result.get("decision_id")
-        if isinstance(did, str) and did:
-            return did
-    return None
 
 
 class _AgentSession:
@@ -706,7 +688,7 @@ class BridgeSessionRegistry:
             # tool. The block references only the decision id so the frontend
             # can fetch the full decision and render it inline (read-only).
             if tool_name == "request_decision":
-                decision_id = _extract_decision_id(body.get("result"))
+                decision_id = extract_decision_id(body.get("result"))
                 if decision_id and self._chat_messages and self._chat_hub:
                     msg_id = session._pending_msg_ids.get(trace_id)
                     if msg_id:
