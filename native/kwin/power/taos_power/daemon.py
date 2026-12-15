@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""`taos-power daemon`: the idle service the session supervisor runs.
+
+Reads power.json, arms the compositor's idle timers, carries out lock, display off and sleep, and
+pauses the timers while something holds an inhibit. Re-reads the file when it changes (no logout),
+and re-arms when the compositor restarts. It never exits because of a missing compositor.
+"""
+import os
+import signal
+import sys
+
+from . import actions as actions_mod
+from . import settings, state, supply
+from .engine import Engine
+from .inhibit import InhibitTable
+from .wlidle import IdleClient, IdleError, Unsupported
+
+RETRY_SECONDS = 3
+RECHECK_SECONDS = 30
+
+
+def scale():
+    try:
+        return float(os.environ.get("TAOS_POWER_SECONDS_PER_MINUTE", "60"))
+    except ValueError:
+        return 60.0
+
+
+class NullIdle:
+    """Stands in while there is no compositor connection; the timers are armed on the next connect."""
+    def arm(self, timeouts):
+        pass
+
+
+class Service:
+    def __init__(self, GLib, Gio, dbus, bus):
+        self.GLib, self.Gio = GLib, Gio
+        self.loop = GLib.MainLoop()
+        self.client = None
+        self.engine_state = "waiting for the compositor"
+        self.actions = actions_mod.Actions(settle_seconds=min(1.0, scale() / 60.0))
+        self.table = InhibitTable(on_change=self._inhibits_changed)
+        self.engine = Engine(NullIdle(), self.actions, self.table, supply.on_battery, scale())
+        from .dbus_service import InhibitService
+        self.service = InhibitService(bus, self.table, self.actions.lock)
+        self.names = self.service.names()
+        for name, what in self.names.items():
+            if what != "ours":
+                actions_mod.log("%s is %s: its inhibits are not seen here" % (name, what))
+        if self.engine.settings_error:
+            actions_mod.log(self.engine.settings_error)
+        self._watch_config()
+        GLib.timeout_add_seconds(RECHECK_SECONDS, self._recheck)
+
+    # -- the compositor connection
+    def connect(self):
+        try:
+            self.client = IdleClient()
+        except Unsupported as e:
+            self._engine_state("unsupported: %s" % e)
+            self.GLib.timeout_add_seconds(RECHECK_SECONDS, self.connect)
+            return False
+        except IdleError as e:
+            self._engine_state("waiting for the compositor (%s)" % e)
+            self.GLib.timeout_add_seconds(RETRY_SECONDS, self.connect)
+            return False
+        self.engine.idle = self.client
+        self.engine.armed = None
+        self.engine.display_off = self.engine.dimmed = False
+        self.watch = self.GLib.io_add_watch(self.client.fileno(), self.GLib.IO_IN | self.GLib.IO_HUP | self.GLib.IO_ERR, self._readable)
+        self._engine_state("running")
+        self._guard(lambda: self.engine.reconcile(force=True))
+        return False
+
+    def _readable(self, fd, cond):
+        try:
+            for ms, event in self.client.events():
+                self.engine.on_event(ms, event)
+            if cond & (self.GLib.IO_HUP | self.GLib.IO_ERR):
+                raise IdleError("the compositor closed the connection")
+        except IdleError as e:
+            self._lost(e)
+            return False
+        self._publish()
+        return True
+
+    def _lost(self, why):
+        actions_mod.log("lost the compositor (%s); reconnecting" % why)
+        self.client.close()
+        self.client = None
+        self.engine.idle = NullIdle()
+        self.engine.armed = None
+        self._engine_state("waiting for the compositor (%s)" % why)
+        self.GLib.timeout_add_seconds(RETRY_SECONDS, self.connect)
+
+    def _guard(self, fn):
+        try:
+            fn()
+        except IdleError as e:
+            if self.client:
+                self._lost(e)
+        self._publish()
+
+    # -- changes
+    def _inhibits_changed(self):
+        self._guard(self.engine.reconcile)
+
+    def _watch_config(self):
+        path = settings.config_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self._pending = None
+        self.monitor = self.Gio.File.new_for_path(os.path.dirname(path)).monitor_directory(self.Gio.FileMonitorFlags.NONE, None)
+        self.monitor.connect("changed", lambda m, f, o, ev: self._config_event(f.get_basename() == os.path.basename(path)))
+
+    def _config_event(self, mine):
+        if mine and self._pending is None:
+            self._pending = self.GLib.timeout_add(150, self._reload)
+
+    def _reload(self):
+        self._pending = None
+        self.engine.settings, self.engine.settings_error = settings.load()
+        if self.engine.settings_error:
+            actions_mod.log(self.engine.settings_error)
+        self._guard(self.engine.reconcile)
+        return False
+
+    def _recheck(self):
+        self._guard(self.engine.reconcile)      # mains or battery may have changed
+        return True
+
+    # -- status
+    def _engine_state(self, text):
+        self.engine_state = text
+        self._publish()
+
+    def _publish(self):
+        state.write({"pid": os.getpid(), "engine": self.engine_state, "armed_ms": self.engine.armed or [],
+                     "paused": self.engine.paused, "inhibitors": self.table.holders(), "names": self.names,
+                     "settings_error": self.engine.settings_error})
+
+    def run(self):
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            self.GLib.unix_signal_add(self.GLib.PRIORITY_DEFAULT, sig, self.loop.quit)
+        self.connect()
+        self.loop.run()
+        self.engine.wake()
+        state.remove()
+
+
+def main():
+    os.environ.setdefault("GIO_USE_VFS", "local")      # the local file monitor only: no gvfs daemon is started for a folder watch
+    import dbus
+    import dbus.mainloop.glib
+    from gi.repository import Gio, GLib
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    try:
+        bus = dbus.SessionBus()
+    except dbus.exceptions.DBusException as e:
+        print("taos-power: no session bus: %s" % e, file=sys.stderr)
+        return 1
+    Service(GLib, Gio, dbus, bus).run()
+    return 0

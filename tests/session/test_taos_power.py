@@ -40,6 +40,7 @@ class Env:
         self.supply = self.root / "power_supply"
         for d in (self.config, self.run, self.stubs, self.supply):
             d.mkdir(parents=True, exist_ok=True)
+        self.run.chmod(0o700)
         self.calls = self.root / "calls.log"
         self.calls.touch()
         for name in ("kscreen-doctor", "loginctl", "systemctl"):
@@ -127,17 +128,26 @@ def test_require_password_after_delay_locks_later_than_display_off(env):
     assert s[600] == ["display-off"] and s[900] == ["lock"], s
 
 
-def test_sleep_after_adds_a_suspend_stage_that_locks_first(env):
+def test_sleep_after_adds_a_suspend_stage(env):
     env.cli("set", "sleep_ac", "30")
     s = stages(env.plan())
-    assert s[1800] == ["lock", "sleep"], s
+    assert s[1800] == ["sleep"], s          # the default lock already happened at 10 minutes
+
+
+def test_sleep_before_the_lock_delay_locks_first(env):
+    env.cli("set", "require_password", "15")
+    env.cli("set", "sleep_ac", "15")
+    s = stages(env.plan())
+    assert s[900] == ["lock", "sleep"], s   # never wake from sleep unlocked
+    env.cli("set", "display_off", "never")
+    assert stages(env.plan()) == {900: ["lock", "sleep"]}
 
 
 def test_sleep_uses_the_battery_value_on_battery(env):
     env.cli("set", "sleep_ac", "never")
     env.cli("set", "sleep_battery", "5")
     assert 300 not in stages(env.plan("--power", "ac"))
-    assert stages(env.plan("--power", "battery"))[300] == ["lock", "sleep"]
+    assert stages(env.plan("--power", "battery"))[300] == ["lock", "sleep"]   # sleeps before the 10 minute lock
 
 
 def test_dim_off_removes_the_dim_stage(env):
@@ -205,15 +215,15 @@ HOLDER = textwrap.dedent('''
     from gi.repository import GLib
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
-    path = sys.argv[1]
-    obj = bus.get_object(sys.argv[2], path)
-    iface = dbus.Interface(obj, sys.argv[3])
-    cookie = iface.Inhibit("chromium", "playing video")
+    path, name, ifname, add, release = sys.argv[1:6]
+    iface = dbus.Interface(bus.get_object(name, path), ifname)
+    args = (dbus.UInt32(4), "chromium", "playing video") if add == "AddInhibition" else ("chromium", "playing video")
+    cookie = getattr(iface, add)(*args)
     print(int(cookie), flush=True)
     def on_stdin(fd, cond):
         line = sys.stdin.readline().strip()
         if line == "uninhibit":
-            iface.UnInhibit(cookie); print("released", flush=True)
+            getattr(iface, release)(cookie); print("released", flush=True)
             return True
         loop.quit(); return False
     GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN | GLib.IO_HUP, on_stdin)
@@ -234,10 +244,13 @@ class Service:
         self.holders = []
         self.daemon = None
 
-    def start(self):
+    def start(self, armed=True):
         self.daemon = subprocess.Popen([str(POWER), "daemon"], env=self.env.env, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, text=True)
-        wait_for(lambda: self.comp.timeouts(), what="the service to arm its idle timers")
+        if armed:
+            wait_for(lambda: self.comp.timeouts(), what="the service to arm its idle timers")
+        else:
+            wait_for(lambda: self.comp.clients >= 1, what="the service to connect")
         wait_for(lambda: self.owner(SS), what="the ScreenSaver name")
 
     def owner(self, name):
@@ -245,8 +258,8 @@ class Service:
                             "--method", "org.freedesktop.DBus.NameHasOwner", name], env=self.env.env, capture_output=True, text=True)
         return "true" in r.stdout
 
-    def hold(self, name=SS, path="/org/freedesktop/ScreenSaver", iface=SS):
-        p = subprocess.Popen([sys.executable, "-c", HOLDER, path, name, iface], env=self.env.env, stdin=subprocess.PIPE,
+    def hold(self, name=SS, path="/org/freedesktop/ScreenSaver", iface=SS, add="Inhibit", release="UnInhibit"):
+        p = subprocess.Popen([sys.executable, "-c", HOLDER, path, name, iface, add, release], env=self.env.env, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, text=True)
         p.cookie = int(p.stdout.readline())
         self.holders.append(p)
@@ -284,7 +297,7 @@ def test_service_arms_timers_from_the_settings_file(svc):
 
 def test_never_arms_no_timer_at_all(svc):
     svc.env.cli("set", "display_off", "never")
-    svc.start()
+    svc.start(armed=False)
     time.sleep(0.5)
     assert svc.comp.timeouts() == []
     assert svc.daemon.poll() is None                  # idle with nothing to do is not a crash
@@ -321,6 +334,7 @@ def test_dim_then_input_restores_the_brightness(svc):
 
 
 def test_sleep_stage_suspends_the_computer(svc):
+    svc.env.cli("set", "display_off", "never")
     svc.env.cli("set", "sleep_ac", "3")
     svc.start()
     svc.comp.fire(3000, "idled")
@@ -328,30 +342,25 @@ def test_sleep_stage_suspends_the_computer(svc):
     assert svc.env.calls_list().index("loginctl lock-session") < svc.env.calls_list().index("systemctl suspend")
 
 
-@pytest.mark.parametrize("name,path,iface", [
-    (SS, "/org/freedesktop/ScreenSaver", SS),
-    (SS, "/ScreenSaver", SS),
-    ("org.freedesktop.PowerManagement.Inhibit", "/org/freedesktop/PowerManagement/Inhibit", "org.freedesktop.PowerManagement.Inhibit"),
-])
-def test_an_inhibit_pauses_the_timers_and_releasing_resumes_them(svc, name, path, iface):
+PA = "org.kde.Solid.PowerManagement.PolicyAgent"
+INHIBIT_FACES = [
+    (SS, "/org/freedesktop/ScreenSaver", SS, "Inhibit", "UnInhibit"),                        # Chromium, Firefox
+    (SS, "/ScreenSaver", SS, "Inhibit", "UnInhibit"),                                         # KDE clients
+    ("org.freedesktop.PowerManagement", "/org/freedesktop/PowerManagement/Inhibit",
+     "org.freedesktop.PowerManagement.Inhibit", "Inhibit", "UnInhibit"),                      # older players
+    (PA, "/org/kde/Solid/PowerManagement/PolicyAgent", PA, "AddInhibition", "ReleaseInhibition"),  # kscreenlocker's forward
+]
+
+
+@pytest.mark.parametrize("name,path,iface,add,release", INHIBIT_FACES)
+def test_an_inhibit_pauses_the_timers_and_releasing_resumes_them(svc, name, path, iface, add, release):
     svc.start()
     assert svc.comp.timeouts() == [9500, 10000]
-    h = svc.hold(name, path, iface)
+    h = svc.hold(name, path, iface, add, release)
     wait_for(lambda: svc.comp.timeouts() == [], what="timers paused while a video plays")
     h.stdin.write("uninhibit\n")
     h.stdin.flush()
     wait_for(lambda: svc.comp.timeouts() == [9500, 10000], what="timers back after UnInhibit")
-
-
-def test_policy_agent_inhibition_pauses_the_timers(svc):
-    svc.start()
-    r = subprocess.run(["gdbus", "call", "--session", "--dest", "org.kde.Solid.PowerManagement.PolicyAgent",
-                        "--object-path", "/org/kde/Solid/PowerManagement/PolicyAgent", "--method",
-                        "org.kde.Solid.PowerManagement.PolicyAgent.AddInhibition", "4", "app", "reason"],
-                       env=svc.env.env, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    # the one-shot gdbus connection is gone already, so the cookie is dropped with it: timers come back
-    wait_for(lambda: svc.comp.timeouts() == [9500, 10000], what="a vanished client's inhibition is dropped")
 
 
 def test_a_crashed_client_cannot_keep_the_screen_on_forever(svc):

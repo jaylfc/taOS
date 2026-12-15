@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import QtQuick
+import Taos.Settings 1.0
+import Taos.Style 1.0
+
+// Lock and screen: when the display turns off, when a password is needed, when the computer sleeps. The choices live in
+// ~/.config/taos/power.json; the taos-power service re-reads it at once, and `taos-power set` changes the same file.
+PageBase {
+    id: page
+    sectionId: "lock"
+    readonly property var pw: Settings.power
+    readonly property bool narrow: width < 560
+    readonly property int pickerWidth: narrow ? 150 : 220
+    readonly property var advancedRows: ["lock.keepOnMedia", "lock.dim"]
+    property bool advancedOpen: false
+    readonly property bool showAdvanced: advancedOpen || advancedRows.indexOf(Settings.nav.setting) >= 0
+    Component.onCompleted: pw.refresh()
+
+    readonly property var offChoices: [
+        { value: 1, text: qsTr("1 minute") }, { value: 2, text: qsTr("2 minutes") }, { value: 5, text: qsTr("5 minutes") },
+        { value: 10, text: qsTr("10 minutes") }, { value: 15, text: qsTr("15 minutes") }, { value: 30, text: qsTr("30 minutes") },
+        { value: 60, text: qsTr("1 hour") }, { value: 0, text: qsTr("Never") }]
+    readonly property var sleepChoices: [
+        { value: 0, text: qsTr("Never") }, { value: 5, text: qsTr("5 minutes") }, { value: 10, text: qsTr("10 minutes") },
+        { value: 15, text: qsTr("15 minutes") }, { value: 30, text: qsTr("30 minutes") }, { value: 60, text: qsTr("1 hour") },
+        { value: 120, text: qsTr("2 hours") }]
+    readonly property var passwordChoices: [
+        { value: 0, text: qsTr("Immediately") }, { value: 1, text: qsTr("After 1 minute") }, { value: 5, text: qsTr("After 5 minutes") },
+        { value: 15, text: qsTr("After 15 minutes") }, { value: -1, text: qsTr("Never") }]
+
+    Txt {
+        width: parent.width
+        visible: page.pw.errorText.length > 0
+        text: page.pw.errorText
+        color: TaosStyle.danger
+        Accessible.role: Accessible.AlertMessage
+    }
+    Txt {
+        width: parent.width
+        visible: !page.pw.serviceRunning
+        text: qsTr("The screen timer is not running right now. Your choices are saved and apply as soon as it starts.")
+        color: TaosStyle.textSecondary
+        font.pixelSize: 12
+    }
+    Group {
+        heading: qsTr("Display")
+        footnote: page.pw.displayOff === 0 ? qsTr("The display stays on, so the screen never locks by itself.") : ""
+        SRow {
+            settingId: "lock.displayOff"
+            MinutesPicker {
+                implicitWidth: page.pickerWidth
+                label: qsTr("Turn display off after")
+                choices: page.offChoices
+                value: page.pw.displayOff
+                onPicked: (v) => page.pw.set("display_off", v)
+            }
+        }
+    }
+    Group {
+        heading: qsTr("Lock")
+        footnote: qsTr("Counted from when the display turns off. The computer always asks before it wakes from sleep, unless this is Never.")
+        SRow {
+            settingId: "lock.requirePassword"
+            MinutesPicker {
+                implicitWidth: page.pickerWidth
+                label: qsTr("Require password")
+                choices: page.passwordChoices
+                value: page.pw.requirePassword
+                onPicked: (v) => page.pw.set("require_password", v)
+            }
+        }
+        SRow {
+            settingId: "lock.lockNow"
+            Btn { text: qsTr("Lock now"); onClicked: page.pw.lockNow() }
+        }
+    }
+    Group {
+        heading: qsTr("Sleep")
+        footnote: page.pw.hasBattery ? "" : qsTr("A desktop computer does not sleep unless you choose a time.")
+        SRow {
+            settingId: "lock.sleepBattery"
+            visible: page.pw.hasBattery
+            MinutesPicker {
+                implicitWidth: page.pickerWidth
+                label: qsTr("Sleep on battery after")
+                choices: page.sleepChoices
+                value: page.pw.sleepBattery
+                onPicked: (v) => page.pw.set("sleep_battery", v)
+            }
+        }
+        SRow {
+            settingId: "lock.sleep"
+            title: page.pw.hasBattery ? qsTr("Sleep on the power adapter after") : Settings.catalog.title("lock.sleep")
+            MinutesPicker {
+                implicitWidth: page.pickerWidth
+                label: qsTr("Sleep the computer after")
+                choices: page.sleepChoices
+                value: page.pw.sleepAc
+                onPicked: (v) => page.pw.set("sleep_ac", v)
+            }
+        }
+    }
+    Group {
+        SRow {
+            title: qsTr("Advanced")
+            description: qsTr("Playing media and dimming.")
+            Btn {
+                text: page.showAdvanced ? qsTr("Hide") : qsTr("Show")
+                Accessible.name: page.showAdvanced ? qsTr("Hide advanced settings") : qsTr("Show advanced settings")
+                onClicked: page.advancedOpen = !page.showAdvanced
+            }
+        }
+    }
+    Group {
+        visible: page.showAdvanced
+        SRow {
+            settingId: "lock.keepOnMedia"
+            Toggle { label: qsTr("Keep display on while media plays"); checked: page.pw.keepOnMedia; onFlipped: (on) => page.pw.set("keep_on_media", on) }
+        }
+        SRow {
+            settingId: "lock.dim"
+            Toggle { label: qsTr("Dim before turning off"); checked: page.pw.dimBeforeOff; onFlipped: (on) => page.pw.set("dim_before_off", on) }
+        }
+    }
+}

@@ -62,6 +62,7 @@ class FakeCompositor:
     def drop_client(self):
         with self.lock:
             if self.conn:
+                self.conn.shutdown(socket.SHUT_RDWR)     # close() alone would not wake the serving thread
                 self.conn.close()
 
     def _accept(self):

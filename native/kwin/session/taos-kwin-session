@@ -51,9 +51,10 @@ inner)
     export TAOS_SHELL_ENV_FILE TAOS_SHELL_SESSION_PID
     taos-shell-session start
     if [ "$TEST" != 1 ]; then
-        # Display sleep (15 min, any input wakes): the same user service as on sway, pointed at this session.
+        # Display sleep, lock and sleep are the taos-power component (a shell component, supervised with the rest). The
+        # hand-placed swayidle service that did this before is stopped here so the two can never race.
         systemctl --user unset-environment SWAYSOCK 2>/dev/null
-        systemctl --user restart taos-display-sleep-stopgap.service 2>/dev/null || log "display sleep service did not start"
+        systemctl --user stop taos-display-sleep-stopgap.service 2>/dev/null
     fi
     close_windows() {
         command -v taos-window >/dev/null 2>&1 || return 0
@@ -140,7 +141,6 @@ rc=$?
 elapsed=$(( $(date +%s) - start ))
 log "kwin_wayland ended with status $rc after ${elapsed}s"
 TAOS_SHELL_ENV_FILE="$PREFIX/shell.env" taos-shell-session stop >/dev/null 2>&1
-[ "$TEST" != 1 ] && systemctl --user stop taos-display-sleep-stopgap.service 2>/dev/null
 rm -f "$STATE/kwin.pid" "$STATE/inner.pid"
 
 FALLBACK=${TAOS_KWIN_FALLBACK_CMD:-none}  # sway is removed from the taOS desktop: no fallback unless a test sets one

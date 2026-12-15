@@ -43,7 +43,7 @@ add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_AS
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
 
 add_library(settings_core STATIC
-  src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/displaypage.cpp
+  src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
   src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp)
 target_include_directories(settings_core PUBLIC src)
 target_link_libraries(settings_core PUBLIC settings_engines taos_store_core taosqt Qt6::Core Qt6::Qml Qt6::Network)

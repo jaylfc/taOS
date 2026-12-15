@@ -87,7 +87,7 @@ int main(int argc, char *argv[])
         const QImage img = w->grabWindow();
         if (img.isNull() || !img.save(out + QLatin1Char('/') + name + QStringLiteral(".png"))) { qWarning("cannot save %s", qPrintable(name)); ++failures; }
     };
-    const QStringList sections = {QStringLiteral("appearance"), QStringLiteral("display"), QStringLiteral("dock"), QStringLiteral("desktop"),
+    const QStringList sections = {QStringLiteral("appearance"), QStringLiteral("display"), QStringLiteral("lock"), QStringLiteral("dock"), QStringLiteral("desktop"),
                                   QStringLiteral("sound"), QStringLiteral("network"), QStringLiteral("controller"), QStringLiteral("apps"), QStringLiteral("about")};
     for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
         rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
@@ -97,6 +97,13 @@ int main(int argc, char *argv[])
         }
         rig.ctx->nav()->navigate(QStringLiteral("dock"), QStringLiteral("dock.autohide"));
         shot(QStringLiteral("deeplink-dock-autohide-") + mode);
+        // Lock and screen: the advanced group opens for a deep link, and the page at the narrowest window width.
+        rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.keepOnMedia"));
+        shot(QStringLiteral("lock-advanced-") + mode);
+        w->resize(640, 640);
+        rig.ctx->nav()->navigate(QStringLiteral("lock"));
+        shot(QStringLiteral("lock-narrow-") + mode);
+        w->resize(900, 640);
         rig.ctx->nav()->setQuery(QStringLiteral("zoom"));
         shot(QStringLiteral("search-zoom-") + mode);
         rig.ctx->nav()->setQuery(QStringLiteral("qqq"));

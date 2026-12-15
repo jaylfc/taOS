@@ -13,6 +13,9 @@ function(taos_settings_test name)
 endfunction()
 
 taos_settings_test(tst_settings)
+taos_settings_test(tst_power)
+add_test(NAME settings_power COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_power>)
+set_tests_properties(settings_power PROPERTIES TIMEOUT 120)
 add_test(NAME settings_logic COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_settings>)
 set_tests_properties(settings_logic PROPERTIES TIMEOUT 300)
 

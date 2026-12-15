@@ -14,6 +14,7 @@
 #include "navigator.h"
 #include "nmclient.h"
 #include "pluginfaces.h"
+#include "powersettings.h"
 #include "pulsebackend.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -25,7 +26,9 @@ namespace TaosSettings {
 // compositor's swaymsg, the sound server and the system bus).
 struct Options {
     ThemeManager::Options theme;
-    QString dockPath, desktopPath;
+    QString dockPath, desktopPath, powerPath;
+    QString supplyRoot = QStringLiteral("/sys/class/power_supply");   // where a battery shows (Lock and screen)
+    QStringList lockCommand = {QStringLiteral("loginctl"), QStringLiteral("lock-session")};   // run by Lock now; tests never lock
     SwayRunner *sway = nullptr;            // borrowed; null: a real SwayMsg is created
     QString displayConf;                   // empty: DisplayConfigFile::defaultPath()
     QString drmRoot = QStringLiteral("/sys/class/drm");
@@ -48,6 +51,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *themes READ themesObject CONSTANT)
     Q_PROPERTY(QObject *dock READ dockObject CONSTANT)
     Q_PROPERTY(QObject *desktop READ desktopObject CONSTANT)
+    Q_PROPERTY(QObject *power READ powerObject CONSTANT)
     Q_PROPERTY(QObject *display READ displayObject CONSTANT)
     Q_PROPERTY(QObject *audio READ audioObject CONSTANT)
     Q_PROPERTY(QObject *wifi READ wifiObject CONSTANT)
@@ -64,6 +68,7 @@ public:
     ThemeManager *themes() { return m_themes.get(); }
     DockSettings *dock() { return &m_dock; }
     DesktopSettings *desktop() { return &m_desktop; }
+    PowerSettings *power() { return &m_power; }
     DisplayPage *display() { return m_display.get(); }
     Audio *audio() { return m_audio.get(); }
     NmClient *wifi() { return m_nm.get(); }
@@ -79,6 +84,7 @@ public:
     QObject *themesObject() { return m_themes.get(); }
     QObject *dockObject() { return &m_dock; }
     QObject *desktopObject() { return &m_desktop; }
+    QObject *powerObject() { return &m_power; }
     QObject *displayObject() { return m_display.get(); }
     QObject *audioObject() { return m_audio.get(); }
     QObject *wifiObject() { return m_nm.get(); }
@@ -101,6 +107,7 @@ private:
     std::unique_ptr<ThemeManager> m_themes;
     DockSettings m_dock;
     DesktopSettings m_desktop;
+    PowerSettings m_power;
     std::unique_ptr<SwayRunner> m_ownSway;
     std::unique_ptr<DisplayPage> m_display;
     std::unique_ptr<AudioBackend> m_ownAudio;
