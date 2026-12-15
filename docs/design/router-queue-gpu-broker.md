@@ -194,7 +194,7 @@ Help page outline, *Sharing your graphics card*:
    - Extend the ComfyUI client with `/ws`, `/free` plus a confirmation poll, and `/interrupt` (F7), and pin it to the 3060 with `--cuda-device`. The catalog ComfyUI (F8) gets no GPU today (F9), so add per-device GPU support to the Docker backend (or move ComfyUI to LXC) and grant it the 3060.
    - Pin chat (Strata) to the 3090; unload only idle models on the 3060.
    - Expose an async `generate_image` to Hermes over MCP that returns a job id (F6, F12), and post the result into the chat with a job card.
-   - Slice 1b: the Strata swap path (unload only when a job fits on neither card, then reload) needs an "off" profile and a Strata adapter first (F3).
+   - The first end-to-end test (decided 2026-12-15) runs everything on ONE card, the 3090, so the Strata swap path is in slice 1, not later: a Strata adapter over an engine control contract (unload, status, load, ready), the queue unloading Strata for the image job and reloading it afterwards. Placement then moves images to the 3060 as a setting, not code.
 2. Bands, aging, round robin, app priority toggle, Observatory lanes, TUI.
 3. Tier 2 virtual endpoints (Ollama, ComfyUI shims) and the window bar.
 4. Tier 3 leases, freeze, stop and restart with consent, Store labels.
