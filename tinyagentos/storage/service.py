@@ -12,6 +12,9 @@ from pathlib import Path
 from tinyagentos.storage import eligibility, homes, inventory
 from tinyagentos.storage.store import AlreadyAdopted, StorageAreaStore
 
+# Environment variables that override a stored home (and so make set-home a no-op).
+ENV_OVERRIDES = {"models": "TAOS_MODELS_ROOT", "model-archive": "TAOS_ARCHIVE_ROOT"}
+
 # Folder, under an area's mount point, that taOS owns for each content kind.
 KIND_DIRS = {
     "models": "taos/models", "model-archive": "taos/model-archive",
@@ -90,6 +93,10 @@ async def set_home(store: StorageAreaStore, kind: str, area_id: str) -> dict:
     if kind not in eligibility.PHASE1_KINDS:
         raise StorageError(422, f"{kind!r} has no storage home in this phase "
                                 f"(available: {', '.join(eligibility.PHASE1_KINDS)})")
+    env = ENV_OVERRIDES.get(kind)
+    if env and os.environ.get(env):
+        raise StorageError(409, f"{env} is set on this machine and overrides any stored "
+                                f"home for {kind}; unset it and restart once, then retry")
     rec = await store.get(area_id)
     if rec is None:
         raise StorageError(409, f"{area_id} is not adopted; adopt it first")
@@ -117,5 +124,7 @@ def describe_content() -> dict:
         e = homes.entry(kind)
         if e is None:
             continue
-        out[kind] = {**e, "available": os.path.ismount(e["mount_point"])}
+        env = ENV_OVERRIDES.get(kind)
+        out[kind] = {**e, "available": os.path.ismount(e["mount_point"]),
+                     "env_override": env if env and os.environ.get(env) else None}
     return {"kinds": list(eligibility.PHASE1_KINDS), "content": out}

@@ -224,7 +224,6 @@ class DownloadInstaller(AppInstaller):
 
         backend_id = self._backend_id(install_config or {})
         target_dir = self._target_dir(backend_id, app_id)
-        target_dir.mkdir(parents=True, exist_ok=True)
 
         url = variant.get("download_url", "")
         fallback = f"{app_id}-{variant['id']}.{variant.get('format', 'bin')}"
@@ -233,6 +232,14 @@ class DownloadInstaller(AppInstaller):
 
         if dest.exists():
             return {"success": True, "path": str(dest), "cached": True}
+        if self._root_override is None:
+            # Installed before the models home moved: reuse it, never fetch twice.
+            from tinyagentos.installers.model_paths import resolve_backend_model_dir
+
+            elsewhere = resolve_backend_model_dir(backend_id, app_id) / filename
+            if elsewhere.exists():
+                return {"success": True, "path": str(elsewhere), "cached": True}
+        target_dir.mkdir(parents=True, exist_ok=True)
 
         # Optional progress hook from the dispatcher. The Store route
         # passes one wired to the install-progress store so the

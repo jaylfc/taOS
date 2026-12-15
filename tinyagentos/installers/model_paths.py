@@ -105,6 +105,16 @@ def family_from_manifest(manifest_or_id: object) -> str:
     return first_token or _FAMILY_FALLBACK
 
 
+def scan_roots(primary: Path, snapshot: object | None = None) -> list[Path]:
+    """Roots a listing walks: the legacy ``primary`` dir, the startup snapshot
+    of the layout root if it differs, then every live models root (deduped)."""
+    roots = [primary]
+    for extra in (snapshot, *model_roots()):
+        if extra is not None and Path(extra) not in roots:
+            roots.append(Path(extra))
+    return roots
+
+
 def backend_model_dir(backend_id: str, manifest_or_id: object) -> Path:
     """Resolved directory for a specific (backend, manifest) install.
 

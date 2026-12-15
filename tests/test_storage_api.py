@@ -162,7 +162,7 @@ def test_set_home_keeps_old_models_resolvable_and_new_ones_land_in_new_root(
     from tinyagentos.installers import model_paths as mp
 
     old = world["tmp"] / "old-models"
-    monkeypatch.setenv("TAOS_MODELS_ROOT", str(old))
+    monkeypatch.setattr(mp, "_default_models_root", lambda: old)
     existing = mp.backend_model_dir("llama-cpp", "qwen3.5-9b")
     existing.mkdir(parents=True)
     (existing / "m.gguf").write_text("x")
@@ -170,13 +170,62 @@ def test_set_home_keeps_old_models_resolvable_and_new_ones_land_in_new_root(
     assert _adopt(http, admin, world["ids"]["a"], ["models"]).status_code == 201
     r = http.put("/api/storage/content/models", json={"area_id": world["ids"]["a"]}, headers=admin)
     assert r.status_code == 200, r.text
-    monkeypatch.delenv("TAOS_MODELS_ROOT")
 
     new_home = world["paths"]["ext4a"] / "taos" / "models"
     assert mp.models_root() == new_home
     assert mp.backend_model_dir("llama-cpp", "qwen3.5-9b") == new_home / "llama-cpp" / "qwen3.5" / "qwen3.5-9b"
     assert mp.resolve_backend_model_dir("llama-cpp", "qwen3.5-9b") == existing
+    assert mp.resolve_backend_model_dir("llama-cpp", "fresh-1b") == new_home / "llama-cpp" / "fresh" / "fresh-1b"
     assert mp.model_roots() == [new_home, old]
+
+
+def test_real_callers_after_the_home_moves(http, admin, world, app, monkeypatch):
+    """The Models listing, the installer and uninstall all see the OLD root copy."""
+    import asyncio
+    import types
+
+    from tinyagentos.installers import download_installer as di
+    from tinyagentos.installers import model_paths as mp
+    from tinyagentos.routes import models as models_routes
+
+    old = world["tmp"] / "old-models"
+    monkeypatch.setattr(mp, "_default_models_root", lambda: old)
+    held = mp.backend_model_dir("llama-cpp", "qwen3.5-9b")
+    held.mkdir(parents=True)
+    (held / "qwen.gguf").write_text("x")
+    assert _adopt(http, admin, world["ids"]["a"], ["models"]).status_code == 201
+    assert http.put("/api/storage/content/models", json={"area_id": world["ids"]["a"]},
+                    headers=admin).status_code == 200
+    new_home = world["paths"]["ext4a"] / "taos" / "models"
+
+    listed = models_routes._scan_all_roots(models_routes._scan_roots(types.SimpleNamespace(app=app)))
+    assert str(held / "qwen.gguf") in {m["path"] for m in listed}
+
+    fetched = []
+
+    async def fake_download(url, dest, **kw):
+        fetched.append(dest)
+        dest.write_text("new")
+        return dest
+
+    monkeypatch.setattr(di, "download_file", fake_download)
+    inst = di.DownloadInstaller()
+    cfg = {"backend": "llama-cpp"}
+    var = {"id": "q4", "format": "gguf", "download_url": "https://example.invalid/qwen.gguf"}
+    again = asyncio.run(inst.install("qwen3.5-9b", cfg, variant=var))
+    assert again["cached"] is True and again["path"] == str(held / "qwen.gguf") and not fetched
+    fresh = asyncio.run(inst.install("fresh-1b", cfg, variant=var))
+    assert fresh["path"].startswith(str(new_home)) and fetched
+
+    gone = asyncio.run(inst.uninstall("qwen3.5-9b"))
+    assert gone["deleted"] and not (held / "qwen.gguf").exists()
+
+
+def test_set_home_refuses_while_an_env_override_would_ignore_it(http, admin, world, monkeypatch):
+    _adopt(http, admin, world["ids"]["a"], ["models"])
+    monkeypatch.setenv("TAOS_MODELS_ROOT", str(world["tmp"] / "pinned"))
+    r = http.put("/api/storage/content/models", json={"area_id": world["ids"]["a"]}, headers=admin)
+    assert r.status_code == 409 and "TAOS_MODELS_ROOT" in r.text
 
 
 # (d) hot reload, no restart ----------------------------------------------------
@@ -218,3 +267,4 @@ def test_non_admin_gets_403_on_every_storage_route(http, member, world):
         http.get("/api/storage/content", headers=member),
     ]
     assert [c.status_code for c in calls] == [403, 403, 403, 403]
+    assert all(c.json() == {"detail": "forbidden"} for c in calls)

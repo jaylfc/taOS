@@ -28,7 +28,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from tinyagentos.installers.download_installer import download_file
-from tinyagentos.installers.model_paths import models_root
+from tinyagentos.installers.model_paths import model_roots, models_root
 from tinyagentos.lora_store import LoraStore
 from tinyagentos.task_utils import _create_supervised_task
 
@@ -154,7 +154,14 @@ def is_civitai_url(url: str) -> bool:
 
 
 def loras_root() -> Path:
-    """LoRA Studio owns models_root()/loras/ -- routes/models.py excludes it."""
+    """LoRA Studio owns <root>/loras/ -- routes/models.py excludes it.
+
+    Stays with the root that already holds the folder, so adapters downloaded
+    before the models home moved are not orphaned; a fresh install uses the home.
+    """
+    for root in model_roots():
+        if (root / "loras").is_dir():
+            return root / "loras"
     return models_root() / "loras"
 
 

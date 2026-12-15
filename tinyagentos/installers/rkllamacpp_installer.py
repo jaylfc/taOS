@@ -45,8 +45,8 @@ import httpx
 from tinyagentos.atomic_io import atomic_write_text
 from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.model_paths import (
-    backend_model_dir,
     filename_from_url,
+    resolve_backend_model_dir,
 )
 
 BACKEND_ID = "rk-llama.cpp"
@@ -149,7 +149,7 @@ class RkLlamaCppInstaller(AppInstaller):
         # original filename from the URL — preserves what the user
         # actually got from HF and lets a manifest dir hold multiple
         # variants over time.
-        target_dir = backend_model_dir(BACKEND_ID, app_id)
+        target_dir = resolve_backend_model_dir(BACKEND_ID, app_id)
         target_dir.mkdir(parents=True, exist_ok=True)
         fallback = f"{app_id}-{variant.get('id', 'model')}.gguf"
         filename = filename_from_url(url, fallback)
@@ -244,7 +244,7 @@ class RkLlamaCppInstaller(AppInstaller):
         }
 
     async def uninstall(self, app_id: str) -> dict:
-        target_dir = backend_model_dir(BACKEND_ID, app_id)
+        target_dir = resolve_backend_model_dir(BACKEND_ID, app_id)
         active_link = self.install_dir / "active.gguf"
 
         was_active = False

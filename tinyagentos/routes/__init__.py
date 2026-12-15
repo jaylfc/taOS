@@ -557,15 +557,9 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.coding_sessions', _csrf)
 
-    _mount(app, 'tinyagentos.routes.receipts', _csrf)
-
-    _mount(app, 'tinyagentos.routes.storage', _csrf)
-
-    _mount(app, 'tinyagentos.routes.library', _csrf)
-
-    _mount(app, 'tinyagentos.routes.lora_studio', _csrf)
-
-    _mount(app, 'tinyagentos.routes.wallhaven', _csrf)
+    # Same order as before (receipts, library, lora_studio, wallhaven) plus storage.
+    for name in ('receipts', 'storage', 'library', 'lora_studio', 'wallhaven'):
+        _mount(app, f'tinyagentos.routes.{name}', _csrf)
 
     from tinyagentos.routes.peer import router as peer_router
     app.include_router(peer_router)  # CSRF-exempt - bearer-only auth
