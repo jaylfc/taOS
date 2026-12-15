@@ -14,7 +14,7 @@
 
 **"Can you build me an app?"** — Not yet. Apps come from the Store today. Feature requests are welcome on the community page.
 
-**"Is my data private?"** — Your chats, files, and memory stay on your hardware and are never uploaded. Only a cloud model call (if you added a cloud provider) sends your content out. taOS uses the internet for model downloads, app installs, and update checks, but those carry no personal data.
+**"Is my data private?"** — Your chats, files, and memory stay on your hardware and are never uploaded. Only a cloud model call (if you added a cloud provider) sends your content out.
 
 **"Something failed to install."** — taOS is in beta; some manifests have not been tried on every hardware combination. Open an issue with the name and error text.
 
