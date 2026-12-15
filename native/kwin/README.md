@@ -24,6 +24,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
     native/kwin/tests/test_grants.sh        no restricted KWin interface is granted to an interpreter, shell or relative path
     native/kwin/tests/test_repo_hygiene.sh  no compiled binary, backup, home path, address or private name in the tree
     native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
+    native/kwin/tests/test_session_close.sh verifies taos-kwin-session asks open windows to close before tearing down the session
 
 Not here yet (spec tasks T1 and T5): the headless KWin harness and the session smoke test that needs it.
 
