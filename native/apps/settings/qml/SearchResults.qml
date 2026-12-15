@@ -10,10 +10,12 @@ FocusScope {
     id: res
     property string query: ""
     readonly property var results: Settings.catalog.search(query)
+    signal opened()
     function openCurrent() {
         if (list.currentIndex < 0 || list.currentIndex >= results.length) return
         const r = results[list.currentIndex]
         Settings.nav.navigate(r.section, r.kind === "setting" ? r.id : "")
+        res.opened()
     }
     onResultsChanged: { list.currentIndex = results.length ? 0 : -1 }
 

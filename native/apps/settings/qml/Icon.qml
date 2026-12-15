@@ -13,6 +13,7 @@ Item {
     readonly property var paths: ({
         appearance: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 3v18 M12 3a9 9 0 0 1 0 18z",
         display: "M3 5h18v11H3z M8 20h8 M12 16v4",
+        lock: "M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3 M12 15v2",
         dock: "M3 6h18v12H3z M6 15h12",
         desktop: "M4 5h10v8H4z M10 11h10v8H10z",
         sound: "M4 9v6h4l5 4V5L8 9z M16.5 9a4 4 0 0 1 0 6 M19 6.5a8 8 0 0 1 0 11",

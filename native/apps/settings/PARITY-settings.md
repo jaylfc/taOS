@@ -21,7 +21,7 @@ Deep link: `taos-settings --section <id> [--setting <id>]` (second launch naviga
 | Themes | Appearance (theme engine: mode and theme, live) | working |
 | Logs | planned | not started |
 | Notifications | planned | not started |
-| Lock screen | planned | not started |
+| Lock screen | Lock and screen (display off, password delay, sleep, lock now, media and dimming; power.json read by the taos-power service) | working |
 | Demo mode | planned, only when available | not started |
 | Native first: Display | Displays (refresh, scale, recommended, 10 s keep or revert; resolution read only; arrangement diagram later) | working, partial |
 | Native first: wallpaper, keyboard, navigation | planned | not started |

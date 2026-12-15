@@ -129,6 +129,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation")});
     sec(u"display", tr("Displays"), u"display", u"DisplayPage.qml",
         {tr("screen"), tr("monitor"), tr("resolution"), tr("refresh"), tr("scale"), tr("size")});
+    sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
+        {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
     sec(u"dock", tr("Dock"), u"dock", u"DockPage.qml", {tr("launcher"), tr("taskbar"), tr("icons")});
     sec(u"desktop", tr("Desktop and windows"), u"desktop", u"DesktopPage.qml",
         {tr("tiling"), tr("windows"), tr("workspace"), tr("keyboard"), tr("shortcuts"), tr("keys")});
@@ -162,6 +164,19 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("hz"), tr("hertz"), tr("fps"), tr("smooth")});
     set(u"display.recommended", u"display", tr("Use recommended settings"), tr("The screen's own resolution and a comfortable size."),
         {tr("native"), tr("reset"), tr("default")});
+    set(u"lock.displayOff", u"lock", tr("Turn display off after"), tr("How long without use before the screen turns off."),
+        {tr("screen"), tr("monitor"), tr("blank"), tr("timeout"), tr("idle")});
+    set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the display turns off a password is needed again."),
+        {tr("lock"), tr("unlock"), tr("sign in"), tr("secure")});
+    set(u"lock.lockNow", u"lock", tr("Lock now"), tr("Lock the screen right away."), {tr("lock screen"), tr("secure")});
+    set(u"lock.sleep", u"lock", tr("Sleep the computer after"), tr("How long without use before the computer goes to sleep."),
+        {tr("suspend"), tr("power"), tr("hibernate"), tr("battery"), tr("adapter")});
+    set(u"lock.sleepBattery", u"lock", tr("Sleep on battery after"), tr("Used while the computer runs on its battery."),
+        {tr("suspend"), tr("power"), tr("battery")});
+    set(u"lock.keepOnMedia", u"lock", tr("Keep display on while media plays"), tr("A playing video or a call stops the screen from turning off."),
+        {tr("video"), tr("inhibit"), tr("movie"), tr("stream"), tr("presentation")});
+    set(u"lock.dim", u"lock", tr("Dim before turning off"), tr("The screen gets darker for a moment before it turns off."),
+        {tr("brightness"), tr("dimming")});
     set(u"dock.position", u"dock", tr("Position on screen"), tr("Bottom, left or right edge."), {tr("edge"), tr("side"), tr("bottom")});
     set(u"dock.attached", u"dock", tr("Attached to the edge"), tr("Off: the dock floats a little away from the edge."), {tr("floating"), tr("margin")});
     set(u"dock.autohide", u"dock", tr("Hide automatically"), tr("The dock slides away until you move to the edge."), {tr("auto-hide"), tr("autohide"), tr("hidden")});
