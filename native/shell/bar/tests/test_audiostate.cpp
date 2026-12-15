@@ -44,6 +44,12 @@ private slots:
                      << prof("output:iec958-stereo+input:stereo-fallback", "Digital Stereo (IEC958) Output + Stereo Input", 1, 1, 5551, true)
                      << prof("output:iec958-stereo", "Digital Stereo (IEC958) Output", 1, 0, 5500, true)
                      << prof("pro-audio", "Pro Audio", 6, 2, 1, true);
+        hda.ports << AudioCardPort{"hdmi-output-0", "HDMI / DisplayPort", Avail::Yes, true,
+                                   {"output:hdmi-stereo", "output:hdmi-stereo+input:stereo-fallback"}}
+                  << AudioCardPort{"iec958-stereo-output", "Digital Output (S/PDIF)", Avail::Unknown, true,
+                                   {"output:iec958-stereo", "output:iec958-stereo+input:stereo-fallback"}}
+                  << AudioCardPort{"analog-output-lineout", "Line Out", Avail::No, true,
+                                   {"output:analog-stereo", "output:analog-stereo+input:stereo-fallback"}};
         s.cards << ga102 << hda;
         AudioDevice hdmi = sink(86, "alsa_output.pci-0000_00_1f.3.hdmi-stereo", "Built-in Audio Digital Stereo (HDMI)", 50);
         hdmi.bus = "pci"; hdmi.formFactor = "internal";
@@ -57,6 +63,8 @@ private slots:
         QCOMPARE(out.at(0).subtitle, QStringLiteral("Built-in audio"));
         QCOMPARE(out.at(0).deviceName, QStringLiteral("alsa_output.pci-0000_00_1f.3.hdmi-stereo"));
         QVERIFY(out.at(0).active);
+        // Unplugged S/PDIF (Avail::Unknown) and +input duplex duplicate are filtered out: no mode picker clutter.
+        QVERIFY(AudioNames::profileChoices(s, true).isEmpty());
     }
     void singleSinkWithPluggedInPortHidesUnknownPhantomPort() {
         AudioState s; s.connected = true; s.defaultSink = "hdmi";
