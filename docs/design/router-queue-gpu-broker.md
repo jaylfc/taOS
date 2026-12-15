@@ -229,3 +229,25 @@ Help page outline, *Sharing your graphics card*:
 - Every fallback is recorded on the job ("ran on <provider>/<model> because the 3090 was in gaming mode"), so nothing is silent.
 - An agent can read and set the chains through the API.
 
+
+## 16. Placement settings per app, engine and model
+
+Every app, engine and model has a placement record the broker obeys. The defaults keep today's
+behaviour.
+
+- **Cards:** "Any card" (default), one named card, or a named set of cards. A set can be marked
+  **Combine memory** for engines that can split one model across cards (tensor or layer split). Then
+  the broker treats the set as one pool, and the job needs every card in the set to be free.
+- **Memory caps:** an optional RAM cap (applied as the container or cgroup memory limit) and an
+  optional VRAM budget per card, which the ledger reserves before admission.
+- **Exclusive:** the engine needs a card to itself (for example a chat model that fills the card).
+  An exclusive engine on a card means anything else for that card first unloads it, through its
+  adapter.
+- **Pinned default:** the model to reload on that card when the queue is idle (pin wins over the
+  learned default).
+
+The Cluster app shows these settings on each engine, app and model as a simple "Runs on" picker
+(Any card / a card / these cards, with Combine memory under Advanced) and a memory slider under
+Advanced. The same settings are available through `taosctl placement get|set` and the API, so agents
+can manage them. Gaming mode (section 15) temporarily removes the freed cards from every placement
+without changing the stored settings.
