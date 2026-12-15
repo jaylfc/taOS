@@ -148,7 +148,6 @@ class TestDetectNpu:
             return real_read_text(self, *args, **kwargs)
         monkeypatch.setattr(_Path, "read_text", fake_read_text)
 
-        real_run = hw_mod._run
         def fake_run(*a, **k):
             return ""
         monkeypatch.setattr(hw_mod, "_run", fake_run)
@@ -355,15 +354,6 @@ class TestResourceManager:
         from tinyagentos.scheduling.resource_manager import ResourceManager
         queue = AsyncMock()
         mgr = ResourceManager(job_queue=queue, ollama_url="http://ollama:11434")
-
-        fake_snap = _make_snapshot(
-            cpu_cores=8,
-            npu_cores=3,
-            gpu={"name": "RTX 4090", "vram_mb": 24576, "count": 1},
-            ram_available_mb=16384,
-            ollama_models=["qwen3.5:4b"],
-            cluster_workers=[{"name": "w1"}],
-        )
 
         with (
             patch("tinyagentos.scheduling.resource_manager._count_cpu_cores", return_value=8),
