@@ -35,6 +35,7 @@ from typing import Any, Awaitable
 
 import httpx
 
+from tinyagentos.llm_gateway import engine_hold
 from tinyagentos.llm_gateway.errors import GatewayError, model_not_found, upstream_error
 from tinyagentos.llm_gateway.resolve import Route
 from tinyagentos.llm_usage.pricing import Cost, cost_of, find_price, price_usage
@@ -528,6 +529,9 @@ def _status_error(resp: httpx.Response, route: Route, api_key: str | None) -> Ga
     relayed as-is: only a caller-4xx message survives, with the key redacted.
     """
     status = resp.status_code
+    held = engine_hold.engine_held_error(resp)
+    if held is not None:
+        return held
     if status in _CALLER_4XX:
         return _caller_error(resp, route, api_key)
     if status == 404 and route.provider in OLLAMA_PROVIDERS:
@@ -695,7 +699,9 @@ def _event_stream_for_route(
                         await upstream_resp.aclose()
                     _finish(reason=f"http_{upstream_resp.status_code}")
                     err = _status_error(
-                        httpx.Response(upstream_resp.status_code, content=err_body), route, api_key,
+                        httpx.Response(upstream_resp.status_code, content=err_body,
+                                       headers={"retry-after": upstream_resp.headers.get("retry-after", "")}),
+                        route, api_key,
                     )
                     raise err if err is not None else upstream_error("the backend failed")
                 try:
@@ -898,7 +904,7 @@ async def _call_with_retry(
         if attempt > 0:
             _record_route_change(state, route, ordered[attempt - 1], attempt, principal)
         try:
-            return await call_one(route)
+            return await engine_hold.call_when_released(lambda: call_one(route))
         except GatewayError as exc:
             if exc.status >= 500:
                 logger.warning("llm_gateway: backend %r failed (%s) for model %r, trying next",
@@ -938,7 +944,7 @@ async def _stream_with_retry(
 
         first_byte_sent = False
         try:
-            gen = stream_one(route)
+            gen = engine_hold.stream_when_released(lambda: stream_one(route))
             try:
                 async for chunk in gen:
                     first_byte_sent = True

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import httpx
 
 from tinyagentos.asset_gen.comfyui_client import ComfyUIClient, ComfyUIResult, FreeResult
+from tinyagentos.gpu_broker.comfy_ctl_client import ComfyCtlClient
 from tinyagentos.gpu_broker.registry import EngineSpec
 
 DEFAULT_COMFY_MEMORY_MIB = 8192
@@ -95,9 +96,11 @@ class ComfyUIAdapter:
     """ComfyUI server driven through ``ComfyUIClient``."""
 
     def __init__(self, spec: EngineSpec, *, poll_s: float = 1.0, run_timeout_s: float = 300.0,
-                 memory_mib: int = DEFAULT_COMFY_MEMORY_MIB):
+                 memory_mib: int = DEFAULT_COMFY_MEMORY_MIB, ctl_token: str | None = None):
         self.spec, self.name = spec, spec.name
         self._poll_s, self._memory_mib = poll_s, memory_mib
+        # comfy-ctl lifecycle: the server exists only inside the job's swap window
+        self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if spec.ctl_url and ctl_token else None
         self.client = ComfyUIClient(spec.url, poll_interval=poll_s, poll_timeout=run_timeout_s)
 
     async def checkpoints(self) -> list[str]:

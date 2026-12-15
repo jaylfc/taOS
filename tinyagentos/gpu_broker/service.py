@@ -38,7 +38,13 @@ async def get_broker(app):
                 raise RuntimeError(f"secret {s.token_secret!r} for engine {s.name} is not set")
             adapters[s.name] = StrataCtlAdapter(s, sec["value"])
         else:
-            adapters[s.name] = ComfyUIAdapter(s)
+            tok = None
+            if s.ctl_url:
+                sec = await app.state.secrets.get(s.ctl_token_secret) if s.ctl_token_secret else None
+                if not sec:
+                    raise RuntimeError(f"secret {s.ctl_token_secret!r} for comfy-ctl of {s.name} is not set")
+                tok = sec["value"]
+            adapters[s.name] = ComfyUIAdapter(s, ctl_token=tok)
     data_dir = app.state.data_dir
     store = QueueStore(data_dir / "gpu_queue.db")
     await store.init()

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tinyagentos.gpu_broker.adapters import EngineError
+from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
 from tinyagentos.gpu_broker.workflow import default_txt2img
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ class BrokerTimings:
     vram_timeout_s: float = 60.0
     hold_margin_s: float = 300.0
     renew_every_s: float = 60.0
+    baseline_margin_mb: int = 256  # how far above the pre-job reading the card may sit once ComfyUI stopped
 
 
 def _matches(dev, token: str) -> bool:
@@ -130,20 +132,23 @@ class GpuBroker:
         comfy = self.adapters[self.image_engine]
         unloaded: list = []
         renewers: dict = {}
+        sw = SwapState()
         image = None
         error: str | None = None
         dev = None
         try:
-            checkpoints = await comfy.checkpoints()
-            if not checkpoints:
-                raise JobError("no image model installed in ComfyUI")
+            checkpoints = None  # a comfy-ctl managed server is not running yet: asked after it starts
+            if comfy.ctl is None:
+                checkpoints = await comfy.checkpoints()
+                if not checkpoints:
+                    raise JobError("no image model installed in ComfyUI")
             dev, blockers = await self._pick_device(comfy)
             lock = self._locks.setdefault(dev.uuid, asyncio.Lock())
             await lock.acquire()
             try:
-                image = await self._run_on_card(job, comfy, dev, blockers, checkpoints[0], unloaded, renewers)
+                image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw)
             finally:
-                error = await self._give_back(job_id, comfy, unloaded, renewers)
+                error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
                 lock.release()
         except (JobError, EngineError) as exc:
             error = f"{error}; {exc}" if error else str(exc)
@@ -155,7 +160,7 @@ class GpuBroker:
             return
         await self._finish(job, image, error)
 
-    async def _run_on_card(self, job, comfy, dev, blockers, checkpoint, unloaded, renewers):
+    async def _run_on_card(self, job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw):
         job_id = job["id"]
         est = await comfy.estimate(job)
         need_mb = await comfy.memory_needed(job)
@@ -174,6 +179,12 @@ class GpuBroker:
         if not await self._wait_vram(dev.uuid, need_mb):
             raise JobError(f"card {dev.index} did not free {need_mb} MiB in time")
         await self._event(job_id, "vram_free", {"need_mb": need_mb, "device": dev.uuid})
+        if comfy.ctl is not None:
+            await start_comfy(self, job_id, comfy, dev, sw)
+            checkpoints = await comfy.checkpoints()
+            if not checkpoints:
+                raise JobError("no image model installed in ComfyUI")
+        checkpoint = checkpoints[0]
         await self._status(job_id, "running")
         await self._event(job_id, "running", {"engine": comfy.name, "checkpoint": checkpoint})
         result = await comfy.run(default_txt2img(job["prompt"], checkpoint, job["size"]))
@@ -181,10 +192,13 @@ class GpuBroker:
             raise JobError("ComfyUI did not return an image (see controller log)")
         return result.image_bytes
 
-    async def _give_back(self, job_id, comfy, unloaded, renewers) -> str | None:
+    async def _give_back(self, job_id, comfy, unloaded, renewers, sw) -> str | None:
         """Free ComfyUI, reload what was unloaded, wait for ready. Returns an error note or None."""
         note = None
-        if unloaded:
+        if sw.comfy_started:
+            await self._status(job_id, "freeing")
+            note = await stop_comfy(self, job_id, comfy, sw)
+        elif unloaded:
             await self._status(job_id, "freeing")
             fr = await comfy.free(self.t.free_timeout_s)
             await self._event(job_id, "freeing", {"confirmed": fr.confirmed})

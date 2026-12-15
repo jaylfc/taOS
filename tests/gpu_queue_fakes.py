@@ -13,13 +13,15 @@ PNG = base64.b64decode(
 )
 STRATA = "http://strata.test:30187"
 COMFY = "http://comfy.test:30188"
+COMFYCTL = "http://comfyctl.test:30189"
 GPU0 = "GPU-3090-uuid"
 
 
 class World:
     """One shared state for both fake servers and the fake probe."""
 
-    def __init__(self, *, comfy_fails=False, checkpoints=("sd15.safetensors",), loads_to_ready=2):
+    def __init__(self, *, comfy_fails=False, checkpoints=("sd15.safetensors",), loads_to_ready=2,
+                 managed=False, ctl_unload_fails=False, hold_polls=0):
         self.calls: list[tuple] = []  # ordered (service, what, detail)
         self.strata = "ready"
         self.holder = None
@@ -32,6 +34,10 @@ class World:
         self.renews = 0
         self.last_unload_body: dict = {}
         self.last_prompt: dict = {}
+        # managed ComfyUI: the server only exists between comfy-ctl load and unload
+        self.managed, self.ctl_unload_fails = managed, ctl_unload_fails
+        self.comfy_running, self._comfy_polls = False, 0
+        self.hold_polls = hold_polls  # chat 503 engine_held answers before the hold ends
 
     def used_mb(self) -> int:
         used = 431
@@ -39,6 +45,8 @@ class World:
             used += 21000
         if self.comfy_loaded:
             used += 6000
+        if self.managed and self.comfy_running:
+            used += 386  # the CUDA context, gone only when the server stops
         return used
 
     def probe(self):
@@ -90,7 +98,32 @@ class World:
         return httpx.Response(404)
 
     # -- ComfyUI ------------------------------------------------------
+    def comfyctl_handler(self, req: httpx.Request) -> httpx.Response:
+        if req.headers.get("authorization") != "Bearer tok-comfyctl":
+            return httpx.Response(401, json={"error": "bad token"})
+        path, body = req.url.path, (json.loads(req.content) if req.content else {})
+        if path == "/engine/load":
+            self.note("comfyctl", "load", body.get("holder"))
+            # measured live: the server cannot start while Strata holds the card (CUDA OOM at startup)
+            self.comfy_running, self._comfy_polls = self.strata == "unloaded", 0
+            return httpx.Response(202, json={"state": "loading", "load_estimate_s": 12})
+        if path == "/engine/ready":
+            self._comfy_polls += 1
+            ok = self.comfy_running and self._comfy_polls >= 2
+            if ok:
+                self.note("comfyctl", "ready", None)
+            return httpx.Response(200 if ok else 503, json={"ready": ok})
+        if path == "/engine/unload":
+            self.note("comfyctl", "unload", body.get("holder"))
+            if self.ctl_unload_fails:
+                return httpx.Response(500, json={"error": "stop failed"})
+            self.comfy_running = self.comfy_loaded = False
+            return httpx.Response(200, json={"state": "unloaded", "stop_s": 0.4, "killed": False})
+        return httpx.Response(404)
+
     def comfy_handler(self, req: httpx.Request) -> httpx.Response:
+        if self.managed and not self.comfy_running:
+            raise httpx.ConnectError("ComfyUI is not running", request=req)
         path = req.url.path
         if path.startswith("/object_info/CheckpointLoaderSimple"):
             return httpx.Response(200, json={"CheckpointLoaderSimple": {"input": {"required": {
@@ -120,6 +153,8 @@ class World:
     def router(self, req: httpx.Request) -> httpx.Response:
         if req.url.host == "strata.test":
             return self.strata_handler(req)
+        if req.url.host == "comfyctl.test":
+            return self.comfyctl_handler(req)
         if req.url.host == "comfy.test":
             return self.comfy_handler(req)
         return httpx.Response(404)

@@ -13,6 +13,8 @@
       kind: comfyui
       url: <ComfyUI server URL>
       gpu: "0"
+      ctl_url: <comfy-ctl base URL>          # optional: the broker starts the server for the job
+      ctl_token_secret: <secret holding comfy-ctl's Bearer token>
 
 ``config.server["gpu_image_engine"]`` names the engine image jobs run on
 (default ``comfyui``). Nothing is hard-coded: a missing URL is a config error.
@@ -37,6 +39,8 @@ class EngineSpec:
     gpu: str = "0"
     exclusive: bool = False
     default: bool = False
+    ctl_url: str | None = None          # comfy-ctl: starts and stops the engine's server
+    ctl_token_secret: str | None = None
 
 
 def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
@@ -49,5 +53,7 @@ def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
             name=str(name), kind=kind, url=str(url).rstrip("/"),
             token_secret=raw.get("token_secret"), gpu=str(raw.get("gpu", "0")),
             exclusive=bool(raw.get("exclusive", False)), default=bool(raw.get("default", False)),
+            ctl_url=str(raw["ctl_url"]).rstrip("/") if raw.get("ctl_url") else None,
+            ctl_token_secret=raw.get("ctl_token_secret"),
         ))
     return specs
