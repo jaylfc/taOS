@@ -16,7 +16,7 @@ one switch away in **Advanced**.
 ## Words
 
 - **Storage area**: a drive, partition or network share that taOS manages. Named by the person
-  ("taos-pool", "NAS backups"), shown with make, model, size and the machine it is in.
+  ("Media drive", "NAS backups"), shown with make, model, size and the machine it is in.
 - **Content**: a kind of thing taOS stores. Each content kind lives in one or more areas.
 - **Home for a content kind**: the area where NEW data of that kind lands on that machine.
 
