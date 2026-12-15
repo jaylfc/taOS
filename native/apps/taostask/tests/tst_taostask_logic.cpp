@@ -246,7 +246,7 @@ private slots:
         State st;
         st = TaskLogic::reduce(st, {u"devices"_s, QJsonObject{{u"devices"_s, fx.value(u"devices"_s)}}});
         st = TaskLogic::reduce(st, {u"job"_s, QJsonObject{{u"job"_s, fx.value(u"jobs"_s).toArray().at(0)}}});
-        const QJsonObject ev = fx.value(u"events"_s).toArray().at(1).toObject();
+        const QJsonObject ev = fx.value(u"events"_s).toArray().at(0).toObject();
         st = TaskLogic::reduce(st, {u"event"_s, ev});
         QVERIFY(st.jobs.contains(u"job_fox_001"_s));
         const int feedBefore = st.feed.size();
@@ -264,6 +264,7 @@ private slots:
         State st;
         st = TaskLogic::reduce(st, {u"devices"_s, QJsonObject{{u"devices"_s, fx.value(u"devices"_s)}}});
         st = TaskLogic::reduce(st, {u"job"_s, QJsonObject{{u"job"_s, fx.value(u"jobs"_s).toArray().at(0)}}});
+        st = TaskLogic::reduce(st, {u"event"_s, fx.value(u"events"_s).toArray().at(0).toObject()});
         st = TaskLogic::reduce(st, {u"event"_s, fx.value(u"events"_s).toArray().at(1).toObject()});
         QVERIFY(st.jobs.contains(u"job_fox_001"_s));
         const int feedBefore = st.feed.size();
