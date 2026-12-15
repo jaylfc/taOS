@@ -288,6 +288,36 @@ private Q_SLOTS:
         QVERIFY(!launchLog(u"dark"_s, false).contains(u"--enable-features=WebContentsForceDark"_s));
     }
 
+    void launch_pins_basic_password_store_with_env_override()
+    {
+        struct EnvGuard {
+            QByteArray prev;
+            bool had;
+            EnvGuard() : prev(qgetenv("TAOS_WEBAPP_PASSWORD_STORE")), had(qEnvironmentVariableIsSet("TAOS_WEBAPP_PASSWORD_STORE")) {}
+            ~EnvGuard() { if (had) qputenv("TAOS_WEBAPP_PASSWORD_STORE", prev); else qunsetenv("TAOS_WEBAPP_PASSWORD_STORE"); }
+        } guard;
+        auto launchArgs = [&](const char *overrideVal) -> QStringList {
+            if (!overrideVal)
+                qunsetenv("TAOS_WEBAPP_PASSWORD_STORE");
+            else
+                qputenv("TAOS_WEBAPP_PASSWORD_STORE", overrideVal);
+            Engine e(opts());
+            const QString id = e.add({u"https://b.example"_s, u"B"_s}).data[u"id"_s].toString();
+            const Result r = e.launch(id);
+            const QStringList args = r.ok ? r.data[u"arguments"_s].toVariant().toStringList() : QStringList{r.error};
+            stopBrowsers();
+            return args;
+        };
+        // Default pins basic so sign-in cookies survive without a Secret Service daemon.
+        QVERIFY(launchArgs(nullptr).contains(u"--password-store=basic"_s));
+        // Explicit backend name passes through.
+        QVERIFY(launchArgs("kwallet6").contains(u"--password-store=kwallet6"_s));
+        // "auto" lets Chromium detect a future desktop Secret Service.
+        const QStringList autoArgs = launchArgs("auto");
+        for (const QString &arg : autoArgs)
+            QVERIFY2(!arg.startsWith(u"--password-store="_s), qPrintable(arg));
+    }
+
     void launch_without_a_browser_says_so()
     {
         qputenv("TAOS_WEBAPP_BROWSER", "/nonexistent/chromium");
