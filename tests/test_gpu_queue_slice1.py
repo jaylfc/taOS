@@ -5,8 +5,6 @@ is a fake nvidia-smi reading, all sharing one state in ``gpu_queue_fakes.World``
 """
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
@@ -178,7 +176,6 @@ async def test_chat_poster_writes_message_with_image_attachment(tmp_path):
     hub = Hub()
     poster = ChatImagePoster(data_dir=tmp_path, chat_messages=ms, chat_channels=Chans(), chat_hub=hub)
     await poster({"id": "j1", "chat_ref": "chan9", "agent": "ann", "prompt": "a fox"}, PNG)
-    msgs = await ms.get_messages("chan9") if hasattr(ms, "get_messages") else []
     assert hub.sent and hub.sent[0][0] == "chan9"
     att = hub.sent[0][1]["attachments"][0]
     assert att["content_type"] == "image/png" and att["url"].startswith("/api/chat/files/")
