@@ -17,7 +17,6 @@ async def get_broker(app):
     existing = getattr(app.state, "gpu_broker", None)
     if existing is not None:
         return existing
-    from tinyagentos.chat.message_store import ChatMessageStore  # noqa: F401  (typing only)
     from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
     from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster

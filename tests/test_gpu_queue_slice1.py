@@ -225,3 +225,27 @@ def test_flag_off_routes_disabled_and_skill_unchanged(monkeypatch):
     assert queue_enabled() is False
     monkeypatch.setenv("TAOS_GPU_QUEUE", "on")
     assert queue_enabled() is True
+
+
+@pytest.mark.asyncio
+async def test_skill_path_flag_off_uses_old_tool_and_on_returns_job_id(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from tinyagentos.routes.skill_exec import _skill_image_generation
+
+    seen = {}
+
+    async def old(**kw):
+        seen["old"] = kw
+        return {"success": True, "image_ref": "x.png"}
+
+    monkeypatch.setattr("tinyagentos.tools.image_tool.execute_image_generation", old)
+    monkeypatch.delenv("TAOS_GPU_QUEUE", raising=False)
+    req = SimpleNamespace(state=SimpleNamespace(user_id="u"), app=SimpleNamespace(state=SimpleNamespace()))
+    assert (await _skill_image_generation({"prompt": "p"}, req))["image_ref"] == "x.png"
+
+    monkeypatch.setenv("TAOS_GPU_QUEUE", "on")
+    broker, qs = await _make(tmp_path, monkeypatch, World())
+    req.app.state.gpu_broker = broker
+    out = await _skill_image_generation({"prompt": "p", "chat_ref": "c1", "agent_name": "ann"}, req)
+    assert out["success"] and out["job_id"] and "post it here" in out["message"]
+    assert (await qs.get_job(out["job_id"]))["chat_ref"] == "c1"
