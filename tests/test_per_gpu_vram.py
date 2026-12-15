@@ -212,3 +212,13 @@ def test_resource_manager_detect_gpu_counts_every_card():
     assert gpu["count"] == 2
     assert gpu["vram_mb"] == 24576 + 12288
     assert gpu["name"] == "NVIDIA GeForce RTX 3090"
+
+
+def test_gpu_load_averages_every_card():
+    from tinyagentos.system_stats import read_nvidia_gpu_load
+
+    result = subprocess.CompletedProcess(args=[], returncode=0, stdout="10\n50\n")
+    with patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi"), patch(
+        "tinyagentos.system_stats.subprocess.run", return_value=result
+    ):
+        assert read_nvidia_gpu_load() == pytest.approx(30.0)

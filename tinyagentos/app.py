@@ -384,6 +384,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     license_acceptances_store = LicenseAcceptancesStore(data_dir / "license_acceptances.db")
     from tinyagentos.agent_model_key_store import AgentModelKeyStore
     agent_model_key_store = AgentModelKeyStore(data_dir / "agent_model_keys.db")
+    from tinyagentos.gpu_placement_store import GpuPlacementStore
+    gpu_placement_store = GpuPlacementStore(data_dir / "gpu_placement.db")
     from tinyagentos.cluster.pairing_store import ClusterPairingStore
     cluster_pairing_store = ClusterPairingStore(data_dir / "cluster_pairing.db")
     from tinyagentos.cluster.capability_map import CapabilityMap
@@ -808,7 +810,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.error("memory shelf grant backfill failed (%s)", type(exc).__name__)
         await _store_registry.init_all([
             user_shares_store, sharing_grants_store, auth_broker_store,
-            app_grants_store, license_acceptances_store,
+            app_grants_store, license_acceptances_store, gpu_placement_store,
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
             notif_store, notif_push_store, secrets_store, sso_store,
@@ -2122,6 +2124,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await x_watch_store.close()
         await app_grants_store.close()
         await license_acceptances_store.close()
+        await gpu_placement_store.close()
         await agent_model_key_store.close()
         await auth_requests_store.close()
         await password_reset_store.close()
@@ -2447,6 +2450,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.x_watch_store = x_watch_store
     app.state.app_grants = app_grants_store
     app.state.license_acceptances = license_acceptances_store
+    app.state.gpu_placement = gpu_placement_store
     app.state.cluster_pairing = cluster_pairing_store
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store

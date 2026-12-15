@@ -301,9 +301,7 @@ class GpuArbiter:
             self._pending_reservations[task_id] = reservation.reservation_id
         return GpuAdmission(admitted=True, required_vram_mb=required_vram_mb)
 
-    async def reserve_vram(
-        self, vram_mb: int, caller: str = "", device_id: str | None = None,
-    ):
+    async def reserve_vram(self, vram_mb: int, caller: str = "", device_id: str | None = None):
         """Front-door VRAM reservation for non-task callers (e.g. model loads).
 
         Reserves against the arbiter's single shared ledger so model loads and
