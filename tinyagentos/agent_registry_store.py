@@ -1118,15 +1118,10 @@ class AgentRegistryStore(AgentEventBusMixin, BaseStore):
             cur = await self._db.execute(
                 "DELETE FROM agent_registry WHERE canonical_id = ?", (canonical_id,)
             )
-            removed = cur.rowcount
             await self._db.commit()
-            # tsk-g4ad2b (#2094): announce the membership removal (parity law),
-            # post-commit. Only when the DELETE actually removed a row, so a
-            # repeated cleanup or an unknown id does not emit a removal event for
-            # no state change (CodeRabbit, agent_registry_store.py:1124).
-            if removed > 0:
-                from tinyagentos.agents_events import publish_agent_deleted
-                await publish_agent_deleted(self._event_bus, canonical_id)
+            # tsk-g4ad2b (#2094): announce the membership removal (parity law), post-commit, rowcount-gated.
+            from tinyagentos.agents_events import announce_agent_deleted
+            await announce_agent_deleted(self._event_bus, canonical_id, cur.rowcount)
 
     async def get(self, canonical_id: str) -> Optional[dict]:
         """Return the record for *canonical_id*, or ``None``."""
@@ -1554,9 +1549,7 @@ class AgentRegistryStore(AgentEventBusMixin, BaseStore):
                     f"lifecycle transition conflict: {canonical_id!r} is no longer "
                     f"in state {before_status!r}"
                 )
-            # tsk-g4ad2b (#2094): announce the transition (parity law), post-commit.
-            # Forward the transition actor so an attributed transition is not
-            # published with an empty actor (CodeRabbit, agent_registry_store.py:1554).
+            # tsk-g4ad2b (#2094): announce the transition (parity law), post-commit, actor forwarded.
             from tinyagentos.agents_events import publish_agent_status_changed
             await publish_agent_status_changed(self._event_bus, canonical_id, new_status, actor=actor)
             return await self.get(canonical_id)  # type: ignore[return-value]

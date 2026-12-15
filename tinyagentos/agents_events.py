@@ -129,6 +129,24 @@ async def publish_agent_deleted(
         logger.exception("agents_events: delete publish failed for %s", canonical_id)
 
 
+async def announce_agent_deleted(
+    event_bus: Optional[EventBus],
+    canonical_id: str,
+    rowcount: int,
+) -> None:
+    """Announce a membership removal, but ONLY when the DELETE removed a row.
+
+    A repeated cleanup or an unknown id must not emit a removal event for no
+    state change (CodeRabbit, agent_registry_store.py:1124). The rowcount gate
+    lives HERE, not in the store, so the baselined ``agent_registry_store.py``
+    keeps a one-line call site and stays at its file-size baseline (tsk-g4ad2b
+    follow-up, lead msg 10652: net zero for the store).
+    """
+    if rowcount <= 0:
+        return
+    await publish_agent_deleted(event_bus, canonical_id)
+
+
 class AgentEventBusMixin:
     """Bus seam for :class:`AgentRegistryStore`, kept HERE (not in the store).
 
