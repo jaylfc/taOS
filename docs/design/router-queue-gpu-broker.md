@@ -210,3 +210,22 @@ Help page outline, *Sharing your graphics card*:
 5. Hermes image tool: an MCP tool that returns a task id; the result is posted to the chat and Hermes is woken by a channel message.
 6. Admin priority across people: an admin setting. The default is that everyone takes turns; an admin may allow their priority apps to outrank other people's queued (never live) jobs.
 7. Agent-facing job API: mapped onto MCP Tasks now, in one adapter.
+8. Gaming mode: work on the freed cards moves to other machines, else to the queue fallback, else waits. Detection suggests and the person confirms; there is also a manual toggle.
+
+## 15. Gaming mode and fallback
+
+**Gaming mode** frees chosen graphics cards for a game or any heavy app, then returns them.
+
+- **Turning it on:** a toggle in the top bar and in Settings, and `taosctl gaming on|off` for agents. When taOS detects a full-screen game (the existing detector, `tinyagentos/scheduling/gaming_detector.py`), it asks "Turn on gaming mode?" with "Always for this game" and "Not now". It never switches on silently.
+- **Which cards:** on a multi-GPU machine the person picks which cards to free. The default is the card driving the displays, and the shell knows which card that is. A single-GPU machine frees its only card.
+- **What it does:** the broker stops admitting jobs to the freed cards and asks Tier 1 engines to unload at a safe point. It pauses Tier 2 endpoints and freezes or ends Tier 3 leases, using the same switches as section 4 and never stopping an app without consent. Then it confirms the memory is free and shows "Card ready for gaming".
+- **Rebalance:** the work that was on those cards is placed again across the cluster. Models and queued jobs move to other machines that fit and are allowed to run them (section 10). Work that cannot move goes to the queue fallback below, if the job allows it. Anything else waits and resumes when gaming mode ends. The person sees a short summary: "3 jobs moved to the Pi, 1 sent to cloud, 2 waiting".
+- **Turning it off:** the cards come back and the default models reload (learned default, pin wins). Waiting work resumes in queue order.
+- **Faces:** a top-bar indicator while on, an Observatory lane, and the same state readable through the API.
+
+**Queue fallback (global).** For each function (chat, code, image, embeddings, speech-to-text, text-to-speech), the person can set an ordered fallback chain of local machines, community endpoints and cloud providers, each with a model choice. The broker uses the chain when the local queue cannot serve a job within its deadline, or during gaming mode. Rules:
+- A job marked local-only (privacy rule, section 10) never leaves the person's own machines; it waits instead.
+- Per-provider spending caps, and a cap per day, come from the gateway's existing usage and cost tracking. When a cap is hit, that step is skipped.
+- Every fallback is recorded on the job ("ran on <provider>/<model> because the 3090 was in gaming mode"), so nothing is silent.
+- An agent can read and set the chains through the API.
+
