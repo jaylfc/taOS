@@ -1,0 +1,3 @@
+### Fixed
+- native/shell/webapp: ChromiumBackend::launchSpec() now pins `--password-store=basic` by default (overridable via `TAOS_WEBAPP_PASSWORD_STORE`, with `auto`/`none` omitting the flag) so site apps across Chromium, Chrome, and Brave keep a consistent cookie keystore without relying on a host-local `/etc/chromium.d/` stopgap or hitting an unwired Secret portal (tsk-apzyiv).
+- native/kwin/session: `taos-kwin-session` now closes open desktop windows via `taos-window close` and waits briefly for them to drain before stopping the shell and KWin on logout, allowing Chromium site apps to flush cookies and write `exit_type=Normal` cleanly (tsk-apzyiv).
