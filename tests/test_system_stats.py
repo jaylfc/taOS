@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-import time
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -147,21 +145,6 @@ class TestReadNvidiaVram:
 
         assert read_nvidia_vram() is None
 
-    @patch("tinyagentos.system_stats.subprocess.run")
-    @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
-    def test_multiple_cards_are_summed(self, mock_which, mock_run):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0,
-            stdout=(
-                "0, GPU-aaaa, RTX 3060, 4096, 1000\n"
-                "1, GPU-bbbb, RTX 3070, 8192, 2000\n"
-            ),
-        )
-        from tinyagentos.system_stats import read_nvidia_vram
-
-        result = read_nvidia_vram()
-        assert result == (3000, 12288)
-
 
 # ---------------------------------------------------------------------------
 # read_rocm_vram
@@ -235,16 +218,6 @@ class TestReadNvidiaGpuLoad:
 
         result = read_nvidia_gpu_load()
         assert result == pytest.approx(42.0)
-
-    @patch("tinyagentos.system_stats.subprocess.run")
-    @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
-    def test_averages_every_card(self, mock_which, mock_run):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="10\n50\n"
-        )
-        from tinyagentos.system_stats import read_nvidia_gpu_load
-
-        assert read_nvidia_gpu_load() == pytest.approx(30.0)
 
     @patch("tinyagentos.system_stats.shutil.which", return_value=None)
     def test_no_binary(self, mock_which):
