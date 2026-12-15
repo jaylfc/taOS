@@ -1,0 +1,275 @@
+{
+  "devices": [
+    {
+      "uuid": "GPU-3090-0001",
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 3090",
+      "total_mb": 24576,
+      "used_mb": 24034,
+      "free_mb": 542,
+      "temperature_c": 62,
+      "power_w": 210,
+      "power_limit_w": 300,
+      "resident": [
+        {
+          "engine": "strata",
+          "label": "Strata",
+          "model": "Qwen4 35B",
+          "vram_mb": 24034,
+          "state": "ready",
+          "exclusive": true
+        }
+      ]
+    },
+    {
+      "uuid": "GPU-3060-0002",
+      "index": 1,
+      "name": "NVIDIA GeForce RTX 3060",
+      "total_mb": 12288,
+      "used_mb": 7920,
+      "free_mb": 4368,
+      "temperature_c": 48,
+      "power_w": 42,
+      "power_limit_w": 170,
+      "resident": [
+        {
+          "engine": "reviewer",
+          "label": "Reviewer model",
+          "model": "Caveling 2 Mini",
+          "vram_mb": 7920,
+          "state": "ready",
+          "exclusive": false
+        }
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "job_fox_001",
+      "kind": "image",
+      "status": "queued",
+      "title": "a red fox in snow",
+      "prompt": "a red fox in snow, winter light",
+      "size": "1024x1024",
+      "band": 1,
+      "priority": 0,
+      "position": 1,
+      "device": "GPU-3090-0001",
+      "engine": "comfyui",
+      "model": "sdxl",
+      "requester": { "kind": "agent", "id": "hermes", "name": "Hermes" },
+      "mine": true,
+      "chat_ref": "chat_demo_1",
+      "created_at": 1765836000.0,
+      "updated_at": 1765836000.0
+    },
+    {
+      "id": "job_castle_002",
+      "kind": "image",
+      "status": "queued",
+      "title": "a stone castle by a misty lake",
+      "prompt": "a stone castle by a misty lake",
+      "size": "1024x1024",
+      "band": 3,
+      "priority": 0,
+      "position": 2,
+      "device": "GPU-3090-0001",
+      "engine": "comfyui",
+      "model": "sdxl",
+      "requester": { "kind": "agent", "id": "hermes", "name": "Hermes" },
+      "mine": true,
+      "chat_ref": "chat_demo_1",
+      "created_at": 1765836005.0,
+      "updated_at": 1765836005.0
+    },
+    {
+      "id": "job_boat_003",
+      "kind": "image",
+      "status": "queued",
+      "title": "wooden boat at sunrise",
+      "prompt": "wooden boat at sunrise",
+      "size": "1024x1024",
+      "band": 4,
+      "priority": 0,
+      "position": 3,
+      "device": "GPU-3090-0001",
+      "engine": "comfyui",
+      "model": "sdxl",
+      "requester": { "kind": "agent", "id": "hermes", "name": "Hermes" },
+      "mine": true,
+      "chat_ref": "chat_demo_1",
+      "created_at": 1765836010.0,
+      "updated_at": 1765836010.0
+    }
+  ],
+  "events": [
+    {
+      "id": 1001,
+      "offset_s": 0.0,
+      "ts": 1765836000.0,
+      "job_id": "job_fox_001",
+      "state": "queued",
+      "detail": { "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 24034, "free_mb": 542 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1002,
+      "offset_s": 0.0,
+      "ts": 1765836000.0,
+      "job_id": "job_fox_001",
+      "state": "unloading",
+      "detail": { "engine": "strata", "label": "Strata", "device": "GPU-3090-0001", "eta_s": 40, "waiting": 1 },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 24034, "free_mb": 542 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1003,
+      "offset_s": 2.0,
+      "ts": 1765836002.0,
+      "job_id": "job_fox_001",
+      "state": "vram_free",
+      "detail": { "engine": "strata", "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 420, "free_mb": 24156 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1004,
+      "offset_s": 2.0,
+      "ts": 1765836002.0,
+      "job_id": "job_fox_001",
+      "state": "comfy_starting",
+      "detail": { "engine": "comfyui", "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 1200, "free_mb": 23376 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1005,
+      "offset_s": 12.0,
+      "ts": 1765836012.0,
+      "job_id": "job_fox_001",
+      "state": "comfy_ready",
+      "detail": { "engine": "comfyui", "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 2100, "free_mb": 22476 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1006,
+      "offset_s": 12.0,
+      "ts": 1765836012.0,
+      "job_id": "job_fox_001",
+      "state": "running",
+      "detail": { "engine": "comfyui", "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 2700, "free_mb": 21876 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1007,
+      "offset_s": 17.0,
+      "ts": 1765836017.0,
+      "job_id": "job_fox_001",
+      "state": "freeing",
+      "detail": { "engine": "comfyui", "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 1400, "free_mb": 23176 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1008,
+      "offset_s": 17.0,
+      "ts": 1765836017.0,
+      "job_id": "job_fox_001",
+      "state": "comfy_stopping",
+      "detail": { "engine": "comfyui", "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 900, "free_mb": 23676 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1009,
+      "offset_s": 19.0,
+      "ts": 1765836019.0,
+      "job_id": "job_fox_001",
+      "state": "comfy_stopped",
+      "detail": { "engine": "comfyui", "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 420, "free_mb": 24156 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1010,
+      "offset_s": 20.0,
+      "ts": 1765836020.0,
+      "job_id": "job_fox_001",
+      "state": "vram_returned",
+      "detail": { "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 420, "free_mb": 24156 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1011,
+      "offset_s": 20.0,
+      "ts": 1765836020.0,
+      "job_id": "job_fox_001",
+      "state": "reloading",
+      "detail": { "engine": "strata", "label": "Strata", "device": "GPU-3090-0001", "eta_s": 37 },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 12000, "free_mb": 12576 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1012,
+      "offset_s": 57.0,
+      "ts": 1765836057.0,
+      "job_id": "job_fox_001",
+      "state": "reloaded",
+      "detail": { "engine": "strata", "label": "Strata", "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 24034, "free_mb": 542 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1013,
+      "offset_s": 58.0,
+      "ts": 1765836058.0,
+      "job_id": "job_fox_001",
+      "state": "posted",
+      "detail": { "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 24034, "free_mb": 542 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    },
+    {
+      "id": 1014,
+      "offset_s": 58.0,
+      "ts": 1765836058.0,
+      "job_id": "job_fox_001",
+      "state": "done",
+      "detail": { "device": "GPU-3090-0001" },
+      "vram": [
+        { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 24034, "free_mb": 542 },
+        { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
+      ]
+    }
+  ]
+}
