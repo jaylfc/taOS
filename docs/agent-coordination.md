@@ -3517,3 +3517,11 @@ A paired node may only vouch for a person who has APPROVED that node on the home
 - `DELETE /api/settings/cluster-sso/approvals/{peer_did}` - remove the approval; this ends the live sessions that node vouched for THIS person (revocation ends its sessions, per the ruling) and audits `approval_removed`.
 
 The ruling's second approval source, "signing in on the node once", is deliberately NOT wired: the vouch envelope carries only a username, so the home controller cannot verify a sign-in the node claims happened on it, and trusting a node's self-declaration would let any paired node vouch for any linked user. Until a verifiable sign-in bootstrap lands (follow-up, coordinate tsk-edrlfa), owner-route approval is the only path (fail closed).
+
+## taOS skills over MCP (`POST /mcp/agent`)
+
+A deployed agent reaches its assigned taOS skills as MCP tools: `POST /mcp/agent` (streamable HTTP,
+`initialize` / `tools/list` / `tools/call`), authenticated with the agent's own gateway key as a
+Bearer. The key's agent decides the tool list; calls run the same code as
+`POST /api/skill-exec/{skill}/call`. The controller fills `chat_ref` from the conversation the agent
+is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.

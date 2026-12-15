@@ -180,6 +180,9 @@ class BridgeSessionRegistry:
         # _is_guest(slug) is True when no config agent has that name.
         self._guest_outbox = None
         self._is_guest = None
+        # Which channel each agent is answering, for tools that run mid-turn.
+        from tinyagentos.agent_turns import AgentTurnTracker
+        self.turns = AgentTurnTracker()
 
     def _get_or_create(self, slug: str) -> _AgentSession:
         if slug not in self._sessions:
@@ -204,6 +207,7 @@ class BridgeSessionRegistry:
         trace_id = msg.get("trace_id") or msg.get("id")
         if trace_id is not None:
             session.pending_hops[trace_id] = int(msg.get("hops_since_user") or 0)
+        self.turns.begin(slug, trace_id, msg.get("channel_id"))
         # Store data as JSON string so subscribe can read id without re-encoding
         event: dict = {"event": "user_message", "data": json.dumps(msg)}
         outbox = self._guest_outbox
@@ -457,6 +461,7 @@ class BridgeSessionRegistry:
             # is_final_id_seen / mark_final_id_seen mechanism (via _seen_final_ids)
             # still runs at the end of this function for chat persistence tracking,
             # but we do not short-circuit before the archive dedup below.
+            self.turns.end(slug, trace_id)
             accumulated = session.flush_delta(trace_id)
             final_content = content or accumulated
             pending_msg_id = session.pop_pending_msg(trace_id)

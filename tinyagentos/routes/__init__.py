@@ -108,6 +108,7 @@ def register_all_routers(app):
     from tinyagentos.routes.terminal import router as terminal_router  # noqa: F401
     from tinyagentos.routes.skills import router as skills_router  # noqa: F401
     from tinyagentos.routes.skill_exec import router as skill_exec_router  # noqa: F401
+    from tinyagentos.routes.mcp_agent import router as mcp_agent_router  # noqa: F401
     from tinyagentos.routes.activity import router as activity_router  # noqa: F401
     from tinyagentos.routes.model_activity import router as model_activity_router  # noqa: F401
     from tinyagentos.routes.frameworks import router as frameworks_router  # noqa: F401
@@ -403,6 +404,8 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.skills', _csrf)
 
     _mount(app, 'tinyagentos.routes.skill_exec', _csrf)
+
+    _mount(app, 'tinyagentos.routes.mcp_agent', _csrf)
 
     _mount(app, 'tinyagentos.routes.activity', _csrf)
 

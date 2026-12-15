@@ -869,6 +869,12 @@ _LLM_GATEWAY_SPEECH = "/api/llm/v1/audio/speech"  # local text-to-speech
 # the client, not as "bad credentials".
 _LLM_GATEWAY_PREFIX = "/api/llm/"
 
+# taOS MCP server for deployed agents (routes/mcp_agent.py). The agent's own
+# gateway key is the credential and the ROUTE checks it (kind "agent" only,
+# 401 otherwise). One exact path; every method on it is exempt so an MCP
+# client's GET/DELETE probes get the route's answer, not a session redirect.
+_MCP_AGENT_PATH = "/mcp/agent"
+
 # Screencast media (routes/cast.py): a TV fetches the cast media URL ITSELF and
 # carries no session, cookie or bearer. The cast token in the URL IS the
 # credential and the ROUTE enforces it (401 unknown/expired/revoked, 403 wrong
@@ -884,7 +890,7 @@ _CAST_MEDIA_PREFIX = "/cast/media/"
 # request.state.is_admin and short-circuit the route's check. The agent-model
 # surface (/v1/models) is credential-owned too, but its dependency reads only the
 # consent key and ignores is_admin, so it needs no exclusion here.
-_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS})
+_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH})
 
 
 def _unauthenticated(path: str, body: dict) -> JSONResponse:
@@ -1142,6 +1148,8 @@ def _is_exempt(method: str, path: str) -> bool:
     if method == "POST" and path == _LLM_GATEWAY_TRANSCRIPTIONS:
         return True
     if method == "POST" and path == _LLM_GATEWAY_SPEECH:
+        return True
+    if path == _MCP_AGENT_PATH:
         return True
     # Cast media -- cast-token auth lives in the route (see the constants
     # block above). Read methods only.

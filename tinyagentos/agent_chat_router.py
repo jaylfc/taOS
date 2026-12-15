@@ -77,9 +77,12 @@ class AgentChatRouter:
         while pending:
             cur_text, cur_trace = pending.pop(0)
             # Stamp delivered for this trace_id right before driving the turn
+            turns = getattr(getattr(self._state, "bridge_sessions", None), "turns", None)
             if chat_messages:
                 try:
                     msg = await chat_messages.get_message(cur_trace)
+                    if msg and turns is not None:
+                        turns.begin(agent_name, cur_trace, msg.get("channel_id"))
                     if msg:
                         receipt_row = await chat_messages.mark_delivered(cur_trace, agent_name)
                         if receipt_row and chat_hub:
@@ -113,6 +116,8 @@ class AgentChatRouter:
                 # MUST run even when drive_turn raises or the task is
                 # cancelled — skipping it would wedge the loop in WORKING
                 # forever and silence the agent.
+                if turns is not None:
+                    turns.end(agent_name, cur_trace)
                 queued = await loop.reach_safe_point()
             for m in queued:
                 followup = await loop.handle_message(m.content, msg_id=m.id)

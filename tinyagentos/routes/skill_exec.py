@@ -549,35 +549,9 @@ async def list_tools(request: Request, agent_name: str):
             {"error": "forbidden: agent_name does not match credential"},
             status_code=403,
         )
-    skill_store = request.app.state.skills
-    skills = await skill_store.get_agent_skills(agent_name)
+    from tinyagentos.skill_tools import build_tool_defs
 
-    tools = []
-    for skill in skills:
-        schema = skill.get("tool_schema") or {}
-        if not schema:
-            continue
-        skill_id = skill["id"]
-        # Only advertise skills that have a wired implementation — orphaned
-        # rows (seeded with INSERT OR IGNORE, then removed from the default
-        # set) survive in the skills table but would 501 on call.
-        if skill_id not in SKILL_IMPLEMENTATIONS:
-            continue
-        tools.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": schema.get("name", skill_id),
-                    "description": schema.get(
-                        "description", skill.get("description", "")
-                    ),
-                    "parameters": schema.get("input_schema", {}),
-                },
-                "skill_id": skill_id,
-                "exec_url": f"/api/skill-exec/{skill_id}/call",
-            }
-        )
-
+    tools = await build_tool_defs(request.app.state.skills, agent_name, SKILL_IMPLEMENTATIONS)
     return JSONResponse({"tools": tools})
 
 
@@ -771,6 +745,13 @@ async def execute_skill(skill_id: str, request: Request):
     elif body_agent:
         args["agent_name"] = body_agent
 
+    return await run_skill(skill_id, args, request)
+
+
+async def run_skill(skill_id: str, args: dict, request: Request):
+    """Run one skill for the caller on ``request.state``: assignment fence,
+    governance gate, implementation, receipt. Shared by the HTTP route above
+    and the taOS MCP server so a tool call takes one path either way."""
     skill_store = request.app.state.skills
     skill = await skill_store.get_skill(skill_id)
     if not skill:
