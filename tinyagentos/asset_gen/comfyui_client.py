@@ -5,6 +5,9 @@ ComfyUI (https://github.com/comfyanonymous/ComfyUI) exposes a small HTTP API:
   POST {base}/prompt            submit a workflow graph -> {"prompt_id": "..."}
   GET  {base}/history/{id}      poll for completion -> {id: {outputs: {...}}}
   GET  {base}/view?filename=... fetch an output image (raw bytes)
+  POST {base}/free              unload models / free memory (confirmed by poll)
+  POST {base}/interrupt         stop the running job
+  WS   {base}/ws                progress events
 
 This client submits a (already-parameterised) workflow, polls history until the
 job produces an image, and fetches that image. It is deliberately *fail-soft*:
@@ -19,14 +22,16 @@ environment variable, else ``http://127.0.0.1:8188``.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import AsyncIterator, Optional
 from uuid import uuid4
 
 import httpx
+from websockets import connect as ws_connect
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +63,33 @@ def _looks_like_image(data: bytes) -> bool:
         or data.startswith(b"\xff\xd8\xff")  # JPEG
         or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")  # WEBP
     )
+
+
+@dataclass
+class FreeResult:
+    """Outcome of ``free()``. ``/free`` only sets a flag, so ``confirmed`` is
+    true only when a later ``/system_stats`` reading shows VRAM released.
+    ``None`` VRAM values mean unknown (server unreachable), never zero."""
+
+    confirmed: bool
+    vram_free_before: Optional[int]
+    vram_free_after: Optional[int]
+    vram_total: Optional[int] = None
+
+
+@dataclass
+class ProgressEvent:
+    """``kind`` is progress, done, error or interrupted."""
+
+    kind: str
+    value: Optional[int] = None
+    max: Optional[int] = None
+
+
+# VRAM counts as released when free VRAM grew by this much, or when at most
+# _IDLE_USED_BYTES is in use (nothing was loaded to release).
+_MIN_FREED_BYTES = 512 * 1024**2
+_IDLE_USED_BYTES = 1024**3
 
 
 class ComfyUIClient:
@@ -115,6 +147,99 @@ class ComfyUIClient:
         except Exception:  # noqa: BLE001 — fail-soft: any error -> None
             logger.warning("ComfyUI generation failed", exc_info=True)
             return None
+
+    async def _vram(self, client: httpx.AsyncClient) -> Optional[tuple[int, int]]:
+        """(free, total) VRAM summed over devices from /system_stats, or None."""
+        try:
+            resp = await client.get(f"{self.base}/system_stats")
+            resp.raise_for_status()
+            devs = (resp.json() or {}).get("devices") or []
+            if not devs:
+                return None
+            return (sum(int(d["vram_free"]) for d in devs),
+                    sum(int(d["vram_total"]) for d in devs))
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def free(
+        self,
+        unload_models: bool = True,
+        free_memory: bool = True,
+        timeout: float = 30.0,
+    ) -> FreeResult:
+        """Ask ComfyUI to unload models and free memory, then poll
+        /system_stats until VRAM is released or *timeout* passes.
+
+        /free returns 200 before memory is actually released, so the result is
+        the measured outcome. Never raises."""
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                before = await self._vram(client)
+                resp = await client.post(
+                    f"{self.base}/free",
+                    json={"unload_models": unload_models, "free_memory": free_memory},
+                )
+                resp.raise_for_status()
+                deadline = time.monotonic() + timeout
+                after = before
+                while True:
+                    after = await self._vram(client) or after
+                    if after is not None and self._released(before, after):
+                        return FreeResult(True, before and before[0], after[0], after[1])
+                    if time.monotonic() >= deadline:
+                        break
+                    await asyncio.sleep(self._poll_interval)
+                return FreeResult(False, before and before[0], after and after[0],
+                                  after and after[1])
+        except Exception:  # noqa: BLE001 fail-soft: unknown, not confirmed
+            logger.warning("ComfyUI /free failed", exc_info=True)
+            return FreeResult(False, None, None)
+
+    @staticmethod
+    def _released(before: Optional[tuple[int, int]], after: tuple[int, int]) -> bool:
+        if after[1] - after[0] <= _IDLE_USED_BYTES:
+            return True
+        return before is not None and after[0] - before[0] >= _MIN_FREED_BYTES
+
+    async def interrupt(self) -> bool:
+        """POST /interrupt to stop the running job. True when accepted."""
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                resp = await client.post(f"{self.base}/interrupt")
+                resp.raise_for_status()
+                return True
+        except Exception:  # noqa: BLE001
+            logger.warning("ComfyUI /interrupt failed", exc_info=True)
+            return False
+
+    async def progress(
+        self, prompt_id: str, client_id: Optional[str] = None
+    ) -> AsyncIterator[ProgressEvent]:
+        """Yield progress events for *prompt_id* from /ws until it finishes.
+
+        *client_id* must match the one the prompt was submitted with. Binary
+        preview frames and other prompts' events are skipped."""
+        url = self.base.replace("http", "ws", 1) + f"/ws?clientId={client_id or uuid4().hex}"
+        async with ws_connect(url) as ws:
+            async for frame in ws:
+                if isinstance(frame, (bytes, bytearray)):
+                    continue
+                try:
+                    msg = json.loads(frame)
+                except ValueError:
+                    continue
+                data = msg.get("data") or {}
+                if data.get("prompt_id", prompt_id) != prompt_id:
+                    continue
+                kind = msg.get("type")
+                if kind == "progress":
+                    yield ProgressEvent("progress", data.get("value"), data.get("max"))
+                elif kind == "executing" and data.get("node") is None:
+                    yield ProgressEvent("done")
+                    return
+                elif kind in ("execution_error", "execution_interrupted"):
+                    yield ProgressEvent("error" if kind == "execution_error" else "interrupted")
+                    return
 
     async def _poll_history(
         self, client: httpx.AsyncClient, prompt_id: str
