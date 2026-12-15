@@ -28,11 +28,16 @@ QString usage()
                                  create another app group (its own container and grant set)
   catalog                        apps that can be installed
   list [--available]             installed apps (and what else could be installed)
-  install <app-id> [--target T]  install an app; T is group:<name> (default group:default), host or worker:<name>
+  install <app-id> [--target T]  install an app; T is group:<name> (default: the group the app suggests, made if missing,
+                                 else group:default), host or worker:<name>
                                  (host and worker are not available yet; --accept-host-warning is carried for the Store).
                                  Apps with a proprietary licence are accepted by the person in the Store, which hands
                                  this command a single-use confirmation (environment TAOS_OWNER_NONCE). Without a valid
                                  one the command exits 10 and says what the person must accept; no flag can stand in.
+  placement set <app-id> [--gpu <pci address>|auto] [--memory <12GiB>|none]
+                                 which CUDA card an app may use (default: the NVIDIA card with the most video memory)
+                                 and an optional memory cap for its group (default: none); applied to the group at once
+  placement get [<app-id>] | clear <app-id>
   move <app-id> --to group:<name> move an installed app and its data to another group (refused while it runs);
                                  the old data is kept as a dated backup until you delete it
   open-url [--from <group>] <url> open a link the way the desktop would: web links in the chosen browser, sign-in
@@ -90,7 +95,7 @@ int main(int argc, char *argv[])
     QCoreApplication app(argc, argv);
     QStringList a = app.arguments().mid(1);
     bool json = false, available = false, purge = false, acceptHost = false;
-    QString target, to, displayName, acceptLicence, fromGroup;
+    QString target, to, displayName, acceptLicence, fromGroup, gpuOpt, memoryOpt;
     bool check = false, groupGiven = false, force = false;
     QString group = QString::fromLatin1(kDefaultGroup);
     QStringList pos, rest;
@@ -109,6 +114,10 @@ int main(int argc, char *argv[])
             acceptHost = true;
         } else if (s == u"--from"_s && i + 1 < a.size()) {
             fromGroup = a[++i];
+        } else if (s == u"--gpu"_s && i + 1 < a.size()) {
+            gpuOpt = a[++i];
+        } else if (s == u"--memory"_s && i + 1 < a.size()) {
+            memoryOpt = a[++i];
         } else if (s == u"--force"_s) {
             force = true;
         } else if (s == u"--check"_s) {
@@ -194,8 +203,32 @@ int main(int argc, char *argv[])
             QTextStream(stderr) << "taos-appgroups: --accept-licence must name the app being installed (" << pos[1] << ")\n";
             return ExitUsage;
         }
-        return finish(e.install(pos[1], group, prog, InstallOptions{ownerNonce}), json, [](const QJsonObject &d) { return u"installed %1 into %2"_s.arg(d.value(u"id"_s).toString(), d.value(u"container"_s).toString()); });
+        InstallOptions opt;
+        opt.ownerNonce = ownerNonce;
+        opt.useSuggestedGroup = target.isEmpty() && !groupGiven;
+        return finish(e.install(pos[1], group, prog, opt), json, [](const QJsonObject &d) { return u"installed %1 into %2"_s.arg(d.value(u"id"_s).toString(), d.value(u"container"_s).toString()); });
     }
+    if (cmd == u"placement"_s && pos.value(1) == u"set"_s && pos.size() == 3) {
+        if (gpuOpt.isEmpty() && memoryOpt.isEmpty())
+            return finish(Result::fail(ExitUsage, u"placement set needs --gpu <pci address>|auto and/or --memory <12GiB>|none"_s), json, [](const QJsonObject &) { return QString(); });
+        return finish(e.placementSet(pos[2], gpuOpt, memoryOpt), json, [](const QJsonObject &d) {
+            return u"%1: gpu %2, memory %3"_s.arg(d.value(u"id"_s).toString(), d.value(u"gpu"_s).toString(u"auto"_s), d.value(u"memory"_s).toString(u"manifest default"_s));
+        });
+    }
+    if (cmd == u"placement"_s && pos.value(1) == u"clear"_s && pos.size() == 3)
+        return finish(e.placementClear(pos[2]), json, [](const QJsonObject &d) { return u"%1: placement cleared (automatic card, no memory cap unless the manifest names one)"_s.arg(d.value(u"id"_s).toString()); });
+    if (cmd == u"placement"_s && pos.value(1) == u"get"_s && pos.size() <= 3)
+        return finish(e.placementGet(pos.value(2)), json, [](const QJsonObject &d) {
+            if (d.contains(u"apps"_s)) {
+                QStringList l;
+                const QJsonObject apps = d.value(u"apps"_s).toObject();
+                for (auto it = apps.begin(); it != apps.end(); ++it)
+                    l << u"%1\tgpu %2\tmemory %3"_s.arg(it.key(), it.value().toObject().value(u"gpu"_s).toString(u"auto"_s), it.value().toObject().value(u"memory"_s).toString(u"-"_s));
+                return l.isEmpty() ? u"no placement settings (every app gets the defaults)"_s : l.join(u'\n');
+            }
+            return u"%1: gpu %2 (in use: %3), memory %4"_s.arg(d.value(u"id"_s).toString(), d.value(u"gpu"_s).toString(u"auto"_s),
+                                                           d.value(u"effective_gpu"_s).toString(u"none"_s), d.value(u"memory"_s).toString(u"-"_s));
+        });
     if (cmd == u"move"_s && pos.size() == 2) {
         QString dest;
         const Result t = Engine::parseTarget(to, false, &dest);

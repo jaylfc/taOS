@@ -6,6 +6,7 @@ launcher entry on the host and runs the app's window in the person's own desktop
 
     taos-appgroups ensure-default | groups | group create <name> [--display-name TEXT] | catalog | list [--available]
     taos-appgroups install <app-id> [--target group:<name>|host|worker:<name>] [--accept-host-warning]
+    taos-appgroups placement set <app-id> [--gpu <pci>|auto] [--memory <12GiB>|none] | get [<app-id>] | clear <app-id>
     taos-appgroups move <app-id> --to group:<name>
     taos-appgroups update <app-id> [--check] | backups | backups delete <app-id> <stamp>
     taos-appgroups remove <app-id> [--purge-data] | run <app-id> [args] | status | launchers sync
@@ -21,9 +22,9 @@ Data only. `recipe` is a list of steps from a fixed allowlist: `apt-source` (htt
 fingerprint), `apt-install`, `download-tar` and `download-deb` (https, allowlisted host, sha256; a deb also names its
 `package`), `symlink`,
 `etc-default` (writes `/etc/default/<name>`, plain tokens only: how a vendor package is told not to register its own
-source), `suid-helper`. No shell. `grants` may name `network gpu audio documents downloads nesting camera microphone`; camera and
+source), `remove-apt-source` (deletes `/etc/apt/sources.list.d/<name>.sources` and `/etc/apt/apt.conf.d/52<name>-unattended-upgrades`, the two files a vendor deb writes in its postinst when `etc-default` cannot stop it), `suid-helper`. No shell. `grants` may name `network gpu gpu-compute audio documents downloads nesting camera microphone`; camera and
 microphone are refused today. `launch.argv` starts with an absolute path; `window.app_id` is what the dock and window
-buttons match. Unknown fields, ops or grants make the manifest invalid.
+buttons match. Optional: `limits.memory` (a cap for the group, `12GiB`; absent means none) and `default_group` (`{name, display_name}`: the group the Store preselects, made on first use). Unknown fields, ops or grants make the manifest invalid.
 
 ## Grants
 
@@ -31,6 +32,43 @@ Profile `user-apps`: unprivileged, no nesting, root disk, host fonts and system 
 union of its apps: a network device, the render node of the GPU that is present (Intel, AMD or NVIDIA; the lowest `renderD*`, never a card node; no node, no GPU grant and a message), the two
 shared folders (`~/Documents for apps`, `~/Downloads for apps`) when asked for, and per session a proxy to the Wayland
 socket (and the pulse socket for apps with audio).
+
+### The CUDA grant (`gpu-compute`) and placement
+
+`gpu` is the display grant: one render node, so a window can draw. `gpu-compute` is separate and is for CUDA: for each
+chosen card the group gets an Incus device `gpu-compute-<pci with dashes>` of type `gpu` with `pci=<address> uid=1000
+gid=1000` (the app user), and the group's config gets `nvidia.runtime=true` and `nvidia.driver.capabilities=compute,utility`
+so Incus injects the host's driver libraries. Only the named card is passed through: a second NVIDIA card on the machine
+is not visible in the group. The key is read when the container starts, so a group with no installed apps is restarted
+once (nothing of the person's runs there); a group that already has apps is never restarted under them: the command says
+so and the card shows up after the group is restarted. `nvidia.runtime` needs an unprivileged container (the groups are).
+
+Which card: `taos-appgroups placement set <app-id> --gpu 0000:01:00.0` (a PCI address; `lspci` shows them) or `--gpu auto`.
+With no setting an app gets the NVIDIA card with the most video memory (`nvidia-smi`). If memory cannot be read and
+there is more than one card, nothing is guessed: the app gets no CUDA card and a message names the command above. A
+container's devices are shared by its apps, so a group holds one device per distinct card its gpu-compute apps chose, and
+the placement can only limit which cards the group can see, not separate two apps inside one group (use two groups
+for that). Settings live in `<data>/placement.json`; changing one re-applies the group at once (the device is hot-plugged,
+a stale device for a card nobody chose any more is removed).
+
+`--memory 12GiB` (or `limits.memory` in a manifest) sets Incus `limits.memory` on the group. There is no cap unless
+someone sets one; a group holds the largest cap of its apps, `--memory none` lifts the manifest's cap for one app, and a
+cap this program set is removed again when no app asks for it.
+
+## Suggested group
+
+A manifest with `default_group` is installed into that group when no `--target` is given, and when `--target group:<that
+name>` names it; the group is created (with its display name) if it is missing, after the licence gate. Any other missing
+group is still refused. The Store's group picker lists the suggested group first, marked "New" until it exists, preselected.
+
+## ComfyUI (`comfyui-desktop`)
+
+The official Comfy Desktop app (AGPL-3.0-or-later; Comfy Org also sells a commercial licence). The deb comes from the
+publisher's ToDesktop download host, pinned to one build and checked against a SHA-256 (the host is allowed for the
+`/241130tqe9q3y/` path only). The deb's postinst adds the vendor's own apt source and an unattended-upgrades hook; the
+recipe removes both, so updates arrive only through the catalogue. The app manages its own Python, PyTorch and ComfyUI
+server at first run and needs the network. Its models stay inside the container (in the app's home); a grant for a
+models folder on a storage area the person chooses is not built yet.
 
 ## Incus path
 
@@ -45,6 +83,7 @@ entries of kind `containerapp`. The Store UI calls `StoreEngine::install/remove/
 
 ## Tests
 
+`tst_gpucompute` covers the gpu-compute device, placement, the memory cap, the suggested group and the ComfyUI manifest.
 `tst_appgroups` drives the real CLI against a fake `incus` (tests/fakeincus.sh): manifest rules, install, refusals
 (checksum, key fingerprint, bad manifest), remove keeps data, listings, targets, exit codes. No container is touched.
 

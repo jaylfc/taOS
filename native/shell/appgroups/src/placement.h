@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Placement: which CUDA card an app may use (the gpu-compute grant) and an optional memory cap for its group. A person
+// or agent sets it per app (`taos-appgroups placement`); an app that has no setting gets the NVIDIA card with the most
+// video memory, and no memory cap. The settings live in <data>/placement.json, next to the app index.
+#pragma once
+#include <QJsonObject>
+#include <QString>
+#include <QStringList>
+
+namespace TaosAppGroups {
+
+struct AppPlacement {
+    QString gpu;      // a PCI address "0000:01:00.0"; empty = automatic
+    QString memory;   // "12GiB", "4096MiB" or "none" (no cap even if the manifest names one); empty = the manifest's
+};
+
+// "0000:01:00.0" (lower case, four digit domain).
+bool validPci(const QString &s);
+// A positive whole number of MiB or GiB, as Incus's limits.memory takes it.
+bool validMemoryLimit(const QString &s);
+// Memory in MiB for a validated limit; -1 when it is not one.
+qint64 memoryMiB(const QString &limit);
+// The Incus device name for a compute card: gpu-compute-0000-01-00-0.
+QString computeDeviceName(const QString &pci);
+bool isComputeDeviceName(const QString &name);
+
+// nvidia-smi's bus id ("00000000:01:00.0") in the form Incus takes; empty when it is not a PCI address.
+QString normalizePci(const QString &busId);
+
+// The NVIDIA cards on this machine (display or 3D class, vendor 0x10de), from sysfs (TAOS_APPGROUPS_PCI_DIR in tests).
+// True when `pci` is one of them.
+bool isNvidiaCard(const QString &pci);
+QStringList nvidiaCards();
+// The card an app with no setting gets: the one with the most video memory (nvidia-smi; TAOS_APPGROUPS_NVIDIA_SMI in
+// tests). If memory cannot be read, a lone card is used; with several cards and no memory figures nothing is guessed:
+// the result is empty and `why` says so.
+QString defaultComputeCard(QString *why);
+
+AppPlacement placementOf(const QString &appId);
+// Empty gpu/memory fields clear that field. Returns false with `err` on a write problem.
+bool setPlacement(const QString &appId, const AppPlacement &p, QString *err);
+bool clearPlacement(const QString &appId, QString *err);
+QJsonObject allPlacements();   // {appId: {gpu, memory}}
+
+// The cap a group gets: the largest of its apps' caps (a container has one limit), empty when none asks for one.
+QString largerMemory(const QString &a, const QString &b);
+
+} // namespace TaosAppGroups

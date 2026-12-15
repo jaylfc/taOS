@@ -47,6 +47,8 @@ struct InstallOptions {
     // licence.accept, subject = the app id). Empty: the install is refused with ExitLicence. Who accepted is taken from
     // the Store's answer, never from text the caller supplies.
     QString ownerNonce;
+    // No --target was given: install into the group the manifest suggests (default_group), made if it is missing.
+    bool useSuggestedGroup = false;
 };
 
 // Shell snippets the engine runs inside a container (public so the tests can run them on a real directory).
@@ -88,6 +90,12 @@ public:
     // source) is never installed silently: --check reports exactly what was and was not verified, and the install
     // needs the person's confirmation (ownerNonce: action update.unverified, subject <app>@<version>#<sha256>).
     Result update(const QString &appId, bool checkOnly, const Progress &p = {}, const QString &ownerNonce = {});
+    // Placement (see placement.h): which CUDA card an app gets and an optional memory cap for its group. `gpu` is a PCI
+    // address or "auto"; `memory` is "12GiB", "4096MiB" or "none"; an empty string leaves that setting as it is. The
+    // group's devices and limit are re-applied at once. `placementGet` with an empty id lists every setting.
+    Result placementSet(const QString &appId, const QString &gpu, const QString &memory);
+    Result placementClear(const QString &appId);
+    Result placementGet(const QString &appId);
     Result remove(const QString &appId, bool purgeData, const Progress &p = {});
     Result list(bool available);
     Result catalog();

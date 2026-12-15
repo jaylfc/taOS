@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "appgroups.h"
+#include "placement.h"
 #include "callbackbroker.h"
 
 #include <QCoreApplication>
@@ -558,13 +559,27 @@ struct AppLock {
     AppLock &operator=(const AppLock &) = delete;
 };
 
-Grants unionGrants(const QString &group, const QString &withApp = {}, const Grants *extra = nullptr)
+// What a group's container is set up with: the union of its apps' grants, plus (not part of a manifest's grants) the
+// CUDA cards its gpu-compute apps asked for and the memory cap. A card request is a PCI address, or empty for "the
+// default card": the probe for that only runs when the devices are applied.
+struct GroupGrants : Grants {
+    QStringList computeRequests;
+    QString memory;
+};
+
+GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const Manifest *extra = nullptr)
 {
-    Grants g;
+    GroupGrants g;
     const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
-    auto merge = [&](const Grants &x) {
+    auto merge = [&](const Manifest &m) {
+        const Grants &x = m.grants;
         g.network |= x.network; g.gpu |= x.gpu; g.audio |= x.audio; g.documents |= x.documents;
-        g.downloads |= x.downloads; g.nesting |= x.nesting;
+        g.downloads |= x.downloads; g.nesting |= x.nesting; g.gpuCompute |= x.gpuCompute;
+        const AppPlacement pl = placementOf(m.id);
+        if (x.gpuCompute && !g.computeRequests.contains(pl.gpu))
+            g.computeRequests << pl.gpu;
+        // a placement of "none" lifts the manifest's cap for this app; a group holds the largest cap of its apps
+        g.memory = largerMemory(g.memory, pl.memory == u"none"_s ? QString() : (pl.memory.isEmpty() ? m.limitsMemory : pl.memory));
     };
     for (auto it = apps.begin(); it != apps.end(); ++it) {
         const QJsonObject rec = it.value().toObject();
@@ -573,7 +588,7 @@ Grants unionGrants(const QString &group, const QString &withApp = {}, const Gran
         Manifest m;
         QString e;
         if (parseManifest(QJsonDocument(rec.value(u"manifest"_s).toObject()).toJson(), &m, &e))
-            merge(m.grants);
+            merge(m);
     }
     if (extra)
         merge(*extra);
@@ -584,7 +599,7 @@ QString docsHost() { return hostHome() + u"/Documents for apps"_s; }
 QString downloadsHost() { return hostHome() + u"/Downloads for apps"_s; }
 
 // Make the container's devices match the grants. forceNetwork keeps the NIC while an install needs to download.
-Result applyGrants(const Engine::Impl *d, const QString &ct, const Grants &g, bool forceNetwork)
+Result applyGrants(const Engine::Impl *d, const QString &ct, const GroupGrants &g, bool forceNetwork)
 {
     DeviceLock lock(ct);
     if (!lock.held)
@@ -617,14 +632,84 @@ Result applyGrants(const Engine::Impl *d, const QString &ct, const Grants &g, bo
                         {u"disk"_s, u"source="_s + docsHost(), u"path=/mnt/taos/documents"_s, u"shift=true"_s});
     good = good && want(u"downloads"_s, g.downloads,
                         {u"disk"_s, u"source="_s + downloadsHost(), u"path=/mnt/taos/downloads"_s, u"shift=true"_s});
+    // gpu-compute: one Incus gpu device per chosen CUDA card (by PCI address), separate from the display render node.
+    bool restartNeeded = false;
+    QStringList cards;
+    if (!g.computeRequests.isEmpty()) {
+        for (const QString &req : g.computeRequests) {
+            QString pci = req, why;
+            if (pci.isEmpty() && (pci = defaultComputeCard(&why)).isEmpty())
+                QTextStream(stderr) << "taos-appgroups: " << why << ": the app runs without a CUDA card\n";
+            if (!pci.isEmpty() && !cards.contains(pci))
+                cards << pci;
+        }
+    }
+    const QJsonObject devs = c.value(u"devices"_s).toObject();
+    QStringList wantedNames;
+    for (const QString &pci : cards)
+        wantedNames << computeDeviceName(pci);
+    for (auto it = devs.begin(); good && it != devs.end(); ++it)
+        if (isComputeDeviceName(it.key()) && !wantedNames.contains(it.key()))
+            good = removeDevice(d, ct, it.key(), &err);   // a card that is no longer chosen
+    for (const QString &pci : cards)
+        good = good && want(computeDeviceName(pci), true, {u"gpu"_s, u"pci="_s + pci, u"uid=1000"_s, u"gid=1000"_s});
     if (!good)
         return Result::fail(ExitIncus, u"cannot apply grants to %1: %2"_s.arg(ct, err));
+    // The driver libraries are injected by the container's nvidia.runtime key, which Incus reads when the container starts.
+    const QJsonObject cfg = c.value(u"config"_s).toObject();
+    const bool running = c.value(u"status"_s).toString() == u"Running"_s;
+    if (!cards.isEmpty() && cfg.value(u"nvidia.runtime"_s).toString() != u"true"_s) {
+        if (!d->incusRun({u"config"_s, u"set"_s, ct, u"nvidia.runtime=true"_s}).ok()
+            || !d->incusRun({u"config"_s, u"set"_s, ct, u"nvidia.driver.capabilities=compute,utility"_s}).ok()
+            || !d->incusRun({u"config"_s, u"set"_s, ct, u"user.taos.nvidia_runtime=1"_s}).ok())
+            return Result::fail(ExitIncus, u"cannot set nvidia.runtime on %1"_s.arg(ct));
+        restartNeeded = running;
+    } else if (cards.isEmpty() && cfg.value(u"user.taos.nvidia_runtime"_s).toString() == u"1"_s) {
+        for (const char *k : {"nvidia.runtime", "nvidia.driver.capabilities", "user.taos.nvidia_runtime"})
+            d->incusRun({u"config"_s, u"unset"_s, ct, QString::fromLatin1(k)});
+        restartNeeded = running;
+    }
+    // The memory cap exists only when someone asked for one; a cap this program set is taken off when nobody asks.
+    if (!g.memory.isEmpty() && cfg.value(u"limits.memory"_s).toString() != g.memory) {
+        if (!d->incusRun({u"config"_s, u"set"_s, ct, u"limits.memory="_s + g.memory}).ok()
+            || !d->incusRun({u"config"_s, u"set"_s, ct, u"user.taos.limits_memory=1"_s}).ok())
+            return Result::fail(ExitIncus, u"cannot set the memory limit on %1"_s.arg(ct));
+    } else if (g.memory.isEmpty() && cfg.value(u"user.taos.limits_memory"_s).toString() == u"1"_s) {
+        d->incusRun({u"config"_s, u"unset"_s, ct, u"limits.memory"_s});
+        d->incusRun({u"config"_s, u"unset"_s, ct, u"user.taos.limits_memory"_s});
+    }
     const QString nest = c.value(u"config"_s).toObject().value(u"security.nesting"_s).toString();
     if ((nest == u"true"_s) != g.nesting) {
         if (!d->incusRun({u"config"_s, u"set"_s, ct, u"security.nesting="_s + (g.nesting ? u"true"_s : u"false"_s)}).ok())
             return Result::fail(ExitIncus, u"cannot set nesting on %1"_s.arg(ct));
     }
-    return {};
+    Result done;
+    if (restartNeeded)
+        done.data[u"restart_needed"_s] = true;
+    return done;
+}
+
+// A change to nvidia.runtime takes effect when the container next starts. A group none of whose apps is installed has
+// nothing running, so it is restarted here and the network waited for; otherwise the person is told (never restarted
+// under a running app).
+bool restartIfIdle(Engine::Impl *d, const QString &ct, const QString &group, const QString &exceptApp)
+{
+    const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
+    for (auto it = apps.begin(); it != apps.end(); ++it)
+        if (it.key() != exceptApp && it.value().toObject().value(u"group"_s).toString() == group) {
+            QTextStream(stderr) << "taos-appgroups: the CUDA card is added, but " << ct
+                                << " has other apps; restart the group (all its apps) for the card to appear in them\n";
+            return false;
+        }
+    d->step(u"Restarting the group so the GPU driver is available"_s);
+    if (!d->incusRun({u"restart"_s, ct}, {}, 120000).ok())
+        return false;
+    for (int i = 0; i < 30; ++i) {
+        if (d->exec(ct, {u"getent"_s, u"hosts"_s, u"deb.debian.org"_s}).ok())
+            return true;
+        QThread::sleep(2);
+    }
+    return true;
 }
 
 // The system pieces every group has. An app's removal never takes these out, whatever its recipe lists.
@@ -848,6 +933,12 @@ Result runStep(Engine::Impl *d, const QString &ct, const Manifest &m, const Step
         }
         d->exec(ct, {u"rm"_s, u"-f"_s, tmp});
         return r.ok() ? Result() : fail(u"unpacking the download failed"_s);
+    }
+    if (s.op == u"remove-apt-source"_s) {
+        const QString name = a.value(u"name"_s).toString();
+        return d->exec(ct, {u"rm"_s, u"-f"_s, u"/etc/apt/sources.list.d/"_s + name + u".sources"_s,
+                            u"/etc/apt/apt.conf.d/52"_s + name + u"-unattended-upgrades"_s}, log).ok()
+                   ? Result() : fail(u"could not remove the publisher's own apt source"_s);
     }
     if (s.op == u"symlink"_s)
         return d->exec(ct, {u"ln"_s, u"-sfn"_s, a.value(u"target"_s).toString(), a.value(u"link"_s).toString()}, log).ok()
@@ -1113,8 +1204,13 @@ Result Engine::runRecipe(const Manifest &m, const QString &group, bool *created)
     const QString ct = containerFor(group);
     d->step(u"Setting up access for %1"_s.arg(m.name));
     // Downloads need the network whether or not the finished app does.
-    if (Result r = applyGrants(d, ct, unionGrants(group, m.id, &m.grants), true); !r.ok)
-        return r;
+    {
+        const Result r = applyGrants(d, ct, unionGrants(group, m.id, &m), true);
+        if (!r.ok)
+            return r;
+        if (r.data.value(u"restart_needed"_s).toBool() && !restartIfIdle(d, ct, group, m.id))
+            QTextStream(stderr) << "taos-appgroups: " << m.name << " will not see the CUDA card until the group is restarted\n";
+    }
     const QString log = dataRoot() + u"/logs/install-"_s + m.id + u".log"_s;
     QDir().mkpath(QFileInfo(log).absolutePath());
     QFile::remove(log);
@@ -1139,7 +1235,7 @@ Result Engine::runRecipe(const Manifest &m, const QString &group, bool *created)
     return {};
 }
 
-Result Engine::install(const QString &appId, const QString &group, const Progress &p, const InstallOptions &opt)
+Result Engine::install(const QString &appId, const QString &groupIn, const Progress &p, const InstallOptions &opt)
 {
     d->prog = p;
     d->stepN = 0;
@@ -1147,6 +1243,9 @@ Result Engine::install(const QString &appId, const QString &group, const Progres
     QString err;
     if (!findManifest(*this, appId, &m, &err))
         return Result::fail(err.startsWith(u"no app"_s) ? ExitNotFound : ExitRefused, err);
+    QString group = groupIn;
+    if (opt.useSuggestedGroup && !m.defaultGroup.isEmpty())
+        group = m.defaultGroup;   // no --target given: the app's own suggestion (the Store shows it as the preselected group)
     if (!validGroupName(group))
         return Result::fail(ExitUsage, u"bad group name"_s);
     const QString arch = QSysInfo::currentCpuArchitecture() == u"x86_64"_s ? u"amd64"_s : u"arm64"_s;
@@ -1182,8 +1281,16 @@ Result Engine::install(const QString &appId, const QString &group, const Progres
         d->containerInfo(containerFor(group), &exists, &ok);
         if (!ok)
             return Result::fail(ExitIncus, u"cannot talk to incus"_s);
-        if (!exists)
+        if (!exists && group == m.defaultGroup) {
+            // the group this app suggests is made on first use (the licence gate above has already passed)
+            if (Result made = groupCreate(group, p, m.defaultGroupDisplay); !made.ok)
+                return made;
+            d->prog = p;
+            d->stepN = 0;
+            d->stepOf = 2 + int(m.recipe.size()) + 2;
+        } else if (!exists) {
             return Result::fail(ExitNotFound, u"there is no app group called %1 (create it with: taos-appgroups group create %1)"_s.arg(group));
+        }
     }
     if (Result r = runRecipe(m, group, &created); !r.ok)
         return r;
@@ -1265,6 +1372,111 @@ Result Engine::remove(const QString &appId, bool purgeData, const Progress &p)
     Result r;
     r.data[u"id"_s] = appId;
     r.data[u"data_kept"_s] = !purgeData;
+    return r;
+}
+
+// ------------------------------------------------------------------ placement
+
+namespace {
+
+QJsonObject placementJson(const QString &id, const AppPlacement &p)
+{
+    return QJsonObject{{u"id"_s, id}, {u"gpu"_s, p.gpu}, {u"memory"_s, p.memory}};
+}
+
+} // namespace
+
+Result Engine::placementSet(const QString &appId, const QString &gpu, const QString &memory)
+{
+    Manifest m;
+    QString err;
+    if (!findManifest(*this, appId, &m, &err))
+        return Result::fail(err.startsWith(u"no app"_s) ? ExitNotFound : ExitRefused, err);
+    AppPlacement pl = placementOf(appId);
+    if (!gpu.isEmpty()) {
+        if (gpu == u"auto"_s) {
+            pl.gpu.clear();
+        } else {
+            if (!validPci(gpu))
+                return Result::fail(ExitUsage, u"--gpu takes a PCI address such as 0000:01:00.0, or auto"_s);
+            if (!m.grants.gpuCompute)
+                return Result::fail(ExitRefused, u"%1 does not ask for the gpu-compute grant, so it has no CUDA card to choose"_s.arg(m.name));
+            if (!isNvidiaCard(gpu))
+                return Result::fail(ExitRefused, u"%1 is not an NVIDIA graphics card on this computer"_s.arg(gpu));
+            pl.gpu = gpu;
+        }
+    }
+    if (!memory.isEmpty()) {
+        if (memory != u"none"_s && !validMemoryLimit(memory))
+            return Result::fail(ExitUsage, u"--memory takes a whole number of MiB or GiB such as 12GiB, or none"_s);
+        pl.memory = memory;
+    }
+    if (!setPlacement(appId, pl, &err))
+        return Result::fail(ExitFailed, err);
+    Result r;
+    r.data = placementJson(appId, pl);
+    // an installed app: its group's devices and limit follow at once
+    const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appId).toObject();
+    if (!rec.isEmpty()) {
+        const QString group = rec.value(u"group"_s).toString();
+        const QString ct = containerFor(group);
+        bool ok = false, exists = false;
+        d->containerInfo(ct, &exists, &ok);
+        if (!ok)
+            return Result::fail(ExitIncus, u"the setting is saved, but incus cannot be reached to apply it"_s);
+        if (exists) {
+            const Result a = applyGrants(d, ct, unionGrants(group), false);
+            if (!a.ok)
+                return a;
+            if (a.data.value(u"restart_needed"_s).toBool()) {
+                r.data[u"restart_needed"_s] = true;
+                QTextStream(stderr) << "taos-appgroups: restart the group " << group << " (close its apps first) for the GPU driver to be available\n";
+            }
+        }
+    }
+    return r;
+}
+
+Result Engine::placementClear(const QString &appId)
+{
+    QString err;
+    if (!clearPlacement(appId, &err))
+        return Result::fail(ExitFailed, err);
+    const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appId).toObject();
+    if (!rec.isEmpty()) {
+        const QString group = rec.value(u"group"_s).toString();
+        bool ok = false, exists = false;
+        d->containerInfo(containerFor(group), &exists, &ok);
+        if (ok && exists)
+            applyGrants(d, containerFor(group), unionGrants(group), false);
+    }
+    Result r;
+    r.data = placementJson(appId, {});
+    return r;
+}
+
+Result Engine::placementGet(const QString &appId)
+{
+    Result r;
+    if (appId.isEmpty()) {
+        r.data[u"apps"_s] = allPlacements();
+        return r;
+    }
+    Manifest m;
+    QString err;
+    if (!findManifest(*this, appId, &m, &err))
+        return Result::fail(err.startsWith(u"no app"_s) ? ExitNotFound : ExitRefused, err);
+    const AppPlacement pl = placementOf(appId);
+    r.data = placementJson(appId, pl);
+    r.data[u"asks_for_gpu_compute"_s] = m.grants.gpuCompute;
+    if (m.grants.gpuCompute) {
+        QString why;
+        const QString eff = pl.gpu.isEmpty() ? defaultComputeCard(&why) : pl.gpu;
+        r.data[u"effective_gpu"_s] = eff;
+        if (eff.isEmpty())
+            r.data[u"gpu_note"_s] = why;
+    }
+    r.data[u"manifest_memory"_s] = m.limitsMemory;
     return r;
 }
 
@@ -2333,7 +2545,7 @@ Result Engine::status()
         QJsonObject devs;
         for (auto it = c.value(u"devices"_s).toObject().begin(); it != c.value(u"devices"_s).toObject().end(); ++it)
             devs[it.key()] = it.value().toObject().value(u"type"_s);
-        QJsonObject grants{{u"network"_s, gr.network}, {u"gpu"_s, gr.gpu}, {u"audio"_s, gr.audio}, {u"documents"_s, gr.documents},
+        QJsonObject grants{{u"network"_s, gr.network}, {u"gpu"_s, gr.gpu}, {u"gpu_compute"_s, gr.gpuCompute}, {u"audio"_s, gr.audio}, {u"documents"_s, gr.documents},
                            {u"downloads"_s, gr.downloads}, {u"nesting"_s, gr.nesting}};
         QJsonArray apps;
         for (auto it = idx.begin(); it != idx.end(); ++it)

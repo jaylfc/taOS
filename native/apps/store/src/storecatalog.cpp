@@ -229,6 +229,8 @@ QVariantMap normalizeContainerAppEntry(const QJsonObject &o)
     if (!e.value(u"version"_s).toString().isEmpty() && !e.value(u"version"_s).toString().at(0).isDigit())
         e[u"version"_s] = QString();
     e[u"windowAppId"_s] = o.value(u"window_app_id"_s).toString();
+    // the group this app suggests ({name, display_name}); the install picker offers it, and the engine makes it on first use
+    e[u"defaultGroup"_s] = o.value(u"default_group"_s).toObject().toVariantMap();
     e[u"grants"_s] = o.value(u"grants"_s).toVariant();
     e[u"runtimeText"_s] = QObject::tr("Runs in an app group, apart from your files");
     return e;
