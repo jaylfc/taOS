@@ -2488,6 +2488,15 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
     register_all_routers(app)
 
+    # Declared per-agent permissions (tsk-yfoaf3, #133): recorded, not enforced.
+    # Mounted separately because routes/__init__.py is at its size baseline.
+    from fastapi import Depends as _declared_perms_dep
+    from tinyagentos.middleware.csrf import verify_csrf as _declared_perms_csrf
+    from tinyagentos.routes import agent_permissions as _declared_perms_router
+    app.include_router(
+        _declared_perms_router.router, dependencies=[_declared_perms_dep(_declared_perms_csrf)]
+    )
+
     # Agent base image prefetch status endpoint
     register_prefetch_endpoint(app)
 

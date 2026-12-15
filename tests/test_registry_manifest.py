@@ -181,3 +181,90 @@ class TestEveryManifestLoads:
             f"Catalog loaded {len(apps)} manifests but {len(expected_ids)} "
             f"manifest.yaml files exist under app-catalog/. Missing ids: {missing}"
         )
+
+
+# -- per-agent permissions schema (jaylfc/taOS#133, recorded not enforced) --
+
+
+def _agent_with(name: str = "recorder", **extra) -> dict:
+    agent = {"name": name, "display_name": name.title()}
+    agent.update(extra)
+    return agent
+
+
+class TestManifestPermissionsSchema:
+    """The permissions section validates and records (taOS #133).
+
+    Recording only: nothing in this suite may imply enforcement. The schema
+    exists so enforcement can be layered on later without a migration.
+    """
+
+    def test_manifest_permissions_schema_validated_and_recorded(self, tmp_path):
+        """A manifest with a permissions section validates; invalid values
+        are rejected; the declared grants are persisted on the agent record."""
+        from tinyagentos import agent_permissions as ap
+
+        # 1. A valid permissions section validates and round-trips.
+        perms = {
+            "filesystem": "write",
+            "network": "allowlist",
+            "network_allowlist": ["example.com"],
+            "clipboard": "no",
+            "camera": "no",
+            "audio": "yes",
+        }
+        manifest = _good_manifest("perms-app")
+        manifest["permissions"] = perms
+        m = AppManifest(**manifest)
+        assert m.permissions is not None
+        assert m.permissions.filesystem == "write"
+        assert m.permissions.network == "allowlist"
+        assert m.permissions.network_allowlist == ["example.com"]
+        assert m.permissions.clipboard == "no"
+        assert m.permissions.camera == "no"
+        assert m.permissions.audio == "yes"
+
+        # 2. An invalid value is rejected (filesystem must be one of the enum).
+        bad = _good_manifest("bad-perms")
+        bad["permissions"] = {"filesystem": "yeet"}
+        with pytest.raises(ValidationError):
+            AppManifest(**bad)
+
+        # 3. The declared grants are recorded on the agent (config.agents).
+        config = _load_config(tmp_path)
+        config.agents.append(_agent_with("recorder"))
+        recorded = ap.record_agent_permissions(
+            config, "recorder", manifest["permissions"]
+        )
+        assert recorded is not None
+        assert config.agents[0]["permissions"] == manifest["permissions"]
+
+        # 4. Invalid grants are rejected before recording.
+        with pytest.raises(ValidationError):
+            ap.record_agent_permissions(
+                config, "recorder", {"filesystem": "yeet"}
+            )
+
+    def test_permissions_recorded_only_never_enforced(self):
+        """The recording seam exposes no enforcement decision function.
+
+        Guard: enforcement is explicitly later (Jay, 2026-12-09). If a future
+        card adds one, it must come with its own tests and a lead decision.
+        """
+        from tinyagentos import agent_permissions as ap
+
+        # No function that decides "may this agent do X" may exist yet.
+        for name in dir(ap):
+            assert not name.startswith("enforce"), (
+                f"agent_permissions grew an enforcement symbol {name!r}; "
+                "this card is recording-only"
+            )
+
+
+def _load_config(tmp_path):
+    """Load a fresh AppConfig from a minimal YAML file."""
+    from tinyagentos.config import load_config
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("server:\n  host: 127.0.0.1\n")
+    return load_config(cfg_path)
