@@ -1,0 +1,75 @@
+"""Jobs and queue-events tables (SQLite). Every state transition is one event row."""
+from __future__ import annotations
+
+import json
+import time
+import uuid
+
+from tinyagentos.base_store import BaseStore
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS gpu_queue_jobs (
+    id TEXT PRIMARY KEY, status TEXT NOT NULL, prompt TEXT NOT NULL, size TEXT NOT NULL,
+    chat_ref TEXT, agent TEXT, user_id TEXT, engine TEXT, error TEXT, result_path TEXT,
+    created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gpu_queue_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, ts REAL NOT NULL,
+    state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', vram TEXT NOT NULL DEFAULT 'null'
+);
+CREATE INDEX IF NOT EXISTS idx_gpu_queue_events_job ON gpu_queue_events(job_id, id);
+"""
+_JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "error",
+             "result_path", "created_at", "updated_at")
+_UPDATABLE = {"status", "error", "result_path", "engine"}
+
+
+class QueueStore(BaseStore):
+    SCHEMA = SCHEMA
+
+    async def create_job(self, *, prompt, size, chat_ref, agent, user_id, engine) -> str:
+        job_id, now = uuid.uuid4().hex[:12], time.time()
+        await self._db.execute(
+            "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,created_at,updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, now, now))
+        await self._db.commit()
+        return job_id
+
+    async def update_job(self, job_id: str, **fields) -> None:
+        bad = set(fields) - _UPDATABLE
+        if bad:
+            raise ValueError(f"cannot update {bad}")
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        await self._db.execute(f"UPDATE gpu_queue_jobs SET {sets}, updated_at = ? WHERE id = ?",
+                               (*fields.values(), time.time(), job_id))
+        await self._db.commit()
+
+    async def get_job(self, job_id: str) -> dict | None:
+        async with self._db.execute(f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs WHERE id = ?",
+                                    (job_id,)) as cur:
+            row = await cur.fetchone()
+        return dict(zip(_JOB_COLS, row)) if row else None
+
+    async def list_jobs(self, limit: int = 50) -> list[dict]:
+        async with self._db.execute(
+                f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs ORDER BY created_at DESC LIMIT ?",
+                (limit,)) as cur:
+            rows = await cur.fetchall()
+        return [dict(zip(_JOB_COLS, r)) for r in rows]
+
+    async def add_event(self, job_id: str, state: str, detail: dict | None = None, vram: list | None = None) -> None:
+        await self._db.execute(
+            "INSERT INTO gpu_queue_events (job_id, ts, state, detail, vram) VALUES (?,?,?,?,?)",
+            (job_id, time.time(), state, json.dumps(detail or {}), json.dumps(vram)))
+        await self._db.commit()
+
+    async def events(self, job_id: str | None = None, limit: int = 500) -> list[dict]:
+        sql = "SELECT id, job_id, ts, state, detail, vram FROM gpu_queue_events"
+        args: tuple = ()
+        if job_id:
+            sql, args = sql + " WHERE job_id = ?", (job_id,)
+        async with self._db.execute(sql + " ORDER BY id LIMIT ?", (*args, limit)) as cur:
+            rows = await cur.fetchall()
+        return [{"id": i, "job_id": j, "ts": t, "state": s, "detail": json.loads(d), "vram": json.loads(v)}
+                for i, j, t, s, d, v in rows]

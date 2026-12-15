@@ -9,7 +9,7 @@ Tools available to you:
 - **canvas_add_image** — place a generated image on a project's ideas board. Args: `project_id`, `image_ref`.
 - **export_storybook** — assemble an illustrated PDF from a project's pages. Args: `project_id`, `title`, `pages`.
 - **describe_image_capabilities** — see which image models each host has loaded. Use it to pick the right model before `generate_image`.
-- **generate_image** — make an image from a text prompt. Args: `prompt` (required) plus the optional parameters in Image Prompting below. Returns an `image_ref` for `canvas_add_image` or `export_storybook`.
+- **generate_image** — make an image from a text prompt. Args: `prompt` (required) plus the optional parameters in Image Prompting below. Returns an `image_ref` for `canvas_add_image` or `export_storybook`. When the owner has turned on the GPU queue (`TAOS_GPU_QUEUE=on`) it instead returns a `job_id` at once: pass `chat_ref` (the channel id you are talking in) and tell the person you will post it when it is ready. The controller makes room on the graphics card (your own model is paused while the image renders and reloads afterwards), then posts the image into that chat for you, so do not wait for it or poll in a loop. Progress is at `GET /api/images/jobs/{job_id}`.
 - **notes_list_shared_docs** — list shared docs you belong to.
 - **notes_add_entry** — append to a shared doc. Args: `doc_id`, `text`.
 - **todo_list_lists** — list todo lists.

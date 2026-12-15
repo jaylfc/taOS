@@ -1,0 +1,56 @@
+"""Flag, lazy construction and wiring of the broker from ``app.state``."""
+from __future__ import annotations
+
+import logging
+
+from tinyagentos.gpu_queue_flag import gpu_queue_mode
+
+logger = logging.getLogger(__name__)
+
+
+def queue_enabled() -> bool:
+    return gpu_queue_mode() == "on"
+
+
+async def get_broker(app):
+    """The app's broker, built on first use from config. None when engines are not configured."""
+    existing = getattr(app.state, "gpu_broker", None)
+    if existing is not None:
+        return existing
+    from tinyagentos.chat.message_store import ChatMessageStore  # noqa: F401  (typing only)
+    from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
+    from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
+    from tinyagentos.gpu_broker.chat_post import ChatImagePoster
+    from tinyagentos.gpu_broker.queue_store import QueueStore
+    from tinyagentos.gpu_broker.registry import parse_engine_specs
+    from tinyagentos.gpu_placement_store import GpuPlacementStore
+    from tinyagentos.gpu_probe import probe_gpus
+
+    server = getattr(app.state.config, "server", None) or {}
+    specs = parse_engine_specs(server)
+    image_engine = server.get("gpu_image_engine", "comfyui")
+    if not any(s.name == image_engine for s in specs):
+        return None
+    adapters = {}
+    for s in specs:
+        if s.kind == "strata-ctl":
+            sec = await app.state.secrets.get(s.token_secret) if s.token_secret else None
+            if not sec:
+                raise RuntimeError(f"secret {s.token_secret!r} for engine {s.name} is not set")
+            adapters[s.name] = StrataCtlAdapter(s, sec["value"])
+        else:
+            adapters[s.name] = ComfyUIAdapter(s)
+    data_dir = app.state.data_dir
+    store = QueueStore(data_dir / "gpu_queue.db")
+    await store.init()
+    placement = GpuPlacementStore(data_dir / "gpu_placement.db")
+    await placement.init()
+    poster = ChatImagePoster(data_dir=data_dir, chat_messages=app.state.chat_messages,
+                             chat_channels=app.state.chat_channels, chat_hub=app.state.chat_hub)
+    default = next((s.name for s in specs if s.default), None)
+    broker = GpuBroker(store=store, placement=placement, adapters=adapters, probe=probe_gpus,
+                       image_engine=image_engine, default_engine=default, poster=poster,
+                       timings=BrokerTimings(**server.get("gpu_queue_timings", {})))
+    broker.start()
+    app.state.gpu_broker = broker
+    return broker
