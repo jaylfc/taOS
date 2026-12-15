@@ -101,3 +101,10 @@ class TestDockerRun:
     @pytest.mark.asyncio
     async def test_non_gpu_devices_ignored(self):
         assert "--gpus" not in await self._args([{"type": "disk"}])
+
+
+def test_catalog_comfyui_image_is_a_pinned_tag_that_exists_upstream():
+    """0.3.0 returned 404 on ghcr, so every install failed at pull."""
+    from pathlib import Path
+    m = yaml.safe_load((Path(__file__).parents[1] / "app-catalog/services/comfyui/manifest.yaml").read_text())
+    assert m["install"]["image"] == "ghcr.io/ai-dock/comfyui:v2-cuda-12.1.1-base-22.04-v0.2.7"
