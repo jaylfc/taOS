@@ -154,27 +154,14 @@ static Naming nameFor(const AudioDevice &d, const AudioPort *p, const AudioCard 
     return n;
 }
 
-static Naming nameForProfile(const AudioCard &c, const AudioProfile &prof, bool output) {
-    const QString part = parts(prof.name, output ? QStringLiteral("output:") : QStringLiteral("input:")).value(0);
-    AudioDevice d;
-    d.description = c.description;
-    d.product = c.product;
-    d.bus = c.bus;
-    d.formFactor = c.formFactor;
-    AudioPort p;
-    p.name = part;
-    p.description = part;  // the profile's own wording would put its parentheses into the title
-    if (has(part, "hdmi") || has(part, "displayport")) p.type = QStringLiteral("hdmi");
-    else if (has(part, "headphone")) p.name = QStringLiteral("headphones");
-    else if (has(part, "speaker")) p.name = QStringLiteral("speaker");
-    else if (has(part, "analog")) p.name = output ? QStringLiteral("analog-output-speaker") : QStringLiteral("analog-input-mic");
-    Naming n = nameFor(d, &p, &c, output);
-    if (has(part, "analog") && !c.bluetooth && !(c.bus == QLatin1String("usb"))) {
-        n.title = output ? tr("Speakers (analog jack)") : tr("Microphone (analog jack)");
-        n.icon = output ? QStringLiteral("speaker") : QStringLiteral("mic");
-        n.rank = 4;
+static bool profileHasPluggedPort(const AudioCard &c, const QString &profileName, bool output) {
+    bool hasDirPorts = false;
+    for (const AudioCardPort &pt : c.ports) {
+        if (pt.output != output) continue;
+        hasDirPorts = true;
+        if (pt.available == Avail::Yes && pt.profiles.contains(profileName)) return true;
     }
-    return n;
+    return !hasDirPorts;  // no card-port metadata reported: trust profile.available
 }
 
 QList<AudioChoice> choices(const AudioState &s, bool output) {
@@ -184,10 +171,18 @@ QList<AudioChoice> choices(const AudioState &s, bool output) {
     for (const AudioDevice &d : devs) {
         if (d.monitor) continue;
         const AudioCard *card = s.card(d.card);
-        // Ports that are not plugged in are not offered. A device without ports is offered as it is.
-        QList<const AudioPort *> usable;
+        // Ports that are not plugged in are not offered. If a device reports a
+        // plugged-in (Yes) port, hide Unknown-availability phantom ports (e.g.
+        // optical S/PDIF with no jack sense) unless they are active.
+        bool anyYes = false;
         for (const AudioPort &p : d.ports)
-            if (p.available != Avail::No) usable << &p;
+            if (p.available == Avail::Yes) anyYes = true;
+        QList<const AudioPort *> usable;
+        for (const AudioPort &p : d.ports) {
+            if (p.available == Avail::No) continue;
+            if (anyYes && p.available == Avail::Unknown && p.name != d.activePort) continue;
+            usable << &p;
+        }
         if (d.ports.isEmpty()) usable << nullptr;
         for (const AudioPort *p : usable) {
             Naming n = nameFor(d, p, card, output);
@@ -200,34 +195,6 @@ QList<AudioChoice> choices(const AudioState &s, bool output) {
             c.card = d.card;
             c.active = d.name == def && (!p || d.activePort.isEmpty() || d.activePort == p->name);
             out << c;
-        }
-    }
-    // Outputs that live on another profile of a card (analog vs HDMI on one chip): offered when available.
-    QSet<QString> seenTitles;
-    for (const AudioChoice &c : out) seenTitles.insert(c.title + QLatin1Char('|') + c.subtitle);
-    const QString prefix = output ? QStringLiteral("output:") : QStringLiteral("input:");
-    for (const AudioCard &c : s.cards) {
-        if (c.bluetooth) continue;  // music vs headset is the profile picker's job
-        const QStringList activeParts = parts(c.activeProfile, prefix);
-        QHash<QString, const AudioProfile *> best;
-        for (const AudioProfile &p : c.profiles) {
-            if (!p.available || p.name == QLatin1String("off") || has(p.name, "pro-audio")) continue;
-            if ((output ? p.nSinks : p.nSources) <= 0) continue;
-            const QStringList ps = parts(p.name, prefix);
-            if (ps.isEmpty() || ps == activeParts) continue;
-            const QString key = ps.join(QLatin1Char('+'));
-            if (!best.contains(key) || best.value(key)->priority < p.priority) best.insert(key, &p);
-        }
-        for (auto it = best.cbegin(); it != best.cend(); ++it) {
-            Naming n = nameForProfile(c, *it.value(), output);
-            if (seenTitles.contains(n.title + QLatin1Char('|') + n.subtitle)) continue;
-            AudioChoice ch;
-            ch.id = QStringLiteral("profile:%1:%2").arg(c.index).arg(it.value()->name);
-            ch.output = output;
-            ch.title = n.title; ch.subtitle = n.subtitle; ch.icon = n.icon; ch.rank = n.rank;
-            ch.card = c.index;
-            ch.profileName = it.value()->name;
-            out << ch;
         }
     }
     std::sort(out.begin(), out.end(), [](const AudioChoice &a, const AudioChoice &b) {
@@ -263,14 +230,30 @@ QList<ProfileChoice> profileChoices(const AudioState &s, bool output, QString *c
         }
         return out;
     }
-    QList<const AudioProfile *> usable;
+    const QString prefix = output ? QStringLiteral("output:") : QStringLiteral("input:");
+    QStringList order;
+    QHash<QString, const AudioProfile *> best;
     for (const AudioProfile &p : c->profiles) {
         if (!p.available || p.name == QLatin1String("off") || has(p.name, "pro-audio")) continue;
-        if (p.nSinks + p.nSources <= 0) continue;
-        usable << &p;
+        if ((output ? p.nSinks : p.nSources) <= 0) continue;
+        if (!profileHasPluggedPort(*c, p.name, output)) continue;
+        const QStringList ps = parts(p.name, prefix);
+        const QString key = ps.isEmpty() ? p.name : ps.join(QLatin1Char('+'));
+        if (!best.contains(key)) {
+            order << key;
+            best.insert(key, &p);
+        } else {
+            const AudioProfile *cur = best.value(key);
+            const bool curActive = cur->name == c->activeProfile;
+            const bool pActive = p.name == c->activeProfile;
+            if (pActive || (!curActive && p.priority > cur->priority)) best.insert(key, &p);
+        }
     }
-    if (usable.size() < 2) return out;
-    for (const AudioProfile *p : usable) out << ProfileChoice{c->index, p->name, p->description, p->name == c->activeProfile};
+    if (order.size() < 2) return out;
+    for (const QString &key : order) {
+        const AudioProfile *p = best.value(key);
+        out << ProfileChoice{c->index, p->name, p->description, p->name == c->activeProfile};
+    }
     return out;
 }
 

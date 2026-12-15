@@ -68,6 +68,17 @@ struct PulseCallbacks {
             ap.priority = int(p->priority); ap.available = p->available != 0;
             c.profiles << ap;
         }
+        for (uint32_t k = 0; k < i->n_ports; ++k) {
+            const pa_card_port_info *p = i->ports[k];
+            AudioCardPort cp;
+            cp.name = s(p->name);
+            cp.description = s(p->description);
+            cp.available = av(p->available);
+            cp.output = p->direction == PA_DIRECTION_OUTPUT;
+            for (uint32_t j = 0; j < p->n_profiles; ++j)
+                if (p->profiles2 && p->profiles2[j]) cp.profiles << s(p->profiles2[j]->name);
+            c.ports << cp;
+        }
         g->st.cards << c;
     }
     template <typename Info>
