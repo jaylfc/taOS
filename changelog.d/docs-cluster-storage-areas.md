@@ -1,0 +1,1 @@
+- Design: cluster storage areas (choose what each drive or share holds; adopt, prepare, move; native Cluster app Storage section).
