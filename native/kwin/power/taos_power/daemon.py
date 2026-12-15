@@ -37,6 +37,7 @@ class Service:
         self.GLib, self.Gio = GLib, Gio
         self.loop = GLib.MainLoop()
         self.client = None
+        self.watch = None
         self._reconcile_queued = False
         self.engine_state = "waiting for the compositor"
         self.actions = actions_mod.Actions(settle_seconds=min(1.0, scale() / 60.0))
@@ -90,6 +91,9 @@ class Service:
 
     def _lost(self, why):
         actions_mod.log("lost the compositor (%s); reconnecting" % why)
+        if self.watch:
+            self.GLib.source_remove(self.watch)     # the old socket's watch must not outlive it (or fire on a reused fd)
+            self.watch = None
         self.client.close()
         self.client = None
         self.engine.idle = NullIdle()

@@ -106,6 +106,8 @@ def test_display_off_choices_become_seconds(env, minutes):
 
 
 def test_never_means_no_timeout_for_display_lock_and_sleep(env):
+    env.cli("set", "sleep_ac", "30")                       # off the default first, so "never" really changes something
+    assert 1800 in stages(env.plan())
     env.cli("set", "display_off", "never")
     env.cli("set", "sleep_ac", "never")
     p = env.plan()
@@ -143,10 +145,18 @@ def test_sleep_before_the_lock_delay_locks_first(env):
     assert stages(env.plan()) == {900: ["lock", "sleep"]}
 
 
+def test_sleep_defaults_to_never_on_both_supplies(env):
+    assert env.cli("get", "sleep_ac").stdout.strip() == "0"
+    assert env.cli("get", "sleep_battery").stdout.strip() == "0"
+    for supply in ("ac", "battery"):
+        assert stages(env.plan("--power", supply)) == {570: ["dim"], 600: ["lock", "display-off"]}
+
+
 def test_sleep_uses_the_battery_value_on_battery(env):
-    env.cli("set", "sleep_ac", "never")
+    env.cli("set", "sleep_ac", "20")                       # moved off the default so AC and battery differ
     env.cli("set", "sleep_battery", "5")
-    assert 300 not in stages(env.plan("--power", "ac"))
+    ac = stages(env.plan("--power", "ac"))
+    assert ac[1200] == ["sleep"] and 300 not in ac
     assert stages(env.plan("--power", "battery"))[300] == ["lock", "sleep"]   # sleeps before the 10 minute lock
 
 
@@ -187,6 +197,26 @@ def test_corrupt_file_gives_defaults_and_the_error_is_reported_not_hidden(env):
     env.file.write_text("not json")
     assert stages(env.plan()) == {570: ["dim"], 600: ["lock", "display-off"]}
     assert "power.json" in env.cli("status").stdout
+
+
+def test_an_invalid_value_keeps_the_file_and_only_that_key_falls_back(env):
+    env.file.parent.mkdir(parents=True)
+    env.file.write_text('{"display_off": 99999, "sleep_ac": 20, "future_key": {"a": 1}}')
+    p = env.plan()
+    assert stages(p) == {570: ["dim"], 600: ["lock", "display-off"], 1200: ["sleep"]}, p   # display_off falls back to 10; sleep_ac 20 is honoured
+    assert "display_off" in env.cli("status").stdout and "power.json" in env.cli("status").stdout
+    env.cli("set", "require_password", "5")
+    data = json.loads(env.file.read_text())
+    assert data == {"display_off": 99999, "sleep_ac": 20, "future_key": {"a": 1}, "require_password": 5}, data
+    assert [p.name for p in env.file.parent.iterdir()] == ["power.json"]    # nothing moved aside
+
+
+def test_an_unparseable_file_is_moved_aside_not_overwritten(env):
+    env.file.parent.mkdir(parents=True)
+    env.file.write_text("{ not json")
+    env.cli("set", "display_off", "5")
+    assert (env.file.parent / "power.json.bad").read_text() == "{ not json"
+    assert json.loads(env.file.read_text()) == {"display_off": 5}
 
 
 def test_status_reports_battery_only_when_one_exists(env):

@@ -3,3 +3,5 @@
 
 ### Changed
 - Native desktop: `taos-kwin-session` stops the hand-placed `taos-display-sleep-stopgap` service at session start instead of restarting it; `taos-power` replaces it.
+
+- Review fixes: the taos-power daemon now removes the compositor socket watch when the connection is lost, and the tests pin that a bad value keeps the settings file, that sleep defaults to never, and that an unparseable file is moved aside.
