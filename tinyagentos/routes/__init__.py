@@ -559,6 +559,8 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.receipts', _csrf)
 
+    _mount(app, 'tinyagentos.routes.storage', _csrf)
+
     _mount(app, 'tinyagentos.routes.library', _csrf)
 
     _mount(app, 'tinyagentos.routes.lora_studio', _csrf)

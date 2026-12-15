@@ -490,3 +490,14 @@ planes, `12 + w*h*3` bytes. `ETag: "<avatar_hash>-<size>"`; a matching
 **Errors:** `400` `size_not_supported`; `401`/`403` as for state; `404`
 `avatar_not_found` (non-owned, unknown, no avatar, undecodable; never
 `403` or `500`).
+
+---
+
+# Storage areas (admin only)
+
+## API endpoints
+
+- `GET /api/storage/areas`: this machine's filesystems (id = fs UUID, model, size, free, fstype, `encrypted`, `is_system`, `adopted`)
+- `POST /api/storage/areas/{id}/adopt` `{name, content}`: record a mounted filesystem. `409` system, read-only, unmounted; `422` kind the fs cannot hold
+- `PUT /api/storage/content/{kind}` `{area_id}`: new data of `models|model-archive|backups|media` lands there; older roots stay readable; live, no restart
+- `GET /api/storage/content`: each kind's `home`, `roots`, `available`

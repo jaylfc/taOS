@@ -257,17 +257,18 @@ class DownloadInstaller(AppInstaller):
         # matching manifest dir.
         from tinyagentos.installers.model_paths import (
             family_from_manifest,
-            models_root,
+            model_roots,
         )
 
         deleted: list[str] = []
         family = family_from_manifest(app_id)
-        # Walk one level deep under models_root to find every backend.
-        root = self._root_override if self._root_override is not None else models_root()
-        if not root.exists():
+        # Walk one level deep under every models root to find every backend.
+        roots = [self._root_override] if self._root_override is not None else model_roots()
+        backend_dirs = [d for r in roots if r.exists() for d in sorted(r.iterdir())]
+        if not backend_dirs:
             return {"success": True, "deleted": deleted}
 
-        for backend_dir in sorted(root.iterdir()):
+        for backend_dir in backend_dirs:
             if not backend_dir.is_dir():
                 continue
             manifest_dir = backend_dir / family / app_id

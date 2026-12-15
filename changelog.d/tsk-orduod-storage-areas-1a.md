@@ -1,0 +1,2 @@
+### Added
+- Storage areas, phase 1a: a read-only inventory of this machine's drives, adopting an already-mounted filesystem (never the system disk or a read-only drive, with the design's filesystem eligibility rules), and stored, live-reloaded homes for models, the model archive, backups and media, through admin-only `/api/storage/*` routes and `taosctl storage list|adopt|set-home|content`. After the models home moves, models installed under an older root still resolve and list, and new downloads land in the new home with no restart.

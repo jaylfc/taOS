@@ -1,0 +1,121 @@
+"""Storage service: adopt a mounted filesystem, set a content kind's home.
+
+Engine for the routes and taosctl.  Errors are ``StorageError`` carrying the
+HTTP status the route maps them to, so every refusal has one plain reason.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+
+from tinyagentos.storage import eligibility, homes, inventory
+from tinyagentos.storage.store import AlreadyAdopted, StorageAreaStore
+
+# Folder, under an area's mount point, that taOS owns for each content kind.
+KIND_DIRS = {
+    "models": "taos/models", "model-archive": "taos/model-archive",
+    "backups": "taos/backups", "media": "taos/media",
+}
+
+
+class StorageError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+async def _live_areas() -> list[dict]:
+    try:
+        return await asyncio.to_thread(inventory.collect)
+    except inventory.InventoryError as exc:
+        raise StorageError(503, str(exc)) from exc
+
+
+async def _live_area(area_id: str) -> dict:
+    for area in await _live_areas():
+        if area["id"] == area_id:
+            return area
+    raise StorageError(404, f"no drive with id {area_id!r} is attached to this machine")
+
+
+async def list_areas(store: StorageAreaStore) -> list[dict]:
+    adopted = {a["id"]: a for a in await store.list()}
+    out = []
+    for area in await _live_areas():
+        rec = adopted.get(area["id"])
+        out.append({**area, "adopted": rec is not None,
+                    "adopted_name": rec["name"] if rec else None,
+                    "content": rec["content"] if rec else []})
+    return out
+
+
+async def adopt(store: StorageAreaStore, area_id: str, name: str, content: list[str]) -> dict:
+    name = (name or "").strip()
+    if not name:
+        raise StorageError(422, "give the area a name")
+    area = await _live_area(area_id)
+    if area["is_system"]:
+        raise StorageError(409, f"{area['name']} is part of the system disk "
+                                f"({area['system_reason']}) and cannot be adopted")
+    if area["read_only"]:
+        raise StorageError(409, f"{area['name']} is read-only and cannot be adopted")
+    if not area["mount_point"]:
+        raise StorageError(409, f"{area['name']} is not mounted; mount it first (taOS does not mount drives yet)")
+    if not area["stable_id"]:
+        raise StorageError(409, f"{area['name']} has no filesystem UUID or serial to identify it by")
+    try:
+        kinds = eligibility.validate_content(area["fstype"], content)
+    except ValueError as exc:
+        raise StorageError(422, str(exc)) from exc
+    try:
+        return await store.adopt(area_id=area_id, name=name, mount_point=area["mount_point"],
+                                 fstype=area["fstype"], encrypted=area["encrypted"], content=kinds)
+    except AlreadyAdopted as exc:
+        raise StorageError(409, f"{area_id} is already adopted") from exc
+
+
+def _seed(kind: str) -> list[Path]:
+    if kind == "models":
+        from tinyagentos.installers.model_paths import models_root
+        return [models_root()]
+    if kind == "model-archive":
+        from tinyagentos.cluster.model_archive import _archive_root
+        return [_archive_root()]
+    return []
+
+
+async def set_home(store: StorageAreaStore, kind: str, area_id: str) -> dict:
+    if kind not in eligibility.PHASE1_KINDS:
+        raise StorageError(422, f"{kind!r} has no storage home in this phase "
+                                f"(available: {', '.join(eligibility.PHASE1_KINDS)})")
+    rec = await store.get(area_id)
+    if rec is None:
+        raise StorageError(409, f"{area_id} is not adopted; adopt it first")
+    if kind not in rec["content"]:
+        raise StorageError(409, f"{rec['name']} was not adopted for {kind}")
+    live = await _live_area(area_id)
+    if live["mount_point"] != rec["mount_point"] or live["read_only"] or live["is_system"]:
+        raise StorageError(409, f"{rec['name']} is not mounted at {rec['mount_point']} (or is read-only); "
+                                "refusing to place data on it")
+    target = Path(rec["mount_point"]) / KIND_DIRS[kind]
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise StorageError(409, f"cannot create {target}: {exc}") from exc
+    if not os.access(target, os.W_OK):
+        raise StorageError(409, f"{target} is not writable by taOS")
+    entry = homes.set_home(kind, target, area_id=area_id, mount_point=rec["mount_point"],
+                           seed_roots=_seed(kind))
+    return {"kind": kind, **entry}
+
+
+def describe_content() -> dict:
+    out = {}
+    for kind in eligibility.PHASE1_KINDS:
+        e = homes.entry(kind)
+        if e is None:
+            continue
+        out[kind] = {**e, "available": os.path.ismount(e["mount_point"])}
+    return {"kinds": list(eligibility.PHASE1_KINDS), "content": out}
