@@ -96,7 +96,7 @@ class TestReadNvidiaVram:
     @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
     def test_returns_used_total(self, mock_which, mock_run):
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="5000, 8192\n"
+            args=[], returncode=0, stdout="0, GPU-aaaa, RTX 3070, 8192, 5000\n"
         )
         from tinyagentos.system_stats import read_nvidia_vram
 
@@ -141,7 +141,7 @@ class TestReadNvidiaVram:
     @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
     def test_malformed_output(self, mock_which, mock_run):
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="not_a_number, 8192"
+            args=[], returncode=0, stdout="0, GPU-aaaa, RTX 3070, 8192, not_a_number"
         )
         from tinyagentos.system_stats import read_nvidia_vram
 
@@ -149,14 +149,18 @@ class TestReadNvidiaVram:
 
     @patch("tinyagentos.system_stats.subprocess.run")
     @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
-    def test_extra_lines_ignored(self, mock_which, mock_run):
+    def test_multiple_cards_are_summed(self, mock_which, mock_run):
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="1000, 4096\n2000, 8192\n"
+            args=[], returncode=0,
+            stdout=(
+                "0, GPU-aaaa, RTX 3060, 4096, 1000\n"
+                "1, GPU-bbbb, RTX 3070, 8192, 2000\n"
+            ),
         )
         from tinyagentos.system_stats import read_nvidia_vram
 
         result = read_nvidia_vram()
-        assert result == (1000, 4096)
+        assert result == (3000, 12288)
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +235,16 @@ class TestReadNvidiaGpuLoad:
 
         result = read_nvidia_gpu_load()
         assert result == pytest.approx(42.0)
+
+    @patch("tinyagentos.system_stats.subprocess.run")
+    @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
+    def test_averages_every_card(self, mock_which, mock_run):
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="10\n50\n"
+        )
+        from tinyagentos.system_stats import read_nvidia_gpu_load
+
+        assert read_nvidia_gpu_load() == pytest.approx(30.0)
 
     @patch("tinyagentos.system_stats.shutil.which", return_value=None)
     def test_no_binary(self, mock_which):

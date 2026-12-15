@@ -178,10 +178,14 @@ class TestDetectGpu:
     def test_parses_nvidia_smi_output(self):
         mock_result = MagicMock()
         mock_result.returncode = 0
-        mock_result.stdout = "RTX 4090, 24576, 1\n"
-        with patch("subprocess.run", return_value=mock_result) as mock_run:
+        mock_result.stdout = "0, GPU-aaaa, RTX 4090, 24576, 100\n"
+        with patch("shutil.which", return_value="/usr/bin/nvidia-smi"), patch(
+            "subprocess.run", return_value=mock_result
+        ) as mock_run:
             result = _detect_gpu()
-        assert result == {"name": "RTX 4090", "vram_mb": 24576, "count": 1}
+        assert result["name"] == "RTX 4090"
+        assert result["vram_mb"] == 24576
+        assert result["count"] == 1
         mock_run.assert_called_once()
 
     def test_returns_empty_when_nvidia_smi_fails(self):
