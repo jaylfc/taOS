@@ -97,12 +97,20 @@ int main(int argc, char *argv[])
         }
         rig.ctx->nav()->navigate(QStringLiteral("dock"), QStringLiteral("dock.autohide"));
         shot(QStringLiteral("deeplink-dock-autohide-") + mode);
-        // Lock and screen: the advanced group opens for a deep link, and the page at the narrowest window width.
+        // Lock and screen: the advanced group opens for a deep link, at narrow desktop width, and at phone width.
         rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.keepOnMedia"));
         shot(QStringLiteral("lock-advanced-") + mode);
         w->resize(640, 640);
+        rig.ctx->nav()->navigate(QStringLiteral("appearance"));
         rig.ctx->nav()->navigate(QStringLiteral("lock"));
         shot(QStringLiteral("lock-narrow-") + mode);
+        w->resize(390, 780);
+        w->setProperty("inDetail", false);
+        shot(QStringLiteral("sections-phone-") + mode);
+        rig.ctx->nav()->navigate(QStringLiteral("appearance"));
+        rig.ctx->nav()->navigate(QStringLiteral("lock"));
+        w->setProperty("inDetail", true);
+        shot(QStringLiteral("lock-phone-") + mode);
         w->resize(900, 640);
         rig.ctx->nav()->setQuery(QStringLiteral("zoom"));
         shot(QStringLiteral("search-zoom-") + mode);

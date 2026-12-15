@@ -38,6 +38,8 @@ class Engine:
 
     def wake(self):
         """Undo a dim or a display-off (an idle episode whose resume event can no longer come)."""
+        if hasattr(self.actions, "cancel_pending"):
+            self.actions.cancel_pending()
         if self.display_off:
             self.actions.display_on()
             self.display_off = False

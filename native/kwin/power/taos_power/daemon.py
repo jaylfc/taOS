@@ -42,12 +42,15 @@ class Service:
         self.actions = actions_mod.Actions(settle_seconds=min(1.0, scale() / 60.0))
         self.table = InhibitTable(on_change=self._inhibits_changed)
         self.engine = Engine(NullIdle(), self.actions, self.table, supply.on_battery, scale())
-        from .dbus_service import InhibitService
+        from .dbus_service import InhibitService, PA, SS
         self.service = InhibitService(bus, self.table, self.actions.lock)
         self.names = self.service.names()
         for name, what in self.names.items():
             if what != "ours":
-                actions_mod.log("%s is %s: its inhibits are not seen here" % (name, what))
+                if name == SS and self.names.get(PA) == "ours":
+                    actions_mod.log("%s is %s (inhibits forwarded via %s)" % (name, what, PA))
+                else:
+                    actions_mod.log("%s is %s: its inhibits are not seen here" % (name, what))
         if self.engine.settings_error:
             actions_mod.log(self.engine.settings_error)
         self._watch_config()

@@ -492,3 +492,76 @@ def test_a_foreign_screensaver_owner_does_not_crash_the_service(svc):
     finally:
         squat.kill()
         squat.wait()
+
+
+def test_resume_during_lock_settle_cancels_pending_sleep(tmp_path):
+    """User activity during the settle window after lock must cancel pending suspend."""
+    s = Service(tmp_path)
+    s.env.env["TAOS_POWER_SECONDS_PER_MINUTE"] = "60"      # 1.0 s settle between lock and suspend
+    try:
+        s.env.cli("set", "display_off", "never")
+        s.env.cli("set", "sleep_ac", "5")
+        s.start()
+        s.comp.fire(300000, "idled")
+        wait_for(lambda: "loginctl lock-session" in s.env.calls_list(), what="lock-session started")
+        s.comp.fire(300000, "resumed")                     # user moved mouse during the 1 s settle
+        time.sleep(1.3)
+        assert "systemctl suspend" not in s.env.calls_list(), s.env.calls_list()
+    finally:
+        s.stop()
+
+
+def test_foreign_screensaver_with_policy_agent_logs_forwarding(svc):
+    """On KWin, kscreenlocker owns ScreenSaver and forwards inhibits to PolicyAgent."""
+    squat = subprocess.Popen([sys.executable, "-c", textwrap.dedent('''
+        import dbus, dbus.service
+        from dbus.mainloop.glib import DBusGMainLoop
+        from gi.repository import GLib
+        DBusGMainLoop(set_as_default=True)
+        bus = dbus.SessionBus()
+        n = dbus.service.BusName("org.freedesktop.ScreenSaver", bus)
+        print("up", flush=True)
+        GLib.MainLoop().run()
+    ''')], env=svc.env.env, stdout=subprocess.PIPE, text=True)
+    try:
+        assert squat.stdout.readline().strip() == "up"
+        svc.daemon = subprocess.Popen([str(POWER), "daemon"], env=svc.env.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        wait_for(lambda: svc.comp.timeouts() == [9500, 10000], what="timers armed")
+        svc.daemon.terminate()
+        out, _ = svc.daemon.communicate(timeout=5)
+        svc.daemon = None
+        assert "not seen here" not in out.lower(), out
+        assert "policyagent" in out.lower(), out
+    finally:
+        squat.kill()
+        squat.wait()
+
+
+def test_inhibit_service_watches_name_owner_before_requesting_names():
+    """NameOwnerChanged must be subscribed before request_name so early disconnects cannot leak cookies."""
+    sys.path.insert(0, str(ROOT / "native" / "kwin" / "power"))
+    from taos_power import dbus_service
+    from taos_power.inhibit import InhibitTable
+
+    events = []
+
+    class FakeBus:
+        def _register_object_path(self, *args, **kwargs):
+            pass
+
+        def add_signal_receiver(self, *args, **kwargs):
+            events.append("watch")
+
+        def request_name(self, name, flags=0):
+            events.append(("request", name))
+            return dbus_service.PRIMARY_OWNER
+
+    old_init = dbus_service._Face.__init__
+    dbus_service._Face.__init__ = lambda self, bus, path, table: setattr(self, "table", table)
+    try:
+        dbus_service.InhibitService(FakeBus(), InhibitTable(), lambda: None)
+    finally:
+        dbus_service._Face.__init__ = old_init
+
+    assert events and events[0] == "watch", events
+

@@ -9,8 +9,8 @@ PageBase {
     id: page
     sectionId: "lock"
     readonly property var pw: Settings.power
-    readonly property bool narrow: width < 560
-    readonly property int pickerWidth: narrow ? 150 : 220
+    readonly property bool stackedPicker: contentWidth < 420
+    readonly property int pickerWidth: stackedPicker ? Math.max(180, contentWidth - 32) : (contentWidth < 520 ? 170 : 220)
     readonly property var advancedRows: ["lock.keepOnMedia", "lock.dim"]
     property bool advancedOpen: advancedRows.indexOf(Settings.nav.setting) >= 0   // a deep link to an advanced row opens it
     readonly property bool showAdvanced: advancedOpen
@@ -123,7 +123,7 @@ PageBase {
         }
         SRow {
             settingId: "lock.dim"
-            note: qsTr("Needs KDE Plasma 6.3 or newer. Not checked on every screen yet.")
+            note: qsTr("Dims the screen briefly before turning off, when supported by the display.")
             Toggle { label: qsTr("Dim before turning off"); checked: page.pw.dimBeforeOff; onFlipped: (on) => page.pw.set("dim_before_off", on) }
         }
     }

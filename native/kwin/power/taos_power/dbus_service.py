@@ -94,7 +94,7 @@ def session_locked():
     """True when logind says this session is locked (the same answer kscreenlocker gives)."""
     try:
         out = subprocess.run(["loginctl", "show-session", "self", "-p", "LockedHint", "--value"],
-                             capture_output=True, text=True, timeout=5).stdout
+                             capture_output=True, text=True, timeout=1).stdout
     except (OSError, subprocess.SubprocessError):
         return False
     return out.strip() == "yes"
@@ -111,6 +111,7 @@ class InhibitService:
         self._objects.append(make_power_management()(bus, "/org/freedesktop/PowerManagement/Inhibit", table))
         self._objects.append(make_policy_agent()(bus, "/org/kde/Solid/PowerManagement/PolicyAgent", table))
         self._names = {}
+        bus.add_signal_receiver(self._owner_changed, "NameOwnerChanged", "org.freedesktop.DBus", "org.freedesktop.DBus")
         for name in (SS, PM, PM + ".Inhibit", PA):
             try:
                 rc = bus.request_name(name, NAME_FLAG_DO_NOT_QUEUE)
@@ -118,7 +119,6 @@ class InhibitService:
                 self._names[name] = "error: %s" % e.get_dbus_message()
                 continue
             self._names[name] = "ours" if rc in (PRIMARY_OWNER, ALREADY_OWNER) else "owned by another service"
-        bus.add_signal_receiver(self._owner_changed, "NameOwnerChanged", "org.freedesktop.DBus", "org.freedesktop.DBus")
 
     def names(self):
         return dict(self._names)

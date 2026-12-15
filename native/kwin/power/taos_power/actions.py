@@ -54,6 +54,9 @@ class Actions:
         self.sleeper = sleeper
         self._jobs = queue.Queue()
         self._worker = None
+        self._lock = threading.Lock()
+        self._gen = 0
+        self._wake_ev = threading.Event()
 
     # -- the worker
     def _submit(self, fn, *args):
@@ -101,18 +104,34 @@ class Actions:
         """A dim a dead service left behind (the brightness may persist in KWin's output setup) is undone."""
         self._submit(self._undim)
 
+    def cancel_pending(self):
+        """Abort any queued or settling stage actions (e.g. user activity right after lock)."""
+        with self._lock:
+            self._gen += 1
+            self._wake_ev.set()
+            self._wake_ev = threading.Event()
+
     def perform(self, actions):
         """Run one stage's actions in order. The lock gets a moment to appear before the screen goes dark."""
-        self._submit(self._perform, list(actions))
+        with self._lock:
+            gen = self._gen
+        self._submit(self._perform, list(actions), gen)
 
     # -- run on the worker
-    def _perform(self, actions):
+    def _perform(self, actions, gen):
         for i, a in enumerate(actions):
+            with self._lock:
+                if self._gen != gen:
+                    return
+                ev = self._wake_ev
             {"dim": self._dim, "lock": lambda: run(["loginctl", "lock-session"]),
              "display-off": lambda: run(["kscreen-doctor", "--dpms", "off"]),
              "sleep": lambda: run(["systemctl", "suspend"])}[a]()
             if a == "lock" and i + 1 < len(actions) and actions[i + 1] in ("display-off", "sleep"):
-                self.sleeper(self.settle)
+                if self.sleeper is time.sleep:
+                    ev.wait(self.settle)
+                else:
+                    self.sleeper(self.settle)
 
     @staticmethod
     def _dim_file():
