@@ -44,13 +44,22 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   display off and on is `kscreen-doctor --dpms`, dimming is `kscreen-doctor output.<name>.brightness.<n>`, sleep is `systemctl suspend`.
   The computer is always locked before it suspends unless `require_password` is never.
 - **Inhibit**: a browser or player asks `org.freedesktop.ScreenSaver.Inhibit` (also `org.freedesktop.PowerManagement.Inhibit`
-  and KDE's `PolicyAgent.AddInhibition`, where kscreenlocker forwards a ScreenSaver inhibit). While any cookie is held all
-  timers are removed; the last `UnInhibit`, or the holder leaving the bus, puts them back. The names are requested without
-  replacing an owner: if KWin's own lock service already owns `org.freedesktop.ScreenSaver` this service leaves it alone
-  and `taos-power status` says so.
-- **Not covered**: a browser inside an app group container talks to that container's own session bus
-  (`appgroups.cpp` starts one per group), so its inhibit does not reach this service unless that bus is bridged to the
-  session bus. Wayland idle inhibitors from such an app do reach KWin through the compositor socket.
+  and KDE's `PolicyAgent.AddInhibition`) and gets a cookie. While any cookie is held all timers are removed; the last
+  `UnInhibit`, or the holder leaving the bus, puts them back. Site apps (`taos-webapp launch`) run the host's Chromium
+  on the host session bus, so a playing video reaches this service. The names are requested without replacing an owner.
+  kscreenlocker (built into KWin) also answers `org.freedesktop.ScreenSaver` when it is running; per its source
+  (`interface.cpp`, Plasma 6.3) it forwards each Inhibit to `PolicyAgent.AddInhibition` on the session bus with a blocking
+  call, so this service owns that PolicyAgent name too and answers before it does any work (the timers change on the next
+  main loop turn, and display commands run on a worker thread). Which of these names this service really got is shown by
+  `taos-power status`. Not checked on a running KWin session yet.
+- **kscreenlocker's own autolock** (default on, after 5 minutes) would lock regardless of these settings, so
+  `profiles/desktop/kscreenlockerrc` seeds `Autolock=false` and `LockOnResume=false` (missing keys only: a person's own
+  `~/.config/kscreenlockerrc` wins, and a machine that already has those keys must change them once).
+- **Dimming** uses `kscreen-doctor output.<name>.brightness.<n>` (Plasma 6.3 or newer) and always restores to 100; the
+  outputs it dimmed are written to `$XDG_RUNTIME_DIR/taos-power/dimmed.json` and undone at the next start if the service
+  died while dimmed. Not checked on real screens yet, and the Settings row says so.
+- **Not covered**: an app inside an app group container (not a site app) talks to that container's own session bus
+  (`appgroups.cpp` starts one per group), so its inhibit does not reach this service until that bus is bridged.
 
 ## Tests
 

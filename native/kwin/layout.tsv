@@ -26,6 +26,7 @@ f	755	wallpaper/taos-kwin-wallpaper	bin/taos-kwin-wallpaper
 f	644	profiles/desktop/kdeglobals	share/defaults/kdeglobals
 f	644	profiles/desktop/kglobalshortcutsrc	share/defaults/kglobalshortcutsrc
 f	644	profiles/desktop/kwinrc	share/defaults/kwinrc
+f	644	profiles/desktop/kscreenlockerrc	share/defaults/kscreenlockerrc
 f	644	profiles/desktop/kxkbrc	share/defaults/kxkbrc
 f	644	profiles/desktop/plasmarc	share/defaults/plasmarc
 f	644	profiles/desktop/shell.env	shell.env

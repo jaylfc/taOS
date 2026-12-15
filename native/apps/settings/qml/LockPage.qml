@@ -12,9 +12,13 @@ PageBase {
     readonly property bool narrow: width < 560
     readonly property int pickerWidth: narrow ? 150 : 220
     readonly property var advancedRows: ["lock.keepOnMedia", "lock.dim"]
-    property bool advancedOpen: false
-    readonly property bool showAdvanced: advancedOpen || advancedRows.indexOf(Settings.nav.setting) >= 0
+    property bool advancedOpen: advancedRows.indexOf(Settings.nav.setting) >= 0   // a deep link to an advanced row opens it
+    readonly property bool showAdvanced: advancedOpen
     Component.onCompleted: pw.refresh()
+    Connections {
+        target: Settings.nav
+        function onRevealRequested(id) { if (page.advancedRows.indexOf(id) >= 0) page.advancedOpen = true }
+    }
 
     readonly property var offChoices: [
         { value: 1, text: qsTr("1 minute") }, { value: 2, text: qsTr("2 minutes") }, { value: 5, text: qsTr("5 minutes") },
@@ -40,7 +44,7 @@ PageBase {
         visible: !page.pw.serviceRunning
         text: qsTr("The screen timer is not running right now. Your choices are saved and apply as soon as it starts.")
         color: TaosStyle.textSecondary
-        font.pixelSize: 12
+        font.pixelSize: TaosStyle.smallSize
     }
     Group {
         heading: qsTr("Display")
@@ -119,6 +123,7 @@ PageBase {
         }
         SRow {
             settingId: "lock.dim"
+            note: qsTr("Needs KDE Plasma 6.3 or newer. Not checked on every screen yet.")
             Toggle { label: qsTr("Dim before turning off"); checked: page.pw.dimBeforeOff; onFlipped: (on) => page.pw.set("dim_before_off", on) }
         }
     }

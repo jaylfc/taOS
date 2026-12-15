@@ -47,7 +47,7 @@ class Env:
             p = self.stubs / name
             body = '#!/bin/sh\necho "%s $*" >> "%s"\n' % (name, self.calls)
             if name == "kscreen-doctor":
-                body += 'case "$1" in -j) echo \'{"outputs":[{"name":"DP-1","connected":true,"brightness":80}]}\';; esac\n'
+                body += 'case "$1" in -j) echo \'{"outputs":[{"name":"DP-1","connected":true},{"name":"HDMI-9","connected":false}]}\';; esac\n'
             if name == "loginctl":
                 body += 'case "$1" in show-session) echo no;; esac\n'
             p.write_text(body)
@@ -202,6 +202,36 @@ def test_status_reports_battery_only_when_one_exists(env):
     assert st["has_battery"] is True and st["on_battery"] is True
 
 
+def test_the_installed_layout_runs_and_the_session_starts_it(tmp_path):
+    """install.sh into an empty root, then the installed launcher: what the desktop really runs."""
+    root = tmp_path / "root"
+    r = subprocess.run([str(ROOT / "native/kwin/install.sh"), "--destdir", str(root)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    kwin = root / "opt/taos/kwin"
+    e = Env(tmp_path / "home")
+    p = subprocess.run([str(kwin / "session-bin/taos-power"), "plan", "--json"], env=e.env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert json.loads(p.stdout)["stages"][-1]["actions"] == ["lock", "display-off"]
+    shell_env = (kwin / "shell.env").read_text()
+    assert " taos-power " in shell_env and "TAOS_SHELL_ARGS_TAOS_POWER=daemon" in shell_env
+    session = (kwin / "bin/taos-kwin-session").read_text()
+    assert "restart taos-display-sleep-stopgap" not in session          # the hand-placed swayidle service is only stopped
+    assert "stop taos-display-sleep-stopgap" in session
+    assert not list((kwin / "lib").rglob("__pycache__"))
+
+
+def test_the_session_turns_the_kde_screen_locker_autolock_off(tmp_path):
+    """kscreenlocker locks by itself after 5 minutes by default: Never would not mean never."""
+    root = tmp_path / "root"
+    subprocess.run([str(ROOT / "native/kwin/install.sh"), "--destdir", str(root)], check=True, capture_output=True)
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    env = dict(os.environ, TAOS_KWIN_PREFIX=str(root / "opt/taos/kwin"), XDG_CONFIG_HOME=str(cfg))
+    subprocess.run([str(root / "opt/taos/kwin/bin/taos-kwin-seed")], env=env, check=True, capture_output=True)
+    text = (cfg / "kscreenlockerrc").read_text()
+    assert "[Daemon]" in text and "Autolock=false" in text and "LockOnResume=false" in text
+
+
 def test_lock_now_runs_loginctl_lock_session(env):
     env.cli("lock")
     assert env.calls_list() == ["loginctl lock-session"]
@@ -329,8 +359,39 @@ def test_dim_then_input_restores_the_brightness(svc):
     svc.comp.fire(9500, "idled")
     wait_for(lambda: any("brightness" in c for c in svc.env.calls_list()), what="dim")
     assert "kscreen-doctor output.DP-1.brightness.30" in svc.env.calls_list()
+    assert not any("HDMI-9" in c for c in svc.env.calls_list())          # only connected outputs
     svc.comp.fire(9500, "resumed")
-    wait_for(lambda: "kscreen-doctor output.DP-1.brightness.80" in svc.env.calls_list(), what="brightness restored")
+    wait_for(lambda: "kscreen-doctor output.DP-1.brightness.100" in svc.env.calls_list(), what="brightness restored")
+
+
+def test_a_dim_left_by_a_dead_service_is_undone_at_start(svc):
+    left = svc.env.run / "taos-power"
+    left.mkdir()
+    (left / "dimmed.json").write_text('["DP-1"]')
+    svc.start()
+    wait_for(lambda: "kscreen-doctor output.DP-1.brightness.100" in svc.env.calls_list(), what="the leftover dim undone")
+    assert not (left / "dimmed.json").exists()
+
+
+def test_a_dim_that_no_output_accepts_is_not_remembered(svc):
+    (svc.env.stubs / "kscreen-doctor").write_text(
+        '#!/bin/sh\necho "kscreen-doctor $*" >> "%s"\ncase "$1" in -j) echo \'{"outputs":[{"name":"DP-1","connected":true}]}\';; output.*) exit 1;; esac\n' % svc.env.calls)
+    svc.start()
+    svc.comp.fire(9500, "idled")
+    wait_for(lambda: any("brightness.30" in c for c in svc.env.calls_list()), what="the dim attempt")
+    time.sleep(0.3)
+    assert not (svc.env.run / "taos-power" / "dimmed.json").exists()      # nothing to undo later
+
+
+def test_a_slow_display_command_never_holds_up_an_inhibit_answer(svc):
+    """KWin forwards a browser's Inhibit to us and waits; the answer must not wait for kscreen-doctor."""
+    svc.start()
+    (svc.env.stubs / "kscreen-doctor").write_text('#!/bin/sh\nsleep 4\n')
+    svc.comp.fire(10000, "idled")                         # lock, then a 4 second dpms off on the worker
+    time.sleep(0.5)
+    t = time.time()
+    svc.hold()
+    assert time.time() - t < 2.0, "the Inhibit call waited for the display command"
 
 
 def test_sleep_stage_suspends_the_computer(svc):

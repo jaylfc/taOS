@@ -22,3 +22,4 @@ lib/taos_power/supply.py	added	display sleep, lock and inhibit service replacing
 lib/taos_power/wlidle.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 session-bin/taos-power	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 shell.env	changed	the component list starts taos-power (display sleep, lock and sleep) and its argument
+share/defaults/kscreenlockerrc	added	kscreenlocker locks by itself after 5 minutes by default; the taOS power settings own locking, so its own autolock and lock on resume start off (missing keys only, a person's own choice is kept)

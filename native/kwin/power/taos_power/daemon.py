@@ -37,6 +37,7 @@ class Service:
         self.GLib, self.Gio = GLib, Gio
         self.loop = GLib.MainLoop()
         self.client = None
+        self._reconcile_queued = False
         self.engine_state = "waiting for the compositor"
         self.actions = actions_mod.Actions(settle_seconds=min(1.0, scale() / 60.0))
         self.table = InhibitTable(on_change=self._inhibits_changed)
@@ -103,7 +104,16 @@ class Service:
 
     # -- changes
     def _inhibits_changed(self):
+        # The cookie is handed back first: KWin's lock service calls us while it waits for the answer, so
+        # nothing may wait for KWin before this call returns. The timers change on the next main loop turn.
+        if not self._reconcile_queued:
+            self._reconcile_queued = True
+            self.GLib.idle_add(self._reconcile_now)
+
+    def _reconcile_now(self):
+        self._reconcile_queued = False
         self._guard(self.engine.reconcile)
+        return False
 
     def _watch_config(self):
         path = settings.config_path()
@@ -141,9 +151,11 @@ class Service:
     def run(self):
         for sig in (signal.SIGTERM, signal.SIGINT):
             self.GLib.unix_signal_add(self.GLib.PRIORITY_DEFAULT, sig, self.loop.quit)
+        self.actions.recover()
         self.connect()
         self.loop.run()
         self.engine.wake()
+        self.actions.drain()
         state.remove()
 
 

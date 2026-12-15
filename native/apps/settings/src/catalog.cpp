@@ -174,7 +174,7 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"lock.sleepBattery", u"lock", tr("Sleep on battery after"), tr("Used while the computer runs on its battery."),
         {tr("suspend"), tr("power"), tr("battery")});
     set(u"lock.keepOnMedia", u"lock", tr("Keep display on while media plays"), tr("A playing video or a call stops the screen from turning off."),
-        {tr("video"), tr("youtube"), tr("inhibit"), tr("movie"), tr("presentation")});
+        {tr("video"), tr("inhibit"), tr("movie"), tr("stream"), tr("presentation")});
     set(u"lock.dim", u"lock", tr("Dim before turning off"), tr("The screen gets darker for a moment before it turns off."),
         {tr("brightness"), tr("dimming")});
     set(u"dock.position", u"dock", tr("Position on screen"), tr("Bottom, left or right edge."), {tr("edge"), tr("side"), tr("bottom")});

@@ -3,15 +3,22 @@
 
   lock         loginctl lock-session   (logind tells KWin's screen locker, which shows the taOS lock screen)
   display-off  kscreen-doctor --dpms off   (taos-display-wake uses the same tool)
-  dim          kscreen-doctor output.<name>.brightness.<percent>
+  dim          kscreen-doctor output.<name>.brightness.<percent>   (KDE Plasma 6.3 or newer; restored to 100)
   sleep        systemctl suspend
 A failed command is reported on stderr and never stops the service.
+
+Commands run on one worker thread, in order, so the service's main loop (which answers the Inhibit calls
+KWin forwards to it while it waits) is never held up by a slow kscreen-doctor.
 """
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
+
+from . import settings
 
 # The shell's private Qt must not reach the KDE tools (the same list taos-kwin-bridge scrubs).
 SCRUB = {"LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QT_WAYLAND_SHELL_INTEGRATION",
@@ -45,43 +52,98 @@ class Actions:
     def __init__(self, settle_seconds=1.0, sleeper=time.sleep):
         self.settle = settle_seconds
         self.sleeper = sleeper
-        self.saved = {}              # output name -> brightness before the dim
+        self._jobs = queue.Queue()
+        self._worker = None
 
+    # -- the worker
+    def _submit(self, fn, *args):
+        if self._worker is None:
+            self._worker = threading.Thread(target=self._work, daemon=True)
+            self._worker.start()
+        self._jobs.put((fn, args))
+
+    def _work(self):
+        while True:
+            fn, args = self._jobs.get()
+            try:
+                fn(*args)
+            except Exception as e:      # a failed action is reported, never fatal
+                log("%s failed: %s" % (getattr(fn, "__name__", "action"), e))
+            finally:
+                self._jobs.task_done()
+
+    def drain(self, timeout=10.0):
+        """Wait for the queued commands (at shutdown, so a display turned off is turned back on)."""
+        done = threading.Event()
+        self._submit(done.set)
+        done.wait(timeout)
+
+    # -- the commands (each queued by its public name)
     def lock(self):
-        run(["loginctl", "lock-session"])
+        self._submit(run, ["loginctl", "lock-session"])
 
     def display_off(self):
-        run(["kscreen-doctor", "--dpms", "off"])
+        self._submit(run, ["kscreen-doctor", "--dpms", "off"])
 
     def display_on(self):
-        run(["kscreen-doctor", "--dpms", "on"])
+        self._submit(run, ["kscreen-doctor", "--dpms", "on"])
 
     def sleep(self):
-        run(["systemctl", "suspend"])
+        self._submit(run, ["systemctl", "suspend"])
+
+    def dim(self):
+        self._submit(self._dim)
+
+    def undim(self):
+        self._submit(self._undim)
+
+    def recover(self):
+        """A dim a dead service left behind (the brightness may persist in KWin's output setup) is undone."""
+        self._submit(self._undim)
+
+    def perform(self, actions):
+        """Run one stage's actions in order. The lock gets a moment to appear before the screen goes dark."""
+        self._submit(self._perform, list(actions))
+
+    # -- run on the worker
+    def _perform(self, actions):
+        for i, a in enumerate(actions):
+            {"dim": self._dim, "lock": lambda: run(["loginctl", "lock-session"]),
+             "display-off": lambda: run(["kscreen-doctor", "--dpms", "off"]),
+             "sleep": lambda: run(["systemctl", "suspend"])}[a]()
+            if a == "lock" and i + 1 < len(actions) and actions[i + 1] in ("display-off", "sleep"):
+                self.sleeper(self.settle)
+
+    @staticmethod
+    def _dim_file():
+        return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "taos-power", "dimmed.json")
 
     def _outputs(self):
         out = run(["kscreen-doctor", "-j"])
         try:
-            return [o for o in json.loads(out or "{}").get("outputs", []) if o.get("connected")]
-        except ValueError:
+            return [o["name"] for o in json.loads(out or "{}").get("outputs", []) if o.get("connected")]
+        except (ValueError, KeyError):
             return []
 
-    def dim(self):
-        outs = self._outputs()
-        if not outs:
-            log("dim: no output to dim")
-        for o in outs:
-            self.saved.setdefault(o["name"], int(o.get("brightness", 100)))
-            run(["kscreen-doctor", "output.%s.brightness.%d" % (o["name"], DIM_PERCENT)])
+    def _dim(self):
+        done = []
+        for name in self._outputs():
+            if run(["kscreen-doctor", "output.%s.brightness.%d" % (name, DIM_PERCENT)]) is not None:
+                done.append(name)
+        if done:
+            settings.write_atomic(self._dim_file(), done)      # written after the dim so a crash can be undone
+        else:
+            log("dim: no output accepted a brightness change (needs KDE Plasma 6.3 or newer)")
 
-    def undim(self):
-        saved, self.saved = self.saved, {}
-        for name, value in saved.items():
-            run(["kscreen-doctor", "output.%s.brightness.%d" % (name, value)])
-
-    def perform(self, actions):
-        """Run one stage's actions in order. The lock gets a moment to appear before the screen goes dark."""
-        for i, a in enumerate(actions):
-            {"dim": self.dim, "lock": self.lock, "display-off": self.display_off, "sleep": self.sleep}[a]()
-            if a == "lock" and i + 1 < len(actions) and actions[i + 1] in ("display-off", "sleep"):
-                self.sleeper(self.settle)
+    def _undim(self):
+        try:
+            with open(self._dim_file(), encoding="utf-8") as f:
+                names = json.load(f)
+        except (OSError, ValueError):
+            return
+        for name in names:
+            run(["kscreen-doctor", "output.%s.brightness.100" % name])
+        try:
+            os.unlink(self._dim_file())
+        except FileNotFoundError:
+            pass
