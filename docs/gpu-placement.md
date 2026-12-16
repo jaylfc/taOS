@@ -33,8 +33,9 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   heartbeats) counts as unknown, never as an empty card. The job waits with status `blocked`
   and a reason such as `worker <name> has not reported its cards for 95 s`. A worker that is
   not registered with the cluster fails the job at once. A worker that has not sent its cards yet
-  (just after a restart, or an older worker build) also keeps the job waiting, with
-  `worker <name> has not reported its cards yet`; cancel it if that worker will not report.
+  (just after a restart, or an older worker build), or whose card probe stopped answering, also
+  keeps the job waiting, with `worker <name> has not reported its cards yet`; cancel it if that
+  worker will not report.
 - A card the worker cannot measure keeps the job waiting (`worker <name> cannot measure card
   <id>`) when it is a leasable GPU, so a job pinned to it is never refused for good. A card with
   no lease class (an integrated GPU, for example) is left out of the reading.
