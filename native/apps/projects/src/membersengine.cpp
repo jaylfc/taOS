@@ -79,6 +79,7 @@ void MembersEngine::setProjectId(const QString &id)
     m_invites.clear();
     m_minted.clear();   // the PIN never follows the person to another project
     m_mintError.clear();
+    m_minting = false;  // a mint still in flight for the old project answers into nothing
     Q_EMIT projectIdChanged();
     Q_EMIT membersChanged();
     Q_EMIT invitesChanged();
@@ -274,9 +275,11 @@ void MembersEngine::mint(const QString &kind, int ttlSecs, const QString &approv
     const QString cleanLabel = label.trimmed();
     client()->http(u"POST"_s, u"/api/projects/%1/invites"_s.arg(enc(m_projectId)), {}, body)
         ->then(this, [this, gen, kind, cleanLabel](const Taos::Result &r) {
-            if (gen != m_gen)
+            m_minting = false;   // whatever happened since, the button must come back
+            if (gen != m_gen) {
+                Q_EMIT mintChanged();
                 return;
-            m_minting = false;
+            }
             if (!r.ok()) {
                 m_mintError = errorWords(r.error);
                 Q_EMIT mintChanged();

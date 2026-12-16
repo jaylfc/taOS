@@ -252,6 +252,29 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return shown(w, u"inviteAgentButton"_s) != nullptr; }));
     }
 
+    void mint_in_flight_when_closed_does_not_stick()
+    {
+        QQuickWindow *w = openPanel(1280, 820);
+        QVERIFY2(w, "the Members button did not open the Members panel");
+        QQuickItem *invite = nullptr;
+        QVERIFY(waitFor([&] { invite = shown(w, u"inviteAgentButton"_s); return invite != nullptr; }));
+        clickItem(w, invite);
+        QQuickItem *mint = nullptr;
+        QVERIFY(waitFor([&] { mint = shown(w, u"mintInvite"_s); return mint != nullptr; }));
+        control({{u"delay_ms"_s, 1500}});
+        clickItem(w, mint);
+        QTest::keyClick(w, Qt::Key_Escape);   // closed before the controller answers
+        QVERIFY(waitFor([&] { return !objNamed(w, u"membersPanel"_s)->property("visible").toBool(); }));
+        clickItem(w, shown(w, u"membersButton"_s));   // reopened while the mint is still in flight
+        QVERIFY(waitFor([&] { invite = shown(w, u"inviteAgentButton"_s); return invite != nullptr; }));
+        QTest::qWait(1200);   // the old mint has answered by now
+        control({{u"delay_ms"_s, 0}});
+        clickItem(w, invite);
+        QVERIFY(waitFor([&] { mint = shown(w, u"mintInvite"_s); return mint != nullptr && mint->isEnabled(); }));
+        clickItem(w, mint);
+        QVERIFY(waitFor([&] { return shown(w, u"invitePin"_s) != nullptr; }));
+    }
+
     void remove_member_asks_first()
     {
         QQuickWindow *w = openPanel(1280, 820);

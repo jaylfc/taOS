@@ -68,16 +68,16 @@ TaosWindow {
     }
     property string startPanel: ""
     function takePanelFlag(args) {
-        if (args.indexOf("--invite") >= 0) startPanel = "invite"
-        else if (args.indexOf("--members") >= 0) startPanel = "list"
-        panelTimer.restart()
+        startPanel = args.indexOf("--invite") >= 0 ? "invite" : args.indexOf("--members") >= 0 ? "list" : ""
+        if (startPanel !== "") panelTimer.restart()
     }
     Timer {
         id: panelTimer
         interval: 700
         onTriggered: {
-            if (win.startPanel === "" || members.projectId === "") return
+            if (win.startPanel === "") return
             if (board.state !== "ready") { restart(); return }
+            if (members.projectId === "") { win.startPanel = ""; return }   // My work: no project to show
             members.open()
             if (win.startPanel === "invite") members.view = "invite"
             win.startPanel = ""
