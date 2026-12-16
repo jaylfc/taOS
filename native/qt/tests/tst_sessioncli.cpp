@@ -208,6 +208,22 @@ private Q_SLOTS:
         m_sock.clear();
     }
 
+    void aRefusalIsNotPresentedAsWaiting()
+    {
+        QTemporaryDir rt, sd;
+        QVERIFY(QFile::setPermissions(rt.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        m_sock = sd.filePath(u"s.sock"_s);
+        std::unique_ptr<QProcess> sso(startSso(m_sock, false, u"denied"_s));
+        QVERIFY(sso);
+        const Run r = run(rt.path(), {u"acquire"_s});
+        QCOMPARE(r.code, 1);
+        QVERIFY2(r.out.contains(u"refused"_s), qPrintable(r.out));
+        QVERIFY(!QFileInfo::exists(rt.filePath(u"taos/session"_s)));
+        QVERIFY(!QFileInfo::exists(rt.filePath(u"taos/sso-pending"_s))); // never "waiting for approval"
+        QCOMPARE(run(rt.path(), {u"sso"_s}).code, 0); // the service stops; the sign-in form is the way in
+        m_sock.clear();
+    }
+
     void anUnpairedNodeLeavesTheSharedSignInAsTheFallback()
     {
         QTemporaryDir rt, sd;

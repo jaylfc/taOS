@@ -56,7 +56,7 @@ QByteArray DesktopSso::request(const QByteArray &line, bool *reached)
 void DesktopSso::acquire()
 {
     connect(this, &DesktopSso::finished, this, [this](Result r) {
-        if (r == Unlinked || r == Unpaired) m_dueAt = QDateTime::currentMSecsSinceEpoch() + 600000;
+        if (r == Unlinked || r == Unpaired || r == Refused) m_dueAt = QDateTime::currentMSecsSinceEpoch() + 600000;
         else if (r != Issued) m_dueAt = QDateTime::currentMSecsSinceEpoch() + 30000;
     }, Qt::SingleShotConnection);
     if (m_store->signedOut()) {
@@ -79,15 +79,16 @@ void DesktopSso::acquire()
         return;
     }
     const QString error = r.value(u"error"_s).toString();
-    static const QStringList waiting{u"pending_approval"_s, u"not_opted_in"_s, u"approval_denied"_s, u"approver_mismatch"_s};
-    if (error == u"unlinked"_s || error == u"unpaired"_s || waiting.contains(error)) {
+    static const QStringList refused{u"not_opted_in"_s, u"approval_denied"_s, u"approver_mismatch"_s};
+    const bool waiting = error == u"pending_approval"_s;
+    if (error == u"unlinked"_s || error == u"unpaired"_s || waiting || refused.contains(error)) {
         // No session for this person here: whatever we stored is dead at the hub too.
         if (!m_ours.isEmpty() && m_store->stored() == m_ours)
             QFile::remove(m_store->path());
         m_ours.clear();
         m_store->setAccountUnlinked(error == u"unlinked"_s);
-        m_store->setSignInPending(waiting.contains(error));
-        Q_EMIT finished(error == u"unlinked"_s ? Unlinked : error == u"unpaired"_s ? Unpaired : Pending);
+        m_store->setSignInPending(waiting);
+        Q_EMIT finished(error == u"unlinked"_s ? Unlinked : error == u"unpaired"_s ? Unpaired : waiting ? Pending : Refused);
         return;
     }
     const QString token = r.value(u"session"_s).toString();

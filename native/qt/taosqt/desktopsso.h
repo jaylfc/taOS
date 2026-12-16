@@ -21,9 +21,11 @@ class TAOSQT_EXPORT DesktopSso : public QObject
 {
     Q_OBJECT
 public:
-    /// Pending: a paired worker node is waiting for the hub owner's approval (or the person's opt-in);
-    /// Unpaired: the node is not (or no longer) paired with a hub. Both store no session.
-    enum Result { Issued, Unlinked, NoSocket, Failed, SignedOut, NotOurs, Pending, Unpaired };
+    /// Pending: a paired worker node is waiting for the hub owner's approval of this account;
+    /// Refused: the hub said no for good (approval denied, approved by the wrong person, or this person
+    /// turned sign-in from this machine off); Unpaired: the node is not (or no longer) paired with a hub.
+    /// None of them stores a session.
+    enum Result { Issued, Unlinked, NoSocket, Failed, SignedOut, NotOurs, Pending, Unpaired, Refused };
     Q_ENUM(Result)
     static QString defaultSocketPath();
 

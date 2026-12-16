@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Fake of the controller's desktop sign-in socket (tinyagentos/desktop_sso.py) for the native tests.
 
-  fake_sso.py <socket path> <fake controller url> [unlinked|node|pending|unpaired]
+  fake_sso.py <socket path> <fake controller url> [unlinked|node|pending|unpaired|denied]
 
 Answers {"op":"session"} with a real session of the fake controller (it logs in over HTTP), or
 {"error":"unlinked"}; {"op":"release"} with {"ok":true} and logs out that session. Prints READY.
 The node modes fake the worker node's sign-in service (tinyagentos/worker/node_signin.py): "node"
 adds base_url (the hub the session belongs to), "pending" answers pending_approval, "unpaired"
-answers unpaired."""
+answers unpaired, "denied" answers approval_denied."""
 import asyncio, json, os, sys, urllib.request
 
 sock, base = sys.argv[1], sys.argv[2]
@@ -39,6 +39,8 @@ async def handle(reader, writer):
             out = {"error": "pending_approval"}
         elif mode == "unpaired":
             out = {"error": "unpaired"}
+        elif mode == "denied":
+            out = {"error": "approval_denied"}
         elif not unlinked:
             sess, csrf = login()  # the fake controller hands out its CSRF token at login; the real one sets it on the first GET
             out = {"session": sess, "csrf": csrf, "user_agent": UA, "expires_in": 3600, "username": "alex"}
