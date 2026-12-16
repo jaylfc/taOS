@@ -109,11 +109,12 @@ int main(int argc, char **argv) {
         const QVariantList rows = dock.menuRows();
         for (int i = 0; i < rows.size(); ++i) if (rows[i].toMap().value(QStringLiteral("id")).toString().startsWith(QLatin1String("window-spaces:"))) subRow = i;
     }
-    QString tipText;
+    QString tipText, tipDetail;
     const int tipRow = scene == QLatin1String("tip") ? dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard"))) : -1;
     if (tipRow >= 0) {
         anchor = QPointF(l.strip.center().x(), l.strip.y());   // the strip's top edge; x follows the live item once laid out
         tipText = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipRole).toString();
+        tipDetail = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipDetailRole).toString();
     }
     if (scene == QLatin1String("menu")) {
         const int row = dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard")));
@@ -127,7 +128,7 @@ int main(int argc, char **argv) {
         }
     }
     v.setInitialProperties({{QStringLiteral("overlay"), scene == QLatin1String("dock") ? QString() : scene},
-                            {QStringLiteral("tipText"), tipText},
+                            {QStringLiteral("tipText"), tipText}, {QStringLiteral("tipDetail"), tipDetail},
                             {QStringLiteral("subRow"), a.contains(QLatin1String("--sub")) ? subRow : -1},
                             {QStringLiteral("sx"), pos.x()}, {QStringLiteral("sy"), pos.y()},
                             {QStringLiteral("sw"), l.surface.width()}, {QStringLiteral("sh"), l.surface.height()},

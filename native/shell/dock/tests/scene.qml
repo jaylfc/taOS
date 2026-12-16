@@ -15,6 +15,7 @@ Item {
     property real ay: 0
     property int subRow: -1
     property string tipText: ""
+    property string tipDetail: ""
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
@@ -30,6 +31,7 @@ Item {
     Tip {   // the hover tooltip, where DockManager::showTip puts it: centred on the item, 6 px above the strip
         visible: scene.overlay === "tip"
         text: scene.tipText
+        detail: scene.tipDetail
         x: Math.round(scene.ax - width / 2)
         y: Math.round(scene.ay - height - 6)
     }

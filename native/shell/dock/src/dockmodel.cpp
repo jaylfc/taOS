@@ -244,11 +244,10 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     case WindowCountRole: return it.windows.size();
     case MinimisedCountRole: return it.minimisedCount;
     case AccessibleRole: return accessibleName(it);
-    case TooltipRole: {
-        // Every tip names where the app runs, as the launcher pill does; a minimised cell keeps its title.
-        const QString base = it.kind == DockItem::Minimised && !it.title.isEmpty() ? it.title : it.name;
-        return withLabel(base, locationLabel(it), QStringLiteral(" - %1"));
-    }
+    // The tip is two lines: the name (a minimised cell keeps its title), then where the app runs below it,
+    // as the launcher pill names it. The location is empty only when unknown, and the tip is then one line.
+    case TooltipRole: return it.kind == DockItem::Minimised && !it.title.isEmpty() ? it.title : it.name;
+    case TooltipDetailRole: return locationLabel(it);
     case WindowIdRole: return it.windowId;
     case TitleRole: return it.title;
     case LocationRole: return it.location;
@@ -262,7 +261,7 @@ QHash<int, QByteArray> DockModel::roleNames() const {
             {RunningRole, "running"}, {FocusedRole, "focused"}, {LaunchingRole, "launching"},
             {WindowCountRole, "windowCount"}, {MinimisedCountRole, "minimisedCount"}, {AccessibleRole, "accessibleText"},
             {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}, {LocationRole, "location"},
-            {ShowLocationMarkRole, "showLocationMark"}};
+            {ShowLocationMarkRole, "showLocationMark"}, {TooltipDetailRole, "tooltipDetail"}};
 }
 
 DockAction DockModel::primaryAction(int row) const {

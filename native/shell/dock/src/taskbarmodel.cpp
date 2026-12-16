@@ -69,17 +69,17 @@ QVariant TaskbarModel::data(const QModelIndex &i, int role) const {
         const QString t = label.isEmpty() ? b.title : QStringLiteral("%1 (%2)").arg(b.title, label);
         return b.minimised ? tr("%1, minimised").arg(t) : b.focused ? tr("%1, active").arg(t) : t;
     }
-    case TooltipRole: {
-        const QString tip = b.title == b.name ? b.title : b.name + QStringLiteral(": ") + b.title;
-        return b.location.isEmpty() ? tip : tip + QStringLiteral(" - ") + taos::locationFromRaw(b.location).label;
-    }
+    // Two lines, as on the dock: "Name: Title", then the location below it ("" when unknown: one line).
+    case TooltipRole: return b.title == b.name ? b.title : b.name + QStringLiteral(": ") + b.title;
+    case TooltipDetailRole: return b.location.isEmpty() ? QString() : taos::locationFromRaw(b.location).label;
     }
     return {};
 }
 
 QHash<int, QByteArray> TaskbarModel::roleNames() const {
     return {{IdRole, "windowId"}, {TitleRole, "title"}, {NameRole, "name"}, {IconRole, "icon"}, {FocusedRole, "focused"},
-            {MinimisedRole, "minimised"}, {AccessibleRole, "accessibleText"}, {TooltipRole, "tooltip"}};
+            {MinimisedRole, "minimised"}, {AccessibleRole, "accessibleText"}, {TooltipRole, "tooltip"},
+            {TooltipDetailRole, "tooltipDetail"}};
 }
 
 TaskbarLayout::Result TaskbarLayout::compute(int available, int count, int focused, int minW, int maxW, int gap, int moreW) {

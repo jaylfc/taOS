@@ -30,7 +30,8 @@ class TaskbarModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY changed)
     Q_PROPERTY(int focusedPosition READ focusedPosition NOTIFY changed)
 public:
-    enum Role { IdRole = Qt::UserRole + 1, TitleRole, NameRole, IconRole, FocusedRole, MinimisedRole, AccessibleRole, TooltipRole };
+    enum Role { IdRole = Qt::UserRole + 1, TitleRole, NameRole, IconRole, FocusedRole, MinimisedRole, AccessibleRole, TooltipRole,
+                TooltipDetailRole };   // TooltipDetailRole: the tip's second line, the location
     explicit TaskbarModel(QObject *parent = nullptr);
 
     void setIndex(const DesktopIndex *idx) { m_idx = idx; }

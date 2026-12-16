@@ -619,9 +619,12 @@ small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
 belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
 four X-taOS keys exactly as the launcher does (`taos::locationRawFrom` in `common/location.h`: X-taOS-Location, else
-X-taOS-AppGroup, X-taOS-ContainerApp, X-taOS-WebApp, else the host). The tooltip and the accessible name always name it
-("Chromium - internet-apps", "Files - This computer", "Mail - Web"; a minimised cell is its title plus the location; the
-taskbar button the same), and a non-host item, or one whose name another item shares, carries a corner letter
+X-taOS-AppGroup, X-taOS-ContainerApp, X-taOS-WebApp, else the host). The tooltip and the accessible name always name it.
+The tooltip is two lines: the app's name, with the location below it, smaller and in the theme's secondary text colour
+("Chromium" over "internet-apps", "Files" over "This computer", "Mail" over "Web"; a minimised cell is its title over the
+location; the taskbar button its "Name: Title" over the location). The models carry the two lines as the `tooltip` and
+`tooltipDetail` roles; a tip with no location (unknown, or the Apps cell) stays one line. The accessible name keeps one
+string ("Chromium (internet-apps), not running"), and a non-host item, or one whose name another item shares, carries a corner letter
 (G group, C container, V vm, R remote, W web, H host). A window that matches no entry and whose engine reports no
 location shows its bare name: the location is unknown, never assumed to be the host. The KWin bridge reports no
 location per window today, so a running app-group window pairs with its entry through StartupWMClass and
