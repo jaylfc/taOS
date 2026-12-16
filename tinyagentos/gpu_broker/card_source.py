@@ -58,6 +58,19 @@ class LocalCards:
         return self.read().devices
 
 
+def _find_worker(cluster, name: str):
+    """The registered worker *name* names, its case ignored (as cards_for compares them)."""
+    get = getattr(cluster, "get_worker", None)
+    worker = get(name) if get is not None else None
+    if worker is not None:
+        return worker
+    wanted = (name or "").strip().casefold()
+    for candidate in (getattr(cluster, "get_workers", lambda: [])() or []):
+        if (getattr(candidate, "name", "") or "").casefold() == wanted:
+            return candidate
+    return None
+
+
 class WorkerCards:
     """The cards a cluster worker reported in its last heartbeat."""
 
@@ -66,8 +79,7 @@ class WorkerCards:
 
     def read(self) -> CardReading:
         src = self.source
-        get = getattr(self._cluster, "get_worker", None)
-        worker = get(src) if get is not None else None
+        worker = _find_worker(self._cluster, src)
         if worker is None:
             return CardReading(None, None, src, f"worker {src} is not a registered cluster worker",
                                fatal=True, kind="unknown-worker")

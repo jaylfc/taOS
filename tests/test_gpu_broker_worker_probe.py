@@ -27,7 +27,7 @@ from tinyagentos.gpu_placement_store import GpuPlacementStore
 WORKER = "gpu-box"
 TIMINGS = {"poll_s": 0.01, "ready_timeout_s": 5, "free_timeout_s": 2, "vram_timeout_s": 1.5,
            "hold_margin_s": 60, "renew_every_s": 5, "blocked_poll_s": 0.05}
-# worker_sample_max_age_s keeps its default: three heartbeats (15 s).
+# worker_sample_max_age_s keeps its default, three heartbeats (15 s), except where a test sets it.
 
 
 class FakeWorker:
@@ -63,7 +63,10 @@ class FakeCluster:
         self.workers = {w.name: w for w in workers}
 
     def get_worker(self, name):
-        return self.workers.get(name)
+        return self.workers.get(name)  # case-sensitive, as ClusterManager.get_worker is
+
+    def get_workers(self):
+        return list(self.workers.values())
 
 
 class Secrets:
@@ -82,7 +85,7 @@ def _engines(strata_worker=WORKER, comfy_worker=WORKER):
     return [strata, comfy]
 
 
-async def _app(tmp_path, monkeypatch, world, cluster, engines):
+async def _app(tmp_path, monkeypatch, world, cluster, engines, timings=None):
     install(monkeypatch, world)
     monkeypatch.setattr("tinyagentos.gpu_probe.shutil.which", lambda _name: None)
     qs = QueueStore(tmp_path / "q.db")
@@ -92,7 +95,7 @@ async def _app(tmp_path, monkeypatch, world, cluster, engines):
     await ps.set("engine", "comfyui", ["0"])
     state = SimpleNamespace(
         config=SimpleNamespace(server={"gpu_engines": engines, "gpu_image_engine": "comfyui",
-                                       "gpu_queue_timings": TIMINGS}),
+                                       "gpu_queue_timings": timings or TIMINGS}),
         secrets=Secrets(), gpu_queue_store=qs, gpu_placement_store=ps, data_dir=tmp_path,
         chat_messages=None, chat_channels=None, chat_hub=None, cluster_manager=cluster,
     )
@@ -125,6 +128,41 @@ async def test_image_job_runs_on_the_workers_card_with_no_local_probe(tmp_path, 
     assert samples, "no event carried a VRAM sample"
     assert all(card["source"] == WORKER and card["uuid"] == GPU0 for s in samples for card in s)
     assert not [c for c in world.calls if c[0] == "probe"], "the local probe was read"
+
+
+@pytest.mark.asyncio
+async def test_worker_name_matches_the_registered_worker_whatever_its_case(tmp_path, monkeypatch):
+    world = World(loads_to_ready=1)
+    # Configured as "GPU-Box"; the cluster registered the worker as "gpu-box".
+    app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(FakeWorker(world)),
+                         _engines(strata_worker="GPU-Box", comfy_worker="GPU-Box"))
+    broker = await get_broker(app)
+    try:
+        job_id = await broker.submit(prompt="a fox", size="512x512", chat_ref=None)
+        job = await _until(qs, job_id, {"done", "failed"})
+    finally:
+        await broker.stop()
+    assert job["status"] == "done", job.get("error")
+    assert ("comfy", "prompt") in world.names()
+
+
+@pytest.mark.asyncio
+async def test_a_configured_sample_age_bound_is_honoured(tmp_path, monkeypatch):
+    world = World(loads_to_ready=1)
+    worker = FakeWorker(world)
+    worker.lag_s = 5.0  # fresh under the 15 s default, stale under a 2 s bound
+    app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(worker), _engines(),
+                         timings={**TIMINGS, "worker_sample_max_age_s": 2.0})
+    broker = await get_broker(app)
+    try:
+        job_id = await broker.submit(prompt="a fox", size="512x512", chat_ref=None)
+        job = await _until(qs, job_id, {"blocked", "failed", "done"})
+        assert job["status"] == "blocked", job
+        reasons = [e["detail"].get("reason", "") for e in await qs.events(job_id) if e["state"] == "blocked"]
+        assert any(f"worker {WORKER} has not reported its cards for 5 s" in r for r in reasons), reasons
+        assert ("strata", "unload") not in world.names()
+    finally:
+        await broker.stop()
 
 
 @pytest.mark.asyncio
