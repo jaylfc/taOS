@@ -19,6 +19,7 @@ Control: POST /__fake/projects with any of
   {"forbid": ["prj-x"]}               403 on those projects
   {"unreachable": true}               reset every connection: stop answering (until false)
   {"delay_ms": n}                     delay every project route
+  {"members": {...}}                  members and invites knobs (see fake_members.py)
 GET /__fake/projects -> {"reqs": [{method, path, query, body}], "streams": n, "stream_total": n,
 "last_event_ids": [..]}.
 """
@@ -35,6 +36,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "testing"))
 sys.path.insert(0, HERE)
 import fake_controller as fc  # noqa: E402
 import board_gen  # noqa: E402
+import fake_members  # noqa: E402
 
 lk = threading.RLock()
 P = {}
@@ -81,6 +83,7 @@ def seed():
             for i, (a, k) in enumerate([("taos-dev", "task.claimed"), ("usr_1", "task.created"), ("hognek", "task.closed")])
         ]
         P["seed_open"] = first_open
+    fake_members.seed()
 
 
 def now():
@@ -181,7 +184,18 @@ class H(fc.H):
     def r_GET(self, path, q):
         if path.startswith("/api/projects"):
             return self.projects("GET", path, q)
+        if path == "/auth/me" and not self.headers.get("Authorization", "").startswith("Bearer "):
+            me = fc.fx("auth_me.json")
+            me["user"]["is_admin"] = fake_members.me_admin(me["user"]["is_admin"])
+            return self.send_json(me)
+        if path == "/api/agents/registry":
+            return fake_members.registry(self)
         return fc.H.r_GET(self, path, q)
+
+    def r_DELETE(self, path, q):
+        if path.startswith("/api/projects"):
+            return self.projects("DELETE", path, q)
+        return self.send_json({"detail": "Not Found"}, 404)
 
     def r_POST(self, path, q):
         if path.startswith("/api/projects"):
@@ -242,9 +256,13 @@ class H(fc.H):
         if forbidden:
             return self.send_json({"error": "forbidden"}, 403)
         rest = parts[1:]
+        with lk:
+            project = next(dict(p) for p in P["projects"] if p["id"] == pid)
         if not rest:
-            with lk:
-                return self.send_json(next(dict(p) for p in P["projects"] if p["id"] == pid))
+            project["user_id"] = fake_members.owner_of(project)
+            return self.send_json(project)
+        if rest[0] in ("members", "invites"):
+            return fake_members.handle(self, verb, project, rest, body, fc.fx("auth_me.json")["user"]["is_admin"])
         if rest == ["events"]:
             return self.events(pid)
         if rest == ["activity"]:
@@ -388,12 +406,14 @@ class H(fc.H):
                 with lk:
                     return self.send_json(dict(reqs=P["reqs"], streams=sum(len(v) for v in streams.values()),
                                                stream_total=meta["stream_total"],
-                                               tasks={k: v for k, v in P["tasks"].items() if k == self.headers.get("X-Task")}))
+                                               tasks={k: v for k, v in P["tasks"].items() if k == self.headers.get("X-Task")},
+                                               **fake_members.stats()))
             b = self.body()
             if b.get("seed"):
                 seed()
                 with lk:
                     meta["epoch"] += 1
+            fake_members.control(b)
             if "event" in b:
                 publish(b.get("project_id", "prj-taos"), b["event"]["kind"], b["event"].get("payload", {}))
             if "act" in b:

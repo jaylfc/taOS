@@ -58,3 +58,14 @@ qt_add_resources(tst_projects_ui "tst_projects_ui_qml" PREFIX "/my.taos.projects
 add_test(NAME apps_tst_projects_ui COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_ui
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_ui>)
 set_tests_properties(apps_tst_projects_ui PROPERTIES TIMEOUT 600)
+
+# ---- the Members panel: the app's QML against the fake controller's members and invite routes ----
+add_executable(tst_projects_members tests/tst_projects_members.cpp)
+target_link_libraries(tst_projects_members PRIVATE taos_projects_engine taos_projects_logic taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_projects_members PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_projects_members PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py")
+taos_apps_use_common(tst_projects_members)
+qt_add_resources(tst_projects_members "tst_projects_members_qml" PREFIX "/my.taos.projects" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+add_test(NAME apps_tst_projects_members COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_members
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_members>)
+set_tests_properties(apps_tst_projects_members PROPERTIES TIMEOUT 300)
