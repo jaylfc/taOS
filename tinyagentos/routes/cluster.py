@@ -19,12 +19,10 @@ from tinyagentos.cluster.capabilities import hardware_to_targets
 from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
 from tinyagentos.cluster.optimiser import ClusterOptimiser
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
-from tinyagentos.cluster.worker_protocol import (
-    WorkerInfo,
-    invalid_resource_classes,
-)
+from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.rate_limit import MovingWindowLimiter, rate_limited_response
 from tinyagentos.routes.auth import _require_admin
+from tinyagentos.routes.cluster_body_checks import _bad_hardware, _bad_resources
 from tinyagentos.task_utils import _create_supervised_task
 from tinyagentos.trace_store import TraceWriteError
 
@@ -661,41 +659,6 @@ async def _surface_storage_backup(app, worker_name: str, marker: dict) -> None:
         target.write_text("\n".join(body_lines) + "\n")
     except Exception:  # noqa: BLE001
         logger.warning("storage-backup notify: failed to write workspace inbox file")
-
-
-def _bad_hardware(hw: dict | None) -> str | None:
-    """Return an error string if hardware carries non-int ram_mb/vram_mb, else None."""
-    if not hw:
-        return None
-    ram = hw.get("ram_mb")
-    if ram is not None and not isinstance(ram, int):
-        return "hardware.ram_mb must be an integer"
-    gpu = hw.get("gpu")
-    if isinstance(gpu, dict):
-        vram = gpu.get("vram_mb")
-        if vram is not None and not isinstance(vram, int):
-            return "hardware.gpu.vram_mb must be an integer"
-    return None
-
-
-def _bad_resources(resources: list[str] | None) -> str | None:
-    """Return an error string if the resource inventory breaks the class grammar.
-
-    The advertised inventory is what the controller authorises lease claims
-    against and shows in the cluster UI. install-worker.sh exports
-    TAOS_WORKER_RESOURCES, so this list is partly operator-supplied; storing an
-    unchecked string here would let a typo (or a bad override) reach the
-    scheduler. The class grammar is the one in
-    docs/design/resource-scheduler.md, shared with ClusterManager via
-    worker_protocol.RESOURCE_CLASS_RE.
-    """
-    invalid = invalid_resource_classes(resources)
-    if invalid:
-        return (
-            "resources must be scheduler resource classes "
-            f"(docs/design/resource-scheduler.md); got: {', '.join(invalid)}"
-        )
-    return None
 
 
 @router.post("/api/cluster/heartbeat")
