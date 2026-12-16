@@ -22,6 +22,12 @@ using namespace Qt::StringLiterals;
 
 namespace Taos {
 
+bool applyPhoneChrome(QObject *root)
+{
+    Q_UNUSED(root);
+    return false; // RED STUB: replaced by the implementation in the next commit
+}
+
 int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml)
 {
     App::dropInheritedShellIntegration(); // before the application reads it

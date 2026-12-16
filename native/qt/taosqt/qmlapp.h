@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <QObject>
 #include <QUrl>
 
 #include "taosqt/app.h"
@@ -14,4 +15,12 @@ namespace Taos {
 /// `Taos.Style`; then loads `mainQml` and starts the Session. Generated into
 /// every app by taos_add_native_app; apps do not write C++. Needs Qt Qml.
 TAOSQT_EXPORT int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml);
+
+/// Phone chrome: when the environment variable TAOS_PHONE_CHROME is exactly "1" (the phone sets it in
+/// /etc/taos/shell.env), turn off the taOS title bar of `root` by setting its `titleBar` property to
+/// false. On a phone the shell shows every app full screen with its own switcher, so the desktop
+/// close/minimise/full-size buttons make no sense there. Unset or any other value changes nothing, and a
+/// root without a `titleBar` property (an app that is not a TaosWindow) is left alone. Returns true when
+/// it turned the title bar off. runQmlApp calls it after loading, before the first frame.
+TAOSQT_EXPORT bool applyPhoneChrome(QObject *root);
 } // namespace Taos
