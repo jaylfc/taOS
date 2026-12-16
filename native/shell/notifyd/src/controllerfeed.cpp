@@ -176,7 +176,8 @@ void ControllerFeed::onNotification(const QJsonObject &row)
                 item.json[u"actions"_s] = buttons;
             }
         }
-        // Not readable now (offline, an error): shown without buttons; a click opens the Decisions app.
+        // Every path that shows it comes here, buttons or not (not readable now, offline or an error: no buttons, a
+        // click opens the Decisions app). One decision is one toast: a second row replaces the first.
         m_byDecision.insert(decisionId, show(item, m_byDecision.value(decisionId)));
     });
 }
