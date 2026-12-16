@@ -1,0 +1,160 @@
+"""Node sign-in tables for the cluster-SSO store (tsk-4j6xcg).
+
+A paired cluster WORKER node (taosdesktop, the phone) vouches for the person
+logged in on it. The controller keeps who that person is: a kernel uid on a
+node is linked to a controller account here, never chosen by the node.
+
+Node identity is ``worker:<name>:<fp>`` where ``fp`` is a prefix of the
+sha256 of the node's pairing key, so every link, opt-in and session is bound
+to the key: a re-paired name gets a new fp and inherits nothing.
+
+Mixed into ``ClusterSsoStore`` (sso_store.py) so one database and one
+connection hold the whole cluster-SSO state.
+"""
+from __future__ import annotations
+
+import sqlite3
+import time
+
+NODE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sso_node_links (
+    node_did   TEXT NOT NULL,
+    local_uid  INTEGER NOT NULL,
+    user_id    TEXT NOT NULL,
+    linked_ts  REAL NOT NULL,
+    PRIMARY KEY (node_did, local_uid)
+);
+
+-- One link request per (node, uid): the dedup key for the owner Decision.
+-- status: pending | denied. An approved request becomes a link row and is
+-- deleted; a denied one stays denied until cleared (no new Decision).
+CREATE TABLE IF NOT EXISTS sso_node_link_requests (
+    node_did     TEXT NOT NULL,
+    local_uid    INTEGER NOT NULL,
+    local_user   TEXT NOT NULL DEFAULT '',
+    user_id      TEXT NOT NULL,
+    decision_id  TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    created_ts   REAL NOT NULL,
+    PRIMARY KEY (node_did, local_uid)
+);
+
+-- Single-use request nonces, pruned past the HMAC skew window.
+CREATE TABLE IF NOT EXISTS sso_node_nonces (
+    node_did  TEXT NOT NULL,
+    nonce     TEXT NOT NULL,
+    ts        REAL NOT NULL,
+    PRIMARY KEY (node_did, nonce)
+);
+"""
+
+#: Nonces older than this are pruned; the HMAC gate refuses timestamps further
+#: off than 300 s, so an older nonce can never be replayed anyway.
+NONCE_WINDOW_SECS = 300
+
+
+def _like_prefix(prefix: str) -> str:
+    return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+class NodeSsoMixin:
+    """Link, link-request, nonce and per-node revocation helpers."""
+
+    _db: object
+
+    async def _ensure_kind_column(self) -> None:
+        """Add sso_sessions.kind on a database written before this change."""
+        assert self._db is not None, "store not initialised"
+        cols = {r[1] for r in await (await self._db.execute("PRAGMA table_info(sso_sessions)")).fetchall()}
+        if "kind" not in cols:
+            await self._db.execute("ALTER TABLE sso_sessions ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+            await self._db.commit()
+
+    # ---- links ------------------------------------------------------------
+    async def get_node_link(self, *, node_did: str, local_uid: int) -> str | None:
+        assert self._db is not None, "store not initialised"
+        row = await (await self._db.execute(
+            "SELECT user_id FROM sso_node_links WHERE node_did = ? AND local_uid = ?",
+            (node_did, int(local_uid)),
+        )).fetchone()
+        return row[0] if row else None
+
+    async def set_node_link(self, *, node_did: str, local_uid: int, user_id: str) -> None:
+        assert self._db is not None, "store not initialised"
+        await self._db.execute(
+            "INSERT OR REPLACE INTO sso_node_links (node_did, local_uid, user_id, linked_ts) VALUES (?, ?, ?, ?)",
+            (node_did, int(local_uid), str(user_id)[:128], time.time()),
+        )
+        await self._db.commit()
+
+    # ---- link requests (the owner Decision) -------------------------------
+    async def get_link_request(self, *, node_did: str, local_uid: int) -> dict | None:
+        assert self._db is not None, "store not initialised"
+        row = await (await self._db.execute(
+            "SELECT node_did, local_uid, local_user, user_id, decision_id, status, created_ts "
+            "FROM sso_node_link_requests WHERE node_did = ? AND local_uid = ?",
+            (node_did, int(local_uid)),
+        )).fetchone()
+        return dict(row) if row else None
+
+    async def add_link_request(self, *, node_did: str, local_uid: int, local_user: str,
+                               user_id: str, decision_id: str) -> None:
+        assert self._db is not None, "store not initialised"
+        await self._db.execute(
+            "INSERT OR REPLACE INTO sso_node_link_requests "
+            "(node_did, local_uid, local_user, user_id, decision_id, status, created_ts) "
+            "VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+            (node_did, int(local_uid), str(local_user)[:64], user_id, decision_id, time.time()),
+        )
+        await self._db.commit()
+
+    async def set_link_request_status(self, *, node_did: str, local_uid: int, status: str) -> None:
+        assert self._db is not None, "store not initialised"
+        await self._db.execute(
+            "UPDATE sso_node_link_requests SET status = ? WHERE node_did = ? AND local_uid = ?",
+            (status, node_did, int(local_uid)),
+        )
+        await self._db.commit()
+
+    async def drop_link_request(self, *, node_did: str, local_uid: int) -> None:
+        assert self._db is not None, "store not initialised"
+        await self._db.execute(
+            "DELETE FROM sso_node_link_requests WHERE node_did = ? AND local_uid = ?",
+            (node_did, int(local_uid)),
+        )
+        await self._db.commit()
+
+    # ---- replay guard -----------------------------------------------------
+    async def use_nonce(self, *, node_did: str, nonce: str) -> bool:
+        """Record a single-use nonce. False when it was already used."""
+        assert self._db is not None, "store not initialised"
+        now = time.time()
+        await self._db.execute("DELETE FROM sso_node_nonces WHERE ts < ?", (now - NONCE_WINDOW_SECS,))
+        try:
+            await self._db.execute(
+                "INSERT INTO sso_node_nonces (node_did, nonce, ts) VALUES (?, ?, ?)",
+                (node_did, str(nonce)[:128], now),
+            )
+        except sqlite3.IntegrityError:
+            await self._db.commit()
+            return False
+        await self._db.commit()
+        return True
+
+    # ---- per-node revocation ---------------------------------------------
+    async def live_tokens_by_node_prefix(self, prefix: str) -> list[str]:
+        """Live session tokens issued through any node_did starting with *prefix*."""
+        assert self._db is not None, "store not initialised"
+        rows = await (await self._db.execute(
+            "SELECT token FROM sso_sessions WHERE revoked_ts IS NULL AND node_did LIKE ? ESCAPE '\\'",
+            (_like_prefix(prefix),),
+        )).fetchall()
+        return [r[0] for r in rows]
+
+    async def forget_node_prefix(self, prefix: str) -> None:
+        """Drop every link, link request and opt-in of the nodes under *prefix*."""
+        assert self._db is not None, "store not initialised"
+        like = _like_prefix(prefix)
+        for table in ("sso_node_links", "sso_node_link_requests", "sso_device_approvals"):
+            await self._db.execute(f"DELETE FROM {table} WHERE node_did LIKE ? ESCAPE '\\'", (like,))
+        await self._db.commit()

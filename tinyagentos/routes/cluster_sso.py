@@ -263,3 +263,9 @@ async def _revoke_node_sessions_for_user(app, sso, node_did: str, user_id: str) 
     for token in tokens:
         auth.revoke_session(token)
     await sso.mark_revoked(tokens)
+
+# Node sign-in (tsk-4j6xcg): paired worker nodes vouch for their logged-in
+# person. Mounted on this router so it shares the no-CSRF, HMAC-gated posture.
+from tinyagentos.routes.cluster_sso_node import router as _node_router  # noqa: E402
+
+router.include_router(_node_router)

@@ -201,6 +201,9 @@ def wire_cluster_sso(app: Any, data_dir: Path) -> Any:
     store = ClusterSsoStore(data_dir / "cluster_sso.db")
     app.state.sso = store
     install_logout_signout(app)
+    from tinyagentos.routes.cluster_sso_node import install_node_revoke_hook
+
+    install_node_revoke_hook(app)
     return store
 
 
