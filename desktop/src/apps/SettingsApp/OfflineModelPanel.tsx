@@ -127,8 +127,7 @@ export function OfflineModelPanel() {
     );
   }
 
-  // Only an explicit false from a licensed model blocks the switch; a build
-  // that reports no licence information keeps the old behaviour.
+  // Block the switch whenever a licensed model has not been explicitly accepted.
   const needsLicence = !!data.licence && data.licence_accepted !== true;
 
   return (

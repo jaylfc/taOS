@@ -16,7 +16,7 @@ HELPER_PATH = Path(os.getenv("TAOS_LLM_HELPER", "/usr/local/sbin/taos-llm"))
 METADATA_PATH = Path("/usr/share/taos/models/lfm3-1.7b.json")
 PREF_NAMESPACE = "offline_model"
 # The helper's own rule for --by; refusing here means a bad name never reaches it.
-ACCOUNT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+ACCOUNT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 router = APIRouter()
 
