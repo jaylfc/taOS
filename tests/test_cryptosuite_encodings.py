@@ -30,7 +30,7 @@ def _refused(code, fn, *a):
 
 
 def test_ed25519_strictness():
-    m = cs()
+    cs()
     k = ed_key()
     pub = k.public_key().public_bytes_raw()
     sig = k.sign(b"m")
@@ -99,7 +99,7 @@ def _refused_len_or_sig(m, pub, der):
 
 
 def test_mldsa_encodings():
-    m = cs()
+    cs()
     k = mldsa_key()
     pub = k.public_key().public_bytes_raw()
     _algs().verify_raw("ml-dsa-65", pub, k.sign(b"m"), b"m")
