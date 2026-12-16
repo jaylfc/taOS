@@ -10,7 +10,7 @@ import pytest_asyncio
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.gpu_queue_fakes import COMFY, GPU0, PNG, STRATA, World, install
+from helpers.gpu_queue_fakes import COMFY, GPU0, PNG, STRATA, World, install
 from tinyagentos.chat.message_store import ChatMessageStore
 from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
 from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
