@@ -72,7 +72,7 @@ async def test_comfy_server_started_before_prompt_and_stopped_before_strata_load
     i_ld = next(i for i, c in enumerate(w.calls) if c[:2] == ("strata", "load"))
     assert any(c[0] == "probe" and c[2] <= 431 + 256 for c in w.calls[i_un:i_ld])
     states = [e["state"] for e in await qs.events(job_id)]
-    for s in ("comfy_starting", "comfy_ready", "comfy_stopping", "comfy_stopped", "vram_returned"):
+    for s in ("engine_starting", "engine_ready", "engine_stopping", "engine_stopped", "vram_returned"):
         assert s in states, states
     assert not w.comfy_running and w.strata == "ready" and w.holder is None
 
@@ -85,11 +85,11 @@ async def test_comfy_ctl_unload_failure_still_reloads_strata_and_notes_it(tmp_pa
     await broker.run_job(job_id)
     job = await qs.get_job(job_id)
     assert job["status"] == "done"
-    assert "comfy-ctl unload failed" in job["error"], job
+    assert "stop failed" in job["error"], job
     assert w.strata == "ready" and w.holder is None
     assert any(c[:2] == ("strata", "load") for c in w.calls)
     states = [e["state"] for e in await qs.events(job_id)]
-    assert "comfy_stop_failed" in states and "reloaded" in states
+    assert "engine_stop_failed" in states and "reloaded" in states
 
 
 @pytest.mark.asyncio

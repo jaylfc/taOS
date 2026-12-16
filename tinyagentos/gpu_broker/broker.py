@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from tinyagentos.gpu_broker.adapters import EngineError
 from tinyagentos.gpu_broker.admission import Cancelled, admit, choose_checkpoint
+from tinyagentos.gpu_broker.bands import default_band
+from tinyagentos.gpu_broker.hub import EventHub
+from tinyagentos.gpu_broker.ledger import DeviceLedger
 from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
 from tinyagentos.gpu_broker.placement_resolve import PlacementRefused
 from tinyagentos.gpu_broker.workflow import default_txt2img
@@ -35,7 +39,7 @@ class BrokerTimings:
     hold_margin_s: float = 300.0
     renew_every_s: float = 60.0
     blocked_poll_s: float = 5.0  # how often a waiting job re-reads placement and the cards when nothing woke it
-    baseline_margin_mb: int = 256  # how far above the pre-job reading the card may sit once ComfyUI stopped
+    baseline_margin_mb: int = 256  # how far above the pre-job reading the card may sit once the image engine stopped
 
 
 def _matches(dev, token: str) -> bool:
@@ -54,13 +58,26 @@ class GpuBroker:
         self._worker: asyncio.Task | None = None
         self._jobs: set[asyncio.Task] = set()
         self._wake = asyncio.Event()
+        self.ledger = DeviceLedger()  # holders, reserved MiB and engine states per card
+        self.hub = EventHub()  # live fan-out to /api/gpu/stream
+        self.live: set[str] = set()  # jobs whose admission is running in this process
+        self.qcfg = None  # QueueConfig, loaded from the store on first use (queue_config.load)
+
+    def label_for(self, engine: str | None) -> str:
+        """The engine's display name from the registry (falls back to its name)."""
+        a = self.adapters.get(engine or "")
+        return a.spec.display_label if a is not None else (engine or "")
 
     # -- intake ---------------------------------------------------------
     async def submit(self, *, prompt: str, size: str, chat_ref: str | None, agent: str | None = None,
-                     user_id: str | None = None, app: str | None = None) -> str:
+                     user_id: str | None = None, app: str | None = None, band: int | None = None) -> str:
+        """Queue an image job. ``band`` is already checked by the caller (band 0 only for a live person)."""
+        if band is None:
+            band = default_band(live_person=False, agent=agent, chat_ref=chat_ref)
         job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
-                                             user_id=user_id, engine=self.image_engine, app=app)
-        await self._event(job_id, "queued", {"engine": self.image_engine})
+                                             user_id=user_id, engine=self.image_engine, app=app, band=band)
+        await self._event(job_id, "queued", {"engine": self.image_engine, "band": band})
+        self.live.add(job_id)  # only once a worker will pick it up: a live job holds the line
         self._queue.put_nowait(job_id)
         return job_id
 
@@ -104,8 +121,12 @@ class GpuBroker:
         """Cancel a queued or blocked job. False when it already started (or is finished)."""
         if not await self.store.cancel_job(job_id):
             return False
+        await self.store.update_job(job_id, finished_at=time.time())
         await self._event(job_id, "cancelled", {})
+        self.ledger.wanting.pop(job_id, None)  # it no longer holds anyone back
+        self.ledger.aging.pop(job_id, None)
         self.notify_placement_changed()
+        self.hub.publish("reordered")  # open streams get the new positions at once
         return True
 
     # -- helpers --------------------------------------------------------
@@ -114,14 +135,24 @@ class GpuBroker:
         if not devs:
             return None
         return [{"uuid": d.uuid, "index": d.index, "total_mb": d.total_mb, "used_mb": d.used_mb,
-                 "free_mb": d.free_mb} for d in devs]
+                 "free_mb": d.free_mb, "reserved_mb": self.ledger.reserved.get(d.uuid, 0)} for d in devs]
 
-    async def _event(self, job_id: str, state: str, detail: dict | None = None) -> None:
+    async def _event(self, job_id: str, state: str, detail: dict | None = None) -> dict:
+        """Record one decision or step (with per-card samples) and send it to open streams.
+        The card the job holds or waits for and the engine's display label are added to the detail."""
+        detail = dict(detail or {})
+        card = self.ledger.card_of(job_id) if job_id else None
+        if card and "device" not in detail:
+            detail["device"] = card
+        if detail.get("engine") and "label" not in detail:
+            detail["label"] = self.label_for(detail["engine"])
         try:
             vram = await self._sample()
         except Exception:  # noqa: BLE001 - an unreadable probe is recorded as unknown (null), not zero
             vram = None
-        await self.store.add_event(job_id, state, detail, vram)
+        row = await self.store.add_event(job_id, state, detail, vram)
+        self.hub.publish("event", row)
+        return row
 
     async def _status(self, job_id: str, status: str, **kw) -> None:
         await self.store.update_job(job_id, status=status, **kw)
@@ -155,7 +186,8 @@ class GpuBroker:
         job = await self.store.get_job(job_id)
         if job["status"] == "cancelled":
             return
-        comfy = self.adapters[self.image_engine]
+        # the engine the job was queued for, even if the default changed while it waited
+        comfy = self.adapters.get(job.get("engine") or "") or self.adapters[self.image_engine]
         unloaded: list = []
         renewers: dict = {}
         sw = SwapState()
@@ -166,13 +198,22 @@ class GpuBroker:
             async def _fetch_checkpoints():
                 found = await comfy.checkpoints()
                 if not found:
-                    raise JobError("no image model installed in ComfyUI")
+                    raise JobError(f"no image model installed in {self.label_for(comfy.name)}")
                 return found
 
             # An unmanaged server's checkpoints are fetched inside admit only after engine/app placement passes.
             checkpoints = None
             fetch = _fetch_checkpoints if comfy.ctl is None else None
-            dev, blockers, model = await admit(self, job, comfy, checkpoints, fetch)  # returns with the card locked
+            try:
+                dev, blockers, model = await admit(self, job, comfy, checkpoints, fetch)  # returns with the card locked
+            finally:
+                self.live.discard(job_id)
+                self.ledger.wanting.pop(job_id, None)
+                self.ledger.aging.pop(job_id, None)
+                self.hub.publish("reordered")  # admitted, refused or cancelled: the line behind it moves
+            self.ledger.hold(dev.uuid, job_id)
+            self.notify_placement_changed()  # the jobs behind it move up a place
+            await self.store.update_job(job_id, device=dev.uuid, started_at=time.time())
             if model:
                 checkpoints = [model]
             try:
@@ -181,6 +222,7 @@ class GpuBroker:
                 try:
                     error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
                 finally:
+                    self.ledger.release(dev.uuid, job_id)
                     self.lock_for(dev.uuid).release()
                     self.notify_placement_changed()
         except Cancelled:
@@ -200,12 +242,15 @@ class GpuBroker:
         est = await comfy.estimate(job)
         need_mb = await comfy.memory_needed(job)
         hold_s = int(est.load_s + est.run_s + self.t.hold_margin_s)
+        self.ledger.reserve(dev.uuid, need_mb)
         for b in blockers:
             st = await b.status()
             if st.get("state") in ("unloaded", "failed"):
                 continue
             await self._status(job_id, "unloading")
-            await self._event(job_id, "unloading", {"engine": b.name, "holder": job_id})
+            self.ledger.engine(b.name, "held", job_id)
+            await self._event(job_id, "unloading", {"engine": b.name, "holder": job_id, "reserved_mb": need_mb,
+                                                     "eta_s": round(est.load_s + est.run_s)})
             await b.unload(holder=job_id, reason=f"image job {job_id}", max_hold_s=hold_s,
                            eta_s=est.load_s + est.run_s)
             unloaded.append(b)
@@ -218,13 +263,14 @@ class GpuBroker:
             await start_comfy(self, job_id, comfy, dev, sw)
             checkpoints = await comfy.checkpoints()
             if not checkpoints:
-                raise JobError("no image model installed in ComfyUI")
+                raise JobError(f"no image model installed in {self.label_for(comfy.name)}")
         checkpoint = await choose_checkpoint(self, job, comfy, dev, checkpoints)
-        await self._status(job_id, "running")
+        self.ledger.unreserve(dev.uuid)
+        await self.store.update_job(job_id, status="running", model=checkpoint)
         await self._event(job_id, "running", {"engine": comfy.name, "checkpoint": checkpoint})
         result = await comfy.run(default_txt2img(job["prompt"], checkpoint, job["size"]))
         if result is None:
-            raise JobError("ComfyUI did not return an image (see controller log)")
+            raise JobError(f"{self.label_for(comfy.name)} did not return an image (see controller log)")
         return result.image_bytes
 
     async def _give_back(self, job_id, comfy, unloaded, renewers, sw) -> str | None:
@@ -238,26 +284,29 @@ class GpuBroker:
             fr = await comfy.free(self.t.free_timeout_s)
             await self._event(job_id, "freeing", {"confirmed": fr.confirmed})
             if not fr.confirmed:
-                note = "ComfyUI free was not confirmed; reloading anyway"
+                note = f"{self.label_for(comfy.name)} free was not confirmed; reloading anyway"
         for t in renewers.values():
             t.cancel()
         for b in unloaded:
             await self._status(job_id, "reloading")
+            self.ledger.engine(b.name, "loading", job_id)
             await self._event(job_id, "reloading", {"engine": b.name})
             try:
                 await b.load(holder=job_id)
                 ok = await b.wait_ready(self.t.ready_timeout_s)
             except EngineError as exc:
-                ok, note = False, f"{b.name} reload failed: {exc}"
+                ok, note = False, f"{self.label_for(b.name)} reload failed: {exc}"
             if ok:
+                self.ledger.engine(b.name, "ready")
                 await self._event(job_id, "reloaded", {"engine": b.name})
             else:
-                note = note or f"{b.name} not ready after reload"
+                self.ledger.engine(b.name, "failed")
+                note = note or f"{self.label_for(b.name)} not ready after reload"
                 await self._event(job_id, "reload_failed", {"engine": b.name, "error": note})
         return note
 
     async def _fail(self, job_id: str, error: str) -> None:
-        await self._status(job_id, "failed", error=error)
+        await self._status(job_id, "failed", error=error, finished_at=time.time())
         await self._event(job_id, "failed", {"error": error})
 
     async def _finish(self, job: dict, image: bytes | None, note: str | None) -> None:
@@ -275,5 +324,5 @@ class GpuBroker:
                 note = f"{note}; " if note else ""
                 note += f"posting to chat failed: {exc}"
                 await self._event(job_id, "post_failed", {"error": str(exc)})
-        await self._status(job_id, "done", error=note)
+        await self._status(job_id, "done", error=note, finished_at=time.time())
         await self._event(job_id, "done", {"result_path": str(path)})

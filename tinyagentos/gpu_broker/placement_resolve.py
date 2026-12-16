@@ -11,9 +11,6 @@ from dataclasses import dataclass, field
 
 from tinyagentos.gpu_probe import GpuDevice
 
-ENGINE_LABELS = {"comfyui": "ComfyUI", "strata": "Strata"}
-
-
 class PlacementRefused(RuntimeError):
     """The job can never run under the current placement; the message is the reason."""
 
@@ -25,8 +22,9 @@ class Resolution:
     ram_limit_mib: int | None = None  # the model's cap, if it has one
 
 
-def engine_label(engine: str) -> str:
-    return ENGINE_LABELS.get(engine, engine)
+def engine_label(engine: str, label: str | None = None) -> str:
+    """The name people see: the registry label when there is one, else the engine name."""
+    return label or engine
 
 
 def _names(devs: list[GpuDevice]) -> str:
@@ -35,13 +33,14 @@ def _names(devs: list[GpuDevice]) -> str:
 
 async def resolve(store, devices: list[GpuDevice], *, engine: str, model: str | None = None,
                   app: str | None = None, fixed_card: str | None = None,
-                  need_mb: int | None = None) -> Resolution:
+                  need_mb: int | None = None, label: str | None = None) -> Resolution:
     """Cards allowed for (model, engine, app), with a reason when none is.
 
     ``fixed_card`` is the card an engine that cannot move runs on. ``need_mb``
-    rules out cards too small to ever hold the job.
+    rules out cards too small to ever hold the job. ``label`` is the engine's
+    display name from the registry, used in reasons.
     """
-    label = engine_label(engine)
+    label = engine_label(engine, label)
     engine_pl = await store.get("engine", engine)
     model_pl = await store.get("model", model) if model else None
     app_pl = await store.get("app", app) if app else None

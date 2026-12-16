@@ -3532,6 +3532,23 @@ Which cards an app, engine or model may use is stored per subject. The GPU queue
 
 CLI: `taosctl gpu placement list|get|set|clear --kind app|engine|model`. A job whose placement allows no present card fails at once with a `blocked` event whose `reason` is plain text; a job whose cards are only busy waits with status `blocked` and is re-checked when placement changes or a card frees up.
 
+### Queue jobs, cards and settings (`/api/gpu/jobs`, `/api/gpu/devices`, `/api/gpu/stream`, `/api/gpu/queue/config`)
+
+One API for every face (the taOStask app, `taosctl`, agents), authorised as the caller. All 404 unless `TAOS_GPU_QUEUE=on`, 503 when no engines are configured.
+
+| Method | Path | Who | What |
+| --- | --- | --- | --- |
+| GET | `/api/gpu/jobs[?state=queued,blocked&limit=50&include_history=true]` | signed-in user | Your jobs (an admin sees all): `status`, `band`, `aged`, `priority`, `position`, `device`, `engine`, `model`, `requester`, `mine`, timings |
+| GET | `/api/gpu/jobs/{id}` | job owner or admin | One job with its `events` |
+| DELETE | `/api/gpu/jobs/{id}` | job owner or admin | Cancel a queued or blocked job; 409 once it started |
+| POST | `/api/gpu/jobs/{id}/bump` | job owner or admin | Body `{"band": 1-4}` and/or `{"priority": -1}` (lower runs first); 409 once started. Band 0 only for the job's own person in a live session (403 for agents, host tokens, admins on others' jobs) |
+| GET | `/api/gpu/devices` | signed-in user | Every card: memory, `reserved_mb` (held for the task moving in), `holder_job_id`, `resident` engines; `probe_available: false` when no card could be read |
+| GET | `/api/gpu/stream` | signed-in user | SSE: `devices`, `event` (queue-event rows, `id:` set), `job`, `config` frames; only your own jobs unless admin |
+| GET | `/api/gpu/queue/config` | signed-in user | `aging_after_s`, `aging_after_maintenance_s`, `max_wait_s`, `bundle_max_jobs`, `bundle_max_s`, `baseline_margin_mb`, `gpu_image_engine`, `image_engines` |
+| PUT | `/api/gpu/queue/config` | admin | Change any of those (except `image_engines`); applied at once, kept across restarts |
+
+Order: band (0 live person, 1 watched, 2 app, 3 agent background, 4 maintenance), then priority, then people take turns, then arrival. Waiting jobs move up a band every `aging_after_s` (band 4: `aging_after_maintenance_s`), never into band 0; past `max_wait_s` a job goes ahead of all but band 0. Engine lifecycle events are `engine_starting|ready|stopping|stopped|stop_failed` with `detail.engine` and `detail.label` (the registry label; set `label:` on a `gpu_engines` entry). Every bump, aging step and settings change writes an event. CLI: `taosctl gpu jobs|bump|devices|config get|set`.
+
 ## Offline model licence acceptance (tsk-t2n6na)
 
 `POST /api/system/offline-model/accept-licence` records a person's acceptance of
