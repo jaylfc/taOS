@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "kind": "container-desktop-app",
+  "id": "comfyui-desktop",
+  "name": "ComfyUI",
+  "version": "1.2.5",
+  "description": "ComfyUI's official desktop app for making images and video with node graphs. It runs in the Image generation group, uses your NVIDIA card for CUDA, and sets up its own Python and ComfyUI server the first time it opens (this downloads a few gigabytes).",
+  "publisher": "Comfy Org",
+  "homepage": "https://www.comfy.org/",
+  "package": "comfyui-desktop-2",
+  "licence": {"name": "AGPL-3.0-or-later", "url": "https://www.gnu.org/licenses/agpl-3.0.html", "accept": "required"},
+  "terms": {
+    "note": "Free software under the GNU Affero General Public License, version 3 or later (Comfy Org also offers it under a commercial licence, which this install does not use). taOS downloads the official package from Comfy Org when you install it. On first launch the app downloads its own Python environment, PyTorch and models from the internet, so it needs the network. The icon shown here is a generic taOS icon.",
+    "url": "https://github.com/Comfy-Org/Comfy-Desktop"
+  },
+  "icon": {"glyph": "app"},
+  "categories": ["Graphics", "AudioVideo"],
+  "arch": ["amd64"],
+  "default_group": {"name": "image-gen", "display_name": "Image generation"},
+  "recipe": [
+    {"op": "download-deb", "url": "https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.2.5-build-2612089j3jd34zh-amd64.deb", "sha256": "f67a148645e2ca9108ffd9a5888d00af99b82ec0ae8d22ebde11df8fc469336c", "package": "comfyui-desktop-2"},
+    {"op": "remove-apt-source", "name": "comfyui-desktop-2"}
+  ],
+  "binary": "/usr/bin/comfyui-desktop-2",
+  "launch": {
+    "argv": ["/usr/bin/comfyui-desktop-2", "--ozone-platform=wayland", "--password-store=basic", "--class=comfyui-desktop-2"],
+    "env": {}
+  },
+  "window": {"app_id": "comfyui-desktop-2"},
+  "mime_types": ["x-scheme-handler/comfy"],
+  "grants": {"network": true, "gpu": true, "gpu-compute": true, "documents": true, "downloads": true}
+}

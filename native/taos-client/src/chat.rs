@@ -395,7 +395,7 @@ impl Client {
     pub fn chat_stream(&self, opts: SseOptions) -> ChatStream {
         let (tx, rx) = mpsc::channel(256);
         let client = self.clone();
-        let hub = hub_for(client.base_url());
+        let hub = hub_for(&client.base_url());
         let task = tokio::spawn(run_socket(client, hub, opts, tx));
         ChatStream { rx, task }
     }
@@ -532,7 +532,7 @@ impl Chat {
     /// Replace the set of channels the socket is joined to. Takes effect on the
     /// live socket at once and is re-applied after every reconnect.
     pub fn set_joined<I: IntoIterator<Item = String>>(&self, channels: I) {
-        let hub = hub_for(self.client.base_url());
+        let hub = hub_for(&self.client.base_url());
         *lock(&hub.joined) = channels.into_iter().collect();
         hub.wake.notify_one();
     }
@@ -840,7 +840,7 @@ const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 impl Socket {
     async fn connect(client: &Client) -> Result<Self> {
-        let url = url::Url::parse(client.base_url())
+        let url = url::Url::parse(&client.base_url())
             .map_err(|e| Error::InvalidInput(format!("base url: {e}")))?;
         if url.scheme() != "http" {
             return Err(Error::Unsupported(

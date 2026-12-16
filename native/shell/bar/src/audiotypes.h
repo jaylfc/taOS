@@ -2,6 +2,7 @@
 #pragma once
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 // Plain data describing what the sound server reports. No libpulse types, so the
@@ -23,11 +24,19 @@ struct AudioProfile {
     bool available = true;
 };
 
+struct AudioCardPort {
+    QString name, description;
+    Avail available = Avail::Unknown;
+    bool output = true;
+    QStringList profiles;
+};
+
 struct AudioCard {
     quint32 index = kNoIndex;
     QString name, description, bus, formFactor, activeProfile, vendor, product;
     bool bluetooth = false;
     QList<AudioProfile> profiles;
+    QList<AudioCardPort> ports;
 };
 
 struct AudioDevice {

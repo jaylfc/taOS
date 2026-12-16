@@ -105,14 +105,18 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
         const bool bottom = m_theme->dockEdge() != QLatin1String("top");
         const int tray = m_theme->topBar() ? 0 : m_theme->trayWidth();
         if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
             w->setScreen(s);
+#endif
             w->setLayer(LayerShellQt::Window::LayerTop);
             w->setScope(QStringLiteral("taos-taskbar"));   // its own scope: the dock's layer effects (corner radius, blur) do not touch it
             w->setAnchors(LayerShellQt::Window::Anchors((bottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
                                                         | LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight));
             w->setMargins(QMargins(0, 0, tray, 0));
             w->setExclusiveZone(r.height());
+#ifdef TAOS_LSQ_NEW_WINDOW_API
             w->setDesiredSize(QSize(0, r.height()));
+#endif
             w->setKeyboardInteractivity(m_c->keyboardActive() ? LayerShellQt::Window::KeyboardInteractivityExclusive
                                                               : LayerShellQt::Window::KeyboardInteractivityNone);
         }
@@ -126,7 +130,9 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
     const QSize size = hidden ? l.hiddenSurface : l.surface;
     const int margin = hidden ? 0 : l.margin;
     if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setScreen(s);
+#endif
         w->setLayer(LayerShellQt::Window::LayerTop);
         w->setScope(QStringLiteral("taos-dock"));
         LayerShellQt::Window::Anchors a;
@@ -136,7 +142,9 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
         w->setAnchors(a);
         w->setMargins(l.anchorBottom ? QMargins(0, 0, 0, margin) : l.anchorLeft ? QMargins(margin, 0, 0, 0) : QMargins(0, 0, margin, 0));
         w->setExclusiveZone(l.exclusiveZone);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setDesiredSize(size);
+#endif
         // Only Super+D takes the keyboard (until Escape); otherwise the dock never steals focus.
         w->setKeyboardInteractivity(m_c->keyboardActive() ? LayerShellQt::Window::KeyboardInteractivityExclusive
                                                           : LayerShellQt::Window::KeyboardInteractivityNone);
@@ -184,7 +192,9 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
     }
     v->create();
     if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setScreen(s);
+#endif
         w->setLayer(LayerShellQt::Window::LayerOverlay);
         w->setScope(QStringLiteral("taos-dock-menu"));
         w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorBottom
@@ -241,13 +251,17 @@ void DockManager::showTip(const QString &text, qreal x, qreal y) {
     v->resize(ts);
     v->create();
     if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setScreen(s);
+#endif
         w->setLayer(LayerShellQt::Window::LayerOverlay);
         w->setScope(QStringLiteral("taos-dock-tip"));
         w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
         w->setMargins(QMargins(p.x(), p.y(), 0, 0));
         w->setExclusiveZone(-1);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setDesiredSize(ts);
+#endif
         w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
     }
     v->show();

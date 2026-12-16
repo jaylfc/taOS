@@ -164,6 +164,66 @@ bool Client::hasCredentials() const
     return d->handle && taos_has_credentials(d->handle) != 0;
 }
 
+QString Client::baseUrl() const
+{
+    if (!d->handle)
+        return m_options.baseUrl.toString();
+    char *s = taos_base_url(d->handle);
+    if (!s)
+        return m_options.baseUrl.toString();
+    const QString out = QString::fromUtf8(s);
+    taos_string_free(s);
+    return out;
+}
+
+bool Client::setBaseUrl(const QString &url, QString *errorText)
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    const QUrl target(url);
+    if (!target.isValid() || (target.scheme() != QLatin1StringView("http")
+                              && target.scheme() != QLatin1StringView("https"))) {
+        if (errorText)
+            *errorText = tr("The controller address must be http:// or https://");
+        return false;
+    }
+    if (!d->handle) {
+        if (errorText)
+            *errorText = tr("The connection to the controller is closed");
+        return false;
+    }
+    // Normalise the way the transport stores it: no trailing slash.
+    QUrl norm = target;
+    QString path = norm.path();
+    while (path.endsWith(QLatin1Char('/')))
+        path.chop(1);
+    norm.setPath(path);
+    const QByteArray u = norm.toString().toUtf8();
+    const int rc = taos_set_base_url(d->handle, u.constData());
+    if (rc != TAOS_OK) {
+        if (errorText)
+            *errorText = tr("The controller address was refused (%1)").arg(rc);
+        return false;
+    }
+    m_options.baseUrl = norm;
+
+    // Pending requests belong to the old controller: finish them as cancelled.
+    const QList<Reply *> pending = d->replies.values();
+    d->replies.clear();
+    for (Reply *r : std::as_const(pending))
+        r->finish(Result{QJsonValue(), Error(Error::Cancelled, QString())});
+
+    // Open streams are re-opened on the new controller (their ids die with the
+    // old connection; reopen() resets them to Idle and restarts).
+    const QList<EventStream *> streams = d->allStreams;
+    for (EventStream *s : std::as_const(streams))
+        s->reopen();
+
+    setConnectionState(Unknown);
+    m_unauthNotified = false;
+    emit baseUrlChanged();
+    return true;
+}
+
 Reply *Client::call(const QString &op, const QJsonObject &args)
 {
     Q_ASSERT(QThread::currentThread() == thread());
@@ -415,6 +475,13 @@ bool Client::restoreSession(const QByteArray &savedSession, QString *errorText)
         r->finish(Result{QJsonValue(), Error(Error::Cancelled, QString())});
     m_unauthNotified = false;
     emit credentialsChanged();
+    // A saved session carries the controller it was signed in to: keep
+    // options() truthful and tell the world when the controller moved.
+    const QString restored = baseUrl();
+    if (restored != m_options.baseUrl.toString()) {
+        m_options.baseUrl = QUrl(restored);
+        emit baseUrlChanged();
+    }
     for (EventStream *s : streams)
         s->reopen();
     return true;

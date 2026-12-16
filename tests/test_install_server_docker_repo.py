@@ -82,11 +82,20 @@ sudo() {
 lsb_release() { echo "trixie"; }
 
 # `dpkg -l` output the fallback greps for ^ii to decide what to remove.
+# With DOCKER_BUILDX=1 the host also carries Debian's docker-buildx -- on
+# trixie `docker.io` -> `docker-cli` -> `Recommends: docker-buildx`, and
+# Debian's docker-buildx owns /usr/libexec/docker/cli-plugins/docker-buildx,
+# the SAME path Docker's docker-buildx-plugin installs (VM run 4, lead msg
+# 10096 item 2: dpkg "trying to overwrite ... which is also in package
+# docker-buildx", rollback, "Docker Compose v2 is unavailable").
 dpkg() {
     [[ "$DISTRO_PKGS" == "1" ]] || return 0
     printf 'ii  docker.io   20.10.25  amd64  Linux container runtime\n'
     printf 'ii  containerd  1.6.20    amd64  daemon to control runC\n'
     printf 'ii  runc        1.1.5     amd64  Open Container runtime\n'
+    if [[ "${DOCKER_BUILDX:-0}" == "1" ]]; then
+        printf 'ii  docker-buildx  0.13.1+ds1-2  amd64  Docker CLI plugin for extended build capabilities\n'
+    fi
 }
 
 curl() {
@@ -208,12 +217,14 @@ def _run_fallback(
     update_rc: int,
     install_rc: int,
     distro_pkgs: bool = False,
+    docker_buildx: bool = False,
 ):
     """Run the real fallback against a fake apt root.
 
     Returns (rc, keyring, list, stderr, apt_log). `keyring` / `list` are the
     files' contents afterwards, or None if absent; `apt_log` is one line per
-    apt-get invocation, in order.
+    apt-get invocation, in order. `docker_buildx=True` makes the fake host
+    carry Debian's docker-buildx alongside the distro trio (the trixie shape).
     """
     fake = tmp_path / "fakeroot"
     keyrings = fake / "etc/apt/keyrings"
@@ -245,6 +256,7 @@ def _run_fallback(
         "DOCKER_FP": DOCKER_FP,
         "APT_LOG": str(apt_log),
         "DISTRO_PKGS": "1" if distro_pkgs else "0",
+        "DOCKER_BUILDX": "1" if docker_buildx else "0",
         "APT_UPDATE_RC": str(update_rc),
         "APT_INSTALL_RC": str(install_rc),
     })
@@ -391,4 +403,67 @@ class TestDistroPackageRollback:
         )
         assert not [ln for ln in self._installs(apt) if "docker.io" in ln], (
             f"nothing was removed, so nothing should be reinstalled; apt={apt}"
+        )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bash-only test")
+class TestTrixieBuildxOverwrite:
+    """Debian's docker-buildx must be removed before docker-ce (VM run 4, msg 10096).
+
+    On trixie the Docker step installs docker.io, whose docker-cli Recommends
+    docker-buildx; Debian's docker-buildx owns
+    /usr/libexec/docker/cli-plugins/docker-buildx, the SAME path Docker's
+    docker-buildx-plugin installs. The old removal list (docker.io containerd
+    runc) left docker-buildx in place, so apt hit "trying to overwrite ...
+    which is also in package docker-buildx", rolled back, and ended with
+    "Docker Compose v2 is unavailable" + an unreachable daemon. The fallback
+    must remove docker-buildx too (and put it back on the failure paths).
+    """
+
+    @staticmethod
+    def _removals(apt_log):
+        return [ln for ln in apt_log if " remove " in f" {ln} "]
+
+    def test_distro_buildx_removed_before_docker_ce(self, tmp_path):
+        """A trixie host's docker-buildx is removed alongside the distro trio."""
+        rc, _k, _l, stderr, apt = _run_fallback(
+            tmp_path, preexisting=False, update_rc=0, install_rc=0,
+            distro_pkgs=True, docker_buildx=True,
+        )
+        assert rc == 0, f"fallback should succeed; stderr={stderr}"
+        removals = self._removals(apt)
+        assert any("docker-buildx" in ln for ln in removals), (
+            "Debian's docker-buildx was not removed before installing docker-ce; "
+            f"docker-buildx-plugin would overwrite its file and dpkg would roll "
+            f"back. removals={removals}"
+        )
+        # the docker-ce install (with docker-buildx-plugin) must come AFTER the removal
+        assert next(i for i, ln in enumerate(apt) if "docker-buildx" in ln and " remove " in f" {ln} ") < next(
+            i for i, ln in enumerate(apt) if "docker-ce" in ln and " install " in f" {ln} "
+        ), f"buildx removal did not precede the docker-ce install; apt={apt}"
+
+    def test_distro_buildx_reinstalled_when_docker_ce_fails(self, tmp_path):
+        """A failed fallback puts docker-buildx back with the rest of the trio."""
+        rc, _k, _l, stderr, apt = _run_fallback(
+            tmp_path, preexisting=False, update_rc=0, install_rc=1,
+            distro_pkgs=True, docker_buildx=True,
+        )
+        assert rc == 1, f"fallback should report failure; stderr={stderr}"
+        installs = [ln for ln in apt if " install " in f" {ln} "]
+        restored = [ln for ln in installs if "docker-buildx" in ln and "docker-ce" not in ln]
+        assert restored, (
+            "docker-buildx was removed but never reinstalled after the docker-ce "
+            f"install failed -- the host loses buildx. installs={installs}"
+        )
+
+    def test_no_buildx_removal_when_host_has_none(self, tmp_path):
+        """A host without Debian's docker-buildx: the removal list stays the trio."""
+        rc, _k, _l, stderr, apt = _run_fallback(
+            tmp_path, preexisting=False, update_rc=0, install_rc=0,
+            distro_pkgs=True, docker_buildx=False,
+        )
+        assert rc == 0, f"fallback should succeed; stderr={stderr}"
+        removals = self._removals(apt)
+        assert removals and not any("docker-buildx" in ln for ln in removals), (
+            f"no docker-buildx on the host, so it must not be removed; removals={removals}"
         )

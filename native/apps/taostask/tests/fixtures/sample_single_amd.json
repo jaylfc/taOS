@@ -1,0 +1,154 @@
+{
+  "scenario": "amd",
+  "label": "Single AMD card",
+  "devices": [
+    {
+      "uuid": "GPU-AMD-7900XTX-01",
+      "index": 0,
+      "name": "AMD Radeon RX 7900 XTX",
+      "total_mb": 24576,
+      "used_mb": 14800,
+      "free_mb": 9776,
+      "temperature_c": 58,
+      "power_w": 165,
+      "power_limit_w": 355,
+      "resident": [
+        {
+          "engine": "local-llm",
+          "label": "Local Chat",
+          "model": "Mistral 24B",
+          "vram_mb": 14800,
+          "state": "ready",
+          "exclusive": false
+        }
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "job_amd_001",
+      "kind": "image",
+      "status": "queued",
+      "title": "mountain cabin in autumn rain",
+      "prompt": "mountain cabin in autumn rain, warm lantern glow",
+      "size": "1024x1024",
+      "band": 1,
+      "priority": 0,
+      "position": 1,
+      "device": "GPU-AMD-7900XTX-01",
+      "engine": "image-gen",
+      "model": "flux-schnell",
+      "requester": { "kind": "person", "id": "user_1", "name": "You" },
+      "mine": true,
+      "chat_ref": "chat_amd_1",
+      "created_at": 1765836000.0,
+      "updated_at": 1765836000.0
+    },
+    {
+      "id": "job_amd_002",
+      "kind": "image",
+      "status": "queued",
+      "title": "sketch of a coffee mug",
+      "prompt": "pencil sketch of a ceramic coffee mug",
+      "size": "1024x1024",
+      "band": 3,
+      "priority": 0,
+      "position": 2,
+      "device": "GPU-AMD-7900XTX-01",
+      "engine": "image-gen",
+      "model": "flux-schnell",
+      "requester": { "kind": "agent", "id": "assistant", "name": "Assistant" },
+      "mine": true,
+      "created_at": 1765836008.0,
+      "updated_at": 1765836008.0
+    }
+  ],
+  "placements": [
+    { "kind": "engine", "id": "local-llm", "name": "Local Chat", "gpus": "any", "ram_limit_mib": null },
+    { "kind": "engine", "id": "image-gen", "name": "Image Studio", "gpus": ["GPU-AMD-7900XTX-01"], "ram_limit_mib": null }
+  ],
+  "config": {
+    "aging_after_s": 120,
+    "aging_after_maintenance_s": 600,
+    "max_wait_s": 900,
+    "bundle_max_jobs": 5,
+    "bundle_max_s": 60,
+    "baseline_margin_mb": 512,
+    "gpu_image_engine": "image-gen",
+    "image_engines": ["image-gen"]
+  },
+  "events": [
+    {
+      "id": 7001,
+      "offset_s": 0.0,
+      "ts": 1765836000.0,
+      "job_id": "job_amd_001",
+      "state": "queued",
+      "detail": { "device": "GPU-AMD-7900XTX-01" },
+      "vram": [{ "uuid": "GPU-AMD-7900XTX-01", "index": 0, "total_mb": 24576, "used_mb": 14800, "free_mb": 9776 }]
+    },
+    {
+      "id": 7002,
+      "offset_s": 1.0,
+      "ts": 1765836001.0,
+      "job_id": "job_amd_001",
+      "state": "comfy_starting",
+      "detail": { "engine": "image-gen", "device": "GPU-AMD-7900XTX-01" },
+      "vram": [{ "uuid": "GPU-AMD-7900XTX-01", "index": 0, "total_mb": 24576, "used_mb": 17200, "free_mb": 7376 }]
+    },
+    {
+      "id": 7003,
+      "offset_s": 7.0,
+      "ts": 1765836007.0,
+      "job_id": "job_amd_001",
+      "state": "comfy_ready",
+      "detail": { "engine": "image-gen", "device": "GPU-AMD-7900XTX-01" },
+      "vram": [{ "uuid": "GPU-AMD-7900XTX-01", "index": 0, "total_mb": 24576, "used_mb": 18600, "free_mb": 5976 }]
+    },
+    {
+      "id": 7004,
+      "offset_s": 7.0,
+      "ts": 1765836007.0,
+      "job_id": "job_amd_001",
+      "state": "running",
+      "detail": { "engine": "image-gen", "device": "GPU-AMD-7900XTX-01" },
+      "vram": [{ "uuid": "GPU-AMD-7900XTX-01", "index": 0, "total_mb": 24576, "used_mb": 19400, "free_mb": 5176 }]
+    },
+    {
+      "id": 7005,
+      "offset_s": 13.0,
+      "ts": 1765836013.0,
+      "job_id": "job_amd_001",
+      "state": "freeing",
+      "detail": { "engine": "image-gen", "device": "GPU-AMD-7900XTX-01" },
+      "vram": [{ "uuid": "GPU-AMD-7900XTX-01", "index": 0, "total_mb": 24576, "used_mb": 15900, "free_mb": 8676 }]
+    },
+    {
+      "id": 7006,
+      "offset_s": 15.0,
+      "ts": 1765836015.0,
+      "job_id": "job_amd_001",
+      "state": "vram_returned",
+      "detail": { "device": "GPU-AMD-7900XTX-01" },
+      "vram": [{ "uuid": "GPU-AMD-7900XTX-01", "index": 0, "total_mb": 24576, "used_mb": 14800, "free_mb": 9776 }]
+    },
+    {
+      "id": 7007,
+      "offset_s": 16.0,
+      "ts": 1765836016.0,
+      "job_id": "job_amd_001",
+      "state": "posted",
+      "detail": { "device": "GPU-AMD-7900XTX-01" },
+      "vram": [{ "uuid": "GPU-AMD-7900XTX-01", "index": 0, "total_mb": 24576, "used_mb": 14800, "free_mb": 9776 }]
+    },
+    {
+      "id": 7008,
+      "offset_s": 16.0,
+      "ts": 1765836016.0,
+      "job_id": "job_amd_001",
+      "state": "done",
+      "detail": { "device": "GPU-AMD-7900XTX-01" },
+      "vram": [{ "uuid": "GPU-AMD-7900XTX-01", "index": 0, "total_mb": 24576, "used_mb": 14800, "free_mb": 9776 }]
+    }
+  ]
+}

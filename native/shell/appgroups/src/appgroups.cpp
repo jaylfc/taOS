@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "appgroups.h"
+#include "placement.h"
 #include "callbackbroker.h"
 
 #include <QCoreApplication>
@@ -509,6 +510,23 @@ bool removeDevice(const Engine::Impl *d, const QString &ct, const QString &name,
 }
 
 // One lock per container, for as long as a caller reads the devices and changes them.
+// The live desktop session (XDG_RUNTIME_DIR + WAYLAND_DISPLAY). Defined here so the health check and run() can
+// both find it; the anonymous-namespace helpers below (readSessionRecords etc.) use it too.
+struct Session {
+    QString runtime, display, socket, hash;
+};
+
+bool findSession(Session *s)
+{
+    s->runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    s->display = envOr("WAYLAND_DISPLAY", u"wayland-0"_s);
+    s->socket = s->display.startsWith(u'/') ? s->display : s->runtime + u"/"_s + s->display;
+    if (s->runtime.isEmpty() || !QFileInfo(s->socket).exists())
+        return false;
+    s->hash = QString::fromLatin1(QCryptographicHash::hash(s->socket.toUtf8(), QCryptographicHash::Sha1).toHex().left(8));
+    return true;
+}
+
 struct DeviceLock {
     QLockFile f;
     bool held = false;
@@ -541,13 +559,29 @@ struct AppLock {
     AppLock &operator=(const AppLock &) = delete;
 };
 
-Grants unionGrants(const QString &group, const QString &withApp = {}, const Grants *extra = nullptr)
+// What a group's container is set up with: the union of its apps' grants, plus (not part of a manifest's grants) the
+// CUDA cards its gpu-compute apps asked for and the memory cap. A card request is a PCI address, or empty for "the
+// default card": the probe for that only runs when the devices are applied.
+struct GroupGrants : Grants {
+    QStringList computeRequests;
+    QString memory;
+};
+
+GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const Manifest *extra = nullptr)
 {
-    Grants g;
+    GroupGrants g;
     const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
-    auto merge = [&](const Grants &x) {
+    auto merge = [&](const Manifest &m) {
+        const Grants &x = m.grants;
         g.network |= x.network; g.gpu |= x.gpu; g.audio |= x.audio; g.documents |= x.documents;
-        g.downloads |= x.downloads; g.nesting |= x.nesting;
+        g.downloads |= x.downloads; g.nesting |= x.nesting; g.gpuCompute |= x.gpuCompute;
+        const AppPlacement pl = placementOf(m.id);
+        // no chosen card is a request for the default card (an empty entry)
+        for (const QString &req : pl.gpus.isEmpty() ? QStringList{QString()} : pl.gpus)
+            if (x.gpuCompute && !g.computeRequests.contains(req))
+                g.computeRequests << req;
+        // a placement of "none" lifts the manifest's cap for this app; a group holds the largest cap of its apps
+        g.memory = largerMemory(g.memory, pl.memory == u"none"_s ? QString() : (pl.memory.isEmpty() ? m.limitsMemory : pl.memory));
     };
     for (auto it = apps.begin(); it != apps.end(); ++it) {
         const QJsonObject rec = it.value().toObject();
@@ -556,7 +590,7 @@ Grants unionGrants(const QString &group, const QString &withApp = {}, const Gran
         Manifest m;
         QString e;
         if (parseManifest(QJsonDocument(rec.value(u"manifest"_s).toObject()).toJson(), &m, &e))
-            merge(m.grants);
+            merge(m);
     }
     if (extra)
         merge(*extra);
@@ -567,7 +601,7 @@ QString docsHost() { return hostHome() + u"/Documents for apps"_s; }
 QString downloadsHost() { return hostHome() + u"/Downloads for apps"_s; }
 
 // Make the container's devices match the grants. forceNetwork keeps the NIC while an install needs to download.
-Result applyGrants(const Engine::Impl *d, const QString &ct, const Grants &g, bool forceNetwork)
+Result applyGrants(const Engine::Impl *d, const QString &ct, const GroupGrants &g, bool forceNetwork)
 {
     DeviceLock lock(ct);
     if (!lock.held)
@@ -600,20 +634,90 @@ Result applyGrants(const Engine::Impl *d, const QString &ct, const Grants &g, bo
                         {u"disk"_s, u"source="_s + docsHost(), u"path=/mnt/taos/documents"_s, u"shift=true"_s});
     good = good && want(u"downloads"_s, g.downloads,
                         {u"disk"_s, u"source="_s + downloadsHost(), u"path=/mnt/taos/downloads"_s, u"shift=true"_s});
+    // gpu-compute: one Incus gpu device per chosen CUDA card (by PCI address), separate from the display render node.
+    bool restartNeeded = false;
+    QStringList cards;
+    if (!g.computeRequests.isEmpty()) {
+        for (const QString &req : g.computeRequests) {
+            QString pci = req, why;
+            if (pci.isEmpty() && (pci = defaultComputeCard(&why)).isEmpty())
+                QTextStream(stderr) << "taos-appgroups: " << why << ": the app runs without a CUDA card\n";
+            if (!pci.isEmpty() && !cards.contains(pci))
+                cards << pci;
+        }
+    }
+    const QJsonObject devs = c.value(u"devices"_s).toObject();
+    QStringList wantedNames;
+    for (const QString &pci : cards)
+        wantedNames << computeDeviceName(pci);
+    for (auto it = devs.begin(); good && it != devs.end(); ++it)
+        if (isComputeDeviceName(it.key()) && !wantedNames.contains(it.key()))
+            good = removeDevice(d, ct, it.key(), &err);   // a card that is no longer chosen
+    for (const QString &pci : cards)
+        good = good && want(computeDeviceName(pci), true, {u"gpu"_s, u"pci="_s + pci, u"uid=1000"_s, u"gid=1000"_s});
     if (!good)
         return Result::fail(ExitIncus, u"cannot apply grants to %1: %2"_s.arg(ct, err));
+    // The driver libraries are injected by the container's nvidia.runtime key, which Incus reads when the container starts.
+    const QJsonObject cfg = c.value(u"config"_s).toObject();
+    const bool running = c.value(u"status"_s).toString() == u"Running"_s;
+    if (!cards.isEmpty() && cfg.value(u"nvidia.runtime"_s).toString() != u"true"_s) {
+        if (!d->incusRun({u"config"_s, u"set"_s, ct, u"nvidia.runtime=true"_s}).ok()
+            || !d->incusRun({u"config"_s, u"set"_s, ct, u"nvidia.driver.capabilities=compute,utility"_s}).ok()
+            || !d->incusRun({u"config"_s, u"set"_s, ct, u"user.taos.nvidia_runtime=1"_s}).ok())
+            return Result::fail(ExitIncus, u"cannot set nvidia.runtime on %1"_s.arg(ct));
+        restartNeeded = running;
+    } else if (cards.isEmpty() && cfg.value(u"user.taos.nvidia_runtime"_s).toString() == u"1"_s) {
+        for (const char *k : {"nvidia.runtime", "nvidia.driver.capabilities", "user.taos.nvidia_runtime"})
+            d->incusRun({u"config"_s, u"unset"_s, ct, QString::fromLatin1(k)});
+        restartNeeded = running;
+    }
+    // The memory cap exists only when someone asked for one; a cap this program set is taken off when nobody asks.
+    if (!g.memory.isEmpty() && cfg.value(u"limits.memory"_s).toString() != g.memory) {
+        if (!d->incusRun({u"config"_s, u"set"_s, ct, u"limits.memory="_s + g.memory}).ok()
+            || !d->incusRun({u"config"_s, u"set"_s, ct, u"user.taos.limits_memory=1"_s}).ok())
+            return Result::fail(ExitIncus, u"cannot set the memory limit on %1"_s.arg(ct));
+    } else if (g.memory.isEmpty() && cfg.value(u"user.taos.limits_memory"_s).toString() == u"1"_s) {
+        d->incusRun({u"config"_s, u"unset"_s, ct, u"limits.memory"_s});
+        d->incusRun({u"config"_s, u"unset"_s, ct, u"user.taos.limits_memory"_s});
+    }
     const QString nest = c.value(u"config"_s).toObject().value(u"security.nesting"_s).toString();
     if ((nest == u"true"_s) != g.nesting) {
         if (!d->incusRun({u"config"_s, u"set"_s, ct, u"security.nesting="_s + (g.nesting ? u"true"_s : u"false"_s)}).ok())
             return Result::fail(ExitIncus, u"cannot set nesting on %1"_s.arg(ct));
     }
-    return {};
+    Result done;
+    if (restartNeeded)
+        done.data[u"restart_needed"_s] = true;
+    return done;
+}
+
+// A change to nvidia.runtime takes effect when the container next starts. A group none of whose apps is installed has
+// nothing running, so it is restarted here and the network waited for; otherwise the person is told (never restarted
+// under a running app).
+bool restartIfIdle(Engine::Impl *d, const QString &ct, const QString &group, const QString &exceptApp)
+{
+    const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
+    for (auto it = apps.begin(); it != apps.end(); ++it)
+        if (it.key() != exceptApp && it.value().toObject().value(u"group"_s).toString() == group) {
+            QTextStream(stderr) << "taos-appgroups: the CUDA card is added, but " << ct
+                                << " has other apps; restart the group (all its apps) for the card to appear in them\n";
+            return false;
+        }
+    d->step(u"Restarting the group so the GPU driver is available"_s);
+    if (!d->incusRun({u"restart"_s, ct}, {}, 120000).ok())
+        return false;
+    for (int i = 0; i < 30; ++i) {
+        if (d->exec(ct, {u"getent"_s, u"hosts"_s, u"deb.debian.org"_s}).ok())
+            return true;
+        QThread::sleep(2);
+    }
+    return true;
 }
 
 // The system pieces every group has. An app's removal never takes these out, whatever its recipe lists.
 QStringList basePackages()
 {
-    return {u"ca-certificates"_s, u"curl"_s, u"gnupg"_s, u"xdg-utils"_s, u"libgl1-mesa-dri"_s, u"libegl1"_s, u"libgbm1"_s,
+    return {u"ca-certificates"_s, u"curl"_s, u"gnupg"_s, u"ncurses-term"_s, u"xdg-utils"_s, u"libgl1-mesa-dri"_s, u"libegl1"_s, u"libgbm1"_s,
             u"mesa-vulkan-drivers"_s, u"libegl-mesa0"_s, u"libgl1"_s, u"libglx-mesa0"_s, u"libgles2"_s, u"libdrm2"_s, u"fontconfig"_s, u"fonts-dejavu-core"_s, u"fonts-noto-core"_s, u"libpulse0"_s, u"dbus"_s,
             u"dbus-user-session"_s, u"libwayland-client0"_s, u"libxkbcommon0"_s, u"adwaita-icon-theme"_s};
 }
@@ -831,6 +935,12 @@ Result runStep(Engine::Impl *d, const QString &ct, const Manifest &m, const Step
         }
         d->exec(ct, {u"rm"_s, u"-f"_s, tmp});
         return r.ok() ? Result() : fail(u"unpacking the download failed"_s);
+    }
+    if (s.op == u"remove-apt-source"_s) {
+        const QString name = a.value(u"name"_s).toString();
+        return d->exec(ct, {u"rm"_s, u"-f"_s, u"/etc/apt/sources.list.d/"_s + name + u".sources"_s,
+                            u"/etc/apt/apt.conf.d/52"_s + name + u"-unattended-upgrades"_s}, log).ok()
+                   ? Result() : fail(u"could not remove the publisher's own apt source"_s);
     }
     if (s.op == u"symlink"_s)
         return d->exec(ct, {u"ln"_s, u"-sfn"_s, a.value(u"target"_s).toString(), a.value(u"link"_s).toString()}, log).ok()
@@ -1096,8 +1206,13 @@ Result Engine::runRecipe(const Manifest &m, const QString &group, bool *created)
     const QString ct = containerFor(group);
     d->step(u"Setting up access for %1"_s.arg(m.name));
     // Downloads need the network whether or not the finished app does.
-    if (Result r = applyGrants(d, ct, unionGrants(group, m.id, &m.grants), true); !r.ok)
-        return r;
+    {
+        const Result r = applyGrants(d, ct, unionGrants(group, m.id, &m), true);
+        if (!r.ok)
+            return r;
+        if (r.data.value(u"restart_needed"_s).toBool() && !restartIfIdle(d, ct, group, m.id))
+            QTextStream(stderr) << "taos-appgroups: " << m.name << " will not see the CUDA card until the group is restarted\n";
+    }
     const QString log = dataRoot() + u"/logs/install-"_s + m.id + u".log"_s;
     QDir().mkpath(QFileInfo(log).absolutePath());
     QFile::remove(log);
@@ -1122,7 +1237,7 @@ Result Engine::runRecipe(const Manifest &m, const QString &group, bool *created)
     return {};
 }
 
-Result Engine::install(const QString &appId, const QString &group, const Progress &p, const InstallOptions &opt)
+Result Engine::install(const QString &appId, const QString &groupIn, const Progress &p, const InstallOptions &opt)
 {
     d->prog = p;
     d->stepN = 0;
@@ -1130,6 +1245,9 @@ Result Engine::install(const QString &appId, const QString &group, const Progres
     QString err;
     if (!findManifest(*this, appId, &m, &err))
         return Result::fail(err.startsWith(u"no app"_s) ? ExitNotFound : ExitRefused, err);
+    QString group = groupIn;
+    if (opt.useSuggestedGroup && !m.defaultGroup.isEmpty())
+        group = m.defaultGroup;   // no --target given: the app's own suggestion (the Store shows it as the preselected group)
     if (!validGroupName(group))
         return Result::fail(ExitUsage, u"bad group name"_s);
     const QString arch = QSysInfo::currentCpuArchitecture() == u"x86_64"_s ? u"amd64"_s : u"arm64"_s;
@@ -1165,8 +1283,16 @@ Result Engine::install(const QString &appId, const QString &group, const Progres
         d->containerInfo(containerFor(group), &exists, &ok);
         if (!ok)
             return Result::fail(ExitIncus, u"cannot talk to incus"_s);
-        if (!exists)
+        if (!exists && opt.useSuggestedGroup && group == m.defaultGroup) {
+            // the group this app suggests is made on first use (the licence gate above has already passed)
+            if (Result made = groupCreate(group, p, m.defaultGroupDisplay); !made.ok)
+                return made;
+            d->prog = p;
+            d->stepN = 0;
+            d->stepOf = 2 + int(m.recipe.size()) + 2;
+        } else if (!exists) {
             return Result::fail(ExitNotFound, u"there is no app group called %1 (create it with: taos-appgroups group create %1)"_s.arg(group));
+        }
     }
     if (Result r = runRecipe(m, group, &created); !r.ok)
         return r;
@@ -1248,6 +1374,101 @@ Result Engine::remove(const QString &appId, bool purgeData, const Progress &p)
     Result r;
     r.data[u"id"_s] = appId;
     r.data[u"data_kept"_s] = !purgeData;
+    return r;
+}
+
+// ------------------------------------------------------------------ placement
+
+namespace {
+
+QJsonObject placementJson(const QString &id, const AppPlacement &p)
+{
+    return QJsonObject{{u"id"_s, id}, {u"gpus"_s, QJsonArray::fromStringList(p.gpus)}, {u"memory"_s, p.memory}};
+}
+
+} // namespace
+
+Result Engine::placementSet(const QString &appId, const QStringList &gpus, const QString &memory)
+{
+    Manifest m;
+    QString err;
+    if (!findManifest(*this, appId, &m, &err))
+        return Result::fail(err.startsWith(u"no app"_s) ? ExitNotFound : ExitRefused, err);
+    AppPlacement pl = placementOf(appId);
+    if (Result c = chooseCards(m, gpus, &pl.gpus); !c.ok)
+        return c;
+    if (!memory.isEmpty()) {
+        if (memory != u"none"_s && !validMemoryLimit(memory))
+            return Result::fail(ExitUsage, u"--memory takes a whole number of MiB or GiB such as 12GiB, or none"_s);
+        pl.memory = memory;
+    }
+    if (!setPlacement(appId, pl, &err))
+        return Result::fail(ExitFailed, err);
+    Result r;
+    r.data = placementJson(appId, pl);
+    // an installed app: its group's devices and limit follow at once
+    const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appId).toObject();
+    if (!rec.isEmpty()) {
+        const QString group = rec.value(u"group"_s).toString();
+        const QString ct = containerFor(group);
+        bool ok = false, exists = false;
+        d->containerInfo(ct, &exists, &ok);
+        if (!ok)
+            return Result::fail(ExitIncus, u"the setting is saved, but incus cannot be reached to apply it"_s);
+        if (exists) {
+            const Result a = applyGrants(d, ct, unionGrants(group), false);
+            if (!a.ok)
+                return a;
+            if (a.data.value(u"restart_needed"_s).toBool()) {
+                r.data[u"restart_needed"_s] = true;
+                QTextStream(stderr) << "taos-appgroups: restart the group " << group << " (close its apps first) for the GPU driver to be available\n";
+            }
+        }
+    }
+    return r;
+}
+
+Result Engine::placementClear(const QString &appId)
+{
+    QString err;
+    if (!clearPlacement(appId, &err))
+        return Result::fail(ExitFailed, err);
+    const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appId).toObject();
+    if (!rec.isEmpty()) {
+        const QString group = rec.value(u"group"_s).toString();
+        bool ok = false, exists = false;
+        d->containerInfo(containerFor(group), &exists, &ok);
+        if (ok && exists)
+            applyGrants(d, containerFor(group), unionGrants(group), false);
+    }
+    Result r;
+    r.data = placementJson(appId, {});
+    return r;
+}
+
+Result Engine::placementGet(const QString &appId)
+{
+    Result r;
+    if (appId.isEmpty()) {
+        r.data[u"apps"_s] = allPlacements();
+        r.data[u"cards"_s] = localCardsJson();
+        return r;
+    }
+    Manifest m;
+    QString err;
+    if (!findManifest(*this, appId, &m, &err))
+        return Result::fail(err.startsWith(u"no app"_s) ? ExitNotFound : ExitRefused, err);
+    const AppPlacement pl = placementOf(appId);
+    r.data = placementJson(appId, pl);
+    r.data[u"asks_for_gpu_compute"_s] = m.grants.gpuCompute;
+    if (m.grants.gpuCompute) {
+        QString why;
+        const QStringList eff = pl.gpus.isEmpty() ? QStringList{defaultComputeCard(&why)}.filter(u":"_s) : pl.gpus;
+        r.data[u"effective_gpus"_s] = QJsonArray::fromStringList(eff);
+        if (eff.isEmpty())
+            r.data[u"gpu_note"_s] = why;
+    }
+    r.data[u"manifest_memory"_s] = m.limitsMemory;
     return r;
 }
 
@@ -1764,21 +1985,6 @@ Result Engine::update(const QString &appId, bool checkOnly, const Progress &p, c
 
 namespace {
 
-struct Session {
-    QString runtime, display, socket, hash;
-};
-
-bool findSession(Session *s)
-{
-    s->runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    s->display = envOr("WAYLAND_DISPLAY", u"wayland-0"_s);
-    s->socket = s->display.startsWith(u'/') ? s->display : s->runtime + u"/"_s + s->display;
-    if (s->runtime.isEmpty() || !QFileInfo(s->socket).exists())
-        return false;
-    s->hash = QString::fromLatin1(QCryptographicHash::hash(s->socket.toUtf8(), QCryptographicHash::Sha1).toHex().left(8));
-    return true;
-}
-
 // Who made each per-session socket device (wl-*, pa-*). The device itself cannot carry it (incus rejects unknown proxy
 // keys), so it is kept beside the data, one file per container: device -> {session, runtime, connect, created_at}.
 // A device without a record (made by an earlier version) is never removed automatically.
@@ -1812,6 +2018,36 @@ void logDeviceEvent(const QString &ct, const QString &name, const QString &what,
 
 bool isSessionDevice(const QString &name) { return name.startsWith(u"wl-"_s) || name.startsWith(u"pa-"_s); }
 
+// The session directory the proxy devices listen in. It is the LISTEN path INSIDE each container (every session
+// device is bind=container), so the host never creates it; redirected under a temp dir for tests.
+QString sessionDir()
+{
+    const QString e = qEnvironmentVariable("TAOS_APPGROUPS_SESSION_DIR");
+    if (!e.isEmpty())
+        return e;
+    return kSessionDir;
+}
+
+// A session socket device's listen path must live in the session dir: never under the container's /run (a proxy
+// that listens under /run dies with the container's tmpfs, which is how a reboot took the group's Wayland socket).
+bool listenUnderSessionDir(const QString &path)
+{
+    const QString sd = sessionDir();
+    return path.startsWith(sd + u"/"_s) || path == sd;
+}
+
+// A session socket device's host end must be a runtime socket of the person's session, never a path under /run of
+// the container (the strata-engine failure: its proxy listened under the container's empty /run).
+bool hostEndIsSessionSocket(const QString &conn)
+{
+    if (!conn.startsWith(u"unix:"_s))
+        return false;
+    const QString p = conn.mid(5);
+    if (p.startsWith(u"/run/"_s))
+        return false;
+    return true;
+}
+
 // A session socket device may be removed by a launch only when this launch's own session made it (same runtime dir) and
 // the socket is verifiably missing from that runtime dir. A caller that cannot see the runtime dir, or a device that
 // another session made, or one with no record, is never touched. Returns the reason to log, or empty to keep it.
@@ -1830,6 +2066,9 @@ QString removableByThisSession(const QJsonObject &record, const QString &conn, c
 }
 
 } // namespace
+
+// Defined with the health check below; `Engine::health` holds the container lock and calls it (tsk-maaqnm).
+void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s, QJsonArray &report);
 
 Result Engine::run(const QString &appId, const QStringList &extra)
 {
@@ -1900,22 +2139,28 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     const QString wl = u"wl-"_s + s.hash, pa = u"pa-"_s + s.hash;
     const QStringList common = {u"proxy"_s, u"bind=container"_s, u"uid=1000"_s, u"gid=1000"_s, u"mode=0700"_s,
                                 u"security.uid=1000"_s, u"security.gid=1000"_s};
-    const auto record = [&](const QString &name, const QString &conn) {
+    const auto record = [&](const QString &name, const QString &conn, const QString &listen) {
         records[name] = QJsonObject{{u"session"_s, s.hash}, {u"runtime"_s, s.runtime}, {u"connect"_s, conn},
-                                    {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+                                    {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
         recordsChanged = true;
     };
     if (!hasDevice(c, wl)) {
-        if (!addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s.socket, u"listen=unix:"_s + kSessionDir + u"/"_s + wl}, &err))
+        const QString listen = sessionDir() + u"/"_s + wl;
+        if (!listenUnderSessionDir(listen))
+            return Result::fail(ExitRefused, u"the Wayland socket device would listen outside the session dir; refusing"_s);
+        if (!addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s.socket, u"listen=unix:"_s + listen}, &err))
             return Result::fail(ExitIncus, u"cannot give the container the Wayland socket: %1"_s.arg(err));
-        record(wl, s.socket);
+        record(wl, s.socket, listen);
     }
     const QString pulse = s.runtime + u"/pulse/native"_s;
     const bool audio = m.grants.audio && QFileInfo::exists(pulse);
     if (audio && !hasDevice(c, pa)) {
-        if (!addDevice(d, ct, pa, common + QStringList{u"connect=unix:"_s + pulse, u"listen=unix:"_s + kSessionDir + u"/"_s + pa}, &err))
+        const QString listen = sessionDir() + u"/"_s + pa;
+        if (!listenUnderSessionDir(listen))
+            return Result::fail(ExitRefused, u"the audio socket device would listen outside the session dir; refusing"_s);
+        if (!addDevice(d, ct, pa, common + QStringList{u"connect=unix:"_s + pulse, u"listen=unix:"_s + listen}, &err))
             return Result::fail(ExitIncus, u"cannot give the container the audio socket: %1"_s.arg(err));
-        record(pa, pulse);
+        record(pa, pulse, listen);
     }
     if (recordsChanged) {
         QString rerr;
@@ -2292,7 +2537,7 @@ Result Engine::status()
         QJsonObject devs;
         for (auto it = c.value(u"devices"_s).toObject().begin(); it != c.value(u"devices"_s).toObject().end(); ++it)
             devs[it.key()] = it.value().toObject().value(u"type"_s);
-        QJsonObject grants{{u"network"_s, gr.network}, {u"gpu"_s, gr.gpu}, {u"audio"_s, gr.audio}, {u"documents"_s, gr.documents},
+        QJsonObject grants{{u"network"_s, gr.network}, {u"gpu"_s, gr.gpu}, {u"gpu_compute"_s, gr.gpuCompute}, {u"audio"_s, gr.audio}, {u"documents"_s, gr.documents},
                            {u"downloads"_s, gr.downloads}, {u"nesting"_s, gr.nesting}};
         QJsonArray apps;
         for (auto it = idx.begin(); it != idx.end(); ++it)
@@ -2303,6 +2548,115 @@ Result Engine::status()
                                {u"grants"_s, grants}, {u"devices"_s, devs}, {u"apps"_s, apps}});
     }
     r.data[u"groups"_s] = out;
+    return r;
+}
+
+
+// ------------------------------------------------------------------ health (session-start check, tsk-maaqnm)
+
+// The health check's per-container work, WITHOUT taking the container lock (the caller holds it).
+// Removes session devices whose connect socket is gone (a reboot moved the runtime dir) and re-applies the live
+// session's Wayland and audio devices (the audio one only when this container's group holds the audio grant and the
+// live pulse socket exists, the same guard run() uses), so a group heals after a reboot without a person doing anything.
+void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s, QJsonArray &report)
+{
+    bool ok = false, exists = false;
+    QJsonObject c = d->containerInfo(ct, &exists, &ok);
+    if (!ok || !exists)
+        return;
+    QJsonObject records = readSessionRecords(ct);
+    const QJsonObject devs = c.value(u"devices"_s).toObject();
+    bool changed = false;
+    // 1. session devices: connect socket gone -> remove the device (and its record), report it
+    for (auto it = devs.begin(); it != devs.end(); ++it) {
+        if (!isSessionDevice(it.key()))
+            continue;
+        const QJsonObject dv = it.value().toObject();
+        const QString conn = dv.value(u"connect"_s).toString().mid(5);
+        if (QFileInfo::exists(conn))
+            continue;
+        QString why;
+        QString rerr;
+        if (removeDevice(d, ct, it.key(), &rerr)) {
+            why = u"the socket %1 is missing (a reboot moved the runtime dir); the device is removed so the next launch re-applies it"_s.arg(conn);
+            logDeviceEvent(ct, it.key(), u"removed"_s, why);
+            records.remove(it.key());
+            changed = true;
+            report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, it.key()}, {u"state"_s, u"removed"_s}, {u"connect"_s, conn}});
+        } else {
+            logDeviceEvent(ct, it.key(), u"removal failed"_s, why + u" ("_s + rerr + u")"_s);
+            report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, it.key()}, {u"state"_s, u"removal_failed"_s}, {u"connect"_s, conn}});
+        }
+    }
+    // 2. the live session's devices: re-apply Wayland and audio so the group can show a window and play sound
+    // (idempotent when healthy). The audio device only when this container's group holds the audio grant and the
+    // live pulse socket exists, the same guard run() uses.
+    if (s) {
+        const QString wl = u"wl-"_s + s->hash, pa = u"pa-"_s + s->hash;
+        const QString pulse = s->runtime + u"/pulse/native"_s;
+        const QString group = c.value(u"config"_s).toObject().value(u"user.taos.group"_s).toString();
+        const bool audio = unionGrants(group).audio && QFileInfo::exists(pulse);
+        const QString dir = sessionDir();
+        const auto addOrReport = [&](const QString &name, const QString &connect, const QString &listen, const QString &what) {
+            if (hasDevice(c, name)) {
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"ok"_s}, {u"connect"_s, connect}});
+                return;
+            }
+            QString err;
+            const QStringList common = {u"proxy"_s, u"bind=container"_s, u"uid=1000"_s, u"gid=1000"_s, u"mode=0700"_s,
+                                        u"security.uid=1000"_s, u"security.gid=1000"_s};
+            if (addDevice(d, ct, name, common + QStringList{u"connect=unix:"_s + connect, u"listen=unix:"_s + listen}, &err)) {
+                records[name] = QJsonObject{{u"session"_s, s->hash}, {u"runtime"_s, s->runtime}, {u"connect"_s, connect},
+                                            {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+                changed = true;
+                logDeviceEvent(ct, name, u"re-applied"_s, u"the session start health check added the "_s + what + u" device"_s);
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"reapplied"_s}, {u"connect"_s, connect}});
+            } else {
+                report.append(QJsonObject{{u"container"_s, ct}, {u"device"_s, name}, {u"state"_s, u"add_failed"_s}, {u"error"_s, err}});
+            }
+        };
+        addOrReport(wl, s->socket, dir + u"/"_s + wl, u"Wayland"_s);
+        if (audio)
+            addOrReport(pa, pulse, dir + u"/"_s + pa, u"audio"_s);
+    }
+    if (changed) {
+        QString werr;
+        if (!writeSessionRecords(ct, records, &werr))
+            report.append(QJsonObject{{u"container"_s, ct}, {u"state"_s, u"records_write_failed"_s}, {u"error"_s, werr}});
+    }
+}
+
+Result Engine::health()
+{
+    // For every app group container: verify each session socket device's connect socket, remove the ones whose socket
+    // is gone (a reboot moved the runtime dir; the stale device would launch the app into a dead socket), and re-apply
+    // the live session's Wayland and audio devices.
+    Result r;
+    QJsonArray report;
+    bool ok = false;
+    const QJsonArray all = d->listContainers(&ok);
+    if (!ok)
+        return Result::fail(ExitIncus, u"cannot talk to incus"_s);
+    // The live session, when one is visible: its Wayland device is (re-)applied so the group can show a window.
+    Session s;
+    const bool haveSession = findSession(&s);
+    for (const QJsonValue &v : all) {
+        const QJsonObject c = v.toObject();
+        if (!ownedGroup(c))
+            continue;
+        const QString ct = c.value(u"name"_s).toString();
+        DeviceLock lock(ct);
+        if (!lock.held)
+            return Result::fail(ExitConflict, u"another taos-appgroups is changing %1; try again in a moment"_s.arg(ct));
+        healthContainer(d, ct, haveSession ? &s : nullptr, report);
+    }
+    // No stale-socket-file cleanup here: the session dir is the LISTEN path inside each container (every session
+    // device is bind=container; the host has no such dir), so the host cannot clean it without creating it (which
+    // must never happen) and cannot tell one group's sockets from another's. A stale listen socket file is harmless:
+    // the proxy device re-binds its listen socket when it is (re-)added, so a removed device's file is never re-bound.
+    r.data[u"devices"_s] = report;
+    r.data[u"session"_s] = haveSession ? QJsonObject{{u"runtime"_s, s.runtime}, {u"socket"_s, s.socket}}
+                                       : QJsonObject{{u"visible"_s, false}};
     return r;
 }
 

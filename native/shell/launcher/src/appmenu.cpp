@@ -100,7 +100,7 @@ QJsonArray appsJson(const QList<MenuApp> &l, const AppMenu &m) {
 const QList<QStringList> &defaultCandidates() {
     static const QList<QStringList> c = {
         { "my.taos.files" }, { "foot", "my.taos.terminal" }, { "my.taos.browser", "chromium", "org.chromium.Chromium", "firefox" },
-        { "my.taos.dashboard" }, { "my.taos.notifications" }, { "my.taos.decisions" }, { "my.taos.agents" }, { "my.taos.messages" }, { "my.taos.settings" } };
+        { "my.taos.dashboard" }, { "my.taos.notifications" }, { "my.taos.decisions" }, { "my.taos.agents" }, { "my.taos.messages" }, { "my.taos.task" }, { "my.taos.settings" } };
     return c;
 }
 }  // namespace

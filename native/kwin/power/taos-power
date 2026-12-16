@@ -1,0 +1,17 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""taos-power: display sleep, lock and sleep settings for the taOS desktop, and the idle service behind them.
+See taos_power/cli.py for the commands (run `taos-power help`)."""
+import os
+import sys
+
+sys.dont_write_bytecode = True     # the install folder is root owned and the repo tree must stay clean
+here = os.path.dirname(os.path.realpath(__file__))
+for cand in (here, os.path.join(here, "..", "lib")):          # the repo tree, then the installed layout
+    if os.path.isdir(os.path.join(cand, "taos_power")):
+        sys.path.insert(0, os.path.normpath(cand))
+        break
+
+from taos_power.cli import main  # noqa: E402
+
+sys.exit(main(sys.argv[1:]))

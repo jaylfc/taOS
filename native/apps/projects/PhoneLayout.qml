@@ -11,6 +11,7 @@ Item {
     id: root
     required property var engine
     objectName: "phoneLayout"
+    signal membersRequested()
     property string tab: "board"
     property int seg: 0
     readonly property var segModels: [engine.readyModel, engine.progressModel, engine.doneModel]
@@ -103,6 +104,20 @@ Item {
                         TaosText { anchors.centerIn: parent; text: root.engine.activeFilterCount; color: Look.accentText; font.pixelSize: Look.caption; font.weight: Font.Bold }
                     }
                 }
+            }
+            C.AbstractButton {
+                id: membersBtn
+                objectName: "phoneMembersButton"
+                visible: !root.engine.myWork && root.engine.selectedProjectId !== ""
+                implicitWidth: 44; implicitHeight: 44
+                hoverEnabled: true
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Members and invites")
+                Accessible.onPressAction: clicked()
+                onClicked: root.membersRequested()
+                background: Rectangle { radius: 10; color: membersBtn.down ? Look.pressed : membersBtn.hovered ? Look.hover : "transparent"
+                                        border.width: membersBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
+                contentItem: Item { Glyph { anchors.centerIn: parent; name: "users"; size: 20; stroke: 1.9; color: Look.textSecondary } }
             }
             TaosButton {
                 id: addBtn
