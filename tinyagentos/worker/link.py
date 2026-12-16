@@ -15,6 +15,7 @@ import asyncio
 import logging
 import random
 import secrets
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import AsyncIterable, Awaitable, Callable
@@ -40,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 BACKOFF_CAP_S = 30.0
 PROOF_TIMEOUT_S = 15.0
+STABLE_S = 30.0  # a link must stay up this long before the backoff resets
 
 
 class LinkClosed(Exception):
@@ -103,16 +105,19 @@ def link_ws_url(controller_url: str, name: str) -> str:
 class WorkerLink:
     def __init__(self, controller_url: str, name: str, key: bytes | Callable[[], bytes | None], state_dir: Path, *,
                  handler: Handler | None = None, connect=None, sleep=asyncio.sleep,
-                 jitter: Callable[[], float] | None = None, settings: LinkSettings | None = None):
+                 jitter: Callable[[], float] | None = None, settings: LinkSettings | None = None,
+                 clock: Callable[[], float] = time.monotonic):
         self.controller_url, self.name, self._key = controller_url, name, key
         self._state_dir = Path(state_dir)
         self._handler = handler or not_found_handler
         self._connect = connect or websocket_connect
         self._sleep = sleep
+        self._clock = clock
         self._jitter = jitter or random.random
         self.settings = settings or LinkSettings()
         self._running = True
         self._verified = False
+        self._up_since = 0.0
 
     def stop(self) -> None:
         self._running = False
@@ -136,8 +141,8 @@ class WorkerLink:
                 raise
             except Exception as exc:  # noqa: BLE001 -- any failure is a reconnect
                 logger.info("worker link to %s failed: %s", self.controller_url, exc)
-            if self._verified:
-                attempt = 0  # a link that came up resets the backoff
+            if self._verified and self._clock() - self._up_since >= STABLE_S:
+                attempt = 0  # only a link that stayed up resets the backoff
             delay = min(BACKOFF_CAP_S, float(2 ** attempt))
             attempt = min(attempt + 1, 16)
             await self._sleep(max(delay, delay_floor or 0) + self._jitter())
@@ -153,6 +158,7 @@ class WorkerLink:
                 return False
             await conn.send(encode_control("ready"))
             self._verified = True
+            self._up_since = self._clock()
             logger.info("worker link up to %s", self.controller_url)
             await StreamServer(conn, self._handler, self.settings, LinkRequest).serve()
             return True
@@ -176,7 +182,12 @@ class WorkerLink:
             logger.warning("worker link: controller identity proof did not verify; closing")
             await conn.close(CLOSE_PROOF)
             return False
-        pinned = load_pin(self._state_dir)
+        try:
+            pinned = load_pin(self._state_dir)
+        except ValueError as exc:
+            logger.error("worker link: %s; refusing every controller until it is fixed or the worker re-pairs", exc)
+            await conn.close(CLOSE_PROOF)
+            return False
         if pinned is None:
             save_pin(self._state_dir, got)
             logger.info("worker link: pinned controller fingerprint %s (one-time migration: this worker "

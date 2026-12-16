@@ -179,7 +179,11 @@ by hand. Discovery is LAN-only; remote attach still uses pairing codes.
   log. Re-pair the worker to trust a different controller. Nothing is
   served before the proof passes.
 - Reconnects use backoff 1, 2, 4 ... 30 s plus up to 1 s of jitter; pings
-  every 10 s keep NAT mappings open. The heartbeat loop never waits on it.
+  every 10 s keep NAT mappings open. The backoff resets only after a link has
+  stayed up for 30 s, so a controller that accepts and then drops the link is
+  not redialled every second. A pin file that does not hold a fingerprint
+  refuses every controller (logged) until it is fixed or the worker re-pairs.
+  The heartbeat loop never waits on the link.
 - Requests are answered by a pluggable handler. Until the service gate lands
   every service answers 404.
 

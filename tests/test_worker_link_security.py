@@ -137,3 +137,53 @@ async def test_u_revoke_during_the_handshake_never_attaches_the_link(tmp_path):
     with pytest.raises(LinkClosed) as closed:
         await asyncio.wait_for(raw.recv(), 1.0)
     assert closed.value.code == 4004 and registry.get("w1") is None
+
+
+class _ProvesThenDrops:
+    """A real controller identity that passes the proof, then drops the link at once."""
+
+    def __init__(self, build):
+        self._build, self._out, self._upgrade_nonce = build, asyncio.Queue(), ""
+
+    async def __call__(self, url, headers):
+        from tinyagentos.cluster.link_frames import NONCE_HEADER
+        self._upgrade_nonce = headers[NONCE_HEADER]
+        self._out = asyncio.Queue()
+        return self
+
+    async def send(self, data):
+        from tinyagentos.cluster.link_frames import encode_control, session_proof_nonce
+        frame = json.loads(data)
+        if frame["type"] == "hello":
+            nonce = session_proof_nonce(KEY, frame["nonce"], self._upgrade_nonce)
+            await self._out.put(encode_control("proof", **self._build(nonce)))
+
+    async def recv(self):
+        from tinyagentos.worker.link import LinkClosed
+        if self._out.empty():
+            raise LinkClosed(1006)
+        return await self._out.get()
+
+    async def close(self, code=1000):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_v_links_that_drop_right_after_the_proof_still_back_off(tmp_path):
+    from tinyagentos.worker.link import LinkResponse, WorkerLink
+
+    async def handler(req):
+        return LinkResponse(200)
+
+    delays: list = []
+    link = WorkerLink("http://controller.test", "w1", KEY, tmp_path, handler=handler,
+                      connect=_ProvesThenDrops(make_identity()[0]),
+                      sleep=sleeper(delays, block_after=4), jitter=lambda: 0.0)
+    task = asyncio.create_task(link.run())
+    for _ in range(100):
+        if len(delays) >= 5:
+            break
+        await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert delays[:5] == [1.0, 2.0, 4.0, 8.0, 16.0]
