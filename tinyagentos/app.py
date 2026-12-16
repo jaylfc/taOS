@@ -2455,6 +2455,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.gpu_placement_store = gpu_placement_store
     app.state.gpu_queue_store = gpu_queue_store
     app.state.cluster_pairing = cluster_pairing_store
+    from tinyagentos.cluster.worker_link import install_registry
+    app.state.worker_links = install_registry(config.server)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry

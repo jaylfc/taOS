@@ -6,6 +6,8 @@ import time
 
 import httpx
 
+from tinyagentos.cluster.worker_link_transport import make_http_client
+
 
 class CtlError(RuntimeError):
     def __init__(self, msg: str, status: int | None = None):
@@ -19,7 +21,7 @@ class ComfyCtlClient:
 
     async def _call(self, method: str, path: str, body: dict | None = None, ok=(200, 202)) -> httpx.Response:
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as c:
+            async with make_http_client(timeout=self._timeout) as c:
                 r = await c.request(method, f"{self._url}{path}", json=body,
                                     headers={"Authorization": f"Bearer {self._token}"})
         except httpx.HTTPError as exc:

@@ -441,6 +441,13 @@ whenever a fingerprint is known (a discovered candidate, or
 out of `discovery --pick`), so an impostor is refused before any pairing
 state is created. The pairing code and admin approval flow are unchanged.
 
+Right after a successful claim the worker asks for the proof once more and
+pins the proven fingerprint in its state directory (`controller_fingerprint`,
+0600). The worker link checks every controller against that pin (see
+"Cluster worker link"). `controller_proof_fingerprint` is the pure check both
+use: the fingerprint is computed from the returned key, never read from the
+reply.
+
 ## Spend model tokens on judgement, not on waiting
 
 An agent working this repo pays for every turn it takes. Reserve those turns for
@@ -2642,6 +2649,7 @@ Behaviour common to all three:
   every LLM gateway key bound to `node:<name>`, so the node loses model access
   in the same step. The key stays dead after unblock; re-pairing does not
   resurrect it.
+- revoke and block also close the worker's live worker link at once.
 - revoke and block mark the in-memory worker **offline immediately** so the
   scheduler stops routing tasks to it, rather than waiting out the heartbeat
   timeout. The worker stays REGISTERED and therefore still visible in
@@ -2671,6 +2679,86 @@ too. A device token without `agents:read`, a registry JWT without
 `agents:read` (e.g. one minted by deploy for a DEPLOYED agent, which carries
 owner user_id + `memory_read` only), and any invalid token, stay anonymous.
 `signing_key` is stripped for everyone.
+
+Admin and full-view rows also carry `link: {state: "up"|"down", since}`, the
+worker link's state (below). It is separate from `status`, which follows the
+30 s heartbeat mark. The anonymous and `cluster_read` views do not include it.
+
+## Cluster worker link (`/api/cluster/workers/{name}/link`)
+
+One websocket a paired worker opens to its controller; the controller reaches
+that worker's engines and services through it. Route module
+`tinyagentos/routes/cluster_link.py`; registry `tinyagentos/cluster/worker_link.py`;
+wire format `tinyagentos/cluster/link_frames.py`; worker side
+`tinyagentos/worker/link.py`. The register reply carries `"worker_link": true`
+so a worker only dials a controller that serves it.
+
+- **Auth.** Session-exempt (websocket scopes pass the HTTP middleware); the
+  route's HMAC check is the only gate. Headers: `X-TAOS-Worker-Name`,
+  `X-TAOS-Timestamp`, `X-TAOS-Signature`, `X-TAOS-Nonce` (32-128 lowercase
+  hex). Signed string: `<ts>.GET.<path>.<sha256("taos-worker-link-upgrade:" + nonce)>`,
+  checked by `verify_worker_hmac_headers` (shared with `require_worker_hmac`).
+  The signed name must equal `{name}`; a nonce is accepted once within the
+  300 s timestamp window (kept for 600 s, twice the window, so clock skew
+  either side is covered; remembered per worker, so one worker cannot crowd
+  out another's). The cache is in memory: a controller restart clears it. Any failure answers 401 before the socket is accepted.
+- **Controller proof inside the session.** First frame from the worker:
+  `hello{nonce}`. The controller answers `proof`: `build_pairing_proof` over
+  `session_proof_nonce` = HMAC-SHA256(pairing key,
+  `"taos-worker-link-proof:" + hello nonce + ":" + upgrade nonce`), never over
+  the bare hello nonce, so the proof is specific to this link and cannot be
+  fetched from the unauthenticated HTTP identity-proof endpoint by a server
+  that lacks the pairing key. The `proof` frame also carries a fresh random
+  `challenge` (64 hex). The worker checks the proof against its pinned hub
+  fingerprint and answers `ready{mac}`, where `mac` = HMAC-SHA256(pairing key,
+  `"taos-worker-link-ready:" + challenge + ":" + worker name + ":" + upgrade
+  nonce`) (`link_frames.ready_mac`). A missing or wrong `mac` closes the
+  socket with 4005 and no link is registered. The controller re-reads the
+  pairing key just before registering the link (a revoke during the
+  handshake closes it with 4004). Nothing is forwarded in either direction
+  before that.
+- **Residual risk.** On plain `ws://`, an on-path relay can pass the whole
+  handshake through to the real controller and then inject frames: frames
+  are not authenticated after the handshake. Use `https://`/`wss://` or a
+  private network between worker and controller. A captured upgrade replayed
+  later, even to a restarted controller whose in-memory nonce cache is empty,
+  gets no link: it cannot answer the fresh challenge without the pairing key.
+  The nonce cache stays as defence in depth.
+- **Frames.** JSON text control frames `open{stream, method, path, query,
+  headers, timeout_s}`, `head{stream, status, headers}`, `end{stream}`,
+  `cancel{stream, reason}`, `error{stream, code}`, `hello`, `proof`, plus
+  `ready{mac}` (proof accepted, challenge answered) and `more{stream, n}`
+  (body credit). Bodies are
+  binary frames of at most 64 KiB including a 4-byte stream id, never base64.
+  `path` keeps the service id as its first segment and is sent still
+  percent-encoded; `query` is carried unchanged. The service id `_worker` is
+  reserved for the worker's own endpoints.
+- **Bounds** (`config.server.worker_link`): `max_streams` per link (default
+  32), `stream_queue` body frames per stream (default 16; the controller
+  grants that many with `more` and returns credit as its caller reads, so a
+  slow reader pauses only its own stream), `body_cap_mib` (default 64; a
+  larger request body answers 413, never a truncated body). The worker
+  applies the same defaults on its side, so raise them on both ends together.
+- **A misbehaving worker** cannot grow the controller's memory: body frames
+  past its credit fail that stream; a second `head`, a body before `head` or
+  a malformed `head` closes the link (4002); frames after `end`/`error` are
+  ignored.
+- **Cancel.** A caller that closes the response, a timeout or a cancelled
+  task sends `cancel`, which cancels the worker's upstream call.
+- **Replacement.** Each link has a monotonic `conn_id`. A new link from the
+  same worker replaces the old one, which is closed with code 4001; the old
+  link's cleanup never removes its successor.
+- **Failure.** `taos-worker://<worker>/...` with no live link raises
+  `WorkerUnreachable` (an `EngineError` and an `httpx.TransportError`) naming
+  the worker, within the connect timeout. A dropped link fails every request
+  in flight at once with the same error. Worker names resolve
+  case-insensitively (URL hosts are case-folded); an ambiguous match is
+  refused.
+- **Revoke and block** close the worker's live link at once (code 4004).
+- **Agent path.** `tinyagentos.cluster.worker_link_transport.make_http_client(**kw)`
+  is the one outbound client for engine adapters, the ComfyUI client and the
+  LLM gateway; `tinyagentos.cluster.link_frames.worker_url(worker, service_id, path)`
+  builds the URL.
 
 ## Task report endpoint (`POST /api/cluster/tasks/report`)
 

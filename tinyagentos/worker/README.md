@@ -153,6 +153,41 @@ by hand. Discovery is LAN-only; remote attach still uses pairing codes.
    `python -m tinyagentos.benchmark.runner` as a subprocess (one run at a time,
    at most three attempts per request), and posting the results clears the
    queue entry. See `tinyagentos/worker/benchmark_pull.py`.
+7. **Keeps the worker link open** when the controller offers it (its register
+   reply carries `"worker_link": true`): one outbound websocket to
+   `/api/cluster/workers/<name>/link`, through which the controller reaches
+   this worker's engines and services as `taos-worker://<name>/<service-id>/...`.
+   Nothing listens on this device for it, so it works behind NAT and with or
+   without a tailnet. See "Worker link" below.
+
+## Worker link
+
+`tinyagentos/worker/link.py` (session and reconnect), `link_streams.py`
+(request streams), `link_pin.py` (controller pin), `link_ws.py` (the socket).
+
+- The upgrade is signed with the pairing key (`GET` over the link path and a
+  one-time `X-TAOS-Nonce`); the controller refuses a replayed nonce, a name
+  that differs from the path, or a bad signature with 401.
+- Inside the socket the worker sends `hello{nonce}` and the controller must
+  answer with its hub identity proof over a nonce derived from the pairing key
+  and both nonces of this link, so a server without the pairing key cannot
+  borrow a proof from the real controller's public identity-proof endpoint. The proof's key must
+  match the fingerprint pinned in `<state dir>/controller_fingerprint` (0600),
+  written at pairing. A worker paired before the link existed pins on its
+  first verified link once and logs `pinned controller fingerprint ...`;
+  afterwards a different controller is refused, with both fingerprints in the
+  log. Re-pair the worker to trust a different controller. The worker then
+  answers the controller's fresh challenge with a pairing-key MAC in
+  `ready`, so a replayed upgrade never gets a link. Nothing is served before
+  both checks pass.
+- Reconnects use backoff 1, 2, 4 ... 30 s plus up to 1 s of jitter; pings
+  every 10 s keep NAT mappings open. The backoff resets only after a link has
+  stayed up for 30 s, so a controller that accepts and then drops the link is
+  not redialled every second. A pin file that does not hold a fingerprint
+  refuses every controller (logged) until it is fixed or the worker re-pairs.
+  The heartbeat loop never waits on the link.
+- Requests are answered by a pluggable handler. Until the service gate lands
+  every service answers 404.
 
 ## Self-update (taOS #890 C3)
 

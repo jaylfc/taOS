@@ -1,5 +1,7 @@
 """Cluster-family router group (tsk-iwcu2s rework, lead msg 9797 option (b)).
 
+Also registers the cluster worker link websocket (routes/cluster_link.py).
+
 The cluster, drain and lock-feed routers are registered together so
 routes/__init__.py makes one plain call instead of holding semicolon
 statement-joins to meet the size ratchet. The drain router moved here from its
@@ -36,3 +38,7 @@ def include_cluster_routers(app: FastAPI, deps: list) -> None:
     app.include_router(cluster_router, dependencies=deps)
     app.include_router(drain_router, dependencies=deps)
     app.include_router(lock_feed_router, dependencies=deps)
+    # The worker link websocket takes no CSRF deps: its HMAC upgrade check and
+    # in-session challenge (routes/cluster_link.py) are its only gate.
+    from tinyagentos.routes.cluster_link import router as cluster_link_router
+    app.include_router(cluster_link_router)

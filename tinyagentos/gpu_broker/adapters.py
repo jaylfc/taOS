@@ -11,18 +11,14 @@ from dataclasses import dataclass
 import httpx
 
 from tinyagentos.asset_gen.comfyui_client import ComfyUIClient, ComfyUIResult, FreeResult
+from tinyagentos.cluster.worker_link_transport import make_http_client
 from tinyagentos.gpu_broker.comfy_ctl_client import ComfyCtlClient
+from tinyagentos.gpu_broker.errors import EngineError
 from tinyagentos.gpu_broker.registry import EngineSpec
 
+__all__ = ["ComfyUIAdapter", "EngineError", "Estimate", "StrataCtlAdapter"]
+
 DEFAULT_COMFY_MEMORY_MIB = 8192
-
-
-class EngineError(RuntimeError):
-    """An engine call failed or was refused; ``status`` is the HTTP status if any."""
-
-    def __init__(self, msg: str, status: int | None = None):
-        super().__init__(msg)
-        self.status = status
 
 
 @dataclass
@@ -40,9 +36,11 @@ class StrataCtlAdapter:
 
     async def _call(self, method: str, path: str, body: dict | None = None, ok=(200, 202)) -> httpx.Response:
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as c:
+            async with make_http_client(timeout=self._timeout) as c:
                 r = await c.request(method, f"{self.spec.url}{path}", json=body,
                                     headers={"Authorization": f"Bearer {self._token}"})
+        except EngineError:
+            raise  # WorkerUnreachable: keep the worker-named error for the broker
         except httpx.HTTPError as exc:
             raise EngineError(f"{self.name} unreachable: {exc}") from exc
         if r.status_code not in ok and not (path == "/engine/ready" and r.status_code == 503):
@@ -105,16 +103,18 @@ class ComfyUIAdapter:
 
     async def checkpoints(self) -> list[str]:
         try:
-            async with httpx.AsyncClient(timeout=30) as c:
+            async with make_http_client(timeout=30) as c:
                 r = await c.get(f"{self.spec.url}/object_info/CheckpointLoaderSimple")
                 r.raise_for_status()
             names = r.json()["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
+        except EngineError:
+            raise  # WorkerUnreachable: keep the worker-named error for the broker
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
             raise EngineError(f"{self.name} checkpoint list unavailable: {exc}") from exc
         return [n for n in names if isinstance(n, str)]
 
     async def status(self) -> dict:
-        async with httpx.AsyncClient(timeout=10) as c:
+        async with make_http_client(timeout=10) as c:
             r = await c.get(f"{self.spec.url}/system_stats")
         return {"state": "ready" if r.status_code == 200 else "failed"}
 

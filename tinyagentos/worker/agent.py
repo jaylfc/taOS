@@ -520,6 +520,10 @@ class WorkerAgent:
             worker_name=self.name,
         )
         self._last_heartbeat_request: dict | None = None
+        # The worker link (worker/link.py): one signed websocket the controller
+        # reaches this worker's services through. Started after registration.
+        self._link_task: asyncio.Task | None = None
+        self._link_offered = False
 
     async def detect_backends(self) -> list[dict]:
         """Discover locally running inference backends via live probing.
@@ -1066,6 +1070,8 @@ class WorkerAgent:
                 self._registered = True
                 # Capture the controller's current generation from the response
                 try:
+                    # A controller that serves the worker link says so; older ones never see a dial.
+                    self._link_offered = resp.json().get("worker_link") is True
                     resp_gen = resp.json().get("generation")
                     if resp_gen is not None:
                         self._generation = resp_gen
@@ -1520,6 +1526,7 @@ class WorkerAgent:
                         # block the loop long enough for the controller to
                         # mark the worker offline (CodeRabbit, Jul 31).
                         self._schedule_post_update_hook()
+                        self._ensure_link()
                         continue
                     if result == _NEEDS_REPAIR:
                         # Controller rejected our key -- enter needs-re-pair state.
@@ -1580,8 +1587,21 @@ class WorkerAgent:
                 await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_S)
         finally:
             await self._cancel_post_update_hook()
+            if self._link_task is not None:
+                self._link_task.cancel()
             if self._update_service is not None:
                 await self._update_service.stop()
+
+    def _ensure_link(self) -> None:
+        """Start the worker link once; it reconnects on its own backoff and the
+        heartbeat loop never waits on it. The key is re-read per connection so
+        a re-pair recovers without a restart."""
+        if self._link_task is not None or not self._link_offered:
+            return
+        from tinyagentos.worker.link import WorkerLink
+        from tinyagentos.worker.pairing import load_signing_key
+        link = WorkerLink(self.controller_url, self.name, lambda: load_signing_key(self._state_dir), self._state_dir)
+        self._link_task = asyncio.create_task(link.run())
 
     def stop(self):
         self._running = False

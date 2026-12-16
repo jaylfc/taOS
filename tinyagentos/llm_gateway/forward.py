@@ -35,6 +35,7 @@ from typing import Any, Awaitable
 
 import httpx
 
+from tinyagentos.cluster.worker_link_transport import make_http_client
 from tinyagentos.llm_gateway import engine_hold
 from tinyagentos.llm_gateway.errors import GatewayError, model_not_found, upstream_error
 from tinyagentos.llm_gateway.resolve import Route
@@ -550,7 +551,7 @@ async def _chat_completion_one(
 
         try:
             try:
-                async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
+                async with make_http_client(timeout=TIMEOUT, follow_redirects=False) as client:
                     resp = await client.post(url, json=payload, headers=headers)
             except httpx.TimeoutException:
                 _finish(reason="timeout")
@@ -650,7 +651,7 @@ def _event_stream_for_route(
             usage_tracker = OpenAIStreamUsage()
             completion_text: list[str] = []
             _buf = b""
-            async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
+            async with make_http_client(timeout=TIMEOUT, follow_redirects=False) as client:
                 try:
                     req = client.build_request("POST", url, json=payload, headers=headers)
                     upstream_resp = await client.send(req, stream=True)

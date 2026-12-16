@@ -385,6 +385,7 @@ async def list_workers(request: Request):
     cluster = request.app.state.cluster_manager
     pairing = getattr(request.app.state, "cluster_pairing", None)
     registry = getattr(request.app.state, "registry", None)
+    links = getattr(request.app.state, "worker_links", None)
     workers = cluster.get_workers()
     result = []
     for w in workers:
@@ -446,6 +447,8 @@ async def list_workers(request: Request):
             d["revoked"] = False
             d["blocked"] = False
             d["live_token"] = True
+        if links is not None:
+            d["link"] = {k: v for k, v in links.state(w.name).items() if k != "conn_id"}
         if registry is not None:
             tier_id, pot_caps = _potential_capabilities(w.hardware, registry)
             d["tier_id"] = tier_id
@@ -549,7 +552,8 @@ async def register_worker(request: Request, body: WorkerRegister):
     if body.pending_storage_backup:
         await _surface_storage_backup(request.app, body.name, body.pending_storage_backup)
     cluster = request.app.state.cluster_manager
-    return {"status": "registered", "name": body.name, "generation": cluster.generation}
+    # worker_link: this controller serves the worker link route (routes/cluster_link.py).
+    return {"status": "registered", "name": body.name, "generation": cluster.generation, "worker_link": True}
 
 
 async def _record_worker_capability(app, name: str, host_lan_ip: str, hardware: dict) -> None:
@@ -828,6 +832,13 @@ def _revoke_node_model_keys(request: Request, name: str) -> None:
     revoke_for_node(name, data_dir=request.app.state.data_dir)
 
 
+async def _drop_worker_link(request: Request, name: str) -> None:
+    """A revoked or blocked worker loses its live link at once, not at reconnect."""
+    links = getattr(request.app.state, "worker_links", None)
+    if links is not None:
+        await links.drop(name)
+
+
 @router.post("/api/cluster/workers/{name}/revoke")
 async def revoke_node(request: Request, name: str):
     """Admin -- revoke a node's signing key.
@@ -848,6 +859,7 @@ async def revoke_node(request: Request, name: str):
         return JSONResponse({"error": f"Worker '{name}' not found"}, status_code=404)
     changed = await pairing.revoke(name)
     _revoke_node_model_keys(request, name)
+    await _drop_worker_link(request, name)
     # Flag the in-memory worker as offline so the scheduler stops routing tasks
     # to it immediately (rather than waiting for the heartbeat timeout). The
     # worker itself stays in the registry so it remains visible in /api/cluster
@@ -879,6 +891,7 @@ async def block_node(request: Request, name: str):
         return JSONResponse({"error": f"Worker '{name}' not found"}, status_code=404)
     changed = await pairing.block(name)
     _revoke_node_model_keys(request, name)
+    await _drop_worker_link(request, name)
     # Same as revoke: mark in-memory worker offline so no new tasks are routed,
     # but keep it registered so it shows in the UI and can be unblocked.
     cluster = request.app.state.cluster_manager
