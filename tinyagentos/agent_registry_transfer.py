@@ -203,17 +203,23 @@ async def _plan(store, columns, agents, include_inactive, owner_user_id):
                 rows_out.append({"canonical_id": cid, "outcome": "unchanged"})
             continue
         handle = row.get("handle") or ""
-        if handle and status == "active":
+        if handle:
             # Slug match, as the registry's own register path does, so a
             # lookalike spelling (@QuickFix vs @quickfix) also counts as taken.
+            # Checked for inactive rows too: a suspended row carrying a handle
+            # an active agent here holds would be a reused handle. Within the
+            # batch only active rows clash (the source let a revoked row keep
+            # a handle that a later agent took over).
             holder = await store.get_by_handle_normalised(handle)
             key = _slugify(handle) or handle
-            held_by = holder["canonical_id"] if holder else claimed.get(key)
+            held_by = holder["canonical_id"] if holder else (
+                claimed.get(key) if status == "active" else None)
             if held_by:
                 conflicts.append({"canonical_id": cid, "reason": "handle_taken",
                                   "handle": handle, "held_by": held_by})
                 continue
-            claimed[key] = cid
+            if status == "active":
+                claimed[key] = cid
         to_insert.append(row)
         rows_out.append({"canonical_id": cid, "outcome": "imported"})
     return rows_out, to_insert, conflicts

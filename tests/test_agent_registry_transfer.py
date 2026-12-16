@@ -275,3 +275,24 @@ async def test_inactive_rows_are_skipped_unless_asked(nodes):
     outcomes = {r["canonical_id"]: r["outcome"] for r in resp.json()["rows"]}
     assert outcomes[seeded[2]["canonical_id"]] == "imported"
     assert (await controller.store.get(seeded[2]["canonical_id"]))["status"] == "suspended"
+
+
+@pytest.mark.asyncio
+async def test_inactive_row_never_reuses_a_handle_held_here(nodes):
+    exporter, controller = nodes
+    seeded = await _seed_three(exporter)
+    await exporter.store.set_status(seeded[2]["canonical_id"], "suspended")
+    held = await controller.store.register(
+        framework="hermes", display_name="Local", handle=seeded[2]["handle"],
+        origin="taos-deployed",
+    )
+    before = await controller.row_count()
+    resp = await _import(controller, await _export(exporter), include_inactive=True)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["conflicts"] == [{
+        "canonical_id": seeded[2]["canonical_id"],
+        "reason": "handle_taken",
+        "handle": seeded[2]["handle"],
+        "held_by": held["canonical_id"],
+    }]
+    assert await controller.row_count() == before
