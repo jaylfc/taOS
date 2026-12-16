@@ -15,10 +15,11 @@
 #                       its lib*.so* files are copied to /opt/taos/apps/lib (repeatable, optional)
 #   --root DIR          install into DIR instead of / (a fake root for testing). Without it the script must run as root.
 #   --check-only        run the checks and stage, install nothing
-#   --without-notifyd   remove taos-notifyd from the session components. Without either flag an install keeps
-#                       whatever the person chose: it stays in TAOS_SHELL_COMPONENTS if it is already there
-#   --with-notifyd      also start taos-notifyd (the notification server) with the session. Off by default: it has no
-#                       popup yet, so it would take the notification bus name and show the person nothing
+#   --without-notifyd   remove taos-notifyd (and its popups, taos-toasts) from the session components. Without either
+#                       flag an install keeps whatever the person chose: it stays in TAOS_SHELL_COMPONENTS if it is there
+#   --with-notifyd      also start taos-notifyd (the notification server) with the session, and taos-toasts (its popups)
+#                       when the shell build has it. Off by default: it takes the notification bus name from whatever
+#                       shows notifications today
 #
 # There is no compositor argument: the desktop runs on KWin, which the distribution provides. Before anything is
 # installed the KWin component is checked statically (native/kwin/check-static.sh: its defaults parse, the key table
@@ -33,7 +34,7 @@
 #   /opt/taos/kwin/                     the KWin session files, through native/kwin/install.sh (the same files the
 #                                       taos-desktop-session package carries); the compiled wallpaper layer is left alone
 #   /etc/taos/shell.env                 TAOS_SHELL_COMPONENTS="taos-bar taos-dock taos-launcher"
-#                                       (add taos-notifyd with --with-notifyd; off by default until a popup exists)
+#                                       (add taos-notifyd and taos-toasts with --with-notifyd; off by default)
 # Backups, timestamped, in one tree of their own (<root>/opt/taos/backups/<stamp>/<path>): shell/bin, apps/bin and lib, the Qt
 # runtime, the edited files, the wrappers, desktop files, icons, the fontconfig drop-in and the shipped themes. The last lines
 # printed are the rollback command.
@@ -93,7 +94,7 @@ fi
 pieces="taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups"
 # Installed when the shell build has them: the Bluetooth command, the plugin host, and the overview and frame
 # (sway-only pieces that no KWin session starts; they go with the sway code).
-optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins"
+optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-toasts"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -117,6 +118,8 @@ for p in $optional_pieces; do
     cp "$f" "$stage/bin/$p"
     pieces="$pieces $p"
 done
+# The popups go with the notification server: started with it, never without it.
+case " $pieces " in *" taos-toasts "*) [ "$with_notifyd" -ne 1 ] || components="$components taos-toasts" ;; esac
 cp "$here/shell/taos-shell-session" "$stage/bin/taos-shell-session"
 cp "$here/shell/window/session/taos-window-session-hook" "$stage/bin/taos-window-session-hook"
 chmod 0755 "$stage"/bin/*
@@ -335,7 +338,7 @@ done
 themes_shipped=""
 for t in "$here"/shell/common/resources/themes/*/ "$here"/shell/themes/*/; do [ -d "$t" ] && themes_shipped="$themes_shipped $(basename "$t")"; done
 backup_paths="$shell_bin $apps_dir/bin $apps_dir/lib $R/opt/taos/qt $kwin_dir $shell_env $R/etc/fonts/conf.d/60-taos-theme-fonts.conf $R/etc/taos/owner-linux-user"
-for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-shell-session taos-window-session-hook $app_names; do
+for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-toasts taos-appgroups taos-shell-session taos-window-session-hook $app_names; do
     backup_paths="$backup_paths $local_bin/$n"
 done
 for d in "$R"/usr/local/share/applications/my.taos.*.desktop; do [ -e "$d" ] && backup_paths="$backup_paths $d"; done

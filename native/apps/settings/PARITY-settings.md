@@ -22,7 +22,7 @@ Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps w
 | Users | planned | not started |
 | Themes | Appearance (theme engine: mode and theme, live) | working |
 | Logs | planned | not started |
-| Notifications | planned | not started |
+| Notifications | Notifications (pop-ups: Do Not Disturb, corner, how long, how many, which screens, per-app mute; notifications.json read live by taos-toasts). The web per-event prefs and the controller DND window are not here yet | working, partial |
 | Lock screen | Lock and screen (display off, password delay, sleep, lock now, media and dimming; power.json read by the taos-power service) | working |
 | Demo mode | planned, only when available | not started |
 | Native first: Display | Displays (refresh, scale, recommended, 10 s keep or revert; resolution read only; arrangement diagram later) | working, partial |
