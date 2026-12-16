@@ -34,4 +34,7 @@ private:
     ToastModel *m_model;
     QDBusServiceWatcher m_watch;
     bool m_registered = false;
+    int m_retries = 0;
+    static constexpr int kMaxRetries = 30;
+    static constexpr int kRetryMs = 2000;
 };

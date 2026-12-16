@@ -79,9 +79,11 @@ bool PresenterHub::callerIsPresenter()
 
 void PresenterHub::toApp(const QString &sender, const QString &signal, const QVariantList &args)
 {
-    // Sent to the app that raised the notification, not broadcast: a reply's text is for that app only.
-    QDBusMessage m = sender.isEmpty() ? QDBusMessage::createSignal(kFdPath, kFdIface, signal)
-                                      : QDBusMessage::createTargetedSignal(sender, kFdPath, kFdIface, signal);
+    // Sent to the app that raised the notification, never broadcast: a reply's text is for that app only. A
+    // notification without a bus sender (raised in process) has nobody to tell.
+    if (sender.isEmpty())
+        return;
+    QDBusMessage m = QDBusMessage::createTargetedSignal(sender, kFdPath, kFdIface, signal);
     m.setArguments(args);
     m_bus.send(m);
 }
@@ -143,7 +145,12 @@ QString PresenterHub::registerPresenter()
     if (calledFromDBus()) {
         const QString who = message().service();
         if (who != m_presenter) {
-            // One presenter: the newest registration wins (a restarted toast surface replaces the dead one).
+            // One presenter, first come: while it is still on the bus nobody else may take its place (and so read
+            // every notification or answer for it). A restarted toast surface gets in once the old one has gone.
+            if (!m_presenter.isEmpty() && m_bus.interface() && m_bus.interface()->isServiceRegistered(m_presenter)) {
+                sendErrorReply(QDBusError::AccessDenied, u"a presenter is already registered"_s);
+                return {};
+            }
             m_presenter = who;
             m_watch.setWatchedServices({who});
             Q_EMIT presenterChanged();

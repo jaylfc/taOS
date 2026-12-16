@@ -318,6 +318,24 @@ private Q_SLOTS:
         QCOMPARE(t.appL.count(u"NotificationClosed"_s), 0);
     }
 
+    void a_second_client_cannot_take_over_a_live_presenter()
+    {
+        Rig r;
+        Three t{connect(), connect(), connect(), {}, {}};
+        three(r, t);
+        QDBusConnection other = connect();
+        QCOMPARE(pr(other, u"Register"_s).type(), QDBusMessage::ErrorMessage);   // refused while the presenter is there
+        const uint id = notify(t.app, u"Mail"_s, 0, u"x"_s, {u"open"_s, u"Open"_s});
+        QTRY_COMPARE(t.presL.count(u"Show"_s), 1);                                 // still goes to the real presenter
+        QCOMPARE(pr(other, u"InvokeAction"_s, {id, u"open"_s}).type(), QDBusMessage::ErrorMessage);
+        QTest::qWait(100);
+        QCOMPARE(t.appL.count(u"ActionInvoked"_s), 0);
+        const QString gone = t.pres.name();
+        t.pres = QDBusConnection(QString());                                      // drop our reference, then close it:
+        QDBusConnection::disconnectFromBus(gone);                                  // the toast surface goes away
+        QTRY_COMPARE(pr(other, u"Register"_s).type(), QDBusMessage::ReplyMessage);  // now a new one may register
+    }
+
     void capabilities_follow_the_presenter()
     {
         Rig r;

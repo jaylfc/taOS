@@ -29,7 +29,7 @@ Item {
         spacing: 10
         model: Toasts.model
         verticalLayoutDirection: stack.atBottom ? ListView.BottomToTop : ListView.TopToBottom
-        delegate: Toast { fromRight: stack.onRight }
+        delegate: Toast {}
 
         add: Transition {
             ParallelAnimation {
