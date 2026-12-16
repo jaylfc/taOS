@@ -300,6 +300,38 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(r.wasHidden(id, 2), 5000);
     }
 
+    void a_refusal_brings_it_back_even_if_it_was_dismissed_meanwhile()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_t5"_s}, {u"type"_s, u"approve_deny"_s}}}}));
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"delay_ms"_s, 800}, {u"delay_path"_s, u"/api/decisions/dec_t5/answer"_s},
+            {u"fail"_s, QJsonObject{{u"path"_s, u"/api/decisions/dec_t5/answer"_s}, {u"status"_s, 503}, {u"message"_s, u"busy"_s}, {u"times"_s, 1}}}}));
+        r.fake.push(notificationFrame(u"tr-9"_s, decisionRow(909, u"dec_t5"_s)));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship the release"_s).isEmpty(), 5000);
+        const quint32 id = quint32(r.find(u"Ship the release"_s)[u"id"_s].toInteger());
+        r.hub.invokeAction(id, u"approve"_s);
+        r.hub.dismiss(id, 2);                                  // swiped away while the answer is on its way
+        QVERIFY(!r.hub.isLive(id));
+        QTRY_VERIFY_WITH_TIMEOUT(r.hub.isLive(id), 5000);      // refused: back, saying why
+        QVERIFY(r.shown->last().first().toJsonObject()[u"body"_s].toString().contains(u"busy"_s));
+    }
+
+    void one_decision_is_one_toast()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_t6"_s}, {u"type"_s, u"approve_deny"_s}}}}));
+        r.fake.push(notificationFrame(u"tr-12"_s, decisionRow(912, u"dec_t6"_s)));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship the release"_s).isEmpty(), 5000);
+        r.fake.push(notificationFrame(u"tr-13"_s, decisionRow(913, u"dec_t6"_s))); // announced twice
+        QTRY_COMPARE_WITH_TIMEOUT(r.count(u"Ship the release"_s), 2, 5000);
+        QCOMPARE(r.shown->at(0).first().toJsonObject()[u"id"_s], r.shown->at(1).first().toJsonObject()[u"id"_s]);
+        QVERIFY(r.shown->at(0).first().toJsonObject()[u"awaits_answer"_s].toBool());
+    }
+
     void echoes_replays_and_answered_decisions_are_not_shown()
     {
         Rig r;
@@ -311,8 +343,11 @@ private Q_SLOTS:
         // the stream's replay of what happened before it connected
         r.fake.push(notificationFrame(u"tr-5"_s, {{u"id"_s, 905}, {u"title"_s, u"Old"_s}, {u"message"_s, u"replayed-old"_s},
                                                   {u"source"_s, u"tasks"_s}}, QDateTime::currentMSecsSinceEpoch() / 1000.0 - 600));
-        // an answered decision
+        // an answered decision (answered elsewhere before its row came through), and one that is gone (404)
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_2"_s},
+            {u"type"_s, u"approve_deny"_s}, {u"status"_s, u"answered"_s}}}}));
         r.fake.push(notificationFrame(u"tr-6"_s, decisionRow(906, u"dec_2"_s)));
+        r.fake.push(notificationFrame(u"tr-6b"_s, decisionRow(916, u"dec_gone"_s)));
         // a new one, twice (a reconnect replays it)
         const QJsonObject fresh{{u"id"_s, 907}, {u"title"_s, u"Task done"_s}, {u"message"_s, u"fresh-task"_s}, {u"source"_s, u"tasks"_s}};
         r.fake.push(notificationFrame(u"tr-7"_s, fresh));

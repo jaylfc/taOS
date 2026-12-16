@@ -100,7 +100,7 @@ int main(int argc, char **argv)
         {u"id"_s, 1073741824}, {u"app"_s, u"Decisions"_s}, {u"app_key"_s, u"decisions"_s},
         {u"desktop_entry"_s, u"my.taos.decisions"_s}, {u"summary"_s, u"Decision needed"_s},
         {u"body"_s, u"research needs a decision: Publish the summary of the three papers to the shared project?"_s},
-        {u"urgency"_s, u"normal"_s}, {u"has_default"_s, true}, {u"location"_s, u"taOS controller"_s}, {u"expire_ms"_s, 0},
+        {u"urgency"_s, u"normal"_s}, {u"has_default"_s, true}, {u"location"_s, u"taOS controller"_s}, {u"expire_ms"_s, 0}, {u"awaits_answer"_s, true},
         {u"actions"_s, QJsonArray{QJsonObject{{u"key"_s, u"approve"_s}, {u"label"_s, u"Approve"_s}, {u"style"_s, u"primary"_s}},
                                   QJsonObject{{u"key"_s, u"deny"_s}, {u"label"_s, u"Deny"_s}, {u"style"_s, u"danger"_s}}}}};
     const QJsonObject dmJson{
@@ -108,7 +108,7 @@ int main(int argc, char **argv)
         {u"desktop_entry"_s, u"my.taos.messages"_s}, {u"summary"_s, u"Research agent"_s},
         {u"body"_s, u"The build is green and the release notes are drafted. Merge it?"_s}, {u"urgency"_s, u"normal"_s},
         {u"has_default"_s, true}, {u"inline_reply"_s, true}, {u"reply_placeholder"_s, u"Reply to Research agent"_s},
-        {u"location"_s, u"taOS controller"_s}, {u"expire_ms"_s, 0}, {u"actions"_s, QJsonArray()}};
+        {u"location"_s, u"taOS controller"_s}, {u"expire_ms"_s, 0}, {u"awaits_answer"_s, true}, {u"actions"_s, QJsonArray()}};
 
     if (scene == u"decision"_s || scene == u"decision-sent"_s) {
         model.add(build);

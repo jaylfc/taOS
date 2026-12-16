@@ -67,9 +67,8 @@ void ControllerFeed::start()
     connect(m_hub, &PresenterHub::externalAction, this, &ControllerFeed::onAction);
     connect(m_hub, &PresenterHub::externalReply, this, &ControllerFeed::onReply);
     connect(m_hub, &PresenterHub::hidden, this, [this](quint32 id, quint32) {
-        const Item it = m_items.take(id);
-        if (!it.channelId.isEmpty() && m_byChannel.value(it.channelId) == id)
-            m_byChannel.remove(it.channelId);
+        if (!m_pending.contains(id))
+            forget(id);
     });
     m_ws = std::make_unique<WsClient>();
     connect(m_ws.get(), &WsClient::opened, this, [this] {
@@ -88,6 +87,15 @@ void ControllerFeed::start()
     });
     m_sse->start();
     connectChat();
+}
+
+void ControllerFeed::forget(quint32 id)
+{
+    const Item it = m_items.take(id);
+    if (!it.channelId.isEmpty() && m_byChannel.value(it.channelId) == id)
+        m_byChannel.remove(it.channelId);
+    if (!it.decisionId.isEmpty() && m_byDecision.value(it.decisionId) == id)
+        m_byDecision.remove(it.decisionId);
 }
 
 // ---- the event stream -----------------------------------------------------------------------------------------
@@ -169,7 +177,7 @@ void ControllerFeed::onNotification(const QJsonObject &row)
             }
         }
         // Not readable now (offline, an error): shown without buttons; a click opens the Decisions app.
-        show(item);
+        m_byDecision.insert(decisionId, show(item, m_byDecision.value(decisionId)));
     });
 }
 
@@ -197,10 +205,12 @@ void ControllerFeed::onAction(quint32 id, const QString &key)
     }
     if (it->kind != Item::Decision)
         return;
+    m_pending.insert(id);
     m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, {{u"value"_s, key}},
                      [this, id](int status, const QByteArray &body) {
+        m_pending.remove(id);
         if (ok(status))
-            m_hub->closeExternal(id, 2);
+            done(id);
         else
             failed(id, tr("Could not send your answer (%1). Try again, or open Decisions.").arg(ControllerHttp::reason(status, body)));
     });
@@ -213,12 +223,22 @@ void ControllerFeed::onReply(quint32 id, const QString &text)
         return;
     const QJsonObject msg{{u"channel_id"_s, it->channelId}, {u"author_id"_s, u"user"_s}, {u"author_type"_s, u"user"_s},
                           {u"content"_s, text}, {u"content_type"_s, u"text"_s}};
+    m_pending.insert(id);
     m_http->postJson(u"/api/chat/messages"_s, msg, [this, id](int status, const QByteArray &body) {
+        m_pending.remove(id);
         if (ok(status))
-            m_hub->closeExternal(id, 2);
+            done(id);
         else
             failed(id, tr("Could not send your reply (%1). Try again, or open Messages.").arg(ControllerHttp::reason(status, body)));
     });
+}
+
+void ControllerFeed::done(quint32 id)
+{
+    if (m_hub->isLive(id))
+        m_hub->closeExternal(id, 2); // hidden() forgets it
+    else
+        forget(id);                  // dismissed while the answer was on its way
 }
 
 void ControllerFeed::failed(quint32 id, const QString &why)
@@ -238,6 +258,7 @@ quint32 ControllerFeed::show(const Item &item, quint32 replaces)
     it.json[u"id"_s] = qint64(id);
     it.json[u"location"_s] = location();
     it.json[u"expire_ms"_s] = -1;
+    it.json[u"awaits_answer"_s] = true; // taos-toasts keeps it quiet, its clock stopped, until it is closed or back
     m_items.insert(id, it);
     m_hub->showExternal(id, it.json);
     return id;

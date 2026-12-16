@@ -38,6 +38,7 @@ Toast toastFromPresenter(const QJsonObject &j)
     t.hasDefault = j[u"has_default"_s].toBool();
     t.inlineReply = j[u"inline_reply"_s].toBool();
     t.replyPlaceholder = j[u"reply_placeholder"_s].toString();
+    t.awaitsAnswer = j[u"awaits_answer"_s].toBool();
     t.expireMs = j[u"expire_ms"_s].toInt(-1);
     t.postedAt = j[u"posted_at"_s].toInteger();
     return t;

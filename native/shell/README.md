@@ -428,7 +428,8 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
     with `POST /api/chat/messages`. The person's own messages and their per-conversation level (`muted`, or
     `mentions` without an @-mention) are kept. A conversation open in Messages gets no tick, so no toast.
   * A controller item closes when the controller has taken the answer; refused or unreachable, the toast comes back
-    with the reason under its text, and stays answerable. A click opens Decisions, `taos-messages --channel <id>`,
+    with the reason under its text, and stays answerable (even if it was dismissed while the answer was on its way).
+    One decision is one toast, however many rows announce it. A click opens Decisions, `taos-messages --channel <id>`,
     or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
     the controller. `TAOS_NOTIFYD_CONTROLLER_FEED=0` turns the feed off.
   * Tested by `test_controllerfeed` against the shared fake controller (`native/testing/fake_controller.py` with the
@@ -486,8 +487,10 @@ one pixel high when toasts wait and lets the stack size it. KWin answers only th
 and then shows the surface at the size the client sets (sway configures every change); Qt resizes the window itself,
 so both show the whole stack, and the e2e reads the size shown (the viewport), not the configure.
 
-A toast that was answered (a button, a click, a reply) is quiet until `taos-notifyd` hides it or shows it again: the
-buttons dim and a second answer is not sent (a controller answer can take a few seconds).
+A controller item (`awaits_answer` in its JSON) that was answered (a button, a click, a reply) is quiet until
+`taos-notifyd` hides it or shows it again: the buttons dim, its clock stops, and a second answer is not sent (the
+controller can take a few seconds). An app's toast is never held: notifyd closes it after an action, or a resident one
+stays answerable.
 
 `toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply] [--size WxH] [--theme id] [--light] [--position p]
 [--wallpaper file]` (a build tool) renders toasts offscreen for design review.

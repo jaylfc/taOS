@@ -34,7 +34,11 @@ void ControllerFeed::connectChat()
     QUrl url(c.baseUrl);
     url.setScheme(url.scheme() == u"https"_s ? u"wss"_s : u"ws"_s);
     url.setPath(url.path().chopped(url.path().endsWith(u'/') ? 1 : 0) + u"/ws/chat"_s);
-    m_ws->open(url, {{"Cookie", "taos_session=" + c.session.toUtf8()}, {"User-Agent", c.userAgent.toUtf8()}});
+    // The headers the native client (taos-client) opens it with: the session, its User-Agent, and the origin.
+    QUrl origin(c.baseUrl);
+    origin.setPath(QString());
+    m_ws->open(url, {{"Cookie", "taos_session=" + c.session.toUtf8()}, {"User-Agent", c.userAgent.toUtf8()},
+                     {"Origin", origin.toString(QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::StripTrailingSlash).toUtf8()}});
 }
 
 void ControllerFeed::refreshChannels(const std::function<void()> &then)

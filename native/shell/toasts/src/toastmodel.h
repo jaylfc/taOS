@@ -78,7 +78,8 @@ private:
         bool armed = false;   ///< its time was set when it first came on screen
         bool busy = false;    ///< answered, waiting for notifyd (a controller answer can take seconds): no second answer
     };
-    /// Marks it answered; false when it already was (or is gone).
+    /// Marks a toast that awaits its answer as answered (busy, clock stopped); false when it already was or is gone.
+    /// An app's toast is never marked (true): notifyd closes it, or a resident one stays answerable.
     bool markBusy(const QString &key);
     void rebuild();
     void take(const QString &key);

@@ -68,6 +68,7 @@ private:
     void onAction(quint32 id, const QString &key);
     void onReply(quint32 id, const QString &text);
     void failed(quint32 id, const QString &why);
+    void done(quint32 id);
     quint32 show(const Item &item, quint32 replaces = 0);
     QString location() const;
     void setStreaming(bool on);
@@ -80,6 +81,10 @@ private:
     std::unique_ptr<WsClient> m_ws;
     QHash<quint32, Item> m_items;
     QHash<QString, quint32> m_byChannel;     ///< one toast per conversation: a new message replaces it
+    QHash<QString, quint32> m_byDecision;    ///< one toast per decision, however many rows announce it
+    QSet<quint32> m_pending;                 ///< answers on their way: kept even if the toast is dismissed meanwhile,
+                                             ///< so a refusal can still bring it back
+    void forget(quint32 id);
     QHash<QString, QJsonObject> m_channels;  ///< the person's channels, by id (refreshed on an unknown one)
     QHash<QString, QString> m_lastMessage;   ///< per conversation: the message last shown (a repeated tick is not)
     QTimer m_chatRetry;

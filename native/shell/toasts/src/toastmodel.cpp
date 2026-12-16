@@ -284,12 +284,20 @@ bool ToastModel::markBusy(const QString &key)
     const int i = indexOf(key);
     if (i < 0 || m_held[i].busy)
         return false;
-    m_held[i].busy = true;
+    Held &h = m_held[i];
+    if (!h.t.awaitsAnswer)
+        return true; // an app's toast: notifyd closes it, or it stays answerable (resident)
+    h.busy = true;
+    h.deadline = 0;   // its clock stops until the answer is taken (hidden) or refused (shown again, re-armed)
+    h.remaining = -1;
+    h.armed = true;
+    schedule();
     const int row = int(m_rows.indexOf(key));
     if (row >= 0)
         Q_EMIT dataChanged(index(row), index(row), {BusyRole});
     return true;
 }
+
 
 void ToastModel::activate(const QString &key)
 {
