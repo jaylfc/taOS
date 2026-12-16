@@ -45,3 +45,11 @@ target_compile_definitions(tst_gpucompute PRIVATE FAKE_INCUS="${CMAKE_CURRENT_SO
 add_dependencies(tst_gpucompute taos-appgroups)
 add_test(NAME tst_gpucompute COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_gpucompute>)
 set_tests_properties(tst_gpucompute PROPERTIES TIMEOUT 120)
+
+add_executable(tst_launchdisplay tests/tst_launchdisplay.cpp)
+target_link_libraries(tst_launchdisplay PRIVATE Qt6::Core Qt6::Test)
+target_compile_definitions(tst_launchdisplay PRIVATE FAKE_INCUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/fakeincus.sh"
+                           APPGROUPS_CLI="$<TARGET_FILE:taos-appgroups>")
+add_dependencies(tst_launchdisplay taos-appgroups)
+add_test(NAME tst_launchdisplay COMMAND $<TARGET_FILE:tst_launchdisplay>)
+set_tests_properties(tst_launchdisplay PROPERTIES TIMEOUT 120)
