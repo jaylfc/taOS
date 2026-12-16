@@ -3562,3 +3562,11 @@ machine). The session's username must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`
 helper or sudo failure is returned as 502 with `exit_code` and the helper's
 message. `GET /api/system/offline-model` reports `licence_accepted` from
 `taos-llm status`.
+
+## taOS skills over MCP (`POST /mcp/agent`)
+
+A deployed agent reaches its assigned taOS skills as MCP tools: `POST /mcp/agent` (streamable HTTP,
+`initialize` / `tools/list` / `tools/call`), authenticated with the agent's own gateway key as a
+Bearer. The key's agent decides the tool list; calls run the same code as
+`POST /api/skill-exec/{skill}/call`. The controller fills `chat_ref` from the conversation the agent
+is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
