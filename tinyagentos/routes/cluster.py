@@ -17,6 +17,7 @@ from pydantic.types import StrictInt
 from tinyagentos.auth_context import require_admin
 from tinyagentos.cluster.capabilities import hardware_to_targets
 from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
+from tinyagentos.cluster.gpu_devices import MAX_GPU_DEVICES, GpuDeviceReport
 from tinyagentos.cluster.optimiser import ClusterOptimiser
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
 from tinyagentos.cluster.worker_protocol import WorkerInfo
@@ -319,6 +320,10 @@ class HeartbeatBody(BaseModel):
     # receipt-time behavior (old workers, backward compatibility). Must be
     # non-negative; negative values are rejected with a 422.
     vram_sampled_age_ms: int | None = Field(default=None, ge=0)
+    # One row per card with its own VRAM (tsk-3whzhd, cluster/gpu_devices.py)
+    # and the age of that sample; absent from older workers.
+    gpu_devices: list[GpuDeviceReport] | None = Field(default=None, max_length=MAX_GPU_DEVICES)
+    gpu_devices_age_ms: int | None = Field(default=None, ge=0)
     # Registration-drift refresh (taOS #1538): workers report their live
     # host_lan_ip, url, and hardware on every heartbeat so the cluster
     # manager stays in sync with container reality. Optional so legacy
@@ -695,6 +700,8 @@ async def worker_heartbeat(request: Request, body: HeartbeatBody):
         free_vram_mb=body.free_vram_mb,
         used_vram_mb=body.used_vram_mb,
         vram_sampled_age_ms=body.vram_sampled_age_ms,
+        gpu_devices=[d.model_dump() for d in body.gpu_devices] if body.gpu_devices else None,
+        gpu_devices_age_ms=body.gpu_devices_age_ms,
         # LXC storage counters (forwarded from worker heartbeat)
         storage_cap_bytes=body.storage_cap_bytes,
         storage_used_bytes=body.storage_used_bytes,
@@ -1527,8 +1534,10 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
         required_vram_mb=body.required_vram_mb,
     )
     if lease is None:
-        # Check why it failed — already leased or insufficient VRAM?
-        existing = cluster.find_existing_lease(body.resource_id)
+        # Check why it failed: already leased or insufficient VRAM? Name the
+        # card the claim resolved to (a uuid or "any" included).
+        resolved = cluster.resolve_resource_id(body.resource_id, body.required_vram_mb)
+        existing = cluster.find_existing_lease(resolved)
         if existing is not None:
             return JSONResponse({
                 "error": "resource already leased",
@@ -1537,7 +1546,8 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
                 "expires_at": existing.expires_at,
             }, status_code=409)
         return JSONResponse({
-            "error": "resource unavailable — check worker status and VRAM",
+            "error": f"{resolved} unavailable: check worker status and VRAM",
+            "resource_id": resolved, "device": cluster.gpu_device(resolved),
         }, status_code=409)
 
     return {
@@ -1548,6 +1558,7 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
         "expires_at": lease.expires_at,
         "ttl_seconds": int(body.ttl_seconds),
         "required_vram_mb": lease.required_vram_mb,
+        "device": lease.device,  # the card admitted against (None: no per-card report)
     }
 
 
