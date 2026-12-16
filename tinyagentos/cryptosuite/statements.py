@@ -13,7 +13,7 @@ import re
 from .errors import refuse
 from .keyset import KeySet
 from .policy import check_device_policy
-from .registry import FORMAT_V, MARKER_KINDS
+from .registry import FORMAT_V, MARKER_KINDS, version_ok
 from .tcj2 import tcj2_decode, tcj2_encode
 
 ZERO_HEAD = "0" * 64
@@ -69,8 +69,8 @@ def _types(obj: dict, only=None) -> None:
             raise refuse("shape", f"field {k!r} has the wrong type")
     if "gen" in obj and obj["gen"] < 1:
         raise refuse("shape", "gen starts at 1")
-    if obj.get("v") != FORMAT_V:
-        raise refuse("version_refused", f"statement version must be {FORMAT_V}")
+    if not version_ok(obj.get("v")):
+        raise refuse("version_refused", "statement version outside the compiled range")
 
 
 def _embedded_set(obj: dict) -> None:

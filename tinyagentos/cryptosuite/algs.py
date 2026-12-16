@@ -119,5 +119,7 @@ def verify_raw(alg: str, raw_pub: bytes, sig: bytes, msg: bytes) -> None:
             key.verify(encode_dss_signature(r, s_), msg, ec.ECDSA(hashes.SHA256()))
         elif alg == "ml-dsa-65":
             key.verify(sig, msg)  # FIPS 204 pure, empty context
-    except InvalidSignature:
+    except (InvalidSignature, ValueError) as exc:
+        if hasattr(exc, "code"):
+            raise
         raise refuse("bad_signature", f"{alg} signature does not verify") from None

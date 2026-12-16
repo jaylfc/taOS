@@ -42,5 +42,8 @@ def confirm_mac(s: int, account_id: str, by_ksid: str, endorse_hash: str, gen: i
 
 
 def mac_equal(a: str, b: str) -> bool:
-    """Constant-time comparison of two MAC strings."""
+    """Constant-time comparison of two MAC strings. Anything that is not an
+    ASCII string compares unequal."""
+    if not (isinstance(a, str) and isinstance(b, str) and a.isascii() and b.isascii()):
+        return False
     return _hmac.compare_digest(a.encode("ascii"), b.encode("ascii"))

@@ -8,6 +8,7 @@ R-numbers refer to the red-first list of the format document
 """
 from __future__ import annotations
 
+import importlib
 import subprocess
 import sys
 from pathlib import Path
@@ -391,3 +392,15 @@ def test_compiled_tables_are_read_only():
             table["x"] = None
     with pytest.raises(AttributeError):
         m.DEVICE_TABLE["desktop"].mldsa = "absent"
+
+
+def test_version_range_and_seal_size_limit():
+    m = cs()
+    reg = importlib.import_module("tinyagentos.cryptosuite.registry")
+    assert [reg.version_ok(v) for v in (1, 2, 3, True, "2")] == [False, True, False, False, False]
+    kem = kem_key()
+    huge = b"\x00" * (1120 + 16 + reg.MAX_SEAL_PLAINTEXT + 1)
+    with pytest.raises(m.CryptosuiteError) as e:
+        m.open_sealed(m.SEAL_SUITE, kem, huge, "test.purpose", b"")
+    assert _code(e) == "too_large"
+    assert m.mac_equal("abc", "abc") and not m.mac_equal("abc", None) and not m.mac_equal("é", "é")

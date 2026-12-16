@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import mlkem, x25519
 
 from .algs import load_pub
 from .errors import CryptosuiteUnavailable, refuse
-from .registry import ALGS, HPKE_PREFIX, KIND_RE, SEAL_SUITES
+from .registry import ALGS, HPKE_PREFIX, KIND_RE, MAX_SEAL_PLAINTEXT, SEAL_SUITES
 
 _TAG = 16
 
@@ -83,6 +83,8 @@ def seal(suite: str, recipient_pub: bytes, plaintext: bytes, purpose: str, conte
     _check_suite(suite)
     info = hpke_info(purpose, context)
     pub = load_pub("xwing-d06", recipient_pub)
+    if not isinstance(plaintext, (bytes, bytearray)) or len(plaintext) > MAX_SEAL_PLAINTEXT:
+        raise refuse("too_large", f"plaintext over {MAX_SEAL_PLAINTEXT} bytes")
     try:
         return _suite().encrypt(plaintext, pub, info=info)
     except ValueError:
@@ -96,6 +98,8 @@ def open_sealed(suite: str, key: KemPrivateKey, sealed: bytes, purpose: str, con
         raise refuse("bad_key", "an X-Wing KemPrivateKey is required")
     if not isinstance(sealed, (bytes, bytearray)) or len(sealed) < ALGS["xwing-d06"].out_len + _TAG:
         raise refuse("open_failed", "sealed box too short")
+    if len(sealed) > ALGS["xwing-d06"].out_len + _TAG + MAX_SEAL_PLAINTEXT:
+        raise refuse("too_large", "sealed box over the compiled size limit")
     try:
         return _suite().decrypt(bytes(sealed), key._hpke_private, info=info)
     except (InvalidTag, ValueError):

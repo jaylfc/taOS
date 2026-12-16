@@ -22,6 +22,7 @@ from .registry import (
     MAX_KEYS,
     MAX_KEYSET_BYTES,
     MIN_FORMAT_V,
+    version_ok,
 )
 from .tcj2 import b64u_decode, b64u_encode, tcj2_decode, tcj2_encode
 
@@ -68,8 +69,8 @@ class KeySet:
         """Check a key set completely. Unknown alg refuses; it is never skipped."""
         if not isinstance(obj, dict) or set(obj) != {"keys", "v"}:
             raise refuse("keyset_invalid", "a key set has exactly the fields keys and v")
-        if type(obj["v"]) is not int or obj["v"] < MIN_FORMAT_V or obj["v"] != FORMAT_V:
-            raise refuse("version_refused", f"key set version {obj['v']!r} is not {FORMAT_V}")
+        if not version_ok(obj["v"]):
+            raise refuse("version_refused", f"key set version {obj['v']!r} is outside {MIN_FORMAT_V}..{FORMAT_V}")
         keys = obj["keys"]
         if not isinstance(keys, list) or not keys:
             raise refuse("keyset_invalid", "keys is a non-empty list")

@@ -20,6 +20,11 @@ FORMAT_V: Final = 2
 MIN_FORMAT_V: Final = 2  # no v1 signing or verification exists in this module
 
 
+def version_ok(v) -> bool:
+    """Accept MIN_FORMAT_V <= v <= FORMAT_V; refuse anything else."""
+    return type(v) is int and MIN_FORMAT_V <= v <= FORMAT_V
+
+
 @dataclass(frozen=True)
 class AlgSpec:
     use: str  # "sig" or "kem"
@@ -111,6 +116,7 @@ MAX_SIGS: Final = 4
 MAX_KEYSET_BYTES: Final = 8 * 1024
 MAX_STATEMENT_BYTES: Final = 24 * 1024
 MAX_BINARY_PAYLOAD: Final = 64 * 1024
+MAX_SEAL_PLAINTEXT: Final = 16 * 1024 * 1024  # larger data is chunked by the caller
 
 # Domain-separation prefixes. Each derivation has its own; none reuses another.
 SIG_PREFIX: Final = b"taos/sig/v2"

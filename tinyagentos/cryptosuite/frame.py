@@ -31,6 +31,7 @@ from .registry import (
     MAX_SIGS,
     MAX_STATEMENT_BYTES,
     SIG_PREFIX,
+    version_ok,
 )
 from .statements import check_statement, signer_field
 from .tcj2 import b64u_decode, b64u_encode, tcj2_decode, tcj2_encode
@@ -128,8 +129,8 @@ class Signer:
 
 
 def _check_fields(kind: str, obj: dict, ks: KeySet) -> None:
-    if obj.get("v") != FORMAT_V or type(obj.get("v")) is not int:
-        raise refuse("version_refused", f"signed objects are v {FORMAT_V}")
+    if not version_ok(obj.get("v")):
+        raise refuse("version_refused", "signed object version outside the compiled range")
     if obj.get("kind") != kind:
         raise refuse("kind_mismatch", "the object's kind differs from the frame's")
     if obj.get(signer_field(kind)) != ks.ksid:
