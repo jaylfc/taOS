@@ -79,7 +79,7 @@ async def _until(qs, job_id, want, tries=400):
 @pytest.mark.asyncio
 async def test_jobs_list_is_owner_scoped_and_admin_sees_all(tmp_path, monkeypatch):
     broker, _qs, _ps = await make_broker(tmp_path, monkeypatch, World())
-    a = await _submit(broker, "alice", prompt="a red fox in snow")
+    a = await _submit(broker, "alice", prompt="a red fox in snow", band=1)  # ahead of bob: same band, earlier
     b = await _submit(broker, "bob", agent="hermes")
     async with _client(_app(broker)) as c:
         mine = (await c.get("/api/gpu/jobs", headers=ALICE)).json()["jobs"]
@@ -164,7 +164,8 @@ async def test_sse_stream_yields_job_events_and_device_snapshots(tmp_path, monke
         ids["alice"] = await _submit(broker, "alice")
 
     def until(frames):
-        return any(n == "event" and d.get("job_id") == ids.get("alice") for n, d in frames)
+        return (any(n == "event" and d.get("job_id") == ids.get("alice") for n, d in frames)
+                and any(n == "job" and d["job"]["id"] == ids.get("alice") for n, d in frames))
 
     code, frames = await _read_stream(app, ALICE, until, act)
     assert code == 200

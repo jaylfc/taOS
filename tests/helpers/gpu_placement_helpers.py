@@ -44,7 +44,8 @@ async def make_broker(tmp_path, monkeypatch, world, *, engine_pin=("0",), checkp
         await ps.set("engine", "comfyui", list(engine_pin))
     strata = StrataCtlAdapter(EngineSpec("strata", "strata-ctl", STRATA, "STRATA_TOK", "0", True, True),
                               token="tok-strata", poll_s=0.01)
-    comfy = ComfyUIAdapter(EngineSpec("comfyui", "comfyui", COMFY, None, "0", False, False), poll_s=0.01)
+    comfy = ComfyUIAdapter(EngineSpec("comfyui", "comfyui", COMFY, None, "0", False, False, label="ComfyUI"),
+                           poll_s=0.01)
     broker = GpuBroker(store=qs, placement=ps, adapters={"strata": strata, "comfyui": comfy},
                        probe=two_card_probe(world), image_engine="comfyui", default_engine="strata",
                        poster=Posted(), timings=FAST)
