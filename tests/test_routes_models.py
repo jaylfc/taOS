@@ -432,7 +432,7 @@ class TestModelDownload:
         proceeds with bookkeeping and does not 503.
         """
         mgr = VramReservationManager()
-        mgr._probe_vram = staticmethod(lambda: None)  # type: ignore[method-assign]
+        mgr._probe_override = lambda: None
         models_app.state.vram_reservation = mgr
 
         with patch(
@@ -460,7 +460,7 @@ class TestModelDownload:
         free capacity cannot cover the backend min_ram_mb floor.
         """
         mgr = VramReservationManager()
-        mgr._probe_vram = staticmethod(lambda: (1024, 8192))  # type: ignore[method-assign]
+        mgr._probe_override = lambda: (1024, 8192)
         models_app.state.vram_reservation = mgr
 
         with patch(
