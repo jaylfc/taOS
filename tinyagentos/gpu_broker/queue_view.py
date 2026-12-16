@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 
 from tinyagentos.gpu_broker import queue_config
-from tinyagentos.gpu_broker.bands import Placed, order
+from tinyagentos.gpu_broker.bands import Placed, order, stored_band
 
 
 async def config(broker):
@@ -42,13 +42,15 @@ async def standing(broker, job_id: str) -> tuple[set[str] | None, Placed | None]
         elif ahead is not None:
             ahead.update(cards)
     if me is not None:
-        await _note_aging(broker, job_id, me)
+        await _note_aging(broker, job, me)
     return ahead, me
 
 
-async def _note_aging(broker, job_id: str, me: Placed) -> None:
-    seen = broker.ledger.aging.get(job_id, (None, False))
-    if seen[0] is not None and me.band < seen[0]:
+async def _note_aging(broker, job: dict, me: Placed) -> None:
+    """One ``aged`` event per band step (the first measured from the job's own band), one for max wait."""
+    job_id = job["id"]
+    seen = broker.ledger.aging.get(job_id, (stored_band(job), False))
+    if me.band < seen[0]:
         await broker._event(job_id, "aged", {"from_band": seen[0], "band": me.band})
     if me.overdue and not seen[1]:
         await broker._event(job_id, "max_wait_passed", {"band": me.band})

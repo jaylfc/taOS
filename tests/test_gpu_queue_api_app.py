@@ -244,7 +244,8 @@ async def test_band_zero_guard(tmp_path, monkeypatch):
         r = await c.post("/api/images/jobs", json={"prompt": "x", "chat_ref": "c1"}, headers=ALICE_AGENT)
         assert r.status_code == 202
         agent_job = (await c.get("/api/gpu/jobs", headers=ALICE)).json()["jobs"]
-        assert next(j for j in agent_job if j["id"] == r.json()["job_id"])["band"] >= 1
+        # design section 8: agent work a person is watching (it answers in their chat) is band 1
+        assert next(j for j in agent_job if j["id"] == r.json()["job_id"])["band"] == 1
 
 
 @pytest.mark.asyncio
@@ -261,6 +262,13 @@ async def test_aging_moves_a_waiting_job_up_but_never_into_band_zero(tmp_path, m
     assert jobs[old]["band"] == 1 and jobs[old]["aged"] is True  # moved up, stopped at band 1
     assert jobs[fresh]["band"] == 3 and jobs[fresh]["aged"] is False
     assert jobs[old]["position"] == 1  # the aged job now runs first
+    # the admission gate writes the aging decision as an event, once
+    from tinyagentos.gpu_broker.queue_view import standing
+
+    await standing(broker, old)
+    await standing(broker, old)
+    aged = [e for e in await qs.events(old) if e["state"] == "aged"]
+    assert len(aged) == 1 and aged[0]["detail"] == {"from_band": 4, "band": 1}
 
 
 # -- 5. queue config round trip (admin writes, applied live, recorded) --------------
