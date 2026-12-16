@@ -53,7 +53,7 @@ async def test_model_and_engine_pins_intersect_and_empty_intersection_fails(tmp_
     res = await resolve(ps, devs, engine="comfyui", model="sd15.safetensors")
     assert [d.index for d in res.devices] == [1] and res.reason is None
     await ps.set("engine", "comfyui", ["0"])
-    res = await resolve(ps, devs, engine="comfyui", model="sd15.safetensors")
+    res = await resolve(ps, devs, engine="comfyui", model="sd15.safetensors", label="ComfyUI")  # registry label
     assert res.devices == [] and res.reason == "ComfyUI is limited to RTX 3090, but model sd15.safetensors is limited to RTX 3060"
     job_id = await broker.submit(**S)
     await broker.run_job(job_id)

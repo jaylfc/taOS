@@ -1,4 +1,5 @@
 """taosctl gpu placement -- which cards an app, engine or model may use, and a model's RAM cap.
+Also the GPU queue: taosctl gpu jobs|bump|devices|config (see commands/_gpu_queue.py).
 
   taosctl gpu placement list [--kind app|engine|model]
   taosctl gpu placement get <id> --kind model
@@ -10,13 +11,14 @@ from __future__ import annotations
 from urllib.parse import quote
 
 from tinyagentos.cli.taosctl.argtypes import positive_int
+from tinyagentos.cli.taosctl.commands import _gpu_queue
 
 NOUN = "gpu"
 KINDS = ("app", "engine", "model")
 
 
 def register(subparsers) -> None:
-    p = subparsers.add_parser(NOUN, help="GPU placement of apps, engines and models")
+    p = subparsers.add_parser(NOUN, help="GPU placement and the GPU queue")
     nouns = p.add_subparsers(dest="sub", required=True, metavar="<group>")
     pl = nouns.add_parser("placement", help="Which cards a subject may use, and its RAM cap")
     verbs = pl.add_subparsers(dest="verb", required=True, metavar="<verb>")
@@ -34,6 +36,7 @@ def register(subparsers) -> None:
         if verb == "set":
             vp.add_argument("--gpus", default="any", help='Comma separated GPU indexes or UUIDs, or "any"')
             vp.add_argument("--ram-limit-mib", type=positive_int, default=None, help="RAM cap in MiB")
+    _gpu_queue.register(nouns)
 
 
 def _path(args) -> str:

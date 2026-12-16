@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from tinyagentos.auth_context import current_user, require_owner_or_admin
+from tinyagentos.gpu_broker.bands import BANDS, LIVE, default_band, is_live_person
 from tinyagentos.gpu_broker.service import get_broker, queue_enabled
 
 router = APIRouter()
@@ -16,6 +17,7 @@ class ImageJobBody(BaseModel):
     chat_ref: str | None = None
     agent: str | None = None
     app: str | None = None
+    band: int | None = None  # 0 (live) only for a person in a live session; default from who asks
 
 
 async def _broker(request: Request):
@@ -33,8 +35,18 @@ async def submit_image_job(request: Request, body: ImageJobBody):
     if not body.prompt.strip():
         raise HTTPException(400, "prompt required")
     agent = getattr(request.state, "agent_name", None) or body.agent
+    user_id = getattr(request.state, "user_id", None)
+    live = is_live_person(user_id=user_id, via=getattr(request.state, "via", None), agent_name=agent,
+                          owner=user_id)
+    band = body.band
+    if band is not None and band not in BANDS:
+        raise HTTPException(400, f"band must be one of {list(BANDS)}")
+    if band == LIVE and not live:
+        raise HTTPException(403, "band 0 is only for a person waiting in a live session")
+    if band is None:
+        band = default_band(live_person=live, agent=agent, chat_ref=body.chat_ref)
     job_id = await broker.submit(prompt=body.prompt, size=body.size, chat_ref=body.chat_ref, agent=agent,
-                                 user_id=getattr(request.state, "user_id", None), app=body.app)
+                                 user_id=user_id, app=body.app, band=band)
     return {"job_id": job_id}
 
 

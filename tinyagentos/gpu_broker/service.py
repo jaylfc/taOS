@@ -20,13 +20,14 @@ async def get_broker(app):
     from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
     from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster
-    from tinyagentos.gpu_broker.registry import parse_engine_specs
+    from tinyagentos.gpu_broker.queue_config import load as load_queue_config
+    from tinyagentos.gpu_broker.registry import image_engine_names, parse_engine_specs
     from tinyagentos.gpu_broker.placement_service import get_placement_store
     from tinyagentos.gpu_probe import probe_gpus
 
     server = getattr(app.state.config, "server", None) or {}
     specs = parse_engine_specs(server)
-    image_engine = server.get("gpu_image_engine", "comfyui")
+    image_engine = server.get("gpu_image_engine") or next(iter(image_engine_names(specs)), None)
     if not any(s.name == image_engine for s in specs):
         return None
     adapters = {}
@@ -53,6 +54,7 @@ async def get_broker(app):
     broker = GpuBroker(store=store, placement=placement, adapters=adapters, probe=probe_gpus,
                        image_engine=image_engine, default_engine=default, poster=poster,
                        timings=BrokerTimings(**server.get("gpu_queue_timings", {})))
+    await load_queue_config(broker)  # settings changed in taOStask / taosctl survive a restart
     broker.start()
     app.state.gpu_broker = broker
     return broker

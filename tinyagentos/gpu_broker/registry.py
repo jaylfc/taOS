@@ -15,15 +15,21 @@
       gpu: "0"
       ctl_url: <comfy-ctl base URL>          # optional: the broker starts the server for the job
       ctl_token_secret: <secret holding comfy-ctl's Bearer token>
+      label: <display name shown to people>   # optional, defaults to the name
+
+Each entry may carry ``label``, the name people see for the engine in events,
+reasons and the taOStask app (defaults to ``name``).
 
 ``config.server["gpu_image_engine"]`` names the engine image jobs run on
-(default ``comfyui``). Nothing is hard-coded: a missing URL is a config error.
+(default: the first engine of an image kind). Nothing is hard-coded: a missing
+URL is a config error.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 KINDS = ("strata-ctl", "comfyui")
+IMAGE_KINDS = ("comfyui",)  # kinds that can run an image job
 
 
 class EngineConfigError(ValueError):
@@ -41,6 +47,11 @@ class EngineSpec:
     default: bool = False
     ctl_url: str | None = None          # comfy-ctl: starts and stops the engine's server
     ctl_token_secret: str | None = None
+    label: str | None = None             # display name; ``display_label`` falls back to the name
+
+    @property
+    def display_label(self) -> str:
+        return self.label or self.name
 
 
 def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
@@ -55,5 +66,11 @@ def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
             exclusive=bool(raw.get("exclusive", False)), default=bool(raw.get("default", False)),
             ctl_url=str(raw["ctl_url"]).rstrip("/") if raw.get("ctl_url") else None,
             ctl_token_secret=raw.get("ctl_token_secret"),
+            label=str(raw["label"]) if raw.get("label") else None,
         ))
     return specs
+
+
+def image_engine_names(specs) -> list[str]:
+    """Engines that can run an image job, in registry order."""
+    return [s.name for s in specs if s.kind in IMAGE_KINDS]
