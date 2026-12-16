@@ -1,0 +1,38 @@
+{
+  "scenario": "cpu",
+  "label": "CPU only (no GPU)",
+  "devices": [],
+  "jobs": [
+    {
+      "id": "job_cpu_001",
+      "kind": "image",
+      "status": "done",
+      "title": "diagram of a solar system",
+      "prompt": "clean diagram of a solar system",
+      "size": "512x512",
+      "band": 1,
+      "priority": 0,
+      "device": "",
+      "engine": "cpu-image",
+      "model": "tiny-diffusion",
+      "requester": { "kind": "person", "id": "user_1", "name": "You" },
+      "mine": true,
+      "created_at": 1765835900.0,
+      "started_at": 1765835902.0,
+      "finished_at": 1765835948.0,
+      "updated_at": 1765835948.0
+    }
+  ],
+  "placements": [],
+  "config": {
+    "aging_after_s": 120,
+    "aging_after_maintenance_s": 600,
+    "max_wait_s": 900,
+    "bundle_max_jobs": 5,
+    "bundle_max_s": 60,
+    "baseline_margin_mb": 512,
+    "gpu_image_engine": "",
+    "image_engines": []
+  },
+  "events": []
+}
