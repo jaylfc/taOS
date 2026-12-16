@@ -285,20 +285,11 @@ async def _skill_http_request(args: dict, request: Request) -> dict:
 
 
 async def _skill_image_generation(args: dict, request: Request) -> dict:
-    """Generate an image via local Stable Diffusion."""
+    """Generate an image: blocking tool, or an async GPU queue job when TAOS_GPU_QUEUE=on."""
     try:
-        from tinyagentos.tools.image_tool import execute_image_generation
+        from tinyagentos.gpu_broker.agent_tool import generate_image_skill
 
-        result = await execute_image_generation(
-            prompt=args.get("prompt", ""),
-            size=args.get("size", "512x512"),
-            steps=args.get("steps", 4),
-            model=args.get("model") or None,
-            guidance_scale=float(args.get("guidance_scale", 7.5)),
-            negative_prompt=args.get("negative_prompt", ""),
-            seed=args.get("seed"),
-        )
-        return result
+        return await generate_image_skill(args, request)
     except Exception as exc:
         return {"error": str(exc)}
 

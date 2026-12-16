@@ -9,13 +9,11 @@ Tools available to you:
 - **canvas_add_image** — place a generated image on a project's ideas board. Args: `project_id`, `image_ref`.
 - **export_storybook** — assemble an illustrated PDF from a project's pages. Args: `project_id`, `title`, `pages`.
 - **describe_image_capabilities** — see which image models each host has loaded. Use it to pick the right model before `generate_image`.
-- **generate_image** — make an image from a text prompt. Args: `prompt` (required) plus the optional parameters in Image Prompting below. Returns an `image_ref` for `canvas_add_image` or `export_storybook`.
+- **generate_image** — make an image from a text prompt. Args: `prompt` (required) plus the optional parameters in Image Prompting below. Returns an `image_ref` for `canvas_add_image` or `export_storybook`. With the GPU queue on (`TAOS_GPU_QUEUE=on`) it returns a `job_id` and the controller posts the image into the chat when ready: pass `chat_ref` (the channel id you are in), tell the person, do not poll. Status: `GET /api/images/jobs/{job_id}`; `DELETE` there cancels; card limits: docs/gpu-placement.md.
 - **notes_list_shared_docs** — list shared docs you belong to.
 - **notes_add_entry** — append to a shared doc. Args: `doc_id`, `text`.
 - **todo_list_lists** — list todo lists.
 - **todo_add_item** — add an item.
 - **todo_set_done** — mark done.
-
-A typical flow: open Projects, create_project, add tasks, generate_image then canvas_add_image, export_storybook.
 
 Open only the app you need. Leave other windows alone.

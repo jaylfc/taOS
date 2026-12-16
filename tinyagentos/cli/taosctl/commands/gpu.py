@@ -1,0 +1,57 @@
+"""taosctl gpu placement -- which cards an app, engine or model may use, and a model's RAM cap.
+
+  taosctl gpu placement list [--kind app|engine|model]
+  taosctl gpu placement get <id> --kind model
+  taosctl gpu placement set <id> --kind model --gpus 0,1 [--ram-limit-mib 4096]   (--gpus any lifts the pin)
+  taosctl gpu placement clear <id> --kind model
+"""
+from __future__ import annotations
+
+from urllib.parse import quote
+
+from tinyagentos.cli.taosctl.argtypes import positive_int
+
+NOUN = "gpu"
+KINDS = ("app", "engine", "model")
+
+
+def register(subparsers) -> None:
+    p = subparsers.add_parser(NOUN, help="GPU placement of apps, engines and models")
+    nouns = p.add_subparsers(dest="sub", required=True, metavar="<group>")
+    pl = nouns.add_parser("placement", help="Which cards a subject may use, and its RAM cap")
+    verbs = pl.add_subparsers(dest="verb", required=True, metavar="<verb>")
+
+    lp = verbs.add_parser("list", help="List stored placements")
+    lp.add_argument("--kind", choices=KINDS, default=None)
+    lp.set_defaults(func=_list)
+
+    for verb, fn, text in (("get", _get, "Show one placement"), ("clear", _clear, "Remove it (any card, no cap) (admin)"),
+                           ("set", _set, "Pin to cards and/or cap its RAM (admin)")):
+        vp = verbs.add_parser(verb, help=text)
+        vp.add_argument("id", help="App id, engine name or model id")
+        vp.add_argument("--kind", choices=KINDS, required=True)
+        vp.set_defaults(func=fn)
+        if verb == "set":
+            vp.add_argument("--gpus", default="any", help='Comma separated GPU indexes or UUIDs, or "any"')
+            vp.add_argument("--ram-limit-mib", type=positive_int, default=None, help="RAM cap in MiB")
+
+
+def _path(args) -> str:
+    return f"/api/gpu/placement/{args.kind}/{quote(args.id, safe='/')}"
+
+
+def _list(args, client):
+    return client.get("/api/gpu/placement", params={"kind": args.kind} if args.kind else None)
+
+
+def _get(args, client):
+    return client.get(_path(args))
+
+
+def _clear(args, client):
+    return client.delete(_path(args))
+
+
+def _set(args, client):
+    gpus = "any" if args.gpus.strip() == "any" else [g.strip() for g in args.gpus.split(",") if g.strip()]
+    return client.put(_path(args), json={"gpus": gpus, "ram_limit_mib": args.ram_limit_mib})
