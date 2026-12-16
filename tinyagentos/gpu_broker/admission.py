@@ -26,14 +26,14 @@ def _fixed_card(comfy) -> str | None:
 
 def _job_app(b, job) -> str:
     """The app subject for placement resolution (explicit job app, else the engine id)."""
-    return job.get("app") or b.image_engine
+    return job.get("app") or job.get("engine") or b.image_engine
 
 
 async def _candidates(b, comfy, job, devs, checkpoints, fetch_checkpoints=None):
     """(devices, model, checkpoints) for the first model placement lets run, else the refusal."""
     need = await comfy.memory_needed(job)
-    kw = dict(engine=b.image_engine, app=_job_app(b, job), fixed_card=_fixed_card(comfy), need_mb=need,
-              label=b.label_for(b.image_engine))
+    kw = dict(engine=comfy.name, app=_job_app(b, job), fixed_card=_fixed_card(comfy), need_mb=need,
+              label=b.label_for(comfy.name))
     base = await resolve(b.placement, devs, **kw)
     if not base.devices:
         return base, None, checkpoints
@@ -54,13 +54,13 @@ async def choose_checkpoint(b, job, comfy, dev, checkpoints) -> str:
     """After a managed server lists its models: the first one placement allows on *dev*."""
     need, why = await comfy.memory_needed(job), None
     for ck in checkpoints:
-        res = await resolve(b.placement, [dev], engine=b.image_engine, app=_job_app(b, job),
+        res = await resolve(b.placement, [dev], engine=comfy.name, app=_job_app(b, job),
                             model=ck, need_mb=need, fixed_card=_fixed_card(comfy),
-                            label=b.label_for(b.image_engine))
+                            label=b.label_for(comfy.name))
         if res.devices:
             return ck
         why = why or res.reason
-    raise PlacementRefused(why or f"no image model installed in {b.label_for(b.image_engine)}")
+    raise PlacementRefused(why or f"no image model installed in {b.label_for(comfy.name)}")
 
 
 async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
@@ -101,7 +101,7 @@ async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
             said = reason
             await b._status(job_id, "blocked")
             order_in = {"band": me.band, "aged": me.aged, "position": me.position} if me else {}
-            await b._event(job_id, "blocked", {"reason": reason, "fatal": False, "engine": b.image_engine,
+            await b._event(job_id, "blocked", {"reason": reason, "fatal": False, "engine": comfy.name,
                                                **order_in})
         try:
             await asyncio.wait_for(woke.wait(), timeout=b.t.blocked_poll_s)

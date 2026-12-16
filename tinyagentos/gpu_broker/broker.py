@@ -76,8 +76,8 @@ class GpuBroker:
             band = default_band(live_person=False, agent=agent, chat_ref=chat_ref)
         job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
                                              user_id=user_id, engine=self.image_engine, app=app, band=band)
-        self.live.add(job_id)
         await self._event(job_id, "queued", {"engine": self.image_engine, "band": band})
+        self.live.add(job_id)  # only once a worker will pick it up: a live job holds the line
         self._queue.put_nowait(job_id)
         return job_id
 
@@ -186,7 +186,8 @@ class GpuBroker:
         job = await self.store.get_job(job_id)
         if job["status"] == "cancelled":
             return
-        comfy = self.adapters[self.image_engine]
+        # the engine the job was queued for, even if the default changed while it waited
+        comfy = self.adapters.get(job.get("engine") or "") or self.adapters[self.image_engine]
         unloaded: list = []
         renewers: dict = {}
         sw = SwapState()
@@ -209,9 +210,9 @@ class GpuBroker:
                 self.live.discard(job_id)
                 self.ledger.wanting.pop(job_id, None)
                 self.ledger.aging.pop(job_id, None)
+                self.hub.publish("reordered")  # admitted, refused or cancelled: the line behind it moves
             self.ledger.hold(dev.uuid, job_id)
             self.notify_placement_changed()  # the jobs behind it move up a place
-            self.hub.publish("reordered")
             await self.store.update_job(job_id, device=dev.uuid, started_at=time.time())
             if model:
                 checkpoints = [model]
