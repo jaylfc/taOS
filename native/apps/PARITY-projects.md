@@ -27,7 +27,9 @@ port spec: the board and the card. Rows marked "later" are named cuts, not linke
 | Needs-attention tray | first cut | Quarantined and parked cards |
 | Timeline view | later | |
 | Canvas, elements, routines, lists, notes | later | |
-| Members, invites, project settings | later | Person-only on the controller by design |
+| Members list, remove member | first cut | Name, handle, kind and registry status; removal asks first. Owner and admins only, as on the controller |
+| Invite an agent (link and PIN), open invites, revoke | first cut | Kind agent or cloud agent, name for the agent, expiry, let it in or ask me first; link and PIN shown once with Copy. The scope picker and check-in interval of the web dialog are not offered (web defaults are sent; the controller picks the interval per kind) |
+| Lead picker, rename, canvas permission per member, add an existing agent, project settings | later | |
 | Doc review, community view, project files, embedded chat | later | |
 | Per-page paging of cards (`limit`, `before`, `updated_since`, counts) | later | Needs the controller paging route; today the whole list is fetched and Done is windowed in the app |
 | Device tag on held cards | later | Needs the agents list joined to the holder |

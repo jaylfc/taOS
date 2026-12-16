@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 
 // The bar above the board: the project's name with a live dot, Kanban or Lanes, the lane grouping, filters,
-// search and "New card".
+// search, the project's members and "New card".
 Item {
     id: root
     required property var engine
@@ -13,6 +13,7 @@ Item {
     function openFilters() { filterPop.open() }
     signal newCardRequested()
     signal paletteRequested()
+    signal membersRequested()
     implicitHeight: 56
     objectName: "toolbar"
 
@@ -116,6 +117,14 @@ Item {
             text: root.engine.filterSearch
             onTextEdited: root.engine.setSearch(text)
             Keys.onEscapePressed: { text = ""; root.engine.setSearch(""); focus = false }
+        }
+        TaosButton {
+            objectName: "membersButton"
+            text: qsTr("Members")
+            glyph: "users"
+            visible: !root.engine.myWork && root.engine.selectedProjectId !== ""
+            accessibleName: qsTr("Members and invites")
+            onClicked: root.membersRequested()
         }
         TaosButton {
             objectName: "newCardButton"

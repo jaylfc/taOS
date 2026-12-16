@@ -248,6 +248,21 @@ and defaults come strictly from the controller API. The shared
 for reuse across apps. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
 to replay bundled sample scenarios without a controller.
 
+### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
+
+The Members button (a people icon on a phone) opens the project's members and open agent invites. Rows show
+each member's name, `@handle`, kind and registry status (`GET /api/projects/{id}/members` joined with
+`GET /api/agents/registry`; a member the registry does not know shows "Status unknown"). "Invite an agent" mints
+through `POST /api/projects/{id}/invites` with `{scopes, approval_mode, kind, ttl_secs}` (kind `agent` or
+`cloud_agent`; the scopes are the web dialog's defaults: `project_tasks`, `canvas_read`, `canvas_write`,
+`files_read`) and shows the link (`<active controller>/i/{invite_id}`), the PIN and a message for the agent, each
+with Copy, once: Done, closing the panel or switching project drops the PIN. The name for the agent is not a mint
+field; it goes into the message, for the agent to send as `label` when it redeems. Open invites are revoked with
+`DELETE /api/projects/{id}/invites/{invite_id}`; removing a member asks first and calls
+`DELETE /api/projects/{id}/members/{member_id}`. Only the owner and admins see members or may invite (the
+controller's `require_owner_or_admin`). `taos-projects --project <id> --members` opens the panel, `--invite` opens
+it on the form. Logic is in `src/membersengine.*`; the shared `CopyField` is in `Taos.Apps`.
+
 ### Settings > Graphics & memory (`native/apps/settings`, section `gpu`)
 
 Per app, engine, model and app in an app group: which graphics cards it may use (Any card, the default, or the

@@ -14,6 +14,7 @@ FocusScope {
     property string dropColumn: ""
     property string dragId: ""
     objectName: "desktopLayout"
+    signal membersRequested()
     focus: true
 
     readonly property bool hasBoard: engine.state === "ready" || engine.state === "loading"
@@ -86,6 +87,7 @@ FocusScope {
                     Layout.fillWidth: true
                     engine: root.engine
                     onNewCardRequested: root.openNew()
+                    onMembersRequested: root.membersRequested()
                 }
                 StatusBanner {
                     Layout.fillWidth: true
