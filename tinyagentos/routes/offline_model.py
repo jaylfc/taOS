@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -14,6 +15,8 @@ logger = logging.getLogger(__name__)
 HELPER_PATH = Path(os.getenv("TAOS_LLM_HELPER", "/usr/local/sbin/taos-llm"))
 METADATA_PATH = Path("/usr/share/taos/models/lfm3-1.7b.json")
 PREF_NAMESPACE = "offline_model"
+# The helper's own rule for --by; refusing here means a bad name never reaches it.
+ACCOUNT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 router = APIRouter()
 
@@ -74,11 +77,11 @@ def _build_offline_model_entry() -> dict | None:
 async def _run_helper(args: list[str], timeout: float = 70.0) -> tuple[int, str]:
     """Run the taos-llm helper with the given args. Never uses shell.
 
-    start/stop need root and run through passwordless sudo; status runs as the
+    start/stop/accept need root and run through passwordless sudo; status runs as the
     service user without sudo.
     """
     cmd = [str(HELPER_PATH), *args]
-    if args and args[0] in ("start", "stop"):
+    if args and args[0] in ("start", "stop", "accept"):
         cmd = ["sudo", "-n", str(HELPER_PATH), *args]
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -118,6 +121,10 @@ async def get_offline_model(request: Request):
             "healthy": False,
             "model": "",
             "licence": "",
+            "licence_version": "",
+            "licence_accepted": False,
+            "model_id": "",
+            "sha256": "",
             "licence_note": "",
             "performance_note": "",
         }
@@ -144,6 +151,10 @@ async def get_offline_model(request: Request):
         "healthy": status.get("healthy", False),
         "model": display_name,
         "licence": metadata.get("licence", ""),
+        "licence_version": metadata.get("licence_version", ""),
+        "licence_accepted": status.get("licence_accepted") is True,
+        "model_id": metadata.get("id", ""),
+        "sha256": metadata.get("sha256", ""),
         "licence_note": metadata.get("licence_note", ""),
         "performance_note": metadata.get("performance_note", ""),
     }
@@ -198,3 +209,65 @@ async def set_offline_model(request: Request):
             "healthy": status.get("healthy", False),
             "model": "",
         }
+
+
+@router.post("/api/system/offline-model/accept-licence", dependencies=[Depends(_require_admin_session)])
+async def accept_offline_model_licence(request: Request):
+    """Record the signed-in owner's acceptance of the model licence.
+
+    Owner session only: an agent cannot accept on a person's behalf. The body
+    must name the model and sha256 the person was shown; anything else is 409.
+    """
+    if not _is_available():
+        return JSONResponse({"error": "offline model not available on this device"}, status_code=404)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    metadata = _read_metadata()
+    mid, sha = metadata.get("id"), metadata.get("sha256")
+    if (
+        not isinstance(mid, str) or not mid
+        or not isinstance(sha, str) or not sha
+        or body.get("model_id") != mid
+        or body.get("sha256") != sha
+    ):
+        return JSONResponse(
+            {"error": "model_id or sha256 does not match the offline model on this device"},
+            status_code=409,
+        )
+
+    auth = getattr(request.app.state, "auth", None)
+    user = None
+    if auth is not None:
+        user = auth.session_user(
+            request.cookies.get("taos_session", ""),
+            user_agent=request.headers.get("user-agent", ""),
+        )
+    name = (user or {}).get("username")
+    if not isinstance(name, str) or not ACCOUNT_NAME_RE.fullmatch(name):
+        return JSONResponse(
+            {"error": "account name is not valid for a licence record"}, status_code=400
+        )
+
+    licence = str(metadata.get("licence", ""))
+    version = str(metadata.get("licence_version", ""))
+    lic_store = getattr(request.app.state, "license_acceptances", None)
+    if lic_store is None:
+        return JSONResponse({"error": "licence record store unavailable"}, status_code=503)
+    await lic_store.record_acceptance(
+        user["id"], mid, f"{licence} {version}".strip(),
+        license_name=licence, license_version=version,
+        license_url=str(metadata.get("licence_url", "")), username=name,
+    )
+
+    rc, out = await _run_helper(["accept", "--by", name], timeout=30.0)
+    if rc != 0:
+        logger.error("offline model accept failed (rc=%s): %s", rc, out)
+        msg = out or "licence acceptance failed"
+        if "sudo" in msg.lower():
+            msg = f"sudo refused the licence helper: {msg}"
+        return JSONResponse({"error": msg, "exit_code": rc}, status_code=502)
+    return {"accepted": True, "exit_code": rc, "message": out}

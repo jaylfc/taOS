@@ -3517,3 +3517,17 @@ A paired node may only vouch for a person who has APPROVED that node on the home
 - `DELETE /api/settings/cluster-sso/approvals/{peer_did}` - remove the approval; this ends the live sessions that node vouched for THIS person (revocation ends its sessions, per the ruling) and audits `approval_removed`.
 
 The ruling's second approval source, "signing in on the node once", is deliberately NOT wired: the vouch envelope carries only a username, so the home controller cannot verify a sign-in the node claims happened on it, and trusting a node's self-declaration would let any paired node vouch for any linked user. Until a verifiable sign-in bootstrap lands (follow-up, coordinate tsk-edrlfa), owner-route approval is the only path (fail closed).
+
+## Offline model licence acceptance (tsk-t2n6na)
+
+`POST /api/system/offline-model/accept-licence` records a person's acceptance of
+the on-device model's licence. It requires the owner's signed-in session: agent
+tokens and the host local token are refused 403, so an agent cannot accept on a
+person's behalf. The body is `{"model_id", "sha256"}` and must equal the model
+metadata's `id` and `sha256` (409 otherwise; 404 when the model is not on this
+machine). The session's username must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`
+(400 otherwise, helper never called). The acceptance is stored in
+`license_acceptances` and then `sudo -n taos-llm accept --by NAME` is run; a
+helper or sudo failure is returned as 502 with `exit_code` and the helper's
+message. `GET /api/system/offline-model` reports `licence_accepted` from
+`taos-llm status`.
