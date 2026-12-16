@@ -32,6 +32,7 @@ class World:
         self.loads_to_ready = loads_to_ready
         self._ready_polls = 0
         self.renews = 0
+        self.object_info_calls = 0
         self.last_unload_body: dict = {}
         self.last_prompt: dict = {}
         # managed ComfyUI: the server only exists between comfy-ctl load and unload
@@ -126,6 +127,7 @@ class World:
             raise httpx.ConnectError("ComfyUI is not running", request=req)
         path = req.url.path
         if path.startswith("/object_info/CheckpointLoaderSimple"):
+            self.object_info_calls += 1
             return httpx.Response(200, json={"CheckpointLoaderSimple": {"input": {"required": {
                 "ckpt_name": [self.checkpoints]}}}})
         if path == "/prompt":

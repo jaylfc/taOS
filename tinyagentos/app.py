@@ -2453,7 +2453,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.x_watch_store = x_watch_store
     app.state.app_grants = app_grants_store
     app.state.license_acceptances = license_acceptances_store
-    app.state.gpu_placement = gpu_placement_store
+    app.state.gpu_placement_store = gpu_placement_store
     app.state.gpu_queue_store = gpu_queue_store
     app.state.cluster_pairing = cluster_pairing_store
     app.state.ble_pairing = ble_pairing_manager

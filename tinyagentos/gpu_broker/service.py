@@ -21,6 +21,7 @@ async def get_broker(app):
     from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster
     from tinyagentos.gpu_broker.registry import parse_engine_specs
+    from tinyagentos.gpu_broker.placement_service import get_placement_store
     from tinyagentos.gpu_probe import probe_gpus
 
     server = getattr(app.state.config, "server", None) or {}
@@ -43,8 +44,9 @@ async def get_broker(app):
                     raise RuntimeError(f"secret {s.ctl_token_secret!r} for comfy-ctl of {s.name} is not set")
                 tok = sec["value"]
             adapters[s.name] = ComfyUIAdapter(s, ctl_token=tok)
-    # Both stores are built, initialised and closed by the app lifespan.
-    store, placement = app.state.gpu_queue_store, app.state.gpu_placement
+    # The queue store is built, initialised and closed by the app lifespan.
+    store = app.state.gpu_queue_store
+    placement = await get_placement_store(app)
     poster = ChatImagePoster(data_dir=app.state.data_dir, chat_messages=app.state.chat_messages,
                              chat_channels=app.state.chat_channels, chat_hub=app.state.chat_hub)
     default = next((s.name for s in specs if s.default), None)
