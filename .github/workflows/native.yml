@@ -281,6 +281,28 @@ jobs:
   # (plus the dated asset). The first boot of the netinst ISO downloads native-latest, verifies
   # the sha256 and unpacks it into /. Runs on push to native and on workflow_dispatch only; it
   # needs the toolchain cache and contents:write to publish the release.
+  apps-musl-aarch64:
+    # The phone runs postmarketOS (Alpine edge, musl, aarch64). glibc pulls some headers in
+    # transitively that musl does not (owner.cpp needed <sys/time.h>), so compile the same four
+    # trees the apps job builds inside an alpine:edge container on an arm64 runner. Compile only:
+    # the tests run in the apps job. docker run, not `container:`, because JavaScript actions
+    # cannot run inside an Alpine container on arm64.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Build in alpine:edge (musl, aarch64)
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src alpine:edge sh -euc '
+            apk add --no-cache build-base cmake samurai pkgconf rust cargo patchelf linux-headers \
+              qt6-qtbase-dev qt6-qtdeclarative-dev qt6-qtshadertools-dev qt6-qtpositioning-dev pulseaudio-dev zlib-dev
+            common="-G Ninja -DCMAKE_BUILD_TYPE=Release -DTAOS_CARGO_TARGET_DIR=/tmp/cargo-target"
+            for p in qt apps apps/activity apps/settings; do
+              b=/tmp/build-$(echo "$p" | tr / -)
+              cmake -S "native/$p" -B "$b" $common
+              cmake --build "$b" --parallel 4
+            done'
+
   native-bundle:
     needs: toolchain
     if: github.event_name == 'push' && github.ref == 'refs/heads/native' || github.event_name == 'workflow_dispatch'

@@ -12,6 +12,7 @@
 | stream-e2e | Installs sway and the GStreamer development packages and runs `cargo test -p taos-stream --features media` with `TAOS_E2E=1` (restore after stop, SIGTERM and kill -9, the paired and unpaired offer checks; the capture child is a stub). The browser check (`stream/tests/browser/`) needs Playwright WebKit, PipeWire and `wf-recorder`, so it is run by hand, see `stream/README.md`. |
 | shell | Builds `native/shell`, runs its ctest tests offscreen. |
 | apps | Builds `native/qt`, `native/apps`, `native/apps/activity`, `native/apps/settings`; runs their ctest tests offscreen; renders screenshots of every app (`shots.sh`) and uploads them as the `native-screenshots` artifact. Look at it before you ask for review and attach the relevant images to your PR. |
+| apps-musl-aarch64 | Compiles the same four trees as `apps` in an `alpine:edge` container on an arm64 runner (musl, aarch64: what the phone runs, postmarketOS). Compile only; the tests run in `apps`. |
 
 ## Tokens gate
 
