@@ -290,7 +290,11 @@ async def _write(state, body, row, moved, name, owner_id, actor_user_id) -> dict
 
 
 async def _mint_jwt(state, row: dict, owner_id: str) -> str:
-    """A registry JWT signed here, born at a fresh rotation cutoff."""
+    """A registry JWT signed here, born at a fresh rotation cutoff.
+
+    The cutoff is not moved back if a later step fails: no token for this id
+    signed by this controller exists before adopt, so nothing is lost.
+    """
     cid = row["canonical_id"]
     private_pem, _public = state.agent_registry_keypair
     target = max(int(time.time()) + 1, int(row.get("token_min_iat") or 0) + 1)
