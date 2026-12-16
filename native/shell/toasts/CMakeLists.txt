@@ -36,6 +36,13 @@ taos_toasts_test(test_toastsettings)
 taos_toasts_test(test_toastmodel)
 taos_toasts_test(test_toastqml)
 taos_toasts_test(test_toasts_e2e taosnotifyd_core)
+# The surface manager itself (real QML from the resources, as the binary loads it; not layer-shell offscreen).
+taos_toasts_test(test_toastmanager LayerShellQt::Interface)
+target_sources(test_toastmanager PRIVATE src/toastmanager.cpp src/toastmanager.h)
+qt_add_resources(test_toastmanager toasts_test_resources
+    PREFIX /taos/toasts
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES qml/ToastStack.qml qml/Toast.qml qml/ToastPanel.qml qml/ToastButton.qml qml/ReplyField.qml)
 
 # Dev tool: renders toasts over the wallpaper offscreen, for screenshots (tests/toastshot.cpp).
 qt_add_executable(toastshot tests/toastshot.cpp)

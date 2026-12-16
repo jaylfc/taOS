@@ -2,6 +2,7 @@
 #include "toastmanager.h"
 
 #include <LayerShellQt/Window>
+#include <QAbstractItemModel>
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickView>
@@ -38,6 +39,16 @@ void ToastManager::start()
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &ToastManager::syncScreens);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &ToastManager::removeScreen);
     connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, &ToastManager::syncScreens);
+    // A toast arriving while the surface is unmapped: the stack lays itself out only in a shown window, so its size
+    // cannot be waited for; fit() maps the surface first (see there).
+    if (auto *model = qobject_cast<QAbstractItemModel *>(m_ctl->modelObject())) {
+        const auto refit = [this] {
+            for (QQuickView *v : std::as_const(m_views))
+                fit(v);
+        };
+        connect(model, &QAbstractItemModel::rowsInserted, this, refit);
+        connect(model, &QAbstractItemModel::modelReset, this, refit);
+    }
     syncScreens();
 }
 
@@ -112,11 +123,19 @@ void ToastManager::configure(QQuickView *v, QScreen *s)
 void ToastManager::fit(QQuickView *v)
 {
     QQuickItem *root = v->rootObject();
-    const QSize want(qCeil(root->implicitWidth()), qCeil(root->implicitHeight()));
+    QSize want(qCeil(root->implicitWidth()), qCeil(root->implicitHeight()));
     if (want.height() <= 0) {
+        const auto *model = qobject_cast<QAbstractItemModel *>(m_ctl->modelObject());
+        if (!model || model->rowCount() == 0) {
+            if (v->isVisible())
+                v->hide(); // nothing to show: no surface at all
+            return;
+        }
         if (v->isVisible())
-            v->hide(); // nothing to show: no surface at all
-        return;
+            return; // shown and laying itself out: its real size follows
+        // Toasts wait but the stack has no size yet: a hidden window never lays out its list. Map it one pixel
+        // high (transparent, for a frame) so it does; the height that results comes back here.
+        want.setHeight(1);
     }
     if (v->size() != want)
         v->resize(want);

@@ -19,6 +19,7 @@ public:
     ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine, QObject *parent = nullptr);
     ~ToastManager() override;
     void start();
+    QList<QQuickView *> views() const { return m_views.values(); }
 
 private:
     bool wanted(QScreen *s) const;
