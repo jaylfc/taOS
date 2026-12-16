@@ -176,8 +176,10 @@ by hand. Discovery is LAN-only; remote attach still uses pairing codes.
   written at pairing. A worker paired before the link existed pins on its
   first verified link once and logs `pinned controller fingerprint ...`;
   afterwards a different controller is refused, with both fingerprints in the
-  log. Re-pair the worker to trust a different controller. Nothing is
-  served before the proof passes.
+  log. Re-pair the worker to trust a different controller. The worker then
+  answers the controller's fresh challenge with a pairing-key MAC in
+  `ready`, so a replayed upgrade never gets a link. Nothing is served before
+  both checks pass.
 - Reconnects use backoff 1, 2, 4 ... 30 s plus up to 1 s of jitter; pings
   every 10 s keep NAT mappings open. The backoff resets only after a link has
   stayed up for 30 s, so a controller that accepts and then drops the link is

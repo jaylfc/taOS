@@ -25,12 +25,20 @@ def _client():
 
 
 async def _raw_link(app, nonce="cd" * 32):
-    from tinyagentos.cluster.link_frames import encode_control
+    from tinyagentos.cluster.link_frames import NONCE_HEADER, encode_control
     from tinyagentos.worker.link import signed_upgrade_headers
-    raw = await Bridge(app)("ws://controller.test/api/cluster/workers/w1/link", signed_upgrade_headers(KEY, "w1"))
+    headers = signed_upgrade_headers(KEY, "w1")
+    raw = await Bridge(app)("ws://controller.test/api/cluster/workers/w1/link", headers)
     await raw.send(encode_control("hello", nonce=nonce))
     proof = json.loads(await asyncio.wait_for(raw.recv(), 1.0))
+    proof["upgrade_nonce"] = headers[NONCE_HEADER]
     return raw, proof
+
+
+def _ready(proof) -> str:
+    """The ``ready`` a worker holding KEY sends: it answers the controller's challenge."""
+    from tinyagentos.cluster.link_frames import encode_control, ready_mac
+    return encode_control("ready", mac=ready_mac(KEY, proof["challenge"], "w1", proof["upgrade_nonce"]))
 
 
 @pytest.mark.asyncio
@@ -39,8 +47,8 @@ async def test_s_misbehaving_worker_cannot_grow_controller_queues(tmp_path):
     from tinyagentos.cluster.worker_link import WorkerUnreachable
     build, _ = make_identity()
     app, registry = make_controller(build, {"w1": KEY}, settings=_settings(stream_queue=2))
-    raw, _ = await _raw_link(app)
-    await raw.send(encode_control("ready"))
+    raw, proof = await _raw_link(app)
+    await raw.send(_ready(proof))
     assert await registry.wait_for("w1", 1.0) is not None
 
     async def answer(flood: bool):
@@ -126,13 +134,12 @@ async def test_t_impostor_relaying_the_http_identity_proof_is_refused(tmp_path):
 
 @pytest.mark.asyncio
 async def test_u_revoke_during_the_handshake_never_attaches_the_link(tmp_path):
-    from tinyagentos.cluster.link_frames import encode_control
     build, _ = make_identity()
     app, registry = make_controller(build, {"w1": KEY})
     raw, proof = await _raw_link(app)
     assert proof["type"] == "proof"
     del app.state.cluster_pairing.keys["w1"]  # the owner revokes the worker now
-    await raw.send(encode_control("ready"))
+    await raw.send(_ready(proof))
     from tinyagentos.worker.link import LinkClosed
     with pytest.raises(LinkClosed) as closed:
         await asyncio.wait_for(raw.recv(), 1.0)
@@ -156,7 +163,7 @@ class _ProvesThenDrops:
         frame = json.loads(data)
         if frame["type"] == "hello":
             nonce = session_proof_nonce(KEY, frame["nonce"], self._upgrade_nonce)
-            await self._out.put(encode_control("proof", **self._build(nonce)))
+            await self._out.put(encode_control("proof", **self._build(nonce), challenge="ef" * 32))
 
     async def recv(self):
         from tinyagentos.worker.link import LinkClosed
@@ -235,3 +242,39 @@ async def test_w_a_stuck_upstream_close_never_stops_the_worker_reconnecting(tmp_
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert second is not None and second is not first, "the worker never reconnected"
+
+
+@pytest.mark.asyncio
+async def test_x_upgrade_replayed_after_a_controller_restart_gets_no_link(tmp_path):
+    """A captured upgrade replayed to a restarted controller (empty nonce cache)
+    passes the HMAC check, but the controller's fresh challenge needs the
+    pairing key to answer, so the replayer never gets a link."""
+    from tinyagentos.cluster.link_frames import encode_control
+    from tinyagentos.worker.link import LinkClosed, LinkResponse, WorkerLink
+    build, _ = make_identity()
+    app, registry = make_controller(build, {"w1": KEY})
+
+    async def handler(req):
+        return LinkResponse(200)
+
+    bridge = Bridge(app)
+    link = WorkerLink("http://controller.test", "w1", KEY, tmp_path, handler=handler, connect=bridge,
+                      sleep=sleeper([], block_after=0), jitter=lambda: 0.0)
+    task = asyncio.create_task(link.run())
+    assert await registry.wait_for("w1", 1.0) is not None
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    captured = bridge.upgrades[0]
+
+    app2, registry2 = make_controller(build, {"w1": KEY})  # the controller restarted
+    raw = await Bridge(app2)("ws://controller.test/api/cluster/workers/w1/link", captured)
+    await raw.send(encode_control("hello", nonce="ab" * 32))
+    proof = json.loads(await asyncio.wait_for(raw.recv(), 1.0))
+    assert proof["type"] == "proof"
+    await raw.send(encode_control("ready", mac="00" * 32))  # no pairing key: cannot answer
+    for _ in range(5):
+        await asyncio.sleep(0.01)
+    assert registry2.get("w1") is None, "a replayed upgrade got a working link"
+    with pytest.raises(LinkClosed) as closed:
+        await asyncio.wait_for(raw.recv(), 1.0)
+    assert closed.value.code == 4005

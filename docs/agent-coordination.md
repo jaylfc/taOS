@@ -2623,20 +2623,27 @@ so a worker only dials a controller that serves it.
   `"taos-worker-link-proof:" + hello nonce + ":" + upgrade nonce`), never over
   the bare hello nonce, so the proof is specific to this link and cannot be
   fetched from the unauthenticated HTTP identity-proof endpoint by a server
-  that lacks the pairing key. The worker checks it against its pinned hub
-  fingerprint and answers `ready`. The controller re-reads the pairing key
-  just before registering the link (a revoke during the handshake closes it
-  with 4004). Nothing is forwarded in either direction before that.
+  that lacks the pairing key. The `proof` frame also carries a fresh random
+  `challenge` (64 hex). The worker checks the proof against its pinned hub
+  fingerprint and answers `ready{mac}`, where `mac` = HMAC-SHA256(pairing key,
+  `"taos-worker-link-ready:" + challenge + ":" + worker name + ":" + upgrade
+  nonce`) (`link_frames.ready_mac`). A missing or wrong `mac` closes the
+  socket with 4005 and no link is registered. The controller re-reads the
+  pairing key just before registering the link (a revoke during the
+  handshake closes it with 4004). Nothing is forwarded in either direction
+  before that.
 - **Residual risk.** On plain `ws://`, an on-path relay can pass the whole
   handshake through to the real controller and then inject frames: frames
   are not authenticated after the handshake. Use `https://`/`wss://` or a
-  private network between worker and controller. The replay cache lives in
-  memory, so a captured upgrade can be replayed inside its 300 s window
-  after a controller restart.
+  private network between worker and controller. A captured upgrade replayed
+  later, even to a restarted controller whose in-memory nonce cache is empty,
+  gets no link: it cannot answer the fresh challenge without the pairing key.
+  The nonce cache stays as defence in depth.
 - **Frames.** JSON text control frames `open{stream, method, path, query,
   headers, timeout_s}`, `head{stream, status, headers}`, `end{stream}`,
   `cancel{stream, reason}`, `error{stream, code}`, `hello`, `proof`, plus
-  `ready` (proof accepted) and `more{stream, n}` (body credit). Bodies are
+  `ready{mac}` (proof accepted, challenge answered) and `more{stream, n}`
+  (body credit). Bodies are
   binary frames of at most 64 KiB including a 4-byte stream id, never base64.
   `path` keeps the service id as its first segment and is sent still
   percent-encoded; `query` is carried unchanged. The service id `_worker` is

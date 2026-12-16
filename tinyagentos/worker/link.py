@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ from tinyagentos.cluster.link_frames import (
     decode_control,
     encode_control,
     link_path,
+    ready_mac,
     session_proof_nonce,
 )
 from tinyagentos.worker.link_pin import load_pin, pin_matches, save_pin
@@ -42,6 +44,7 @@ logger = logging.getLogger(__name__)
 BACKOFF_CAP_S = 30.0
 PROOF_TIMEOUT_S = 15.0
 STABLE_S = 30.0  # a link must stay up this long before the backoff resets
+_CHALLENGE_RE = re.compile(r"^[0-9a-f]{32,128}$")
 
 
 class LinkClosed(Exception):
@@ -154,9 +157,10 @@ class WorkerLink:
         headers = signed_upgrade_headers(key, self.name)
         conn = await self._connect(link_ws_url(self.controller_url, self.name), headers)
         try:
-            if not await self._verify_controller(conn, key, headers[NONCE_HEADER]):
+            challenge = await self._verify_controller(conn, key, headers[NONCE_HEADER])
+            if challenge is None:
                 return False
-            await conn.send(encode_control("ready"))
+            await conn.send(encode_control("ready", mac=ready_mac(key, challenge, self.name, headers[NONCE_HEADER])))
             self._verified = True
             self._up_since = self._clock()
             logger.info("worker link up to %s", self.controller_url)
@@ -165,7 +169,8 @@ class WorkerLink:
         finally:
             await conn.close(1000)
 
-    async def _verify_controller(self, conn, key: bytes, upgrade_nonce: str) -> bool:
+    async def _verify_controller(self, conn, key: bytes, upgrade_nonce: str) -> str | None:
+        """The controller's challenge once its proof verified, else None (link closed)."""
         nonce = secrets.token_hex(32)
         await conn.send(encode_control("hello", nonce=nonce))
         first = await asyncio.wait_for(conn.recv(), PROOF_TIMEOUT_S)
@@ -176,18 +181,19 @@ class WorkerLink:
         if frame is None or frame["type"] != "proof":
             logger.warning("worker link: controller sent something other than its proof first; closing")
             await conn.close(CLOSE_PROTOCOL)
-            return False
+            return None
         got = controller_proof_fingerprint(frame, session_proof_nonce(key, nonce, upgrade_nonce))
-        if got is None:
+        challenge = frame.get("challenge")
+        if got is None or not isinstance(challenge, str) or not _CHALLENGE_RE.match(challenge):
             logger.warning("worker link: controller identity proof did not verify; closing")
             await conn.close(CLOSE_PROOF)
-            return False
+            return None
         try:
             pinned = load_pin(self._state_dir)
         except ValueError as exc:
             logger.error("worker link: %s; refusing every controller until it is fixed or the worker re-pairs", exc)
             await conn.close(CLOSE_PROOF)
-            return False
+            return None
         if pinned is None:
             save_pin(self._state_dir, got)
             logger.info("worker link: pinned controller fingerprint %s (one-time migration: this worker "
@@ -196,8 +202,8 @@ class WorkerLink:
             logger.warning("worker link: controller fingerprint %s does not match the pinned %s; refusing "
                            "(re-pair this worker to trust a different controller)", got, pinned)
             await conn.close(CLOSE_PROOF)
-            return False
-        return True
+            return None
+        return challenge
 
 
 async def websocket_connect(url: str, headers: dict):

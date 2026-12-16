@@ -6,10 +6,13 @@ HTTP-shaped requests down it (design: engines-on-workers, section 3).
 Control frames are small JSON text frames with a ``type``:
 
   hello  {nonce}                       worker -> controller, first frame
-  proof  {fingerprint, signing_pubkey, signature}
-                                       controller -> worker, answers hello
-  ready  {}                            worker -> controller, proof verified;
-                                       the controller forwards nothing before it
+  proof  {fingerprint, signing_pubkey, signature, challenge}
+                                       controller -> worker, answers hello and
+                                       sends a fresh random challenge
+  ready  {mac}                         worker -> controller, proof verified;
+                                       mac = ready_mac(pairing key, challenge,
+                                       worker name, upgrade nonce); the
+                                       controller forwards nothing before it
   open   {stream, method, path, query, headers, timeout_s}
                                        controller -> worker, a request
   head   {stream, status, headers}     worker -> controller, response head
@@ -46,6 +49,7 @@ CLOSE_REPLACED = 4001     # a newer link from the same worker took over
 CLOSE_PROTOCOL = 4002     # a malformed or out-of-order frame
 CLOSE_PROOF = 4003        # the controller proof failed or never came
 CLOSE_REVOKED = 4004      # the worker's pairing was revoked or blocked
+CLOSE_CHALLENGE = 4005    # the worker did not answer the controller's challenge
 
 SCHEME = "taos-worker"
 NONCE_HEADER = "X-TAOS-Nonce"
@@ -56,6 +60,7 @@ CONTROL_TYPES = frozenset(
 
 _UPGRADE_DOMAIN = b"taos-worker-link-upgrade:"
 _PROOF_DOMAIN = b"taos-worker-link-proof:"
+_READY_DOMAIN = b"taos-worker-link-ready:"
 
 
 class FrameError(ValueError):
@@ -107,6 +112,18 @@ def session_proof_nonce(key: bytes, hello_nonce: str, upgrade_nonce: str) -> str
     this one.
     """
     msg = _PROOF_DOMAIN + hello_nonce.encode("ascii") + b":" + upgrade_nonce.encode("ascii")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def ready_mac(key: bytes, challenge: str, worker_name: str, upgrade_nonce: str) -> str:
+    """The worker's answer to the controller's fresh challenge, sent in ``ready``.
+
+    The controller picks ``challenge`` per link, so a captured upgrade replayed
+    later (even to a restarted controller whose nonce cache is empty) cannot
+    answer it without the pairing key.
+    """
+    msg = b":".join((_READY_DOMAIN + challenge.encode("ascii"), worker_name.encode("utf-8"),
+                     upgrade_nonce.encode("ascii")))
     return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 

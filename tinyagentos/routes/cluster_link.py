@@ -10,9 +10,12 @@ Order of the handshake, every step mandatory:
    hub identity signature over ``session_proof_nonce(pairing key, hello
    nonce, upgrade nonce)``, so the proof is specific to this link and cannot
    be fetched from the unauthenticated HTTP identity-proof endpoint.
+   The proof frame also carries a fresh random ``challenge``.
 3. The worker checks the proof against its pinned fingerprint and sends
-   ``ready``. Only then is the link registered, so nothing is forwarded in
-   either direction before the worker has verified the controller.
+   ``ready{mac}``, a pairing-key MAC over the challenge, its name and the
+   upgrade nonce. Only a valid answer registers the link, so nothing is
+   forwarded before both sides are proven, and a replayed upgrade (even to a
+   restarted controller with an empty nonce cache) never gets a link.
 
 The session cookie gate does not apply (websocket scopes pass the HTTP
 middleware); this handler's HMAC check is the only gate, like the other
@@ -24,11 +27,13 @@ import asyncio
 import hmac
 import logging
 import re
+import secrets
 
 from fastapi import APIRouter, WebSocket
 from fastapi.responses import JSONResponse
 
 from tinyagentos.cluster.link_frames import (
+    CLOSE_CHALLENGE,
     CLOSE_PROTOCOL,
     CLOSE_REVOKED,
     NONCE_HEADER,
@@ -36,6 +41,7 @@ from tinyagentos.cluster.link_frames import (
     decode_control,
     encode_control,
     link_path,
+    ready_mac,
     session_proof_nonce,
     upgrade_body_hash,
 )
@@ -89,18 +95,23 @@ async def _deny(ws: WebSocket, code: str) -> None:
         await ws.close(code=1008)
 
 
-async def _handshake(ws: WebSocket, registry, key: bytes, upgrade_nonce: str) -> bool:
+async def _handshake(ws: WebSocket, registry, name: str, key: bytes, upgrade_nonce: str) -> bool:
+    """True when the worker answered this link's fresh challenge with the pairing key."""
     hello = decode_control(await asyncio.wait_for(ws.receive_text(), HANDSHAKE_TIMEOUT_S))
     nonce = hello.get("nonce")
     if hello["type"] != "hello" or not isinstance(nonce, str) or not _NONCE_RE.match(nonce):
         raise FrameError("first frame must be hello{nonce}")
     # Signed over a nonce bound to this link and the pairing key, never the bare hello nonce.
     proof = registry.proof(session_proof_nonce(key, nonce, upgrade_nonce))
-    await ws.send_text(encode_control("proof", **proof))
+    # A fresh challenge per link: a replayed upgrade cannot answer it without the key.
+    challenge = secrets.token_hex(32)
+    await ws.send_text(encode_control("proof", **proof, challenge=challenge))
     ready = decode_control(await asyncio.wait_for(ws.receive_text(), HANDSHAKE_TIMEOUT_S))
     if ready["type"] != "ready":
         raise FrameError("worker did not confirm the proof")
-    return True
+    mac = ready.get("mac")
+    expected = ready_mac(key, challenge, name, upgrade_nonce)
+    return isinstance(mac, str) and hmac.compare_digest(mac, expected)
 
 
 @router.websocket("/api/cluster/workers/{name}/link")
@@ -115,7 +126,10 @@ async def worker_link(websocket: WebSocket, name: str):
     link = ControllerLink(name, websocket, registry.settings, registry.new_conn_id())
     attached = False
     try:
-        await _handshake(websocket, registry, key, upgrade_nonce)
+        if not await _handshake(websocket, registry, name, key, upgrade_nonce):
+            logger.warning("worker link %s: the worker did not answer the challenge; closing", name)
+            await link.close(CLOSE_CHALLENGE)
+            return
         if not await _still_paired(websocket, name, key):
             logger.warning("worker link %s: pairing revoked during the handshake", name)
             await link.close(CLOSE_REVOKED)
