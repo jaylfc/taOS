@@ -271,6 +271,20 @@ its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpup
 `src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
 taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
 
+## Sign-in on a paired worker node (pair once, signed in everywhere)
+
+`taos-session sso` asks the local sign-in socket (`/run/taos-sso/desktop-sso.sock`) for this Linux account's
+session. On a desktop or phone with no local controller the socket is served by the worker's node sign-in
+service (`tinyagentos/worker/node_signin.py`), and its answer names the hub the session belongs to
+(`base_url`); that URL is stored in the session file, so every app restoring it talks to the hub, not to
+`TAOS_URL`. While the hub owner has not yet approved this account (`pending_approval`) no session is stored,
+`taos/sso-pending` is written, the sign-in form says the computer is waiting for approval, and the service
+keeps asking every 30 s so the person is signed in by itself once the owner approves. A final refusal
+(`approval_denied`, `approver_mismatch`, or `not_opted_in` when the person turned sign-in from this machine
+off) and an unpaired node (`unpaired`) are like no socket: nothing is stored, nothing says "waiting", the
+service exits and the sign-in form is the way in. Code: `qt/taosqt/desktopsso.*`, `qt/taosqt/desktopsession.*`; tests:
+`qt/tests/tst_sessioncli.cpp` with `testing/fake_sso.py` (modes `node`, `pending`, `unpaired`, `denied`).
+
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)
 
 Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):

@@ -2,14 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Fake of the controller's desktop sign-in socket (tinyagentos/desktop_sso.py) for the native tests.
 
-  fake_sso.py <socket path> <fake controller url> [unlinked]
+  fake_sso.py <socket path> <fake controller url> [unlinked|node|pending|unpaired|denied]
 
 Answers {"op":"session"} with a real session of the fake controller (it logs in over HTTP), or
-{"error":"unlinked"}; {"op":"release"} with {"ok":true} and logs out that session. Prints READY."""
+{"error":"unlinked"}; {"op":"release"} with {"ok":true} and logs out that session. Prints READY.
+The node modes fake the worker node's sign-in service (tinyagentos/worker/node_signin.py): "node"
+adds base_url (the hub the session belongs to), "pending" answers pending_approval, "unpaired"
+answers unpaired, "denied" answers approval_denied."""
 import asyncio, json, os, sys, urllib.request
 
 sock, base = sys.argv[1], sys.argv[2]
-unlinked = len(sys.argv) > 3 and sys.argv[3] == "unlinked"
+mode = sys.argv[3] if len(sys.argv) > 3 else ""
+unlinked = mode == "unlinked"
 UA = "taOS-desktop-session/1"
 issued = []
 
@@ -31,9 +35,17 @@ async def handle(reader, writer):
     req = json.loads((await reader.readline()) or b"{}")
     if req.get("op") == "session":
         out = {"error": "unlinked"}
-        if not unlinked:
+        if mode == "pending":
+            out = {"error": "pending_approval"}
+        elif mode == "unpaired":
+            out = {"error": "unpaired"}
+        elif mode == "denied":
+            out = {"error": "approval_denied"}
+        elif not unlinked:
             sess, csrf = login()  # the fake controller hands out its CSRF token at login; the real one sets it on the first GET
             out = {"session": sess, "csrf": csrf, "user_agent": UA, "expires_in": 3600, "username": "alex"}
+            if mode == "node":
+                out["base_url"] = base
         if "session" in out:
             issued.append(out["session"])
     else:

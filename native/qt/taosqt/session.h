@@ -43,6 +43,9 @@ public:
     /// True when the desktop's single sign-on found this Linux account is not linked to a taOS person,
     /// so the sign-in form can say why it is asking. Default: false.
     virtual bool accountUnlinked() const { return false; }
+    /// True while a paired worker node waits for the hub owner's approval of this account, so the
+    /// sign-in form can say so instead of only asking for a password. Default: false.
+    virtual bool signInPending() const { return false; }
 
 Q_SIGNALS:
     /// The source cannot proceed without the user (show a sign-in form).
@@ -129,6 +132,8 @@ class TAOSQT_EXPORT Session : public QObject
     Q_PROPERTY(bool unreachable READ unreachable NOTIFY errorTextChanged)
     /// This Linux account has no taOS person linked (see TokenSource::accountUnlinked).
     Q_PROPERTY(bool accountUnlinked READ accountUnlinked NOTIFY stateChanged)
+    /// Waiting for the hub owner to approve sign-in from this machine (see TokenSource::signInPending).
+    Q_PROPERTY(bool signInPending READ signInPending NOTIFY stateChanged)
     /// The controller this session talks to (delegates to the Client). Changes
     /// with switchController() (the Switch controller flow of Settings).
     Q_PROPERTY(QString baseUrl READ baseUrl NOTIFY baseUrlChanged)
@@ -147,6 +152,7 @@ public:
     QString errorText() const { return m_errorText; }
     bool unreachable() const { return m_unreachable; }
     bool accountUnlinked() const { return m_source && m_source->accountUnlinked(); }
+    bool signInPending() const { return m_source && m_source->signInPending(); }
     QString baseUrl() const { return m_client->baseUrl(); }
 
     /// Replace the credential source. The Session takes ownership. Takes effect
