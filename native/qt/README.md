@@ -67,6 +67,10 @@ default client, the `Taos` QML module and `Taos.Style`. In QML: `Taos.session`,
 `LiveQuery { op: ...; running: Taos.session.state === Session.SignedIn }`.
 All `LiveQuery` objects of an app share ONE `/api/os/events` connection and
 refetch on every (re)connection of it, so no event is lost in a gap.
+On a phone (`TAOS_PHONE_CHROME=1`, exactly `1`, set in `/etc/taos/shell.env`),
+`runQmlApp` (and Settings' own `main()`) calls `Taos::applyPhoneChrome` after loading: a
+`TaosWindow` loses its taOS title bar and stays frameless, so neither it nor the compositor
+draws window chrome; the phone shell shows apps full screen with its own switcher.
 
 ## Credentials
 

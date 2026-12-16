@@ -11,6 +11,7 @@
 #include "taosqt/appcontext.h"
 #include "taosqt/client.h"
 #include "taosqt/desktopsession.h"
+#include "taosqt/qmlapp.h"
 #include "taosqt/qmlregister.h"
 
 #include "context.h"
@@ -66,6 +67,7 @@ int main(int argc, char *argv[])
     engine.load(QUrl(u"qrc:/my.taos.settings/Main.qml"_s));
     if (engine.rootObjects().isEmpty())
         return 1;
+    Taos::applyPhoneChrome(engine.rootObjects().value(0)); // TAOS_PHONE_CHROME=1: no title bar, as runQmlApp
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
     QObject::connect(&single, &TaosSettings::InstanceGuard::activated, &settings, [&](const QStringList &a) {
         settings.nav()->applyArguments(a);
