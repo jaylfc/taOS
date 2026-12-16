@@ -20,7 +20,7 @@ describe("Button", () => {
       <Button data-testid="button" variant="default">Default</Button>
     );
     const button = container.firstChild as HTMLElement;
-    expect(button).toHaveClass("bg-accent", "text-on-accent", "hover:brightness-110", "shadow-sm");
+    expect(button).toHaveClass("bg-accent", "text-white", "hover:brightness-110", "shadow-sm");
   });
 
   it("renders with variant destructive", () => {

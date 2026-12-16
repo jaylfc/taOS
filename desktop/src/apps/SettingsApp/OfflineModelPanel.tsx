@@ -285,7 +285,7 @@ export function OfflineModelPanel() {
               and turned on. Only you can accept it, not an agent.
             </p>
           </div>
-          <Button onClick={accept} disabled={busy} className="min-h-11">
+          <Button onClick={accept} disabled={busy} className="min-h-11 text-on-accent">
             Accept licence
           </Button>
         </Card>

@@ -129,6 +129,16 @@ describe("OfflineModelPanel", () => {
     sha256: "a".repeat(64),
   });
 
+  it("gives the Accept button the readable on-accent text, not the shared white", async () => {
+    // The shared Button default stays text-white (a separate app-wide card);
+    // only this panel's Accept uses the on-accent token that meets AA.
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(licensed(false)));
+    render(<OfflineModelPanel />);
+    const btn = await screen.findByRole("button", { name: "Accept licence" });
+    expect(btn).toHaveClass("text-on-accent");
+    expect(btn).not.toHaveClass("text-white");
+  });
+
   it("shows the licence and an Accept button, switch disabled, until accepted", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(json(licensed(false)));
     render(<OfflineModelPanel />);
