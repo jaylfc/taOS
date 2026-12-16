@@ -394,6 +394,14 @@ async def test_accept_reports_helper_failure_and_sudo_refusal(client, app, tmp_p
         resp = await client.post(ACCEPT_URL, json=_ok_body())
     assert resp.status_code == 502, resp.text
     assert "sudo" in resp.json()["error"].lower()
+    # Only the helper's first line reaches the client; the rest stays in the log.
+    with patch(
+        "tinyagentos.routes.offline_model.asyncio.create_subprocess_exec",
+        return_value=_fake_proc(2, b"bad name\nTraceback (most recent call last):\n  internal detail"),
+    ):
+        resp = await client.post(ACCEPT_URL, json=_ok_body())
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["error"] == "bad name"
 
 
 @pytest.mark.asyncio

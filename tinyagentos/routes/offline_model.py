@@ -266,7 +266,8 @@ async def accept_offline_model_licence(request: Request):
     rc, out = await _run_helper(["accept", "--by", name], timeout=30.0)
     if rc != 0:
         logger.error("offline model accept failed (rc=%s): %s", rc, out)
-        msg = out or "licence acceptance failed"
+        # First line only: the full helper output goes to the log above.
+        msg = (out or "").strip().splitlines()[0] if (out or "").strip() else "licence acceptance failed"
         if "sudo" in msg.lower():
             msg = f"sudo refused the licence helper: {msg}"
         return JSONResponse({"error": msg, "exit_code": rc}, status_code=502)
