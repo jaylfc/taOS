@@ -60,7 +60,8 @@ private:
     void onNotification(const QJsonObject &row);
     void connectChat();
     void onChat(const QJsonObject &frame);
-    void onTick(const QString &channelId, bool refreshed);
+    void onTick(const QString &channelId, bool mention, bool refreshed);
+    void fetchNewest(const QString &channelId);
     void refreshChannels(const std::function<void()> &then);
     void showDm(const QString &channelId, const QJsonObject &message);
     void launch(const Item &item);
@@ -85,7 +86,8 @@ private:
     int m_chatBackoff = 0;
     QSet<QString> m_seen;                    ///< event ids shown (bounded), so a reconnect's replay is not
     QList<QString> m_seenOrder;
-    double m_connectedAt = 0;
+    double m_newsSince = 0;                  ///< controller time: events stamped before it are the stream's replay
+    double m_lostAt = 0;                     ///< local time the stream was last lost (0: never connected)
     quint32 m_nextId = 0x40000000;           ///< far from the freedesktop ids taos-notifyd hands out
     bool m_streaming = false, m_chatting = false;
 };

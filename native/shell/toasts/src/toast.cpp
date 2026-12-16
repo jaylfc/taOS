@@ -21,14 +21,19 @@ Toast toastFromPresenter(const QJsonObject &j)
         t.icon = j[u"desktop_entry"_s].toString(); // an app's icon is usually named after its desktop entry
     t.summary = j[u"summary"_s].toString();
     t.body = j[u"body"_s].toString();
-    t.location = u"This computer"_s; // a freedesktop notification comes from an app running here
+    // An app's notification comes from an app running here; a controller item (taos-notifyd's feed) says where from.
+    t.location = j[u"location"_s].toString();
+    if (t.location.isEmpty())
+        t.location = u"This computer"_s;
     const QString u = j[u"urgency"_s].toString();
     t.urgency = (u == u"low"_s || u == u"critical"_s) ? u : u"normal"_s;
     for (const QJsonValue &v : j[u"actions"_s].toArray()) {
         const QJsonObject a = v.toObject();
         const QString key = a[u"key"_s].toString();
+        const QString style = a[u"style"_s].toString();
         if (!key.isEmpty())
-            t.actions << ToastAction{key, a[u"label"_s].toString().isEmpty() ? key : a[u"label"_s].toString(), QString()};
+            t.actions << ToastAction{key, a[u"label"_s].toString().isEmpty() ? key : a[u"label"_s].toString(),
+                                     style == u"primary"_s || style == u"danger"_s ? style : QString()};
     }
     t.hasDefault = j[u"has_default"_s].toBool();
     t.inlineReply = j[u"inline_reply"_s].toBool();

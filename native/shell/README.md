@@ -408,6 +408,32 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
   for a minute, so a restarted one gets in as soon as the old one has gone. `Register()` returns the live set, so
   a restarted toast surface picks up where it was. While a presenter
   is registered `GetCapabilities` says `actions body icon-static inline-reply`; without one, only `body`.
+  `CloseNotification` closes only the caller's own notification: never another app's, nor a controller item.
+* **Controller feed** (`src/controllerfeed.*`, `controllerhttp.*`, `ssestream.*`, `wsclient.*`): the controller's
+  own notifications on the toast surface, as the signed-in person (the session file the native apps share, read
+  again on every connect, so a new sign-in is picked up; the cookie, the exact User-Agent the session is bound to,
+  and the CSRF token on writes, replayed once when the controller re-issues it).
+  * `GET /api/events/stream` (server-sent events, reconnecting with a doubling backoff up to a minute):
+    `notification.added` rows become toasts that say `taOS controller` where an app's say `This computer`.
+    Not shown: this computer's own rows echoed back (source `os:*`), repeats (by event id), and the stream's replay
+    of what came before it connected (on the controller's clock, from its `Date` header; after a lost connection
+    what came while it was lost is shown, at most the last 15 minutes of it).
+  * A decision (`source` `decisions`, `data.kind` `decision`) is read first (`GET /api/decisions/{id}`): answered
+    already, not shown; a pending `approve_deny` gets its options as buttons (Approve filled, Deny outlined in the
+    danger colour), and a button answers with `POST /api/decisions/{id}/answer {value}`. The session-only kinds
+    (`memory_store_convert`, `node_signin_link`) and every other type get no buttons; a click opens Decisions.
+  * `/ws/chat` (a small RFC 6455 client: Qt WebSockets is not in the Qt the desktop ships): on an `unread_tick` for a
+    direct conversation with an agent (not agent-to-agent ones), the newest message (`GET .../messages?limit=1`)
+    shows as one toast per conversation, titled with the conversation's name, with an inline reply that is posted
+    with `POST /api/chat/messages`. The person's own messages and their per-conversation level (`muted`, or
+    `mentions` without an @-mention) are kept. A conversation open in Messages gets no tick, so no toast.
+  * A controller item closes when the controller has taken the answer; refused or unreachable, the toast comes back
+    with the reason under its text, and stays answerable. A click opens Decisions, `taos-messages --channel <id>`,
+    or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
+    the controller. `TAOS_NOTIFYD_CONTROLLER_FEED=0` turns the feed off.
+  * Tested by `test_controllerfeed` against the shared fake controller (`native/testing/fake_controller.py` with the
+    chat routes of `native/apps/messages/tests/fake_chat_controller.py`), which enforces the cookie, the User-Agent
+    and CSRF as the real one does.
 * **Not built yet:** dismissing in the Notifications app closing the notification in the sender (it needs a
   controller route for actions and a per-user event the daemon subscribes to), archiving the row on
   `CloseNotification`, and the `image-data` hint (raw pixels; a named icon or a file path is shown).
@@ -460,11 +486,13 @@ one pixel high when toasts wait and lets the stack size it. KWin answers only th
 and then shows the surface at the size the client sets (sway configures every change); Qt resizes the window itself,
 so both show the whole stack, and the e2e reads the size shown (the viewport), not the configure.
 
-`toastshot <out.png> [--scene default|reply|critical|grouped] [--size WxH] [--theme id] [--light] [--position p]
+A toast that was answered (a button, a click, a reply) is quiet until `taos-notifyd` hides it or shows it again: the
+buttons dim and a second answer is not sent (a controller answer can take a few seconds).
+
+`toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply] [--size WxH] [--theme id] [--light] [--position p]
 [--wallpaper file]` (a build tool) renders toasts offscreen for design review.
 
-**Not built yet:** the controller's own notifications (agent messages, Decisions with Approve and Deny, an inline
-taOStalk reply), a Do Not Disturb schedule, sounds, a right-click menu (it waits for the shared rich menu),
+**Not built yet:** a Do Not Disturb schedule, sounds, a right-click menu (it waits for the shared rich menu),
 and clicking a toast that has no `default` action does nothing (it does not start the app).
 
 ## Session entry point: `taos-shell-session`

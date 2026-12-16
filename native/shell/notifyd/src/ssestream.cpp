@@ -48,7 +48,6 @@ void SseStream::connectNow()
     QNetworkRequest req = m_http->request(c, m_path, false);
     req.setRawHeader("Accept", "text/event-stream");
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-    m_askedAt = QDateTime::currentMSecsSinceEpoch() / 1000.0;
     m_buf.clear();
     m_reply = m_http->net()->get(req);
     m_silence.start();
@@ -95,6 +94,15 @@ void SseStream::onData()
     }
 }
 
+double SseStream::httpDate(const QByteArray &value)
+{
+    QString v = QString::fromLatin1(value).trimmed();
+    if (v.endsWith(u" GMT"_s))
+        v = v.chopped(4) + u" +0000"_s;
+    const QDateTime t = QDateTime::fromString(v, Qt::RFC2822Date);
+    return t.isValid() ? t.toMSecsSinceEpoch() / 1000.0 : 0;
+}
+
 void SseStream::lost()
 {
     m_silence.stop();
@@ -108,8 +116,9 @@ void SseStream::setOpen(bool on)
     if (on == m_open)
         return;
     m_open = on;
-    if (on)
-        Q_EMIT opened(m_askedAt);
+    if (on) {
+        Q_EMIT opened(httpDate(m_reply ? m_reply->rawHeader("Date") : QByteArray()));
+    }
     else
         Q_EMIT closed();
 }

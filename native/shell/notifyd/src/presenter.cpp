@@ -151,13 +151,18 @@ void PresenterHub::insert(quint32 id, const Live &l)
     Q_EMIT shown(l.json);
 }
 
-void PresenterHub::appClosed(quint32 id)
+bool PresenterHub::appClosed(const QString &sender, quint32 id)
 {
-    if (!m_live.remove(id))
-        return;
+    const auto it = m_live.constFind(id);
+    if (it == m_live.constEnd())
+        return true; // not on screen (expired, dismissed, or never shown): the close is still the app's to report
+    if (it->external || (!sender.isEmpty() && it->sender != sender))
+        return false;
+    m_live.erase(it);
     m_order.removeAll(id);
     toPresenter(u"Hide"_s, {id, 3u});
     Q_EMIT hidden(id, 3u);
+    return true;
 }
 
 void PresenterHub::close(quint32 id, quint32 reason)

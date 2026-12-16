@@ -49,8 +49,8 @@ public:
     /// A notification was accepted (or a transient one is to be shown): add or replace it and show it.
     void show(const QString &sender, const Notification &n, const QVariantMap &hints);
     /// The app closed it (CloseNotification): hide it, no signal back to the app beyond the one the
-    /// service already sends.
-    void appClosed(quint32 id);
+    /// service already sends. False when it is on screen but not `sender`'s (another app's, or a controller item).
+    bool appClosed(const QString &sender, quint32 id);
 
     // Called through the adaptor.
     QString registerPresenter();

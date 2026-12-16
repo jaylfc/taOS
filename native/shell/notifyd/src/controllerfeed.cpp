@@ -19,7 +19,9 @@ namespace Taos::Notifyd {
 namespace {
 // Answered only from the Decisions app, never from a toast (mirrors SESSION_ONLY_KINDS in routes/decisions.py).
 const QStringList kSessionOnlyKinds = {u"memory_store_convert"_s, u"node_signin_link"_s};
-constexpr double kReplaySlackS = 120;  // older than this before the stream connected: the stream's replay
+constexpr double kReplaySlackS = 5;      // events stamped this close before the cut still count
+constexpr double kMaxGapS = 15 * 60;     // after a long gap (a suspend), only its last quarter hour is shown
+double nowS() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
 constexpr int kMaxSeen = 512;
 constexpr int kMaxButtons = 3;
 
@@ -50,11 +52,17 @@ void ControllerFeed::start()
 {
     m_http = std::make_unique<ControllerHttp>(m_o.runtimeDir, m_o.requestTimeoutMs);
     m_sse = std::make_unique<SseStream>(m_http.get(), u"/api/events/stream"_s, m_o.reconnectMinMs, m_o.reconnectMaxMs);
-    connect(m_sse.get(), &SseStream::opened, this, [this](double since) {
-        m_connectedAt = since;
+    connect(m_sse.get(), &SseStream::opened, this, [this](double serverNow) {
+        // What is news: on the first connection, what happens from now on; after a lost one, what happened since
+        // it was lost (missed while away, shown now). Both on the controller's clock, which stamps the events.
+        const double offset = serverNow > 0 ? serverNow - nowS() : 0;
+        m_newsSince = (m_lostAt > 0 ? qMax(m_lostAt, nowS() - kMaxGapS) : nowS()) + offset - kReplaySlackS;
         setStreaming(true);
     });
-    connect(m_sse.get(), &SseStream::closed, this, [this] { setStreaming(false); });
+    connect(m_sse.get(), &SseStream::closed, this, [this] {
+        m_lostAt = nowS();
+        setStreaming(false);
+    });
     connect(m_sse.get(), &SseStream::frame, this, &ControllerFeed::onFrame);
     connect(m_hub, &PresenterHub::externalAction, this, &ControllerFeed::onAction);
     connect(m_hub, &PresenterHub::externalReply, this, &ControllerFeed::onReply);
@@ -99,7 +107,7 @@ void ControllerFeed::onFrame(const QJsonObject &frame)
     while (m_seenOrder.size() > kMaxSeen)
         m_seen.remove(m_seenOrder.takeFirst());
     const double ts = frame[u"ts"_s].toDouble();
-    if (ts > 0 && ts < m_connectedAt - kReplaySlackS)
+    if (ts > 0 && ts < m_newsSince)
         return; // from before this connection: the stream's replay, not news
     onNotification(row);
 }
@@ -124,13 +132,13 @@ void ControllerFeed::onNotification(const QJsonObject &row)
         const QString app = source.isEmpty() ? u"taOS"_s : source.left(1).toUpper() + source.mid(1);
         json[u"app"_s] = app;
         json[u"app_key"_s] = source.isEmpty() ? u"taos"_s : source.toLower();
-        json[u"desktop_entry"_s] = u"taos-notifications"_s;
+        json[u"desktop_entry"_s] = u"my.taos.notifications"_s;
         show(Item{Item::Plain, {}, {}, json});
         return;
     }
     json[u"app"_s] = u"Decisions"_s;
     json[u"app_key"_s] = u"decisions"_s;
-    json[u"desktop_entry"_s] = u"taos-decisions"_s;
+    json[u"desktop_entry"_s] = u"my.taos.decisions"_s;
     // Only a decision that is still pending, of a kind a toast may answer, gets buttons; it is read first.
     m_http->get(u"/api/decisions/"_s + seg(decisionId), [this, json, data, decisionId](int status, const QByteArray &body) {
         Item item{Item::OpenOnly, decisionId, {}, json};
@@ -198,22 +206,33 @@ void ControllerFeed::refreshChannels(const std::function<void()> &then)
 void ControllerFeed::onChat(const QJsonObject &frame)
 {
     if (frame[u"type"_s].toString() == u"unread_tick"_s)
-        onTick(frame[u"channel_id"_s].toString(), false);
+        onTick(frame[u"channel_id"_s].toString(), frame[u"mention"_s].toBool(), false);
 }
 
-void ControllerFeed::onTick(const QString &channelId, bool refreshed)
+void ControllerFeed::onTick(const QString &channelId, bool mention, bool refreshed)
 {
     if (channelId.isEmpty())
         return;
     if (!m_channels.contains(channelId)) {
         if (!refreshed) // a conversation that began after the list was read
-            refreshChannels([this, channelId] { onTick(channelId, true); });
+            refreshChannels([this, channelId, mention] { onTick(channelId, mention, true); });
         return;
     }
     const QJsonObject ch = m_channels.value(channelId);
     // A direct conversation of the person's with an agent; not agents talking among themselves.
     if (ch[u"type"_s].toString() != u"dm"_s || ch[u"settings"_s].toObject()[u"kind"_s].toString() == u"a2a"_s)
         return;
+    // The person's own setting for this conversation: muted shows nothing, mentions only an @-mention of them.
+    m_http->get(u"/api/chat/channels/"_s + seg(channelId) + u"/notification-level"_s, [this, channelId, mention](int status, const QByteArray &body) {
+        const QString level = ok(status) ? QJsonDocument::fromJson(body).object()[u"level"_s].toString() : u"all"_s;
+        if (level == u"muted"_s || (level == u"mentions"_s && !mention))
+            return;
+        fetchNewest(channelId);
+    });
+}
+
+void ControllerFeed::fetchNewest(const QString &channelId)
+{
     m_http->get(u"/api/chat/channels/"_s + seg(channelId) + u"/messages?limit=1"_s, [this, channelId](int status, const QByteArray &body) {
         if (!ok(status))
             return;
@@ -233,11 +252,14 @@ void ControllerFeed::onTick(const QString &channelId, bool refreshed)
 
 void ControllerFeed::showDm(const QString &channelId, const QJsonObject &message)
 {
-    const QString who = message[u"author_id"_s].toString();
+    // The conversation's name is the agent's display name (the controller names a DM after it); the id otherwise.
+    QString who = m_channels.value(channelId)[u"name"_s].toString().simplified();
+    if (who.isEmpty())
+        who = message[u"author_id"_s].toString();
     const QJsonObject json{
         {u"app"_s, u"taOStalk"_s},
         {u"app_key"_s, u"taostalk"_s},
-        {u"desktop_entry"_s, u"taos-messages"_s},
+        {u"desktop_entry"_s, u"my.taos.messages"_s},
         {u"summary"_s, cut(who, 120)},
         {u"body"_s, cut(message[u"content"_s].toString(), 600)},
         {u"urgency"_s, u"normal"_s},

@@ -22,10 +22,13 @@ public:
     ~SseStream() override;
     void start();
     bool isOpen() const { return m_open; }
+    /// An HTTP Date header ("Wed, 16 Dec 2026 10:00:00 GMT") in seconds since the epoch; 0 when unreadable.
+    static double httpDate(const QByteArray &value);
 
 Q_SIGNALS:
-    /// The stream answered 200: `since` is when this connection was asked for (seconds since the epoch).
-    void opened(double since);
+    /// The stream answered 200: `serverNow` is the controller's clock from its Date header (seconds since the
+    /// epoch; 0 when it sent none).
+    void opened(double serverNow);
     void closed();
     void frame(const QJsonObject &frame);
 
@@ -41,7 +44,6 @@ private:
     QPointer<QNetworkReply> m_reply;
     QByteArray m_buf;
     QTimer m_retry, m_silence;
-    double m_askedAt = 0;
     bool m_open = false;
 };
 

@@ -23,7 +23,8 @@ class ToastModel : public QAbstractListModel
 public:
     enum Role {
         KeyRole = Qt::UserRole + 1, SourceRole, AppRole, AppKeyRole, IconRole, SummaryRole, BodyRole, LocationRole,
-        UrgencyRole, CriticalRole, ActionsRole, HasDefaultRole, InlineReplyRole, ReplyPlaceholderRole, StackCountRole
+        UrgencyRole, CriticalRole, ActionsRole, HasDefaultRole, InlineReplyRole, ReplyPlaceholderRole, StackCountRole,
+        BusyRole
     };
     static constexpr int kMaxButtons = 3;
 
@@ -75,7 +76,10 @@ private:
         qint64 remaining = -1;
         bool hovered = false;
         bool armed = false;   ///< its time was set when it first came on screen
+        bool busy = false;    ///< answered, waiting for notifyd (a controller answer can take seconds): no second answer
     };
+    /// Marks it answered; false when it already was (or is gone).
+    bool markBusy(const QString &key);
     void rebuild();
     void take(const QString &key);
     void arm(Held &h, qint64 now);

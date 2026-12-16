@@ -15,6 +15,8 @@
 
 #include "controllerfeed.h"
 #include "presenter.h"
+#include "ssestream.h"
+#include "wsclient.h"
 
 using namespace Taos::Notifyd;
 using namespace Qt::StringLiterals;
@@ -203,6 +205,7 @@ private Q_SLOTS:
         QCOMPARE(t[u"actions"_s].toArray()[0][u"style"_s].toString(), u"primary"_s);
         QCOMPARE(t[u"actions"_s].toArray()[1][u"style"_s].toString(), u"danger"_s);
         QCOMPARE(t[u"app_key"_s].toString(), u"decisions"_s);
+        QCOMPARE(t[u"desktop_entry"_s].toString(), u"my.taos.decisions"_s); // its icon and its app
         QCOMPARE(t[u"location"_s].toString(), u"taOS controller"_s);
         const quint32 id = quint32(t[u"id"_s].toInteger());
         r.hub.invokeAction(id, u"approve"_s);
@@ -225,6 +228,8 @@ private Q_SLOTS:
         const QJsonObject t = r.find(u"The build is green"_s);
         QVERIFY(t[u"inline_reply"_s].toBool());
         QCOMPARE(t[u"app_key"_s].toString(), u"taostalk"_s);
+        QCOMPARE(t[u"desktop_entry"_s].toString(), u"my.taos.messages"_s);
+        QCOMPARE(t[u"reply_placeholder"_s].toString(), u"Reply to alpha"_s);
         QCOMPARE(t[u"summary"_s].toString(), u"alpha"_s);
         const quint32 id = quint32(t[u"id"_s].toInteger());
         r.hub.reply(id, u"Yes, merge it"_s);
@@ -325,6 +330,93 @@ private Q_SLOTS:
         // a click opens the conversation in Messages
         r.hub.invokeAction(quint32(r.find(u"beta-says-hi"_s)[u"id"_s].toInteger()), u"default"_s);
         QTRY_COMPARE_WITH_TIMEOUT(r.launched, QStringList{u"taos-messages --channel ch-beta"_s}, 3000);
+    }
+
+    void the_persons_notification_level_for_a_conversation_is_kept()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->chatting(), 5000);
+        QVERIFY(r.fake.control(u"/__fake/chat"_s, {{u"levels"_s, QJsonObject{{u"ch-alpha"_s, u"muted"_s}, {u"ch-beta"_s, u"mentions"_s}}}}));
+        auto say = [&](const QString &ch, const QString &who, const QString &text, bool mention) {
+            QVERIFY(r.fake.control(u"/__fake/chat"_s, {{u"add_message"_s, QJsonObject{{u"channel_id"_s, ch}, {u"author_id"_s, who}, {u"content"_s, text}}}}));
+            QVERIFY(r.fake.control(u"/__fake/chat"_s, {{u"frame"_s, QJsonObject{{u"type"_s, u"unread_tick"_s}, {u"channel_id"_s, ch}, {u"mention"_s, mention}}}}));
+        };
+        say(u"ch-alpha"_s, u"alpha"_s, u"muted-one"_s, true);
+        say(u"ch-beta"_s, u"beta"_s, u"no-mention"_s, false);
+        say(u"ch-beta"_s, u"beta"_s, u"at-mention"_s, true);
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"at-mention"_s).isEmpty(), 5000);
+        QCOMPARE(r.count(u"muted-one"_s), 0);
+        QCOMPARE(r.count(u"no-mention"_s), 0);
+        QCOMPARE(r.find(u"at-mention"_s)[u"summary"_s].toString(), u"beta"_s); // the conversation's name
+    }
+
+    void it_reconnects_and_picks_up_a_new_sign_in()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        const QJsonObject first{{u"id"_s, 910}, {u"title"_s, u"T"_s}, {u"message"_s, u"before-the-drop"_s}, {u"source"_s, u"tasks"_s}};
+        r.fake.push(notificationFrame(u"tr-10"_s, first));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"before-the-drop"_s).isEmpty(), 5000);
+        // the session ends: refused until the person signs in again, then it carries on with the new session
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"expire"_s, true}, {u"drop_sse"_s, true}}));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.feed->streaming(), 5000);
+        QTest::qWait(600);
+        QVERIFY(!r.feed->streaming());
+        QVERIFY(r.fake.login());
+        r.fake.writeSession(r.dir.path());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        r.fake.push(notificationFrame(u"tr-10"_s, first)); // the replay of one already shown
+        r.fake.push(notificationFrame(u"tr-11"_s, {{u"id"_s, 911}, {u"title"_s, u"T"_s}, {u"message"_s, u"after-the-drop"_s}, {u"source"_s, u"tasks"_s}}));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"after-the-drop"_s).isEmpty(), 5000);
+        QCOMPARE(r.count(u"before-the-drop"_s), 1);
+    }
+
+    void the_controllers_clock_is_read_from_its_date_header()
+    {
+        QCOMPARE(SseStream::httpDate("Wed, 16 Dec 2026 10:00:00 GMT"), 1797415200.0);
+        QCOMPARE(SseStream::httpDate("Wed, 16 Dec 2026 10:00:00 +0000"), 1797415200.0);
+        QCOMPARE(SseStream::httpDate("yesterday"), 0.0);
+        QCOMPARE(SseStream::httpDate(""), 0.0);
+    }
+
+    // ---- the WebSocket framing (RFC 6455) -----------------------------------------------------------------------
+    void websocket_accept_key_is_the_rfc_example()
+    {
+        QCOMPARE(WsClient::acceptFor("dGhlIHNhbXBsZSBub25jZQ=="), QByteArray("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
+    }
+
+    void websocket_frames_round_trip_at_every_length_form()
+    {
+        for (const int n : {0, 5, 125, 126, 300, 65535, 65536, 70000}) {
+            const QByteArray payload(n, 'x');
+            const QByteArray wire = WsClient::encode(0x1, payload, 0x37fa213d);
+            QCOMPARE(quint8(wire[0]), quint8(0x81));
+            QVERIFY(quint8(wire[1]) & 0x80); // a client always masks
+            WsClient::Frame f;
+            QCOMPARE(WsClient::decode(wire, &f), qsizetype(wire.size()));
+            QCOMPARE(f.opcode, 1);
+            QVERIFY(f.fin);
+            QCOMPARE(f.payload, payload);
+            QCOMPARE(WsClient::decode(wire.left(wire.size() - 1), &f), qsizetype(0)); // incomplete: wait for more
+        }
+        // the RFC's unmasked "Hello" from a server, and a fragment of it
+        WsClient::Frame f;
+        QCOMPARE(WsClient::decode(QByteArray::fromHex("810548656c6c6f"), &f), qsizetype(7));
+        QCOMPARE(f.payload, QByteArray("Hello"));
+        QCOMPARE(WsClient::decode(QByteArray::fromHex("010348656c"), &f), qsizetype(5));
+        QVERIFY(!f.fin);
+        QCOMPARE(f.opcode, 1);
+    }
+
+    void websocket_refuses_what_breaks_the_protocol()
+    {
+        WsClient::Frame f;
+        QCOMPARE(WsClient::decode(QByteArray::fromHex("c10548656c6c6f"), &f), qsizetype(-1)); // a reserved bit
+        QCOMPARE(WsClient::decode(QByteArray::fromHex("097e0080") + QByteArray(128, 'p'), &f), qsizetype(-1)); // long ping
+        QCOMPARE(WsClient::decode(QByteArray::fromHex("0905") + "hello", &f), qsizetype(-1)); // fragmented ping
+        QCOMPARE(WsClient::decode(QByteArray::fromHex("817f0000000000200000"), &f), qsizetype(-1)); // over the size cap
     }
 };
 
