@@ -123,7 +123,10 @@ class GpuBroker:
             return False
         await self.store.update_job(job_id, finished_at=time.time())
         await self._event(job_id, "cancelled", {})
+        self.ledger.wanting.pop(job_id, None)  # it no longer holds anyone back
+        self.ledger.aging.pop(job_id, None)
         self.notify_placement_changed()
+        self.hub.publish("reordered")  # open streams get the new positions at once
         return True
 
     # -- helpers --------------------------------------------------------

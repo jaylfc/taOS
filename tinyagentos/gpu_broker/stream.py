@@ -70,9 +70,11 @@ async def frames(request, broker, user):
                 if job_id:
                     if not _visible(await broker.store.get_job(job_id), user):
                         continue
-                    yield frame("event", payload, payload["id"])
+                    # the job first: the app builds a blank row for an unknown job id, and the
+                    # "asked for an image" line needs the requester the job frame carries
                     async for f in _job_frames(broker, user, only=job_id):
                         yield f
+                    yield frame("event", payload, payload["id"])
                 else:
                     yield frame("event", payload, payload["id"])
                 if payload["state"] == "config_changed":

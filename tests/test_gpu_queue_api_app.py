@@ -174,6 +174,10 @@ async def test_sse_stream_yields_job_events_and_device_snapshots(tmp_path, monke
     ev = next(d for n, d in frames if n == "event" and d.get("job_id") == ids["alice"])
     assert ev["state"] == "queued" and ev["id"] > 0 and ev["ts"] > 0
     assert any(n == "job" and d["job"]["id"] == ids["alice"] for n, d in frames)
+    # the job frame comes before its event, so the app knows who asked when it draws the event
+    first_job = next(i for i, (n, d) in enumerate(frames) if n == "job" and d["job"]["id"] == ids["alice"])
+    first_ev = next(i for i, (n, d) in enumerate(frames) if n == "event" and d.get("job_id") == ids["alice"])
+    assert first_job < first_ev
     assert ids["bob"] not in json.dumps(frames)  # another person's job never reaches this stream
 
 
@@ -294,7 +298,11 @@ async def test_queue_config_round_trip(tmp_path, monkeypatch):
         assert (await c.put("/api/gpu/queue/config", json={"aging_after_s": -1},
                             headers=ADMIN)).status_code in (400, 422)
         states = [e["state"] for e in (await c.get("/api/gpu/queue/events")).json()["events"]]
-        assert "config_changed" in states
+        assert states.count("config_changed") == 1
+        # the same values again change nothing and write no event
+        assert (await c.put("/api/gpu/queue/config", json=want, headers=ADMIN)).status_code == 200
+        states = [e["state"] for e in (await c.get("/api/gpu/queue/events")).json()["events"]]
+        assert states.count("config_changed") == 1
     # survives a restart: a fresh broker on the same store reads it back
     broker2, _qs2, _ps2 = await make_broker(tmp_path, monkeypatch, World())
     async with _client(_app(broker2)) as c:
@@ -450,3 +458,56 @@ def test_taosctl_gpu_queue_commands(monkeypatch):
     assert run(["gpu", "config", "get"]) == [("GET", "/api/gpu/queue/config", None)]
     assert run(["gpu", "config", "set", "--max-wait-s", "600"]) == \
         [("PUT", "/api/gpu/queue/config", {"max_wait_s": 600})]
+
+
+# -- cancel: the line moves up on open streams at once ------------------------------
+@pytest.mark.asyncio
+async def test_cancel_moves_the_line_up_on_the_stream(tmp_path, monkeypatch):
+    broker, qs, _ps = await make_broker(tmp_path, monkeypatch, World())
+    lock = broker.lock_for(GPU0)
+    await lock.acquire()  # the card is busy, both jobs wait
+    broker.start()
+    first = await _submit(broker, "alice")
+    second = await _submit(broker, "alice")
+    for j in (first, second):
+        await _until(qs, j, {"blocked"})
+    app = _app(broker)
+
+    async def act():
+        async with _client(app) as c:
+            assert (await c.delete(f"/api/gpu/jobs/{first}", headers=ALICE)).status_code == 200
+
+    def until(frames):
+        return any(n == "job" and d["job"]["id"] == second and d["job"]["position"] == 1 for n, d in frames)
+
+    code, frames = await _read_stream(app, ALICE, until, act)
+    assert code == 200 and until(frames)
+    assert first not in broker.ledger.wanting
+    lock.release()
+    broker.notify_placement_changed()
+    await _until(qs, second, {"done"})
+    await broker.stop()
+
+
+# -- the live path: get_broker builds the broker from config, labels and stored settings
+@pytest.mark.asyncio
+async def test_get_broker_from_config_uses_registry_and_stored_settings(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tinyagentos.gpu_broker.queue_store import QueueStore
+    from tinyagentos.gpu_broker.service import get_broker
+
+    qs = QueueStore(tmp_path / "q.db")
+    await qs.init()
+    await qs.set_config({"max_wait_s": 321, "baseline_margin_mb": 111})
+    server = {"gpu_engines": [{"name": "pics", "kind": "comfyui", "url": COMFY, "gpu": "0", "label": "Pictures"}]}
+    state = SimpleNamespace(config=SimpleNamespace(server=server), gpu_queue_store=qs, data_dir=tmp_path,
+                            chat_messages=None, chat_channels=None, chat_hub=None, secrets=None)
+    app = SimpleNamespace(state=state)
+    broker = await get_broker(app)
+    try:
+        assert broker is not None and broker.image_engine == "pics"  # no engine name assumed
+        assert broker.label_for("pics") == "Pictures"
+        assert broker.qcfg.max_wait_s == 321 and broker.t.baseline_margin_mb == 111
+    finally:
+        await broker.stop()

@@ -129,6 +129,9 @@ async def put_config(request: Request, body: dict):
     except queue_config.ConfigRejected as exc:
         raise HTTPException(400, str(exc)) from exc
     cfg = await config(broker)
+    changes = {k: v for k, v in changes.items() if getattr(cfg, k) != v}
+    if not changes:  # nothing changed: nothing stored, no event
+        return queue_config.view(broker, cfg)
     before = {k: getattr(cfg, k) for k in changes}
     for key, value in changes.items():
         setattr(cfg, key, value)
