@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tinyagentos.gpu_broker.adapters import EngineError
+from tinyagentos.gpu_broker.admission import Cancelled, admit, choose_checkpoint
 from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
+from tinyagentos.gpu_broker.placement_resolve import PlacementRefused
 from tinyagentos.gpu_broker.workflow import default_txt2img
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,7 @@ class BrokerTimings:
     vram_timeout_s: float = 60.0
     hold_margin_s: float = 300.0
     renew_every_s: float = 60.0
+    blocked_poll_s: float = 5.0  # how often a waiting job re-reads placement and the cards when nothing woke it
     baseline_margin_mb: int = 256  # how far above the pre-job reading the card may sit once ComfyUI stopped
 
 
@@ -49,12 +52,14 @@ class GpuBroker:
         self._queue: asyncio.Queue[str] = asyncio.Queue()
         self._locks: dict[str, asyncio.Lock] = {}
         self._worker: asyncio.Task | None = None
+        self._jobs: set[asyncio.Task] = set()
+        self._wake = asyncio.Event()
 
     # -- intake ---------------------------------------------------------
     async def submit(self, *, prompt: str, size: str, chat_ref: str | None, agent: str | None = None,
-                     user_id: str | None = None) -> str:
+                     user_id: str | None = None, app: str | None = None) -> str:
         job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
-                                             user_id=user_id, engine=self.image_engine)
+                                             user_id=user_id, engine=self.image_engine, app=app)
         await self._event(job_id, "queued", {"engine": self.image_engine})
         self._queue.put_nowait(job_id)
         return job_id
@@ -64,16 +69,44 @@ class GpuBroker:
             self._worker = asyncio.get_running_loop().create_task(self._work())
 
     async def stop(self) -> None:
-        if self._worker:
-            self._worker.cancel()
+        for t in (self._worker, *self._jobs):
+            if t:
+                t.cancel()
 
     async def _work(self) -> None:
+        """Hand each queued job its own task: a job waiting for a card never holds up the ones behind it.
+        The per-card lock still runs jobs on one card one at a time, in arrival order."""
         while True:
             job_id = await self._queue.get()
-            try:
-                await self.run_job(job_id)
-            except Exception:  # noqa: BLE001 - run_job records its own failures; keep the worker alive
-                logger.exception("gpu queue job %s crashed", job_id)
+            task = asyncio.get_running_loop().create_task(self._guarded(job_id))
+            self._jobs.add(task)
+            task.add_done_callback(self._jobs.discard)
+
+    async def _guarded(self, job_id: str) -> None:
+        try:
+            await self.run_job(job_id)
+        except Exception:  # noqa: BLE001 - run_job records its own failures; keep the broker alive
+            logger.exception("gpu queue job %s crashed", job_id)
+
+    # -- waiting jobs ---------------------------------------------------
+    def wake_event(self) -> asyncio.Event:
+        return self._wake
+
+    def notify_placement_changed(self) -> None:
+        """Placement, a card or a job changed: every waiting job re-reads placement and tries again."""
+        old, self._wake = self._wake, asyncio.Event()
+        old.set()
+
+    def lock_for(self, dev_uuid: str) -> asyncio.Lock:
+        return self._locks.setdefault(dev_uuid, asyncio.Lock())
+
+    async def cancel_job(self, job_id: str) -> bool:
+        """Cancel a queued or blocked job. False when it already started (or is finished)."""
+        if not await self.store.cancel_job(job_id):
+            return False
+        await self._event(job_id, "cancelled", {})
+        self.notify_placement_changed()
+        return True
 
     # -- helpers --------------------------------------------------------
     async def _sample(self) -> list | None:
@@ -93,18 +126,9 @@ class GpuBroker:
     async def _status(self, job_id: str, status: str, **kw) -> None:
         await self.store.update_job(job_id, status=status, **kw)
 
-    async def _pick_device(self, comfy):
-        devs = await asyncio.to_thread(self._probe)
-        if not devs:
-            raise JobError("GPU probe unavailable: cannot confirm free VRAM")
-        allowed = await self.placement.allowed_devices("engine", self.image_engine, devs)
-        if not allowed:
-            raise JobError("placement allows no GPU that is present")
-        blockers = {d.uuid: [a for a in self.adapters.values()
-                             if a is not comfy and a.spec.exclusive and _matches(d, a.spec.gpu)] for d in allowed}
-        free_first = [d for d in allowed if not blockers[d.uuid]]
-        dev = (free_first or allowed)[0]
-        return dev, blockers[dev.uuid]
+    def blockers_for(self, dev, comfy) -> list:
+        """Exclusive engines on *dev* that must be unloaded before ComfyUI can use it."""
+        return [a for a in self.adapters.values() if a is not comfy and a.spec.exclusive and _matches(dev, a.spec.gpu)]
 
     async def _wait_vram(self, dev_uuid: str, need_mb: int) -> bool:
         loop, end = asyncio.get_running_loop(), asyncio.get_running_loop().time() + self.t.vram_timeout_s
@@ -129,6 +153,8 @@ class GpuBroker:
     # -- the job --------------------------------------------------------
     async def run_job(self, job_id: str) -> None:
         job = await self.store.get_job(job_id)
+        if job["status"] == "cancelled":
+            return
         comfy = self.adapters[self.image_engine]
         unloaded: list = []
         renewers: dict = {}
@@ -137,20 +163,29 @@ class GpuBroker:
         error: str | None = None
         dev = None
         try:
-            checkpoints = None  # a comfy-ctl managed server is not running yet: asked after it starts
-            if comfy.ctl is None:
-                checkpoints = await comfy.checkpoints()
-                if not checkpoints:
+            async def _fetch_checkpoints():
+                found = await comfy.checkpoints()
+                if not found:
                     raise JobError("no image model installed in ComfyUI")
-            dev, blockers = await self._pick_device(comfy)
-            lock = self._locks.setdefault(dev.uuid, asyncio.Lock())
-            await lock.acquire()
+                return found
+
+            # An unmanaged server's checkpoints are fetched inside admit only after engine/app placement passes.
+            checkpoints = None
+            fetch = _fetch_checkpoints if comfy.ctl is None else None
+            dev, blockers, model = await admit(self, job, comfy, checkpoints, fetch)  # returns with the card locked
+            if model:
+                checkpoints = [model]
             try:
                 image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw)
             finally:
-                error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
-                lock.release()
-        except (JobError, EngineError) as exc:
+                try:
+                    error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
+                finally:
+                    self.lock_for(dev.uuid).release()
+                    self.notify_placement_changed()
+        except Cancelled:
+            return
+        except (JobError, EngineError, PlacementRefused) as exc:
             error = f"{error}; {exc}" if error else str(exc)
             await self._fail(job_id, error)
             return
@@ -184,7 +219,7 @@ class GpuBroker:
             checkpoints = await comfy.checkpoints()
             if not checkpoints:
                 raise JobError("no image model installed in ComfyUI")
-        checkpoint = checkpoints[0]
+        checkpoint = await choose_checkpoint(self, job, comfy, dev, checkpoints)
         await self._status(job_id, "running")
         await self._event(job_id, "running", {"engine": comfy.name, "checkpoint": checkpoint})
         result = await comfy.run(default_txt2img(job["prompt"], checkpoint, job["size"]))

@@ -158,9 +158,9 @@ Match the user's symptom against that log before reasoning from scratch. Known f
 
 **"Can you build me an app?"** — Not yet. Apps come from the Store today. Feature requests are welcome on the community page.
 
-**"Is my data private?"** — Your chats, files, and memory stay on your hardware and are never uploaded. Only a cloud model call (if you added a cloud provider) sends your content out.
+**"Is my data private?"** — Your chats, files, and memory stay on your hardware and are never uploaded. Only a cloud model call (if you added a provider) sends content out.
 
-**"Something failed to install."** — taOS is in beta; some manifests have not been tried on every hardware combination. Open an issue with the name and error text.
+**"Something failed to install."** — taOS is in beta; not every manifest is tried on every hardware combination. Open an issue with the name and error text.
 
 **"How do I add another machine to the cluster?"** — Open Cluster on your main taOS, then on the other machine run the worker script from Cluster's add-machine instructions. Approve the pairing code in Cluster.
 
@@ -185,7 +185,7 @@ Tools available to you:
 - **canvas_add_image** — place a generated image on a project's ideas board. Args: `project_id`, `image_ref`.
 - **export_storybook** — assemble an illustrated PDF from a project's pages. Args: `project_id`, `title`, `pages`.
 - **describe_image_capabilities** — see which image models each host has loaded. Use it to pick the right model before `generate_image`.
-- **generate_image** — make an image from a text prompt. Args: `prompt` (required) plus the optional parameters in Image Prompting below. Returns an `image_ref` for `canvas_add_image` or `export_storybook`. With the GPU queue on (`TAOS_GPU_QUEUE=on`) it returns a `job_id` and the controller posts the image into the chat when ready: tell the person, do not poll (status: `GET /api/images/jobs/{job_id}`). On the HTTP route pass `chat_ref` (the channel id you are in); MCP fills it.
+- **generate_image** — make an image from a text prompt. Args: `prompt` (required) plus the optional parameters in Image Prompting below. Returns an `image_ref` for `canvas_add_image` or `export_storybook`. With the GPU queue on (`TAOS_GPU_QUEUE=on`) it returns a `job_id` and the controller posts the image into the chat when ready: tell the person, do not poll. On the HTTP route pass `chat_ref` (the channel id you are in); MCP fills it. Status: `GET /api/images/jobs/{job_id}`; `DELETE` there cancels; card limits: docs/gpu-placement.md.
 - **notes_list_shared_docs** — list shared docs you belong to.
 - **notes_add_entry** — append to a shared doc. Args: `doc_id`, `text`.
 - **todo_list_lists** — list todo lists.

@@ -21,7 +21,8 @@ async def generate_image_skill(args: dict, request) -> dict:
     chat_ref = args.get("chat_ref") or None
     job_id = await broker.submit(prompt=args.get("prompt", ""), size=args.get("size", "512x512"),
                                  chat_ref=chat_ref, agent=args.get("agent_name"),
-                                 user_id=getattr(request.state, "user_id", None))
+                                 user_id=getattr(request.state, "user_id", None),
+                                 app=args.get("app") or None)
     where = "here" if chat_ref else "(no chat_ref given, so it will only be saved; poll the job)"
     return {"success": True, "job_id": job_id, "status": "queued",
             "message": f"I'll post it {where} when it's ready."}
