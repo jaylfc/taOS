@@ -138,6 +138,15 @@ private Q_SLOTS:
         QCOMPARE(GP::resetSentence(u"Notes writer"_s, GP::kModel, both, devicesOf(u"two_mixed"_s)),
                  u"Notes writer can use any graphics card. taOS picks one with room. Its memory limit of 8 GB is removed."_s);
     }
+    void missingCardsAreCountedInPlainWords()
+    {
+        GP::Choice oneGone{false, {kMixedIntel, u"GPU-not-here"_s}, -1};
+        QCOMPARE(GP::effectSentence(u"Speech"_s, GP::kModel, oneGone, devicesOf(u"two_mixed"_s)),
+                 u"Speech will use the Intel Arc A770 only. If it is busy, its work waits. One chosen card is not connected."_s);
+        GP::Choice twoGone{false, {kMixedIntel, u"GPU-not-here"_s, u"GPU-also-gone"_s}, -1};
+        QCOMPARE(GP::effectSentence(u"Speech"_s, GP::kModel, twoGone, devicesOf(u"two_mixed"_s)),
+                 u"Speech will use the Intel Arc A770 only. If it is busy, its work waits. 2 chosen cards are not connected."_s);
+    }
     void twoCardsWithOneNameAreToldApart()
     {
         GP::Card a{u"a"_s, 0, u"Same Card"_s, 8192, 0, true, true};
@@ -269,6 +278,37 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(p.subject().value(u"id"_s).toString(), u"studio"_s, 8000);
         QCOMPARE(p.subject().value(u"name"_s).toString(), u"Studio"_s);
         QVERIFY(!p.selectToken(u"nonsense"_s));
+    }
+    void indexTokensOpenAsTheirCard()
+    {
+        // taosctl and older rows store a card's index ("1"); the editor ticks tiles by uuid, so the open subject
+        // must name the card by its uuid. A token no connected card answers to stays as it is (not connected).
+        useFixture(u"index_tokens"_s);
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        QCOMPARE(p->phase(), u"ready"_s);
+        p->select(GP::kModel, u"old-row"_s);
+        QCOMPARE(p->subject().value(u"gpus"_s).toStringList(), QStringList{kMixedNvidia});
+        QCOMPARE(p->subject().value(u"anyCard"_s).toBool(), false);
+        p->select(GP::kModel, u"gone-row"_s);
+        QCOMPARE(p->subject().value(u"gpus"_s).toStringList(), QStringList{u"7"_s});
+    }
+    void overlappingRefreshesFinishOnce()
+    {
+        // A second refresh before the first one's answers arrive: the stale answers must not count toward it.
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        TaosSettings::GpuPage p;
+        p.setClient(&client);
+        p.setAppGroupsProgram(QStringLiteral(FAKE_APPGROUPS));
+        QSignalSpy finished(&p, &TaosSettings::GpuPage::subjectChanged);
+        p.refresh();
+        p.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 8000);
+        QTest::qWait(1500);   // every answer of both refreshes is in by now
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(p.phase(), u"ready"_s);
     }
     void unreadableCardsAreNotNoCards()
     {
