@@ -227,7 +227,13 @@ async def approve_cluster_sso_device(request: Request, body: _ApproveIn) -> dict
     dl = getattr(request.app.state, "device_link", None)
     if sso is None or dl is None:
         return JSONResponse({"error": "unavailable"}, status_code=503)
-    peer = await dl.get_peer(body.peer_did)
+    if body.peer_did.startswith("worker:"):  # a paired worker node (tsk-4j6xcg)
+        from tinyagentos.routes.cluster_sso_node import worker_node_is_linked_to
+
+        linked = await worker_node_is_linked_to(request.app, body.peer_did, user_id)
+        peer = {"local_user_id": user_id} if linked else None
+    else:
+        peer = await dl.get_peer(body.peer_did)
     if peer is None or peer.get("local_user_id") != user_id:
         return JSONResponse(
             {"error": "not_your_peer", "detail": "no such node paired to you"},
@@ -267,5 +273,7 @@ async def _revoke_node_sessions_for_user(app, sso, node_did: str, user_id: str) 
 # Node sign-in (tsk-4j6xcg): paired worker nodes vouch for their logged-in
 # person. Mounted on this router so it shares the no-CSRF, HMAC-gated posture.
 from tinyagentos.routes.cluster_sso_node import router as _node_router  # noqa: E402
+from tinyagentos.routes.cluster_sso_node import settings_router as _node_settings_router  # noqa: E402
 
 router.include_router(_node_router)
+approvals_router.include_router(_node_settings_router)

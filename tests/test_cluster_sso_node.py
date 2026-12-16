@@ -238,10 +238,25 @@ async def test_root_and_system_uids_are_refused(pi):
     assert await _link_decisions(pi) == []
 
 
-def test_link_decision_is_a_gate_kind_a_device_bearer_cannot_answer():
-    from tinyagentos.routes.decisions import GATE_DECISION_KINDS
+@pytest.mark.asyncio
+async def test_a_token_or_agent_cannot_answer_the_link_decision(pi):
+    """Only a signed-in session answers it: an agent token on the person route
+    and on the agent mirror route both fail, and nothing is linked or issued."""
+    from helpers.device_link_harness import agent_token, bearer_client
 
-    assert "node_signin_link" in GATE_DECISION_KINDS
+    key = await _pair(pi)
+    await _ask(pi, key)
+    dec = (await _link_decisions(pi))[0]
+    tok = await agent_token(pi)
+    async with bearer_client(pi, tok) as agent:
+        r1 = await agent.post(f"/api/decisions/{dec['id']}/answer",
+                              json={"value": "approve", "answered_by": pi.owner_user_id})
+        r2 = await agent.post(f"/api/decisions/{dec['id']}/answer/agent", json={"value": "approve"})
+    assert r1.status_code >= 400 and r2.status_code >= 400, (r1.text, r2.text)
+    assert (await pi.app.state.decision_store.get(dec["id"]))["status"] == "pending"
+    r, _ = await _ask(pi, key)
+    assert r.status_code == 403 and r.json()["error"] == "pending_approval", r.text
+    assert await pi.app.state.sso.get_node_link(node_did=dec["metadata"]["node_did"], local_uid=UID) is None
 
 
 @pytest.mark.asyncio
@@ -324,12 +339,6 @@ async def test_another_admin_cannot_approve_the_owners_link(pi):
     assert any(a["refusal_code"] == "approver_mismatch" for a in audit) or r.json()["error"] == "pending_approval"
 
 
-def test_link_decision_is_session_only():
-    from tinyagentos.routes.decisions import SESSION_ONLY_KINDS
-
-    assert "node_signin_link" in SESSION_ONLY_KINDS
-
-
 @pytest.mark.asyncio
 async def test_the_decision_names_node_user_uid_and_key_fingerprint(pi):
     """Catch 2: the owner sees the exact machine and Linux account."""
@@ -407,3 +416,40 @@ async def test_blocking_the_worker_ends_its_sessions(pi):
     assert _valid(pi, body["session"]) is None
     r, _ = await _ask(pi, key)
     assert r.status_code == 401, r.text
+
+
+@pytest.mark.asyncio
+async def test_a_person_can_turn_sign_in_back_on_for_a_worker_node(pi):
+    """Opt-out is not one-way: the approvals route accepts a worker node the
+    person is linked on, and refuses one they are not."""
+    key = await _pair(pi)
+    await _approved(pi, key)
+    node_did = (await _link_decisions(pi))[0]["metadata"]["node_did"]
+    async with admin_client(pi) as owner:
+        assert (await owner.delete(f"/api/settings/cluster-sso/approvals/{node_did}")).status_code == 200
+        r, _ = await _ask(pi, key)
+        assert r.json()["error"] == "not_opted_in"
+        on = await owner.post("/api/settings/cluster-sso/approvals", json={"peer_did": node_did})
+        assert on.status_code == 201, on.text
+        stranger = await owner.post("/api/settings/cluster-sso/approvals",
+                                    json={"peer_did": "worker:other:0000000000000000"})
+        assert stranger.status_code == 404, stranger.text
+    r, _ = await _ask(pi, key)
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.asyncio
+async def test_the_addressee_can_clear_a_denial_to_be_asked_again(pi):
+    """Deny is final until the addressee clears it on the hub (a mis-tap at
+    pairing must not mean re-pairing)."""
+    key = await _pair(pi)
+    await _ask(pi, key)
+    dec = (await _link_decisions(pi))[0]
+    await _answer(pi, dec["id"], "deny")
+    node_did = dec["metadata"]["node_did"]
+    async with admin_client(pi) as owner:
+        c = await owner.delete(f"/api/settings/cluster-sso/node-requests/{node_did}/{UID}")
+        assert c.status_code == 200, c.text
+    r, _ = await _ask(pi, key)
+    assert r.json()["error"] == "pending_approval", r.text
+    assert len(await _link_decisions(pi)) == 2

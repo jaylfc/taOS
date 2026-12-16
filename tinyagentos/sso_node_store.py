@@ -87,6 +87,15 @@ class NodeSsoMixin:
         )
         await self._db.commit()
 
+    async def has_node_link_for_user(self, *, node_did: str, user_id: str) -> bool:
+        """True when some account on *node_did* is linked to *user_id*."""
+        assert self._db is not None, "store not initialised"
+        row = await (await self._db.execute(
+            "SELECT 1 FROM sso_node_links WHERE node_did = ? AND user_id = ? LIMIT 1",
+            (node_did, str(user_id)[:128]),
+        )).fetchone()
+        return row is not None
+
     # ---- link requests (the owner Decision) -------------------------------
     async def get_link_request(self, *, node_did: str, local_uid: int) -> dict | None:
         assert self._db is not None, "store not initialised"

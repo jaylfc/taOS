@@ -2,8 +2,6 @@
 Description=taOS node sign-in (pair once, signed in everywhere)
 After=network-online.target
 Wants=network-online.target
-# Never beside a local controller: it serves the same socket.
-Conflicts=tinyagentos.service
 
 [Service]
 Type=simple

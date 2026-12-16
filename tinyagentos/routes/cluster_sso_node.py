@@ -27,10 +27,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
+from tinyagentos.device_link_policy import require_owner_session
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["cluster-sso"])
+# Owner-session + CSRF routes; included into cluster_sso.approvals_router so
+# they mount with the CSRF dependency.
+settings_router = APIRouter(tags=["cluster-sso"])
 
 NODE_ISSUE_PATH = "/api/cluster/sso/node-issue"
 NODE_RELEASE_PATH = "/api/cluster/sso/node-release"
@@ -260,3 +264,35 @@ async def revoke_worker_sessions(app, name: str) -> None:
         auth.revoke_session(token)
     await sso.mark_revoked(tokens)
     await sso.forget_node_prefix(prefix)
+
+
+async def worker_node_is_linked_to(app, node_did: str, user_id: str) -> bool:
+    """True when *node_did* is a live worker node key with an account linked to
+    *user_id*: the check behind re-approving (opting back in to) a worker node."""
+    sso = getattr(app.state, "sso", None)
+    pairing = getattr(app.state, "cluster_pairing", None)
+    parts = node_did.split(":")
+    if sso is None or pairing is None or len(parts) != 3 or parts[0] != "worker":
+        return False
+    key = await pairing.get_signing_key(parts[1])
+    if key is None or node_did_for(parts[1], key) != node_did:
+        return False
+    return await sso.has_node_link_for_user(node_did=node_did, user_id=user_id)
+
+
+@settings_router.delete("/api/settings/cluster-sso/node-requests/{node_did}/{local_uid}")
+async def clear_node_link_request(request: Request, node_did: str, local_uid: int):
+    """Clear a denied (or pending) link request so the node asks again.
+
+    Only the person the request was addressed to, at a signed-in session.
+    """
+    user_id = await require_owner_session(request)
+    sso = getattr(request.app.state, "sso", None)
+    if sso is None:
+        return _err("unavailable", 503)
+    req = await sso.get_link_request(node_did=node_did, local_uid=local_uid)
+    if req is None or req["user_id"] != user_id:
+        return _err("not_found", 404, "no such request addressed to you")
+    await sso.drop_link_request(node_did=node_did, local_uid=local_uid)
+    await _audit(sso, node_did, "request_cleared", user_id=user_id)
+    return {"cleared": True}
