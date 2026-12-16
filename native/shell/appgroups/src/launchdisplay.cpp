@@ -50,13 +50,28 @@ QString launchProcsScript() { return scanScript(u"echo \"$p\""_s); }
 
 QString launchKillScript() { return scanScript(u"kill -KILL \"$p\" 2>/dev/null && n=$((n+1))"_s) + u"; echo \"$n\""_s; }
 
+namespace {
+QByteArray procRoot() { return QFile::encodeName(qEnvironmentVariable("TAOS_APPGROUPS_PROXY_PROC", u"/proc"_s)); }
+QByteArray listenArg(const QString &listen) { return "unix:" + QFile::encodeName(listen); }
+
+// 1: pid is the forkproxy listening on want; 0: it is another process (or gone); -1: its cmdline cannot be read.
+int proxyAt(const QByteArray &root, const QByteArray &pid, const QByteArray &want)
+{
+    QFile f(QString::fromLocal8Bit(root + '/' + pid + "/cmdline"));
+    if (!f.open(QIODevice::ReadOnly))
+        return QFile::exists(QString::fromLocal8Bit(root + '/' + pid)) ? -1 : 0;
+    const QList<QByteArray> argv = f.readAll().split('\0');
+    return argv.contains(QByteArrayLiteral("forkproxy")) && argv.contains(want) ? 1 : 0;
+}
+} // namespace
+
 qint64 findDisplayProxy(const QString &listen)
 {
-    const QByteArray root = QFile::encodeName(qEnvironmentVariable("TAOS_APPGROUPS_PROXY_PROC", u"/proc"_s));
+    const QByteArray root = procRoot();
     DIR *dir = ::opendir(root.constData());
     if (!dir)
         return -1;
-    const QByteArray want = "unix:" + QFile::encodeName(listen);
+    const QByteArray want = listenArg(listen);
     bool readAny = false;
     qint64 found = 0;
     while (dirent *e = ::readdir(dir)) {
@@ -64,12 +79,9 @@ qint64 findDisplayProxy(const QString &listen)
         const qint64 pid = std::strtoll(e->d_name, &end, 10);
         if (pid <= 0 || !end || *end)
             continue;
-        QFile f(QString::fromLocal8Bit(root + '/' + e->d_name + "/cmdline"));
-        if (!f.open(QIODevice::ReadOnly))
-            continue;
-        readAny = true;
-        const QList<QByteArray> argv = f.readAll().split('\0');
-        if (argv.contains(QByteArrayLiteral("forkproxy")) && argv.contains(want)) {
+        const int at = proxyAt(root, e->d_name, want);
+        readAny = readAny || at >= 0;
+        if (at == 1) {
             found = pid;
             break;
         }
@@ -83,7 +95,9 @@ ProxyWatch::State ProxyWatch::poll(qint64 elapsedMs)
 {
     if (m_state == Lost || m_state == Unknown)
         return m_state;
-    const qint64 pid = findDisplayProxy(m_listen);
+    // Once seen, only that pid is checked (a device's proxy never moves to another pid); the table is scanned until then.
+    const qint64 pid = m_pid > 0 ? (proxyAt(procRoot(), QByteArray::number(m_pid), listenArg(m_listen)) == 1 ? m_pid : 0)
+                                 : findDisplayProxy(m_listen);
     if (pid < 0) {
         m_state = Unknown;
     } else if (pid > 0) {

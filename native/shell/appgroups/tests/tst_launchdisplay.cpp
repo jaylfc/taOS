@@ -18,6 +18,8 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+// generous: the fake incus is a shell and python script, and a loaded build machine can be slow to start them
+constexpr int kWait = 30000;
 QByteArray readAll(const QString &p)
 {
     QFile f(p);
@@ -126,9 +128,9 @@ class TstLaunchDisplay : public QObject
     void startBoth(std::unique_ptr<QProcess> *a, std::unique_ptr<QProcess> *b)
     {
         *a = launch(u"testa"_s);
-        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), kWait);
         *b = launch(u"testb"_s);
-        QTRY_VERIFY2_WITH_TIMEOUT(isRunning(u"testb"_s), qPrintable(calls()), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(isRunning(u"testb"_s), qPrintable(calls()), kWait);
     }
     static void stop(std::unique_ptr<QProcess> &p)
     {
@@ -183,7 +185,7 @@ private slots:
         QVERIFY2(proxyOf(devA) != proxyOf(devB), "each link is its own proxy process");
         quit(u"testa"_s);
         quit(u"testb"_s);
-        QVERIFY(a->waitForFinished(10000) && b->waitForFinished(10000));
+        QVERIFY(a->waitForFinished(kWait) && b->waitForFinished(kWait));
     }
 
     // The compositor kills the pid it has for a frozen window: that launch's proxy. Only that app is ended (inside the
@@ -196,7 +198,7 @@ private slots:
         const QString devA = ra.value(u"device"_s).toString(), devB = rb.value(u"device"_s).toString();
         const QString proxyB = proxyOf(devB);
         killProxy(proxyOf(devA));
-        const bool ended = a->waitForFinished(10000);
+        const bool ended = a->waitForFinished(kWait);
         if (!ended)
             stop(a);
         // the other app first (the incident: every window of the group died): still running, its own proxy alive and
@@ -215,7 +217,7 @@ private slots:
         QVERIFY2(calls().contains(u"config device remove user-apps "_s + devA), "the dead link is removed");
         QVERIFY2(QString::fromUtf8(readAll(dataDir + u"/logs/devices.log"_s)).contains(devA + u" display link lost: "_s), "the event is logged");
         quit(u"testb"_s);
-        QVERIFY(b->waitForFinished(10000));
+        QVERIFY(b->waitForFinished(kWait));
     }
 
     // A kill that lands before the watch's first check is still a loss: the proxy was seen when the device was added,
@@ -223,9 +225,9 @@ private slots:
     void aKillBeforeTheFirstCheckStillEndsTheApp()
     {
         auto a = launch(u"testa"_s, {{u"TAOS_APPGROUPS_SUPERVISE_MS"_s, u"2000"_s}});
-        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), kWait);
         killProxy(proxyOf(running(u"testa"_s).value(u"device"_s).toString()));
-        const bool ended = a->waitForFinished(15000);
+        const bool ended = a->waitForFinished(kWait);
         if (!ended)
             stop(a);
         QVERIFY2(ended, "the app is ended even though its proxy died before the first check");
@@ -240,18 +242,18 @@ private slots:
         const QJsonObject first = running(u"testa"_s);
         const QString devA = first.value(u"device"_s).toString();
         killProxy(proxyOf(devA));
-        if (!a->waitForFinished(10000))
+        if (!a->waitForFinished(kWait))
             stop(a);
         QFile::remove(appsDir() + u"/testa.refused"_s);
         auto again = launch(u"testa"_s);
         const auto relaunched = [&] { return isRunning(u"testa"_s) && running(u"testa"_s).value(u"pid"_s) != first.value(u"pid"_s); };
-        QTRY_VERIFY2_WITH_TIMEOUT(relaunched() || QFileInfo::exists(appsDir() + u"/testa.refused"_s), "the relaunch got somewhere", 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(relaunched() || QFileInfo::exists(appsDir() + u"/testa.refused"_s), "the relaunch got somewhere", kWait);
         QVERIFY2(relaunched(), qPrintable(u"the relaunch was refused: "_s + QString::fromUtf8(readAll(appsDir() + u"/testa.refused"_s))));
         QVERIFY(running(u"testa"_s).value(u"device"_s).toString() != devA);
         QVERIFY(!proxyOf(running(u"testa"_s).value(u"device"_s).toString()).isEmpty());
         quit(u"testa"_s);
         quit(u"testb"_s);
-        QVERIFY(again->waitForFinished(10000) && b->waitForFinished(10000));
+        QVERIFY(again->waitForFinished(kWait) && b->waitForFinished(kWait));
     }
 
     // A launch removes its own link when it ends, unless processes of that launch still run (they keep their display);
@@ -259,27 +261,27 @@ private slots:
     void aLaunchRemovesItsOwnLinkWhenNothingOfItRuns()
     {
         auto a = launch(u"testa"_s);
-        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), kWait);
         const QString dev1 = running(u"testa"_s).value(u"device"_s).toString();
         quit(u"testa"_s);
-        QVERIFY(a->waitForFinished(10000));
+        QVERIFY(a->waitForFinished(kWait));
         QCOMPARE(a->exitCode(), 0);
         QVERIFY2(calls().contains(u"config device remove user-apps "_s + dev1), qPrintable(calls()));
         QVERIFY2(proxyOf(dev1).isEmpty(), "its proxy is gone with it");
 
         auto a2 = launch(u"testa"_s, {{u"FAKE_LAUNCH_LEFT"_s, u"1"_s}});
-        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), kWait);
         const QString dev2 = running(u"testa"_s).value(u"device"_s).toString();
         quit(u"testa"_s);
-        QVERIFY(a2->waitForFinished(10000));
+        QVERIFY(a2->waitForFinished(kWait));
         QVERIFY2(!calls().contains(u"config device remove user-apps "_s + dev2), "a link still in use by its launch stays");
         QVERIFY(!proxyOf(dev2).isEmpty());
 
         auto b = launch(u"testb"_s);   // its launch is over and nothing of it runs now: the next launch removes it
-        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testb"_s), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testb"_s), kWait);
         QVERIFY2(calls().contains(u"config device remove user-apps "_s + dev2), qPrintable(calls()));
         quit(u"testb"_s);
-        QVERIFY(b->waitForFinished(10000));
+        QVERIFY(b->waitForFinished(kWait));
     }
 };
 

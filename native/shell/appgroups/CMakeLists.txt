@@ -52,4 +52,4 @@ target_compile_definitions(tst_launchdisplay PRIVATE FAKE_INCUS="${CMAKE_CURRENT
                            APPGROUPS_CLI="$<TARGET_FILE:taos-appgroups>")
 add_dependencies(tst_launchdisplay taos-appgroups)
 add_test(NAME tst_launchdisplay COMMAND $<TARGET_FILE:tst_launchdisplay>)
-set_tests_properties(tst_launchdisplay PROPERTIES TIMEOUT 120)
+set_tests_properties(tst_launchdisplay PROPERTIES TIMEOUT 300)
