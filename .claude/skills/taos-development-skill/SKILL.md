@@ -291,6 +291,9 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   (cmake's `file(RPATH_SET)` cannot grow an entry), so the `native-bundle`, `apps` and
   `kwin-component` jobs install `patchelf`. A native change that touches the runpath rewrite
   or those jobs must keep `patchelf` in their package list, or the bundle install fails loudly.
+  The `apps-musl-aarch64` job compiles the same app trees in `alpine:edge` on an arm64 runner,
+  because the phone runs postmarketOS (musl, aarch64): include what you use, since musl does not
+  pull in the headers glibc includes transitively (`timeval` needs `<sys/time.h>`).
 - **Gate integrity** (`.github/workflows/gate-integrity.yml`, implementation in
   `scripts/check_gate_integrity.py`): because each `pull_request` gate checks
   out the PR merge ref and runs its checker FROM that checkout, a PR can edit
