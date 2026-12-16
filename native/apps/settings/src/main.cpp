@@ -26,8 +26,11 @@ int main(int argc, char *argv[])
     Taos::App::configure({u"my.taos.settings"_s, u"Settings"_s, u"0.1"_s});
     const QStringList args = app.arguments().mid(1);
     if (args.contains(u"--help"_s) || args.contains(u"-h"_s)) {
-        printf("usage: taos-settings [--section <id>] [--setting <id>] [--search <text>]\n"
-               "sections: appearance display dock desktop sound network about\n");
+        printf("usage: taos-settings [--section <id>] [--setting <id>] [--search <text>] [--subject <kind>:<id>]\n"
+               "sections: appearance display lock dock desktop sound network controller apps gpu about\n"
+               "--subject opens one app, engine, model or app in an app group on Graphics cards & memory,\n"
+               "  for example --subject groupapp:<app id>, --subject model:<model id>, or --subject appgroup:<group>\n"
+               "  (the group's app, or the list of its apps when it has several)\n");
         return 0;
     }
 

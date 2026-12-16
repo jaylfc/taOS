@@ -55,7 +55,7 @@ void Navigator::clearSetting()
 
 bool Navigator::applyArguments(const QStringList &args)
 {
-    QString section, setting, search;
+    QString section, setting, search, subject;
     for (int i = 0; i < args.size(); ++i) {
         const QString &a = args.at(i);
         const auto value = [&](const QString &name, QString *out) {
@@ -63,12 +63,19 @@ bool Navigator::applyArguments(const QStringList &args)
             if (a.startsWith(name + u'=')) { *out = a.mid(name.size() + 1); return true; }
             return false;
         };
-        if (value(u"--section"_s, &section) || value(u"--setting"_s, &setting) || value(u"--search"_s, &search))
+        if (value(u"--section"_s, &section) || value(u"--setting"_s, &setting) || value(u"--search"_s, &search)
+            || value(u"--subject"_s, &subject))
             continue;
     }
     bool moved = false;
+    if (!subject.isEmpty() && section.isEmpty() && setting.isEmpty())
+        section = u"gpu"_s;
     if (!section.isEmpty() || !setting.isEmpty())
         moved = navigate(section, setting);
+    if (!subject.isEmpty() && m_section == u"gpu"_s) {
+        emit subjectRequested(subject);
+        moved = true;
+    }
     if (!search.isEmpty()) {
         setQuery(search);
         moved = true;

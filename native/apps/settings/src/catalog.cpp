@@ -142,6 +142,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("main controller"), tr("server"), tr("switch"), tr("sign in"), tr("address"), tr("pi")});
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
+    sec(u"gpu", tr("Graphics & memory"), u"gpu", u"GpuPage.qml",
+        {tr("gpu"), tr("graphics card"), tr("vram"), tr("ram"), tr("memory limit"), tr("engine"), tr("model"), tr("app group"), tr("placement")});
     sec(u"about", tr("About"), u"about", u"AboutPage.qml",
         {tr("version"), tr("device"), tr("name"), tr("storage"), tr("memory"), tr("processor"), tr("hardware")});
 
@@ -202,6 +204,12 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"apps.containers", u"apps", tr("Container apps"), tr("Apps installed on the controller."), {tr("docker"), tr("service"), tr("remove")});
     set(u"apps.native", u"apps", tr("taOS apps"), tr("The apps that come with taOS."), {tr("open"), tr("launch")});
     set(u"apps.plugins", u"apps", tr("Plugins"), tr("Switch off or remove the plugins you installed."), {tr("plugin"), tr("extension"), tr("add-on"), tr("airpods")});
+    set(u"gpu.cards", u"gpu", tr("Graphics cards"), tr("The cards taOS can use, with how much memory each has in use."),
+        {tr("gpu"), tr("vram"), tr("nvidia"), tr("amd"), tr("intel")});
+    set(u"gpu.runsOn", u"gpu", tr("Runs on"), tr("Limit an app, engine or model to certain graphics cards."),
+        {tr("gpu"), tr("card"), tr("placement"), tr("pin")});
+    set(u"gpu.memory", u"gpu", tr("Memory limit"), tr("Cap how much memory a model or an app's app group may use."),
+        {tr("ram"), tr("limit"), tr("cap"), tr("vram budget")});
     set(u"about.device", u"about", tr("Device name"), tr("The name this device has on your network."), {tr("hostname")});
     set(u"about.controller", u"about", tr("Controller"), tr("The controller this device's apps are signed in to."), {tr("server"), tr("address"), tr("signed in")});
     set(u"about.version", u"about", tr("taOS version"), tr("The version of taOS that is running."), {tr("update"), tr("release")});

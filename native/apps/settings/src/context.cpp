@@ -26,6 +26,7 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
             m_catalog.addSetting(s);
     }
     m_nav.navigate(m_catalog.sectionList().first().id);
+    connect(&m_nav, &Navigator::subjectRequested, &m_gpu, &GpuPage::selectToken);
 
     m_themes = std::make_unique<ThemeManager>(&m_theme, o.theme);
     QString err;
