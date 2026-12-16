@@ -8,10 +8,12 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <csignal>
+#include <memory>
 #include <cstdio>
 #include <unistd.h>
 
 #include "buffer.h"
+#include "controllerfeed.h"
 #include "forwarder.h"
 #include "service.h"
 
@@ -76,7 +78,21 @@ int main(int argc, char **argv)
     err << "taos-notifyd " << TAOS_NOTIFYD_VERSION << ": serving org.freedesktop.Notifications, "
         << buffer.count() << " buffered\n";
     fwd.kick(); // anything left over from an earlier run
+
+    // The controller's own notifications, decisions and DMs on the toast surface, as the signed-in person.
+    // TAOS_NOTIFYD_CONTROLLER_FEED=0 turns it off (this computer's apps' notifications are not affected).
+    std::unique_ptr<ControllerFeed> feed;
+    if (qEnvironmentVariable("TAOS_NOTIFYD_CONTROLLER_FEED") != u"0"_s) {
+        ControllerFeed::Options co;
+        co.runtimeDir = fo.runtimeDir;
+        feed = std::make_unique<ControllerFeed>(svc.hub(), co);
+        QObject::connect(feed.get(), &ControllerFeed::streamingChanged, &app, [](bool on) {
+            fprintf(stderr, "taos-notifyd: controller feed %s\n", on ? "connected" : "lost, retrying");
+        });
+        feed->start();
+    }
     const int rc = app.exec();
+    feed.reset();
     bus.unregisterObject(u"/org/freedesktop/Notifications"_s);
     return rc;
 }

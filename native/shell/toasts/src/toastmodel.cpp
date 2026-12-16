@@ -26,7 +26,8 @@ QHash<int, QByteArray> ToastModel::roleNames() const
     return {{KeyRole, "key"}, {SourceRole, "source"}, {AppRole, "app"}, {AppKeyRole, "appKey"}, {IconRole, "icon"},
             {SummaryRole, "summary"}, {BodyRole, "body"}, {LocationRole, "location"}, {UrgencyRole, "urgency"},
             {CriticalRole, "critical"}, {ActionsRole, "actions"}, {HasDefaultRole, "hasDefault"},
-            {InlineReplyRole, "inlineReply"}, {ReplyPlaceholderRole, "replyPlaceholder"}, {StackCountRole, "stackCount"}};
+            {InlineReplyRole, "inlineReply"}, {ReplyPlaceholderRole, "replyPlaceholder"}, {StackCountRole, "stackCount"},
+            {BusyRole, "busy"}};
 }
 
 int ToastModel::indexOf(const QString &key) const
@@ -67,6 +68,7 @@ QVariant ToastModel::data(const QModelIndex &index, int role) const
     case InlineReplyRole: return t.inlineReply;
     case ReplyPlaceholderRole: return t.replyPlaceholder;
     case StackCountRole: return m_stack.value(key, 1);
+    case BusyRole: return m_held[i].busy;
     }
     return {};
 }
@@ -89,8 +91,9 @@ Verdict ToastModel::add(const Toast &t)
     }
     const int i = indexOf(t.key);
     if (i >= 0) {
-        Held &h = m_held[i]; // a replace: same place, fresh time
+        Held &h = m_held[i]; // a replace: same place, fresh time (and answerable again: an answer was refused)
         h.t = t;
+        h.busy = false;
         h.deadline = 0;
         h.remaining = -1;
         h.armed = false;
@@ -272,13 +275,34 @@ void ToastModel::invoke(const QString &key, const QString &actionKey)
     const auto &acts = m_held[i].t.actions;
     if (std::none_of(acts.cbegin(), acts.cend(), [&](const ToastAction &a) { return a.key == actionKey; }))
         return; // only what the toast offered
-    Q_EMIT actionRequested(key, actionKey);
+    if (markBusy(key))
+        Q_EMIT actionRequested(key, actionKey);
 }
+
+bool ToastModel::markBusy(const QString &key)
+{
+    const int i = indexOf(key);
+    if (i < 0 || m_held[i].busy)
+        return false;
+    Held &h = m_held[i];
+    if (!h.t.awaitsAnswer)
+        return true; // an app's toast: notifyd closes it, or it stays answerable (resident)
+    h.busy = true;
+    h.deadline = 0;   // its clock stops until the answer is taken (hidden) or refused (shown again, re-armed)
+    h.remaining = -1;
+    h.armed = true;
+    schedule();
+    const int row = int(m_rows.indexOf(key));
+    if (row >= 0)
+        Q_EMIT dataChanged(index(row), index(row), {BusyRole});
+    return true;
+}
+
 
 void ToastModel::activate(const QString &key)
 {
     const int i = indexOf(key);
-    if (i >= 0 && m_held[i].t.hasDefault)
+    if (i >= 0 && m_held[i].t.hasDefault && markBusy(key))
         Q_EMIT actionRequested(key, u"default"_s);
 }
 
@@ -287,7 +311,8 @@ void ToastModel::reply(const QString &key, const QString &text)
     const int i = indexOf(key);
     if (i < 0 || !m_held[i].t.inlineReply || text.trimmed().isEmpty())
         return;
-    Q_EMIT replyRequested(key, text);
+    if (markBusy(key))
+        Q_EMIT replyRequested(key, text);
 }
 
 void ToastModel::dismiss(const QString &key)

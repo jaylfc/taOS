@@ -21,6 +21,7 @@ FocusScope {
     required property bool inlineReply
     required property string replyPlaceholder
     required property int stackCount
+    required property bool busy
 
     readonly property bool hovered: hover.hovered || toast.activeFocus || replying
     readonly property string accessibleName: app + ": " + summary
@@ -97,7 +98,7 @@ FocusScope {
         }
         HoverHandler { id: hover }
         TapHandler {
-            enabled: toast.hasDefault
+            enabled: toast.hasDefault && !toast.busy
             cursorShape: Qt.PointingHandCursor
             onTapped: Toasts.model.activate(toast.key)
         }
@@ -271,12 +272,14 @@ FocusScope {
                             required property var modelData
                             text: modelData.label
                             style: modelData.style || ""
+                            enabled: !toast.busy
                             onActivated: Toasts.model.invoke(toast.key, modelData.key)
                         }
                     }
                     ToastButton {
                         objectName: "replyOpen"
                         visible: toast.inlineReply
+                        enabled: !toast.busy
                         text: qsTr("Reply")
                         onActivated: toast.openReply()
                     }

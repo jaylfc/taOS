@@ -5,7 +5,10 @@ Shapes come from tinyagentos/routes/chat.py: channels, messages (ascending, `bef
 unread, mark-read, typing, POST /api/chat/messages (broadcast to joined sockets), agents,
 and the websocket (cookie auth, join/leave, frames fan out to joined sockets only).
 Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} | {"drop": true}
-         | {"unread": {"id": n}} | {"fail_send": "text"} ; GET /__fake/chat -> posts and joins.
+         | {"unread": {"id": n}} | {"fail_send": "text"} | {"add_message": {channel_id, author_id, content, ...}}
+         | {"levels": {channel_id: "all" | "mentions" | "muted"}}
+         ; a "frame" without channel_id goes to every socket (the hub's send_to_user, e.g. unread_tick)
+         ; GET /__fake/chat -> posts and joins.
 """
 import base64
 import hashlib
@@ -153,6 +156,8 @@ class H(fc.H):
             return self.send_json({"channels": chat["channels"]})
         if path == "/api/chat/unread":
             return self.send_json({"unread": {k: v for k, v in chat["unread"].items() if v}})
+        if path.startswith("/api/chat/channels/") and path.endswith("/notification-level"):
+            return self.send_json({"level": chat.get("levels", {}).get(path.split("/")[4], "all")})
         if path.startswith("/api/chat/channels/") and path.endswith("/messages"):
             cid = path.split("/")[4]
             msgs = chat["messages"].get(cid)
@@ -270,6 +275,15 @@ class H(fc.H):
             if "unread" in b:
                 with lk:
                     chat["unread"] = b["unread"]
+            if "add_message" in b:  # a message in a channel (the newest), as an agent's reply lands
+                with lk:
+                    chat["seq"] += 1
+                    m = dict(id="m%d" % chat["seq"], author_type="agent", content_type="text", created_at=time.time())
+                    m.update(b["add_message"])
+                    chat["messages"].setdefault(m["channel_id"], []).append(m)
+            if "levels" in b:  # the person's notification level per channel: all | mentions | muted
+                with lk:
+                    chat["levels"] = b["levels"]
             if "fail_send" in b:
                 chat["fail_send"] = b["fail_send"]
             if "channels" in b:

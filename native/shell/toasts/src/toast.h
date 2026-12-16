@@ -23,6 +23,7 @@ struct Toast
     bool hasDefault = false;   ///< a click on the toast is an action of its own
     bool inlineReply = false;  ///< it takes a typed reply
     QString replyPlaceholder;
+    bool awaitsAnswer = false; ///< it stays until its answer is taken (a controller item): quiet and paused meanwhile
     int expireMs = -1;         ///< -1: the person's timeout; 0: until handled; > 0: that long
     qint64 postedAt = 0;
 

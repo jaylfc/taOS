@@ -196,6 +196,11 @@ private Q_SLOTS:
                 d.headers << qMakePair(QByteArray("Set-Cookie"), QByteArray("csrf_token=fresh; Path=/"));
                 return d;
             }
+            // The replay is still the person's session: the session cookie and the fresh token both go.
+            const QByteArray ck = r.headers.value("cookie");
+            if (!ck.contains("taos_session=tok1") || !ck.contains("csrf_token=fresh")) {
+                StubReply d; d.status = 401; d.body = R"({"detail":"Not authenticated"})"; return d;
+            }
             StubReply pass; pass.status = 0; return pass;
         };
         Rig r;

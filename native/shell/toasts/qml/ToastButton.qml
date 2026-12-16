@@ -24,10 +24,12 @@ Rectangle {
     Accessible.role: Accessible.Button
     Accessible.name: accessibleName
     Accessible.focusable: true
-    Accessible.onPressAction: b.activated()
-    Keys.onReturnPressed: b.activated()
-    Keys.onEnterPressed: b.activated()
-    Keys.onSpacePressed: b.activated()
+    // Disabled while its answer is on the way (the model refuses a second one too).
+    opacity: enabled ? 1 : 0.5
+    Accessible.onPressAction: if (b.enabled) b.activated()
+    Keys.onReturnPressed: if (b.enabled) b.activated()
+    Keys.onEnterPressed: if (b.enabled) b.activated()
+    Keys.onSpacePressed: if (b.enabled) b.activated()
     Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 120 } }
 
     Rectangle {
