@@ -451,3 +451,43 @@ async def test_r_real_app_route_registry_and_worker_list_link_state(client, app,
     assert r.content == b"via real app"
     row = next(w for w in rows if w["name"] == "w9")
     assert row["link"]["state"] == "up" and row["link"]["since"]
+
+
+@pytest.mark.asyncio
+async def test_s_misbehaving_worker_cannot_grow_controller_queues(tmp_path):
+    import json
+    from tinyagentos.cluster.link_frames import encode_control, encode_data
+    from tinyagentos.cluster.worker_link import WorkerUnreachable
+    from tinyagentos.worker.link import signed_upgrade_headers
+    build, _ = make_identity()
+    app, registry = make_controller(build, {"w1": KEY}, settings=_settings(stream_queue=2))
+    raw = await Bridge(app)("ws://controller.test/api/cluster/workers/w1/link", signed_upgrade_headers(KEY, "w1"))
+    await raw.send(encode_control("hello", nonce="cd" * 32))
+    await raw.recv()
+    await raw.send(encode_control("ready"))
+    assert await registry.wait_for("w1", 1.0) is not None
+
+    async def answer(flood: bool):
+        frame = {}
+        while frame.get("type") != "open":  # skip credit and cancel frames of the earlier stream
+            frame = json.loads(await raw.recv())
+        sid = frame["stream"]
+        while json.loads(await raw.recv()) != {"type": "end", "stream": sid}:
+            pass
+        await raw.send(encode_control("head", stream=sid, status=200, headers=[]))
+        for _ in range(5 if flood else 1):  # credit is 2: frames 3-5 break the rule
+            await raw.send(encode_data(sid, b"x"))
+        if not flood:
+            await raw.send(encode_control("head", stream=sid, status=200, headers=[]))
+
+    async with _client() as c:
+        flooder = asyncio.create_task(answer(True))
+        async with c.stream("GET", "taos-worker://w1/svc-x/a") as r:
+            await asyncio.wait_for(flooder, 1.0)
+            with pytest.raises(httpx.RemoteProtocolError):
+                await asyncio.wait_for(r.aread(), 1.0)
+        req = asyncio.create_task(c.get("taos-worker://w1/svc-x/b"))
+        await asyncio.wait_for(answer(False), 1.0)
+        with pytest.raises(WorkerUnreachable):  # a second head is a protocol error: link closed
+            await asyncio.wait_for(req, 1.0)
+    assert registry.get("w1") is None

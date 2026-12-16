@@ -34,6 +34,8 @@ class _Stream:
         self.q: asyncio.Queue = asyncio.Queue()  # bounded by credit, not maxsize
         self.outstanding = 0                       # body frames queued, unread
         self.consumed = 0                          # read since the last credit return
+        self.headed = False                        # a head arrived (only one is allowed)
+        self.terminal = False                      # end or error arrived; later frames are ignored
         self.done = False
 
 
@@ -81,20 +83,27 @@ class ControllerLink:
         kind = frame["type"]
         if kind not in ("head", "end", "error"):
             raise FrameError(f"unexpected {kind!r} frame from worker")
-        if st is None:
-            return  # a stream we already finished (cancel raced its end)
+        if st is None or st.terminal:
+            return  # a stream already finished (cancel raced its end); nothing queues
         if kind == "head":
+            if st.headed:
+                raise FrameError(f"second head on stream {st.sid}")
+            st.headed = True
             st.q.put_nowait(("head", int(frame.get("status", 502)), frame.get("headers") or []))
         else:
+            st.terminal = True
             st.q.put_nowait((kind, frame.get("code")))
 
     async def feed_bytes(self, data: bytes) -> None:
         sid, payload = decode_data(data)
         st = self._streams.get(sid)
-        if st is None:
+        if st is None or st.terminal:
             return
+        if not st.headed:
+            raise FrameError(f"body before head on stream {sid}")
         if st.outstanding >= self.settings.stream_queue:
             logger.warning("worker link %s: stream %s sent past its credit; failing it", self.name, sid)
+            st.terminal = True
             st.q.put_nowait(("error", "flow_control"))
             await self.finish(st, cancel="flow control violated")
             return
