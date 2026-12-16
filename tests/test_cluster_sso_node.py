@@ -393,3 +393,17 @@ async def test_unregistering_the_worker_ends_its_sessions(pi):
     async with admin_client(pi) as owner:
         await owner.delete("/api/cluster/workers/taosdesktop")
     assert _valid(pi, body["session"]) is None
+
+
+@pytest.mark.asyncio
+async def test_blocking_the_worker_ends_its_sessions(pi):
+    """Block keeps the pairing row but kills the key (get_signing_key -> None),
+    so the state-checked hook ends the sessions too (local review nit)."""
+    key = await _pair(pi)
+    body = await _approved(pi, key)
+    async with admin_client(pi) as owner:
+        rv = await owner.post("/api/cluster/workers/taosdesktop/block")
+        assert rv.status_code == 200, rv.text
+    assert _valid(pi, body["session"]) is None
+    r, _ = await _ask(pi, key)
+    assert r.status_code == 401, r.text
