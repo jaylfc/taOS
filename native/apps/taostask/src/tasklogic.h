@@ -33,6 +33,7 @@ struct DeviceInfo {
     double totalMb = 0.0;
     double usedMb = 0.0;
     double freeMb = 0.0;
+    double reservedMb = 0.0;
     bool memoryKnown = true;
     bool connected = true;
     int temperatureC = -1;       // < 0 when absent

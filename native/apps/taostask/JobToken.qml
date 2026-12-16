@@ -10,6 +10,7 @@ FocusScope {
     id: root
     property var job: ({})
     property bool actionsEnabled: true
+    property bool isFirstInLine: false
     property bool phone: false
     property string inlineError: ""
 
@@ -42,7 +43,7 @@ FocusScope {
     }
 
     readonly property bool canAct: root.actionsEnabled && (root.job.canAct === true)
-    readonly property bool canBump: canAct && (root.job.displayPosition || 1) > 1
+    readonly property bool canBump: canAct && !root.isFirstInLine
     readonly property bool canCancel: canAct
 
     Rectangle {

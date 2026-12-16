@@ -144,6 +144,7 @@ Item {
                                 totalMb: modelData.totalMb || 0
                                 residentMb: modelData.residentMb || 0
                                 taskMb: modelData.taskMb || 0
+                                reservedMb: modelData.reservedMb || 0
                                 otherMb: modelData.otherMb || 0
                                 known: modelData.connected !== false && modelData.memoryKnown !== false
                             }

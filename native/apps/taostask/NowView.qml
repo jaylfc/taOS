@@ -128,8 +128,10 @@ Flickable {
                     model: root.engine.waitingAnyCard || []
                     delegate: JobToken {
                         required property var modelData
+                        required property int index
                         Layout.fillWidth: true
                         job: modelData
+                        isFirstInLine: index === 0
                         actionsEnabled: !root.engine.reconnecting
                         phone: root.phone
                         inlineError: (root.engine.actionErrorJobId === modelData.id) ? root.engine.actionError : ""
@@ -141,10 +143,11 @@ Flickable {
             }
         }
 
-        // Activity feed below on desktop/phone (ultrawide shows it in the right column)
+        // Collapsible activity feed below lanes on desktop/phone (ultrawide shows right column)
         ActivityFeed {
-            visible: root.showInlineFeed && !root.engine.loading && root.engine.feed && root.engine.feed.length > 0
+            visible: root.showInlineFeed && !root.engine.loading && root.engine.deviceCount > 0
             Layout.fillWidth: true
+            collapsible: !root.phone
             entries: root.engine.feed
         }
     }

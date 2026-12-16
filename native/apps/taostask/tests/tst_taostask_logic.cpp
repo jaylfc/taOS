@@ -316,6 +316,43 @@ private slots:
         QCOMPARE(TaskLogic::placementEffectSentence(u"ComfyUI"_s, false, {u"GPU-3090"_s, u"GPU-3060"_s}, {d0, d1}),
                  u"ComfyUI can use RTX 3090 or RTX 3060, whichever has room first."_s);
     }
+
+    void genericEngineEventsAndReservationWorkWithoutLiterals()
+    {
+        State st;
+        st = TaskLogic::reduce(st, {u"devices"_s, QJsonObject{{u"devices"_s, QJsonArray{
+            QJsonObject{{u"uuid"_s, u"GPU-X"_s}, {u"index"_s, 0}, {u"name"_s, u"Card X"_s},
+                        {u"total_mb"_s, 16384}, {u"used_mb"_s, 1000}, {u"free_mb"_s, 15384}}}}}});
+        st = TaskLogic::reduce(st, {u"job"_s, QJsonObject{{u"job"_s, QJsonObject{
+            {u"id"_s, u"j_gen"_s}, {u"kind"_s, u"image"_s}, {u"status"_s, u"queued"_s},
+            {u"device"_s, u"GPU-X"_s}, {u"engine"_s, u"gen-img"_s}, {u"created_at"_s, 10.0}}}}});
+        st = TaskLogic::reduce(st, {u"event"_s, QJsonObject{
+            {u"id"_s, 6001}, {u"ts"_s, 12.0}, {u"job_id"_s, u"j_gen"_s}, {u"state"_s, u"engine_starting"_s},
+            {u"detail"_s, QJsonObject{{u"engine"_s, u"gen-img"_s}, {u"label"_s, u"Studio Engine"_s}, {u"reserved_mb"_s, 4096}}}}});
+
+        QCOMPARE(st.devices[0].reservedMb, 4096.0);
+        const auto *sWait = findStep(st.jobs[u"j_gen"_s], u"wait"_s);
+        const auto *sStart = findStep(st.jobs[u"j_gen"_s], u"start"_s);
+        QVERIFY(sWait && sStart);
+        QCOMPARE(sWait->doneLabel, u"Waited"_s);
+        QCOMPARE(sWait->durationS, 2.0);
+        QCOMPARE(sStart->label, u"Starting Studio Engine"_s);
+
+        st = TaskLogic::reduce(st, {u"event"_s, QJsonObject{
+            {u"id"_s, 6002}, {u"ts"_s, 17.0}, {u"job_id"_s, u"j_gen"_s}, {u"state"_s, u"engine_ready"_s},
+            {u"detail"_s, QJsonObject{{u"engine"_s, u"gen-img"_s}, {u"label"_s, u"Studio Engine"_s}}}}});
+        QCOMPARE(st.devices[0].reservedMb, 0.0);
+        QCOMPARE(findStep(st.jobs[u"j_gen"_s], u"start"_s)->state, u"done"_s);
+        QCOMPARE(findStep(st.jobs[u"j_gen"_s], u"start"_s)->durationS, 5.0);
+        QVERIFY(st.feed.first().text.contains(u"Studio Engine ready in 5 s"_s));
+
+        st = TaskLogic::reduce(st, {u"event"_s, QJsonObject{
+            {u"id"_s, 6003}, {u"ts"_s, 17.0}, {u"job_id"_s, u"j_gen"_s}, {u"state"_s, u"running"_s}}});
+        st = TaskLogic::reduce(st, {u"event"_s, QJsonObject{
+            {u"id"_s, 6004}, {u"ts"_s, 22.0}, {u"job_id"_s, u"j_gen"_s}, {u"state"_s, u"engine_stopping"_s}}});
+        QCOMPARE(findStep(st.jobs[u"j_gen"_s], u"run"_s)->durationS, 5.0);
+        QCOMPARE(findStep(st.jobs[u"j_gen"_s], u"cleanup"_s)->state, u"active"_s);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstTaskLogic)

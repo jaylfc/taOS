@@ -137,7 +137,7 @@
       "ts": 1765836000.0,
       "job_id": "job_fox_001",
       "state": "unloading",
-      "detail": { "engine": "strata", "label": "Strata", "device": "GPU-3090-0001", "eta_s": 40, "waiting": 1 },
+      "detail": { "engine": "strata", "label": "Strata", "device": "GPU-3090-0001", "eta_s": 40, "waiting": 1, "reserved_mb": 6144 },
       "vram": [
         { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 24034, "free_mb": 542 },
         { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
@@ -161,7 +161,7 @@
       "ts": 1765836002.0,
       "job_id": "job_fox_001",
       "state": "comfy_starting",
-      "detail": { "engine": "comfyui", "device": "GPU-3090-0001" },
+      "detail": { "engine": "comfyui", "label": "Image engine", "device": "GPU-3090-0001", "reserved_mb": 6144 },
       "vram": [
         { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 1200, "free_mb": 23376 },
         { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }
@@ -173,7 +173,7 @@
       "ts": 1765836012.0,
       "job_id": "job_fox_001",
       "state": "comfy_ready",
-      "detail": { "engine": "comfyui", "device": "GPU-3090-0001" },
+      "detail": { "engine": "comfyui", "label": "Image engine", "device": "GPU-3090-0001" },
       "vram": [
         { "uuid": "GPU-3090-0001", "index": 0, "total_mb": 24576, "used_mb": 2100, "free_mb": 22476 },
         { "uuid": "GPU-3060-0002", "index": 1, "total_mb": 12288, "used_mb": 7920, "free_mb": 4368 }

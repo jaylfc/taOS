@@ -7,6 +7,7 @@ import Taos.Apps 1.0
 Rectangle {
     id: root
     property var residents: []
+    property var memoryBreakdown: []
     property bool phone: false
 
     implicitHeight: contentCol.implicitHeight + Look.space3 * 2
@@ -84,6 +85,52 @@ Rectangle {
                 color: Look.textSecondary
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
+            }
+        }
+
+        // Per-occupant memory breakdown (explains the VRAM bar segments and fills space cleanly)
+        ColumnLayout {
+            visible: root.memoryBreakdown && root.memoryBreakdown.length > 0
+            Layout.fillWidth: true
+            Layout.topMargin: Look.space1
+            spacing: 4
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: Look.hairline
+            }
+
+            Repeater {
+                model: root.memoryBreakdown || []
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: Look.space2
+
+                    Rectangle {
+                        width: 8; height: 8; radius: 4
+                        color: modelData.kind === "resident" ? Look.series1
+                             : modelData.kind === "task" ? Look.accent
+                             : modelData.kind === "reserved" ? Look.tint(Look.accent, 0.40)
+                             : modelData.kind === "other" ? Look.series2
+                             : Look.tint(Look.text, 0.16)
+                    }
+                    TaosText {
+                        Layout.fillWidth: true
+                        text: modelData.label || ""
+                        font.pixelSize: root.phone ? Look.body : Look.small
+                        color: Look.textSecondary
+                        elide: Text.ElideRight
+                    }
+                    TaosText {
+                        text: modelData.gbText || ""
+                        font.pixelSize: root.phone ? Look.body : Look.small
+                        color: modelData.kind === "free" ? Look.textSecondary : Look.text
+                        font.weight: modelData.kind === "free" ? Font.Normal : Font.Medium
+                        tabular: true
+                    }
+                }
             }
         }
 

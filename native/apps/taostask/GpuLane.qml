@@ -115,6 +115,7 @@ FocusScope {
                 totalMb: root.lane.totalMb || 0
                 residentMb: root.lane.residentMb || 0
                 taskMb: root.lane.taskMb || 0
+                reservedMb: root.lane.reservedMb || 0
                 otherMb: root.lane.otherMb || 0
                 known: root.connected && (root.lane.memoryKnown !== false)
             }
@@ -133,6 +134,7 @@ FocusScope {
                     Layout.preferredWidth: root.stackBody ? -1 : 260
                     Layout.alignment: Qt.AlignTop
                     residents: root.lane.residents || []
+                    memoryBreakdown: root.lane.memoryBreakdown || []
                     phone: root.phone
                 }
 

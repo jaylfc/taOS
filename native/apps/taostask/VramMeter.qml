@@ -7,9 +7,10 @@ import Taos.Apps 1.0
 Item {
     id: root
     property real totalMb: 0
-    property real residentMb: 0
-    property real taskMb: 0
-    property real otherMb: 0
+    property real residentMb: 0      // what lives on the card
+    property real taskMb: 0          // the running task's engine
+    property real reservedMb: 0      // incoming engine's reservation during a swap
+    property real otherMb: 0         // used but not attributed
     property bool known: true
 
     readonly property real usedMb: residentMb + taskMb + otherMb
@@ -64,7 +65,20 @@ Item {
                 Behavior on width { NumberAnimation { duration: Look.slow; easing.type: Look.ease } }
             }
             Rectangle {
-                visible: (resSeg.width > 1 || taskSeg.width > 1) && otherSeg.width > 1
+                visible: (resSeg.width > 1 || taskSeg.width > 1) && reservedSeg.width > 1
+                width: 1
+                height: parent.height
+                color: Look.ground
+            }
+            Rectangle {
+                id: reservedSeg
+                width: root.part(root.reservedMb)
+                height: parent.height
+                color: Look.tint(Look.accent, 0.35)
+                Behavior on width { NumberAnimation { duration: Look.slow; easing.type: Look.ease } }
+            }
+            Rectangle {
+                visible: (resSeg.width > 1 || taskSeg.width > 1 || reservedSeg.width > 1) && otherSeg.width > 1
                 width: 1
                 height: parent.height
                 color: Look.ground

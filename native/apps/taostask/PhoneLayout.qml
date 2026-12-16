@@ -186,8 +186,10 @@ Item {
                     model: root.waitingSheetLane ? (root.waitingSheetLane.waiting || []) : []
                     delegate: JobToken {
                         required property var modelData
+                        required property int index
                         Layout.fillWidth: true
                         job: modelData
+                        isFirstInLine: index === 0
                         actionsEnabled: !root.engine.reconnecting
                         phone: true
                         inlineError: (root.engine.actionErrorJobId === modelData.id) ? root.engine.actionError : ""

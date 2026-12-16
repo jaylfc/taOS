@@ -175,8 +175,6 @@ void finishStep(State &st, JobInfo &job, const QString &key, double ts,
     }
     if (!overrideDoneLabel.isEmpty())
         s->doneLabel = overrideDoneLabel;
-    else if (key == u"wait"_s && s->durationS >= 0.0)
-        s->doneLabel = u"Waited %1"_s.arg(TaskLogic::formatDuration(s->durationS));
 }
 
 void startStep(JobInfo &job, const QString &key, double ts)
@@ -235,6 +233,7 @@ DeviceInfo TaskLogic::normaliseDevice(const QJsonObject &obj)
     d.index = jsonInt(obj, u"index"_s, 0);
     d.name = obj.value(u"name"_s).toString();
     d.totalMb = jsonNumber(obj, u"total_mb"_s, 0.0);
+    d.reservedMb = jsonNumber(obj, u"reserved_mb"_s, 0.0);
     const QJsonValue usedVal = obj.value(u"used_mb"_s);
     if (usedVal.isNull() || obj.value(u"memory_known"_s).toBool(true) == false) {
         d.memoryKnown = false;
@@ -546,6 +545,8 @@ State TaskLogic::reduce(const State &prev, const Frame &frame)
                         if (tot > 0.0)
                             d.totalMb = tot;
                         d.usedMb = jsonNumber(vo, u"used_mb"_s, d.usedMb);
+                        if (vo.contains(u"reserved_mb"_s))
+                            d.reservedMb = jsonNumber(vo, u"reserved_mb"_s, 0.0);
                         if (vo.contains(u"free_mb"_s) && !vo.value(u"free_mb"_s).isNull())
                             d.freeMb = jsonNumber(vo, u"free_mb"_s, 0.0);
                         else
@@ -654,6 +655,9 @@ State TaskLogic::reduce(const State &prev, const Frame &frame)
             if (devIdx >= 0) {
                 DeviceInfo &dev = st.devices[devIdx];
                 dev.holderJobId = job.id;
+                const double resMb = jsonNumber(ev.detail, u"reserved_mb"_s, -1.0);
+                if (resMb >= 0.0)
+                    dev.reservedMb = resMb;
                 const int eta = jsonInt(ev.detail, u"eta_s"_s, qRound(st.lastReloadS));
                 const int waitingChats = jsonInt(ev.detail, u"waiting"_s, -1);
                 for (auto &r : dev.residents) {
@@ -693,20 +697,36 @@ State TaskLogic::reduce(const State &prev, const Frame &frame)
                          u"%1 went to sleep in %2"_s.arg(engLabel, formatDuration(unloadDur)),
                          cardName);
             }
-        } else if (ev.state == u"comfy_starting"_s) {
+        } else if (ev.state == u"comfy_starting"_s || ev.state == u"engine_starting"_s) {
             finishStep(st, job, u"wait"_s, ev.ts);
             finishStep(st, job, u"unload"_s, ev.ts);
+            const QString engLabel = ev.detail.value(u"label"_s).toString();
+            if (!engLabel.isEmpty()) {
+                if (auto *stStep = findStepMut(job, u"start"_s)) {
+                    stStep->label = u"Starting %1"_s.arg(engLabel);
+                    stStep->activeSentence = u"Starting %1"_s.arg(engLabel);
+                    stStep->doneLabel = u"%1 started"_s.arg(engLabel);
+                }
+            }
             startStep(job, u"start"_s, ev.ts);
             job.status = u"starting"_s;
             if (job.startedAt <= 0.0)
                 job.startedAt = ev.ts;
-            if (devIdx >= 0)
+            if (devIdx >= 0) {
                 st.devices[devIdx].holderJobId = job.id;
-        } else if (ev.state == u"comfy_ready"_s) {
+                const double resMb = jsonNumber(ev.detail, u"reserved_mb"_s, -1.0);
+                if (resMb >= 0.0)
+                    st.devices[devIdx].reservedMb = resMb;
+            }
+        } else if (ev.state == u"comfy_ready"_s || ev.state == u"engine_ready"_s) {
             finishStep(st, job, u"start"_s, ev.ts);
+            if (devIdx >= 0)
+                st.devices[devIdx].reservedMb = 0.0;
+            const QString engLabel = ev.detail.value(u"label"_s).toString();
             if (const auto *s = findStepConst(job, u"start"_s)) {
                 pushFeed(st, feedId, ev.ts,
-                         u"Image engine ready in %1"_s.arg(formatDuration(s->durationS)),
+                         u"%1 ready in %2"_s.arg(engLabel.isEmpty() ? u"Engine"_s : engLabel,
+                                                 formatDuration(s->durationS)),
                          cardName);
             }
         } else if (ev.state == u"running"_s) {
@@ -717,9 +737,11 @@ State TaskLogic::reduce(const State &prev, const Frame &frame)
             job.status = u"running"_s;
             if (job.startedAt <= 0.0)
                 job.startedAt = ev.ts;
-            if (devIdx >= 0)
+            if (devIdx >= 0) {
                 st.devices[devIdx].holderJobId = job.id;
-        } else if (ev.state == u"freeing"_s || ev.state == u"comfy_stopping"_s) {
+                st.devices[devIdx].reservedMb = 0.0;
+            }
+        } else if (ev.state == u"freeing"_s || ev.state == u"comfy_stopping"_s || ev.state == u"engine_stopping"_s) {
             const bool runWasActive = findStepConst(job, u"run"_s)
                                       && findStepConst(job, u"run"_s)->state == u"active"_s;
             finishStep(st, job, u"run"_s, ev.ts);
@@ -731,20 +753,24 @@ State TaskLogic::reduce(const State &prev, const Frame &frame)
                 }
             }
             startStep(job, u"cleanup"_s, ev.ts);
-        } else if (ev.state == u"comfy_stopped"_s) {
+        } else if (ev.state == u"comfy_stopped"_s || ev.state == u"engine_stopped"_s) {
             // Cleanup continues until vram_returned
         } else if (ev.state == u"vram_returned"_s) {
             finishStep(st, job, u"cleanup"_s, ev.ts);
+            if (devIdx >= 0)
+                st.devices[devIdx].reservedMb = 0.0;
             if (!job.hadSwap && findStepMut(job, u"post"_s))
                 startStep(job, u"post"_s, ev.ts);
-        } else if (ev.state == u"comfy_stop_failed"_s) {
+        } else if (ev.state == u"comfy_stop_failed"_s || ev.state == u"engine_stop_failed"_s) {
+            const QString engLabel = ev.detail.value(u"label"_s).toString();
+            const QString msg = engLabel.isEmpty()
+                                    ? u"The engine did not close properly. taOS carried on."_s
+                                    : u"%1 did not close properly. taOS carried on."_s.arg(engLabel);
             if (auto *c = findStepMut(job, u"cleanup"_s)) {
                 c->state = u"problem"_s;
-                c->note = u"The image engine did not close properly. taOS carried on."_s;
+                c->note = msg;
             }
-            pushFeed(st, feedId, ev.ts,
-                     u"The image engine did not close properly. taOS carried on."_s,
-                     cardName, u"warning"_s);
+            pushFeed(st, feedId, ev.ts, msg, cardName, u"warning"_s);
         } else if (ev.state == u"vram_not_returned"_s) {
             if (auto *c = findStepMut(job, u"cleanup"_s)) {
                 c->state = u"problem"_s;

@@ -165,6 +165,11 @@ private Q_SLOTS:
         TaskEngine *eng = engineOf(win);
         QVERIFY(eng != nullptr);
 
+        // Now swap-starting (t=5s: reservation bar visible on VRAM meter!)
+        eng->loadSampleAt(u"swap"_s, 5.0);
+        QCOMPARE(eng->activeCount(), 1);
+        saveShotIfRequested(win, u"00_desktop_now_swap_reserve"_s);
+
         // Now busy (mid swap cycle at t=14s: Creating the image, Strata held)
         eng->loadSampleAt(u"swap"_s, 14.0);
         QCOMPARE(eng->activeCount(), 1);

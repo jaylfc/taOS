@@ -84,8 +84,10 @@ ColumnLayout {
             model: root.waiting ? root.waiting.slice(0, 4) : []
             delegate: JobToken {
                 required property var modelData
+                required property int index
                 Layout.fillWidth: true
                 job: modelData
+                isFirstInLine: index === 0
                 actionsEnabled: root.actionsEnabled
                 phone: root.phone
                 inlineError: (root.errorJobId === modelData.id) ? root.errorText : ""

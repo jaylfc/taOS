@@ -79,12 +79,14 @@ Flickable {
                         model: modelData.jobs || []
                         delegate: RowLayout {
                             required property var modelData
+                            required property int index
                             Layout.fillWidth: true
                             spacing: Look.space2
 
                             JobToken {
                                 Layout.fillWidth: true
                                 job: modelData
+                                isFirstInLine: index === 0
                                 actionsEnabled: !root.engine.reconnecting
                                 phone: root.phone
                                 inlineError: (root.engine.actionErrorJobId === modelData.id) ? root.engine.actionError : ""
@@ -131,8 +133,10 @@ Flickable {
                     model: root.prio.flatJobs || []
                     delegate: JobToken {
                         required property var modelData
+                        required property int index
                         Layout.fillWidth: true
                         job: modelData
+                        isFirstInLine: index === 0
                         actionsEnabled: !root.engine.reconnecting
                         phone: root.phone
                         inlineError: (root.engine.actionErrorJobId === modelData.id) ? root.engine.actionError : ""

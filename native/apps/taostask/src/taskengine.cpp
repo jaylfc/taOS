@@ -1271,6 +1271,7 @@ void TaskEngine::rebuildViewModels()
 
         double residentMb = 0.0;
         double taskMb = 0.0;
+        double reservedMb = 0.0;
         double otherMb = 0.0;
         if (dev.memoryKnown) {
             if (residentReloading) {
@@ -1283,6 +1284,51 @@ void TaskEngine::rebuildViewModels()
                 else
                     otherMb = rem;
             }
+            if (dev.reservedMb > 0.0) {
+                const double remainingCap = std::max(0.0, dev.totalMb - (residentMb + taskMb + otherMb));
+                reservedMb = std::min(dev.reservedMb, remainingCap);
+            }
+        }
+
+        // Per-occupant memory breakdown for the "On this card" tile
+        QVariantList memBreakdown;
+        if (dev.memoryKnown && dev.totalMb > 0.0) {
+            if (residentMb > 50.0) {
+                const QString resName = !dev.residents.isEmpty() && !dev.residents.first().label.isEmpty()
+                                            ? dev.residents.first().label : u"Resident"_s;
+                memBreakdown.append(QVariantMap{
+                    {u"label"_s, resName},
+                    {u"gbText"_s, u"%1 GB"_s.arg(QString::number(residentMb / 1024.0, 'f', 1))},
+                    {u"kind"_s, u"resident"_s},
+                });
+            }
+            if (taskMb > 50.0) {
+                memBreakdown.append(QVariantMap{
+                    {u"label"_s, u"Active task"_s},
+                    {u"gbText"_s, u"%1 GB"_s.arg(QString::number(taskMb / 1024.0, 'f', 1))},
+                    {u"kind"_s, u"task"_s},
+                });
+            }
+            if (reservedMb > 50.0) {
+                memBreakdown.append(QVariantMap{
+                    {u"label"_s, u"Reserved for incoming task"_s},
+                    {u"gbText"_s, u"%1 GB"_s.arg(QString::number(reservedMb / 1024.0, 'f', 1))},
+                    {u"kind"_s, u"reserved"_s},
+                });
+            }
+            if (otherMb > 50.0) {
+                memBreakdown.append(QVariantMap{
+                    {u"label"_s, u"Other"_s},
+                    {u"gbText"_s, u"%1 GB"_s.arg(QString::number(otherMb / 1024.0, 'f', 1))},
+                    {u"kind"_s, u"other"_s},
+                });
+            }
+            const double freeLeft = std::max(0.0, dev.totalMb - (residentMb + taskMb + reservedMb + otherMb));
+            memBreakdown.append(QVariantMap{
+                {u"label"_s, u"Available"_s},
+                {u"gbText"_s, u"%1 GB"_s.arg(QString::number(freeLeft / 1024.0, 'f', 1))},
+                {u"kind"_s, u"free"_s},
+            });
         }
 
         QVariantList waitList;
@@ -1316,7 +1362,9 @@ void TaskEngine::rebuildViewModels()
             {u"freeMb"_s, dev.freeMb},
             {u"residentMb"_s, residentMb},
             {u"taskMb"_s, taskMb},
+            {u"reservedMb"_s, reservedMb},
             {u"otherMb"_s, otherMb},
+            {u"memoryBreakdown"_s, memBreakdown},
             {u"memoryLine"_s, TaskLogic::formatMemoryLine(dev)},
             {u"temperatureC"_s, dev.temperatureC},
             {u"tempTone"_s, tempToneFor(dev.temperatureC)},
