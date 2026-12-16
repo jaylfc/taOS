@@ -18,7 +18,8 @@ TAOSQT_EXPORT int runQmlApp(int argc, char *argv[], const AppInfo &info, const Q
 
 /// Phone chrome: when the environment variable TAOS_PHONE_CHROME is exactly "1" (the phone sets it in
 /// /etc/taos/shell.env), turn off the taOS title bar of `root` by setting its `titleBar` property to
-/// false. On a phone the shell shows every app full screen with its own switcher, so the desktop
+/// false, and keep the window frameless (Qt::FramelessWindowHint), so the compositor draws no title bar
+/// of its own either. On a phone the shell shows every app full screen with its own switcher, so the desktop
 /// close/minimise/full-size buttons make no sense there. Unset or any other value changes nothing, and a
 /// root without a `titleBar` property (an app that is not a TaosWindow) is left alone. Returns true when
 /// it turned the title bar off. runQmlApp calls it after loading, before the first frame.
