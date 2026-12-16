@@ -3,6 +3,8 @@
 // fake controller: login writes the owner-only session file, status reads it, a second login-less app can use
 // it, logout revokes it at the controller and removes it, and a refused or missing session is "signed out".
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -25,13 +27,15 @@ class TstSessionCli : public QObject
     struct Run { int code; QString out; };
     QString m_sock;
     // the fake desktop sign-in socket; `unlinked` answers every request with a refusal
-    QProcess *startSso(const QString &sock, bool unlinked = false)
+    QProcess *startSso(const QString &sock, bool unlinked = false, const QString &mode = {})
     {
         auto *p = new QProcess;
         p->setProgram(u"python3"_s);
         QStringList a{QStringLiteral(FAKE_SSO_PY), sock, fake.url().toString()};
         if (unlinked)
             a << u"unlinked"_s;
+        else if (!mode.isEmpty())
+            a << mode;
         p->setArguments(a);
         p->start();
         if (!p->waitForReadyRead(10000) || !p->readLine().startsWith("READY")) { delete p; return nullptr; }
@@ -149,6 +153,75 @@ private Q_SLOTS:
         // a password sign-in already stored is never overwritten
         QCOMPARE(run(rt.path(), {u"login"_s}, FAKE_PASSWORD.toUtf8() + "\n").code, 0);
         QCOMPARE(run(rt.path(), {u"acquire"_s}).code, 1);
+        m_sock.clear();
+    }
+
+    // Pair once, then signed in everywhere (tsk-4j6xcg): on a paired worker node the socket is served by the
+    // node sign-in service and the session belongs to the hub it names, not to TAOS_URL (nothing local).
+    void aPairedNodeSignsInToTheHubTheSocketNames()
+    {
+        QTemporaryDir rt, sd;
+        QVERIFY(QFile::setPermissions(rt.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        m_sock = sd.filePath(u"s.sock"_s);
+        std::unique_ptr<QProcess> sso(startSso(m_sock, false, u"node"_s));
+        QVERIFY(sso);
+        const QUrl nothingLocal(u"http://127.0.0.1:9"_s); // no local controller on this machine
+        Run r = run(rt.path(), {u"acquire"_s}, {}, nothingLocal);
+        QCOMPARE(r.code, 0);
+        QFile f(rt.filePath(u"taos/session"_s));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject snap = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(QUrl(snap.value(u"base_url"_s).toString()), fake.url());
+        // every app restoring it is signed in to the hub with no form
+        r = run(rt.path(), {u"status"_s}, {}, nothingLocal);
+        QCOMPARE(r.code, 0);
+        QVERIFY2(r.out.contains(u"signed in as"_s), qPrintable(r.out));
+        m_sock.clear();
+    }
+
+    void waitingForTheOwnersApprovalStoresNothingAndKeepsAsking()
+    {
+        QTemporaryDir rt, sd;
+        QVERIFY(QFile::setPermissions(rt.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        m_sock = sd.filePath(u"s.sock"_s);
+        std::unique_ptr<QProcess> sso(startSso(m_sock, false, u"pending"_s));
+        QVERIFY(sso);
+        const Run r = run(rt.path(), {u"acquire"_s});
+        QCOMPARE(r.code, 1);
+        QVERIFY2(r.out.contains(u"approve"_s), qPrintable(r.out));
+        QVERIFY(!QFileInfo::exists(rt.filePath(u"taos/session"_s)));
+        QVERIFY(QFileInfo::exists(rt.filePath(u"taos/sso-pending"_s))); // the form says "waiting for approval"
+        QVERIFY(!QFileInfo::exists(rt.filePath(u"taos/sso-unlinked"_s)));
+        // the service keeps running so it signs in by itself once the owner approves
+        QProcess svc;
+        QProcessEnvironment env;
+        env.insert(u"XDG_RUNTIME_DIR"_s, rt.path());
+        env.insert(u"TAOS_URL"_s, fake.url().toString());
+        env.insert(u"TAOS_DESKTOP_SSO_SOCKET"_s, m_sock);
+        env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
+        svc.setProcessEnvironment(env);
+        svc.start(QStringLiteral(TAOS_SESSION_BIN), {u"sso"_s});
+        QVERIFY(svc.waitForStarted());
+        QVERIFY(!svc.waitForFinished(3000));
+        svc.terminate();
+        QVERIFY(svc.waitForFinished(5000));
+        m_sock.clear();
+    }
+
+    void anUnpairedNodeLeavesTheSharedSignInAsTheFallback()
+    {
+        QTemporaryDir rt, sd;
+        QVERIFY(QFile::setPermissions(rt.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        m_sock = sd.filePath(u"s.sock"_s);
+        std::unique_ptr<QProcess> sso(startSso(m_sock, false, u"unpaired"_s));
+        QVERIFY(sso);
+        const Run r = run(rt.path(), {u"acquire"_s});
+        QCOMPARE(r.code, 1);
+        QVERIFY2(r.out.contains(u"not paired"_s), qPrintable(r.out));
+        QVERIFY(!QFileInfo::exists(rt.filePath(u"taos/session"_s)));
+        QVERIFY(!QFileInfo::exists(rt.filePath(u"taos/sso-pending"_s)));
+        // nothing to serve: the service exits cleanly and the sign-in form is the way in
+        QCOMPARE(run(rt.path(), {u"sso"_s}).code, 0);
         m_sock.clear();
     }
 

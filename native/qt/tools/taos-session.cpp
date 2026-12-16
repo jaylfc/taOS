@@ -77,6 +77,8 @@ int main(int argc, char **argv)
             case DesktopSso::Unlinked: out() << "this Linux account is not linked to a taOS person\n"; break;
             case DesktopSso::NoSocket: out() << "no desktop sign-in socket\n"; break;
             case DesktopSso::NotOurs: out() << "a session from a password sign-in is already stored\n"; break;
+            case DesktopSso::Pending: out() << "waiting for the hub owner to approve sign-in from this computer\n"; break;
+            case DesktopSso::Unpaired: out() << "this computer is not paired with a taOS hub\n"; break;
             default: out() << "failed\n"; break;
             }
             out().flush();
@@ -89,7 +91,7 @@ int main(int argc, char **argv)
         bool first = true;
         int code = 0;
         QObject::connect(&sso, &DesktopSso::finished, &app, [&](DesktopSso::Result r) {
-            if (first && (r == DesktopSso::NoSocket || r == DesktopSso::Unlinked)) {
+            if (first && (r == DesktopSso::NoSocket || r == DesktopSso::Unlinked || r == DesktopSso::Unpaired)) {
                 // Nothing to serve here (remote controller, or this account is not linked): exit 0, not restarted.
                 code = 0;
                 finish(0);

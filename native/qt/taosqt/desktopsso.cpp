@@ -56,7 +56,7 @@ QByteArray DesktopSso::request(const QByteArray &line, bool *reached)
 void DesktopSso::acquire()
 {
     connect(this, &DesktopSso::finished, this, [this](Result r) {
-        if (r == Unlinked) m_dueAt = QDateTime::currentMSecsSinceEpoch() + 600000;
+        if (r == Unlinked || r == Unpaired) m_dueAt = QDateTime::currentMSecsSinceEpoch() + 600000;
         else if (r != Issued) m_dueAt = QDateTime::currentMSecsSinceEpoch() + 30000;
     }, Qt::SingleShotConnection);
     if (m_store->signedOut()) {
@@ -78,12 +78,16 @@ void DesktopSso::acquire()
         Q_EMIT finished(NoSocket);
         return;
     }
-    if (r.value(u"error"_s).toString() == u"unlinked"_s) {
+    const QString error = r.value(u"error"_s).toString();
+    static const QStringList waiting{u"pending_approval"_s, u"not_opted_in"_s, u"approval_denied"_s, u"approver_mismatch"_s};
+    if (error == u"unlinked"_s || error == u"unpaired"_s || waiting.contains(error)) {
+        // No session for this person here: whatever we stored is dead at the hub too.
         if (!m_ours.isEmpty() && m_store->stored() == m_ours)
             QFile::remove(m_store->path());
         m_ours.clear();
-        m_store->setAccountUnlinked(true);
-        Q_EMIT finished(Unlinked);
+        m_store->setAccountUnlinked(error == u"unlinked"_s);
+        m_store->setSignInPending(waiting.contains(error));
+        Q_EMIT finished(error == u"unlinked"_s ? Unlinked : error == u"unpaired"_s ? Unpaired : Pending);
         return;
     }
     const QString token = r.value(u"session"_s).toString();
@@ -91,7 +95,12 @@ void DesktopSso::acquire()
         Q_EMIT finished(Failed);
         return;
     }
-    const QJsonObject snap{{u"v"_s, 1}, {u"base_url"_s, m_base.toString()}, {u"user_agent"_s, r.value(u"user_agent"_s)},
+    // A worker node's answer names the hub the session belongs to; only an http(s) URL with a host is taken.
+    QUrl base = m_base;
+    const QUrl named(r.value(u"base_url"_s).toString());
+    if (named.isValid() && (named.scheme() == u"http"_s || named.scheme() == u"https"_s) && !named.host().isEmpty())
+        base = named;
+    const QJsonObject snap{{u"v"_s, 1}, {u"base_url"_s, base.toString()}, {u"user_agent"_s, r.value(u"user_agent"_s)},
                            {u"session"_s, token}, {u"csrf"_s, r.contains(u"csrf"_s) ? r.value(u"csrf"_s) : QJsonValue(QJsonValue::Null)}};
     const QByteArray json = QJsonDocument(snap).toJson(QJsonDocument::Compact);
     m_store->remember(json);
@@ -101,6 +110,7 @@ void DesktopSso::acquire()
     }
     m_ours = json;
     m_store->setAccountUnlinked(false);
+    m_store->setSignInPending(false);
     const int expires = qMax(120, r.value(u"expires_in"_s).toInt(86400));
     m_renewMs = qMin(expires / 2, 12 * 3600) * 1000;
     m_dueAt = QDateTime::currentMSecsSinceEpoch() + m_renewMs;
