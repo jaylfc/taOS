@@ -18,7 +18,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from taos_test_csrf import csrf_event_hooks
-from test_agent_registry_transfer import CONTROLLER_URL, SOURCE, _Node
+from test_agent_registry_transfer import SOURCE, _Node
 from tinyagentos.agent_registry_store import mint_registry_token, verify_registry_token
 from tinyagentos.app import create_app
 from tinyagentos.config import load_config
