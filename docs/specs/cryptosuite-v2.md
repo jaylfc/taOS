@@ -176,7 +176,7 @@ server relays these MACs and cannot check them; clients must.
 - HKDF-SHA256;
 - AES-256-GCM.
 
-The sealed output is `enc || ciphertext`. All binding goes through
+The sealed output is `enc || ciphertext`. Plaintext is capped at 16 MiB and a sealed box at that plus 1136 bytes; larger data is chunked by the caller. All binding goes through
 `info = "taos/hpke/v1" 00 purpose 00 context`, so a box sealed for one purpose
 or context does not open as another.
 
