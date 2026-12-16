@@ -144,7 +144,8 @@ async def test_api_round_trip_and_reevaluation(tmp_path):
     broker = _Broker()
     async with RealClient(transport=httpx.ASGITransport(app=_app(ps, broker)), base_url="http://t") as c:
         r = await c.put("/api/gpu/placement/model/org/sd15.safetensors", json={"gpus": ["1"], "ram_limit_mib": 4096})
-        assert r.status_code == 200 and r.json() == {"kind": "model", "id": "org/sd15.safetensors", "gpus": ["1"], "ram_limit_mib": 4096}
+        assert r.status_code == 200 and r.json() == {"kind": "model", "id": "org/sd15.safetensors", "gpus": ["1"], "ram_limit_mib": 4096,
+                                                     "vram_budget_mib": None}
         assert (await c.get("/api/gpu/placement/model/org/sd15.safetensors")).json()["gpus"] == ["1"]
         await c.put("/api/gpu/placement/engine/comfyui", json={"gpus": "any"})
         listed = (await c.get("/api/gpu/placement")).json()["placements"]
@@ -189,6 +190,10 @@ class _FakeClient:
         self.calls.append(("DELETE", path, params))
         return {"ok": True}
 
+    def post(self, path, body=None, params=None, json=None):
+        self.calls.append(("POST", path, body if body is not None else json))
+        return {"ok": True}
+
 
 def _run(monkeypatch, argv):
     fake = _FakeClient()
@@ -202,9 +207,15 @@ def test_taosctl_gpu_placement(monkeypatch):
         [("GET", "/api/gpu/placement/engine/comfyui", None)]
     assert _run(monkeypatch, ["gpu", "placement", "set", "org/sd15", "--kind", "model", "--gpus", "0,1",
                               "--ram-limit-mib", "4096"]) == \
-        [("PUT", "/api/gpu/placement/model/org/sd15", {"gpus": ["0", "1"], "ram_limit_mib": 4096})]
+        [("PUT", "/api/gpu/placement/model/org/sd15", {"gpus": ["0", "1"], "ram_limit_mib": 4096,
+                                                       "vram_budget_mib": None})]
     assert _run(monkeypatch, ["gpu", "placement", "set", "comfyui", "--kind", "engine", "--gpus", "any"]) == \
-        [("PUT", "/api/gpu/placement/engine/comfyui", {"gpus": "any", "ram_limit_mib": None})]
+        [("PUT", "/api/gpu/placement/engine/comfyui", {"gpus": "any", "ram_limit_mib": None,
+                                                       "vram_budget_mib": None})]
+    assert _run(monkeypatch, ["gpu", "placement", "set", "img", "--kind", "engine", "--vram-budget-mib", "6144"]) == \
+        [("PUT", "/api/gpu/placement/engine/img", {"gpus": "any", "ram_limit_mib": None, "vram_budget_mib": 6144})]
+    assert _run(monkeypatch, ["gpu", "subjects", "--kind", "model"]) == [("GET", "/api/gpu/subjects", {"kind": "model"})]
+    assert _run(monkeypatch, ["gpu", "restart", "img"]) == [("POST", "/api/gpu/subjects/engine/img/restart", None)]
     assert _run(monkeypatch, ["gpu", "placement", "clear", "studio", "--kind", "app"]) == \
         [("DELETE", "/api/gpu/placement/app/studio", None)]
     assert _run(monkeypatch, ["gpu", "placement", "list", "--kind", "model"]) == \

@@ -1,12 +1,13 @@
-"""GPU placement API: which cards an app, engine or model may use, and a model's RAM cap.
+"""GPU placement API: which cards an app, engine or model may use, a model's RAM cap and a VRAM budget.
 
 Reads are open to any signed-in user; changes need an admin (or the host local token).
 A change wakes jobs waiting in the GPU queue so they re-read placement.
+A PUT replaces the whole row; a field the API does not know is refused (422), never dropped.
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictInt
 
 from tinyagentos.auth_context import require_admin
 from tinyagentos.gpu_broker.placement_service import get_placement_store, notify_broker
@@ -16,8 +17,11 @@ router = APIRouter()
 
 
 class PlacementBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     gpus: str | list[str | int] = "any"
-    ram_limit_mib: int | None = None
+    ram_limit_mib: StrictInt | None = None  # strict: true is not 1 MiB
+    vram_budget_mib: StrictInt | None = None
 
 
 def _kind(kind: str) -> str:
@@ -42,7 +46,7 @@ async def get_placement(request: Request, kind: str, subject_id: str):
 async def put_placement(request: Request, kind: str, subject_id: str, body: PlacementBody):
     store = await get_placement_store(request.app)
     try:
-        placement = await store.set(_kind(kind), subject_id, body.gpus, body.ram_limit_mib)
+        placement = await store.set(_kind(kind), subject_id, body.gpus, body.ram_limit_mib, body.vram_budget_mib)
     except PlacementError as exc:
         raise HTTPException(400, str(exc)) from exc
     notify_broker(request.app)
