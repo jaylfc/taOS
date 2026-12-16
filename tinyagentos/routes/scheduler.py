@@ -4,7 +4,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.routes.gpu_queue import router as _gpu_queue_router
+
 router = APIRouter()
+router.include_router(_gpu_queue_router)  # GPU queue API (404 unless TAOS_GPU_QUEUE=on)
 
 
 @router.get("/api/scheduler/stats")

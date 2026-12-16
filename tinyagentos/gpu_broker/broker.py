@@ -1,0 +1,244 @@
+"""The GPU broker: queue image jobs, make room on the card, run, give the card back.
+
+For an image job the broker asks placement which cards are allowed, picks one,
+unloads any exclusive engine on it through its adapter (holder = the job id,
+renewed while the job runs), confirms the card has room, runs the job on the
+image engine, frees it (confirmed), reloads what it unloaded and waits for
+ready before releasing the card. Each step is an event row with per-GPU samples.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+from tinyagentos.gpu_broker.adapters import EngineError
+from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
+from tinyagentos.gpu_broker.workflow import default_txt2img
+
+logger = logging.getLogger(__name__)
+
+
+class JobError(RuntimeError):
+    pass
+
+
+@dataclass
+class BrokerTimings:
+    poll_s: float = 2.0
+    ready_timeout_s: float = 180.0
+    free_timeout_s: float = 30.0
+    vram_timeout_s: float = 60.0
+    hold_margin_s: float = 300.0
+    renew_every_s: float = 60.0
+    baseline_margin_mb: int = 256  # how far above the pre-job reading the card may sit once ComfyUI stopped
+
+
+def _matches(dev, token: str) -> bool:
+    return dev.uuid == token or str(dev.index) == token
+
+
+class GpuBroker:
+    def __init__(self, *, store, placement, adapters: dict, probe, image_engine: str, default_engine: str | None,
+                 poster, timings: BrokerTimings | None = None, results_dir: Path | None = None):
+        self.store, self.placement, self.adapters, self._probe = store, placement, adapters, probe
+        self.image_engine, self.default_engine, self.poster = image_engine, default_engine, poster
+        self.t = timings or BrokerTimings()
+        self.results_dir = Path(results_dir) if results_dir else store.db_path.parent / "gpu-queue-results"
+        self._queue: asyncio.Queue[str] = asyncio.Queue()
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._worker: asyncio.Task | None = None
+
+    # -- intake ---------------------------------------------------------
+    async def submit(self, *, prompt: str, size: str, chat_ref: str | None, agent: str | None = None,
+                     user_id: str | None = None) -> str:
+        job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
+                                             user_id=user_id, engine=self.image_engine)
+        await self._event(job_id, "queued", {"engine": self.image_engine})
+        self._queue.put_nowait(job_id)
+        return job_id
+
+    def start(self) -> None:
+        if self._worker is None or self._worker.done():
+            self._worker = asyncio.get_running_loop().create_task(self._work())
+
+    async def stop(self) -> None:
+        if self._worker:
+            self._worker.cancel()
+
+    async def _work(self) -> None:
+        while True:
+            job_id = await self._queue.get()
+            try:
+                await self.run_job(job_id)
+            except Exception:  # noqa: BLE001 - run_job records its own failures; keep the worker alive
+                logger.exception("gpu queue job %s crashed", job_id)
+
+    # -- helpers --------------------------------------------------------
+    async def _sample(self) -> list | None:
+        devs = await asyncio.to_thread(self._probe)
+        if not devs:
+            return None
+        return [{"uuid": d.uuid, "index": d.index, "total_mb": d.total_mb, "used_mb": d.used_mb,
+                 "free_mb": d.free_mb} for d in devs]
+
+    async def _event(self, job_id: str, state: str, detail: dict | None = None) -> None:
+        try:
+            vram = await self._sample()
+        except Exception:  # noqa: BLE001 - an unreadable probe is recorded as unknown (null), not zero
+            vram = None
+        await self.store.add_event(job_id, state, detail, vram)
+
+    async def _status(self, job_id: str, status: str, **kw) -> None:
+        await self.store.update_job(job_id, status=status, **kw)
+
+    async def _pick_device(self, comfy):
+        devs = await asyncio.to_thread(self._probe)
+        if not devs:
+            raise JobError("GPU probe unavailable: cannot confirm free VRAM")
+        allowed = await self.placement.allowed_devices("engine", self.image_engine, devs)
+        if not allowed:
+            raise JobError("placement allows no GPU that is present")
+        blockers = {d.uuid: [a for a in self.adapters.values()
+                             if a is not comfy and a.spec.exclusive and _matches(d, a.spec.gpu)] for d in allowed}
+        free_first = [d for d in allowed if not blockers[d.uuid]]
+        dev = (free_first or allowed)[0]
+        return dev, blockers[dev.uuid]
+
+    async def _wait_vram(self, dev_uuid: str, need_mb: int) -> bool:
+        loop, end = asyncio.get_running_loop(), asyncio.get_running_loop().time() + self.t.vram_timeout_s
+        while True:
+            devs = await asyncio.to_thread(self._probe) or []
+            d = next((x for x in devs if x.uuid == dev_uuid), None)
+            if d is not None and d.free_mb >= need_mb:
+                return True
+            if loop.time() >= end:
+                return False
+            await asyncio.sleep(self.t.poll_s)
+
+    async def _renew_loop(self, adapter, job_id: str, max_hold_s: int, eta_s: float) -> None:
+        while True:
+            await asyncio.sleep(self.t.renew_every_s)
+            try:
+                await adapter.renew(holder=job_id, max_hold_s=max_hold_s, eta_s=eta_s)
+                await self._event(job_id, "hold_renewed", {"engine": adapter.name})
+            except EngineError as exc:
+                await self._event(job_id, "hold_renew_failed", {"engine": adapter.name, "error": str(exc)})
+
+    # -- the job --------------------------------------------------------
+    async def run_job(self, job_id: str) -> None:
+        job = await self.store.get_job(job_id)
+        comfy = self.adapters[self.image_engine]
+        unloaded: list = []
+        renewers: dict = {}
+        sw = SwapState()
+        image = None
+        error: str | None = None
+        dev = None
+        try:
+            checkpoints = None  # a comfy-ctl managed server is not running yet: asked after it starts
+            if comfy.ctl is None:
+                checkpoints = await comfy.checkpoints()
+                if not checkpoints:
+                    raise JobError("no image model installed in ComfyUI")
+            dev, blockers = await self._pick_device(comfy)
+            lock = self._locks.setdefault(dev.uuid, asyncio.Lock())
+            await lock.acquire()
+            try:
+                image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw)
+            finally:
+                error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
+                lock.release()
+        except (JobError, EngineError) as exc:
+            error = f"{error}; {exc}" if error else str(exc)
+            await self._fail(job_id, error)
+            return
+        except Exception as exc:  # noqa: BLE001 - recorded on the job, never swallowed
+            logger.exception("job %s failed", job_id)
+            await self._fail(job_id, f"{type(exc).__name__}: {exc}")
+            return
+        await self._finish(job, image, error)
+
+    async def _run_on_card(self, job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw):
+        job_id = job["id"]
+        est = await comfy.estimate(job)
+        need_mb = await comfy.memory_needed(job)
+        hold_s = int(est.load_s + est.run_s + self.t.hold_margin_s)
+        for b in blockers:
+            st = await b.status()
+            if st.get("state") in ("unloaded", "failed"):
+                continue
+            await self._status(job_id, "unloading")
+            await self._event(job_id, "unloading", {"engine": b.name, "holder": job_id})
+            await b.unload(holder=job_id, reason=f"image job {job_id}", max_hold_s=hold_s,
+                           eta_s=est.load_s + est.run_s)
+            unloaded.append(b)
+            renewers[b.name] = asyncio.get_running_loop().create_task(
+                self._renew_loop(b, job_id, hold_s, est.load_s + est.run_s))
+        if not await self._wait_vram(dev.uuid, need_mb):
+            raise JobError(f"card {dev.index} did not free {need_mb} MiB in time")
+        await self._event(job_id, "vram_free", {"need_mb": need_mb, "device": dev.uuid})
+        if comfy.ctl is not None:
+            await start_comfy(self, job_id, comfy, dev, sw)
+            checkpoints = await comfy.checkpoints()
+            if not checkpoints:
+                raise JobError("no image model installed in ComfyUI")
+        checkpoint = checkpoints[0]
+        await self._status(job_id, "running")
+        await self._event(job_id, "running", {"engine": comfy.name, "checkpoint": checkpoint})
+        result = await comfy.run(default_txt2img(job["prompt"], checkpoint, job["size"]))
+        if result is None:
+            raise JobError("ComfyUI did not return an image (see controller log)")
+        return result.image_bytes
+
+    async def _give_back(self, job_id, comfy, unloaded, renewers, sw) -> str | None:
+        """Free ComfyUI, reload what was unloaded, wait for ready. Returns an error note or None."""
+        note = None
+        if sw.comfy_started:
+            await self._status(job_id, "freeing")
+            note = await stop_comfy(self, job_id, comfy, sw)
+        elif unloaded:
+            await self._status(job_id, "freeing")
+            fr = await comfy.free(self.t.free_timeout_s)
+            await self._event(job_id, "freeing", {"confirmed": fr.confirmed})
+            if not fr.confirmed:
+                note = "ComfyUI free was not confirmed; reloading anyway"
+        for t in renewers.values():
+            t.cancel()
+        for b in unloaded:
+            await self._status(job_id, "reloading")
+            await self._event(job_id, "reloading", {"engine": b.name})
+            try:
+                await b.load(holder=job_id)
+                ok = await b.wait_ready(self.t.ready_timeout_s)
+            except EngineError as exc:
+                ok, note = False, f"{b.name} reload failed: {exc}"
+            if ok:
+                await self._event(job_id, "reloaded", {"engine": b.name})
+            else:
+                note = note or f"{b.name} not ready after reload"
+                await self._event(job_id, "reload_failed", {"engine": b.name, "error": note})
+        return note
+
+    async def _fail(self, job_id: str, error: str) -> None:
+        await self._status(job_id, "failed", error=error)
+        await self._event(job_id, "failed", {"error": error})
+
+    async def _finish(self, job: dict, image: bytes | None, note: str | None) -> None:
+        job_id = job["id"]
+        self.results_dir.mkdir(parents=True, exist_ok=True)
+        path = self.results_dir / f"{job_id}.png"
+        path.write_bytes(image)
+        await self.store.update_job(job_id, result_path=str(path))
+        if job.get("chat_ref"):
+            try:
+                await self.poster(job, image)
+                await self._event(job_id, "posted", {"chat_ref": job["chat_ref"]})
+            except Exception as exc:  # noqa: BLE001 - recorded, image is still on disk
+                logger.exception("posting job %s to chat failed", job_id)
+                note = f"{note}; " if note else ""
+                note += f"posting to chat failed: {exc}"
+                await self._event(job_id, "post_failed", {"error": str(exc)})
+        await self._status(job_id, "done", error=note)
+        await self._event(job_id, "done", {"result_path": str(path)})
