@@ -1,0 +1,7 @@
+### Added
+
+- Cluster worker link: a paired worker keeps one signed websocket open to its controller, and the controller reaches that worker's engines and services through it as `taos-worker://<worker>/<service-id>/...` URLs. Works behind NAT and without a tailnet; the worker opens no listener. The upgrade is signed with the pairing key and refuses replays; the controller proves its hub identity inside the session against the fingerprint the worker pinned at pairing. Bodies travel in frames of at most 64 KiB with per-stream flow control, cancel and size bounds. Engine adapters, the ComfyUI client and the LLM gateway share one outbound client that understands these URLs. Every service answers 404 until the worker service gate lands.
+
+### Changed
+
+- Revoking or blocking a cluster worker now also closes its live worker link.

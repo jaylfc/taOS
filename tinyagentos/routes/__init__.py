@@ -329,6 +329,7 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.import_data', _csrf)
 
     _mount(app, 'tinyagentos.routes.cluster', _csrf)
+    _mount(app, 'tinyagentos.routes.cluster_link')  # worker link websocket: HMAC-gated in the route
 
     _mount(app, 'tinyagentos.routes.cluster_migrate', _csrf)
 

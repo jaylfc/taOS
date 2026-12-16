@@ -33,6 +33,8 @@ from uuid import uuid4
 import httpx
 from websockets import connect as ws_connect
 
+from tinyagentos.cluster.worker_link_transport import make_http_client
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_COMFYUI_URL = "http://127.0.0.1:8188"
@@ -119,7 +121,7 @@ class ComfyUIClient:
         image. Returns ``None`` on any failure (never raises)."""
         client_id = uuid4().hex
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with make_http_client(timeout=self._timeout) as client:
                 submit = await client.post(
                     f"{self.base}/prompt",
                     json={"prompt": workflow, "client_id": client_id},
@@ -173,7 +175,7 @@ class ComfyUIClient:
         /free returns 200 before memory is actually released, so the result is
         the measured outcome. Never raises."""
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with make_http_client(timeout=self._timeout) as client:
                 before = await self._vram(client)
                 resp = await client.post(
                     f"{self.base}/free",
@@ -204,7 +206,7 @@ class ComfyUIClient:
     async def interrupt(self) -> bool:
         """POST /interrupt to stop the running job. True when accepted."""
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with make_http_client(timeout=self._timeout) as client:
                 resp = await client.post(f"{self.base}/interrupt")
                 resp.raise_for_status()
                 return True

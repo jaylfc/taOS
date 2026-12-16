@@ -1,0 +1,194 @@
+"""Worker side of the cluster worker link (design D1, D5, section 3).
+
+After registration the worker agent keeps ONE websocket open to its
+controller. The upgrade is signed with the pairing key; the first exchange
+inside the socket is the controller's identity proof, checked against the
+pinned hub fingerprint (worker/link_pin.py) before anything is served. Then
+the controller's requests are answered through a pluggable handler: an async
+callable taking a :class:`LinkRequest` and returning a :class:`LinkResponse`.
+The default handler answers 404 for every service; the service gate is a
+later card. The heartbeat loop never waits on this link.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import secrets
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import AsyncIterable, Awaitable, Callable
+from urllib.parse import quote
+
+from tinyagentos.cluster.link_frames import (
+    CLOSE_PROOF,
+    CLOSE_PROTOCOL,
+    CLOSE_REPLACED,
+    NONCE_HEADER,
+    FrameError,
+    LinkSettings,
+    decode_control,
+    encode_control,
+    link_path,
+)
+from tinyagentos.worker.link_pin import load_pin, pin_matches, save_pin
+from tinyagentos.worker.link_streams import StreamServer
+from tinyagentos.worker.pairing import controller_proof_fingerprint, sign_request_headers
+
+logger = logging.getLogger(__name__)
+
+BACKOFF_CAP_S = 30.0
+PROOF_TIMEOUT_S = 15.0
+
+
+class LinkClosed(Exception):
+    def __init__(self, code: int = 1006):
+        super().__init__(f"worker link closed ({code})")
+        self.code = code
+
+
+class LinkRefused(Exception):
+    def __init__(self, status: int):
+        super().__init__(f"worker link upgrade refused with HTTP {status}")
+        self.status = status
+
+
+@dataclass
+class LinkRequest:
+    stream: int
+    method: str
+    service: str            # first path segment: the service id (``_worker`` is reserved)
+    path: str               # the rest of the path, still percent-encoded as sent
+    query: str              # the raw query string, unchanged
+    headers: list = field(default_factory=list)  # [[name, value], ...]
+    body: bytes = b""
+    timeout_s: float | None = None
+
+
+@dataclass
+class LinkResponse:
+    status: int
+    headers: dict | list = field(default_factory=dict)
+    body: bytes | AsyncIterable[bytes] = b""
+
+
+Handler = Callable[[LinkRequest], Awaitable[LinkResponse]]
+
+
+async def not_found_handler(req: LinkRequest) -> LinkResponse:
+    """Stub until the service gate lands: every service is unknown."""
+    return LinkResponse(404, {"content-type": "application/json"}, b'{"error":"no such service on this worker"}')
+
+
+def signed_upgrade_headers(key: bytes, name: str, nonce: str | None = None) -> dict:
+    """HMAC headers for the link upgrade: ``GET <link path>`` over the nonce."""
+    from tinyagentos.cluster.link_frames import upgrade_signed_body
+
+    nonce = nonce or secrets.token_hex(32)
+    headers = sign_request_headers(key, name, "GET", link_path(name), upgrade_signed_body(nonce))
+    headers[NONCE_HEADER] = nonce
+    return headers
+
+
+def link_ws_url(controller_url: str, name: str) -> str:
+    base = controller_url.rstrip("/")
+    if base.startswith("https://"):
+        base = "wss://" + base[len("https://"):]
+    elif base.startswith("http://"):
+        base = "ws://" + base[len("http://"):]
+    return base + link_path(quote(name, safe=""))
+
+
+class WorkerLink:
+    def __init__(self, controller_url: str, name: str, key: bytes | Callable[[], bytes | None], state_dir: Path, *,
+                 handler: Handler | None = None, connect=None, sleep=asyncio.sleep,
+                 jitter: Callable[[], float] | None = None, settings: LinkSettings | None = None):
+        self.controller_url, self.name, self._key = controller_url, name, key
+        self._state_dir = Path(state_dir)
+        self._handler = handler or not_found_handler
+        self._connect = connect or websocket_connect
+        self._sleep = sleep
+        self._jitter = jitter or random.random
+        self.settings = settings or LinkSettings()
+        self._running = True
+        self._verified = False
+
+    def stop(self) -> None:
+        self._running = False
+
+    async def run(self) -> None:
+        """Keep the link up: reconnect with backoff 1, 2, 4 ... 30 s plus jitter."""
+        attempt = 0
+        while self._running:
+            delay_floor = None
+            self._verified = False
+            try:
+                await self._session()
+            except LinkRefused as exc:
+                logger.warning("worker link to %s refused (HTTP %s); check pairing and clock",
+                               self.controller_url, exc.status)
+            except LinkClosed as exc:
+                if exc.code == CLOSE_REPLACED:
+                    logger.warning("worker link replaced by another connection using the name %r", self.name)
+                    delay_floor = BACKOFF_CAP_S
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 -- any failure is a reconnect
+                logger.info("worker link to %s failed: %s", self.controller_url, exc)
+            if self._verified:
+                attempt = 0  # a link that came up resets the backoff
+            delay = min(BACKOFF_CAP_S, float(2 ** attempt))
+            attempt = min(attempt + 1, 16)
+            await self._sleep(max(delay, delay_floor or 0) + self._jitter())
+
+    async def _session(self) -> bool:
+        key = self._key() if callable(self._key) else self._key
+        if not key:
+            raise LinkRefused(401)  # not paired (yet): wait on the backoff
+        conn = await self._connect(link_ws_url(self.controller_url, self.name),
+                                   signed_upgrade_headers(key, self.name))
+        try:
+            if not await self._verify_controller(conn):
+                return False
+            await conn.send(encode_control("ready"))
+            self._verified = True
+            logger.info("worker link up to %s", self.controller_url)
+            await StreamServer(conn, self._handler, self.settings, LinkRequest).serve()
+            return True
+        finally:
+            await conn.close(1000)
+
+    async def _verify_controller(self, conn) -> bool:
+        nonce = secrets.token_hex(32)
+        await conn.send(encode_control("hello", nonce=nonce))
+        first = await asyncio.wait_for(conn.recv(), PROOF_TIMEOUT_S)
+        try:
+            frame = decode_control(first) if isinstance(first, str) else None
+        except FrameError:
+            frame = None
+        if frame is None or frame["type"] != "proof":
+            logger.warning("worker link: controller sent something other than its proof first; closing")
+            await conn.close(CLOSE_PROTOCOL)
+            return False
+        got = controller_proof_fingerprint(frame, nonce)
+        if got is None:
+            logger.warning("worker link: controller identity proof did not verify; closing")
+            await conn.close(CLOSE_PROOF)
+            return False
+        pinned = load_pin(self._state_dir)
+        if pinned is None:
+            save_pin(self._state_dir, got)
+            logger.info("worker link: pinned controller fingerprint %s (one-time migration: this worker "
+                        "was paired before pinning existed)", got)
+        elif not pin_matches(pinned, got):
+            logger.warning("worker link: controller fingerprint %s does not match the pinned %s; refusing "
+                           "(re-pair this worker to trust a different controller)", got, pinned)
+            await conn.close(CLOSE_PROOF)
+            return False
+        return True
+
+
+async def websocket_connect(url: str, headers: dict):
+    """Open the real socket (not exercised by the in-process tests)."""
+    from tinyagentos.worker.link_ws import open_websocket
+    return await open_websocket(url, headers)

@@ -88,4 +88,12 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   baseline after the image engine stops) only accept a reading taken after that action, and the
   pre-job baseline is read after the unloads too.
 - Each event's VRAM sample records its `source`: `local` or the worker name.
-- How the controller reaches the engine endpoints on the worker is configured by URL as before.
+- How the controller reaches the engine endpoints on the worker is configured by URL. A URL of the
+  form `taos-worker://<worker>/<service-id>` goes over that worker's link (the one websocket the
+  worker keeps open to this controller, see `docs/agent-coordination.md`, "Cluster worker link"),
+  so the worker needs no listener, tailnet or LAN route. Every adapter, the ComfyUI client and the
+  gateway use one client factory (`make_http_client`), so no other setting changes. A call while
+  the worker's link is down fails within the connect timeout with `WorkerUnreachable` naming the
+  worker; a link that drops fails every call in flight at once. Link state is separate from the
+  30 s heartbeat offline mark. Until the worker service gate lands, a worker answers 404 for every
+  service, so plain URLs remain the working setup today.
