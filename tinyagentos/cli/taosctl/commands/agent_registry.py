@@ -257,11 +257,17 @@ def _adopt(args, client):
         body["soul_md"] = _read_text(args.soul_md_file)
     if args.agent_md_file:
         body["agent_md"] = _read_text(args.agent_md_file)
-    result = client.post("/api/agents/registry/adopt", body)
     if not args.result_out:
-        return result
+        return client.post("/api/agents/registry/adopt", body)
+    # Create the file BEFORE asking: the secrets exist only in the answer, so
+    # an unwritable path must fail while nothing has been adopted yet.
     fd = os.open(args.result_out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as fh:
+        try:
+            result = client.post("/api/agents/registry/adopt", body)
+        except BaseException:
+            os.unlink(args.result_out)
+            raise
         json.dump(result, fh, indent=2)
     return {"written": args.result_out, "canonical_id": result.get("canonical_id"),
             "name": result.get("name")}

@@ -28,7 +28,6 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from tinyagentos.agent_registry_store import (
-    CONTROLLER_ORIGIN,
     _slugify,
     mint_registry_token,
 )
@@ -43,6 +42,7 @@ from tinyagentos.config import (
 
 logger = logging.getLogger(__name__)
 
+DEPLOYED_ORIGIN = "taos-deployed"
 SHELF_SCOPE = "memory:shelf"
 MEMORY_READ_SCOPE = "memory_read"
 
@@ -102,8 +102,11 @@ async def _check(state, cid: str, name: str, actor_user_id: str) -> tuple[dict, 
                               "only a moved agent can be adopted")
     if moved.get("moved_to"):
         raise AdoptError(409, f"{cid} has moved on to {moved['moved_to']}")
-    if row.get("origin") == CONTROLLER_ORIGIN:
-        raise AdoptError(409, "a controller service identity cannot be adopted")
+    if row.get("origin") != DEPLOYED_ORIGIN:
+        # Only a deployed agent's JWT is bound to its config entry (auth
+        # middleware); a self-joined or service identity is not an agent we run.
+        raise AdoptError(409, f"{cid} has origin {row.get('origin')!r}; only a "
+                              f"{DEPLOYED_ORIGIN!r} agent can be adopted")
     if row.get("status") != "active":
         raise AdoptError(409, f"{cid} is {row.get('status')!r}, not active")
     if await _adoption_record(registry, cid) is not None:

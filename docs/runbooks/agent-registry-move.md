@@ -75,7 +75,8 @@ Containers, memory contents and other grants move in their own steps.
    one), mints a registry JWT signed by the controller, the per-agent local
    token and an LLM key, and adds the memory grants a deploy adds
    (`memory_read`, and `memory:shelf` on the agent's own shelf unless
-   `--memory-mode framework`). Options: `--display-name`, `--framework`
+   `--memory-mode framework`), and creates its Messages DM channel. Only a
+   row whose origin is `taos-deployed` can be adopted. Options: `--display-name`, `--framework`
    (default: the row's), `--fallback-model` (repeatable), `--memory-plugin`,
    `--memory-mode`, `--soul-md-file`, `--agent-md-file`, `--host`.
 
@@ -83,14 +84,20 @@ Containers, memory contents and other grants move in their own steps.
    for `TAOS_AGENT_TOKEN`), `local_token` (`TAOS_LOCAL_TOKEN`) and `llm_key`
    (`LITELLM_API_KEY` / `OPENAI_API_KEY`). With `--result-out` they go to a new
    0600 file (an existing file is refused before anything is asked) and only a
-   summary is printed. Put them into the agent's container and delete the file.
+   summary is printed. The file is created before the request, so an
+   unwritable path fails before anything is adopted. Put the secrets into the
+   agent's container and delete the file. A second adopt is refused, so keep
+   the file until the agent works: if the JWT is lost, `rotate-tokens` issues
+   a new one; the local token and LLM key are not re-issued by adopt.
+   Do not run `rotate-tokens` after adopt otherwise: it supersedes the JWT
+   adopt returned.
 
    Adopt answers, and changes nothing, when:
 
    | answer | why |
    |---|---|
    | 404 | the canonical_id is not in this controller's registry |
-   | 409 | the row was registered here, not imported; it is not `active`; it was already adopted; a config or archived agent already holds it; the name is held by a config agent, another active agent's handle or another agent's id slug; or the owner is not a user here (import again with `--owner-user-id`) |
+   | 409 | the row was registered here, not imported; its origin is not `taos-deployed`; it is not `active`; it was already adopted; a config or archived agent already holds it; the name is held by a config agent, another active agent's handle or another agent's id slug; or the owner is not a user here (import again with `--owner-user-id`) |
    | 422 | the name is not a lowercase slug (it is never renamed to fit) or the memory plugin and mode do not match |
    | 403 | the caller is not an admin (an agent's own token is refused too) |
 

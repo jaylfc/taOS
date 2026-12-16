@@ -105,3 +105,31 @@ def test_adopt_refuses_an_existing_result_file_before_asking(monkeypatch, tmp_pa
     assert "already exists" in capsys.readouterr().err
     assert fake.calls == []
     assert out.read_text() == "{}"
+
+
+def test_adopt_fails_on_an_unwritable_result_file_before_asking(monkeypatch, tmp_path):
+    fake = _FakeClient({("POST", "/api/agents/registry/adopt"): ADOPTED})
+    out = tmp_path / "missing-dir" / "adopt.json"
+    try:
+        _run(monkeypatch, ["agent-registry", "adopt", "strata-20261203-170323",
+                           "--result-out", str(out)], fake)
+    except (OSError, SystemExit):
+        pass
+    assert fake.calls == []
+
+
+def test_adopt_removes_the_result_file_when_the_request_fails(monkeypatch, tmp_path):
+    class _Refusing(_FakeClient):
+        def post(self, path, body=None, params=None, json=None):
+            self.calls.append(("POST", path, body))
+            raise RuntimeError("409 already adopted")
+
+    fake = _Refusing({})
+    out = tmp_path / "adopt.json"
+    try:
+        _run(monkeypatch, ["agent-registry", "adopt", "strata-20261203-170323",
+                           "--result-out", str(out)], fake)
+    except Exception:  # noqa: BLE001 - the CLI may report or re-raise
+        pass
+    assert len(fake.calls) == 1
+    assert not out.exists()

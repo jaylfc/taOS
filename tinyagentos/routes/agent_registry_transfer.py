@@ -15,6 +15,7 @@ Mounted BEFORE routes/agent_registry.py so ``/export`` is not captured by
 """
 from __future__ import annotations
 
+import logging
 import socket
 from typing import Optional
 
@@ -34,6 +35,8 @@ from tinyagentos.agent_registry_transfer import (
     transfer_info,
 )
 from tinyagentos.auth_context import require_admin
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -134,6 +137,9 @@ async def adopt_route(request: Request, body: AdoptRequest):
     from tinyagentos.routes.agents import _memory_selection_error
 
     _store(request)
+    if body.memory_mode is None:
+        # As deploy derives it: with no taOSmd plugin only "framework" is left.
+        body.memory_mode = "framework" if body.memory_plugin in (None, "none") else "both"
     error = _memory_selection_error(body.memory_plugin, body.memory_mode)
     if error is not None:
         raise HTTPException(status_code=422, detail=error)
@@ -142,6 +148,7 @@ async def adopt_route(request: Request, body: AdoptRequest):
         result = await adopt_moved_agent(request.app.state, body.model_dump(), actor)
     except AdoptError as exc:
         return JSONResponse({"error": exc.message}, status_code=exc.status)
+    await _ensure_adopted_dm(request, result["name"])
     from tinyagentos.routes.agent_registry import _audit_governance
 
     await _audit_governance(
@@ -158,6 +165,28 @@ async def adopt_route(request: Request, body: AdoptRequest):
         {**result, "storage_guidance": TOKEN_STORAGE_GUIDANCE},
         headers={"Cache-Control": "no-store"},
     )
+
+
+async def _ensure_adopted_dm(request: Request, name: str) -> None:
+    """The 1:1 DM channel Messages opens, created as a deploy creates it.
+
+    Never fatal: the adoption has happened and its secrets must reach the
+    caller; a missing channel is logged, as on the deploy path.
+    """
+    from tinyagentos.agent_db import find_agent
+    from tinyagentos.config import save_config_locked
+    from tinyagentos.routes.agent_import import _ensure_dm_channel
+
+    config = request.app.state.config
+    entry = find_agent(config, name)
+    if entry is None or entry.get("chat_channel_id"):
+        return
+    try:
+        await _ensure_dm_channel(request, name, entry)
+        if entry.get("chat_channel_id"):
+            await save_config_locked(config, config.config_path)
+    except Exception:  # noqa: BLE001 - see docstring
+        logger.exception("adopt %s: DM channel not created", name)
 
 
 async def moved_answer(store, canonical_id: str) -> JSONResponse:

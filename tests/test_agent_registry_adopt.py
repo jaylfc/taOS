@@ -34,11 +34,15 @@ class _Controller(_Node):
         grants = self.app.state.agent_grants
         if grants._db is None:
             await grants.init()
+        channels = self.app.state.chat_channels
+        if channels._db is None:
+            await channels.init()
         # The lifespan opens the trace registry; the governance audit writes there.
         self.app.state.trace_registry = TraceStoreRegistry(self.app.state.data_dir)
 
     async def stop(self) -> None:
         await self.app.state.agent_grants.close()
+        await self.app.state.chat_channels.close()
         trace = getattr(self.app.state, "trace_registry", None)
         if trace is not None:
             await trace.close_all()
@@ -128,12 +132,22 @@ class TestAdopt:
         # taOStalk (Messages) lists GET /api/agents?include_guests=1.
         talk = (await controller.admin.get("/api/agents", params={"include_guests": 1})).json()
         assert [a.get("registry_canonical_id") for a in talk if a.get("name") == "strata"] == [cid]
+        # Messages opens the agent's 1:1 DM channel, created as a deploy does.
+        channel_id = _entry(controller, "strata")["chat_channel_id"]
+        channel = await controller.app.state.chat_channels.get_channel(channel_id)
+        assert channel["type"] == "dm" and "strata" in channel["members"]
 
     @pytest.mark.asyncio
     async def test_adopted_id_survives_a_controller_restart(self, pair, tmp_path):
         exporter, controller = pair
         cid = await _move(exporter, controller)
         assert (await controller.admin.post(ADOPT, json=_adopt_body(cid))).status_code == 200
+        # Control: an entry WITHOUT a registry id, as POST /api/agents writes it,
+        # is what the migration does assign (and mint an id for).
+        config = controller.app.state.config
+        config.agents.append({"name": "unlinked", "framework": "none"})
+        from tinyagentos.config import save_config_locked
+        await save_config_locked(config, config.config_path)
         rows_before = await controller.row_count()
 
         # A second app on the same data dir reads config.yaml from disk and
@@ -143,11 +157,11 @@ class TestAdopt:
         await store.init()
         try:
             assigned = await assign_ownerless_agents(again.state.config, store, again.state.auth)
-            assert assigned == []
+            assert assigned == ["unlinked"]
             entry = next(a for a in again.state.config.agents if a.get("name") == "strata")
             assert entry["registry_canonical_id"] == cid
             cur = await store._db.execute("SELECT COUNT(*) FROM agent_registry")
-            assert (await cur.fetchone())[0] == rows_before
+            assert (await cur.fetchone())[0] == rows_before + 1
         finally:
             await store.close()
 
@@ -229,6 +243,22 @@ class TestAdopt:
             assert secret not in dumped
 
 
+class TestHostLocalToken:
+    @pytest.mark.asyncio
+    async def test_the_host_local_token_can_adopt(self, pair):
+        """The runbook path on a controller: taosctl with the host local token."""
+        exporter, controller = pair
+        cid = await _move(exporter, controller)
+        async with controller.bearer(controller.app.state.auth.get_local_token()) as host:
+            r = await host.post(ADOPT, json=_adopt_body(cid))
+        assert r.status_code == 200, r.text
+        assert (await controller.store.get(cid))["user_id"] == controller.admin_id
+        ts = await controller.app.state.trace_registry.get("taos-governance")
+        events = [e["payload"] for e in await ts.list(kind="governance", limit=50)
+                  if isinstance(e.get("payload"), dict) and e["payload"].get("canonical_id") == cid]
+        assert [e["actor_user_id"] for e in events] == [controller.admin_id]
+
+
 class TestRefusals:
     @pytest.mark.asyncio
     async def test_unknown_canonical_id_is_404(self, pair):
@@ -254,6 +284,18 @@ class TestRefusals:
         await controller.store.set_status(cid, "suspended")
         r = await controller.admin.post(ADOPT, json=_adopt_body(cid))
         assert r.status_code == 409
+        assert controller.app.state.config.agents == []
+
+    @pytest.mark.asyncio
+    async def test_a_row_that_is_not_a_deployed_agent_is_refused(self, pair):
+        exporter, controller = pair
+        cid = await _move(exporter, controller)
+        await controller.store._db.execute(
+            "UPDATE agent_registry SET origin = 'external-selfjoin' WHERE canonical_id = ?", (cid,))
+        await controller.store._db.commit()
+        r = await controller.admin.post(ADOPT, json=_adopt_body(cid))
+        assert r.status_code == 409
+        assert "origin" in r.json()["error"]
         assert controller.app.state.config.agents == []
 
     @pytest.mark.asyncio

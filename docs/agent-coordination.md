@@ -875,7 +875,7 @@ the host local token; agent tokens get 403):
   restarts), gets a controller-signed registry JWT (`token`), a per-agent
   local token (`local_token`), an LLM key (`llm_key`) and the deploy memory
   grants. The secrets appear in this answer only (`Cache-Control: no-store`).
-  404 for an unknown id; 409 for a row not imported, not active, already
+  404 for an unknown id; 409 for a row not imported, not `taos-deployed`, not active, already
   adopted or held by a config entry, or a name or handle clash; 422 for a
   name that is not a slug. Audited as `adopt-moved`.
 
