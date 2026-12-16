@@ -54,14 +54,17 @@ def _resp(status=200, headers=None, body=b""):
 
 @pytest.fixture
 def ctl():
-    build, fp = make_identity()
-    app, registry = make_controller(build, {"w1": KEY, "w2": OTHER_KEY})
-    return app, registry, fp
+    """Factory, so a missing product module fails the test rather than erroring its setup."""
+    def make():
+        build, fp = make_identity()
+        app, registry = make_controller(build, {"w1": KEY, "w2": OTHER_KEY})
+        return app, registry, fp
+    return make
 
 
 @pytest.mark.asyncio
 async def test_a_get_and_post_reach_the_worker_handler(ctl, tmp_path):
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     seen = []
 
     async def handler(req):
@@ -80,7 +83,7 @@ async def test_a_get_and_post_reach_the_worker_handler(ctl, tmp_path):
 
 @pytest.mark.asyncio
 async def test_b_streamed_response_arrives_before_handler_finishes(ctl, tmp_path):
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     release = asyncio.Event()
 
     async def body():
@@ -103,7 +106,7 @@ async def test_b_streamed_response_arrives_before_handler_finishes(ctl, tmp_path
 
 @pytest.mark.asyncio
 async def test_c_three_concurrent_requests_complete_independently(ctl, tmp_path):
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     gates = {n: asyncio.Event() for n in ("1", "2", "3")}
 
     async def handler(req):
@@ -123,7 +126,7 @@ async def test_c_three_concurrent_requests_complete_independently(ctl, tmp_path)
 @pytest.mark.asyncio
 async def test_d_unsigned_or_wrongly_signed_upgrade_is_refused_401(ctl, tmp_path):
     from tinyagentos.worker.link import LinkRefused, signed_upgrade_headers
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     bridge = Bridge(app)
     with pytest.raises(LinkRefused) as unsigned:
         await bridge("ws://controller.test/api/cluster/workers/w1/link", {})
@@ -163,6 +166,7 @@ async def test_e_worker_pinned_to_controller_a_refuses_controller_b(tmp_path, ca
 async def test_f_no_live_link_raises_worker_unreachable_naming_the_worker(ctl):
     from tinyagentos.cluster.worker_link import WorkerUnreachable
     from tinyagentos.gpu_broker.adapters import EngineError
+    ctl()
     async with _client(connect=0.2) as c:
         with pytest.raises(WorkerUnreachable) as exc:
             await asyncio.wait_for(c.get("taos-worker://ghost-worker/svc-x/ping"), 1.0)
@@ -172,7 +176,7 @@ async def test_f_no_live_link_raises_worker_unreachable_naming_the_worker(ctl):
 @pytest.mark.asyncio
 async def test_g_dropped_link_fails_in_flight_and_worker_reconnects_on_backoff(ctl, tmp_path):
     from tinyagentos.cluster.worker_link import WorkerUnreachable
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     entered = asyncio.Event()
 
     async def handler(req):
@@ -213,7 +217,7 @@ async def test_h_body_over_the_cap_answers_413(tmp_path):
 
 @pytest.mark.asyncio
 async def test_i_3mib_response_travels_as_binary_frames_of_at_most_64kib(ctl, tmp_path):
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     blob = os.urandom(3 * 1024 * 1024)
 
     async def handler(req):
@@ -230,7 +234,7 @@ async def test_i_3mib_response_travels_as_binary_frames_of_at_most_64kib(ctl, tm
 
 @pytest.mark.asyncio
 async def test_j_caller_disconnect_cancels_the_worker_upstream_call(ctl, tmp_path):
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     upstream_cancelled = asyncio.Event()
 
     async def body():
@@ -280,7 +284,7 @@ async def test_k_full_stream_queue_pauses_only_that_stream(tmp_path):
 
 @pytest.mark.asyncio
 async def test_l_query_string_reaches_the_worker_unchanged(ctl, tmp_path):
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     seen = []
 
     async def handler(req):
@@ -296,7 +300,7 @@ async def test_l_query_string_reaches_the_worker_unchanged(ctl, tmp_path):
 
 @pytest.mark.asyncio
 async def test_m_second_link_replaces_first_and_old_cleanup_keeps_new(ctl, tmp_path):
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
 
     async def handler(req):
         return _resp(200, {}, b"ok")
@@ -321,7 +325,7 @@ async def test_m_second_link_replaces_first_and_old_cleanup_keeps_new(ctl, tmp_p
 @pytest.mark.asyncio
 async def test_n_replayed_upgrade_and_cross_name_signature_are_refused(ctl, tmp_path):
     from tinyagentos.worker.link import LinkRefused, signed_upgrade_headers
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
 
     async def handler(req):
         return _resp()
@@ -341,7 +345,7 @@ async def test_o_nothing_is_forwarded_before_the_in_session_proof(ctl, tmp_path)
     from tinyagentos.cluster.link_frames import encode_control
     from tinyagentos.cluster.worker_link import WorkerUnreachable
     from tinyagentos.worker.link import signed_upgrade_headers
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     # Controller side: a worker that never answers the proof with ready gets no request.
     raw = await Bridge(app)("ws://controller.test/api/cluster/workers/w1/link", signed_upgrade_headers(KEY, "w1"))
     await raw.send(encode_control("hello", nonce="ab" * 32))
@@ -375,7 +379,7 @@ async def test_o_nothing_is_forwarded_before_the_in_session_proof(ctl, tmp_path)
 async def test_p_strata_and_comfy_adapters_use_make_http_client(ctl, tmp_path):
     from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
     from tinyagentos.gpu_broker.registry import parse_engine_specs
-    app, registry, _ = ctl
+    app, registry, _ = ctl()
     seen = []
 
     async def handler(req):
@@ -399,7 +403,7 @@ async def test_p_strata_and_comfy_adapters_use_make_http_client(ctl, tmp_path):
 @pytest.mark.asyncio
 async def test_q_unpinned_worker_pins_on_first_verified_link_once(ctl, tmp_path, caplog):
     from tinyagentos.worker.link_pin import load_pin, pin_path
-    app, registry, fp = ctl
+    app, registry, fp = ctl()
 
     async def handler(req):
         return _resp()
