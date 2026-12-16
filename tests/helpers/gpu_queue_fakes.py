@@ -120,6 +120,10 @@ class World:
                 return httpx.Response(500, json={"error": "stop failed"})
             self.comfy_running = self.comfy_loaded = False
             return httpx.Response(200, json={"state": "unloaded", "stop_s": 0.4, "killed": False})
+        if path == "/engine/status":
+            holder = getattr(self, "comfyctl_holder", None)
+            return httpx.Response(200, json={"state": "ready" if self.comfy_running else "unloaded",
+                                             "held": holder is not None, "holder": holder})
         return httpx.Response(404)
 
     def comfy_handler(self, req: httpx.Request) -> httpx.Response:

@@ -82,7 +82,7 @@ async def test_placement_survives_reopen(tmp_path):
     p = await second.get("engine", "e")
     await second.close()
     assert p.to_dict() == {
-        "kind": "engine", "id": "e", "gpus": ["GPU-aaaa"], "ram_limit_mib": 4096,
+        "kind": "engine", "id": "e", "gpus": ["GPU-aaaa"], "ram_limit_mib": 4096, "vram_budget_mib": None,
     }
 
 

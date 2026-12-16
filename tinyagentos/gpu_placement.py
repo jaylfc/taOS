@@ -2,8 +2,9 @@
 
 A placement is stored per subject (kind app, engine or model, plus its id).
 It names the GPUs the subject is allowed on, as GPU UUIDs or indexes, or the
-string ``"any"``, and an optional RAM limit in MiB (``None`` is no cap).
-No stored row means ``"any"`` and no cap, which is today's behaviour.
+string ``"any"``, an optional RAM limit in MiB (``None`` is no cap) and an
+optional graphics memory (VRAM) budget in MiB: a job whose estimate exceeds
+it is refused at admission. No stored row means ``"any"`` and no limits.
 
 This module is pure: the record, its validation and the resolver the arbiter
 uses to ask "which cards may X use". Persistence is in
@@ -36,6 +37,7 @@ class GpuPlacement:
     subject_id: str
     gpus: str | tuple[str, ...] = ANY
     ram_limit_mib: int | None = None
+    vram_budget_mib: int | None = None
 
     @property
     def is_any(self) -> bool:
@@ -64,6 +66,7 @@ class GpuPlacement:
             "id": self.subject_id,
             "gpus": self.gpus if self.is_any else list(self.gpus),
             "ram_limit_mib": self.ram_limit_mib,
+            "vram_budget_mib": self.vram_budget_mib,
         }
 
 
@@ -77,6 +80,7 @@ def make_placement(
     subject_id: str,
     gpus: object = ANY,
     ram_limit_mib: int | None = None,
+    vram_budget_mib: int | None = None,
 ) -> GpuPlacement:
     """Validate and build a :class:`GpuPlacement`. Raises :class:`PlacementError`."""
     if kind not in KINDS:
@@ -88,6 +92,7 @@ def make_placement(
         subject_id=subject_id,
         gpus=_normalise_gpus(gpus),
         ram_limit_mib=_normalise_ram(ram_limit_mib),
+        vram_budget_mib=_positive_mib(vram_budget_mib, "vram_budget_mib"),
     )
 
 
@@ -111,8 +116,12 @@ def _normalise_gpus(gpus: object) -> str | tuple[str, ...]:
 
 
 def _normalise_ram(value: object) -> int | None:
+    return _positive_mib(value, "ram_limit_mib")
+
+
+def _positive_mib(value: object, field: str) -> int | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise PlacementError("ram_limit_mib must be a positive integer or null")
+        raise PlacementError(f"{field} must be a positive integer or null")
     return value

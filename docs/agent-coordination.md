@@ -3564,11 +3564,13 @@ Which cards an app, engine or model may use is stored per subject. The GPU queue
 | --- | --- | --- | --- |
 | GET | `/api/gpu/placement[?kind=]` | any signed-in user | List stored placements |
 | GET | `/api/gpu/placement/{kind}/{id}` | any signed-in user | One placement (`kind` is `app`, `engine` or `model`; no row reads as any card, no cap) |
-| PUT | `/api/gpu/placement/{kind}/{id}` | admin | Body `{"gpus": "any" or ["0","1"], "ram_limit_mib": 4096}`; wakes waiting jobs |
+| PUT | `/api/gpu/placement/{kind}/{id}` | admin | Body `{"gpus": "any" or ["0","1"], "ram_limit_mib": 4096, "vram_budget_mib": 6144}` (replaces the row; a `vram_budget_mib` left out keeps the stored budget, `null` lifts it; any other field is a 422); wakes waiting jobs |
 | DELETE | `/api/gpu/placement/{kind}/{id}` | admin | Back to the default; 404 when none was stored |
+| GET | `/api/gpu/subjects[?kind=]` | any signed-in user | Every engine in `gpu_engines`, every installed app that asks for a graphics card and every known model, placed or not: `placement`, `stored`, `host` (`{kind: controller or worker, name, host_id}`, or null when not known), `enforced` (`gpus`, `ram_limit`, `vram_budget`; all false for an engine the queue never runs jobs on), `restart` (`supported`, `reason`); `enforcement` per kind; `unknown` names a source that could not be read |
+| POST | `/api/gpu/subjects/engine/{id}/restart` | admin | Reload an engine where it runs, through its engine-ctl (unload, load, wait for ready; a per-job server is only stopped). 409 with a plain reason when it has no ctl, a job or an unknown holder holds it or its card, or the queue is off; 502 when the ctl failed part-way |
 | DELETE | `/api/images/jobs/{id}` | job owner or admin | Cancel a queued or blocked job; 409 once it started |
 
-CLI: `taosctl gpu placement list|get|set|clear --kind app|engine|model`. A job whose placement allows no present card fails at once with a `blocked` event whose `reason` is plain text; a job whose cards are only busy waits with status `blocked` and is re-checked when placement changes or a card frees up.
+CLI: `taosctl gpu placement list|get|set|clear --kind app|engine|model` (`set --vram-budget-mib`), `taosctl gpu subjects [--kind]`, `taosctl gpu restart <engine>`. A job whose placement allows no present card fails at once with a `blocked` event whose `reason` is plain text; a job whose cards are only busy waits with status `blocked` and is re-checked when placement changes or a card frees up.
 
 ### Queue jobs, cards and settings (`/api/gpu/jobs`, `/api/gpu/devices`, `/api/gpu/stream`, `/api/gpu/queue/config`)
 

@@ -7,11 +7,13 @@ from fastapi.responses import JSONResponse
 from tinyagentos.routes.gpu_jobs import router as _gpu_jobs_router
 from tinyagentos.routes.gpu_placement import router as _gpu_placement_router
 from tinyagentos.routes.gpu_queue import router as _gpu_queue_router
+from tinyagentos.routes.gpu_subjects import router as _gpu_subjects_router
 
 router = APIRouter()
 router.include_router(_gpu_queue_router)  # GPU queue API (404 unless TAOS_GPU_QUEUE=on)
 router.include_router(_gpu_placement_router)  # GPU placement of apps, engines and models
 router.include_router(_gpu_jobs_router)  # jobs, bump, cards, stream, settings (taOStask app)
+router.include_router(_gpu_subjects_router)  # what the graphics settings can place, engine restart
 
 
 @router.get("/api/scheduler/stats")
