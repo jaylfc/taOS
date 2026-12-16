@@ -2614,12 +2614,24 @@ so a worker only dials a controller that serves it.
   hex). Signed string: `<ts>.GET.<path>.<sha256("taos-worker-link-upgrade:" + nonce)>`,
   checked by `verify_worker_hmac_headers` (shared with `require_worker_hmac`).
   The signed name must equal `{name}`; a nonce is accepted once within the
-  300 s window. Any failure answers 401 before the socket is accepted.
+  300 s window (remembered per worker, so one worker cannot crowd out
+  another's). Any failure answers 401 before the socket is accepted.
 - **Controller proof inside the session.** First frame from the worker:
-  `hello{nonce}`. The controller answers `proof` (`build_pairing_proof` over
-  that nonce). The worker checks it against its pinned hub fingerprint and
-  answers `ready`. Only then is the link registered; nothing is forwarded in
-  either direction before that.
+  `hello{nonce}`. The controller answers `proof`: `build_pairing_proof` over
+  `session_proof_nonce` = HMAC-SHA256(pairing key,
+  `"taos-worker-link-proof:" + hello nonce + ":" + upgrade nonce`), never over
+  the bare hello nonce, so the proof is specific to this link and cannot be
+  fetched from the unauthenticated HTTP identity-proof endpoint by a server
+  that lacks the pairing key. The worker checks it against its pinned hub
+  fingerprint and answers `ready`. The controller re-reads the pairing key
+  just before registering the link (a revoke during the handshake closes it
+  with 4004). Nothing is forwarded in either direction before that.
+- **Residual risk.** On plain `ws://`, an on-path relay can pass the whole
+  handshake through to the real controller and then inject frames: frames
+  are not authenticated after the handshake. Use `https://`/`wss://` or a
+  private network between worker and controller. The replay cache lives in
+  memory, so a captured upgrade can be replayed inside its 300 s window
+  after a controller restart.
 - **Frames.** JSON text control frames `open{stream, method, path, query,
   headers, timeout_s}`, `head{stream, status, headers}`, `end{stream}`,
   `cancel{stream, reason}`, `error{stream, code}`, `hello`, `proof`, plus
@@ -2632,7 +2644,12 @@ so a worker only dials a controller that serves it.
   32), `stream_queue` body frames per stream (default 16; the controller
   grants that many with `more` and returns credit as its caller reads, so a
   slow reader pauses only its own stream), `body_cap_mib` (default 64; a
-  larger request body answers 413, never a truncated body).
+  larger request body answers 413, never a truncated body). The worker
+  applies the same defaults on its side, so raise them on both ends together.
+- **A misbehaving worker** cannot grow the controller's memory: body frames
+  past its credit fail that stream; a second `head`, a body before `head` or
+  a malformed `head` closes the link (4002); frames after `end`/`error` are
+  ignored.
 - **Cancel.** A caller that closes the response, a timeout or a cancelled
   task sends `cancel`, which cancels the worker's upstream call.
 - **Replacement.** Each link has a monotonic `conn_id`. A new link from the

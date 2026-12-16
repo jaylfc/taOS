@@ -28,6 +28,7 @@ starts with ``stream_queue`` credits and the controller returns them with
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import struct
 from dataclasses import dataclass
@@ -54,6 +55,7 @@ CONTROL_TYPES = frozenset(
 )
 
 _UPGRADE_DOMAIN = b"taos-worker-link-upgrade:"
+_PROOF_DOMAIN = b"taos-worker-link-proof:"
 
 
 class FrameError(ValueError):
@@ -92,6 +94,20 @@ def upgrade_signed_body(nonce: str) -> bytes:
 
 def upgrade_body_hash(nonce: str) -> str:
     return hashlib.sha256(upgrade_signed_body(nonce)).hexdigest()
+
+
+def session_proof_nonce(key: bytes, hello_nonce: str, upgrade_nonce: str) -> str:
+    """The nonce the controller's in-session proof is signed over.
+
+    Derived with the pairing key from both nonces of THIS link, so the
+    controller's answer is link-specific: the unauthenticated HTTP
+    identity-proof endpoint signs whatever nonce it is given, and an impostor
+    the worker dials could otherwise fetch a valid proof for the plain hello
+    nonce from the real controller. Without the pairing key it cannot know
+    this one.
+    """
+    msg = _PROOF_DOMAIN + hello_nonce.encode("ascii") + b":" + upgrade_nonce.encode("ascii")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
 def worker_url(worker: str, service_id: str, path: str = "") -> str:

@@ -169,7 +169,9 @@ by hand. Discovery is LAN-only; remote attach still uses pairing codes.
   one-time `X-TAOS-Nonce`); the controller refuses a replayed nonce, a name
   that differs from the path, or a bad signature with 401.
 - Inside the socket the worker sends `hello{nonce}` and the controller must
-  answer with its hub identity proof over that nonce. The proof's key must
+  answer with its hub identity proof over a nonce derived from the pairing key
+  and both nonces of this link, so a server without the pairing key cannot
+  borrow a proof from the real controller's public identity-proof endpoint. The proof's key must
   match the fingerprint pinned in `<state dir>/controller_fingerprint` (0600),
   written at pairing. A worker paired before the link existed pins on its
   first verified link once and logs `pinned controller fingerprint ...`;

@@ -39,6 +39,18 @@ class _Stream:
         self.done = False
 
 
+def _valid_head(frame: dict) -> tuple[int, list]:
+    """A head the transport can always turn into a response, else FrameError."""
+    status, headers = frame.get("status"), frame.get("headers") or []
+    if not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599:
+        raise FrameError("head status out of range")
+    if not isinstance(headers, list) or not all(
+        isinstance(h, list) and len(h) == 2 and all(isinstance(x, str) for x in h) for h in headers
+    ):
+        raise FrameError("head headers must be [[name, value], ...] strings")
+    return status, headers
+
+
 class ControllerLink:
     def __init__(self, name: str, ws, settings: LinkSettings, conn_id: int):
         self.name, self._ws, self.settings, self.conn_id = name, ws, settings, conn_id
@@ -89,7 +101,7 @@ class ControllerLink:
             if st.headed:
                 raise FrameError(f"second head on stream {st.sid}")
             st.headed = True
-            st.q.put_nowait(("head", int(frame.get("status", 502)), frame.get("headers") or []))
+            st.q.put_nowait(("head", *_valid_head(frame)))
         else:
             st.terminal = True
             st.q.put_nowait((kind, frame.get("code")))

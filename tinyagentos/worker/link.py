@@ -30,6 +30,7 @@ from tinyagentos.cluster.link_frames import (
     decode_control,
     encode_control,
     link_path,
+    session_proof_nonce,
 )
 from tinyagentos.worker.link_pin import load_pin, pin_matches, save_pin
 from tinyagentos.worker.link_streams import StreamServer
@@ -145,10 +146,10 @@ class WorkerLink:
         key = self._key() if callable(self._key) else self._key
         if not key:
             raise LinkRefused(401)  # not paired (yet): wait on the backoff
-        conn = await self._connect(link_ws_url(self.controller_url, self.name),
-                                   signed_upgrade_headers(key, self.name))
+        headers = signed_upgrade_headers(key, self.name)
+        conn = await self._connect(link_ws_url(self.controller_url, self.name), headers)
         try:
-            if not await self._verify_controller(conn):
+            if not await self._verify_controller(conn, key, headers[NONCE_HEADER]):
                 return False
             await conn.send(encode_control("ready"))
             self._verified = True
@@ -158,7 +159,7 @@ class WorkerLink:
         finally:
             await conn.close(1000)
 
-    async def _verify_controller(self, conn) -> bool:
+    async def _verify_controller(self, conn, key: bytes, upgrade_nonce: str) -> bool:
         nonce = secrets.token_hex(32)
         await conn.send(encode_control("hello", nonce=nonce))
         first = await asyncio.wait_for(conn.recv(), PROOF_TIMEOUT_S)
@@ -170,7 +171,7 @@ class WorkerLink:
             logger.warning("worker link: controller sent something other than its proof first; closing")
             await conn.close(CLOSE_PROTOCOL)
             return False
-        got = controller_proof_fingerprint(frame, nonce)
+        got = controller_proof_fingerprint(frame, session_proof_nonce(key, nonce, upgrade_nonce))
         if got is None:
             logger.warning("worker link: controller identity proof did not verify; closing")
             await conn.close(CLOSE_PROOF)

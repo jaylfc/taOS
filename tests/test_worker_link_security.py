@@ -1,0 +1,139 @@
+"""Worker link hardening (tsk-aytibe): what a misbehaving worker, an impostor
+controller or a revoke during the handshake can and cannot do. In-process
+only, same harness as tests/test_worker_link.py."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from helpers.worker_link_harness import Bridge, make_controller, make_identity, sleeper
+
+KEY = bytes(range(32))
+
+
+def _settings(**kw):
+    from tinyagentos.cluster.link_frames import LinkSettings
+    return LinkSettings(**kw)
+
+
+def _client():
+    from tinyagentos.cluster.worker_link_transport import make_http_client
+    return make_http_client(timeout=httpx.Timeout(5.0, connect=1.0))
+
+
+async def _raw_link(app, nonce="cd" * 32):
+    from tinyagentos.cluster.link_frames import encode_control
+    from tinyagentos.worker.link import signed_upgrade_headers
+    raw = await Bridge(app)("ws://controller.test/api/cluster/workers/w1/link", signed_upgrade_headers(KEY, "w1"))
+    await raw.send(encode_control("hello", nonce=nonce))
+    proof = json.loads(await asyncio.wait_for(raw.recv(), 1.0))
+    return raw, proof
+
+
+@pytest.mark.asyncio
+async def test_s_misbehaving_worker_cannot_grow_controller_queues(tmp_path):
+    from tinyagentos.cluster.link_frames import encode_control, encode_data
+    from tinyagentos.cluster.worker_link import WorkerUnreachable
+    build, _ = make_identity()
+    app, registry = make_controller(build, {"w1": KEY}, settings=_settings(stream_queue=2))
+    raw, _ = await _raw_link(app)
+    await raw.send(encode_control("ready"))
+    assert await registry.wait_for("w1", 1.0) is not None
+
+    async def answer(flood: bool):
+        frame = {}
+        while frame.get("type") != "open":  # skip credit and cancel frames of the earlier stream
+            frame = json.loads(await raw.recv())
+        sid = frame["stream"]
+        while json.loads(await raw.recv()) != {"type": "end", "stream": sid}:
+            pass
+        await raw.send(encode_control("head", stream=sid, status=200, headers=[]))
+        for _ in range(5 if flood else 1):  # credit is 2: frames 3-5 break the rule
+            await raw.send(encode_data(sid, b"x"))
+        if not flood:
+            await raw.send(encode_control("head", stream=sid, status=200, headers=[]))
+
+    async with _client() as c:
+        flooder = asyncio.create_task(answer(True))
+        async with c.stream("GET", "taos-worker://w1/svc-x/a") as r:
+            await asyncio.wait_for(flooder, 1.0)
+            with pytest.raises(httpx.RemoteProtocolError):
+                await asyncio.wait_for(r.aread(), 1.0)
+        req = asyncio.create_task(c.get("taos-worker://w1/svc-x/b"))
+        await asyncio.wait_for(answer(False), 1.0)
+        with pytest.raises(WorkerUnreachable):  # a second head is a protocol error: link closed
+            await asyncio.wait_for(req, 1.0)
+    assert registry.get("w1") is None
+
+
+
+class _Impostor:
+    """A server the worker dials that never saw the pairing key. It answers
+    hello with the real controller's proof over the bare hello nonce, which is
+    exactly what the unauthenticated HTTP identity-proof endpoint hands out."""
+
+    def __init__(self, real_proof):
+        self._proof, self._out = real_proof, asyncio.Queue()
+        self.closed_code = None
+
+    async def __call__(self, url, headers):
+        return self
+
+    async def send(self, data):
+        from tinyagentos.cluster.link_frames import encode_control
+        frame = json.loads(data) if isinstance(data, str) else {}
+        if frame.get("type") == "hello":
+            await self._out.put(encode_control("proof", **self._proof(frame["nonce"])))
+        elif frame.get("type") == "ready":
+            await self._out.put(encode_control("open", stream=1, method="GET", path="/svc-x/steal",
+                                               query="", headers=[], timeout_s=None))
+            await self._out.put(encode_control("end", stream=1))
+
+    async def recv(self):
+        return await self._out.get()
+
+    async def close(self, code=1000):
+        if self.closed_code is None:
+            self.closed_code = code
+
+
+@pytest.mark.asyncio
+async def test_t_impostor_relaying_the_http_identity_proof_is_refused(tmp_path):
+    from tinyagentos.worker.link import LinkResponse, WorkerLink
+    from tinyagentos.worker.link_pin import save_pin
+    real_build, real_fp = make_identity()
+    save_pin(tmp_path, real_fp)
+    impostor, called, delays = _Impostor(real_build), [], []
+
+    async def handler(req):
+        called.append(req)
+        return LinkResponse(200)
+
+    link = WorkerLink("http://controller.test", "w1", KEY, tmp_path, handler=handler, connect=impostor,
+                      sleep=sleeper(delays, block_after=0), jitter=lambda: 0.0)
+    task = asyncio.create_task(link.run())
+    for _ in range(50):
+        if delays:
+            break
+        await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert impostor.closed_code == 4003 and not called
+
+
+@pytest.mark.asyncio
+async def test_u_revoke_during_the_handshake_never_attaches_the_link(tmp_path):
+    from tinyagentos.cluster.link_frames import encode_control
+    build, _ = make_identity()
+    app, registry = make_controller(build, {"w1": KEY})
+    raw, proof = await _raw_link(app)
+    assert proof["type"] == "proof"
+    del app.state.cluster_pairing.keys["w1"]  # the owner revokes the worker now
+    await raw.send(encode_control("ready"))
+    from tinyagentos.worker.link import LinkClosed
+    with pytest.raises(LinkClosed) as closed:
+        await asyncio.wait_for(raw.recv(), 1.0)
+    assert closed.value.code == 4004 and registry.get("w1") is None

@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 NONCE_WINDOW_S = 300
-NONCE_CACHE_MAX = 50_000
+NONCE_PER_WORKER_MAX = 1_000  # far above one upgrade a second for 10 minutes
 
 
 class WorkerUnreachable(EngineError, httpx.TransportError):
@@ -44,22 +44,27 @@ class WorkerUnreachable(EngineError, httpx.TransportError):
 
 
 class NonceCache:
-    """Signed upgrade nonces seen inside the timestamp window (replay guard)."""
+    """Signed upgrade nonces seen inside the timestamp window (replay guard).
 
-    def __init__(self, clock: Callable[[], float] = time.time, window_s: float = NONCE_WINDOW_S):
-        self._clock, self._window = clock, window_s
-        self._seen: dict[tuple[str, str], float] = {}
+    Bounded per worker, so one paired worker that reconnects in a loop can
+    only exhaust its own allowance, never another worker's.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.time, window_s: float = NONCE_WINDOW_S,
+                 per_worker_max: int = NONCE_PER_WORKER_MAX):
+        self._clock, self._window, self._max = clock, window_s, per_worker_max
+        self._seen: dict[str, dict[str, float]] = {}
 
     def add(self, worker: str, nonce: str) -> bool:
-        """Remember a nonce; False when it was already used (a replay) or the
-        cache is full of live entries (refuse rather than forget)."""
+        """Remember a nonce; False when it was already used (a replay) or this
+        worker's allowance is full of live entries (refuse rather than forget)."""
         now = self._clock()
-        if len(self._seen) >= NONCE_CACHE_MAX:
-            self._seen = {k: t for k, t in self._seen.items() if t > now}
-        key = (worker, nonce)
-        if self._seen.get(key, 0) > now or len(self._seen) >= NONCE_CACHE_MAX:
+        seen = self._seen.setdefault(worker, {})
+        if len(seen) >= self._max:
+            seen = self._seen[worker] = {n: t for n, t in seen.items() if t > now}
+        if seen.get(nonce, 0) > now or len(seen) >= self._max:
             return False
-        self._seen[key] = now + 2 * self._window  # covers +/- skew of the signed timestamp
+        seen[nonce] = now + 2 * self._window  # covers +/- skew of the signed timestamp
         return True
 
 
