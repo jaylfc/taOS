@@ -235,6 +235,8 @@ describe("OfflineModelPanel", () => {
     fireEvent.click(await screen.findByLabelText(/Offline model/, { selector: "button" }));
     expect(await screen.findByText("Downloading the model... 42%", {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+    // The idle status line must not contradict the bar.
+    expect(screen.queryByText("Stopped.")).toBeNull();
     expect(
       screen.getByLabelText(/Offline model/, { selector: "button" }),
     ).toBeDisabled();

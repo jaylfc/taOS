@@ -290,9 +290,12 @@ export function OfflineModelPanel() {
           </Button>
         </Card>
       )}
-      <p className="text-xs text-shell-text-tertiary mt-3">
-        {data.running ? "Running and healthy." : "Stopped."}
-      </p>
+      {/* While a start job runs the progress block above says what is happening. */}
+      {!starting && !downloading && (
+        <p className="text-xs text-shell-text-tertiary mt-3">
+          {data.running ? "Running and healthy." : "Stopped."}
+        </p>
+      )}
     </section>
   );
 }
