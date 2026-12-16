@@ -119,7 +119,7 @@ def _nvidia_rows() -> list[dict]:
 
     return [
         _row("nvidia", d.index, d.name, d.total_mb, d.used_mb, uuid=d.uuid, pci=d.pci_bus_id)
-        for d in probe_gpus() or []
+        for d in probe_gpus(with_pci=True) or []
     ]
 
 

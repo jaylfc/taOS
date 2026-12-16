@@ -15,8 +15,9 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
-QUERY_FIELDS = "index,uuid,name,memory.total,memory.used,pci.bus_id"
-# Rows from an older query (no pci.bus_id) still parse.
+QUERY_FIELDS = "index,uuid,name,memory.total,memory.used"
+# ``probe_gpus(with_pci=True)`` appends the bus id; both row shapes parse.
+PCI_FIELD = "pci.bus_id"
 _FIELD_COUNTS = (5, 6)
 
 
@@ -29,7 +30,7 @@ class GpuDevice:
     name: str
     total_mb: int
     used_mb: int
-    # nvidia-smi's bus id (``00000000:01:00.0``); "" when not queried. Lets
+    # nvidia-smi's bus id (``00000000:01:00.0``); "" unless queried. Lets
     # a caller join a row to the hardware profile's card by PCI address.
     pci_bus_id: str = ""
 
@@ -77,15 +78,20 @@ def parse_gpu_rows(output: str) -> list[GpuDevice]:
     return devices
 
 
-def probe_gpus(timeout: float = 3.0) -> list[GpuDevice] | None:
-    """Return every NVIDIA GPU, or ``None`` when nvidia-smi cannot be read."""
+def probe_gpus(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevice] | None:
+    """Return every NVIDIA GPU, or ``None`` when nvidia-smi cannot be read.
+
+    ``with_pci`` also reads each card's PCI bus id (the worker heartbeat joins
+    cards to the hardware profile by it).
+    """
+    fields = f"{QUERY_FIELDS},{PCI_FIELD}" if with_pci else QUERY_FIELDS
     if not shutil.which("nvidia-smi"):
         return None
     try:
         out = subprocess.run(
             [
                 "nvidia-smi",
-                f"--query-gpu={QUERY_FIELDS}",
+                f"--query-gpu={fields}",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
