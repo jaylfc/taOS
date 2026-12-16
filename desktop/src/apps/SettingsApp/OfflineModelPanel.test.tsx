@@ -277,4 +277,19 @@ describe("OfflineModelPanel", () => {
     await screen.findByLabelText(/Offline model/, { selector: "button" });
     expect(document.body.textContent).not.toMatch(/ -- /);
   });
+
+  it("accept shows body.details, not the short error, under Details", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((_u, init) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? json({ error: "short", details: "full helper output line 1\nline 2" }, 502)
+          : json(licensed(false)),
+      ),
+    );
+    render(<OfflineModelPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept licence" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("full helper output line 1");
+    expect(alert.textContent).not.toContain("short");
+  });
 });

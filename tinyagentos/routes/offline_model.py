@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 from pathlib import Path
@@ -30,6 +31,8 @@ ACCOUNT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 START_TIMEOUT = 70.0
 FIRST_START_TIMEOUT = 1200.0
 PUT_WAIT = 3.0
+# How long to wait for a terminated or killed helper to be reaped.
+REAP_TIMEOUT = 5.0
 # Shown for any failed start; the helper's own text goes in "details".
 PLAIN_START_ERROR = (
     "taOS could not finish setting up the model. Try again, or open "
@@ -115,10 +118,12 @@ async def _run_helper(args: list[str], timeout: float = 70.0) -> tuple[int, str]
             # it to the helper) and reap it so nothing outlives the request.
             try:
                 proc.terminate()
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
+                await asyncio.wait_for(proc.wait(), timeout=REAP_TIMEOUT)
             except Exception:
+                # SIGTERM was ignored or the wait failed: SIGKILL, then reap.
                 try:
                     proc.kill()
+                    await asyncio.wait_for(proc.wait(), timeout=REAP_TIMEOUT)
                 except Exception:
                     pass
             return 124, "helper timed out"
@@ -129,10 +134,52 @@ async def _run_helper(args: list[str], timeout: float = 70.0) -> tuple[int, str]
         return 1, str(exc)
 
 
+def _needs_download(metadata: dict) -> bool:
+    """True when the model file is (or may be) still to be downloaded.
+
+    Known from the model file: ``model_path`` in the metadata, else ``file``
+    inside the metadata's own directory. When neither names a file, a declared
+    ``partial_path`` is the evidence (a download is under way while it exists).
+    With nothing declared at all the answer cannot be known, and the safe
+    reading is "may download": cutting a real first download at 70 s is the
+    failure this job exists to avoid.
+    """
+    model = metadata.get("model_path")
+    if not isinstance(model, str) and isinstance(metadata.get("file"), str):
+        model = str(METADATA_PATH.parent / metadata["file"])
+    try:
+        if isinstance(model, str):
+            return not Path(model).exists()
+        partial = metadata.get("partial_path")
+        if isinstance(partial, str):
+            return Path(partial).exists()
+        return True
+    except Exception:
+        return True
+
+
 async def _start_job(job: dict, store) -> None:
+    """Record the outcome of the start on the job, whatever happens to it.
+
+    A BaseException (CancelledError on shutdown) must still leave a failed
+    result, or GET would read None and every poll would 500.
+    """
+    try:
+        await _start_job_inner(job, store)
+    except BaseException as exc:
+        if job.get("result") is None:
+            msg = str(exc) or type(exc).__name__
+            job["result"] = {"ok": False, "error": msg, "details": msg}
+        if not isinstance(exc, Exception):
+            raise
+
+
+async def _start_job_inner(job: dict, store) -> None:
     """Run `taos-llm start` to completion and record the outcome on the job."""
     try:
-        first_start = bool(_read_metadata().get("licence"))
+        # Only a start that may still download the model gets the long cap; a
+        # hung later start must not hold the switch for 20 minutes.
+        first_start = _needs_download(_read_metadata())
         rc, out = await _run_helper(
             ["start"], timeout=FIRST_START_TIMEOUT if first_start else START_TIMEOUT
         )
@@ -158,6 +205,16 @@ async def _start_job(job: dict, store) -> None:
         job["result"] = {"ok": False, "error": str(exc), "details": str(exc)}
 
 
+def _size_bytes(metadata: dict) -> int | None:
+    """size_bytes as a positive int (floats accepted), else None."""
+    v = metadata.get("size_bytes")
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    return int(v) if v > 0 else None
+
+
 def _download_progress(metadata: dict) -> int | None:
     """Percent downloaded, or None when it cannot be known.
 
@@ -165,7 +222,7 @@ def _download_progress(metadata: dict) -> int | None:
     helper downloads into) and the controller to be able to read that path.
     """
     try:
-        total = int(metadata.get("size_bytes") or 0)
+        total = _size_bytes(metadata) or 0
         partial = metadata.get("partial_path")
         if total <= 0 or not isinstance(partial, str):
             return None
@@ -182,10 +239,7 @@ def _job_state(job: dict | None, metadata: dict | None = None) -> str:
     metadata = metadata if metadata is not None else _read_metadata()
     if _download_progress(metadata) is not None:
         return "downloading"
-    model_path = metadata.get("model_path")
-    if isinstance(model_path, str) and Path(model_path).exists():
-        return "starting"
-    return "downloading" if metadata.get("licence") else "starting"
+    return "downloading" if _needs_download(metadata) else "starting"
 
 
 async def _get_status() -> dict:
@@ -237,13 +291,16 @@ async def get_offline_model(request: Request):
     state = _job_state(job, metadata)
     start_error = None
     if state == "failed":
-        res = job["result"]
-        start_error = {"message": PLAIN_START_ERROR, "details": res["details"]}
+        res = job["result"] or {}
+        start_error = {
+            "message": PLAIN_START_ERROR,
+            "details": res.get("details") or res.get("error") or "",
+        }
 
     return {
         "state": state,
         "progress": _download_progress(metadata) if state == "downloading" else None,
-        "size_bytes": metadata.get("size_bytes") if isinstance(metadata.get("size_bytes"), int) else None,
+        "size_bytes": _size_bytes(metadata),
         "start_error": start_error,
         "available": True,
         "enabled": enabled,

@@ -123,7 +123,7 @@ export function OfflineModelPanel() {
       if (!res.ok || body?.accepted !== true) {
         setError({
           message: PLAIN_ERROR,
-          details: body?.error || body?.detail || `Could not record acceptance (${res.status})`,
+          details: body?.details || body?.error || body?.detail || `Could not record acceptance (${res.status})`,
         });
         return;
       }
@@ -291,7 +291,7 @@ export function OfflineModelPanel() {
         </Card>
       )}
       {/* While a start job runs the progress block above says what is happening. */}
-      {!starting && !downloading && (
+      {!starting && (
         <p className="text-xs text-shell-text-tertiary mt-3">
           {data.running ? "Running and healthy." : "Stopped."}
         </p>
