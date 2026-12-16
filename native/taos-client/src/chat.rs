@@ -1654,9 +1654,13 @@ mod tests {
     }
 
     fn test_pki(ca_name: &str) -> TestPki {
+        test_pki_for(ca_name, rcgen::SanType::IpAddress("127.0.0.1".parse().unwrap()))
+    }
+
+    /// Like [`test_pki`], but the server certificate is issued only for `san`.
+    fn test_pki_for(ca_name: &str, san: rcgen::SanType) -> TestPki {
         use rcgen::{
             BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair,
-            SanType,
         };
         let ca_key = KeyPair::generate().unwrap();
         let mut ca_params = CertificateParams::default();
@@ -1668,7 +1672,7 @@ mod tests {
         let ca = ca_params.self_signed(&ca_key).unwrap();
         let server_key = KeyPair::generate().unwrap();
         let mut params = CertificateParams::default();
-        params.subject_alt_names = vec![SanType::IpAddress("127.0.0.1".parse().unwrap())];
+        params.subject_alt_names = vec![san];
         let server = params.signed_by(&server_key, &ca, &ca_key).unwrap();
         TestPki {
             ca_der: ca.der().clone(),
@@ -1782,6 +1786,56 @@ mod tests {
             .unwrap();
         assert!(!completed, "the TLS handshake must not complete");
         assert_eq!(frames, 0, "no frame reaches a server that failed verification");
+    }
+
+    #[tokio::test]
+    async fn a_certificate_for_another_name_is_an_error_the_caller_sees() {
+        // Signed by the CA the client trusts, but issued only for another name.
+        let pki = test_pki_for(
+            "trusted CA",
+            rcgen::SanType::DnsName("other.example".try_into().unwrap()),
+        );
+        let trust = client_trusting(&pki);
+        let acceptor = tls_acceptor(pki);
+        let (addr, listener) = fake_server().await;
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            match acceptor.accept(tcp).await {
+                // The handshake must not complete; whatever was sent is counted.
+                Ok(mut tls) => {
+                    let mut got = Vec::new();
+                    let _ = tls.read_to_end(&mut got).await;
+                    (true, got.len())
+                }
+                Err(_) => (false, 0),
+            }
+        });
+        let client = signed_in_client(&format!("https://127.0.0.1:{}", addr.port())).await;
+        let (tx, mut rx) = mpsc::channel(8);
+        let task = tokio::spawn(run_socket(
+            client,
+            hub_for("https://127.0.0.1:tls-name"),
+            SseOptions::default(),
+            tx,
+            trust,
+        ));
+        let first = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .expect("the caller is told about the failure");
+        match first {
+            Err(Error::Protocol(m)) => assert!(m.contains("certificate"), "{m}"),
+            other => panic!("expected a certificate error, got {other:?}"),
+        }
+        // Fatal: the task ends and the stream closes, no retry, no downgrade.
+        assert!(rx.recv().await.is_none(), "no retry after a name mismatch");
+        task.await.unwrap();
+        let (completed, frames) = tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!completed, "the TLS handshake must not complete");
+        assert_eq!(frames, 0, "no frame reaches a server whose name did not verify");
     }
 
     #[tokio::test]

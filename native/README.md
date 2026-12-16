@@ -47,6 +47,12 @@ Domains: `client.notifications()`, `.decisions()`, `.files()`, `.models()`,
 updates are in `taos_client::events` (`os_events`, `event_stream`, the
 generic `Client::sse`, and `PollWhileVisible`).
 
+The chat socket follows the controller's scheme: an `http` controller gets
+`ws://`, and an `https` controller gets `wss://` over rustls with the
+`webpki-roots` trust store, the same one the REST calls use. A bad certificate
+(wrong CA, wrong name) is a fatal `Protocol` error with no fallback or
+downgrade to `ws://`, and there is no private-CA support yet.
+
 ### Sessions
 
 * Sign-in is the web UI's cookie path: `POST /auth/login` (JSON) sets
