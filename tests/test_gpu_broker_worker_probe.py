@@ -259,12 +259,12 @@ async def test_baseline_check_ignores_a_sample_older_than_the_stop(tmp_path, mon
         # A reading at the baseline, but taken before the engine stopped.
         worker.frozen_at, worker.frozen_used = time.time() - 1.0, 431
         sw = SwapState(comfy_started=True, baseline_mb=431, dev_uuid=GPU0)
-        note = await _check_baseline(broker, job_id, sw)
+        note = await _check_baseline(broker, job_id, sw, "Image engine")
         assert note is not None and f"worker {WORKER} has not reported its cards" in note, note
         assert "None MiB" not in note
         worker.frozen_at = None
         world.strata = "unloaded"
-        assert await _check_baseline(broker, job_id, sw) is None
+        assert await _check_baseline(broker, job_id, sw, "Image engine") is None
     finally:
         await broker.stop()
 
