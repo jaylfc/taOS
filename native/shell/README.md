@@ -452,10 +452,13 @@ dnd [on|off] | apps` is the same thing from a terminal or an agent.
 
 Tests: `test_toastsettings`, `test_toastmodel`, `test_toastqml` (the real QML), `test_toastmanager` (the surface
 manager), `test_toasts_e2e` (with a real taos-notifyd on a private bus), all offscreen in ctest; and
-`tests/e2e-wayland.sh`, which runs taos-notifyd and taos-toasts under a private headless sway and checks the
-layer-shell traffic (maps for the first toast, unmaps after the last, follows a position change, grows with the
+`tests/e2e-wayland.sh`, which runs taos-notifyd and taos-toasts under a private headless compositor
+(`TOASTS_COMPOSITOR=sway`, or `kwin` for `kwin_wayland --virtual` with software compositing and private KDE
+settings) and checks the layer-shell traffic (maps for the first toast, unmaps after the last, follows a position change, grows with the
 stack, a restart maps the live set). A hidden window never lays out its list, so the manager maps the surface
-one pixel high when toasts wait and lets the stack size it.
+one pixel high when toasts wait and lets the stack size it. KWin answers only the first `set_size` with a configure
+and then shows the surface at the size the client sets (sway configures every change); Qt resizes the window itself,
+so both show the whole stack, and the e2e reads the size shown (the viewport), not the configure.
 
 `toastshot <out.png> [--scene default|reply|critical|grouped] [--size WxH] [--theme id] [--light] [--position p]
 [--wallpaper file]` (a build tool) renders toasts offscreen for design review.
