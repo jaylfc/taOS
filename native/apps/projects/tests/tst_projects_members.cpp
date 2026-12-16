@@ -319,6 +319,24 @@ private Q_SLOTS:
         QVERIFY(!shown(w, u"member-ag-7f3a21"_s));   // prj-taos's members are gone
     }
 
+    void switching_project_while_showing_an_invite_goes_back_to_the_list()
+    {
+        QQuickWindow *w = openPanel(1280, 820);
+        QVERIFY2(w, "the Members button did not open the Members panel");
+        QQuickItem *invite = nullptr;
+        QVERIFY(waitFor([&] { invite = shown(w, u"inviteAgentButton"_s); return invite != nullptr; }));
+        clickItem(w, invite);
+        clickItem(w, steady(w, u"mintInvite"_s));
+        QVERIFY(waitFor([&] { return shown(w, u"invitePin"_s) != nullptr; }));
+        QObject *board = w->findChild<QObject *>(u"engine"_s);
+        QMetaObject::invokeMethod(board, "selectProject", Q_ARG(QString, u"prj-site"_s));
+        QObject *panel = objNamed(w, u"membersPanel"_s);
+        QVERIFY2(waitFor([&] { return panel->property("view").toString() == u"list"_s; }),
+                 qPrintable(u"view stayed "_s + panel->property("view").toString()));
+        QVERIFY(!shown(w, u"invitePin"_s));
+        QVERIFY(!shown(w, u"inviteLink"_s));   // no blank result fields left behind
+    }
+
     void mint_answering_after_close_never_lands()
     {
         QQuickWindow *w = openPanel(1280, 820);

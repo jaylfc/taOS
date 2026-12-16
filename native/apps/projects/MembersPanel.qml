@@ -38,7 +38,8 @@ C.Popup {
         objectName: "membersEngine"
         projectId: root.projectId
         onMintedChanged: if (root.visible && Object.keys(minted).length > 0) root.view = "minted"
-        onProjectIdChanged: if (root.visible) refresh()   // the board moved to another project under the open panel
+        // the board moved to another project under the open panel: its list, never the old project's form or invite
+        onProjectIdChanged: if (root.visible) { root.view = "list"; refresh() }
     }
 
     contentItem: ColumnLayout {
