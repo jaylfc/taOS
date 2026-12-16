@@ -90,12 +90,16 @@ def _assign_ids(rows: list[dict], slots: list[dict], vendor: str) -> None:
     joinable = bool(rows) and len(set(pcis)) == len(pcis) and all(p in by_pci for p in pcis)
     # Without the PCI join, position is only trustworthy when the probe saw
     # exactly the cards the profile lists; otherwise a skipped row would shift
-    # every later card's memory onto its neighbour's name. Such rows keep a
-    # name but are sent unmeasured, so admission reads them as unknown.
+    # every later card's memory, and its uuid, onto a neighbour's name. Such
+    # rows get a name no lease can use and no uuid, and are sent unmeasured.
     positional = len(rows) == len(mine)
     for pos, row in enumerate(rows):
         if joinable:
             row["id"] = by_pci[row["pci"]]
+            continue
+        if mine and not positional:
+            row.update(id=f"unmatched-{vendor}-{row['index']}", uuid=None,
+                       measured=False, used_mb=None, free_mb=None)
             continue
         if pos < len(mine):
             row["id"] = mine[pos]["resource"]
@@ -104,8 +108,6 @@ def _assign_ids(rows: list[dict], slots: list[dict], vendor: str) -> None:
             # that is never in the worker's resources, so it is never leased.
             klass = _RESOURCE_CLASS.get(vendor, (f"gpu-{vendor}", ""))[0]
             row["id"] = f"{klass}-{row['index']}"
-        if mine and not positional:
-            row.update(measured=False, used_mb=None, free_mb=None)
 
 
 def _row(vendor: str, index: int, name: str, total, used, *, uuid=None, pci="") -> dict:
@@ -177,7 +179,9 @@ def probe_gpu_devices(hardware: dict | None) -> list[dict] | None:
 
 def gpu_devices_snapshot(hardware: dict | None) -> dict | None:
     """``{"devices": [...], "sampled_at": <unix ts>}`` or None (no probe)."""
+    # Dated at the start: a slow probe must not make its reading look younger.
+    sampled_at = time.time()
     devices = probe_gpu_devices(hardware)
     if devices is None:
         return None
-    return {"devices": devices, "sampled_at": time.time()}
+    return {"devices": devices, "sampled_at": sampled_at}

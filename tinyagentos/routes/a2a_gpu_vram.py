@@ -72,6 +72,10 @@ async def vram_for_node(request: Request, node: str, worker, resource: str = "",
             if device is None:
                 # The worker reports its cards and none is this resource: unknown.
                 return None, None, None
+            if device["free_mb"] is None:
+                # Unmeasured or stale: no figure at all, so admission answers
+                # "admitted unverified" instead of using the card's size as room.
+                return None, None, device
             return device["free_mb"], device.get("total_mb"), device
         return getattr(worker, "free_vram_mb", None), worker_capacity_mb(worker), None
 

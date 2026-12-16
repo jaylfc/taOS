@@ -100,11 +100,15 @@ def apply_vram_report(worker, free_vram_mb, used_vram_mb, vram_sampled_age_ms) -
 def apply_device_report(worker, devices: list[dict] | None, age_ms: int | None) -> None:
     """Store a heartbeat's per-card rows, dated on the controller's clock.
 
-    A heartbeat without the list leaves the previous one in place; its sample
-    time keeps aging, so it reads as unknown once past the bound.
+    A heartbeat with no usable rows (none sent, an empty list, or every row
+    invalid) from a worker that reported cards before leaves the list in
+    place undated, so every card reads as unknown at once, never as its last
+    value. A worker that never sent rows keeps its single figure.
     """
     rows = clean_device_rows(devices) if devices else []
     if not rows:
+        if getattr(worker, "gpu_devices", None):
+            worker.gpu_devices_sampled_at = None
         return
     worker.gpu_devices = rows
     worker.gpu_devices_sampled_at = time.time() - max(0, age_ms or 0) / 1000.0
@@ -210,6 +214,7 @@ def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | N
         held = sum(
             lease.required_vram_mb for lease in leases
             if lease.resource_id.partition(":")[2] == resource and lease.granted_at > sampled
+            and lease.expires_at > now
         )
         free = device["free_mb"] - held
         if required_mb > free:
