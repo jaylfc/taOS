@@ -8,6 +8,8 @@ exactly as a plain ``httpx.AsyncClient``.
 """
 from __future__ import annotations
 
+from urllib.parse import unquote
+
 import httpx
 
 from tinyagentos.cluster.link_frames import SCHEME
@@ -55,7 +57,7 @@ class WorkerLinkTransport(httpx.AsyncBaseTransport):
         timeouts = request.extensions.get("timeout") or {}
         connect = timeouts.get("connect")
         read = timeouts.get("read")
-        host = request.url.host
+        host = unquote(request.url.host)  # URL parsing percent-encodes e.g. a space in a worker name
         link = await registry.wait_for(host, DEFAULT_CONNECT_S if connect is None else connect)
         if link is None:
             raise WorkerUnreachable(host)

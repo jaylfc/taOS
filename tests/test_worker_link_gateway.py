@@ -87,3 +87,26 @@ async def test_adapters_keep_the_worker_named_error_type(kind, call):
     with pytest.raises(WorkerUnreachable) as exc:
         await asyncio.wait_for(call(adapter), 5.0)
     assert exc.value.worker == "w7"
+
+
+@pytest.mark.asyncio
+async def test_a_worker_name_with_a_space_is_reachable_by_worker_url(tmp_path):
+    """URL parsing percent-encodes a space in the host; the transport must
+    still find the worker the name in ``worker_url`` was built from."""
+    from tinyagentos.cluster.link_frames import worker_url
+    from tinyagentos.cluster.worker_link_transport import make_http_client
+    from tinyagentos.worker.link import LinkResponse, WorkerLink
+    app, registry = make_controller(make_identity()[0], {"Living Room PC": KEY})
+
+    async def handler(req):
+        return LinkResponse(200, {}, b"found")
+
+    link = WorkerLink("http://controller.test", "Living Room PC", KEY, tmp_path, handler=handler,
+                      connect=Bridge(app), sleep=sleeper([], block_after=0), jitter=lambda: 0.0)
+    task = asyncio.create_task(link.run())
+    assert await registry.wait_for("Living Room PC", 1.0) is not None
+    async with make_http_client(timeout=__import__("httpx").Timeout(5.0, connect=0.2)) as c:
+        r = await asyncio.wait_for(c.get(worker_url("Living Room PC", "svc-x", "/ping")), 2.0)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert r.content == b"found"
