@@ -273,7 +273,7 @@ async def _acceptances(app):
 
 @pytest.mark.asyncio
 async def test_accept_refuses_non_owner_with_owner_control(client, app, tmp_path, monkeypatch):
-    helper = await _make_licensed(app, tmp_path, monkeypatch)
+    await _make_licensed(app, tmp_path, monkeypatch)
     mc = await _member_client(app)
     try:
         with patch(
