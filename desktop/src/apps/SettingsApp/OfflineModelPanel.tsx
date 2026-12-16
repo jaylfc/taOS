@@ -16,6 +16,33 @@ interface OfflineModelData {
   sha256?: string;
   licence_note: string;
   performance_note: string;
+  /** Background start job: idle, starting, downloading or failed. */
+  state?: "idle" | "starting" | "downloading" | "failed";
+  /** Percent downloaded, or null/absent when unknown (indeterminate). */
+  progress?: number | null;
+  size_bytes?: number | null;
+  start_error?: { message: string; details: string } | null;
+}
+
+/** How often the panel re-reads status while a start is running. */
+export const POLL_MS = 1500;
+
+const PLAIN_ERROR =
+  "taOS could not finish setting up the model. Try again, or open Settings > Updates to repair.";
+
+interface PanelError {
+  message: string;
+  details?: string;
+}
+
+function formatSize(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return "";
+  const gb = bytes / 1e9;
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+}
+
+function isPending(state?: string): boolean {
+  return state === "starting" || state === "downloading";
 }
 
 /** Settings -> Offline model (LFM3 1.7B on-device).
@@ -27,33 +54,58 @@ interface OfflineModelData {
 export function OfflineModelPanel() {
   const [data, setData] = useState<OfflineModelData | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<PanelError | null>(null);
+  // True while our own PUT is in flight (the helper may be downloading).
+  const [pending, setPending] = useState(false);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    // StrictMode runs mount, cleanup, mount: the cleanup below sets this false,
+    // so the effect must set it true again or the panel never leaves "Loading...".
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const load = async (): Promise<OfflineModelData | null> => {
+    try {
+      const res = await fetch("/api/system/offline-model", {
+        credentials: "include",
+      });
+      const body = await res.json().catch(() => null);
+      if (!mounted.current) return null;
+      if (
+        !res.ok ||
+        !body ||
+        typeof body.available !== "boolean" ||
+        typeof body.enabled !== "boolean"
+      ) {
+        setError({ message: "Could not load offline model status." });
+        return null;
+      }
+      setData(body as OfflineModelData);
+      if (body.state === "failed" && body.start_error) {
+        setError({ message: PLAIN_ERROR, details: body.start_error.details });
+      }
+      return body as OfflineModelData;
+    } catch {
+      if (mounted.current) setError({ message: "Could not reach taOS." });
+      return null;
+    }
+  };
 
   useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch("/api/system/offline-model", {
-          credentials: "include",
-        });
-        const body = await res.json().catch(() => null);
-        if (!mounted.current) return;
-        if (
-          !res.ok ||
-          !body ||
-          typeof body.available !== "boolean" ||
-          typeof body.enabled !== "boolean"
-        ) {
-          setError("Could not load offline model status.");
-          return;
-        }
-        setData(body as OfflineModelData);
-      } catch {
-        if (mounted.current) setError("Could not reach taOS.");
-      }
-    })();
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const serverPending = isPending(data?.state);
+  useEffect(() => {
+    if (!serverPending) return;
+    const id = setInterval(async () => {
+      await load();
+    }, POLL_MS);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverPending]);
 
   const accept = async () => {
     if (busy || !data) return;
@@ -69,20 +121,24 @@ export function OfflineModelPanel() {
       const body = await res.json().catch(() => null);
       if (!mounted.current) return;
       if (!res.ok || body?.accepted !== true) {
-        setError(body?.error || body?.detail || `Could not record acceptance (${res.status})`);
+        setError({
+          message: PLAIN_ERROR,
+          details: body?.error || body?.detail || `Could not record acceptance (${res.status})`,
+        });
         return;
       }
       setData({ ...data, licence_accepted: true });
     } catch {
-      if (mounted.current) setError("Could not reach taOS.");
+      if (mounted.current) setError({ message: "Could not reach taOS." });
     } finally {
       if (mounted.current) setBusy(false);
     }
   };
 
   const toggle = async (next: boolean) => {
-    if (busy) return;
+    if (busy || pending) return;
     setBusy(true);
+    setPending(next);
     setError(null);
     try {
       const res = await fetch("/api/system/offline-model", withCsrf({
@@ -94,16 +150,28 @@ export function OfflineModelPanel() {
       const body = await res.json().catch(() => null);
       if (!mounted.current) return;
       if (!res.ok || typeof body?.status !== "string") {
-        setError(body?.error || body?.detail || `Failed to save (${res.status})`);
+        setError({
+          message: PLAIN_ERROR,
+          details: body?.details || body?.error || body?.detail || `Failed to save (${res.status})`,
+        });
+        return;
+      }
+      if (res.status === 202 || body.status === "starting") {
+        // The controller keeps the start running; poll for progress.
+        if (data) setData({ ...data, state: "starting" });
         return;
       }
       if (data) {
         setData({ ...data, enabled: body.enabled ?? next });
       }
+      if (next) await load();
     } catch {
-      if (mounted.current) setError("Could not reach taOS.");
+      if (mounted.current) setError({ message: "Could not reach taOS." });
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+        setPending(false);
+      }
     }
   };
 
@@ -129,14 +197,26 @@ export function OfflineModelPanel() {
 
   // Block the switch whenever a licensed model has not been explicitly accepted.
   const needsLicence = !!data.licence && data.licence_accepted !== true;
+  const starting = pending || isPending(data.state);
+  const downloading = data.state === "downloading" || (pending && !!data.licence);
+  const progress = typeof data.progress === "number" ? data.progress : null;
+  const size = formatSize(data.size_bytes);
 
   return (
     <section aria-label="Offline model settings">
       <h2 className="text-lg font-semibold mb-2">Offline model</h2>
       {error && (
-        <p role="alert" className="mb-3 text-xs text-amber-400 flex items-center gap-1.5">
-          <AlertCircle size={12} /> {error}
-        </p>
+        <div role="alert" className="mb-3 text-xs text-warning-text">
+          <p className="flex items-center gap-1.5">
+            <AlertCircle size={12} /> {error.message}
+          </p>
+          {error.details && (
+            <details className="mt-1 ml-[18px]">
+              <summary className="cursor-pointer">Details</summary>
+              <pre className="mt-1 whitespace-pre-wrap break-words font-mono">{error.details}</pre>
+            </details>
+          )}
+        </div>
       )}
       <Card className="p-4 flex items-center justify-between gap-3">
         <div className="flex-1 min-w-0">
@@ -144,7 +224,7 @@ export function OfflineModelPanel() {
             Offline model
           </Label>
           <p className="text-xs text-shell-text-tertiary mt-0.5">
-            {data.model} -- runs on this device, no network.
+            {data.model}, runs on this device with no network.
           </p>
           {data.licence_note && (
             <p className="text-xs text-shell-text-tertiary mt-1">
@@ -161,10 +241,38 @@ export function OfflineModelPanel() {
           id="offline-model"
           checked={data.enabled}
           onCheckedChange={(v) => toggle(v)}
-          disabled={busy || needsLicence}
+          disabled={busy || starting || needsLicence}
           aria-label={`Offline model ${data.running ? "running" : "stopped"}`}
         />
       </Card>
+      {starting && (
+        <div role="status" className="mt-3 text-xs text-shell-text-secondary">
+          <p>
+            {downloading
+              ? progress !== null
+                ? `Downloading the model... ${progress}%`
+                : `Downloading the model${size ? ` (about ${size})` : ""}...`
+              : "Starting the model..."}
+          </p>
+          <div
+            role="progressbar"
+            aria-label="Model download progress"
+            {...(progress !== null
+              ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": progress }
+              : {})}
+            className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10"
+          >
+            <div
+              className={
+                progress !== null
+                  ? "h-full rounded-full bg-accent transition-all"
+                  : "h-full w-1/3 rounded-full bg-accent animate-pulse"
+              }
+              style={progress !== null ? { width: `${progress}%` } : undefined}
+            />
+          </div>
+        </div>
+      )}
       {needsLicence && (
         <Card className="p-4 mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex-1 min-w-0">

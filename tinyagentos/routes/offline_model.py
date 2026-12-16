@@ -18,6 +18,24 @@ PREF_NAMESPACE = "offline_model"
 # The helper's own rule for --by; refusing here means a bad name never reaches it.
 ACCOUNT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
+# `taos-llm start` normally returns in well under a minute. The FIRST start after
+# a licence is accepted also fetches the model file (about 1 GB), which can take
+# many minutes, so a start runs as a background job owned by the controller, not
+# by the PUT request: the request returns quickly with a "starting" state and
+# the panel polls GET for progress. FIRST_START_TIMEOUT is only the safety cap
+# on that job (20 minutes covers 1 GB at about 1 Mbit/s); on expiry the helper
+# is terminated and reaped so nothing is orphaned. PUT_WAIT is how long a PUT
+# waits for a quick start (the common, already-downloaded case) before it
+# answers 202. All are module constants so tests patch them instead of waiting.
+START_TIMEOUT = 70.0
+FIRST_START_TIMEOUT = 1200.0
+PUT_WAIT = 3.0
+# Shown for any failed start; the helper's own text goes in "details".
+PLAIN_START_ERROR = (
+    "taOS could not finish setting up the model. Try again, or open "
+    "Settings > Updates to repair."
+)
+
 router = APIRouter()
 
 
@@ -89,14 +107,85 @@ async def _run_helper(args: list[str], timeout: float = 70.0) -> tuple[int, str]
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            # wait_for only cancels our wait: the child keeps running as an
+            # orphan (and would go on downloading). SIGTERM it (sudo relays
+            # it to the helper) and reap it so nothing outlives the request.
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=5.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            return 124, "helper timed out"
         return proc.returncode or 0, (out or b"").decode(errors="replace").strip()
     except FileNotFoundError:
         return 127, "helper not found"
-    except asyncio.TimeoutError:
-        return 124, "helper timed out"
     except Exception as exc:
         return 1, str(exc)
+
+
+async def _start_job(job: dict, store) -> None:
+    """Run `taos-llm start` to completion and record the outcome on the job."""
+    try:
+        first_start = bool(_read_metadata().get("licence"))
+        rc, out = await _run_helper(
+            ["start"], timeout=FIRST_START_TIMEOUT if first_start else START_TIMEOUT
+        )
+        if rc != 0:
+            logger.error("offline model start failed (rc=%s): %s", rc, out)
+            # rc 1 is the helper's own message; anything else is generic.
+            text = out if rc == 1 and out else "failed to start offline model"
+            job["result"] = {"ok": False, "error": text, "details": out or text}
+            return
+        try:
+            status = json.loads(out)
+        except Exception:
+            status = {}
+        await store.save_preference("user", PREF_NAMESPACE, {"enabled": True})
+        job["result"] = {"ok": True, "body": {
+            "status": "enabled",
+            "running": status.get("running", True),
+            "healthy": status.get("healthy", False),
+            "model": status.get("model", "LFM3 1.7B"),
+        }}
+    except Exception as exc:  # never let the job die silently
+        logger.exception("offline model start job crashed")
+        job["result"] = {"ok": False, "error": str(exc), "details": str(exc)}
+
+
+def _download_progress(metadata: dict) -> int | None:
+    """Percent downloaded, or None when it cannot be known.
+
+    Needs the metadata to carry ``size_bytes`` and ``partial_path`` (the file the
+    helper downloads into) and the controller to be able to read that path.
+    """
+    try:
+        total = int(metadata.get("size_bytes") or 0)
+        partial = metadata.get("partial_path")
+        if total <= 0 or not isinstance(partial, str):
+            return None
+        return max(0, min(99, int(Path(partial).stat().st_size * 100 / total)))
+    except Exception:
+        return None
+
+
+def _job_state(job: dict | None, metadata: dict | None = None) -> str:
+    if job is None:
+        return "idle"
+    if job["task"].done():
+        return "idle" if (job["result"] or {}).get("ok") else "failed"
+    metadata = metadata if metadata is not None else _read_metadata()
+    if _download_progress(metadata) is not None:
+        return "downloading"
+    model_path = metadata.get("model_path")
+    if isinstance(model_path, str) and Path(model_path).exists():
+        return "starting"
+    return "downloading" if metadata.get("licence") else "starting"
 
 
 async def _get_status() -> dict:
@@ -144,7 +233,18 @@ async def get_offline_model(request: Request):
     model_name = metadata.get("name", "LFM3 1.7B")
     display_name = f"{model_name} (on this phone, offline)"
 
+    job = getattr(request.app.state, "offline_start", None)
+    state = _job_state(job, metadata)
+    start_error = None
+    if state == "failed":
+        res = job["result"]
+        start_error = {"message": PLAIN_START_ERROR, "details": res["details"]}
+
     return {
+        "state": state,
+        "progress": _download_progress(metadata) if state == "downloading" else None,
+        "size_bytes": metadata.get("size_bytes") if isinstance(metadata.get("size_bytes"), int) else None,
+        "start_error": start_error,
         "available": True,
         "enabled": enabled,
         "running": status.get("running", False),
@@ -175,25 +275,25 @@ async def set_offline_model(request: Request):
         return JSONResponse({"error": "settings store unavailable"}, status_code=503)
 
     if enabled:
-        rc, out = await _run_helper(["start"], timeout=70.0)
-        if rc != 0:
-            if rc == 1:
-                # The helper's own message tells the admin what went wrong.
-                return JSONResponse({"error": out or "failed to start offline model"}, status_code=502)
-            logger.error("offline model start failed (rc=%s): %s", rc, out)
-            return JSONResponse({"error": "failed to start offline model"}, status_code=502)
-        try:
-            status = json.loads(out)
-        except Exception:
-            status = {}
-        await store.save_preference("user", PREF_NAMESPACE, {"enabled": True})
-        return {
-            "status": "enabled",
-            "running": status.get("running", True),
-            "healthy": status.get("healthy", False),
-            "model": status.get("model", "LFM3 1.7B"),
-        }
+        job = getattr(request.app.state, "offline_start", None)
+        if job is None or job["task"].done():
+            job = {"task": None, "result": None}
+            job["task"] = asyncio.create_task(_start_job(job, store))
+            request.app.state.offline_start = job
+        # asyncio.wait never cancels the task, so the job outlives this request.
+        await asyncio.wait({job["task"]}, timeout=PUT_WAIT)
+        if not job["task"].done():
+            return JSONResponse({"status": "starting", "state": _job_state(job)}, status_code=202)
+        res = job["result"]
+        if not res["ok"]:
+            return JSONResponse(
+                {"error": res["error"], "details": res["details"]}, status_code=502
+            )
+        return res["body"]
     else:
+        job = getattr(request.app.state, "offline_start", None)
+        if job is not None and not job["task"].done():
+            return JSONResponse({"error": "the model is still starting"}, status_code=409)
         rc, out = await _run_helper(["stop"], timeout=30.0)
         if rc != 0:
             logger.error("offline model stop failed (rc=%s): %s", rc, out)

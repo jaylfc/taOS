@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { OfflineModelPanel } from "./OfflineModelPanel";
 
 function json(obj: unknown, status = 200) {
@@ -185,5 +186,83 @@ describe("OfflineModelPanel", () => {
     expect(
       screen.getByLabelText(/Offline model/, { selector: "button" }),
     ).toBeDisabled();
+  });
+
+  const PLAIN =
+    "taOS could not finish setting up the model. Try again, or open Settings > Updates to repair.";
+
+  it("shows a pending state with progress and a disabled switch while the PUT is in flight", async () => {
+    let release: (r: Response) => void = () => {};
+    vi.spyOn(globalThis, "fetch").mockImplementation((_u, init) =>
+      init?.method === "PUT"
+        ? new Promise<Response>((r) => { release = r; })
+        : Promise.resolve(json({ ...licensed(true), size_bytes: 1_000_000_000 })),
+    );
+    render(<OfflineModelPanel />);
+    const sw = await screen.findByLabelText(/Offline model/, { selector: "button" });
+    fireEvent.click(sw);
+    expect(await screen.findByText(/Downloading the model \(about 1\.0 GB\)\.\.\./)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+    expect(sw).toBeDisabled();
+    release(json({ status: "enabled", enabled: true }));
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
+    await waitFor(() => expect(sw).not.toBeDisabled());
+  });
+
+  it("polls a background start and shows the percentage", async () => {
+    let polls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation((_u, init) => {
+      if (init?.method === "PUT")
+        return Promise.resolve(json({ status: "starting", state: "downloading" }, 202));
+      polls += 1;
+      return Promise.resolve(
+        json(polls < 2
+          ? licensed(true)
+          : { ...licensed(true), state: "downloading", progress: 42 }),
+      );
+    });
+    render(<OfflineModelPanel />);
+    fireEvent.click(await screen.findByLabelText(/Offline model/, { selector: "button" }));
+    expect(await screen.findByText("Downloading the model... 42%", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+    expect(
+      screen.getByLabelText(/Offline model/, { selector: "button" }),
+    ).toBeDisabled();
+  });
+
+  it("shows a plain error with the raw helper text collapsed under Details", async () => {
+    const raw = "sudo refused the licence helper: sudo: a password is required";
+    vi.spyOn(globalThis, "fetch").mockImplementation((_u, init) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? json({ error: raw }, 502)
+          : json(licensed(false)),
+      ),
+    );
+    render(<OfflineModelPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept licence" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(PLAIN)).toBeVisible();
+    expect(within(alert).getByText(raw)).not.toBeVisible();
+    const details = alert.querySelector("details")!;
+    expect(details.open).toBe(false);
+    fireEvent.click(within(alert).getByText("Details"));
+    expect(details.open).toBe(true);
+    expect(within(alert).getByText(raw)).toBeVisible();
+  });
+
+  it("finishes loading inside React.StrictMode", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(licensed(true)));
+    render(<StrictMode><OfflineModelPanel /></StrictMode>);
+    expect(
+      await screen.findByLabelText(/Offline model/, { selector: "button" }),
+    ).toBeInTheDocument();
+  });
+
+  it("describes the model without a double-dash", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(licensed(true)));
+    render(<OfflineModelPanel />);
+    await screen.findByLabelText(/Offline model/, { selector: "button" });
+    expect(document.body.textContent).not.toMatch(/ -- /);
   });
 });

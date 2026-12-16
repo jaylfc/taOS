@@ -186,6 +186,138 @@ async def test_start_other_non_zero_is_502(client, app, tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Background start: the first start (model download) outlives the PUT
+# ---------------------------------------------------------------------------
+
+def _gated_proc(release, out: bytes, returncode: int = 0) -> MagicMock:
+    async def communicate():
+        await release.wait()
+        return out, b""
+
+    proc = MagicMock()
+    proc.returncode = returncode
+    proc.communicate = communicate
+    proc.terminate = MagicMock()
+    proc.kill = MagicMock()
+    proc.wait = AsyncMock(return_value=0)
+    return proc
+
+
+def _dispatch(start_proc):
+    """Route `start` to the gated proc and every other helper call to a fast one."""
+    calls = []
+
+    async def fake(*args, **kw):
+        calls.append(tuple(str(a) for a in args))
+        if "start" in args:
+            return start_proc
+        return _fake_proc(0, b'{"running": false, "healthy": false, "model": ""}')
+
+    fake.calls = calls
+    return fake
+
+
+async def _settle(client, want_not="downloading"):
+    import asyncio
+    for _ in range(100):
+        data = (await client.get("/api/system/offline-model")).json()
+        if data["state"] != want_not:
+            return data
+        await asyncio.sleep(0.02)
+    raise AssertionError("job never finished")
+
+
+@pytest.mark.asyncio
+async def test_slow_start_is_tracked_across_requests_and_reports_progress(client, app, tmp_path, monkeypatch):
+    import asyncio
+    _, metadata = await _make_available(app, tmp_path, monkeypatch)
+    partial = tmp_path / "model.gguf.part"
+    partial.write_bytes(b"x" * 250)
+    metadata.write_text(
+        '{"name": "LFM3 1.7B", "licence": "Apache-2.0", "size_bytes": 1000, '
+        f'"partial_path": "{partial}"}}', encoding="utf-8")
+    monkeypatch.setattr(om, "PUT_WAIT", 0.05)
+    release = asyncio.Event()
+    proc = _gated_proc(release, b'{"running": true, "healthy": true, "model": "LFM3 1.7B"}')
+    with patch("tinyagentos.routes.offline_model.asyncio.create_subprocess_exec",
+               side_effect=(fake := _dispatch(proc))):
+        resp = await client.put("/api/system/offline-model", json={"enabled": True})
+        assert resp.status_code == 202, resp.text
+        assert resp.json()["status"] == "starting"
+        data = (await client.get("/api/system/offline-model")).json()
+        assert data["state"] == "downloading"
+        assert data["progress"] == 25
+        assert data["enabled"] is False
+        # a second PUT while one runs does not start another helper
+        resp2 = await client.put("/api/system/offline-model", json={"enabled": True})
+        assert resp2.status_code == 202
+        assert len([c for c in fake.calls if "start" in c]) == 1
+        # stop is refused while starting
+        resp3 = await client.put("/api/system/offline-model", json={"enabled": False})
+        assert resp3.status_code == 409
+        release.set()
+        data = await _settle(client)
+    assert data["state"] == "idle"
+    assert data["enabled"] is True
+    proc.terminate.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_background_start_failure_surfaces_through_get(client, app, tmp_path, monkeypatch):
+    import asyncio
+    await _make_available(app, tmp_path, monkeypatch)
+    monkeypatch.setattr(om, "PUT_WAIT", 0.05)
+    release = asyncio.Event()
+    proc = _gated_proc(release, b"taos-llm: disk full while downloading", returncode=1)
+    with patch("tinyagentos.routes.offline_model.asyncio.create_subprocess_exec",
+               side_effect=_dispatch(proc)):
+        resp = await client.put("/api/system/offline-model", json={"enabled": True})
+        assert resp.status_code == 202
+        release.set()
+        data = await _settle(client)
+    assert data["state"] == "failed"
+    assert data["enabled"] is False
+    assert data["start_error"]["message"] == om.PLAIN_START_ERROR
+    assert data["start_error"]["details"] == "taos-llm: disk full while downloading"
+
+
+@pytest.mark.asyncio
+async def test_progress_is_indeterminate_without_a_readable_partial_file(client, app, tmp_path, monkeypatch):
+    import asyncio
+    await _make_available(app, tmp_path, monkeypatch)
+    monkeypatch.setattr(om, "PUT_WAIT", 0.05)
+    release = asyncio.Event()
+    proc = _gated_proc(release, b"{}")
+    with patch("tinyagentos.routes.offline_model.asyncio.create_subprocess_exec",
+               side_effect=_dispatch(proc)):
+        await client.put("/api/system/offline-model", json={"enabled": True})
+        data = (await client.get("/api/system/offline-model")).json()
+        release.set()
+        await _settle(client)
+    assert data["state"] == "downloading"
+    assert data["progress"] is None
+
+
+@pytest.mark.asyncio
+async def test_job_is_not_cut_by_the_short_cap_and_timeout_terminates(client, app, tmp_path, monkeypatch):
+    import asyncio
+    await _make_available(app, tmp_path, monkeypatch)
+    monkeypatch.setattr(om, "START_TIMEOUT", 0.01)
+    monkeypatch.setattr(om, "FIRST_START_TIMEOUT", 0.2)
+    monkeypatch.setattr(om, "PUT_WAIT", 0.05)
+    release = asyncio.Event()  # never set: the helper hangs
+    proc = _gated_proc(release, b"{}")
+    with patch("tinyagentos.routes.offline_model.asyncio.create_subprocess_exec",
+               side_effect=_dispatch(proc)):
+        await client.put("/api/system/offline-model", json={"enabled": True})
+        await asyncio.sleep(0.1)  # past START_TIMEOUT, inside FIRST_START_TIMEOUT
+        proc.terminate.assert_not_called()
+        data = await _settle(client)
+    assert data["state"] == "failed"
+    proc.terminate.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
 # Auth: signed-in admin session only
 # ---------------------------------------------------------------------------
 
