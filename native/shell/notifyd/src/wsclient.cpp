@@ -105,6 +105,7 @@ void WsClient::open(const QUrl &url, const QList<QPair<QByteArray, QByteArray>> 
     m_headers = headers;
     m_buf.clear();
     m_message.clear();
+    m_messageOp = 0;
     const bool tls = url.scheme() == u"wss"_s;
     if (tls && !QSslSocket::supportsSsl()) {
         fail(u"TLS is not available"_s);
@@ -206,6 +207,8 @@ void WsClient::frames()
         case 0xA: break;                                       // pong
         case 0x8: writeFrame(0x8, f.payload.left(2)); fail(u"the chat socket closed"_s); return;
         case 0x1: case 0x2: case 0x0:
+            // A continuation needs a message to continue; a new one may not start inside another.
+            if ((f.opcode == 0) == (m_messageOp == 0)) { fail(u"the chat socket broke a message"_s); return; }
             if (f.opcode != 0) { m_message = f.payload; m_messageOp = f.opcode; }
             else m_message += f.payload;
             if (m_message.size() > kMaxMessage) { fail(u"the chat socket sent too much"_s); return; }
@@ -213,6 +216,7 @@ void WsClient::frames()
                 if (m_messageOp == 0x1)
                     Q_EMIT textReceived(QString::fromUtf8(m_message));
                 m_message.clear();
+                m_messageOp = 0;
             }
             break;
         default: fail(u"the chat socket sent an unknown frame"_s); return;

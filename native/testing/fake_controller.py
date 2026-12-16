@@ -139,7 +139,7 @@ class H(BaseHTTPRequestHandler):
                 return 401, "Not authenticated"
             csrf = s["csrf"]
         if mutating and (self.headers.get("X-CSRF-Token") != csrf or ck.get("csrf_token") != csrf):
-            return 403, "CSRF token missing or invalid"
+            return 403, "CSRF token missing or invalid", csrf
         return None
 
     def route(self, verb):
@@ -171,7 +171,9 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"error": "not authenticated"}, 401)
         err = self.authed(mutating)
         if err:
-            return self.send_json({"detail": err[1]}, err[0])
+            # Like the controller's CSRF middleware: a refused token comes back with the session's current one.
+            hdrs = [("Set-Cookie", "csrf_token=%s; Path=/; SameSite=strict" % err[2])] if len(err) > 2 else []
+            return self.send_json({"detail": err[1]}, err[0], hdrs)
         getattr(self, "r_" + verb)(path, q)
 
     def do_GET(self):
@@ -207,6 +209,9 @@ class H(BaseHTTPRequestHandler):
                 state["fail"] = [b["fail"]] if b["fail"] else []
             if b.get("expire"):
                 state["sessions"].clear()
+            if b.get("csrf_rotate"):  # every session gets a new CSRF token (the old one is refused)
+                for sess in state["sessions"].values():
+                    sess["csrf"] = secrets.token_hex(8)
             if b.get("drop_sse"):
                 live["drop_epoch"] += 1
             qs = list(state["sse_queues"])

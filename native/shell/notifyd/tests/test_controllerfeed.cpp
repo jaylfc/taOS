@@ -43,10 +43,11 @@ struct Fake
             proc.waitForReadyRead(100);
             out += proc.readAllStandardOutput();
         }
+        static const QByteArray kReady = "LISTENING ";
         const QByteArray line = out.left(out.indexOf('\n')).trimmed();
-        if (!line.startsWith("LISTENING "))
+        if (!line.startsWith(kReady))
             return false;
-        base = u"http://127.0.0.1:"_s + QString::fromLatin1(line.mid(10));
+        base = u"http://127.0.0.1:"_s + QString::fromLatin1(line.mid(kReady.size()));
         return control(u"/__fake/chat"_s, {{u"seed"_s, true}}) && login();
     }
     ~Fake()
@@ -282,6 +283,21 @@ private Q_SLOTS:
         QVERIFY2(again[u"body"_s].toString().contains(u"Could not send your answer"_s), qPrintable(again[u"body"_s].toString()));
         QVERIFY(!r.wasHidden(id, 2));
         QCOMPARE(r.fake.get(u"/api/decisions/dec_t3"_s)[u"status"_s].toString(), u"pending"_s);
+    }
+
+    void a_new_csrf_token_is_taken_and_the_answer_still_goes_through()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_t4"_s}, {u"type"_s, u"approve_deny"_s}}}}));
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"csrf_rotate"_s, true}})); // the session file's token is now stale
+        r.fake.push(notificationFrame(u"tr-8"_s, decisionRow(908, u"dec_t4"_s)));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship the release"_s).isEmpty(), 5000);
+        const quint32 id = quint32(r.find(u"Ship the release"_s)[u"id"_s].toInteger());
+        r.hub.invokeAction(id, u"approve"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(r.fake.get(u"/api/decisions/dec_t4"_s)[u"status"_s].toString(), u"answered"_s, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(r.wasHidden(id, 2), 5000);
     }
 
     void echoes_replays_and_answered_decisions_are_not_shown()

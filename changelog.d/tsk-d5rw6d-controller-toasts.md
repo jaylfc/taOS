@@ -8,3 +8,5 @@
 
 ### Fixed
 - Native desktop: an app can no longer close another app's notification with `CloseNotification`.
+- Native desktop: `taos-notifyd` keeps your session when the controller hands it a new CSRF token. Before, the
+  retry went out without the session cookie and the notification waited for the next attempt.

@@ -2,6 +2,7 @@
 #include "controllerhttp.h"
 
 #include <QJsonDocument>
+#include <QNetworkCookie>
 #include <QNetworkReply>
 #include <QUrl>
 
@@ -23,6 +24,10 @@ QNetworkRequest ControllerHttp::request(const Credentials &c, const QString &pat
         req.setRawHeader("X-CSRF-Token", csrf.toUtf8());
     }
     req.setRawHeader("Cookie", cookie.toUtf8());
+    // The cookies are the session file's, always: Qt's cookie jar would store a re-issued csrf_token and send only
+    // what it holds in place of this header, dropping the session on the replay.
+    req.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     return req;
 }
 
@@ -62,10 +67,10 @@ void ControllerHttp::post(const QString &path, const QByteArray &body, Done done
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status == 403 && !replay) {
-            for (const QByteArray &h : r->rawHeader("Set-Cookie").split('\n')) {
-                if (!h.startsWith("csrf_token="))
+            for (const QNetworkCookie &c : r->header(QNetworkRequest::SetCookieHeader).value<QList<QNetworkCookie>>()) {
+                if (c.name() != "csrf_token")
                     continue;
-                const QString fresh = QString::fromUtf8(h.mid(11).split(';').first());
+                const QString fresh = QString::fromUtf8(c.value());
                 if (!fresh.isEmpty() && fresh != m_csrf) {
                     m_csrf = fresh;
                     post(path, body, done, true);
