@@ -2614,8 +2614,9 @@ so a worker only dials a controller that serves it.
   hex). Signed string: `<ts>.GET.<path>.<sha256("taos-worker-link-upgrade:" + nonce)>`,
   checked by `verify_worker_hmac_headers` (shared with `require_worker_hmac`).
   The signed name must equal `{name}`; a nonce is accepted once within the
-  300 s window (remembered per worker, so one worker cannot crowd out
-  another's). Any failure answers 401 before the socket is accepted.
+  300 s timestamp window (kept for 600 s, twice the window, so clock skew
+  either side is covered; remembered per worker, so one worker cannot crowd
+  out another's). The cache is in memory: a controller restart clears it. Any failure answers 401 before the socket is accepted.
 - **Controller proof inside the session.** First frame from the worker:
   `hello{nonce}`. The controller answers `proof`: `build_pairing_proof` over
   `session_proof_nonce` = HMAC-SHA256(pairing key,
