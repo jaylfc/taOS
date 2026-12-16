@@ -16,7 +16,7 @@ QtObject {
     readonly property color textTertiary: s ? s.textTertiary : "#A0A7B5"
     readonly property color accent: s ? s.accent : "#6EA8FE"
     readonly property color warning: s ? s.warning : "#E2B15B"
-    readonly property color danger: s ? s.danger : "#E0786F"
+    readonly property color danger: s ? s.danger : "#EB7B73"
     readonly property color stroke: s ? s.stroke : "#14FFFFFF"
     // Explicit surfaces and the optional tokens of a theme package; a theme that
     // lacks them gets them derived from ground and text (as before).

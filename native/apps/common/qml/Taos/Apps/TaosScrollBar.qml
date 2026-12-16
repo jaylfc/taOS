@@ -30,6 +30,7 @@ C.ScrollBar {
             PropertyChanges { target: root.contentItem; opacity: root.pressed ? 0.85 : 0.7 }
         }
         transitions: Transition {
+            enabled: !Look.reduceMotion
             NumberAnimation { properties: "opacity"; duration: Look.fast; easing.type: Look.ease }
         }
     }

@@ -7,7 +7,10 @@ app read the same theme, so a theme recolours everything at once, live.
 
 Order of precedence for an id, first match wins:
 
-1. Shipped inside every binary (`graphite`, `graphite-ice`, `graphite-warm`). A third-party theme can never replace these.
+1. Shipped inside every binary (`graphite`, `graphite-ice`, `graphite-mono`, `graphite-warm`). A third-party theme can never replace these.
+   Their dark mode shares one charcoal-slate ramp (ground `#181A1F`, surface `#21242B`, raised `#2A2E37`) whose text,
+   accent and status colours each pass 4.5:1 against it; they differ in accent (`graphite-mono` keeps the monochrome
+   white accent).
 2. `$TAOS_THEME_DIR` (development and tests).
 3. The person's themes: `~/.local/share/taos/themes/<id>/theme.json` (`$XDG_DATA_HOME` is honoured). The greeter does not read these.
 4. System themes: `/usr/share/taos/themes/<id>/theme.json`.

@@ -247,7 +247,7 @@ private slots:
         QCOMPARE(t.accentText().name().toUpper(), QStringLiteral("#111318"));
         QCOMPARE(t.ok().name().toUpper(), QStringLiteral("#62C58E"));
         QCOMPARE(t.warning().name().toUpper(), QStringLiteral("#E2B15B"));
-        QCOMPARE(t.danger().name().toUpper(), QStringLiteral("#E0786F"));
+        QCOMPARE(t.danger().name().toUpper(), QStringLiteral("#EB7B73"));
         QCOMPARE(t.barBackground().alpha(), 184);
         QVERIFY(t.apply(*c.find("graphite"), "dark", false));  // same again: nothing happens
         QCOMPARE(spy.count(), 1);

@@ -49,8 +49,8 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 The person's choice is `~/.config/taos/appearance.json` (`{"theme","mode"}`, mode
 dark, light or auto), changed live from the Appearance section of the Display
 menu or with `taos-theme`; the bar, menus, overview, greeter and native apps
-follow without restarting. Themes: the shipped graphite, graphite-ice and
-graphite-warm, plus any in `~/.local/share/taos/themes` and
+follow without restarting. Themes: the shipped graphite, graphite-ice,
+graphite-mono and graphite-warm, plus any in `~/.local/share/taos/themes` and
 `/usr/share/taos/themes`. Format, validation and the greeter's rules:
 `common/THEMES.md`. `--theme` and `--variant` (or `TAOS_THEME`,
 `TAOS_THEME_VARIANT`) override the file for that process. Colour changes

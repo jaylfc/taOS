@@ -82,7 +82,7 @@ private slots:
         QVERIFY2(o.contains("[csd]\npreferred=server\n"), "foot asks for the compositor's title bar (taos-frame draws the buttons)");
         QVERIFY(!o.contains("preferred=client"));
         QVERIFY(o.contains("\ncolor=ff21242b\n"));          // graphite dark: the surface token
-        QVERIFY(o.contains("\nbutton-close-color=ffe0786f\n"));   // the danger token
+        QVERIFY(o.contains("\nbutton-close-color=ffeb7b73\n"));   // the danger token
         QCOMPARE(run({"set", "graphite-ice", "--mode", "light"}, &o, &e), 0);
         QCOMPARE(run({"export", "foot"}, &o, &e), 0);
         QVERIFY(!o.contains("color=ff21242b"));                // follows the theme and mode

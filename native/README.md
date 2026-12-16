@@ -245,7 +245,8 @@ and `TaskEngine` over `/api/gpu/devices`, `/api/gpu/jobs`, `/api/gpu/stream`
 `/api/gpu/placement`, and `/api/gpu/queue/config`. All lanes, engines, labels,
 and defaults come strictly from the controller API. The shared
 `PlacementEditor` lives in `Taos.Apps 1.0` (`native/apps/common/qml/Taos/Apps/PlacementEditor.qml`)
-for reuse across apps. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
+for reuse across apps, as is the shared smooth `TaosScrollBar` (themed handle,
+eased fade that honours reduced motion) for any list or flickable. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
 to replay bundled sample scenarios without a controller.
 
 ### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
