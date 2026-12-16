@@ -306,7 +306,9 @@ private slots:
         m.setPinned({ QStringLiteral("chromium") });
         m.setWindows({ win(1, "chromium", "Host Chromium") });
         const QVariant tip = m.data(m.index(0), DockModel::TooltipRole);
-        QCOMPARE(tip.toString(), QStringLiteral("Chromium - This computer"));
+        QCOMPARE(tip.toString(), QStringLiteral("Chromium"));
+        const int detail = m.roleNames().key("tooltipDetail", -1);
+        QCOMPARE(m.data(m.index(0), detail).toString(), QStringLiteral("This computer"));
         const QVariant acc = m.data(m.index(0), DockModel::AccessibleRole);
         QVERIFY(acc.toString().contains(QStringLiteral("This computer")));
     }

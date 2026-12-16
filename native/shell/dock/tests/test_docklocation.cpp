@@ -2,7 +2,10 @@
 // Where an app runs, as the dock shows it: real .desktop files scanned by the real controller, through the
 // dock model, into DockItem.qml. The location comes from all four X-taOS keys (the launcher's rule), so an
 // app-group entry without an explicit X-taOS-Location still names its group on hover and carries the G mark.
+// The hover tip is two lines: the app's name, then its location below it, smaller and in the secondary colour.
 #include <QFile>
+#include <QQmlComponent>
+#include <QSignalSpy>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -52,6 +55,27 @@ class DockLocation : public QObject {
     }
     int rowOf(const QString &key) const { return dock->model()->rowForKey(key); }
     QString role(const QString &key, int r) const { return dock->model()->data(dock->model()->index(rowOf(key)), r).toString(); }
+    // A role looked up by its QML name, as the delegates bind it ("tooltipDetail" is the tip's second line).
+    static int roleId(const QAbstractItemModel *m, const QByteArray &name) { return m->roleNames().key(name, -1); }
+    QString tipDetail(const QString &key) const { return role(key, roleId(dock->model(), "tooltipDetail")); }
+    // The visible text lines of a Tip.qml instance, top to bottom.
+    static QList<QQuickItem *> tipLines(QQuickItem *tip) {
+        QList<QQuickItem *> lines;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            if (i->inherits("QQuickText") && i->isVisible() && !i->property("text").toString().isEmpty()) lines << i;
+            for (QQuickItem *c : i->childItems()) walk(c);
+        };
+        walk(tip);
+        std::sort(lines.begin(), lines.end(), [&](QQuickItem *a, QQuickItem *b) { return a->mapToItem(tip, QPointF()).y() < b->mapToItem(tip, QPointF()).y(); });
+        return lines;
+    }
+    // Tip.qml made the way DockManager::showTip makes it: the text (and the location) as initial properties.
+    QQuickItem *makeTip(const QVariantMap &props) {
+        QQmlComponent c(engine, QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/Tip.qml")));
+        QObject *o = c.createWithInitialProperties(props);
+        if (!o) qWarning() << c.errors();
+        return qobject_cast<QQuickItem *>(o);
+    }
     // The live DockItem.qml delegate for a model key.
     QQuickItem *slotFor(const QString &key) {
         QTest::qWait(30);
@@ -108,17 +132,20 @@ private slots:
 
     // An entry with only X-taOS-AppGroup: the tooltip names the group and the corner mark is G.
     void appGroupOnlyEntryNamesItsGroupAndShowsTheGMark() {
-        QCOMPARE(role(QStringLiteral("notes"), DockModel::TooltipRole), QStringLiteral("Notes - office"));
+        QCOMPARE(role(QStringLiteral("notes"), DockModel::TooltipRole), QStringLiteral("Notes"));
+        QCOMPARE(tipDetail(QStringLiteral("notes")), QStringLiteral("office"));
         QVERIFY(role(QStringLiteral("notes"), DockModel::AccessibleRole).startsWith(QStringLiteral("Notes (office)")));
         QQuickItem *s = slotFor(QStringLiteral("notes"));
         QVERIFY(s);
         QCOMPARE(s->property("locationLetter").toString(), QStringLiteral("G"));
         QVERIFY(s->property("showLocation").toBool());
-        QCOMPARE(s->property("tooltip").toString(), QStringLiteral("Notes - office"));
+        QCOMPARE(s->property("tooltip").toString(), QStringLiteral("Notes"));
+        QCOMPARE(s->property("tooltipDetail").toString(), QStringLiteral("office"));
     }
-    // What taos-appgroups writes for Chromium: 'Chromium - internet-apps' and the G mark.
+    // What taos-appgroups writes for Chromium: 'Chromium' over 'internet-apps', and the G mark.
     void appGroupChromiumNamesInternetApps() {
-        QCOMPARE(role(QStringLiteral("taos-appgroups-chromium"), DockModel::TooltipRole), QStringLiteral("Chromium - internet-apps"));
+        QCOMPARE(role(QStringLiteral("taos-appgroups-chromium"), DockModel::TooltipRole), QStringLiteral("Chromium"));
+        QCOMPARE(tipDetail(QStringLiteral("taos-appgroups-chromium")), QStringLiteral("internet-apps"));
         QQuickItem *s = slotFor(QStringLiteral("taos-appgroups-chromium"));
         QVERIFY(s);
         QCOMPARE(s->property("locationLetter").toString(), QStringLiteral("G"));
@@ -126,7 +153,8 @@ private slots:
     }
     // A host app says 'This computer' on hover and in its accessible name; a solo host app gets no mark.
     void hostAppSaysThisComputer() {
-        QCOMPARE(role(QStringLiteral("files"), DockModel::TooltipRole), QStringLiteral("Files - This computer"));
+        QCOMPARE(role(QStringLiteral("files"), DockModel::TooltipRole), QStringLiteral("Files"));
+        QCOMPARE(tipDetail(QStringLiteral("files")), QStringLiteral("This computer"));
         QCOMPARE(role(QStringLiteral("files"), DockModel::AccessibleRole), QStringLiteral("Files (This computer), not running"));
         QQuickItem *s = slotFor(QStringLiteral("files"));
         QVERIFY(s);
@@ -134,7 +162,8 @@ private slots:
     }
     // A web app says 'Web' and carries the W mark.
     void webAppSaysWeb() {
-        QCOMPARE(role(QStringLiteral("taos-webapp-mail"), DockModel::TooltipRole), QStringLiteral("Mail - Web"));
+        QCOMPARE(role(QStringLiteral("taos-webapp-mail"), DockModel::TooltipRole), QStringLiteral("Mail"));
+        QCOMPARE(tipDetail(QStringLiteral("taos-webapp-mail")), QStringLiteral("Web"));
         QQuickItem *s = slotFor(QStringLiteral("taos-webapp-mail"));
         QVERIFY(s);
         QCOMPARE(s->property("locationLetter").toString(), QStringLiteral("W"));
@@ -143,7 +172,8 @@ private slots:
     // A minimised-window cell keeps its title and adds the location, on hover and for a screen reader.
     void minimisedWindowKeepsTitlePlusLocation() {
         dock->model()->setWindows({win(5, "chromium", "News", false, true)});
-        QCOMPARE(role(QStringLiteral("win:5"), DockModel::TooltipRole), QStringLiteral("News - internet-apps"));
+        QCOMPARE(role(QStringLiteral("win:5"), DockModel::TooltipRole), QStringLiteral("News"));
+        QCOMPARE(tipDetail(QStringLiteral("win:5")), QStringLiteral("internet-apps"));
         QCOMPARE(role(QStringLiteral("win:5"), DockModel::AccessibleRole), QStringLiteral("News, minimised window of Chromium (internet-apps)"));
     }
     // The KWin bridge reports no location for a window (empty), so a running app-group window pairs with its
@@ -156,7 +186,8 @@ private slots:
         const int row = rowOf(QStringLiteral("taos-appgroups-chromium"));
         QVERIFY(row >= 0);
         QVERIFY(dock->model()->items()[row].running);
-        QCOMPARE(role(QStringLiteral("taos-appgroups-chromium"), DockModel::TooltipRole), QStringLiteral("Chromium - internet-apps"));
+        QCOMPARE(role(QStringLiteral("taos-appgroups-chromium"), DockModel::TooltipRole), QStringLiteral("Chromium"));
+        QCOMPARE(tipDetail(QStringLiteral("taos-appgroups-chromium")), QStringLiteral("internet-apps"));
     }
     // When an engine does report a location, each window pairs with the copy that lives there, even when
     // neither entry carries an explicit X-taOS-Location.
@@ -170,7 +201,8 @@ private slots:
         QCOMPARE(g->id, QStringLiteral("taos-appgroups-chromium"));
         dock->model()->setWindows({win(8, "chromium", "Host", true, false, "host")});
         QVERIFY(!dock->model()->items()[rowOf(QStringLiteral("taos-appgroups-chromium"))].running);
-        QCOMPARE(role(QStringLiteral("chromium"), DockModel::TooltipRole), QStringLiteral("Chromium - This computer"));
+        QCOMPARE(role(QStringLiteral("chromium"), DockModel::TooltipRole), QStringLiteral("Chromium"));
+        QCOMPARE(tipDetail(QStringLiteral("chromium")), QStringLiteral("This computer"));
     }
     // The raw value the dock carries reads back as exactly what the launcher derives from the same four keys.
     void rawLocationRoundTripsToTheLaunchersModel() {
@@ -186,13 +218,59 @@ private slots:
         }
         QCOMPARE(taos::locationRawFrom(none, QStringLiteral("internet-apps"), QStringLiteral("chromium"), none), QStringLiteral("app-group:internet-apps"));
     }
-    // The taskbar variant names the location too.
+    // The taskbar variant names the location too, on its own second line.
     void taskbarNamesTheLocation() {
         dock->taskbar()->setWindows({win(9, "chromium", "News", true), win(10, "files", "Files")});
         TaskbarModel *t = dock->taskbar();
-        QCOMPARE(t->data(t->index(0), TaskbarModel::TooltipRole).toString(), QStringLiteral("Chromium: News - internet-apps"));
+        const int detail = roleId(t, "tooltipDetail");
+        QCOMPARE(t->data(t->index(0), TaskbarModel::TooltipRole).toString(), QStringLiteral("Chromium: News"));
+        QCOMPARE(t->data(t->index(0), detail).toString(), QStringLiteral("internet-apps"));
         QCOMPARE(t->data(t->index(0), TaskbarModel::AccessibleRole).toString(), QStringLiteral("News (internet-apps), active"));
-        QCOMPARE(t->data(t->index(1), TaskbarModel::TooltipRole).toString(), QStringLiteral("Files - This computer"));
+        QCOMPARE(t->data(t->index(1), TaskbarModel::TooltipRole).toString(), QStringLiteral("Files"));
+        QCOMPARE(t->data(t->index(1), detail).toString(), QStringLiteral("This computer"));
+    }
+    // Hovering a dock item asks for its tip with the name and the location as separate values (text, x, y, detail).
+    void hoverAsksForNameAndLocationSeparately() {
+        QSignalSpy spy(dock, &DockController::tipRequested);
+        QQuickItem *s = slotFor(QStringLiteral("taos-appgroups-chromium"));
+        QVERIFY(s);
+        const QPoint at = s->mapToScene(QPointF(s->width() / 2, s->height() / 2)).toPoint();
+        QTest::mouseMove(view, at);
+        QTest::mouseMove(view, at + QPoint(1, 0));
+        QTRY_VERIFY(!spy.isEmpty());
+        const QList<QVariant> args = spy.last();
+        QCOMPARE(args.value(0).toString(), QStringLiteral("Chromium"));
+        QCOMPARE(args.size(), 4);
+        QCOMPARE(args.value(3).toString(), QStringLiteral("internet-apps"));
+        QTest::mouseMove(view, QPoint(1, 1));
+    }
+    // The tip itself: the name on line 1 at the normal size, the location below it, smaller, in textSecondary.
+    void tipShowsNameAboveLocation() {
+        QScopedPointer<QQuickItem> tip(makeTip({{QStringLiteral("text"), QStringLiteral("Chromium")}, {QStringLiteral("detail"), QStringLiteral("internet-apps")}}));
+        QVERIFY(tip);
+        const QList<QQuickItem *> lines = tipLines(tip.get());
+        QCOMPARE(lines.size(), 2);
+        QCOMPARE(lines[0]->property("text").toString(), QStringLiteral("Chromium"));
+        QCOMPARE(lines[1]->property("text").toString(), QStringLiteral("internet-apps"));
+        const qreal y0 = lines[0]->mapToItem(tip.get(), QPointF()).y(), y1 = lines[1]->mapToItem(tip.get(), QPointF()).y();
+        QVERIFY(y1 >= y0 + lines[0]->height());                                  // below, not beside
+        const QFont f0 = lines[0]->property("font").value<QFont>(), f1 = lines[1]->property("font").value<QFont>();
+        QVERIFY(f1.pixelSize() < f0.pixelSize());
+        QCOMPARE(f0.weight(), int(QFont::Normal));
+        QCOMPARE(lines[1]->property("color").value<QColor>(), theme->textSecondary());
+        QCOMPARE(lines[0]->property("color").value<QColor>(), theme->text());
+        for (QQuickItem *l : lines) {
+            QCOMPARE(l->property("lineCount").toInt(), 1);                     // never wraps
+            QVERIFY(tip->implicitWidth() >= l->implicitWidth());
+        }
+    }
+    // A tip with no location (the Apps cell, the launcher button) stays one line, as compact as before.
+    void tipWithoutLocationIsOneLine() {
+        QScopedPointer<QQuickItem> tip(makeTip({{QStringLiteral("text"), QStringLiteral("Apps")}}));
+        QVERIFY(tip);
+        const QList<QQuickItem *> lines = tipLines(tip.get());
+        QCOMPARE(lines.size(), 1);
+        QCOMPARE(tip->implicitHeight(), lines[0]->implicitHeight() + 10);
     }
 };
 
