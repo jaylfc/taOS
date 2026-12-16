@@ -80,7 +80,7 @@ FocusScope {
         Rectangle { // the mark of a critical toast
             visible: toast.critical
             x: 0
-            y: Math.round(14 * Theme.radiusScale) / 2
+            y: Math.round(14 * Theme.radiusScale) // starts below the rounded corner, so it never pokes out of it
             width: 3
             height: parent.height - y * 2
             radius: 1.5

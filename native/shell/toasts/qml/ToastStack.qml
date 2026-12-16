@@ -11,7 +11,10 @@ Item {
     readonly property bool atBottom: position.indexOf("bottom") === 0
     readonly property bool onRight: position.indexOf("right") > 0
     readonly property int pad: 16            // room for the shadow around the cards
-    readonly property int cardWidth: 360
+    // The screen the surface is on (a phone is about 360 wide): cards are 360 at most and always fit with the
+    // padding and the 8 px edge margins of the layer surface.
+    property int screenWidth: Screen.width > 0 ? Screen.width : 1920
+    readonly property int cardWidth: Math.max(240, Math.min(360, screenWidth - 2 * pad - 16))
     readonly property int motion: Theme.reduceMotion ? 0 : 180
 
     implicitWidth: cardWidth + 2 * pad

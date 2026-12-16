@@ -422,7 +422,8 @@ clear of the bar and the dock; nothing around the stack is covered or takes clic
 nothing to show. It registers as `taos-notifyd`'s presenter (section above) and registers again whenever the
 daemon (re)appears, so either can start first.
 
-Each toast: the app's icon (a theme icon name or an image path; the app's initial when there is none), the app's name
+Cards are 360 px wide at most and narrower on a narrow screen (on a phone-width screen of 360 they are 312), so
+the stack always fits with its margins. Each toast: the app's icon (a theme icon name or an image path; the app's initial when there is none), the app's name
 and where it runs, the title, the text (plain text always), up to three action buttons and, when the app takes one, an
 inline reply (Reply opens a field; Enter sends, Escape gives up; the surface asks for the keyboard only while the
 field is open, otherwise it never takes focus). A click opens the source (the `default` action). The pointer over a
