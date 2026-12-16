@@ -60,7 +60,7 @@ PageBase {
     Group {
         visible: !page.editing
         heading: page.gpu.groupFilterName.length ? qsTr("Apps in %1").arg(page.gpu.groupFilterName) : qsTr("Apps, engines and models")
-        footnote: qsTr("Apps in app groups run on this computer; engines and models run on the controller.")
+        footnote: qsTr("Apps in app groups run on this computer. Engines and models run on whichever device in your cluster hosts them.")
         Repeater {
             model: page.gpu.subjects
             delegate: GpuSubjectRow {
