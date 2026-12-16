@@ -16,7 +16,9 @@ import subprocess
 from dataclasses import dataclass
 
 QUERY_FIELDS = "index,uuid,name,memory.total,memory.used"
-_FIELD_COUNT = 5
+# ``probe_gpus(with_pci=True)`` appends the bus id; both row shapes parse.
+PCI_FIELD = "pci.bus_id"
+_FIELD_COUNTS = (5, 6)
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,9 @@ class GpuDevice:
     name: str
     total_mb: int
     used_mb: int
+    # nvidia-smi's bus id (``00000000:01:00.0``); "" unless queried. Lets
+    # a caller join a row to the hardware profile's card by PCI address.
+    pci_bus_id: str = ""
 
     @property
     def free_mb(self) -> int:
@@ -46,7 +51,7 @@ def synthetic_device(free_mb: int, total_mb: int) -> GpuDevice:
 
 
 def parse_gpu_rows(output: str) -> list[GpuDevice]:
-    """Parse ``nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.used``.
+    """Parse ``nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.used[,pci.bus_id]``.
 
     Rows that do not parse (for example ``[N/A]`` memory) are skipped, never
     read as zero. Devices come back sorted by index.
@@ -54,7 +59,7 @@ def parse_gpu_rows(output: str) -> list[GpuDevice]:
     devices: list[GpuDevice] = []
     for line in output.strip().splitlines():
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) != _FIELD_COUNT:
+        if len(parts) not in _FIELD_COUNTS:
             continue
         try:
             devices.append(
@@ -64,6 +69,7 @@ def parse_gpu_rows(output: str) -> list[GpuDevice]:
                     name=parts[2],
                     total_mb=int(parts[3]),
                     used_mb=int(parts[4]),
+                    pci_bus_id=parts[5] if len(parts) > 5 else "",
                 )
             )
         except ValueError:
@@ -72,15 +78,20 @@ def parse_gpu_rows(output: str) -> list[GpuDevice]:
     return devices
 
 
-def probe_gpus(timeout: float = 3.0) -> list[GpuDevice] | None:
-    """Return every NVIDIA GPU, or ``None`` when nvidia-smi cannot be read."""
+def probe_gpus(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevice] | None:
+    """Return every NVIDIA GPU, or ``None`` when nvidia-smi cannot be read.
+
+    ``with_pci`` also reads each card's PCI bus id (the worker heartbeat joins
+    cards to the hardware profile by it).
+    """
+    fields = f"{QUERY_FIELDS},{PCI_FIELD}" if with_pci else QUERY_FIELDS
     if not shutil.which("nvidia-smi"):
         return None
     try:
         out = subprocess.run(
             [
                 "nvidia-smi",
-                f"--query-gpu={QUERY_FIELDS}",
+                f"--query-gpu={fields}",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,

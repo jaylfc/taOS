@@ -698,9 +698,26 @@ Rules that matter when you use it:
   is reported as `vram_verified: false` rather than as free.
 - The channel defaults to `gpu`; point every agent at the same thread with
   `TAOS_A2A_GPU_CHANNEL`.
+- **`resource` names one card.** Use its lease resource (`gpu-cuda-1`), the
+  card's uuid, or `any`. A worker heartbeat carries one row per card, so CHECK
+  and CLAIM measure that card's own free and total memory, never the node's
+  first card or the sum of its cards. `any` picks the free card with the most
+  room (on a re-claim, the card you already hold). A uuid resolves to the
+  card's id before anything is keyed on it, so one card is one lease under
+  either name. A card that could not be measured, or whose sample is older
+  than three heartbeats (15 s), reads as unknown (`free_mb: null` and
+  `capacity_mb: null`, admitted with `vram_verified: false`), never as 0 MiB
+  free and never judged against the card's total size. A worker that sent
+  per-card rows and then sends none (or only invalid ones) reads as unknown
+  on every card at once. A worker that has never sent per-card rows (an
+  older worker) is checked against its single figure, as before. Bus claims
+  stay node-wide: another holder's `[GPU CLAIM]` on the node blocks every card
+  on it, because the line names no card.
 
 `check` returns `admitted`, `blockers`, `free_mb`, `capacity_mb`, `claimed_mb`,
-`vram_verified`, `reason`, and the `claims` it folded. `claim` returns the
+`vram_verified`, `reason`, the `resource` and `device` (the card row the
+figures came from, null when the worker sends no per-card rows), and the
+`claims` it folded. `claim` also returns `device`. `claim` returns the
 `lease_id` and `epoch` (when the node is a cluster worker) and the exact `line`
 posted. `renew` accepts an optional `epoch` body field that must match the lease's
 current epoch; a mismatch is refused with `409` so a replaced lease is not
@@ -2690,6 +2707,27 @@ registrations and heartbeats.
   a Pi advertises only `cpu-inference` while rkllama restarts. Without the
   hardware check a host that cannot run a CUDA task would publish a CUDA class
   and the `<worker>:gpu-cuda-0` lease id derived from it.
+- `POST /api/cluster/heartbeat` accepts an optional `gpu_devices` list (at
+  most 64 rows) and `gpu_devices_age_ms`: one row per card the worker could
+  probe, any vendor, as `{id, uuid, vendor, index, name, total_mb, used_mb,
+  free_mb, measured}`. `id` is the lease resource the card backs
+  (`gpu-cuda-1`), joined to the hardware profile's card by PCI address, or by
+  position when the probe saw exactly the profile's cards. A row that can be
+  joined neither way goes out as `unmatched-<vendor>-<index>` with no uuid and
+  `measured: false`, so no lease name or uuid can reach it. `measured: false`
+  rows carry null free/used. `gpu_devices_age_ms` counts from the start of the
+  probe. Each row is checked on its own:
+  an invalid row, or one naming a card another row already named (id or
+  uuid), is dropped without refusing the heartbeat, and a measured row whose
+  figures do not add up is kept as unmeasured. The rows are kept in memory
+  only (`WorkerInfo.gpu_devices`, dated on the controller clock in
+  `gpu_devices_sampled_at`). A heartbeat with no usable rows from a worker
+  that sent rows before clears that date, so its cards read as unknown. `POST /api/cluster/leases/claim` resolves
+  `resource_id` `<worker>:<card id | uuid | any>` to the card, admits against
+  that card's free memory (`tinyagentos/cluster/gpu_devices.py`), and returns
+  the canonical `resource_id` and the `device` row; a refusal names the card.
+  The legacy `free_vram_mb`/`used_vram_mb` fields are still sent and read for
+  workers without per-card rows.
 - `POST /api/cluster/workers` (register) and `POST /api/cluster/heartbeat`
   both **echo the controller's current generation** in their response
   (`"generation"` key alongside the existing `status` field), so a worker

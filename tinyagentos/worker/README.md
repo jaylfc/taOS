@@ -74,6 +74,21 @@ engine advertisement still work.
 
 Design note: `docs/design/join-in-place-worker-mode.md`.
 
+### GPU memory in the heartbeat
+
+Every heartbeat (every `WORKER_HEARTBEAT_INTERVAL_S`, 5 s) carries two GPU
+views, built in `heartbeat_gpu.py`:
+
+- `free_vram_mb` / `used_vram_mb`: one figure for the machine, kept for older
+  controllers.
+- `gpu_devices`: one row per card the worker can probe, any vendor (NVIDIA
+  through nvidia-smi, AMD through rocm-smi, Intel through sysfs), with `id`
+  (the lease resource the card backs, such as `gpu-cuda-1`), `uuid`, `vendor`,
+  `index`, `name`, `total_mb`, `used_mb`, `free_mb` and `measured`, plus
+  `gpu_devices_age_ms`. The controller admits a GPU lease against the named
+  card's own free memory. A card whose memory cannot be read is sent with
+  `measured: false` and null figures, never as 0.
+
 ### Finding the controller (mDNS discovery)
 
 The controller advertises itself on the LAN as `_tinyagentos._tcp.local.`

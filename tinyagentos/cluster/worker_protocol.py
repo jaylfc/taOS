@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 # Anchored with \Z rather than $: $ also matches immediately before a trailing
 # newline, so "gpu-cuda-0\n" would validate and then be stored and compared
 # verbatim by the lease path.
+# Seconds between two worker heartbeats (the worker run loop's sleep). Shared
+# so freshness bounds on heartbeat-carried samples can be derived from it.
+WORKER_HEARTBEAT_INTERVAL_S = 5
+
 RESOURCE_CLASS_RE = re.compile(
     r"^(?:"
     r"cpu-inference"
@@ -137,6 +141,16 @@ class WorkerInfo:
     # Used by claim_lease to count leases granted during heartbeat transit.
     # None = unknown (legacy workers, or receipts without age).
     vram_sampled_at: float | None = None
+    # Per-card report (tsk-3whzhd): one dict per GPU the worker could probe,
+    # any vendor (see tinyagentos/cluster/gpu_devices.py for the row shape).
+    # None = this worker never sent the list (older worker: the single
+    # free_vram_mb figure above is all there is). In memory only: a sample
+    # is meaningless after a controller restart, so it is never persisted.
+    gpu_devices: list[dict] | None = None
+    # Controller-clock time the per-card sample was TAKEN (receipt minus the
+    # worker-reported age). Readers compare it with a freshness bound; an old
+    # sample reads as unknown, never as the last value or as zero.
+    gpu_devices_sampled_at: float | None = None
 
 
 @dataclass
@@ -178,3 +192,6 @@ class GpuLease:
     granted_at: float = 0.0
     claim_channel: str = ""
     epoch: str = ""
+    # The card the lease was admitted against, as read at grant time
+    # (tsk-3whzhd). None for a worker with no per-card report.
+    device: dict | None = None
