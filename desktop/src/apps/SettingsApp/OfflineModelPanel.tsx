@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { AlertCircle } from "lucide-react";
-import { Card, Label, Switch } from "@/components/ui";
+import { Button, Card, Label, Switch } from "@/components/ui";
 import { withCsrf } from "@/lib/csrf";
 
 interface OfflineModelData {
@@ -10,6 +10,10 @@ interface OfflineModelData {
   healthy: boolean;
   model: string;
   licence: string;
+  licence_version?: string;
+  licence_accepted?: boolean;
+  model_id?: string;
+  sha256?: string;
   licence_note: string;
   performance_note: string;
 }
@@ -50,6 +54,31 @@ export function OfflineModelPanel() {
       }
     })();
   }, []);
+
+  const accept = async () => {
+    if (busy || !data) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/system/offline-model/accept-licence", withCsrf({
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_id: data.model_id, sha256: data.sha256 }),
+      }));
+      const body = await res.json().catch(() => null);
+      if (!mounted.current) return;
+      if (!res.ok || body?.accepted !== true) {
+        setError(body?.error || body?.detail || `Could not record acceptance (${res.status})`);
+        return;
+      }
+      setData({ ...data, licence_accepted: true });
+    } catch {
+      if (mounted.current) setError("Could not reach taOS.");
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
 
   const toggle = async (next: boolean) => {
     if (busy) return;
@@ -98,6 +127,9 @@ export function OfflineModelPanel() {
     );
   }
 
+  // Block the switch whenever a licensed model has not been explicitly accepted.
+  const needsLicence = !!data.licence && data.licence_accepted !== true;
+
   return (
     <section aria-label="Offline model settings">
       <h2 className="text-lg font-semibold mb-2">Offline model</h2>
@@ -129,10 +161,27 @@ export function OfflineModelPanel() {
           id="offline-model"
           checked={data.enabled}
           onCheckedChange={(v) => toggle(v)}
-          disabled={busy}
+          disabled={busy || needsLicence}
           aria-label={`Offline model ${data.running ? "running" : "stopped"}`}
         />
       </Card>
+      {needsLicence && (
+        <Card className="p-4 mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-shell-text">
+              Licence: {data.licence}
+              {data.licence_version ? ` ${data.licence_version}` : ""}
+            </p>
+            <p className="text-xs text-shell-text-tertiary mt-0.5">
+              You need to accept this licence before the model is downloaded
+              and turned on. Only you can accept it, not an agent.
+            </p>
+          </div>
+          <Button onClick={accept} disabled={busy} className="min-h-11">
+            Accept licence
+          </Button>
+        </Card>
+      )}
       <p className="text-xs text-shell-text-tertiary mt-3">
         {data.running ? "Running and healthy." : "Stopped."}
       </p>

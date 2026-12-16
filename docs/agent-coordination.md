@@ -3531,3 +3531,17 @@ Which cards an app, engine or model may use is stored per subject. The GPU queue
 | DELETE | `/api/images/jobs/{id}` | job owner or admin | Cancel a queued or blocked job; 409 once it started |
 
 CLI: `taosctl gpu placement list|get|set|clear --kind app|engine|model`. A job whose placement allows no present card fails at once with a `blocked` event whose `reason` is plain text; a job whose cards are only busy waits with status `blocked` and is re-checked when placement changes or a card frees up.
+
+## Offline model licence acceptance (tsk-t2n6na)
+
+`POST /api/system/offline-model/accept-licence` records a person's acceptance of
+the on-device model's licence. It requires the owner's signed-in session: agent
+tokens and the host local token are refused 403, so an agent cannot accept on a
+person's behalf. The body is `{"model_id", "sha256"}` and must equal the model
+metadata's `id` and `sha256` (409 otherwise; 404 when the model is not on this
+machine). The session's username must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`
+(400 otherwise, helper never called). The acceptance is stored in
+`license_acceptances` and then `sudo -n taos-llm accept --by NAME` is run; a
+helper or sudo failure is returned as 502 with `exit_code` and the helper's
+message. `GET /api/system/offline-model` reports `licence_accepted` from
+`taos-llm status`.
