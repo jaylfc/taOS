@@ -21,7 +21,6 @@ FocusScope {
     required property bool inlineReply
     required property string replyPlaceholder
     required property int stackCount
-    property bool fromRight: true
 
     readonly property bool hovered: hover.hovered || toast.activeFocus || replying
     readonly property string accessibleName: app + ": " + summary

@@ -7,6 +7,7 @@
 #include <QDBusPendingReply>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QTimer>
 #include <QJsonObject>
 #include <cstdio>
 
@@ -56,7 +57,7 @@ void NotifydLink::start()
     m_watch.setConnection(m_bus);
     m_watch.setWatchMode(QDBusServiceWatcher::WatchForRegistration | QDBusServiceWatcher::WatchForUnregistration);
     m_watch.addWatchedService(kName);
-    connect(&m_watch, &QDBusServiceWatcher::serviceRegistered, this, [this] { registerNow(); });
+    connect(&m_watch, &QDBusServiceWatcher::serviceRegistered, this, [this] { m_retries = 0; registerNow(); });
     connect(&m_watch, &QDBusServiceWatcher::serviceUnregistered, this, [this] {
         // taos-notifyd went away: its toasts can no longer be answered.
         m_model->clearSource(kSource);
@@ -77,8 +78,11 @@ void NotifydLink::registerNow()
         w->deleteLater();
         const QDBusPendingReply<QString> r = *w;
         if (r.isError()) {
-            // Another notification server owns the name (not taos-notifyd): nothing to present.
+            // A presenter that is still on the bus (a previous taos-toasts on its way out) holds the place: try again
+            // for a minute. Anything else: another notification server owns the name, there is nothing to present.
             fprintf(stderr, "taos-toasts: cannot register with the notification server: %s\n", qPrintable(r.error().message()));
+            if (r.error().type() == QDBusError::AccessDenied && m_retries++ < kMaxRetries)
+                QTimer::singleShot(kRetryMs, this, [this] { registerNow(); });
             return;
         }
         m_model->clearSource(kSource); // the live set below is the whole truth now
