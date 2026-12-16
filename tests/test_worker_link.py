@@ -417,8 +417,12 @@ async def test_q_unpinned_worker_pins_on_first_verified_link_once(ctl, tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_r_real_app_route_registry_and_worker_list_link_state(client, app, tmp_path, worker_request_signer):
+async def test_r_real_app_route_registry_and_worker_list_link_state(client, app, tmp_path, tmp_data_dir,
+                                                                   worker_request_signer, monkeypatch):
     import hashlib
+    # The real proof builder reads the hub identity from the resolved data dir;
+    # point it at this test's dir so it never mints one in the repo.
+    monkeypatch.setenv("TAOS_DATA_DIR", str(tmp_data_dir))
     import json
     from tinyagentos.cluster.worker_link import get_registry
     registry = app.state.worker_links
