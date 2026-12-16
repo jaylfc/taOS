@@ -705,8 +705,11 @@ Rules that matter when you use it:
   room (on a re-claim, the card you already hold). A uuid resolves to the
   card's id before anything is keyed on it, so one card is one lease under
   either name. A card that could not be measured, or whose sample is older
-  than three heartbeats (15 s), reads as unknown (`free_mb: null`, admitted
-  unverified), never as 0 MiB free. A worker that sends no per-card rows (an
+  than three heartbeats (15 s), reads as unknown (`free_mb: null` and
+  `capacity_mb: null`, admitted with `vram_verified: false`), never as 0 MiB
+  free and never judged against the card's total size. A worker that sent
+  per-card rows and then sends none (or only invalid ones) reads as unknown
+  on every card at once. A worker that has never sent per-card rows (an
   older worker) is checked against its single figure, as before. Bus claims
   stay node-wide: another holder's `[GPU CLAIM]` on the node blocks every card
   on it, because the line names no card.
@@ -2708,13 +2711,18 @@ registrations and heartbeats.
   most 64 rows) and `gpu_devices_age_ms`: one row per card the worker could
   probe, any vendor, as `{id, uuid, vendor, index, name, total_mb, used_mb,
   free_mb, measured}`. `id` is the lease resource the card backs
-  (`gpu-cuda-1`), joined to the hardware profile's card by PCI address;
-  `measured: false` rows carry null free/used. Each row is checked on its own:
+  (`gpu-cuda-1`), joined to the hardware profile's card by PCI address, or by
+  position when the probe saw exactly the profile's cards. A row that can be
+  joined neither way goes out as `unmatched-<vendor>-<index>` with no uuid and
+  `measured: false`, so no lease name or uuid can reach it. `measured: false`
+  rows carry null free/used. `gpu_devices_age_ms` counts from the start of the
+  probe. Each row is checked on its own:
   an invalid row, or one naming a card another row already named (id or
   uuid), is dropped without refusing the heartbeat, and a measured row whose
   figures do not add up is kept as unmeasured. The rows are kept in memory
   only (`WorkerInfo.gpu_devices`, dated on the controller clock in
-  `gpu_devices_sampled_at`). `POST /api/cluster/leases/claim` resolves
+  `gpu_devices_sampled_at`). A heartbeat with no usable rows from a worker
+  that sent rows before clears that date, so its cards read as unknown. `POST /api/cluster/leases/claim` resolves
   `resource_id` `<worker>:<card id | uuid | any>` to the card, admits against
   that card's free memory (`tinyagentos/cluster/gpu_devices.py`), and returns
   the canonical `resource_id` and the `device` row; a refusal names the card.
