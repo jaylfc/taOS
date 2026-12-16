@@ -112,4 +112,78 @@ describe("OfflineModelPanel", () => {
       screen.getByLabelText(/Offline model/, { selector: "button" }),
     ).toHaveAttribute("aria-checked", "true");
   });
+
+  const licensed = (accepted: boolean) => ({
+    available: true,
+    enabled: false,
+    running: false,
+    healthy: false,
+    model: "LFM3 1.7B (on this phone, offline)",
+    licence: "LFM Open License",
+    licence_version: "1.0",
+    licence_accepted: accepted,
+    licence_note: "Read before use.",
+    performance_note: "",
+    model_id: "lfm3-1.7b",
+    sha256: "a".repeat(64),
+  });
+
+  it("shows the licence and an Accept button, switch disabled, until accepted", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(licensed(false)));
+    render(<OfflineModelPanel />);
+    expect(await screen.findByText(/LFM Open License/)).toBeInTheDocument();
+    expect(screen.getByText(/1\.0/)).toBeInTheDocument();
+    expect(screen.getByText("Read before use.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept licence" })).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/Offline model/, { selector: "button" }),
+    ).toBeDisabled();
+  });
+
+  it("hides the button and enables the switch once accepted", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(licensed(true)));
+    render(<OfflineModelPanel />);
+    const sw = await screen.findByLabelText(/Offline model/, { selector: "button" });
+    expect(sw).not.toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Accept licence" })).toBeNull();
+  });
+
+  it("POSTs the acceptance and enables the switch on success", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation((_u, init) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? json({ accepted: true, exit_code: 0, message: "ok" })
+          : json(licensed(false)),
+      ),
+    );
+    render(<OfflineModelPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept licence" }));
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText(/Offline model/, { selector: "button" }),
+      ).not.toBeDisabled(),
+    );
+    const post = spy.mock.calls.find(([, i]) => i?.method === "POST")!;
+    expect(post[0]).toBe("/api/system/offline-model/accept-licence");
+    expect(JSON.parse(String(post[1]!.body))).toEqual({
+      model_id: "lfm3-1.7b",
+      sha256: "a".repeat(64),
+    });
+  });
+
+  it("keeps the switch disabled and shows the refusal when accept fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((_u, init) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? json({ error: "sudo refused the licence helper" }, 502)
+          : json(licensed(false)),
+      ),
+    );
+    render(<OfflineModelPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept licence" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("sudo refused");
+    expect(
+      screen.getByLabelText(/Offline model/, { selector: "button" }),
+    ).toBeDisabled();
+  });
 });
