@@ -698,9 +698,26 @@ Rules that matter when you use it:
   is reported as `vram_verified: false` rather than as free.
 - The channel defaults to `gpu`; point every agent at the same thread with
   `TAOS_A2A_GPU_CHANNEL`.
+- **`resource` names one card.** Use its lease resource (`gpu-cuda-1`), the
+  card's uuid, or `any`. A worker heartbeat carries one row per card, so CHECK
+  and CLAIM measure that card's own free and total memory, never the node's
+  first card or the sum of its cards. `any` picks the free card with the most
+  room (on a re-claim, the card you already hold). A uuid resolves to the
+  card's id before anything is keyed on it, so one card is one lease under
+  either name. A card that could not be measured, or whose sample is older
+  than three heartbeats (15 s), reads as unknown (`free_mb: null` and
+  `capacity_mb: null`, admitted with `vram_verified: false`), never as 0 MiB
+  free and never judged against the card's total size. A worker that sent
+  per-card rows and then sends none (or only invalid ones) reads as unknown
+  on every card at once. A worker that has never sent per-card rows (an
+  older worker) is checked against its single figure, as before. Bus claims
+  stay node-wide: another holder's `[GPU CLAIM]` on the node blocks every card
+  on it, because the line names no card.
 
 `check` returns `admitted`, `blockers`, `free_mb`, `capacity_mb`, `claimed_mb`,
-`vram_verified`, `reason`, and the `claims` it folded. `claim` returns the
+`vram_verified`, `reason`, the `resource` and `device` (the card row the
+figures came from, null when the worker sends no per-card rows), and the
+`claims` it folded. `claim` also returns `device`. `claim` returns the
 `lease_id` and `epoch` (when the node is a cluster worker) and the exact `line`
 posted. `renew` accepts an optional `epoch` body field that must match the lease's
 current epoch; a mismatch is refused with `409` so a replaced lease is not
@@ -1329,6 +1346,16 @@ branch runs `session_csrf_ok()` itself, since the path exemption skips
 `verify_csrf`; reuse that helper for any future exempt-path branch that acts on
 the caller's session.
 
+**`verify_csrf` reuses a cookie-only validation memo, not the generic
+`user_id`.** Bearer and local/agent-token auth also stamp `request.state.user_id`
+(`via` `agent_token`/`local_token`), so reusing that field would treat a
+bearer-authenticated request as a validated cookie session. Instead
+`AuthMiddleware` stamps `request.state.session_validated` exactly when it
+validates a `taos_session` cookie, and `verify_csrf` reuses only that memo. A
+stale cookie on a request that is not cookie-session-authenticated is therefore
+validated independently and marked `clear_stale_session` for the response
+middleware to drop, rather than being silently trusted.
+
 Note for anyone writing tests against these routes: **`verify_csrf` runs for
 real.** It used to be no-op'd by an autouse fixture for every test file whose
 path did not contain the substring `test_csrf` — 788 test files, exactly one
@@ -1499,6 +1526,15 @@ discarded. Sessions persist as channel rows, per (user, agent).
 - `POST /api/chat/agents/{slug}/conversations` — create a session.
   Optional JSON body `{"project_id": "..."}` files the new channel
   under that project so project-scoped windows keep it visible.
+
+**Fork conversation (copy).** `POST /api/chat/channels/{channel_id}/fork`
+(tinyagentos/routes/chat_fork.py, taOS #142) copies the thread up to a chosen
+message into a new, independent conversation (copy semantics): later messages in
+either conversation never touch the other. Body `{"message_id": "<fork-point
+message id>", "name": "<optional>"}`; returns `{"channel_id": "<new
+conversation id>"}`, 400 when `message_id` is missing, 404 when the fork-point
+message is absent. The new channel records a `forked_from` source link in its
+settings. Requires a person session (`current_user`).
 
 **Auth model.** A person's session only: agent-bound tokens and
 registry JWTs are refused (403), as is any caller with no person
@@ -2732,6 +2768,27 @@ registrations and heartbeats.
   a Pi advertises only `cpu-inference` while rkllama restarts. Without the
   hardware check a host that cannot run a CUDA task would publish a CUDA class
   and the `<worker>:gpu-cuda-0` lease id derived from it.
+- `POST /api/cluster/heartbeat` accepts an optional `gpu_devices` list (at
+  most 64 rows) and `gpu_devices_age_ms`: one row per card the worker could
+  probe, any vendor, as `{id, uuid, vendor, index, name, total_mb, used_mb,
+  free_mb, measured}`. `id` is the lease resource the card backs
+  (`gpu-cuda-1`), joined to the hardware profile's card by PCI address, or by
+  position when the probe saw exactly the profile's cards. A row that can be
+  joined neither way goes out as `unmatched-<vendor>-<index>` with no uuid and
+  `measured: false`, so no lease name or uuid can reach it. `measured: false`
+  rows carry null free/used. `gpu_devices_age_ms` counts from the start of the
+  probe. Each row is checked on its own:
+  an invalid row, or one naming a card another row already named (id or
+  uuid), is dropped without refusing the heartbeat, and a measured row whose
+  figures do not add up is kept as unmeasured. The rows are kept in memory
+  only (`WorkerInfo.gpu_devices`, dated on the controller clock in
+  `gpu_devices_sampled_at`). A heartbeat with no usable rows from a worker
+  that sent rows before clears that date, so its cards read as unknown. `POST /api/cluster/leases/claim` resolves
+  `resource_id` `<worker>:<card id | uuid | any>` to the card, admits against
+  that card's free memory (`tinyagentos/cluster/gpu_devices.py`), and returns
+  the canonical `resource_id` and the `device` row; a refusal names the card.
+  The legacy `free_vram_mb`/`used_vram_mb` fields are still sent and read for
+  workers without per-card rows.
 - `POST /api/cluster/workers` (register) and `POST /api/cluster/heartbeat`
   both **echo the controller's current generation** in their response
   (`"generation"` key alongside the existing `status` field), so a worker
@@ -3543,3 +3600,74 @@ Link management (`/api/settings/device-link/*`) is a person-only surface: it nee
 Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`) are refused. See [docs/device-link.md](device-link.md).
 
 A successful sign-in at an unlocked screen counts as the fresh unlock that answering over a device link requires (60 seconds).
+
+## Cluster SSO (node-vouched sign-in to the home controller, tsk-fmz7xa)
+
+A logged-in desktop is signed in to the main controller too, with no second sign-in form. A paired cluster node that just verified a person's uid over its own local SSO socket vouches for that person's LINKED local account; the home controller then issues a normal session for them. The vouch is `POST /api/cluster/sso/issue` (`tinyagentos/routes/cluster_sso.py`), authenticated by the device-link bearer peer token plus an Ed25519-signed envelope in the `taos-device-link-sso-issue-v1` domain, verified in-handler by `DeviceLinkStore.verify_inbound` exactly like the notification and decision wire routes. A revoked or unpaired peer is refused (403) before the handler runs; unlinked users and forged envelopes are refused (401). Every issue and refusal is audited in `cluster_sso.db`.
+
+Agent-facing surface: this route is NOT an agent-token route. It carries a device-link bearer peer token, not a session or an agent token, so it is exempt from the session-auth middleware by exact path (`cluster_sso_wiring.CLUSTER_SSO_ISSUE_EXEMPT_PATH`, added to the middleware's `EXEMPT_PATHS` set) and mounted without the CSRF dependency, like the device-link wire router. The agent-token allowlist is unchanged. Unpairing a node, or the signing-out person signing out, ends the sessions that node vouched for (`cluster_sso_wiring.install_logout_signout`, an HTTP middleware on `POST /auth/logout` that resolves the person before the route runs and revokes only after a successful response, so `routes/auth.py` stays byte-identical to its baseline); one live session per (node, user) means a renewal replaces the previous one. The issued session is bound to the user agent `taOS-cluster-sso/1`. Details, the envelope shape and the refusal matrix are in [docs/device-link.md](device-link.md) and `tinyagentos/routes/cluster_sso.py`.
+
+### Device approval (per person, Jay 2026-12-09 ruling, PR #4787)
+
+A paired node may only vouch for a person who has APPROVED that node on the home controller, per person (Apple-ID style): approval is a `(user_id, node_did)` row in `sso_device_approvals` (`tinyagentos/sso_store.py`), and its absence refuses the vouch with `403 not_approved` at issue time (audited). Same rule for every account, admins included. The approval routes are owner-session + CSRF (a person at a signed-in screen), mounted with the CSRF dependency on a separate router (`approvals_router`) so the issue route's CSRF-exempt posture stays explicit; they are NOT agent-token routes and the agent-token allowlist is unchanged:
+
+- `GET /api/settings/cluster-sso/approvals` - the signed-in person's approved-node list (their device list).
+- `POST /api/settings/cluster-sso/approvals` (`{"peer_did": ...}`) - approve a paired node for the signed-in person; the node must be a real peer OF THAT PERSON (404 `not_your_peer` otherwise), so an approval never authorises a node to vouch for anyone else.
+- `DELETE /api/settings/cluster-sso/approvals/{peer_did}` - remove the approval; this ends the live sessions that node vouched for THIS person (revocation ends its sessions, per the ruling) and audits `approval_removed`.
+
+The ruling's second approval source, "signing in on the node once", is deliberately NOT wired: the vouch envelope carries only a username, so the home controller cannot verify a sign-in the node claims happened on it, and trusting a node's self-declaration would let any paired node vouch for any linked user. Until a verifiable sign-in bootstrap lands (follow-up, coordinate tsk-edrlfa), owner-route approval is the only path (fail closed).
+
+## GPU placement and queue jobs (`/api/gpu/placement`, `/api/images/jobs`)
+
+Which cards an app, engine or model may use is stored per subject. The GPU queue (`TAOS_GPU_QUEUE=on`) intersects model, engine and app placement for every job, so a job only runs on a card all of them allow.
+
+| Method | Path | Who | What |
+| --- | --- | --- | --- |
+| GET | `/api/gpu/placement[?kind=]` | any signed-in user | List stored placements |
+| GET | `/api/gpu/placement/{kind}/{id}` | any signed-in user | One placement (`kind` is `app`, `engine` or `model`; no row reads as any card, no cap) |
+| PUT | `/api/gpu/placement/{kind}/{id}` | admin | Body `{"gpus": "any" or ["0","1"], "ram_limit_mib": 4096, "vram_budget_mib": 6144}` (replaces the row; a `vram_budget_mib` left out keeps the stored budget, `null` lifts it; any other field is a 422); wakes waiting jobs |
+| DELETE | `/api/gpu/placement/{kind}/{id}` | admin | Back to the default; 404 when none was stored |
+| GET | `/api/gpu/subjects[?kind=]` | any signed-in user | Every engine in `gpu_engines`, every installed app that asks for a graphics card and every known model, placed or not: `placement`, `stored`, `host` (`{kind: controller or worker, name, host_id}`, or null when not known), `enforced` (`gpus`, `ram_limit`, `vram_budget`; all false for an engine the queue never runs jobs on), `restart` (`supported`, `reason`); `enforcement` per kind; `unknown` names a source that could not be read |
+| POST | `/api/gpu/subjects/engine/{id}/restart` | admin | Reload an engine where it runs, through its engine-ctl (unload, load, wait for ready; a per-job server is only stopped). 409 with a plain reason when it has no ctl, a job or an unknown holder holds it or its card, or the queue is off; 502 when the ctl failed part-way |
+| DELETE | `/api/images/jobs/{id}` | job owner or admin | Cancel a queued or blocked job; 409 once it started |
+
+CLI: `taosctl gpu placement list|get|set|clear --kind app|engine|model` (`set --vram-budget-mib`), `taosctl gpu subjects [--kind]`, `taosctl gpu restart <engine>`. A job whose placement allows no present card fails at once with a `blocked` event whose `reason` is plain text; a job whose cards are only busy waits with status `blocked` and is re-checked when placement changes or a card frees up.
+
+### Queue jobs, cards and settings (`/api/gpu/jobs`, `/api/gpu/devices`, `/api/gpu/stream`, `/api/gpu/queue/config`)
+
+One API for every face (the taOStask app, `taosctl`, agents), authorised as the caller. All 404 unless `TAOS_GPU_QUEUE=on`, 503 when no engines are configured.
+
+| Method | Path | Who | What |
+| --- | --- | --- | --- |
+| GET | `/api/gpu/jobs[?state=queued,blocked&limit=50&include_history=true]` | signed-in user | Your jobs (an admin sees all): `status`, `band`, `aged`, `priority`, `position`, `device`, `engine`, `model`, `requester`, `mine`, timings |
+| GET | `/api/gpu/jobs/{id}` | job owner or admin | One job with its `events` |
+| DELETE | `/api/gpu/jobs/{id}` | job owner or admin | Cancel a queued or blocked job; 409 once it started |
+| POST | `/api/gpu/jobs/{id}/bump` | job owner or admin | Body `{"band": 1-4}` and/or `{"priority": -1}` (lower runs first); 409 once started. Band 0 only for the job's own person in a live session (403 for agents, host tokens, admins on others' jobs) |
+| GET | `/api/gpu/devices` | signed-in user | Every card: memory, `reserved_mb` (held for the task moving in), `holder_job_id`, `resident` engines; `probe_available: false` when no card could be read |
+| GET | `/api/gpu/stream` | signed-in user | SSE: `devices`, `event` (queue-event rows, `id:` set), `job`, `config` frames; only your own jobs unless admin |
+| GET | `/api/gpu/queue/config` | signed-in user | `aging_after_s`, `aging_after_maintenance_s`, `max_wait_s`, `bundle_max_jobs`, `bundle_max_s`, `baseline_margin_mb`, `gpu_image_engine`, `image_engines` |
+| PUT | `/api/gpu/queue/config` | admin | Change any of those (except `image_engines`); applied at once, kept across restarts |
+
+Order: band (0 live person, 1 watched, 2 app, 3 agent background, 4 maintenance), then priority, then people take turns, then arrival. Waiting jobs move up a band every `aging_after_s` (band 4: `aging_after_maintenance_s`), never into band 0; past `max_wait_s` a job goes ahead of all but band 0. Engine lifecycle events are `engine_starting|ready|stopping|stopped|stop_failed` with `detail.engine` and `detail.label` (the registry label; set `label:` on a `gpu_engines` entry). Every bump, aging step and settings change writes an event. CLI: `taosctl gpu jobs|bump|devices|config get|set`.
+
+## Offline model licence acceptance (tsk-t2n6na)
+
+`POST /api/system/offline-model/accept-licence` records a person's acceptance of
+the on-device model's licence. It requires the owner's signed-in session: agent
+tokens and the host local token are refused 403, so an agent cannot accept on a
+person's behalf. The body is `{"model_id", "sha256"}` and must equal the model
+metadata's `id` and `sha256` (409 otherwise; 404 when the model is not on this
+machine). The session's username must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`
+(400 otherwise, helper never called). The acceptance is stored in
+`license_acceptances` and then `sudo -n taos-llm accept --by NAME` is run; a
+helper or sudo failure is returned as 502 with `exit_code` and the helper's
+message. `GET /api/system/offline-model` reports `licence_accepted` from
+`taos-llm status`.
+
+## taOS skills over MCP (`POST /mcp/agent`)
+
+A deployed agent reaches its assigned taOS skills as MCP tools: `POST /mcp/agent` (streamable HTTP,
+`initialize` / `tools/list` / `tools/call`), authenticated with the agent's own gateway key as a
+Bearer. The key's agent decides the tool list; calls run the same code as
+`POST /api/skill-exec/{skill}/call`. The controller fills `chat_ref` from the conversation the agent
+is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.

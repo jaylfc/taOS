@@ -313,6 +313,15 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   `edited` activity type (which is what a base change fires) so the new diff is
   actually inspected. If you change a PR's base and this gate goes red, that is
   the new diff being judged, not a flake -- re-read what the failure names.
+- **Install E2E** (`.github/workflows/install-e2e.yml`): runs the real
+  `scripts/install-server.sh` from the checkout on Debian 13, Debian 12 and
+  Ubuntu 24.04, on both amd64 and arm64 runners, and asserts
+  `tinyagentos.service` is active, `/api/health` returns 200 and
+  `docker compose` works. It is the end-to-end guard for the installer's
+  distro/package fallbacks (the Docker official-repo path and its rollback),
+  so a change to `scripts/install-server.sh` that only unit-tests clean is
+  still exercised here against the real apt. Its self-test lives in
+  `tests/test_install_e2e_workflow.py`.
 
 ## PR / CI flow (fork specifics)
 

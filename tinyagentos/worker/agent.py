@@ -15,6 +15,10 @@ from urllib.parse import urlparse, urlsplit
 import httpx
 import psutil
 
+from tinyagentos.cluster.gpu_device_probe import (
+    enumerated_gpu_resources as _enumerated_gpu_resources,
+)
+from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.hardware import METAL_RESOURCE_NAME
 
 if TYPE_CHECKING:
@@ -119,46 +123,6 @@ def _gpu_type(hardware: dict) -> str | None:
     return gpu.get("type") if isinstance(gpu, dict) else None
 
 
-def _enumerated_gpu_resources(hardware: dict | None) -> list[str]:
-    """One leasable resource per enumerated GPU in ``hardware["gpus"]``.
-
-    ``detect_hardware()`` enumerates every GPU (``_detect_gpus``, PCI
-    order, so indices are stable across restarts); the singular
-    ``hardware["gpu"]`` is just the first entry. Indices count within
-    each class in that detection order: the second NVIDIA card is
-    ``gpu-cuda-1`` whatever else is installed. Indices are positional:
-    an unusable card still consumes its index, so a usable card's
-    resource name never shifts when a sibling's driver state changes.
-    Each entry must carry its own ``cuda``/``rocm`` usability flag
-    (#3242) -- a PCI-visible card with no loaded driver is not leasable.
-
-    Returns an empty list when the profile carries no usable enumerated
-    GPU; the caller then falls back to the singular derivation, so
-    profiles serialised before the ``gpus`` list existed (or assembled
-    by hand without per-entry flags) keep their previous behaviour.
-    """
-    gpus = hardware.get("gpus") if isinstance(hardware, dict) else None
-    if not isinstance(gpus, list):
-        return []
-    counters = {"gpu-cuda": 0, "gpu-rocm": 0}
-    resources: list[str] = []
-    for entry in gpus:
-        if not isinstance(entry, dict):
-            continue
-        entry_type = entry.get("type")
-        if entry_type in ("nvidia", "cuda"):
-            resource_class, usable_flag = "gpu-cuda", "cuda"
-        elif entry_type in ("amd", "rocm"):
-            resource_class, usable_flag = "gpu-rocm", "rocm"
-        else:
-            continue
-        index = counters[resource_class]
-        counters[resource_class] += 1
-        if entry.get(usable_flag):
-            resources.append(f"{resource_class}-{index}")
-    return resources
-
-
 def _collect_resources(
     backends: list[dict],
     hardware: dict | None,
@@ -206,14 +170,9 @@ def _collect_resources(
     specified 1 per GPU). Lease claims are per-resource, so each card is
     leasable independently.
 
-    VRAM is still reported worker-wide (first GPU only), and the
-    manager checks every VRAM-qualified claim against that one figure:
-    exact for single-GPU and homogeneous hosts, but on a heterogeneous
-    multi-GPU host a claim against a later card can be refused when
-    that card could have served it, or granted beyond that card's own
-    free VRAM. Binding the check to the leased card needs per-resource
-    VRAM in the heartbeat -- a protocol change, parked for the
-    maintainer's call rather than folded into this change.
+    The heartbeat's ``gpu_devices`` rows carry each card's own VRAM under
+    the same resource names (tsk-3whzhd), so a claim is admitted against
+    the card it names (``tinyagentos/cluster/gpu_device_probe.py``).
     """
     gpu_type = _gpu_type(hardware) if hardware else None
     gpu_flags = hardware.get("gpu") if isinstance(hardware, dict) else None
@@ -1190,7 +1149,8 @@ class WorkerAgent:
         """
         import json as _json
 
-        from tinyagentos.cluster.worker_capacity import capacity_snapshot, gpu_vram_snapshot
+        from tinyagentos.cluster.worker_capacity import capacity_snapshot
+        from tinyagentos.worker.heartbeat_gpu import gpu_heartbeat_fields
 
         # Re-read the key from disk on every attempt so that running the pair
         # CLI (which persists a new key) recovers the agent without a restart.
@@ -1230,19 +1190,7 @@ class WorkerAgent:
                 backends, live_hardware, platform.system().lower()
             )
             snap = capacity_snapshot()
-            vram_sample = gpu_vram_snapshot()
-            vram_sampled_age_ms = None
-            if vram_sample:
-                vram = vram_sample
-                # vram_sampled_age_ms = age since the sample was taken (for transit bug fix)
-                # If sample was taken at t0 and arrives at t2, age = (t2 - t0) * 1000
-                vram_sampled_age_ms = int((time.time() - vram_sample.get('sampled_at', time.time())) * 1000)
-                # Clamp negative ages to 0
-                if vram_sampled_age_ms < 0:
-                    vram_sampled_age_ms = 0
-            else:
-                vram = None
-                vram_sampled_age_ms = None
+            gpu_fields = await asyncio.to_thread(gpu_heartbeat_fields, live_hardware)
             adv_ip = os.environ.get("TAOS_ADVERTISE_IP", "").strip()
             live_url = self._advertised_url(backends)
             live_host_lan_ip = adv_ip or _detect_lan_ip(self.controller_url)
@@ -1260,11 +1208,8 @@ class WorkerAgent:
                 "storage_cap_bytes": snap["storage_cap_bytes"],
                 "storage_used_bytes": snap["storage_used_bytes"],
                 "bytes_deduped_total": snap["bytes_deduped_total"],
-                # None (not 0) when no VRAM probe is available so the
-                # controller can tell "unknown" apart from "no VRAM free".
-                "free_vram_mb": vram["free_vram_mb"] if vram else None,
-                "used_vram_mb": vram["used_vram_mb"] if vram else None,
-                "vram_sampled_age_ms": vram_sampled_age_ms,
+                # VRAM: legacy single figure + per-card rows (heartbeat_gpu.py).
+                **gpu_fields,
                 # Registration-drift refresh (taOS #1538): send live
                 # host_lan_ip, url, and hardware on every heartbeat
                 # so IP/subnet moves are reflected immediately.
@@ -1632,7 +1577,7 @@ class WorkerAgent:
                 if status == 200:
                     await self._maybe_start_requested_benchmark()
 
-                await asyncio.sleep(5)
+                await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_S)
         finally:
             await self._cancel_post_update_hook()
             if self._update_service is not None:
