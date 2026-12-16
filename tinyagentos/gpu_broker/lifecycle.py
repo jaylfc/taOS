@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 
+from tinyagentos.gpu_broker.card_source import read_card, unknown_reason
 from tinyagentos.gpu_broker.comfy_ctl_client import CtlError
 
 logger = logging.getLogger(__name__)
@@ -27,11 +29,12 @@ class SwapState:
     comfy_started: bool = False
     baseline_mb: int | None = None
     dev_uuid: str | None = None
+    after: float | None = None  # when the card was cleared for the job: the baseline is read after it
 
 
-async def _used_mb(broker, dev_uuid: str) -> int | None:
-    devs = await asyncio.to_thread(broker._probe) or []
-    d = next((x for x in devs if x.uuid == dev_uuid), None)
+async def _used_mb(broker, dev_uuid: str, since: float | None = None) -> int | None:
+    """The card's used MiB; None when unknown or (with *since*) sampled before that time."""
+    d = await read_card(broker, dev_uuid, since)
     return d.used_mb if d is not None else None
 
 
@@ -39,7 +42,7 @@ async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState) -> None:
     """Record the baseline, start the server, wait until it answers. Raises JobError-compatible RuntimeError."""
     from tinyagentos.gpu_broker.broker import JobError
 
-    sw.dev_uuid, sw.baseline_mb = dev.uuid, await _used_mb(broker, dev.uuid)
+    sw.dev_uuid, sw.baseline_mb = dev.uuid, await _used_mb(broker, dev.uuid, sw.after)
     label = broker.label_for(comfy.name)
     broker.ledger.engine(comfy.name, "loading", job_id)
     await broker._event(job_id, "engine_starting", {"engine": comfy.name, "baseline_mb": sw.baseline_mb,
@@ -85,8 +88,9 @@ async def _check_baseline(broker, job_id: str, sw: SwapState, label: str) -> str
     limit = sw.baseline_mb + broker.t.baseline_margin_mb
     loop = asyncio.get_running_loop()
     end, used = loop.time() + broker.t.vram_timeout_s, None
+    since = time.time()  # the server is stopped: only a later sample can show the card returned
     while True:
-        used = await _used_mb(broker, sw.dev_uuid)
+        used = await _used_mb(broker, sw.dev_uuid, since)
         if used is not None and used <= limit:
             await broker._event(job_id, "vram_returned", {"used_mb": used, "baseline_mb": sw.baseline_mb})
             return None
@@ -94,5 +98,9 @@ async def _check_baseline(broker, job_id: str, sw: SwapState, label: str) -> str
             break
         await asyncio.sleep(broker.t.poll_s)
     await broker._event(job_id, "vram_not_returned", {"used_mb": used, "baseline_mb": sw.baseline_mb})
+    why = await unknown_reason(broker, since) if used is None else None
+    if why:  # no reading after the stop: say whose, never "None MiB used"
+        return (f"card not confirmed back at baseline after {label} stopped: {why}; "
+                "reloading the resident engine anyway")
     return (f"card did not return to baseline after {label} stopped "
             f"({used} MiB used, baseline {sw.baseline_mb} MiB); reloading the resident engine anyway")

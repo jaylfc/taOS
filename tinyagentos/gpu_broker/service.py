@@ -19,6 +19,7 @@ async def get_broker(app):
         return existing
     from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
     from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
+    from tinyagentos.gpu_broker.card_source import cards_for
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster
     from tinyagentos.gpu_broker.queue_config import load as load_queue_config
     from tinyagentos.gpu_broker.registry import image_engine_names, parse_engine_specs
@@ -27,6 +28,11 @@ async def get_broker(app):
 
     server = getattr(app.state.config, "server", None) or {}
     specs = parse_engine_specs(server)
+    timings = BrokerTimings(**server.get("gpu_queue_timings", {}))
+    # this host's probe, or the cards of the cluster worker the engines run on; engines on
+    # two hosts refuse here, before anything is built
+    cards = cards_for(specs, getattr(app.state, "cluster_manager", None), timings.worker_sample_max_age_s,
+                      probe_gpus)
     image_engine = server.get("gpu_image_engine") or next(iter(image_engine_names(specs)), None)
     if not any(s.name == image_engine for s in specs):
         return None
@@ -51,9 +57,8 @@ async def get_broker(app):
     poster = ChatImagePoster(data_dir=app.state.data_dir, chat_messages=app.state.chat_messages,
                              chat_channels=app.state.chat_channels, chat_hub=app.state.chat_hub)
     default = next((s.name for s in specs if s.default), None)
-    broker = GpuBroker(store=store, placement=placement, adapters=adapters, probe=probe_gpus,
-                       image_engine=image_engine, default_engine=default, poster=poster,
-                       timings=BrokerTimings(**server.get("gpu_queue_timings", {})))
+    broker = GpuBroker(store=store, placement=placement, adapters=adapters, probe=cards,
+                       image_engine=image_engine, default_engine=default, poster=poster, timings=timings)
     await load_queue_config(broker)  # settings changed in taOStask / taosctl survive a restart
     broker.start()
     app.state.gpu_broker = broker
