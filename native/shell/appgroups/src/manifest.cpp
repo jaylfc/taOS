@@ -6,6 +6,8 @@
 #include <QRegularExpression>
 #include <QUrl>
 
+#include "placement.h"
+
 using namespace Qt::StringLiterals;
 
 namespace TaosAppGroups {
@@ -15,7 +17,14 @@ QStringList allowedHosts()
     return {u"edgedl.me.gvt1.com"_s,        u"us-central1-apt.pkg.dev"_s, u"packages.mozilla.org"_s,
             u"deb.opera.com"_s,             u"brave-browser-apt-release.s3.brave.com"_s,
             u"repo.vivaldi.com"_s,          u"deb.librewolf.net"_s,       u"dl.google.com"_s,
-            u"update.librewolf.net"_s,      u"downloads.claude.ai"_s,     u"autoupdate.desktop.anaconda.com"_s};
+            u"update.librewolf.net"_s,      u"downloads.claude.ai"_s,     u"autoupdate.desktop.anaconda.com"_s,
+            u"download.todesktop.com"_s};
+}
+
+QString allowedPathPrefix(const QString &host)
+{
+    // ToDesktop serves many publishers from one host; only ComfyUI Desktop's application id is accepted.
+    return host == u"download.todesktop.com"_s ? u"/241130tqe9q3y/"_s : QString();
 }
 
 namespace {
@@ -38,6 +47,9 @@ bool okUrl(const QString &s, QString *e, const QString &what)
         return fail(e, u"%1 must be an https URL"_s.arg(what));
     if (!allowedHosts().contains(u.host()))
         return fail(e, u"%1 host %2 is not on the allowlist"_s.arg(what, u.host()));
+    const QString prefix = allowedPathPrefix(u.host());
+    if (!prefix.isEmpty() && (!u.path().startsWith(prefix) || u.path().contains(u".."_s)))
+        return fail(e, u"%1 path is not the publisher's path on %2"_s.arg(what, u.host()));
     return true;
 }
 
@@ -122,13 +134,20 @@ bool parseStep(const QJsonObject &o, const QString &appId, Step *s, QString *e)
                 return fail(e, u"etc-default has an invalid entry"_s);
         return true;
     }
+    if (op == u"remove-apt-source"_s) {
+        // Takes out the apt source and unattended-upgrades file a vendor package writes in its postinst, so the vendor's
+        // own unpinned source cannot change what runs. Only the two files named after the package, nothing else.
+        if (!okPkg(o.value(u"name"_s).toString()))
+            return fail(e, u"remove-apt-source needs the package name the vendor files are named after"_s);
+        return true;
+    }
     if (op == u"suid-helper"_s) {
         const QString p = o.value(u"path"_s).toString();
         if (!p.startsWith(u"/opt/"_s + appId + u"/"_s) || p.contains(u".."_s) || p.contains(u' '))
             return fail(e, u"suid-helper path must be inside /opt/%1 and have no spaces"_s.arg(appId));
         return true;
     }
-    return fail(e, u"unknown recipe step \"%1\" (allowed: apt-source, apt-install, download-tar, download-deb, etc-default, symlink, suid-helper)"_s.arg(op));
+    return fail(e, u"unknown recipe step \"%1\" (allowed: apt-source, apt-install, download-tar, download-deb, etc-default, remove-apt-source, symlink, suid-helper)"_s.arg(op));
 }
 
 } // namespace
@@ -222,6 +241,21 @@ bool parseManifest(const QByteArray &json, Manifest *out, QString *error)
     for (const QString &mt : m.mimeTypes)
         if (!validMimeType(mt))
             return fail(error, u"mime_types has an entry that is not a plain type (%1)"_s.arg(mt.left(40).replace(QRegularExpression(u"[^A-Za-z0-9/+._-]"_s), u"?"_s)));
+    const QJsonObject limits = o.value(u"limits"_s).toObject();
+    for (auto it = limits.begin(); it != limits.end(); ++it)
+        if (it.key() != u"memory"_s)
+            return fail(error, u"unknown limit \"%1\""_s.arg(it.key()));
+    m.limitsMemory = limits.value(u"memory"_s).toString();
+    if (!m.limitsMemory.isEmpty() && !validMemoryLimit(m.limitsMemory))
+        return fail(error, u"limits.memory must look like 12GiB or 4096MiB"_s);
+    const QJsonObject dg = o.value(u"default_group"_s).toObject();
+    if (!dg.isEmpty()) {
+        m.defaultGroup = dg.value(u"name"_s).toString();
+        m.defaultGroupDisplay = dg.value(u"display_name"_s).toString();
+        if (!QRegularExpression(u"^[a-z][a-z0-9-]{1,30}$"_s).match(m.defaultGroup).hasMatch() || m.defaultGroup == u"default"_s
+            || m.defaultGroupDisplay.isEmpty() || m.defaultGroupDisplay.size() > 40 || m.defaultGroupDisplay.contains(QRegularExpression(u"[\\x00-\\x1f]"_s)))
+            return fail(error, u"default_group needs a valid name (not \"default\") and a display name of at most 40 characters"_s);
+    }
     const QJsonObject launch = o.value(u"launch"_s).toObject();
     m.launchArgv = strList(launch.value(u"argv"_s));
     m.launchEnv = launch.value(u"env"_s).toObject();
@@ -240,12 +274,13 @@ bool parseManifest(const QByteArray &json, Manifest *out, QString *error)
     if (!m.binary.startsWith(u'/'))
         return fail(error, u"binary must be an absolute path the install leaves behind"_s);
     const QJsonObject g = o.value(u"grants"_s).toObject();
-    static const QStringList known = {u"network"_s, u"gpu"_s, u"audio"_s, u"documents"_s, u"downloads"_s, u"nesting"_s, u"camera"_s, u"microphone"_s};
+    static const QStringList known = {u"network"_s, u"gpu"_s, u"gpu-compute"_s, u"audio"_s, u"documents"_s, u"downloads"_s, u"nesting"_s, u"camera"_s, u"microphone"_s};
     for (auto it = g.begin(); it != g.end(); ++it)
         if (!known.contains(it.key()) || !it.value().isBool())
             return fail(error, u"unknown grant \"%1\""_s.arg(it.key()));
     m.grants.network = g.value(u"network"_s).toBool();
     m.grants.gpu = g.value(u"gpu"_s).toBool();
+    m.grants.gpuCompute = g.value(u"gpu-compute"_s).toBool();
     m.grants.audio = g.value(u"audio"_s).toBool();
     m.grants.documents = g.value(u"documents"_s).toBool();
     m.grants.downloads = g.value(u"downloads"_s).toBool();
@@ -271,6 +306,7 @@ QJsonObject manifestSummary(const Manifest &m)
     QJsonObject g;
     g[u"network"_s] = m.grants.network;
     g[u"gpu"_s] = m.grants.gpu;
+    g[u"gpu_compute"_s] = m.grants.gpuCompute;
     g[u"audio"_s] = m.grants.audio;
     g[u"documents"_s] = m.grants.documents;
     g[u"downloads"_s] = m.grants.downloads;
@@ -301,6 +337,9 @@ QJsonObject manifestSummary(const Manifest &m)
     o[u"arch"_s] = QJsonArray::fromStringList(m.arch);
     o[u"window_app_id"_s] = m.windowAppId;
     o[u"grants"_s] = g;
+    o[u"memory_limit"_s] = m.limitsMemory;
+    if (!m.defaultGroup.isEmpty())
+        o[u"default_group"_s] = QJsonObject{{u"name"_s, m.defaultGroup}, {u"display_name"_s, m.defaultGroupDisplay}};
     return o;
 }
 

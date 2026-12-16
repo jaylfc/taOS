@@ -813,7 +813,9 @@ void StoreEngine::installContainerApp(const QString &id)
     rememberGroup(group);
     bump();
     // The licence was shown on the consent card and the person pressed "I agree and install": that is the acceptance.
-    m_capps->install(id, u"group:"_s + group, false, licence);
+    // The app's own suggested group is not named: only the engine's no --target path may make it (on first use).
+    const bool suggested = group == m_cat.entry(id).value(u"defaultGroup"_s).toMap().value(u"name"_s).toString();
+    m_capps->install(id, suggested ? QString() : u"group:"_s + group, false, licence);
 }
 
 QString StoreEngine::lastAppGroup() const
