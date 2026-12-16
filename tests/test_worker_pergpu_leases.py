@@ -171,12 +171,12 @@ async def a2a_client(lease_client):  # noqa: F811  (fixture imported above)
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("bus")
 class TestA2ACheckPerDevice:
-    async def test_check_names_the_card_and_uses_its_free_memory(self, a2a_client, bus):
-        lease_client = a2a_client
-        app = lease_client._app
-        await _two_card_worker(lease_client, app, legacy_free=484)
-        resp = await lease_client.get(
+    async def test_check_names_the_card_and_uses_its_free_memory(self, a2a_client):
+        app = a2a_client._app
+        await _two_card_worker(a2a_client, app, legacy_free=484)
+        resp = await a2a_client.get(
             "/api/a2a/gpu/check",
             params={"node": _NODE, "vram_mb": 6000, "resource": "gpu-cuda-1"},
         )
@@ -187,11 +187,10 @@ class TestA2ACheckPerDevice:
         assert data["capacity_mb"] == 12288
         assert data["device"]["id"] == "gpu-cuda-1"
 
-    async def test_check_any_resolves_to_the_card_with_room(self, a2a_client, bus):
-        lease_client = a2a_client
-        app = lease_client._app
-        await _two_card_worker(lease_client, app, legacy_free=484)
-        resp = await lease_client.get(
+    async def test_check_any_resolves_to_the_card_with_room(self, a2a_client):
+        app = a2a_client._app
+        await _two_card_worker(a2a_client, app, legacy_free=484)
+        resp = await a2a_client.get(
             "/api/a2a/gpu/check",
             params={"node": _NODE, "vram_mb": 6000, "resource": "any"},
         )
@@ -200,11 +199,10 @@ class TestA2ACheckPerDevice:
         assert data["admitted"] is True, data
         assert data["resource"] == "gpu-cuda-1"
 
-    async def test_claim_by_uuid_leases_the_canonical_card(self, a2a_client, bus):
-        lease_client = a2a_client
-        app = lease_client._app
-        await _two_card_worker(lease_client, app, legacy_free=484)
-        resp = await lease_client.post(
+    async def test_claim_by_uuid_leases_the_canonical_card(self, a2a_client):
+        app = a2a_client._app
+        await _two_card_worker(a2a_client, app, legacy_free=484)
+        resp = await a2a_client.post(
             "/api/a2a/gpu/claim",
             json={"node": _NODE, "vram_mb": 6000, "resource": "GPU-bbbb-1111"},
         )
