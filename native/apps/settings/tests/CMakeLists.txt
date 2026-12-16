@@ -19,5 +19,15 @@ set_tests_properties(settings_power PROPERTIES TIMEOUT 120)
 add_test(NAME settings_logic COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_settings>)
 set_tests_properties(settings_logic PROPERTIES TIMEOUT 300)
 
+# Graphics cards & memory: rules on the GPU fixtures, the controller and taos-appgroups bindings, and the page.
+taos_settings_test(tst_gpuplacementpage)
+target_include_directories(tst_gpuplacementpage PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(tst_gpuplacementpage PRIVATE GPU_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/gpu"
+                           FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_gpu_controller.py"
+                           FAKE_APPGROUPS="${CMAKE_CURRENT_SOURCE_DIR}/fake-taos-appgroups.sh")
+add_test(NAME settings_gpuplacementpage COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+         XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_gpu $<TARGET_FILE:tst_gpuplacementpage>)
+set_tests_properties(settings_gpuplacementpage PROPERTIES TIMEOUT 300)
+
 # Renders every first-cut page against fake engines and temporary folders: settings-shots <outdir>
 taos_settings_test(settings_shots)

@@ -11,6 +11,7 @@
 #include "displaypage.h"
 #include "filesettings.h"
 #include "glass.h"
+#include "gpupage.h"
 #include "navigator.h"
 #include "nmclient.h"
 #include "pluginfaces.h"
@@ -58,6 +59,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *bluetooth READ bluetoothObject CONSTANT)
     Q_PROPERTY(QObject *plugins READ pluginsObject CONSTANT)
     Q_PROPERTY(QObject *about READ aboutObject CONSTANT)
+    Q_PROPERTY(QObject *gpu READ gpuObject CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts CONSTANT)
 public:
     explicit SettingsContext(const Options &o, QObject *parent = nullptr);
@@ -75,6 +77,7 @@ public:
     BluezClient *bluetooth() { return m_bluez.get(); }
     PluginFaces *plugins() { return m_plugins.get(); }
     AboutInfo *about() { return &m_about; }
+    GpuPage *gpu() { return &m_gpu; }
     Theme *theme() { return &m_theme; }
     Style *style() { return &m_style; }
     QVariantList shortcuts() const;
@@ -91,6 +94,7 @@ public:
     QObject *bluetoothObject() { return m_bluez.get(); }
     QObject *pluginsObject() { return m_plugins.get(); }
     QObject *aboutObject() { return &m_about; }
+    QObject *gpuObject() { return &m_gpu; }
 
     // The page that is showing asks for the engines it needs, and lets go when it is hidden.
     Q_INVOKABLE void setNetworkActive(bool on);
@@ -117,6 +121,7 @@ private:
     std::unique_ptr<BluezClient> m_bluez;
     std::unique_ptr<PluginFaces> m_plugins;
     AboutInfo m_about;
+    GpuPage m_gpu;   // Graphics cards & memory (its client is the app's default one)
     bool m_dbus;
 };
 
