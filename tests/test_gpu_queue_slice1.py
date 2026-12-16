@@ -5,6 +5,8 @@ is a fake nvidia-smi reading, all sharing one state in ``gpu_queue_fakes.World``
 """
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
@@ -116,27 +118,30 @@ async def test_no_checkpoint_fails_clearly_without_touching_strata(tmp_path, mon
 async def test_hold_is_renewed_during_long_job(tmp_path, monkeypatch):
     w = World()
     broker, qs = await _make(tmp_path, monkeypatch, w)
-    orig = w.comfy_handler
+    renewed_twice = asyncio.Event()
+    orig_strata = w.strata_handler
 
-    async def slow_run():
-        pass
+    def track_renews(req):
+        resp = orig_strata(req)
+        if w.renews >= 2:
+            renewed_twice.set()
+        return resp
 
-    # make the job slow: history appears only after several renew periods
-    import httpx
-    calls = {"n": 0}
+    w.strata_handler = track_renews
 
-    def slow(req):
-        if req.url.path == "/history/p1":
-            calls["n"] += 1
-            if calls["n"] < 15:
-                return httpx.Response(200, json={})
-        return orig(req)
+    comfy = broker.adapters["comfyui"]
+    orig_run = comfy.run
 
-    w.comfy_handler = slow
+    async def gated_run(workflow):
+        await asyncio.wait_for(renewed_twice.wait(), timeout=5.0)
+        return await orig_run(workflow)
+
+    comfy.run = gated_run
     job_id = await broker.submit(prompt="x", size="512x512", chat_ref="c", agent="ann")
     await broker.run_job(job_id)
     assert (await qs.get_job(job_id))["status"] == "done"
     assert w.renews >= 2
+    assert sum(1 for e in await qs.events(job_id) if e["state"] == "hold_renewed") >= 2
 
 
 @pytest.mark.asyncio
