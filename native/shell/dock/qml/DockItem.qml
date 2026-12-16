@@ -62,7 +62,7 @@ Item {
     function openMenuHere(list) {
         var c = centre()
         Dock.hideTip()
-        if (list) Dock.openWindowList(index, c.x, c.y); else Dock.openMenu(index, c.x, c.y)
+        if (list) Dock.openWindowList(index, c.x, c.y, host.outputName); else Dock.openMenu(index, c.x, c.y, host.outputName)
     }
 
     // Separator
@@ -283,7 +283,7 @@ Item {
         Timer {
             id: tipTimer
             interval: 450
-            onTriggered: { var c = slot.centre(); Dock.showTip(slot.tooltip, c.x, c.y) }
+            onTriggered: { var c = slot.centre(); Dock.showTip(slot.tooltip, c.x, c.y, host.outputName) }
         }
     }
     property bool longPressed: false

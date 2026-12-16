@@ -7,6 +7,7 @@ import Taos.Dock
 // slides along its cross axis to hide. Shadow and blur come from the compositor (layer_effects). Colours come from Theme only.
 Item {
     id: root
+    property string outputName: ""
     readonly property string fontFamily: Theme.fontStack
     readonly property bool dark: Theme.variant !== "light"
     readonly property bool hidden: Dock.autohide && !Dock.revealed

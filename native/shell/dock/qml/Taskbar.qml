@@ -7,6 +7,7 @@ import Taos.Dock
 // far end when there is no top bar). Colours, type and shape come from the Theme only.
 Item {
     id: root
+    property string outputName: ""
     readonly property string fontFamily: Theme.fontStack
     readonly property bool atBottom: Theme.dockEdge === "bottom"
     readonly property int bw: Theme.borderWidth
@@ -143,7 +144,7 @@ Item {
             minimised: wb.minimised
             kbd: Dock.keyboardActive && root.focusIndex === index + 1
             fontFamily: root.fontFamily
-            function openMenuHere() { var c = wb.mapToItem(root, width / 2, height / 2); Dock.hideTip(); Dock.taskbarMenu(windowId, c.x, c.y) }
+            function openMenuHere() { var c = wb.mapToItem(root, width / 2, height / 2); Dock.hideTip(); Dock.taskbarMenu(windowId, c.x, c.y, root.outputName) }
             onActivated: Dock.taskbarActivate(windowId)
             onContext: openMenuHere()
             onHoveredChanged: { if (hovered) tipTimer.restart(wb, tooltip); else Dock.hideTip() }
@@ -163,7 +164,7 @@ Item {
         accessibleText: qsTr("%1 more windows").arg(root.plan.hidden)
         kbd: Dock.keyboardActive && root.focusIndex === root.stops - 1 && root.plan.hidden > 0
         fontFamily: root.fontFamily
-        onActivated: { var c = moreBtn.mapToItem(root, width / 2, height / 2); Dock.hideTip(); Dock.taskbarOverflowMenu(root.plan.first, root.plan.visible, c.x, c.y) }
+        onActivated: { var c = moreBtn.mapToItem(root, width / 2, height / 2); Dock.hideTip(); Dock.taskbarOverflowMenu(root.plan.first, root.plan.visible, c.x, c.y, root.outputName) }
         onHoveredChanged: { if (hovered) tipTimer.restart(moreBtn, qsTr("%1 more windows").arg(root.plan.hidden)); else Dock.hideTip() }
     }
     // a tooltip after the pointer rests 500 ms (cleared on leave)
@@ -173,6 +174,6 @@ Item {
         property Item target
         property string text
         function restart(t, s) { target = t; text = s; start() }
-        onTriggered: if (target) { var c = target.mapToItem(root, target.width / 2, target.height / 2); Dock.showTip(text, c.x, c.y) }
+        onTriggered: if (target) { var c = target.mapToItem(root, target.width / 2, target.height / 2); Dock.showTip(text, c.x, c.y, root.outputName) }
     }
 }
