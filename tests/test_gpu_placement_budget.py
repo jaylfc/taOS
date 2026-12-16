@@ -95,7 +95,23 @@ async def test_ram_limit_flag_matches_what_admission_does(tmp_path, monkeypatch,
     job = await _run(broker, qs, **submit)
     refused = job["status"] == "failed" and "limited to" in (job["error"] or "")
     assert refused is ENFORCED[kind]["ram_limit"]
-    assert ENFORCED[kind]["vram_budget"] is True
+    assert ENFORCED[kind]["vram_budget"] is True and ENFORCED[kind]["gpus"] is True
+
+
+@pytest.mark.asyncio
+async def test_an_engine_the_queue_never_runs_jobs_on_has_no_budget_applied(tmp_path, monkeypatch):
+    """The subjects list says a non-image engine's settings are not applied; the broker must agree."""
+    from helpers.gpu_placement_helpers import make_broker
+    from tinyagentos.gpu_broker.subjects import SubjectList
+
+    w = World()
+    broker, qs, ps = await make_broker(tmp_path, monkeypatch, w, engine_pin=None)
+    await ps.set("engine", "strata", ["1"], None, vram_budget_mib=1)
+    job = await _run(broker, qs)
+    assert job["status"] == "done", job["error"]
+    rows = SubjectList([])
+    rows.add_engine(broker.adapters["strata"].spec)
+    assert rows.view({})["subjects"][0]["enforced"] == {"gpus": False, "ram_limit": False, "vram_budget": False}
 
 
 # -- the API -------------------------------------------------------------------------
@@ -145,8 +161,13 @@ async def test_vram_budget_round_trips_and_bad_values_are_refused(tmp_path):
             assert r.status_code == status, (bad, r.text)
         r = await c.put("/api/gpu/placement/model/x", headers=ADMIN, json={"gpus": "any", "ram_limit_mib": True})
         assert r.status_code == 422, r.text  # true is not 1 MiB for the RAM cap either
-        # PUT replaces the whole row: leaving the budget out lifts it
-        await c.put("/api/gpu/placement/model/sd15.safetensors", headers=ADMIN, json={"gpus": "any"})
+        # a client that predates the budget (gpus + ram_limit_mib only) keeps it; an explicit null lifts it
+        await c.put("/api/gpu/placement/model/sd15.safetensors", headers=ADMIN, json={"gpus": "any",
+                                                                                     "ram_limit_mib": None})
+        got = (await c.get("/api/gpu/placement/model/sd15.safetensors")).json()
+        assert (got["gpus"], got["ram_limit_mib"], got["vram_budget_mib"]) == ("any", None, 6144)
+        await c.put("/api/gpu/placement/model/sd15.safetensors", headers=ADMIN,
+                    json={"gpus": "any", "vram_budget_mib": None})
         assert (await c.get("/api/gpu/placement/model/sd15.safetensors")).json()["vram_budget_mib"] is None
 
 

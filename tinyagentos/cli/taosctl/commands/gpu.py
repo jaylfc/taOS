@@ -4,7 +4,7 @@ Also the GPU queue: taosctl gpu jobs|bump|devices|config (see commands/_gpu_queu
   taosctl gpu placement list [--kind app|engine|model]
   taosctl gpu placement get <id> --kind model
   taosctl gpu placement set <id> --kind model --gpus 0,1 [--ram-limit-mib 4096] [--vram-budget-mib 6144]
-                                                       (--gpus any lifts the pin; set replaces the whole row)
+                     (--gpus any lifts the pin; set replaces the row but keeps a budget it is not given)
   taosctl gpu placement clear <id> --kind model
   taosctl gpu subjects [--kind engine]      every engine, GPU app and known model, placed or not
   taosctl gpu restart <engine>              restart an engine through its engine-ctl (admin)
@@ -68,8 +68,10 @@ def _clear(args, client):
 
 def _set(args, client):
     gpus = "any" if args.gpus.strip() == "any" else [g.strip() for g in args.gpus.split(",") if g.strip()]
-    return client.put(_path(args), json={"gpus": gpus, "ram_limit_mib": args.ram_limit_mib,
-                                         "vram_budget_mib": args.vram_budget_mib})
+    body = {"gpus": gpus, "ram_limit_mib": args.ram_limit_mib}
+    if args.vram_budget_mib is not None:  # left out keeps the stored budget; `clear` lifts everything
+        body["vram_budget_mib"] = args.vram_budget_mib
+    return client.put(_path(args), json=body)
 
 
 def _subjects(args, client):

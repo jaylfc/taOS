@@ -1,10 +1,11 @@
-"""Restart an engine through its engine-ctl, so a placement change takes effect now.
+"""Restart an engine through its engine-ctl: it reloads where it already runs (no card is passed).
 
 Only the engine's own ctl does it (never a service manager, never around the ctl),
 and every call carries a holder (a holder-less call is an override on comfy-ctl).
 The engine's cards are held for the restart (their queue locks), so the queue
 waits behind it and no job runs on a half-restarted engine; a job that already
-holds a card or the engine makes the restart a refusal with a plain reason.
+holds a card or the engine makes the restart a refusal with a plain reason, and so
+does a holder this controller has no record of (it is never overridden).
 
 - An engine whose url is its ctl (a resident engine): unload, then load, then
   wait for ready. A load that fails after the unload is reported loudly.
@@ -45,11 +46,26 @@ def _on_card(dev, token: str) -> bool:
     return dev.uuid == token or str(dev.index) == token
 
 
-async def _job_active(broker, job_id: str | None) -> bool:
-    if not job_id:
-        return False
-    job = await broker.store.get_job(job_id)
-    return job is not None and job["status"] not in _FINISHED
+async def _holder(broker, holder: str | None) -> str:
+    """Who holds the engine: "none", "active" (a job of this queue still running), "finished" (a job
+    of this queue that ended and left its hold) or "foreign" (a holder this controller has no record
+    of: another controller or a hand call). Only "none" and "finished" may be taken over."""
+    if not holder:
+        return "none"
+    job = await broker.store.get_job(holder)
+    if job is None:
+        return "foreign"
+    return "finished" if job["status"] in _FINISHED else "active"
+
+
+async def _refuse_held(broker, holder: str | None, label: str) -> str:
+    who = await _holder(broker, holder)
+    if who == "active":
+        raise RestartRefused(f"{label} is in use by job {holder}; restart it when that job finishes")
+    if who == "foreign":
+        raise RestartRefused(f"{label} is held by {holder}, which this controller did not start; "
+                             "restart it where that hold was taken, or wait for it to end")
+    return who
 
 
 async def _call(op, status, label: str, timeout_s: float, poll_s: float):
@@ -90,7 +106,7 @@ async def restart_engine(broker, name: str) -> dict:
     if busy:
         raise RestartRefused(f"a job is using {', '.join(busy)}; restart {label} when it finishes")
     _state, job = broker.ledger.engines.get(name, (None, None))
-    if await _job_active(broker, job):
+    if await _holder(broker, job) == "active":
         raise RestartRefused(f"{label} is in use by job {job}; restart it when that job finishes")
     # none is locked and nothing was awaited since the check; admission only takes a free card lock and
     # never queues on one, so no waiter can be ahead of us and each acquire returns at once
@@ -112,8 +128,8 @@ async def restart_engine(broker, name: str) -> dict:
 async def _restart_resident(broker, adapter, name: str, label: str, holder: str) -> dict:
     t = broker.t
     st = await adapter.status()
-    if st.get("held") and await _job_active(broker, st.get("holder")):
-        raise RestartRefused(f"{label} is held by job {st['holder']}; restart it when that job finishes")
+    if st.get("held"):
+        await _refuse_held(broker, st.get("holder"), label)
     max_hold_s = int(t.ready_timeout_s + t.hold_margin_s)
     try:
         await _call(lambda: adapter.unload(holder=holder, reason="restart", max_hold_s=max_hold_s),
@@ -147,8 +163,7 @@ async def _restart_managed(broker, adapter, name: str, label: str, holder: str) 
     if st.get("state") == "unloaded":
         return {**base, "restarted": False, "note": f"{label} is not running; {later}"}
     stored = st.get("holder")
-    if await _job_active(broker, stored):
-        raise RestartRefused(f"{label} is in use by job {stored}; restart it when that job finishes")
+    await _refuse_held(broker, stored, label)  # only a finished job of this queue is taken over
     try:  # a server left running holds the holder that started it; the ctl refuses any other
         await _call(lambda: ctl.unload(stored or holder), ctl.status, label, t.ready_timeout_s, t.poll_s)
     except CtlError as exc:

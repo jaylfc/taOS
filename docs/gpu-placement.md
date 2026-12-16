@@ -7,17 +7,19 @@ and how the GPU queue (`TAOS_GPU_QUEUE=on`) orders and shows the work.
 
 - Set per subject with `taosctl gpu placement get|set|clear|list --kind app|engine|model`,
   or `PUT /api/gpu/placement/{kind}/{id}` (admin only). The body is
-  `{gpus, ram_limit_mib, vram_budget_mib}` and replaces the whole row (a field left out is cleared);
-  any other field is refused with 422, never dropped.
+  `{gpus, ram_limit_mib, vram_budget_mib}` and replaces the row, except that leaving `vram_budget_mib`
+  out keeps the stored budget (`null` lifts it), so a client that predates the budget never clears one.
+  Any other field is refused with 422, never dropped.
 - A model's pin and RAM cap are checked together with its engine's and its app's before the model loads.
 - `vram_budget_mib` (graphics memory budget, any kind): a job whose memory estimate is over the budget of
   its engine, model or app is refused at once, for example
   `Image maker has a graphics memory budget of 4096 MiB, but this job needs 8192 MiB`. A job whose
   estimate is unknown is refused too when a budget is set (unknown is never read as zero).
-- Which limits are enforced, per kind (`enforcement` in `GET /api/gpu/subjects`, from
-  `ENFORCED` in `gpu_broker/placement_resolve.py`): the RAM cap only for models; the VRAM budget
-  for apps, engines and models. A face offers only what is enforced. Placement applies to work the GPU
-  queue admits (image jobs today).
+- Which settings are applied, per kind (`enforcement` in `GET /api/gpu/subjects`, from
+  `ENFORCED` in `gpu_broker/placement_resolve.py`): cards and the VRAM budget for apps, engines and
+  models; the RAM cap only for models. Placement applies to work the GPU queue admits (image jobs
+  today), so only the engine a job runs on is read: an engine of another kind (a chat engine behind
+  `strata-ctl`) has `enforced` all false on its row. A face offers only what is applied.
 - An image job whose placement allows no usable card fails at once with a plain reason, for example
   `Image engine is limited to card B, but its engine runs on card A` (names come from the
   engine's registry `label` and the card names the probe reports).
@@ -47,8 +49,9 @@ file is listed by its file name.
 
 ## Restarting an engine
 
-`POST /api/gpu/subjects/engine/{id}/restart` (admin; `taosctl gpu restart <engine>`) makes a placement change
-take effect now. It needs the GPU queue on and goes through the engine's ctl only:
+`POST /api/gpu/subjects/engine/{id}/restart` (admin; `taosctl gpu restart <engine>`) reloads an engine through
+its ctl. It reloads the engine where it already runs: no card is passed to the ctl, so it does not move
+a resident engine to another card. It needs the GPU queue on and goes through the engine's ctl only:
 
 - an engine whose `url` is its ctl (`strata-ctl`): unload, load, wait for ready, with one holder for both
   calls. A load that fails after the unload is a 502 that says the engine was stopped;
@@ -56,8 +59,10 @@ take effect now. It needs the GPU queue on and goes through the engine's ctl onl
   again; the next job starts it on a card its placement allows (`restarted: false` when it was not running).
 
 The engine's card (every card, for a per-job server) is held for the restart, so queued jobs wait behind it.
-A 409 with a plain reason when the engine has no ctl, its card or the engine is in use by a job, its card is
-not present or unreadable, the queue is off, or the ctl refuses. A 409 from the ctl while it reads
+A 409 with a plain reason when the engine has no ctl, its card or the engine is in use by a job, it is held
+by a holder this controller has no record of (another controller, a hand call: never overridden), its card
+is not present or unreadable, the queue is off, or the ctl refuses. A hold left by a finished job of this
+queue is taken over. A 409 from the ctl while it reads
 `loading` or `unloading` is waited out (up to `ready_timeout_s`), not reported as a failure.
 
 ## Engines

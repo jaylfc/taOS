@@ -186,12 +186,15 @@ async def test_subjects_report_which_limits_each_kind_enforces(tmp_path):
     async with _client(app) as c:
         body = (await c.get("/api/gpu/subjects", headers=MEMBER)).json()
     assert body["enforcement"] == {
-        "app": {"ram_limit": False, "vram_budget": True},
-        "engine": {"ram_limit": False, "vram_budget": True},
-        "model": {"ram_limit": True, "vram_budget": True},
+        "app": {"gpus": True, "ram_limit": False, "vram_budget": True},
+        "engine": {"gpus": True, "ram_limit": False, "vram_budget": True},
+        "model": {"gpus": True, "ram_limit": True, "vram_budget": True},
     } == ENFORCED
     for s in body["subjects"]:
-        assert s["enforced"] == ENFORCED[s["kind"]]
+        if s["kind"] == "engine" and s["engine_kind"] == "strata-ctl":  # never runs a queue job
+            assert s["enforced"] == {"gpus": False, "ram_limit": False, "vram_budget": False}
+        else:
+            assert s["enforced"] == ENFORCED[s["kind"]]
 
 
 @pytest.mark.asyncio
@@ -329,6 +332,32 @@ async def test_a_running_managed_engine_is_stopped_and_left_for_its_next_job(tmp
     assert r.json()["restarted"] is True and r.json()["state"] == "unloaded"
     assert _ctl_calls(w) == [("comfyctl", "unload")]
     assert w.comfy_running is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["chat", "managed"])
+async def test_a_hold_this_controller_did_not_take_is_never_overridden(tmp_path, monkeypatch, engine):
+    app, broker, w = await _restart_rig(tmp_path, monkeypatch)
+    w.holder = "other-controller-job"  # strata-ctl: held by someone this queue has no record of
+    w.comfy_running, w.comfyctl_holder = True, "other-controller-job"
+    async with _client(app) as c:
+        r = await c.post(f"/api/gpu/subjects/engine/{engine}/restart", headers=ADMIN)
+    assert r.status_code == 409, r.text
+    assert "other-controller-job" in r.json()["detail"] and "did not start" in r.json()["detail"]
+    assert _ctl_calls(w) == []
+
+
+@pytest.mark.asyncio
+async def test_a_server_left_by_a_finished_job_of_this_queue_is_stopped_with_its_holder(tmp_path, monkeypatch):
+    app, broker, w = await _restart_rig(tmp_path, monkeypatch)
+    job_id = await broker.store.create_job(prompt="p", size="1x1", chat_ref=None, agent=None, user_id="u",
+                                           engine="managed")
+    await broker.store.update_job(job_id, status="failed")
+    w.comfy_running, w.comfyctl_holder = True, job_id
+    async with _client(app) as c:
+        r = await c.post("/api/gpu/subjects/engine/managed/restart", headers=ADMIN)
+    assert r.status_code == 200, r.text
+    assert [c for c in w.calls if c[:2] == ("comfyctl", "unload")] == [("comfyctl", "unload", job_id)]
 
 
 @pytest.mark.asyncio

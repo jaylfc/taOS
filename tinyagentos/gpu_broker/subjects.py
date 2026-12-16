@@ -3,7 +3,8 @@
 Each subject carries its placement (``gpus: "any"`` and no limits when none is
 stored), whether a row is stored, the device that hosts it and which limits
 admission enforces for its kind (``placement_resolve.ENFORCED``), so a face never
-offers a limit that does nothing. ``host`` has the shape of the engines-on-workers
+offers a limit that does nothing; an engine that never runs queue jobs (not an image kind)
+has none applied. ``host`` has the shape of the engines-on-workers
 design, ``{kind: controller|worker, name, host_id}``; it is ``None`` when taOS
 cannot tell where the subject lives (never guessed as this controller).
 
@@ -11,8 +12,8 @@ Pure: the route gathers the sources and hands them here.
 """
 from __future__ import annotations
 
-from tinyagentos.gpu_broker.placement_resolve import ENFORCED
-from tinyagentos.gpu_broker.registry import restart_support
+from tinyagentos.gpu_broker.placement_resolve import ENFORCED, NOT_APPLIED
+from tinyagentos.gpu_broker.registry import IMAGE_KINDS, restart_support
 from tinyagentos.gpu_placement import GpuPlacement, default_placement
 
 KIND_ORDER = ("engine", "app", "model")
@@ -96,8 +97,10 @@ class SubjectList:
 
     def add_engine(self, spec) -> None:
         supported, why = restart_support(spec)
+        # admission looks up the placement of the engine a job runs on, which is always an image kind
+        enforced = dict(ENFORCED["engine"] if spec.kind in IMAGE_KINDS else NOT_APPLIED)
         self.add("engine", spec.name, source="config", name=spec.display_label, host=engine_host(spec),
-                 engine_kind=spec.kind, restart={"supported": supported, "reason": why})
+                 engine_kind=spec.kind, restart={"supported": supported, "reason": why}, enforced=enforced)
 
     def view(self, unknown: dict[str, str], kind: str | None = None) -> dict:
         for (k, sid) in self._stored:  # a stored row whose subject no source lists still shows

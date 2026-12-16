@@ -11,13 +11,16 @@ from dataclasses import dataclass, field
 
 from tinyagentos.gpu_probe import GpuDevice
 
-# Which stored limits admission applies, per subject kind. GET /api/gpu/subjects reports
+# Which stored settings admission applies, per subject kind. GET /api/gpu/subjects reports
 # this table so a face never offers a limit that does nothing; tests hold resolve() to it.
+# Only the engine a job runs on (an image kind) is looked up, so an engine of another kind
+# has none of these applied (NOT_APPLIED).
 ENFORCED = {
-    "app": {"ram_limit": False, "vram_budget": True},
-    "engine": {"ram_limit": False, "vram_budget": True},
-    "model": {"ram_limit": True, "vram_budget": True},
+    "app": {"gpus": True, "ram_limit": False, "vram_budget": True},
+    "engine": {"gpus": True, "ram_limit": False, "vram_budget": True},
+    "model": {"gpus": True, "ram_limit": True, "vram_budget": True},
 }
+NOT_APPLIED = {"gpus": False, "ram_limit": False, "vram_budget": False}
 
 
 class PlacementRefused(RuntimeError):
