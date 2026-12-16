@@ -2156,7 +2156,9 @@ Result Engine::run(const QString &appId, const QStringList &extra)
             lost = true;
             break;
         }
-    int killed = 0;
+    if (!lost && watch.goneNow())   // the proxy died as the app exited: its stragglers must not keep a dead link
+        lost = true;
+    int killed = 0, left = 0;
     if (lost) {
         logDeviceEvent(ct, wl, u"display link lost"_s, u"its proxy (pid %1) ended while %2 ran (the desktop's Terminate for a window that stopped responding); ending this launch inside the group"_s.arg(watch.lastPid()).arg(m.name));
         killed = terminateLaunch(io, launchId);
@@ -2164,6 +2166,7 @@ Result Engine::run(const QString &appId, const QStringList &extra)
             p.kill();
             p.waitForFinished(2000);
         }
+        left = launchProcessesLeft(io, launchId);
     }
     if (DeviceLock rl(ct); rl.held && releaseLaunchLink(io, wl, launchId, lost)) {
         QJsonObject now = readSessionRecords(ct);
@@ -2182,7 +2185,9 @@ Result Engine::run(const QString &appId, const QStringList &extra)
         r.exit = ExitFailed;
         r.data[u"terminated"_s] = u"display_link_lost"_s;
         r.data[u"killed"_s] = killed;
-        r.error = u"%1 stopped responding and was ended inside its group (the desktop's Terminate); the group's other apps keep running"_s.arg(m.name);
+        r.data[u"left"_s] = left;
+        r.error = left == 0 ? u"%1 stopped responding and was ended inside its group (the desktop's Terminate); the group's other apps keep running"_s.arg(m.name)
+                            : u"%1 lost its display (the desktop's Terminate) but %2 of its processes could not be confirmed ended in its group"_s.arg(m.name, left < 0 ? u"some"_s : QString::number(left));
     } else if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
         r.ok = false;
         r.exit = p.exitCode() > 0 && p.exitCode() < 256 ? ExitFailed : ExitFailed;

@@ -43,6 +43,8 @@ public:
     explicit ProxyWatch(const QString &listen, int graceMs = 10000) : m_listen(listen), m_graceMs(graceMs) {}
     State poll(qint64 elapsedMs);
     qint64 lastPid() const { return m_pid; }
+    // The proxy was seen alive and its pid is now gone (checked once, now): for the moment the app has just exited.
+    bool goneNow() const;
 
 private:
     QString m_listen;
@@ -79,6 +81,9 @@ void sweepLaunchLinks(const LaunchIo &io, QJsonObject &records, const QJsonObjec
 // Ends one launch inside the group: SIGKILL to every process with its marker. Returns how many were killed, -1 when the
 // command failed.
 int terminateLaunch(const LaunchIo &io, const QString &launchId);
+
+// How many processes of the launch are still in the group, -1 when that cannot be checked.
+int launchProcessesLeft(const LaunchIo &io, const QString &launchId);
 
 // After the launch: its device goes when the link was lost (the proxy is dead, nothing can use it) or when no process of
 // the launch is left; otherwise it stays for the processes that still use it (a later launch sweeps it). Logs why.

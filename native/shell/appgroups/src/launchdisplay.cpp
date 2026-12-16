@@ -96,8 +96,15 @@ ProxyWatch::State ProxyWatch::poll(qint64 elapsedMs)
     if (m_state == Lost || m_state == Unknown)
         return m_state;
     // Once seen, only that pid is checked (a device's proxy never moves to another pid); the table is scanned until then.
-    const qint64 pid = m_pid > 0 ? (proxyAt(procRoot(), QByteArray::number(m_pid), listenArg(m_listen)) == 1 ? m_pid : 0)
-                                 : findDisplayProxy(m_listen);
+    qint64 pid = 0;
+    if (m_pid > 0) {
+        const int at = proxyAt(procRoot(), QByteArray::number(m_pid), listenArg(m_listen));
+        if (at < 0)
+            return m_state;   // unreadable this time: not counted as missing
+        pid = at == 1 ? m_pid : 0;
+    } else {
+        pid = findDisplayProxy(m_listen);
+    }
     if (pid < 0) {
         m_state = Unknown;
     } else if (pid > 0) {
@@ -111,6 +118,11 @@ ProxyWatch::State ProxyWatch::poll(qint64 elapsedMs)
         m_state = Unknown;
     }
     return m_state;
+}
+
+bool ProxyWatch::goneNow() const
+{
+    return m_state == Alive && m_pid > 0 && proxyAt(procRoot(), QByteArray::number(m_pid), listenArg(m_listen)) == 0;
 }
 
 int superviseIntervalMs()
@@ -185,6 +197,13 @@ void sweepLaunchLinks(const LaunchIo &io, QJsonObject &records, const QJsonObjec
             logDeviceEvent(io.container, name, u"removal failed"_s, why + u" ("_s + err + u")"_s);
         }
     }
+}
+
+int launchProcessesLeft(const LaunchIo &io, const QString &launchId)
+{
+    bool known = false;
+    const QStringList left = launchProcs(io, launchId, &known);
+    return known ? int(left.size()) : -1;
 }
 
 int terminateLaunch(const LaunchIo &io, const QString &launchId)
