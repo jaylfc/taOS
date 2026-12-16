@@ -55,24 +55,24 @@ async def _add_apps(state, subjects: SubjectList, unknown: dict) -> None:
         subjects.add("app", app_id, source="installed", name=manifest.name, host=app_host(location))
 
 
-def _downloaded(roots: list[Path]) -> list[str]:
+def _downloaded(root: Path) -> list[str]:
     from tinyagentos.routes.models import get_downloaded_models
 
-    names: list[str] = []
-    for root in roots:
-        names += [f["filename"] for f in get_downloaded_models(root) if f.get("format") not in NPU_FORMATS]
-    return names
+    return [f["filename"] for f in get_downloaded_models(root) if f.get("format") not in NPU_FORMATS]
 
 
 async def _add_models(state, subjects: SubjectList, unknown: dict) -> None:
     roots = list(dict.fromkeys(Path(p) for p in (getattr(state, "models_dir", None),
                                                  getattr(state, "models_root", None)) if p))
-    try:
-        for name in await asyncio.to_thread(_downloaded, roots):
+    for root in roots:  # each folder on its own: one unreadable folder never hides another's models
+        try:
+            names = await asyncio.to_thread(_downloaded, root)
+        except Exception:  # noqa: BLE001 - logged and reported as unknown, never as no models
+            logger.exception("a model folder is unreadable for the GPU subjects list")
+            unknown["model"] = "a model folder on this controller could not be read, so the list may be incomplete"
+            continue
+        for name in names:
             subjects.add("model", name, source="downloaded", host=controller_host())
-    except Exception:  # noqa: BLE001 - logged and reported as unknown, never as no models
-        logger.exception("model folders unreadable for the GPU subjects list")
-        unknown["model"] = "the model folders on this controller could not be read"
     queue = getattr(state, "gpu_queue_store", None)
     if queue is not None:
         for name in await queue.models_seen():

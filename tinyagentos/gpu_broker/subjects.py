@@ -36,8 +36,9 @@ def engine_host(spec) -> dict:
 
 
 def app_host(location: dict | None) -> dict | None:
-    """This controller for a local (or unrecorded) runtime; unknown for a remote one (its address is no name)."""
-    if location is None or (location.get("runtime_host") or "") in _LOCAL_HOSTS:
+    """This controller only for a recorded local runtime; unknown for an unrecorded one (no app_runtime
+    row: never guessed as this controller) and for a remote one (its address is no name)."""
+    if location is not None and (location.get("runtime_host") or "") in _LOCAL_HOSTS:
         return controller_host()
     return None
 

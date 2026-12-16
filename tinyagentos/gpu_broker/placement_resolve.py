@@ -78,7 +78,8 @@ async def resolve(store, devices: list[GpuDevice], *, engine: str, model: str | 
         current = [d for d in current if d.uuid in keep]
         if len(allowed) < len(devices):
             pinned = (subject, allowed)
-    over = _over_budget([(label, engine_pl), (f"model {model}", model_pl), (f"app {app}", app_pl)], need_mb)
+    over = _over_budget([(label, "engine", engine_pl), (f"model {model}", "model", model_pl),
+                         (f"app {app}", "app", app_pl)], need_mb)
     if over:
         return Resolution([], over, ram)
     if need_mb and ram and need_mb > ram:
@@ -94,8 +95,8 @@ async def resolve(store, devices: list[GpuDevice], *, engine: str, model: str | 
 def _over_budget(layers, need_mb: int | None) -> str | None:
     """The first layer whose VRAM budget the job's estimate exceeds. An unknown estimate is
     never read as zero: with a budget set it refuses too."""
-    for subject, pl in layers:
-        budget = pl.vram_budget_mib if pl else None
+    for subject, kind, pl in layers:
+        budget = pl.vram_budget_mib if pl and ENFORCED[kind]["vram_budget"] else None
         if budget is None:
             continue
         if need_mb is None:
