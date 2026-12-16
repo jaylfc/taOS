@@ -23,7 +23,7 @@ def _load():
 
 
 def _gen():
-    spec = importlib.util.spec_from_file_location("cs_make_vectors", VDIR / "make_vectors.py")
+    spec = importlib.util.spec_from_file_location("cs_make_vectors", VDIR / "gen_cryptosuite_vectors.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
