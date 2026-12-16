@@ -25,6 +25,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::Stream;
+use rustls::ClientConfig;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -396,7 +397,7 @@ impl Client {
         let (tx, rx) = mpsc::channel(256);
         let client = self.clone();
         let hub = hub_for(&client.base_url());
-        let task = tokio::spawn(run_socket(client, hub, opts, tx));
+        let task = tokio::spawn(run_socket(client, hub, opts, tx, tls_config()));
         ChatStream { rx, task }
     }
 }
@@ -713,10 +714,11 @@ async fn run_socket(
     hub: Arc<Hub>,
     opts: SseOptions,
     tx: mpsc::Sender<Result<Event>>,
+    tls: Arc<ClientConfig>,
 ) {
     let mut attempt: u32 = 0;
     loop {
-        match Socket::connect(&client).await {
+        match Socket::connect_with(&client, &tls).await {
             Err(e) => {
                 let end = fatal(&e);
                 if tx.send(Err(e)).await.is_err() || end {
@@ -838,8 +840,29 @@ struct Socket {
 
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 
+/// The TLS configuration of the chat socket: the webpki-roots trust store (the
+/// one reqwest uses for the REST calls) with the ring provider named explicitly,
+/// so nothing depends on a process-wide default provider being installed.
+fn tls_config() -> Arc<ClientConfig> {
+    static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let roots = rustls::RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            };
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let config = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("the ring provider supports the default protocol versions")
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Arc::new(config)
+        })
+        .clone()
+}
+
 impl Socket {
-    async fn connect(client: &Client) -> Result<Self> {
+    async fn connect_with(client: &Client, _tls: &Arc<ClientConfig>) -> Result<Self> {
         let url = url::Url::parse(&client.base_url())
             .map_err(|e| Error::InvalidInput(format!("base url: {e}")))?;
         if url.scheme() != "http" {
@@ -1379,6 +1402,15 @@ mod tests {
 
     async fn accept_ws(l: &tokio::net::TcpListener) -> (TcpStream, String) {
         let (mut s, _) = l.accept().await.unwrap();
+        let head = ws_server_handshake(&mut s).await;
+        (s, head)
+    }
+
+    /// Read the upgrade request from `s` and answer it with a 101.
+    async fn ws_server_handshake<S>(s: &mut S) -> String
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
         let mut buf = Vec::new();
         let mut tmp = [0u8; 1024];
         while find(&buf, b"\r\n\r\n").is_none() {
@@ -1397,7 +1429,7 @@ mod tests {
             accept_key(&key)
         );
         s.write_all(resp.as_bytes()).await.unwrap();
-        (s, head)
+        head
     }
 
     fn server_text(s: &str) -> Vec<u8> {
@@ -1412,7 +1444,10 @@ mod tests {
         f
     }
 
-    async fn read_client_text(s: &mut TcpStream, pending: &mut Vec<u8>) -> String {
+    async fn read_client_text<S>(s: &mut S, pending: &mut Vec<u8>) -> String
+    where
+        S: tokio::io::AsyncRead + Unpin,
+    {
         let mut tmp = [0u8; 1024];
         loop {
             if let Some((_, op, payload, used)) = parse_server_frame(pending).unwrap() {
@@ -1551,5 +1586,176 @@ mod tests {
         // Not signed in: the first fatal error is about credentials or TLS.
         let item = stream.next().await.unwrap();
         assert!(matches!(item, Err(Error::Unsupported(_))));
+    }
+
+    // -----------------------------------------------------------------------
+    // The socket over TLS (https controllers)
+    // -----------------------------------------------------------------------
+
+    /// A test certificate authority and a server certificate it signed for
+    /// `127.0.0.1`.
+    struct TestPki {
+        ca_der: rustls::pki_types::CertificateDer<'static>,
+        server_chain: Vec<rustls::pki_types::CertificateDer<'static>>,
+        server_key: rustls::pki_types::PrivateKeyDer<'static>,
+    }
+
+    fn test_pki(ca_name: &str) -> TestPki {
+        use rcgen::{
+            BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair,
+            SanType,
+        };
+        let ca_key = KeyPair::generate().unwrap();
+        let mut ca_params = CertificateParams::default();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params.distinguished_name = DistinguishedName::new();
+        ca_params
+            .distinguished_name
+            .push(DnType::CommonName, ca_name);
+        let ca = ca_params.self_signed(&ca_key).unwrap();
+        let server_key = KeyPair::generate().unwrap();
+        let mut params = CertificateParams::default();
+        params.subject_alt_names = vec![SanType::IpAddress("127.0.0.1".parse().unwrap())];
+        let server = params.signed_by(&server_key, &ca, &ca_key).unwrap();
+        TestPki {
+            ca_der: ca.der().clone(),
+            server_chain: vec![server.der().clone()],
+            server_key: rustls::pki_types::PrivateKeyDer::Pkcs8(
+                rustls::pki_types::PrivatePkcs8KeyDer::from(server_key.serialize_der()),
+            ),
+        }
+    }
+
+    fn test_provider() -> Arc<rustls::crypto::CryptoProvider> {
+        Arc::new(rustls::crypto::ring::default_provider())
+    }
+
+    /// A client configuration that trusts only `ca` (the test-only hook: the
+    /// production configuration is [`tls_config`] and has no such input).
+    fn client_trusting(ca: &TestPki) -> Arc<ClientConfig> {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(ca.ca_der.clone()).unwrap();
+        Arc::new(
+            ClientConfig::builder_with_provider(test_provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        )
+    }
+
+    fn tls_acceptor(pki: TestPki) -> tokio_rustls::TlsAcceptor {
+        let config = rustls::ServerConfig::builder_with_provider(test_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(pki.server_chain, pki.server_key)
+            .unwrap();
+        tokio_rustls::TlsAcceptor::from(Arc::new(config))
+    }
+
+    #[tokio::test]
+    async fn https_controller_gets_a_wss_socket_that_carries_frames() {
+        let pki = test_pki("taos test CA");
+        let trust = client_trusting(&pki);
+        let acceptor = tls_acceptor(pki);
+        let (addr, listener) = fake_server().await;
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut tls = acceptor.accept(tcp).await.unwrap();
+            let head = ws_server_handshake(&mut tls).await;
+            let mut pending = Vec::new();
+            let frame = read_client_text(&mut tls, &mut pending).await;
+            (head, frame)
+        });
+        let client = signed_in_client(&format!("https://127.0.0.1:{}", addr.port())).await;
+        let mut sock = Socket::connect_with(&client, &trust).await.unwrap();
+        sock.send_text(r#"{"type":"join","channel_id":"c1"}"#)
+            .await
+            .unwrap();
+        let (head, frame) = tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame, r#"{"type":"join","channel_id":"c1"}"#);
+        assert!(head.starts_with("GET /ws/chat HTTP/1.1"), "{head}");
+        assert!(head.contains("Cookie: taos_session=SESSTOK"), "{head}");
+        assert!(head.contains("Origin: https://127.0.0.1:"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn a_certificate_from_another_ca_is_an_error_the_caller_sees() {
+        let trusted = test_pki("trusted CA");
+        let other = test_pki("some other CA");
+        let trust = client_trusting(&trusted);
+        // The server presents a certificate the client's CA never signed.
+        let acceptor = tls_acceptor(other);
+        let (addr, listener) = fake_server().await;
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            match acceptor.accept(tcp).await {
+                // The handshake must not complete; whatever was sent is counted.
+                Ok(mut tls) => {
+                    let mut got = Vec::new();
+                    let _ = tls.read_to_end(&mut got).await;
+                    (true, got.len())
+                }
+                Err(_) => (false, 0),
+            }
+        });
+        let client = signed_in_client(&format!("https://127.0.0.1:{}", addr.port())).await;
+        let (tx, mut rx) = mpsc::channel(8);
+        let task = tokio::spawn(run_socket(
+            client,
+            hub_for("https://127.0.0.1:tls-verify"),
+            SseOptions::default(),
+            tx,
+            trust,
+        ));
+        let first = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .expect("the caller is told about the failure");
+        match first {
+            Err(Error::Protocol(m)) => assert!(m.contains("certificate"), "{m}"),
+            other => panic!("expected a certificate error, got {other:?}"),
+        }
+        // Fatal: the task ends and the stream closes, no retry, no downgrade.
+        assert!(rx.recv().await.is_none(), "no retry after a bad certificate");
+        task.await.unwrap();
+        let (completed, frames) = tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!completed, "the TLS handshake must not complete");
+        assert_eq!(frames, 0, "no frame reaches a server that failed verification");
+    }
+
+    #[tokio::test]
+    async fn an_https_base_url_never_connects_as_plain_ws() {
+        let pki = test_pki("taos test CA");
+        let trust = client_trusting(&pki);
+        // A plain TCP listener: whatever the client sends first is recorded.
+        let (addr, listener) = fake_server().await;
+        let server = tokio::spawn(async move {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            let mut first = vec![0u8; 16];
+            let n = tcp.read(&mut first).await.unwrap();
+            first.truncate(n);
+            first
+        });
+        let client = signed_in_client(&format!("https://127.0.0.1:{}", addr.port())).await;
+        let res = Socket::connect_with(&client, &trust).await;
+        assert!(res.is_err(), "a server that does not speak TLS cannot be a socket");
+        let first = tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("the client opened a connection")
+            .unwrap();
+        assert!(
+            !first.starts_with(b"GET "),
+            "an https base url must not send a plain ws:// upgrade: {first:?}"
+        );
+        // A TLS record: handshake content type 0x16, protocol major version 3.
+        assert_eq!(&first[..2], &[0x16, 0x03], "the first bytes are a TLS ClientHello");
     }
 }
