@@ -19,6 +19,7 @@ Item {
     Rectangle { width: parent.width; height: scene.barHeight; color: Theme.barBackground }
     ToastStack {
         id: stack
+        screenWidth: scene.width
         width: implicitWidth
         height: implicitHeight
         x: position.indexOf("left") > 0 ? 8 : scene.width - width - 8
