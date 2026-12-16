@@ -79,10 +79,14 @@ def _classes(ks: KeySet) -> set:
 
 
 def check_rotation(old: KeySet, new: KeySet) -> None:
-    """A rotation may replace keys within an algorithm, never reduce the set
-    of signature classes (classical, post-quantum) nor remove the KEM."""
+    """A rotation may replace keys within an algorithm and add ML-DSA. It
+    never reduces the signature classes (classical, post-quantum), never
+    changes the classical algorithm (so a secure-chip P-256 phone cannot
+    rotate itself to a software key), and never removes the KEM."""
     missing = _classes(old) - _classes(new)
     if missing:
         raise refuse("policy_refused", "rotation drops signature class " + ", ".join(sorted(missing)))
+    if old.algs & CLASSICAL_SIG_ALGS != new.algs & CLASSICAL_SIG_ALGS:
+        raise refuse("policy_refused", "rotation changes the classical signing algorithm")
     if "xwing-d06" in old.algs and "xwing-d06" not in new.algs:
         raise refuse("policy_refused", "rotation removes the KEM key")

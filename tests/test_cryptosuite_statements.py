@@ -144,6 +144,10 @@ def test_rotation_never_drops_a_class():
     no_kem = m.KeySet.parse({"keys": [k for k in keys if k["use"] != "kem"], "v": 2})
     replaced = desktop_signer("r").key_set
     m.check_rotation(d.key_set, replaced)
+    swapped = desktop_signer("s").key_set  # a phone set rotating to the desktop shape
+    with pytest.raises(m.CryptosuiteError) as e:
+        m.check_rotation(watch_signer("p").key_set, swapped)
+    assert e.value.code == "policy_refused"
     for new in (no_pq, no_kem):
         with pytest.raises(m.CryptosuiteError) as e:
             m.check_rotation(d.key_set, new)

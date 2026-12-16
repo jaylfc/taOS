@@ -132,8 +132,9 @@ endorsements.
 Page-held keys are never account roster members, and they may sign only
 `channel.auth.v3`.
 
-A rotation may replace a key within an algorithm. It may never drop a
-signature class (classical, post-quantum) or the KEM (`check_rotation`).
+A rotation may replace a key within an algorithm and may add ML-DSA. It may
+never drop a signature class (classical, post-quantum), change the classical
+algorithm, or drop the KEM (`check_rotation`).
 
 ## 7. Roster statements (shapes only)
 
