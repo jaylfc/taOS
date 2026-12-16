@@ -440,6 +440,26 @@ class DecisionStore(BaseStore):
             return None
         return await self.get(decision_id)
 
+    async def revert(self, decision_id: str, reason: str, reverted_by: str) -> dict | None:
+        """Transition a decision from ``answered`` to ``reverted``.
+
+        This is the *only* store path that can set ``status = reverted``; the
+        answer/supersede/withdraw paths never produce it. Reverted is terminal:
+        nothing else transitions into or out of it. Returns the updated
+        decision, or None if it does not exist or is not answered.
+        """
+        cur = await self._db.execute(
+            """UPDATE decisions
+               SET status = 'reverted'
+               WHERE id = ? AND status = 'answered'""",
+            (decision_id,),
+        )
+        await self._db.commit()
+        if cur.rowcount != 1:
+            return None
+        await self.add_note(decision_id, reason, reverted_by, source="action_log")
+        return await self.get(decision_id)
+
     async def add_note(self, decision_id: str, text: str, author: str, source: str = "in_app") -> dict | None:
         """Append a note to a decision. Returns the updated decision with notes,
         or None if the decision does not exist."""

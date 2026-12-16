@@ -14,6 +14,7 @@ import os
 import sqlite3
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,6 +22,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from tinyagentos.auth_context import CurrentUser
+from tinyagentos.decisions.action_log import (
+    HIGH_RISK_COMMIT_DELAY,
+    HIGH_RISK_KINDS,
+    ActionLog,
+)
 from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.events.bus import SystemEvent
@@ -85,6 +91,32 @@ SERVER_OWNED_KINDS = (
 
 def _bus_url() -> str:
     return os.environ.get("TAOS_A2A_BUS_URL", _DEFAULT_BUS_URL).rstrip("/")
+
+
+def _request_device(request: Request) -> str:
+    """The device the approval came from, or ``session`` for a signed-in
+    owner session. Device bearers are stashed on request.state._device by
+    current_user_or_device (Invariant c) and never on request.state.user_id."""
+    device = getattr(request.state, "_device", None)
+    if isinstance(device, dict) and device.get("device_id"):
+        return device["device_id"]
+    return "session"
+
+
+def _owner_session(request: Request) -> bool:
+    """True only for a signed-in owner session. Agent bearers (registry JWT
+    or agent local token) and device bearers are not owner sessions."""
+    return (
+        getattr(request.state, "via", None) == "session"
+        and bool(getattr(request.state, "user_id", None))
+    )
+
+
+def _require_owner_session(request: Request) -> None:
+    """Undo/Revoke are owner-session-only acts: agent and device bearers get
+    403."""
+    if not _owner_session(request):
+        raise HTTPException(status_code=403, detail="forbidden")
 
 
 def _answer_text(decision: dict, value) -> str:
@@ -384,6 +416,14 @@ class NoteIn(BaseModel):
 class WithdrawIn(BaseModel):
     # Defaults to "" so a missing reason lands on the route's own 400 rather
     # than a 422: an empty and an absent reason are the same refusal.
+    reason: str = ""
+
+
+class UndoIn(BaseModel):
+    reason: str = ""
+
+
+class RevokeIn(BaseModel):
     reason: str = ""
 
 
@@ -779,6 +819,51 @@ async def decision_history(decision_id: str, request: Request, user: CurrentUser
     return {"items": chain}
 
 
+@router.get("/api/decisions/{decision_id}/action-log")
+async def decision_action_log(
+    decision_id: str, request: Request, user: CurrentUser = Depends(current_user_or_device)
+):
+    """The append-only action log for a decision: who approved, when, device,
+    risk tier, and the grants/tokens/members/links created (no raw secrets).
+
+    Owner-session-only: agent and device bearers get 403.
+    """
+    if not _owner_session(request) and not getattr(request.state, "is_admin", False):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    store = request.app.state.decision_store
+    d = await store.get(decision_id)
+    if d is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    uid = getattr(request.state, "user_id", None) or ""
+    if not getattr(request.state, "is_admin", False) and d["user_id"] != uid:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    log = await _get_action_log(request)
+    entries = await log.get_decision_log(decision_id)
+    return {"decision_id": decision_id, "entries": entries}
+
+
+@router.post("/api/decisions/{decision_id}/undo")
+async def undo_decision(decision_id: str, body: UndoIn, request: Request):
+    """Undo an approval.
+
+    For a high-risk approval whose 10-second commit window is still open this
+    cancels the commit before any agent can exercise the grant. For a committed
+    approval it runs the inverse. Either way the decision moves answered ->
+    reverted and the response reports already_exercised. Owner-session-only.
+    """
+    actor = getattr(request.state, "user_id", None) or "user"
+    return await _revert_decision(request, decision_id, actor, body.reason, "undo")
+
+
+@router.post("/api/decisions/{decision_id}/revoke")
+async def revoke_decision(decision_id: str, body: RevokeIn, request: Request):
+    """Revoke a committed approval: run the inverse, move the decision
+    answered -> reverted, append an audit note, and report already_exercised.
+    Owner-session-only."""
+    actor = getattr(request.state, "user_id", None) or "user"
+    return await _revert_decision(request, decision_id, actor, body.reason, "revoke")
+
+
 def _validate_and_normalize_answer(
     existing: dict,
     value: object,
@@ -875,19 +960,31 @@ async def _finalize_answered_decision(
     *,
     note: str | None = None,
     answering_did: str | None = None,
+    defer_grant: str | None = None,
 ) -> None:
-    """Broadcast live updates, close local/mirrored bells, apply grants, and route A2A reply."""
+    """Broadcast live updates, close local/mirrored bells, apply grants, and
+    route A2A reply. When ``defer_grant`` names a high-risk kind, that kind's
+    grant application (and the agent reply) are skipped so the commit can be
+    held open for the 10-second Undo window; the caller schedules the commit
+    separately.
+    """
     await _publish_answer_event(request, updated)
     await _close_decision_notification(request, updated)
     await _fanout_decision_state(request, updated, "answered", exclude_peer_did=answering_did)
-    routed_app = await _apply_app_grant(request, updated, stored_value)
-    routed_exec = await _apply_execution_grant(request, updated, stored_value)
-    routed_deleg = await _apply_delegation_grant(request, updated, stored_value)
-    routed_pair = await _apply_device_pairing_grant(request, updated, stored_value)
-    routed_project_create = await _apply_project_create_grant(request, updated, stored_value)
-    routed_collab = await _apply_collab_delegation_grant(request, updated, stored_value)
-    routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
-    routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
+    routed_app = False if defer_grant == "app_grant" else await _apply_app_grant(request, updated, stored_value)
+    routed_exec = False if defer_grant == "execution_gate" else await _apply_execution_grant(request, updated, stored_value)
+    routed_deleg = False if defer_grant == "delegation_gate" else await _apply_delegation_grant(request, updated, stored_value)
+    routed_pair = False if defer_grant == "device_pairing" else await _apply_device_pairing_grant(request, updated, stored_value)
+    routed_project_create = (
+        False if defer_grant == "project_create" else await _apply_project_create_grant(request, updated, stored_value)
+    )
+    routed_collab = (
+        False if defer_grant == "collab_delegation_gate" else await _apply_collab_delegation_grant(request, updated, stored_value)
+    )
+    routed_shell = False if defer_grant == "shell_command" else await _apply_shell_command_grant(request, updated, stored_value)
+    routed_memory_store = (
+        False if defer_grant == "memory_store_convert" else await _apply_memory_store_convert_grant(request, updated, stored_value)
+    )
     if answering_did:
         meta = updated.get("metadata") or {}
         kind = meta.get("kind") if isinstance(meta, dict) else None
@@ -909,7 +1006,7 @@ async def _finalize_answered_decision(
                 )
             except Exception:
                 logger.warning("governance audit failed for device-link gate answer %s", updated.get("id"), exc_info=True)
-    if not (
+    if not defer_grant and not (
         routed_app
         or routed_exec
         or routed_deleg
@@ -920,6 +1017,331 @@ async def _finalize_answered_decision(
         or routed_memory_store
     ):
         await _route_answer_to_agent(updated, stored_value, note=note)
+
+
+def _is_approval(kind: str | None, value) -> bool:
+    """True when an answer to a decision is an approval that creates (or would
+    create) a live grant and therefore needs an action log entry + inverse."""
+    if value == "approve":
+        return True
+    if kind == "app_grant":
+        return bool(value) if isinstance(value, list) else value == "approve"
+    return False
+
+
+def _approval_record(decision: dict, value) -> tuple[dict, str, dict]:
+    """Describe the grants/tokens/members/links an approval creates, without
+    storing any raw token secret, plus its inverse operation and params."""
+    meta = decision.get("metadata") or {}
+    kind = meta.get("kind") if isinstance(meta, dict) else None
+    grants: dict = {}
+    inverse_op = ""
+    inverse_params: dict = {}
+    if kind == "execution_gate":
+        grants = {
+            "kind": kind,
+            "agent_name": meta.get("agent_name"),
+            "action_class": meta.get("action_class"),
+            "tool": meta.get("tool"),
+            "grant": "execution_grant",
+        }
+        inverse_op = "revoke_execution_grant"
+        inverse_params = {
+            "agent_name": meta.get("agent_name"),
+            "action_class": meta.get("action_class"),
+        }
+    elif kind == "shell_command":
+        grants = {
+            "kind": kind,
+            "program": meta.get("program"),
+            "user_id": meta.get("user_id"),
+            "grant": "shell_rule",
+        }
+        inverse_op = "revoke_shell_rule"
+        inverse_params = {"user_id": meta.get("user_id"), "program": meta.get("program")}
+    elif kind == "delegation_gate":
+        grants = {
+            "kind": kind,
+            "from_agent": meta.get("from_agent"),
+            "to_agent": meta.get("to_agent"),
+            "task_id": meta.get("task_id"),
+            "grant": "delegate_grant",
+        }
+        inverse_op = "revoke_delegate_grant"
+        inverse_params = {
+            "from_agent": meta.get("from_agent"),
+            "scope": "delegate",
+            "project_id": decision.get("project_id"),
+        }
+    elif kind == "collab_delegation_gate":
+        grants = {
+            "kind": kind,
+            "contact_id": meta.get("contact_id"),
+            "agent_slug": meta.get("agent_slug"),
+            "project_id": meta.get("project_id"),
+            "grant": "collab_invite",
+        }
+        inverse_op = "revoke_collab_invite"
+        inverse_params = {
+            "contact_id": meta.get("contact_id"),
+            "agent_slug": meta.get("agent_slug"),
+            "project_id": meta.get("project_id"),
+        }
+    elif kind == "app_grant":
+        caps = meta.get("capabilities") or []
+        granted = set(value) if isinstance(value, list) else ({value} if value == "approve" else set())
+        grants = {
+            "kind": kind,
+            "app_id": meta.get("app_id"),
+            "capabilities": caps,
+            "granted": sorted(granted),
+        }
+        inverse_op = "revoke_app_grant"
+        inverse_params = {"user_id": decision.get("user_id"), "app_id": meta.get("app_id")}
+    return grants, inverse_op, inverse_params
+
+
+async def _get_action_log(request: Request) -> ActionLog:
+    log = getattr(request.app.state, "action_log", None)
+    if log is None:
+        log = ActionLog(Path(request.app.state.data_dir) / "decision_action_log.db")
+        request.app.state.action_log = log
+    await log.ensure_initialized()
+    return log
+
+
+def _schedule_high_risk_commit(request: Request, decision: dict, value, entry: dict) -> None:
+    """Hold the high-risk grant open for HIGH_RISK_COMMIT_DELAY seconds so Undo
+    can cancel before any agent exercises it. The commit re-applies the grant
+    and routes the agent reply once the window elapses."""
+
+    async def _commit() -> None:
+        try:
+            await asyncio.sleep(HIGH_RISK_COMMIT_DELAY)
+            log = await _get_action_log(request)
+            current_entry = await log.get_entry(entry["id"])
+            if (
+                current_entry is None
+                or current_entry.get("reverted")
+                or current_entry.get("committed")
+            ):
+                return
+            store = request.app.state.decision_store
+            current = await store.get(decision["id"])
+            if current is None or current.get("status") == "reverted":
+                return
+            meta = current.get("metadata") or {}
+            kind = meta.get("kind") if isinstance(meta, dict) else None
+            if kind == "execution_gate":
+                await _apply_execution_grant(request, current, value)
+            elif kind == "shell_command":
+                await _apply_shell_command_grant(request, current, value)
+            elif kind == "delegation_gate":
+                await _apply_delegation_grant(request, current, value)
+            elif kind == "collab_delegation_gate":
+                await _apply_collab_delegation_grant(request, current, value)
+            elif kind == "app_grant":
+                await _apply_app_grant(request, current, value)
+            await log.mark_committed(entry["id"])
+            await _publish_answer_event(request, current)
+            await _route_answer_to_agent(current, value)
+        except Exception:  # noqa: BLE001 - a held commit must never fail the answer
+            logger.warning(
+                "high-risk delayed commit failed for decision %s", decision.get("id"), exc_info=True
+            )
+
+    task = asyncio.create_task(_commit())
+    tasks = getattr(request.app.state, "_high_risk_commit_tasks", None)
+    if tasks is None:
+        tasks = set()
+        request.app.state._high_risk_commit_tasks = tasks
+    task.add_done_callback(tasks.discard)
+    tasks.add(task)
+
+
+async def _run_inverse(request: Request, decision: dict, kind: str | None, value) -> None:
+    """Run the inverse of a committed approval: revoke the grant/token/member/
+    link that the approval created. Best-effort; a store hiccup is logged,
+    never raised, so the revert itself still completes."""
+    meta = decision.get("metadata") or {}
+    try:
+        if kind == "execution_gate":
+            policies = getattr(request.app.state, "execution_policies", None)
+            if policies is not None and meta.get("agent_name") and meta.get("action_class"):
+                await policies.revoke_grant(meta["agent_name"], meta["action_class"])
+        elif kind == "shell_command":
+            store = getattr(request.app.state, "desktop_settings", None)
+            if store is not None and meta.get("program") and meta.get("user_id"):
+                from tinyagentos.taos_agent_shell_profile import set_rule
+
+                await set_rule(store, meta["user_id"], meta["program"], "deny")
+        elif kind == "delegation_gate":
+            policies = getattr(request.app.state, "execution_policies", None)
+            if policies is not None and meta.get("from_agent"):
+                await policies.revoke_grant(meta["from_agent"], "delegate")
+        elif kind == "collab_delegation_gate":
+            invite_id = meta.get("invite_id")
+            if invite_id:
+                invite_store = request.app.state.project_invites
+                await invite_store.revoke(invite_id)
+        elif kind == "app_grant":
+            grants = getattr(request.app.state, "app_grants", None)
+            user_id = decision.get("user_id") or ""
+            app_id = meta.get("app_id")
+            if grants is not None and app_id:
+                granted = set(value) if isinstance(value, list) else ({value} if value == "approve" else set())
+                for cap in meta.get("capabilities") or []:
+                    if cap in granted:
+                        await grants.revoke(user_id, app_id, cap)
+    except Exception:  # noqa: BLE001 - the revert proceeds even if an inverse store write hiccups
+        logger.warning("inverse revoke failed for decision %s kind %s", decision.get("id"), kind, exc_info=True)
+
+
+async def _publish_reverted_event(request: Request, decision: dict) -> None:
+    """Best-effort: push a ``decision.reverted`` event to the owner's channel."""
+    bus = getattr(request.app.state, "event_bus", None)
+    if bus is None:
+        return
+    payload = dict(decision) if isinstance(decision, dict) else {"id": decision.get("id")}
+    payload["decision_id"] = payload.get("id")
+    owner = str(payload.get("user_id") or "").strip()
+    if not owner:
+        return
+    try:
+        await bus.publish_to(f"user:{owner}", SystemEvent(
+            kind="decision.reverted",
+            source="decisions",
+            targets=["user"],
+            payload=payload,
+        ))
+    except Exception:
+        logger.warning("decision.reverted SSE broadcast failed for %s", decision.get("id"), exc_info=True)
+
+
+async def _finalize_approval(
+    request: Request,
+    decision: dict,
+    stored_value,
+    *,
+    note: str | None = None,
+    answered_by: str | None = None,
+    device: str = "session",
+    answering_did: str | None = None,
+) -> None:
+    """Record an approval in the action log and apply (or schedule) its grant.
+
+    High-risk approvals (agent auth, scope grants, shell or execution gates)
+    commit on the 10-second delay that Undo can cancel. Low-risk approvals
+    commit immediately and Undo runs the inverse.
+    """
+    meta = decision.get("metadata") or {}
+    kind = meta.get("kind") if isinstance(meta, dict) else None
+    if stored_value == "approve" and _is_approval(kind, stored_value):
+        log = await _get_action_log(request)
+        grants_payload, inverse_op, inverse_params = _approval_record(decision, stored_value)
+        reversible = meta.get("reversible", True) is not False
+        irreversible_reason = meta.get("irreversible_reason") or ""
+        risk_tier = "high" if kind in HIGH_RISK_KINDS else "low"
+        if risk_tier == "high":
+            entry = await log.record_approval(
+                decision_id=decision["id"],
+                actor=answered_by or "user",
+                device=device,
+                risk_tier="high",
+                grants=grants_payload,
+                inverse_op=inverse_op,
+                inverse_params=inverse_params,
+                delay_seconds=HIGH_RISK_COMMIT_DELAY,
+                reversible=reversible,
+                irreversible_reason=irreversible_reason or None,
+            )
+            await _finalize_answered_decision(
+                request,
+                decision,
+                stored_value,
+                note=note,
+                answering_did=answering_did,
+                defer_grant=kind,
+            )
+            _schedule_high_risk_commit(request, decision, stored_value, entry)
+        else:
+            await _finalize_answered_decision(
+                request, decision, stored_value, note=note, answering_did=answering_did
+            )
+            entry = await log.record_approval(
+                decision_id=decision["id"],
+                actor=answered_by or "user",
+                device=device,
+                risk_tier="low",
+                grants=grants_payload,
+                inverse_op=inverse_op,
+                inverse_params=inverse_params,
+                delay_seconds=0,
+                reversible=reversible,
+                irreversible_reason=irreversible_reason or None,
+            )
+            await log.mark_committed(entry["id"])
+    else:
+        await _finalize_answered_decision(
+            request, decision, stored_value, note=note, answering_did=answering_did
+        )
+
+
+async def _revert_decision(
+    request: Request,
+    decision_id: str,
+    actor: str,
+    reason: str,
+    mode: str,
+):
+    """Undo or revoke an answered decision.
+
+    Transitions answered -> reverted (only via this action-log path), appends
+    an audit note, runs the inverse when the grant was committed, and reports
+    already_exercised so the owner knows immediately if anything ran.
+    """
+    _require_owner_session(request)
+    store = request.app.state.decision_store
+    existing = await store.get(decision_id)
+    if existing is None:
+        return JSONResponse({"error": "not found", "already_exercised": False}, status_code=404)
+    if existing.get("status") != "answered":
+        return JSONResponse(
+            {"error": "decision is not answered", "already_exercised": False}, status_code=409
+        )
+    meta = existing.get("metadata") or {}
+    if not isinstance(meta, dict):
+        meta = {}
+    if meta.get("reversible") is False:
+        return JSONResponse(
+            {
+                "error": meta.get("irreversible_reason") or "this decision cannot be undone or revoked",
+                "already_exercised": False,
+                "irreversible": True,
+            },
+            status_code=409,
+        )
+    log = await _get_action_log(request)
+    entry = await log.get_latest_entry(decision_id)
+    already_exercised = bool(entry.get("already_exercised")) if entry else False
+    if entry and entry.get("committed") and not entry.get("reverted"):
+        kind = meta.get("kind") if isinstance(meta, dict) else None
+        value = (existing.get("answer") or {}).get("value")
+        await _run_inverse(request, existing, kind, value)
+    updated = await store.revert(decision_id, reason or "undone by owner", actor)
+    if updated is None:
+        return JSONResponse({"error": "could not revert decision", "already_exercised": False}, status_code=409)
+    if entry:
+        await log.mark_reverted(entry["id"], already_exercised, reason or None)
+    await _publish_reverted_event(request, updated)
+    await _fanout_decision_state(request, updated, "reverted")
+    return {
+        "ok": True,
+        "status": "reverted",
+        "decision_id": decision_id,
+        "already_exercised": already_exercised,
+        "mode": mode,
+    }
 
 
 async def apply_device_link_decision_answer(
@@ -992,11 +1414,13 @@ async def apply_device_link_decision_answer(
                 {"error": "already_answered", "detail": "decision is already answered or not pending"},
                 "already_answered",
             )
-        await _finalize_answered_decision(
+        await _finalize_approval(
             request,
             updated,
             stored_value,
             note=note,
+            answered_by=peer["local_user_id"] or "user",
+            device=peer["peer_did"],
             answering_did=peer["peer_did"],
         )
         return 200, {"ok": True, "decision": updated}, None
@@ -1061,6 +1485,7 @@ async def answer_decision(
         )
     source = "in_app"
     answered_by = body.answered_by or user.user_id or "user"
+    device = _request_device(request)
     updated = await store.answer(
         decision_id, stored_value, answered_by, source=source,
         other_value=body.other_value, note=body.note,
@@ -1079,7 +1504,10 @@ async def answer_decision(
                 status_code=409,
             )
         return JSONResponse({"error": "already answered or not pending"}, status_code=409)
-    await _finalize_answered_decision(request, updated, stored_value, note=body.note)
+    await _finalize_approval(
+        request, updated, stored_value, note=body.note,
+        answered_by=answered_by, device=device,
+    )
     return updated
 
 
