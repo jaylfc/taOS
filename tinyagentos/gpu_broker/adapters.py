@@ -107,6 +107,8 @@ class ComfyUIAdapter:
                 r = await c.get(f"{self.spec.url}/object_info/CheckpointLoaderSimple")
                 r.raise_for_status()
             names = r.json()["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
+        except EngineError:
+            raise  # WorkerUnreachable: keep the worker-named error for the broker
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
             raise EngineError(f"{self.name} checkpoint list unavailable: {exc}") from exc
         return [n for n in names if isinstance(n, str)]

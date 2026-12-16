@@ -5,3 +5,4 @@
 ### Changed
 
 - Revoking or blocking a cluster worker now also closes its live worker link.
+- A GPU engine on a worker with no live link now reports the worker as unreachable (by name) from every adapter call, including the ComfyUI checkpoint list.

@@ -61,3 +61,29 @@ async def test_worker_without_a_link_is_an_upstream_error_not_a_crash(monkeypatc
             forward.chat_completion([_route("gone")], BODY, "agent:a", types.SimpleNamespace()), 5.0)
     forward._clear_cooldowns()
     assert exc.value.status in (502, 503, 504)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,call", [
+    ("strata-ctl", lambda a: a.status()),
+    ("comfyui", lambda a: a.checkpoints()),
+    ("comfyui", lambda a: a.status()),
+])
+async def test_adapters_keep_the_worker_named_error_type(kind, call):
+    """The broker's two-phase handling (tsk-mpmdr4) needs WorkerUnreachable
+    itself, not a plain EngineError that only mentions it in the text."""
+    from tinyagentos.cluster.worker_link import WorkerUnreachable
+    from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
+    from tinyagentos.gpu_broker.registry import parse_engine_specs
+    _, registry = make_controller(make_identity()[0], {})
+
+    async def no_link(host, timeout):
+        return None
+
+    registry.wait_for = no_link
+    spec = parse_engine_specs({"gpu_engines": [
+        {"name": "e", "kind": kind, "url": "taos-worker://w7/svc-e", "worker": "w7"}]})[0]
+    adapter = StrataCtlAdapter(spec, "tok") if kind == "strata-ctl" else ComfyUIAdapter(spec)
+    with pytest.raises(WorkerUnreachable) as exc:
+        await asyncio.wait_for(call(adapter), 5.0)
+    assert exc.value.worker == "w7"
