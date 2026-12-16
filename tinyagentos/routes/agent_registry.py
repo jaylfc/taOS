@@ -38,6 +38,7 @@ from tinyagentos.agent_registry_store import (
     TOKEN_STORAGE_GUIDANCE,
     mint_registry_token,
 )
+from tinyagentos.agent_grants_store import shelf_grant_active
 from tinyagentos.agent_token_auth import check_agent_identity, check_agent_scope
 from tinyagentos.auth_context import CurrentUser, current_user, require_admin
 
@@ -598,17 +599,6 @@ async def list_inactive_entries(
     return {"inactive": await store.list_inactive()}
 
 
-def _shelf_grant_active(g: dict) -> bool:
-    from datetime import datetime, timezone
-    exp = g.get("expires_at")
-    if not exp:
-        return True
-    try:
-        return datetime.fromisoformat(exp) > datetime.now(timezone.utc)
-    except ValueError:
-        return False
-
-
 @router.get("/api/agents/registry/grants")
 async def list_active_grants(request: Request, canonical_id: Optional[str] = None):
     """Return the active grant feed for A2A bus enforcement.
@@ -653,7 +643,7 @@ async def list_active_grants(request: Request, canonical_id: Optional[str] = Non
             ]
         shelf_grants = [
             g for g in await grants_store.list_shelf_grants(canonical_id)
-            if _shelf_grant_active(g)
+            if shelf_grant_active(g)
         ]
     else:
         grants = await grants_store.list_active_grants()
