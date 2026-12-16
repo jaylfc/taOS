@@ -403,7 +403,10 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
   is set), `Reply(u id, s text)` (the KDE `inline-reply` action and `NotificationReplied` signal) or
   `Dismiss(u id, u reason)` (1 expired, 2 dismissed). Only the registered presenter may answer, only with an action key
   the notification offered. The answers go to the app that raised the notification (a targeted signal, never a
-  broadcast). `Register()` returns the live set, so a restarted toast surface picks up where it was. While a presenter
+  broadcast). The first presenter keeps its place while it is on the bus: another `Register()` is refused
+  (AccessDenied), so no other session client can take over and read every notification; `taos-toasts` retries
+  for a minute, so a restarted one gets in as soon as the old one has gone. `Register()` returns the live set, so
+  a restarted toast surface picks up where it was. While a presenter
   is registered `GetCapabilities` says `actions body icon-static inline-reply`; without one, only `body`.
 * **Not built yet:** dismissing in the Notifications app closing the notification in the sender (it needs a
   controller route for actions and a per-user event the daemon subscribes to), archiving the row on
@@ -445,6 +448,13 @@ follows the file live, and Settings > Notifications writes it.
 Do Not Disturb and muting decide only what is drawn: the notification is already in `taos-notifyd`'s buffer, on
 its way to the Notifications history. `taos-toasts get [key] | set <key> <value> | mute <app> | unmute <app> |
 dnd [on|off] | apps` is the same thing from a terminal or an agent.
+
+Tests: `test_toastsettings`, `test_toastmodel`, `test_toastqml` (the real QML), `test_toastmanager` (the surface
+manager), `test_toasts_e2e` (with a real taos-notifyd on a private bus), all offscreen in ctest; and
+`tests/e2e-wayland.sh`, which runs taos-notifyd and taos-toasts under a private headless sway and checks the
+layer-shell traffic (maps for the first toast, unmaps after the last, follows a position change, grows with the
+stack, a restart maps the live set). A hidden window never lays out its list, so the manager maps the surface
+one pixel high when toasts wait and lets the stack size it.
 
 `toastshot <out.png> [--scene default|reply|critical|grouped] [--size WxH] [--theme id] [--light] [--position p]
 [--wallpaper file]` (a build tool) renders toasts offscreen for design review.
