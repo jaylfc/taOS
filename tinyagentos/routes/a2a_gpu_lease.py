@@ -434,6 +434,8 @@ async def _check_node(
         replace_own=replace_own,
     )
     body = admission.as_dict()
+    if worker is not None and resource.casefold() == "any":  # "any" found no free card with room
+        body.update(admitted=False, reason=f"no free card on {node} has {required_mb} MiB available")
     body["claims"] = [c.as_dict() for c in node_claims]
     body["channel"] = channel
     body["resource"], body["device"] = resource, device  # the card measured

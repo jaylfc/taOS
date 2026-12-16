@@ -230,6 +230,19 @@ class TestA2ACheckPerDevice:
         assert data["admitted"] is True, data
         assert data["resource"] == "gpu-cuda-1"
 
+    async def test_any_with_no_card_that_fits_is_denied(self, a2a_client):
+        app = a2a_client._app
+        await _two_card_worker(a2a_client, app, legacy_free=484 + 12188)
+        check = await a2a_client.get(
+            "/api/a2a/gpu/check", params={"node": _NODE, "vram_mb": 20000, "resource": "any"})
+        assert check.status_code == 200, check.text
+        assert check.json()["admitted"] is False, check.json()
+        assert "20000 MiB" in check.json()["reason"]
+        claim = await a2a_client.post(
+            "/api/a2a/gpu/claim", json={"node": _NODE, "vram_mb": 20000, "resource": "any"})
+        assert claim.status_code == 409, claim.text
+        assert app.state.cluster_manager.get_leases() == []
+
     async def test_claim_by_uuid_leases_the_canonical_card(self, a2a_client):
         app = a2a_client._app
         await _two_card_worker(a2a_client, app, legacy_free=484)
