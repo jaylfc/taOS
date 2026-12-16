@@ -5,8 +5,8 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 
-from tests.gpu_placement_helpers import adapter_calls, make_broker, two_card_probe
-from tests.gpu_queue_fakes import World
+from helpers.gpu_placement_helpers import adapter_calls, make_broker, two_card_probe
+from helpers.gpu_queue_fakes import World
 from tinyagentos.cli.taosctl import __main__ as cli_main
 from tinyagentos.gpu_placement_store import GpuPlacementStore
 

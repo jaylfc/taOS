@@ -1,7 +1,7 @@
 """Shared builders for the placement tests: two cards (3090 on index 0, 3060 on index 1)."""
 from __future__ import annotations
 
-from tests.gpu_queue_fakes import COMFY, STRATA, World, install
+from helpers.gpu_queue_fakes import COMFY, STRATA, World, install
 from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
 from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
 from tinyagentos.gpu_broker.queue_store import QueueStore

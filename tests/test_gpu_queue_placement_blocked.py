@@ -11,8 +11,8 @@ from fastapi import FastAPI, Request
 
 import httpx
 
-from tests.gpu_placement_helpers import make_broker, adapter_calls
-from tests.gpu_queue_fakes import GPU0, World
+from helpers.gpu_placement_helpers import make_broker, adapter_calls
+from helpers.gpu_queue_fakes import GPU0, World
 from tinyagentos.routes import gpu_queue
 
 RealClient = httpx.AsyncClient  # the fakes patch httpx.AsyncClient per test; keep the real one
