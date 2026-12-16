@@ -140,9 +140,11 @@ async def test_vram_budget_round_trips_and_bad_values_are_refused(tmp_path):
         got = (await c.get("/api/gpu/placement/model/sd15.safetensors")).json()
         assert got == {"kind": "model", "id": "sd15.safetensors", "gpus": ["GPU-amd-0001"], "ram_limit_mib": 8192,
                        "vram_budget_mib": 6144}
-        for bad in (0, -1, True, "8g"):
+        for bad, status in ((0, 400), (-1, 400), (True, 422), ("8g", 422)):
             r = await c.put("/api/gpu/placement/model/x", headers=ADMIN, json={"gpus": "any", "vram_budget_mib": bad})
-            assert r.status_code in (400, 422), (bad, r.text)
+            assert r.status_code == status, (bad, r.text)
+        r = await c.put("/api/gpu/placement/model/x", headers=ADMIN, json={"gpus": "any", "ram_limit_mib": True})
+        assert r.status_code == 422, r.text  # true is not 1 MiB for the RAM cap either
         # PUT replaces the whole row: leaving the budget out lifts it
         await c.put("/api/gpu/placement/model/sd15.safetensors", headers=ADMIN, json={"gpus": "any"})
         assert (await c.get("/api/gpu/placement/model/sd15.safetensors")).json()["vram_budget_mib"] is None

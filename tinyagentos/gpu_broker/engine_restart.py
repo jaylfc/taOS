@@ -82,15 +82,19 @@ async def restart_engine(broker, name: str) -> dict:
     resident = lifecycle_ctl(adapter.spec) == "self"
     # a resident engine lives on its own card; a per-job server may start on any card placement allows
     cards = [d for d in reading.devices if _on_card(d, adapter.spec.gpu)] if resident else list(reading.devices)
-    if not cards:
+    if not cards and resident:
         raise RestartRefused(f"{label} runs on card {adapter.spec.gpu}, which is not present")
+    if not cards:
+        raise RestartRefused(f"no graphics card is present for {label}")
     busy = [d.name for d in cards if broker.lock_for(d.uuid).locked()]
     if busy:
         raise RestartRefused(f"a job is using {', '.join(busy)}; restart {label} when it finishes")
     _state, job = broker.ledger.engines.get(name, (None, None))
     if await _job_active(broker, job):
         raise RestartRefused(f"{label} is in use by job {job}; restart it when that job finishes")
-    for d in cards:  # none is locked and nothing awaited since the check: each acquire is immediate
+    # none is locked and nothing was awaited since the check; admission only takes a free card lock and
+    # never queues on one, so no waiter can be ahead of us and each acquire returns at once
+    for d in cards:
         await broker.lock_for(d.uuid).acquire()
     try:
         holder = f"restart-{uuid.uuid4().hex[:12]}"

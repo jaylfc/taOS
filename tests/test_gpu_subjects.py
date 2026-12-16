@@ -155,6 +155,30 @@ async def test_subjects_list_has_an_unplaced_model_and_an_engine_with_no_stored_
 
 
 @pytest.mark.asyncio
+async def test_subjects_answer_with_the_queue_off_and_no_card(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_GPU_QUEUE", "off")
+    app = await _app(tmp_path, cards="no_cards")
+    async with _client(app) as c:
+        r = await c.get("/api/gpu/subjects?kind=engine", headers=MEMBER)
+        assert r.status_code == 200, r.text
+        assert [s["id"] for s in r.json()["subjects"]] == ["chat", "img", "managed"]
+        restart = await c.post("/api/gpu/subjects/engine/chat/restart", headers=ADMIN)
+    assert restart.status_code == 409 and "queue" in restart.json()["detail"]
+    assert getattr(app.state, "gpu_broker", None) is None  # listing never built the queue
+
+
+@pytest.mark.asyncio
+async def test_an_app_whose_gpu_block_says_none_is_not_a_subject(tmp_path):
+    app = await _app(tmp_path)
+    app.state.registry = _Registry([_manifest("studio", install={"method": "docker", "gpu": {"device": "none"}}),
+                                    _manifest("render", install={"container": {"gpu": "none"}}),
+                                    _manifest("notes")])
+    async with _client(app) as c:
+        body = (await c.get("/api/gpu/subjects?kind=app", headers=MEMBER)).json()
+    assert body["subjects"] == [] and body["unknown"] == {}
+
+
+@pytest.mark.asyncio
 async def test_subjects_report_which_limits_each_kind_enforces(tmp_path):
     from tinyagentos.gpu_broker.placement_resolve import ENFORCED
 

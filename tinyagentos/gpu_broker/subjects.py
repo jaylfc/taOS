@@ -44,7 +44,7 @@ def app_host(location: dict | None) -> dict | None:
 def uses_gpu(manifest) -> bool:
     """Does the app's manifest ask for a graphics card (a docker gpu block, a container gpu, a gpu requirement)?"""
     install = manifest.install if isinstance(manifest.install, dict) else {}
-    if install.get("gpu"):
+    if _asks(install.get("gpu")):
         return True
     try:
         container = manifest.container_spec()
@@ -54,6 +54,15 @@ def uses_gpu(manifest) -> bool:
         return True
     requires = manifest.requires if isinstance(manifest.requires, dict) else {}
     return bool(requires.get("gpu") or requires.get("gpu_recommended"))
+
+
+def _asks(block) -> bool:
+    """A docker ``gpu`` block asks for a card unless it is empty or says none."""
+    if isinstance(block, dict):
+        return bool(block) and str(block.get("device", "any")).lower() != "none"
+    if isinstance(block, str):
+        return block.strip().lower() not in ("", "none", "false", "no")
+    return bool(block)
 
 
 def _placement_view(p: GpuPlacement) -> dict:

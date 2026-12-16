@@ -60,7 +60,7 @@ def _downloaded(roots: list[Path]) -> list[str]:
 
     names: list[str] = []
     for root in roots:
-        names += [f["filename"] for f in get_downloaded_models(root) if f["format"] not in NPU_FORMATS]
+        names += [f["filename"] for f in get_downloaded_models(root) if f.get("format") not in NPU_FORMATS]
     return names
 
 
@@ -70,8 +70,8 @@ async def _add_models(state, subjects: SubjectList, unknown: dict) -> None:
     try:
         for name in await asyncio.to_thread(_downloaded, roots):
             subjects.add("model", name, source="downloaded", host=controller_host())
-    except OSError as exc:
-        logger.warning("model folders unreadable for the GPU subjects list: %s", exc)
+    except Exception:  # noqa: BLE001 - logged and reported as unknown, never as no models
+        logger.exception("model folders unreadable for the GPU subjects list")
         unknown["model"] = "the model folders on this controller could not be read"
     queue = getattr(state, "gpu_queue_store", None)
     if queue is not None:
