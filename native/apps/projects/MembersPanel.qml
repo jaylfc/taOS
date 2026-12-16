@@ -24,7 +24,8 @@ C.Popup {
     height: !parent ? 600 : sheet ? parent.height * 0.94
                                : Math.min(parent.height * 0.86, 760, Math.max(380, contentItem.implicitHeight))
     x: sheet ? 0 : (parent ? (parent.width - width) / 2 : 0)
-    y: sheet && parent ? parent.height - height : (parent ? Math.max(24, (parent.height - height) / 2) : 0)
+    // a dialog hangs from a fixed top, so a list that grows grows downward and nothing moves under the pointer
+    y: sheet && parent ? parent.height - height : (parent ? Math.max(24, Math.round(parent.height * 0.08)) : 0)
     closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
     C.Overlay.modal: Rectangle { color: Look.scrim }
     background: Rectangle { radius: root.sheet ? 16 : Look.radiusCard; color: Look.ground; border.width: 1; border.color: Look.hairline }
@@ -36,7 +37,8 @@ C.Popup {
         id: members
         objectName: "membersEngine"
         projectId: root.projectId
-        onMintedChanged: if (Object.keys(minted).length > 0) root.view = "minted"
+        onMintedChanged: if (root.visible && Object.keys(minted).length > 0) root.view = "minted"
+        onProjectIdChanged: if (root.visible) refresh()   // the board moved to another project under the open panel
     }
 
     contentItem: ColumnLayout {

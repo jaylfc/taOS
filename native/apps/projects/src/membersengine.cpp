@@ -80,6 +80,8 @@ void MembersEngine::setProjectId(const QString &id)
     m_minted.clear();   // the PIN never follows the person to another project
     m_mintError.clear();
     m_minting = false;  // a mint still in flight for the old project answers into nothing
+    ++m_mintGen;
+    setActionError({});  // an error about the old project is not about this one
     Q_EMIT projectIdChanged();
     Q_EMIT membersChanged();
     Q_EMIT invitesChanged();
@@ -126,8 +128,14 @@ void MembersEngine::refresh()
             setState(u"notowner"_s);
             return;
         }
-        fetchMembers(gen);
-        fetchInvites(gen);
+        // "ready" once both lists are in, so the panel lays out once and nothing moves under the pointer
+        auto left = std::make_shared<int>(2);
+        auto landed = [this, gen, left] {
+            if (--*left == 0 && gen == m_gen && m_state == u"loading"_s)
+                setState(u"ready"_s);
+        };
+        fetchMembers(gen, landed);
+        fetchInvites(gen, landed);
     };
     client()->call(u"auth.me"_s)->then(this, [who, done](const Taos::Result &r) {
         if (r.ok()) {
@@ -148,9 +156,9 @@ void MembersEngine::refresh()
     });
 }
 
-void MembersEngine::fetchMembers(int gen)
+void MembersEngine::fetchMembers(int gen, const std::function<void()> &landed)
 {
-    client()->http(u"GET"_s, u"/api/projects/%1/members"_s.arg(enc(m_projectId)))->then(this, [this, gen](const Taos::Result &r) {
+    client()->http(u"GET"_s, u"/api/projects/%1/members"_s.arg(enc(m_projectId)))->then(this, [this, gen, landed](const Taos::Result &r) {
         if (gen != m_gen)
             return;
         if (!r.ok()) {
@@ -165,11 +173,14 @@ void MembersEngine::fetchMembers(int gen)
         const QJsonArray rows = r.value.toObject().value(u"items"_s).toArray();
         // Names and status come from the agent registry, as on the web; if it cannot be read the members
         // still show, with their status as unknown.
-        client()->http(u"GET"_s, u"/api/agents/registry"_s)->then(this, [this, gen, rows](const Taos::Result &reg) {
+        client()->http(u"GET"_s, u"/api/agents/registry"_s)->then(this, [this, gen, rows, landed](const Taos::Result &reg) {
             if (gen != m_gen)
                 return;
             applyMembers(rows, reg.ok() ? reg.value.toArray() : QJsonArray());
-            setState(u"ready"_s);
+            if (landed)
+                landed();
+            else
+                setState(u"ready"_s);
         });
     });
 }
@@ -211,13 +222,16 @@ void MembersEngine::applyMembers(const QJsonArray &rows, const QJsonArray &regis
     Q_EMIT membersChanged();
 }
 
-void MembersEngine::fetchInvites(int gen)
+void MembersEngine::fetchInvites(int gen, const std::function<void()> &landed)
 {
-    client()->http(u"GET"_s, u"/api/projects/%1/invites"_s.arg(enc(m_projectId)))->then(this, [this, gen](const Taos::Result &r) {
+    client()->http(u"GET"_s, u"/api/projects/%1/invites"_s.arg(enc(m_projectId)))->then(this, [this, gen, landed](const Taos::Result &r) {
         if (gen != m_gen)
             return;
         if (!r.ok()) {
+            // the members still show; the banner says the invites are what is missing
             setActionError(u"The open invites could not be read. "_s + r.error.userMessage());
+            if (landed)
+                landed();
             return;
         }
         QList<QJsonObject> open;
@@ -241,6 +255,8 @@ void MembersEngine::fetchInvites(int gen)
         }
         m_invites = out;
         Q_EMIT invitesChanged();
+        if (landed)
+            landed();
     });
 }
 
@@ -271,15 +287,13 @@ void MembersEngine::mint(const QString &kind, int ttlSecs, const QString &approv
     const QJsonObject body{{u"scopes"_s, QJsonArray::fromStringList(inviteScopes())},
                            {u"approval_mode"_s, approval == u"manual"_s ? u"manual"_s : u"auto"_s},
                            {u"kind"_s, kind}, {u"ttl_secs"_s, std::clamp(ttlSecs, 60, 86400)}};
-    const int gen = m_gen;
+    const int gen = m_mintGen;
     const QString cleanLabel = label.trimmed();
     client()->http(u"POST"_s, u"/api/projects/%1/invites"_s.arg(enc(m_projectId)), {}, body)
         ->then(this, [this, gen, kind, cleanLabel](const Taos::Result &r) {
-            m_minting = false;   // whatever happened since, the button must come back
-            if (gen != m_gen) {
-                Q_EMIT mintChanged();
-                return;
-            }
+            if (gen != m_mintGen)
+                return;   // closed or switched since: dismissMinted already freed the button; the PIN goes nowhere
+            m_minting = false;
             if (!r.ok()) {
                 m_mintError = errorWords(r.error);
                 Q_EMIT mintChanged();
@@ -304,8 +318,9 @@ void MembersEngine::mint(const QString &kind, int ttlSecs, const QString &approv
 
 void MembersEngine::dismissMinted()
 {
-    if (m_minted.isEmpty() && m_mintError.isEmpty())
-        return;
+    // also called when the panel closes: a mint still in flight must not land its PIN in a closed panel
+    ++m_mintGen;
+    m_minting = false;
     m_minted.clear();
     m_mintError.clear();
     Q_EMIT mintChanged();

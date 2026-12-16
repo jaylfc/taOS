@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QVariantList>
 #include <QVariantMap>
+#include <functional>
 
 #include "taosqt/client.h"
 
@@ -74,8 +75,9 @@ Q_SIGNALS:
 private:
     Taos::Client *client() const;
     void setState(const QString &s, const QString &err = {});
-    void fetchMembers(int gen);
-    void fetchInvites(int gen);
+    /// `landed` runs once the answer is in (the first load waits for members AND invites before "ready").
+    void fetchMembers(int gen, const std::function<void()> &landed = {});
+    void fetchInvites(int gen, const std::function<void()> &landed = {});
     void applyMembers(const QJsonArray &rows, const QJsonArray &registry);
     void setActionError(const QString &e);
     QString inviteLink(const QString &id) const;
@@ -91,6 +93,7 @@ private:
     QVariantMap m_minted;
     QString m_actionError;
     int m_gen = 0;   ///< bumped on every refresh and project switch: older replies are dropped
+    int m_mintGen = 0;   ///< bumped when the result is dismissed (the panel closes): a late mint answer is dropped
 };
 
 } // namespace Taos::ProjectsApp

@@ -6,7 +6,7 @@ carries the PIN once, revoke answers 204 with no body, a redeemed or revoked inv
 cloud_agent invite without a public relay URL answers 400 with the controller's own words.
 
 Control (POST /__fake/projects): {"members": {"owner": {"prj-x": "usr_2"}, "admin": true|false|null,
-"relay": true|false, "registry_fails": true}}. GET /__fake/projects adds {"invite_reqs": [...]}.
+"relay": true|false, "registry_fails": true, "invites_delay_ms": n}}: the invite list answers n ms late. GET /__fake/projects adds {"invite_reqs": [...]}.
 """
 import json
 import threading
@@ -25,7 +25,7 @@ def seed():
         M.clear()
         now = time.time()
         M.update(
-            owner={}, admin=None, relay=False, registry_fails=False, seq=0, reqs=[],
+            owner={}, admin=None, relay=False, registry_fails=False, invites_delay_ms=0, seq=0, reqs=[],
             members={"prj-taos": [
                 dict(project_id="prj-taos", member_id="ag-7f3a21", member_kind="native", role="member", is_lead=1, added_at=1.0),
                 dict(project_id="prj-taos", member_id="hognek", member_kind="native", role="member", is_lead=0, added_at=2.0),
@@ -50,7 +50,7 @@ def control(b):
     if not m:
         return
     with lk:
-        for k in ("admin", "relay", "registry_fails"):
+        for k in ("admin", "relay", "registry_fails", "invites_delay_ms"):
             if k in m:
                 M[k] = m[k]
         if "owner" in m:
@@ -104,6 +104,10 @@ def handle(h, verb, project, rest, body, fixture_admin):
         return h.send_json({"error": "not in the fake"}, 404)
     # invites
     if len(rest) == 1 and verb == "GET":
+        with lk:
+            late = M["invites_delay_ms"]
+        if late:
+            time.sleep(late / 1000.0)
         with lk:
             rows = [i for i in M["invites"].values() if i["project_id"] == pid]
             return h.send_json([dict(invite_id=i["invite_id"], scopes=json.loads(i["scopes"]),

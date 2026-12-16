@@ -49,6 +49,24 @@ QQuickItem *withTextIn(QQuickItem *root, const QString &text)
     return findItem(root, [&](QQuickItem *i) { return i->isVisible() && i->property("text").toString().contains(text); });
 }
 QPoint centre(QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); }
+// The item once it is shown and has stopped moving (a view that just opened lays out its wrapped text over a
+// frame or two; a click at the first position can land outside the dialog and close it).
+QQuickItem *steady(QQuickWindow *w, const QString &name)
+{
+    QQuickItem *item = nullptr;
+    QPoint last(-1, -1);
+    waitFor([&] {
+        item = shown(w, name);
+        if (!item || !item->isEnabled())
+            return false;
+        const QPoint now = centre(item);
+        const bool still = now == last;
+        last = now;
+        QTest::qWait(60);
+        return still;
+    });
+    return item && item->isEnabled() && centre(item) == last ? item : nullptr;
+}
 void clickItem(QQuickWindow *w, QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, centre(i)); }
 } // namespace
 
@@ -92,6 +110,14 @@ class TstProjectsMembers : public QObject
             return "no members engine";
         return u"state=%1 error=%2 canManage=%3 members=%4 project=%5"_s.arg(m->property("state").toString(), m->property("errorText").toString())
             .arg(m->property("canManage").toBool()).arg(m->property("members").toList().size()).arg(m->property("projectId").toString()).toUtf8();
+    }
+    QString mintDiag(QQuickWindow *w)
+    {
+        QObject *m = w->findChild<QObject *>(u"membersEngine"_s);
+        QObject *p = objNamed(w, u"membersPanel"_s);
+        return u"minting=%1 minted=%2 error=%3 view=%4 visible=%5"_s.arg(m->property("minting").toBool())
+            .arg(m->property("minted").toMap().size()).arg(m->property("mintError").toString(), p->property("view").toString())
+            .arg(p->property("visible").toBool());
     }
     QQuickWindow *openPanel(int width, int height)
     {
@@ -163,7 +189,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { label = shown(w, u"inviteLabel"_s); return label != nullptr; }));
         label->setProperty("text", u"muse"_s);
         shot(w, u"members-invite-form"_s);
-        QQuickItem *mint = shown(w, u"mintInvite"_s);
+        QQuickItem *mint = steady(w, u"mintInvite"_s);
         QVERIFY(mint);
         clickItem(w, mint);
 
@@ -192,7 +218,7 @@ private Q_SLOTS:
 
         // once: Done drops it, and it is not there when the panel opens again
         const QString inviteId = link->property("text").toString().section(u'/', -1);
-        clickItem(w, shown(w, u"inviteDone"_s));
+        clickItem(w, steady(w, u"inviteDone"_s));
         QQuickItem *panel = objNamed(w, u"membersPanel"_s)->property("contentItem").value<QQuickItem *>();
         QVERIFY(panel);
         QVERIFY(waitFor([&] { return !withTextIn(panel, thePin); }));
@@ -211,7 +237,7 @@ private Q_SLOTS:
         QQuickItem *row = nullptr;
         QVERIFY(waitFor([&] { row = shown(w, u"invite-510204"_s); return row != nullptr; }));
         QVERIFY(!shown(w, u"invite-510205"_s));   // a redeemed invite is not open
-        clickItem(w, shown(w, u"revoke-510204"_s));
+        clickItem(w, steady(w, u"revoke-510204"_s));
         QVERIFY(waitFor([&] { return shown(w, u"invite-510204"_s) == nullptr; }));
         QVERIFY(sent(u"DELETE"_s, u"/api/projects/prj-taos/invites/510204"_s));
         QTest::qWait(300);
@@ -228,7 +254,7 @@ private Q_SLOTS:
         QQuickItem *kind = nullptr;
         QVERIFY(waitFor([&] { kind = shown(w, u"inviteKind"_s); return kind != nullptr; }));
         kind->setProperty("currentId", u"cloud_agent"_s);
-        clickItem(w, shown(w, u"mintInvite"_s));
+        clickItem(w, steady(w, u"mintInvite"_s));
         QQuickItem *err = nullptr;
         QVERIFY(waitFor([&] { err = shown(w, u"mintError"_s); return err != nullptr && err->property("text").toString().contains(u"set up taOSgo first"_s); }));
         QVERIFY(!shown(w, u"invitePin"_s));
@@ -260,7 +286,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { invite = shown(w, u"inviteAgentButton"_s); return invite != nullptr; }));
         clickItem(w, invite);
         QQuickItem *mint = nullptr;
-        QVERIFY(waitFor([&] { mint = shown(w, u"mintInvite"_s); return mint != nullptr; }));
+        QVERIFY((mint = steady(w, u"mintInvite"_s)) != nullptr);
         control({{u"delay_ms"_s, 1500}});
         clickItem(w, mint);
         QTest::keyClick(w, Qt::Key_Escape);   // closed before the controller answers
@@ -270,20 +296,64 @@ private Q_SLOTS:
         QTest::qWait(1200);   // the old mint has answered by now
         control({{u"delay_ms"_s, 0}});
         clickItem(w, invite);
-        QVERIFY(waitFor([&] { mint = shown(w, u"mintInvite"_s); return mint != nullptr && mint->isEnabled(); }));
+        QVERIFY((mint = steady(w, u"mintInvite"_s)) != nullptr);
         clickItem(w, mint);
-        QVERIFY(waitFor([&] { return shown(w, u"invitePin"_s) != nullptr; }));
+        QVERIFY2(waitFor([&] { return shown(w, u"invitePin"_s) != nullptr; }), qPrintable(mintDiag(w)));
+    }
+
+    void switching_project_reloads_and_clears_the_error()
+    {
+        QQuickWindow *w = openPanel(1280, 820);
+        QVERIFY2(w, "the Members button did not open the Members panel");
+        QVERIFY(waitFor([&] { return shown(w, u"revoke-510204"_s) != nullptr; }));
+        control({{u"fail_next"_s, QJsonObject{{u"status"_s, 409}, {u"error"_s, u"invite is mid-redeem, retry once it settles"_s}, {u"path"_s, u"/invites/510204"_s}}}});
+        clickItem(w, steady(w, u"revoke-510204"_s));
+        QVERIFY(waitFor([&] { return shown(w, u"membersActionError"_s) != nullptr; }));
+        // the board moves to another project while the panel is open (an activation with --project)
+        QObject *board = w->findChild<QObject *>(u"engine"_s);
+        QMetaObject::invokeMethod(board, "selectProject", Q_ARG(QString, u"prj-site"_s));
+        QObject *m = w->findChild<QObject *>(u"membersEngine"_s);
+        QVERIFY2(waitFor([&] { return m->property("projectId").toString() == u"prj-site"_s && m->property("state").toString() == u"ready"_s; }),
+                 diag(w).constData());
+        QVERIFY(waitFor([&] { return !shown(w, u"membersActionError"_s); }));   // the banner slides away
+        QVERIFY(!shown(w, u"member-ag-7f3a21"_s));   // prj-taos's members are gone
+    }
+
+    void mint_answering_after_close_never_lands()
+    {
+        QQuickWindow *w = openPanel(1280, 820);
+        QVERIFY2(w, "the Members button did not open the Members panel");
+        QQuickItem *invite = nullptr;
+        QVERIFY(waitFor([&] { invite = shown(w, u"inviteAgentButton"_s); return invite != nullptr; }));
+        clickItem(w, invite);
+        QQuickItem *mint = nullptr;
+        QVERIFY((mint = steady(w, u"mintInvite"_s)) != nullptr);
+        control({{u"delay_ms"_s, 900}});
+        clickItem(w, mint);
+        QTest::keyClick(w, Qt::Key_Escape);   // closed before the controller answers
+        QVERIFY(waitFor([&] { return !objNamed(w, u"membersPanel"_s)->property("visible").toBool(); }));
+        QTest::qWait(1500);                    // the answer has arrived by now
+        control({{u"delay_ms"_s, 0}});
+        QObject *m = w->findChild<QObject *>(u"membersEngine"_s);
+        QVERIFY2(m->property("minted").toMap().isEmpty(), "the PIN landed in a closed panel");
+        QCOMPARE(objNamed(w, u"membersPanel"_s)->property("view").toString(), u"list"_s);
+        QVERIFY(!m->property("minting").toBool());
     }
 
     void remove_member_asks_first()
     {
+        // the open invites answer after the members, as on a slow controller: the panel must not move under the pointer
+        control({{u"members"_s, QJsonObject{{u"invites_delay_ms"_s, 900}}}});
         QQuickWindow *w = openPanel(1280, 820);
         QVERIFY2(w, "the Members button did not open the Members panel");
         QQuickItem *rm = nullptr;
         QVERIFY(waitFor([&] { rm = shown(w, u"remove-hognek"_s); return rm != nullptr; }));
+        const QPoint before = centre(rm);
+        QTest::qWait(1300);   // the open invites have arrived
+        QCOMPARE(centre(rm), before);
         clickItem(w, rm);
         QQuickItem *confirm = nullptr;
-        QVERIFY(waitFor([&] { confirm = shown(w, u"confirmRemove-hognek"_s); return confirm != nullptr; }));
+        QVERIFY((confirm = steady(w, u"confirmRemove-hognek"_s)) != nullptr);
         QVERIFY(shown(w, u"member-hognek"_s));   // nothing is removed before the second press
         clickItem(w, confirm);
         QVERIFY(waitFor([&] { return shown(w, u"member-hognek"_s) == nullptr; }));
