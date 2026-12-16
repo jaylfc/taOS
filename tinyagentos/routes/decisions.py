@@ -1016,9 +1016,9 @@ async def answer_decision(
     """
     store = request.app.state.decision_store
     existing = await store.get(decision_id)
-    # Authorization check: humans can answer decisions they own or admins; agents are
-    # covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
-    if existing is None or (not user.is_admin and existing["user_id"] != user.user_id):
+    # Authorization check: humans can answer decisions they own or admins (a node sign-in link only its addressee);
+    # agents are covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
+    if existing is None or ((not user.is_admin or (existing.get("metadata") or {}).get("kind") == "node_signin_link") and existing["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
 
     # A session-only card (memory store conversion, node sign-in link): only a signed-in

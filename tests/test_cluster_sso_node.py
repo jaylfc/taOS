@@ -330,13 +330,12 @@ async def test_another_admin_cannot_approve_the_owners_link(pi):
             f"/api/decisions/{dec['id']}/answer",
             json={"value": "approve", "answered_by": pi.owner_user_id},
         )
-        assert r.status_code in (200, 403), r.text
+        # Another admin cannot even answer it: it looks like a missing Decision.
+        assert r.status_code == 404, r.text
+    assert (await pi.app.state.decision_store.get(dec["id"]))["status"] == "pending"
     r, _ = await _ask(pi, key)
-    assert r.status_code == 403, r.text
-    assert r.json()["error"] in ("approver_mismatch", "pending_approval")
+    assert r.status_code == 403 and r.json()["error"] == "pending_approval", r.text
     assert "session" not in r.json()
-    audit = await pi.app.state.sso.list_audit()
-    assert any(a["refusal_code"] == "approver_mismatch" for a in audit) or r.json()["error"] == "pending_approval"
 
 
 @pytest.mark.asyncio

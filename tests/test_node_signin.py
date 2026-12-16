@@ -170,3 +170,20 @@ async def test_a_live_socket_is_never_stolen_and_a_stale_one_is_replaced(tmp_pat
         assert await _ask(path, {"op": "nope"}) == {"error": "bad_request"}
     finally:
         await svc.stop()
+
+
+@pytest.mark.asyncio
+async def test_another_persons_uid_on_the_same_node_gets_no_session(pi, tmp_path):
+    """A real person-range uid with a login shell that is not linked gets no
+    session, even after the owner's own uid was approved."""
+    svc, client = await _service(pi, tmp_path, uid=1000, account="jay")
+    try:
+        await _ask(svc.socket_path, {"op": "session"})
+        await _answer(pi, (await _link_decisions(pi))[0]["id"], "approve")
+        assert (await _ask(svc.socket_path, {"op": "session"})).get("session")
+        svc._peer_uid = lambda _s: 1001
+        svc._account = lambda u: "guest"
+        out = await _ask(svc.socket_path, {"op": "session"})
+        assert out == {"error": "pending_approval"}
+    finally:
+        await _stop(svc, client)

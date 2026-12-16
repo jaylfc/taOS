@@ -142,8 +142,10 @@ class NodeSigninService:
         payload = {"local_uid": uid, "kind": kind}
         try:
             if op == "release":
-                await self._post(RELEASE_PATH, payload)
-                return {"ok": True}
+                status, _out = await self._post(RELEASE_PATH, payload)
+                if status == 200:
+                    return {"ok": True}
+                return {"error": "unpaired" if status == 401 else "remote_unavailable"}
             status, out = await self._post(ISSUE_PATH, {**payload, "local_user": account})
         except httpx.HTTPError:
             logger.warning("node sign-in: hub unreachable")
