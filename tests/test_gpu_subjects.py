@@ -394,4 +394,6 @@ async def test_restart_refusals(tmp_path, monkeypatch, path, headers, status):
     async with _client(app) as c:
         r = await c.post(path, headers=headers)
     assert r.status_code == status, r.text
+    if status == 404:  # the route's own answer, not a missing route's "Not Found"
+        assert "nope" in r.json()["detail"]
     assert _ctl_calls(w) == []
