@@ -123,12 +123,12 @@ struct PlacementRecord {
 };
 
 struct QueueConfig {
-    int agingAfterS = 120;
-    int agingAfterMaintenanceS = 600;
-    int maxWaitS = 900;
-    int bundleMaxJobs = 5;
-    int bundleMaxS = 60;
-    int baselineMarginMb = 512;
+    int agingAfterS = -1;
+    int agingAfterMaintenanceS = -1;
+    int maxWaitS = -1;
+    int bundleMaxJobs = -1;
+    int bundleMaxS = -1;
+    int baselineMarginMb = -1;
     QString gpuImageEngine;
     QStringList imageEngines;
 };

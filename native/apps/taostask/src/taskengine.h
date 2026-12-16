@@ -24,6 +24,7 @@ class TaskEngine : public QObject
     Q_PROPERTY(bool sampleMode READ sampleMode NOTIFY sampleModeChanged)
     Q_PROPERTY(QString sampleScenario READ sampleScenario NOTIFY sampleModeChanged)
     Q_PROPERTY(QVariantList sampleScenarios READ sampleScenarios CONSTANT)
+    Q_PROPERTY(QVariantList bandOptions READ bandOptions CONSTANT)
 
     Q_PROPERTY(bool loading READ loading NOTIFY statusChanged)
     Q_PROPERTY(bool live READ live NOTIFY statusChanged)
@@ -71,6 +72,7 @@ public:
     bool sampleMode() const { return m_sampleMode; }
     QString sampleScenario() const { return m_sampleScenario; }
     QVariantList sampleScenarios() const;
+    QVariantList bandOptions() const;
 
     bool loading() const { return m_loading; }
     bool live() const { return m_live; }

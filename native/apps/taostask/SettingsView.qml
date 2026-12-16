@@ -12,49 +12,83 @@ Flickable {
 
     readonly property var cfg: engine.config || ({})
     property bool showAdvanced: false
+    property string localError: ""
 
-    property string draftAgingS: String(cfg.agingAfterS !== undefined ? cfg.agingAfterS : 120)
-    property string draftMaintS: String(cfg.agingAfterMaintenanceS !== undefined ? cfg.agingAfterMaintenanceS : 600)
-    property string draftMaxWaitS: String(cfg.maxWaitS !== undefined ? cfg.maxWaitS : 900)
-    property string draftBundleJobs: String(cfg.bundleMaxJobs !== undefined ? cfg.bundleMaxJobs : 5)
-    property string draftBundleS: String(cfg.bundleMaxS !== undefined ? cfg.bundleMaxS : 60)
-    property string draftMarginMb: String(cfg.baselineMarginMb !== undefined ? cfg.baselineMarginMb : 512)
+    function numText(v) {
+        return (v !== undefined && v !== null && v !== "" && Number(v) >= 0) ? String(v) : ""
+    }
+
+    property string draftAgingS: numText(cfg.agingAfterS)
+    property string draftMaintS: numText(cfg.agingAfterMaintenanceS)
+    property string draftMaxWaitS: numText(cfg.maxWaitS)
+    property string draftBundleJobs: numText(cfg.bundleMaxJobs)
+    property string draftBundleS: numText(cfg.bundleMaxS)
+    property string draftMarginMb: numText(cfg.baselineMarginMb)
     property string draftEngine: cfg.gpuImageEngine || ""
 
-    onCfgChanged: {
-        draftAgingS = String(cfg.agingAfterS !== undefined ? cfg.agingAfterS : 120)
-        draftMaintS = String(cfg.agingAfterMaintenanceS !== undefined ? cfg.agingAfterMaintenanceS : 600)
-        draftMaxWaitS = String(cfg.maxWaitS !== undefined ? cfg.maxWaitS : 900)
-        draftBundleJobs = String(cfg.bundleMaxJobs !== undefined ? cfg.bundleMaxJobs : 5)
-        draftBundleS = String(cfg.bundleMaxS !== undefined ? cfg.bundleMaxS : 60)
-        draftMarginMb = String(cfg.baselineMarginMb !== undefined ? cfg.baselineMarginMb : 512)
+    function syncFromConfig() {
+        draftAgingS = numText(cfg.agingAfterS)
+        draftMaintS = numText(cfg.agingAfterMaintenanceS)
+        draftMaxWaitS = numText(cfg.maxWaitS)
+        draftBundleJobs = numText(cfg.bundleMaxJobs)
+        draftBundleS = numText(cfg.bundleMaxS)
+        draftMarginMb = numText(cfg.baselineMarginMb)
         draftEngine = cfg.gpuImageEngine || ""
+        localError = ""
     }
+
+    onCfgChanged: syncFromConfig()
 
     contentHeight: col.implicitHeight + Look.space6
     clip: true
     boundsBehavior: Flickable.StopAtBounds
 
-    function saveAll() {
-        root.engine.saveConfig({
-            agingAfterS: parseInt(draftAgingS, 10) || 120,
-            agingAfterMaintenanceS: parseInt(draftMaintS, 10) || 600,
-            maxWaitS: parseInt(draftMaxWaitS, 10) || 900,
-            bundleMaxJobs: parseInt(draftBundleJobs, 10) || 5,
-            bundleMaxS: parseInt(draftBundleS, 10) || 60,
-            baselineMarginMb: parseInt(draftMarginMb, 10) || 512,
-            gpuImageEngine: draftEngine
-        })
+    function parseWhole(text, allowZero) {
+        const trimmed = (text || "").trim()
+        if (!/^\d+$/.test(trimmed))
+            return -1
+        const n = parseInt(trimmed, 10)
+        if (!isFinite(n) || (allowZero ? n < 0 : n <= 0))
+            return -1
+        return n
     }
 
-    function resetDefaults() {
-        draftAgingS = "120"
-        draftMaintS = "600"
-        draftMaxWaitS = "900"
-        draftBundleJobs = "5"
-        draftBundleS = "60"
-        draftMarginMb = "512"
+    function saveAll() {
+        localError = ""
+        const payload = {}
+        const specs = [
+            { key: "agingAfterS", raw: draftAgingS, orig: cfg.agingAfterS, allowZero: false, label: qsTr("Wait before moving up") },
+            { key: "agingAfterMaintenanceS", raw: draftMaintS, orig: cfg.agingAfterMaintenanceS, allowZero: false, label: qsTr("Background wait before moving up") },
+            { key: "maxWaitS", raw: draftMaxWaitS, orig: cfg.maxWaitS, allowZero: false, label: qsTr("Longest wait before giving up") },
+            { key: "bundleMaxJobs", raw: draftBundleJobs, orig: cfg.bundleMaxJobs, allowZero: false, label: qsTr("Tasks in one batch") },
+            { key: "bundleMaxS", raw: draftBundleS, orig: cfg.bundleMaxS, allowZero: false, label: qsTr("Longest batch") },
+            { key: "baselineMarginMb", raw: draftMarginMb, orig: cfg.baselineMarginMb, allowZero: true, label: qsTr("Memory safety margin") }
+        ]
+        for (let i = 0; i < specs.length; i++) {
+            const s = specs[i]
+            const trimmed = (s.raw || "").trim()
+            if (trimmed === "") {
+                if (s.orig !== undefined && s.orig !== null && s.orig !== "") {
+                    localError = qsTr("%1 cannot be blank. Enter a whole number.").arg(s.label)
+                    return
+                }
+                continue
+            }
+            const val = parseWhole(trimmed, s.allowZero)
+            if (val < 0) {
+                localError = s.allowZero
+                    ? qsTr("%1 must be zero or a positive whole number.").arg(s.label)
+                    : qsTr("%1 must be a positive whole number.").arg(s.label)
+                return
+            }
+            payload[s.key] = val
+        }
+        if (draftEngine !== "")
+            payload.gpuImageEngine = draftEngine
+        root.engine.saveConfig(payload)
     }
+
+    readonly property string effectiveError: localError !== "" ? localError : root.engine.saveError
 
     ColumnLayout {
         id: col
@@ -87,19 +121,31 @@ Flickable {
                 }
 
                 TaosText {
+                    visible: root.parseWhole(root.draftAgingS, false) > 0
                     Layout.fillWidth: true
                     text: qsTr("Tasks that wait longer than %1 move up so they are never stuck behind new work.")
-                        .arg(root.engine.formatDuration(Number(root.draftAgingS) || 120))
+                        .arg(root.engine.formatDuration(root.parseWhole(root.draftAgingS, false)))
                     font.pixelSize: Look.bodyMedium
                     color: Look.textSecondary
                     wrapMode: Text.Wrap
                 }
 
                 TaosText {
+                    visible: root.parseWhole(root.draftBundleJobs, false) > 0 && root.parseWhole(root.draftBundleS, false) > 0
                     Layout.fillWidth: true
                     text: qsTr("When an engine is already loaded, up to %1 similar tasks can run back to back (up to %2) before the card switches back.")
-                        .arg(Number(root.draftBundleJobs) || 5)
-                        .arg(root.engine.formatDuration(Number(root.draftBundleS) || 60))
+                        .arg(root.parseWhole(root.draftBundleJobs, false))
+                        .arg(root.engine.formatDuration(root.parseWhole(root.draftBundleS, false)))
+                    font.pixelSize: Look.bodyMedium
+                    color: Look.textSecondary
+                    wrapMode: Text.Wrap
+                }
+
+                TaosText {
+                    visible: root.parseWhole(root.draftAgingS, false) <= 0
+                        && (root.parseWhole(root.draftBundleJobs, false) <= 0 || root.parseWhole(root.draftBundleS, false) <= 0)
+                    Layout.fillWidth: true
+                    text: qsTr("Queue rules will appear here once the controller reports its settings.")
                     font.pixelSize: Look.bodyMedium
                     color: Look.textSecondary
                     wrapMode: Text.Wrap
@@ -179,7 +225,7 @@ Flickable {
                         variant: "ghost"
                         compact: true
                         text: qsTr("Reset")
-                        onClicked: root.resetDefaults()
+                        onClicked: root.syncFromConfig()
                     }
                 }
 
@@ -194,37 +240,37 @@ Flickable {
                         Layout.fillWidth: true
                         spacing: Look.space1
                         TaosText { text: qsTr("Wait before moving up (seconds)"); font.pixelSize: Look.body; color: Look.textSecondary }
-                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftAgingS; placeholderText: "120"; onTextEdited: root.draftAgingS = text }
+                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftAgingS; placeholderText: qsTr("Not set"); onTextEdited: { root.draftAgingS = text; root.localError = "" } }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Look.space1
                         TaosText { text: qsTr("Background wait before moving up (seconds)"); font.pixelSize: Look.body; color: Look.textSecondary }
-                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftMaintS; placeholderText: "600"; onTextEdited: root.draftMaintS = text }
+                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftMaintS; placeholderText: qsTr("Not set"); onTextEdited: { root.draftMaintS = text; root.localError = "" } }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Look.space1
                         TaosText { text: qsTr("Longest wait before giving up (seconds)"); font.pixelSize: Look.body; color: Look.textSecondary }
-                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftMaxWaitS; placeholderText: "900"; onTextEdited: root.draftMaxWaitS = text }
+                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftMaxWaitS; placeholderText: qsTr("Not set"); onTextEdited: { root.draftMaxWaitS = text; root.localError = "" } }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Look.space1
                         TaosText { text: qsTr("Tasks in one batch"); font.pixelSize: Look.body; color: Look.textSecondary }
-                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftBundleJobs; placeholderText: "5"; onTextEdited: root.draftBundleJobs = text }
+                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftBundleJobs; placeholderText: qsTr("Not set"); onTextEdited: { root.draftBundleJobs = text; root.localError = "" } }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Look.space1
                         TaosText { text: qsTr("Longest batch (seconds)"); font.pixelSize: Look.body; color: Look.textSecondary }
-                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftBundleS; placeholderText: "60"; onTextEdited: root.draftBundleS = text }
+                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftBundleS; placeholderText: qsTr("Not set"); onTextEdited: { root.draftBundleS = text; root.localError = "" } }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Look.space1
                         TaosText { text: qsTr("Memory safety margin (MB)"); font.pixelSize: Look.body; color: Look.textSecondary }
-                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftMarginMb; placeholderText: "512"; onTextEdited: root.draftMarginMb = text }
+                        TaosField { Layout.fillWidth: true; enabled: root.engine.viewerIsAdmin; text: root.draftMarginMb; placeholderText: qsTr("Not set"); onTextEdited: { root.draftMarginMb = text; root.localError = "" } }
                         TaosText {
                             Layout.fillWidth: true
                             text: qsTr("How close to its starting level a card's memory must return before the next step.")
@@ -239,9 +285,9 @@ Flickable {
 
         // Inline save error
         TaosText {
-            visible: root.engine.saveError !== ""
+            visible: root.effectiveError !== ""
             Layout.fillWidth: true
-            text: root.engine.saveError
+            text: root.effectiveError
             font.pixelSize: Look.body
             color: Look.danger
             wrapMode: Text.Wrap

@@ -99,16 +99,10 @@ Flickable {
                                 visible: !root.phone && modelData.canAct === true && !root.engine.reconnecting
                                 Layout.preferredWidth: 128
                                 accessibleName: qsTr("Change priority group")
-                                model: [
-                                    { label: qsTr("Live"), value: 0 },
-                                    { label: qsTr("Interactive"), value: 1 },
-                                    { label: qsTr("App"), value: 2 },
-                                    { label: qsTr("Agent"), value: 3 },
-                                    { label: qsTr("Batch"), value: 4 }
-                                ]
+                                model: root.engine.bandOptions
                                 textRole: "label"
                                 valueRole: "value"
-                                currentIndex: Math.max(0, Math.min(4, modelData.band || 0))
+                                currentIndex: Math.max(0, Math.min((root.engine.bandOptions || []).length - 1, modelData.band || 0))
                                 onActivated: root.engine.changeBand(modelData.id, currentIndex)
                             }
                         }

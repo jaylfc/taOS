@@ -134,6 +134,40 @@ private Q_SLOTS:
                  u"job_fox_001"_s);
     }
 
+    void optimisticRollbackPreservesConcurrentSseUpdate()
+    {
+        control({{u"bump_status"_s, 403}, {u"hold_bump"_s, true}});
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        TaskEngine eng;
+        eng.setClientForTests(&client);
+        eng.setWindowVisible(true);
+        eng.setRunning(true);
+
+        QTRY_VERIFY_WITH_TIMEOUT(eng.live() && eng.deviceCount() == 2 && eng.waitingCount() == 3, 5000);
+
+        // Start optimistic bump on job_boat_003 while the 403 response is held
+        eng.bumpToFront(u"job_boat_003"_s);
+        QCOMPARE(eng.lanes().at(0).toMap().value(u"waiting"_s).toList().at(0).toMap().value(u"id"_s).toString(),
+                 u"job_boat_003"_s);
+
+        // While bump is in flight, SSE marks job_fox_001 active on lane 0
+        control({{u"push"_s, QJsonObject{
+            {u"event"_s, u"event"_s},
+            {u"data"_s, QJsonObject{
+                {u"id"_s, 9201}, {u"ts"_s, 1765836001.0}, {u"job_id"_s, u"job_fox_001"_s},
+                {u"state"_s, u"unloading"_s},
+                {u"detail"_s, QJsonObject{{u"engine"_s, u"strata"_s}, {u"label"_s, u"Strata"_s}, {u"device"_s, u"GPU-3090-0001"_s}}}}}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(eng.activeCount() == 1, 5000);
+
+        // Release the 403 response -> rollback must NOT clobber job_fox_001's active state
+        control({{u"release_bump"_s, true}});
+        QTRY_VERIFY_WITH_TIMEOUT(!eng.actionError().isEmpty(), 5000);
+        QCOMPARE(eng.activeCount(), 1);
+        QCOMPARE(eng.lanes().at(0).toMap().value(u"activeJob"_s).toMap().value(u"id"_s).toString(),
+                 u"job_fox_001"_s);
+    }
+
     void missingStreamFallsBackToQueueEndpoints()
     {
         control({{u"fallback_404"_s, true}});

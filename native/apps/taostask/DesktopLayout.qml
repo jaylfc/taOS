@@ -340,8 +340,11 @@ Item {
 
                 // TaskDetail Inspector side pane
                 TaskDetail {
-                    visible: root.selectedJobId !== ""
-                    Layout.preferredWidth: 380
+                    readonly property bool open: root.selectedJobId !== ""
+                    visible: open
+                    Layout.preferredWidth: open ? 380 : 0
+                    Layout.minimumWidth: open ? 380 : 0
+                    Layout.maximumWidth: open ? 380 : 0
                     Layout.fillHeight: true
                     engine: root.engine
                     jobId: root.selectedJobId
@@ -355,8 +358,11 @@ Item {
 
                 // Ultrawide fixed right-hand ActivityFeed column (>= 2200 px)
                 Item {
-                    visible: root.ultrawide && root.selectedJobId === ""
-                    Layout.preferredWidth: 440
+                    readonly property bool showFeed: root.ultrawide && root.selectedJobId === ""
+                    visible: showFeed
+                    Layout.preferredWidth: showFeed ? 440 : 0
+                    Layout.minimumWidth: showFeed ? 360 : 0
+                    Layout.maximumWidth: showFeed ? 480 : 0
                     Layout.fillHeight: true
 
                     Rectangle {

@@ -25,10 +25,15 @@ Item {
     property var draftGpus: selectedGpus ? selectedGpus.slice() : []
     property string draftRamGb: ramLimitMib > 0 ? String(Math.round(ramLimitMib / 1024 * 10) / 10) : ""
     property bool showAdvanced: false
+    property string localError: ""
+    readonly property string effectiveError: localError !== "" ? localError : saveError
 
     onAnyCardChanged: draftAnyCard = anyCard
     onSelectedGpusChanged: draftGpus = selectedGpus ? selectedGpus.slice() : []
-    onRamLimitMibChanged: draftRamGb = ramLimitMib > 0 ? String(Math.round(ramLimitMib / 1024 * 10) / 10) : ""
+    onRamLimitMibChanged: {
+        draftRamGb = ramLimitMib > 0 ? String(Math.round(ramLimitMib / 1024 * 10) / 10) : ""
+        localError = ""
+    }
 
     implicitHeight: col.implicitHeight
     implicitWidth: 360
@@ -78,11 +83,15 @@ Item {
     }
 
     function commitSave() {
+        localError = ""
         let limitMib = -1
         if (subjectKind === "model" && draftRamGb.trim() !== "") {
             const parsed = Number(draftRamGb.trim())
-            if (!isNaN(parsed) && parsed > 0)
-                limitMib = Math.round(parsed * 1024)
+            if (!isFinite(parsed) || isNaN(parsed) || parsed <= 0) {
+                localError = qsTr("Enter a positive number in GB, or leave blank for no limit.")
+                return
+            }
+            limitMib = Math.round(parsed * 1024)
         }
         const effectiveAny = draftAnyCard || draftGpus.length === 0
         root.saveRequested(effectiveAny, effectiveAny ? [] : draftGpus.slice(), limitMib)
@@ -226,7 +235,10 @@ Item {
                     text: root.draftRamGb
                     placeholderText: qsTr("No limit")
                     accessibleName: qsTr("Memory limit in gigabytes")
-                    onTextEdited: root.draftRamGb = text
+                    onTextEdited: {
+                        root.draftRamGb = text
+                        root.localError = ""
+                    }
                 }
                 TaosText {
                     text: qsTr("Leave blank to let this model use as much memory as the card has.")
@@ -240,9 +252,9 @@ Item {
 
         // Inline error
         TaosText {
-            visible: root.saveError !== ""
+            visible: root.effectiveError !== ""
             Layout.fillWidth: true
-            text: root.saveError
+            text: root.effectiveError
             font.pixelSize: Look.body
             color: Look.danger
             wrapMode: Text.Wrap
@@ -266,6 +278,7 @@ Item {
                     root.draftAnyCard = true
                     root.draftGpus = []
                     root.draftRamGb = ""
+                    root.localError = ""
                     root.resetRequested()
                 }
             }

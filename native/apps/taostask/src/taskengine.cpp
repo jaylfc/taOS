@@ -147,6 +147,14 @@ QVariantList TaskEngine::sampleScenarios() const
     };
 }
 
+QVariantList TaskEngine::bandOptions() const
+{
+    QVariantList out;
+    for (int b = 0; b <= 4; ++b)
+        out.append(QVariantMap{{u"label"_s, TaskLogic::bandLabel(b)}, {u"value"_s, b}});
+    return out;
+}
+
 void TaskEngine::applyCommandLineArgs()
 {
     const QString envScenario = qEnvironmentVariable("TAOSTASK_SAMPLE");
@@ -743,7 +751,11 @@ void TaskEngine::bumpToFront(const QString &jobId)
     const QList<JobInfo> peers = TaskLogic::orderedWaiting(m_state, target.device);
     const QJsonObject body = TaskLogic::bumpToFrontPayload(target, peers);
 
-    const State rollback = m_state;
+    // Snapshot only the mutated job/position fields so concurrent SSE frames are preserved on rollback.
+    const int prevPriority = target.priority;
+    QHash<QString, int> prevPositions;
+    prevPositions.insert(jobId, target.position);
+
     // Optimistic reorder
     JobInfo &mut = m_state.jobs[jobId];
     mut.priority = body.value(u"priority"_s).toInt();
@@ -751,6 +763,7 @@ void TaskEngine::bumpToFront(const QString &jobId)
     for (auto it = m_state.jobs.begin(); it != m_state.jobs.end(); ++it) {
         if (it.key() != jobId && it->device == target.device && it->position >= 1
             && (it->status == u"queued"_s || it->status == u"blocked"_s)) {
+            prevPositions.insert(it.key(), it->position);
             it->position += 1;
         }
     }
@@ -760,6 +773,7 @@ void TaskEngine::bumpToFront(const QString &jobId)
     fe.ts = m_now;
     fe.text = u"You moved a task to the front"_s;
     fe.tone = u"neutral"_s;
+    const QString optimisticFeedId = fe.id;
     m_state.feed.prepend(fe);
     clearActionError();
     announce(msg);
@@ -769,10 +783,22 @@ void TaskEngine::bumpToFront(const QString &jobId)
         return;
 
     client()->http(u"POST"_s, u"/api/gpu/jobs/%1/bump"_s.arg(jobId), {}, body)
-        ->then(this, [this, rollback, jobId](const Taos::Result &r) {
+        ->then(this, [this, jobId, prevPriority, prevPositions, optimisticFeedId](const Taos::Result &r) {
             if (r.ok())
                 return;
-            m_state = rollback;
+            if (m_state.jobs.contains(jobId)) {
+                JobInfo &cur = m_state.jobs[jobId];
+                if (cur.status == u"queued"_s || cur.status == u"blocked"_s)
+                    cur.priority = prevPriority;
+            }
+            for (auto it = prevPositions.cbegin(); it != prevPositions.cend(); ++it) {
+                if (m_state.jobs.contains(it.key())) {
+                    JobInfo &cur = m_state.jobs[it.key()];
+                    if (cur.status == u"queued"_s || cur.status == u"blocked"_s)
+                        cur.position = it.value();
+                }
+            }
+            m_state.feed.removeIf([&](const FeedEntry &e) { return e.id == optimisticFeedId; });
             if (r.error.httpStatus() == 403)
                 setActionError(jobId, u"You can only move your own tasks."_s);
             else if (r.error.httpStatus() == 409)
@@ -787,7 +813,11 @@ void TaskEngine::changeBand(const QString &jobId, int band)
 {
     if (!m_state.jobs.contains(jobId))
         return;
-    const State rollback = m_state;
+    const JobInfo &orig = m_state.jobs[jobId];
+    const int prevBand = orig.band;
+    const bool prevHasBand = orig.hasBand;
+    const int prevPosition = orig.position;
+
     m_state.jobs[jobId].band = band;
     m_state.jobs[jobId].hasBand = true;
     m_state.jobs[jobId].position = -1;
@@ -798,10 +828,17 @@ void TaskEngine::changeBand(const QString &jobId, int band)
         return;
     const QJsonObject body = TaskLogic::changeBandPayload(band);
     client()->http(u"POST"_s, u"/api/gpu/jobs/%1/bump"_s.arg(jobId), {}, body)
-        ->then(this, [this, rollback, jobId](const Taos::Result &r) {
+        ->then(this, [this, jobId, prevBand, prevHasBand, prevPosition](const Taos::Result &r) {
             if (r.ok())
                 return;
-            m_state = rollback;
+            if (m_state.jobs.contains(jobId)) {
+                JobInfo &cur = m_state.jobs[jobId];
+                if (cur.status == u"queued"_s || cur.status == u"blocked"_s) {
+                    cur.band = prevBand;
+                    cur.hasBand = prevHasBand;
+                    cur.position = prevPosition;
+                }
+            }
             if (r.error.httpStatus() == 403)
                 setActionError(jobId, u"You can only move your own tasks."_s);
             else if (r.error.httpStatus() == 409)
@@ -817,7 +854,8 @@ void TaskEngine::cancelTask(const QString &jobId)
     if (!m_state.jobs.contains(jobId))
         return;
     const JobInfo target = m_state.jobs.value(jobId);
-    const State rollback = m_state;
+    const QString prevStatus = target.status;
+    const double prevFinishedAt = target.finishedAt;
 
     m_state.jobs[jobId].status = u"cancelled"_s;
     m_state.jobs[jobId].finishedAt = m_now;
@@ -826,6 +864,7 @@ void TaskEngine::cancelTask(const QString &jobId)
     fe.ts = m_now;
     fe.text = u"Task cancelled"_s;
     fe.tone = u"neutral"_s;
+    const QString optimisticFeedId = fe.id;
     m_state.feed.prepend(fe);
     clearActionError();
     announce(u"Task cancelled."_s);
@@ -834,10 +873,17 @@ void TaskEngine::cancelTask(const QString &jobId)
     if (m_sampleMode || !client())
         return;
     client()->http(u"DELETE"_s, TaskLogic::cancelPath(target))
-        ->then(this, [this, rollback, jobId](const Taos::Result &r) {
+        ->then(this, [this, jobId, prevStatus, prevFinishedAt, optimisticFeedId](const Taos::Result &r) {
             if (r.ok())
                 return;
-            m_state = rollback;
+            if (m_state.jobs.contains(jobId)) {
+                JobInfo &cur = m_state.jobs[jobId];
+                if (cur.status == u"cancelled"_s) {
+                    cur.status = prevStatus;
+                    cur.finishedAt = prevFinishedAt;
+                }
+            }
+            m_state.feed.removeIf([&](const FeedEntry &e) { return e.id == optimisticFeedId; });
             if (r.error.httpStatus() == 403)
                 setActionError(jobId, u"You can only cancel your own tasks."_s);
             else if (r.error.httpStatus() == 409)
@@ -1471,17 +1517,17 @@ void TaskEngine::rebuildViewModels()
         });
     }
 
-    // Config
+    // Config (only include numeric keys reported by the controller; never fabricate defaults)
     QVariantMap cfgOut{
-        {u"agingAfterS"_s, m_state.config.agingAfterS},
-        {u"agingAfterMaintenanceS"_s, m_state.config.agingAfterMaintenanceS},
-        {u"maxWaitS"_s, m_state.config.maxWaitS},
-        {u"bundleMaxJobs"_s, m_state.config.bundleMaxJobs},
-        {u"bundleMaxS"_s, m_state.config.bundleMaxS},
-        {u"baselineMarginMb"_s, m_state.config.baselineMarginMb},
         {u"gpuImageEngine"_s, m_state.config.gpuImageEngine},
         {u"imageEngines"_s, m_state.config.imageEngines},
     };
+    if (m_state.config.agingAfterS >= 0) cfgOut.insert(u"agingAfterS"_s, m_state.config.agingAfterS);
+    if (m_state.config.agingAfterMaintenanceS >= 0) cfgOut.insert(u"agingAfterMaintenanceS"_s, m_state.config.agingAfterMaintenanceS);
+    if (m_state.config.maxWaitS >= 0) cfgOut.insert(u"maxWaitS"_s, m_state.config.maxWaitS);
+    if (m_state.config.bundleMaxJobs >= 0) cfgOut.insert(u"bundleMaxJobs"_s, m_state.config.bundleMaxJobs);
+    if (m_state.config.bundleMaxS >= 0) cfgOut.insert(u"bundleMaxS"_s, m_state.config.bundleMaxS);
+    if (m_state.config.baselineMarginMb >= 0) cfgOut.insert(u"baselineMarginMb"_s, m_state.config.baselineMarginMb);
 
     // Header summary (Section 5.6 exact copy)
     const int nCards = m_state.devices.size();

@@ -33,6 +33,8 @@ class State:
         self.stream_queues: list[queue.Queue] = []
         self.bump_status = 200
         self.cancel_status = 200
+        self.bump_gate = threading.Event()
+        self.bump_gate.set()
         self.fallback_404 = False
         self.queue_status = 200
         self.is_admin = True
@@ -205,6 +207,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         q.put(None)
                 if "bump_status" in body:
                     STATE.bump_status = int(body["bump_status"])
+                if body.get("hold_bump"):
+                    STATE.bump_gate.clear()
+                if body.get("release_bump"):
+                    STATE.bump_gate.set()
                 if "cancel_status" in body:
                     STATE.cancel_status = int(body["cancel_status"])
                 if "fallback_404" in body:
@@ -225,6 +231,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._record("POST", path, body)
 
         if path.startswith("/api/gpu/jobs/") and path.endswith("/bump"):
+            with STATE.lock:
+                gate = STATE.bump_gate
+            gate.wait(timeout=5.0)
             with STATE.lock:
                 code = STATE.bump_status
             if code != 200:
