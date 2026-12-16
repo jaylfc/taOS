@@ -149,6 +149,17 @@ QString memoryLine(const Card &card)
     return tr("%1, %2 in use").arg(gb(card.totalMb), gb(card.usedMb));
 }
 
+QStringList canonicalGpus(const QStringList &tokens, const Devices &d)
+{
+    QStringList out;
+    for (const QString &t : tokens) {
+        const Card *card = d.probeAvailable ? findCard(t, d.cards) : nullptr;
+        out << (card && !card->uuid.isEmpty() ? card->uuid : t);
+    }
+    out.removeDuplicates();
+    return out;
+}
+
 QVariantMap cardView(const Card &card, const QList<Card> &all)
 {
     const double used = card.memoryKnown && card.usedMb >= 0 && card.totalMb > 0
@@ -186,8 +197,10 @@ QString effectSentence(const QString &subjectName, const QString &kind, const Ch
             out = tr("%1 will use %2 only. If it is busy, its work waits.").arg(name, joinCards(labels));
         else
             out = tr("%1 can use %2, whichever has room first.").arg(name, joinCards(labels));
-        if (missing > 0 && !labels.isEmpty())
+        if (missing == 1 && !labels.isEmpty())
             out += u' ' + tr("One chosen card is not connected.");
+        else if (missing > 1 && !labels.isEmpty())
+            out += u' ' + tr("%1 chosen cards are not connected.").arg(missing);
     }
     if (ramCapApplies(kind) && c.ramLimitMib > 0)
         out += u' ' + tr("It may use up to %1 of memory.").arg(gb(c.ramLimitMib));

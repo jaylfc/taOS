@@ -48,6 +48,10 @@ inline const QString kAppGroup = QStringLiteral("appgroup");
 Devices parseDevices(const QJsonObject &doc);
 // A stored placement row ({kind, id, gpus: "any" | [..], ram_limit_mib}).
 Choice parsePlacement(const QJsonObject &row);
+// Stored tokens named by the card they mean: an index ("0", as taosctl and older rows write it) becomes that card's
+// uuid, so the page ticks and unticks it like any other. A token no known card answers to is kept as it is (a card
+// that is not connected); with no readable cards every token is kept.
+QStringList canonicalGpus(const QStringList &tokens, const Devices &d);
 
 // PUT /api/gpu/placement/{kind}/{id}: the route and its body. Only the fields the controller stores today
 // (gpus, ram_limit_mib); a RAM cap is sent for a model only, because only a model's cap is enforced.

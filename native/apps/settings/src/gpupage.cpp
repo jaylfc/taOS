@@ -93,7 +93,7 @@ QVariantMap GpuPage::subject() const
     for (const Subject &s : m_subjects) {
         if (s.kind != m_openKind || s.id != m_openId) continue;
         return {{u"kind"_s, s.kind}, {u"id"_s, s.id}, {u"name"_s, s.name}, {u"kindLabel"_s, kindLabel(s.kind)},
-                {u"anyCard"_s, s.choice.anyCard || s.choice.gpus.isEmpty()}, {u"gpus"_s, s.choice.gpus},
+                {u"anyCard"_s, s.choice.anyCard || s.choice.gpus.isEmpty()}, {u"gpus"_s, GP::canonicalGpus(s.choice.gpus, m_devices)},
                 {u"ramLimitMib"_s, s.choice.ramLimitMib}, {u"ramCapApplies"_s, GP::ramCapApplies(s.kind)}};
     }
     return {};
@@ -144,14 +144,18 @@ void GpuPage::refresh()
         if (s.kind == m_openKind && s.id == m_openId) keep << s;
     m_subjects = keep;
     m_pending = 3;
-    c->http(u"GET"_s, u"/api/gpu/devices"_s)->then(this, [this](const Taos::Result &r) {
+    // Each refresh counts only its own three answers: one still on its way from an earlier refresh is dropped.
+    const int gen = ++m_loadGen;
+    c->http(u"GET"_s, u"/api/gpu/devices"_s)->then(this, [this, gen](const Taos::Result &r) {
+        if (gen != m_loadGen) return;
         if (r.ok()) takeDevices(r.value.toObject());
         else m_loadError = r.error.httpStatus() == 404
                 ? tr("This controller does not report its graphics cards yet. Update taOS on the controller, then try again.")
                 : tr("Could not read the graphics cards: %1").arg(r.error.userMessage());
         finishLoad();
     });
-    c->http(u"GET"_s, u"/api/gpu/placement"_s)->then(this, [this](const Taos::Result &r) {
+    c->http(u"GET"_s, u"/api/gpu/placement"_s)->then(this, [this, gen](const Taos::Result &r) {
+        if (gen != m_loadGen) return;
         if (r.ok()) {
             for (const QJsonValue &v : r.value.toObject().value(u"placements"_s).toArray()) {
                 const QJsonObject row = v.toObject();
@@ -164,24 +168,25 @@ void GpuPage::refresh()
         }
         finishLoad();
     });
-    loadAppGroups();
+    loadAppGroups(gen);
 }
 
-void GpuPage::loadAppGroups()
+void GpuPage::loadAppGroups(int gen)
 {
     // App groups live on this desktop. No taos-appgroups (or no groups) only means none are listed.
     auto *p = new QProcess(this);
-    connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
+    connect(p, &QProcess::finished, this, [this, p, gen](int code, QProcess::ExitStatus st) {
+        p->deleteLater();
+        if (gen != m_loadGen) return;
         if (st == QProcess::NormalExit && code == 0)
             for (const QJsonValue &v : lastJson(p->readAllStandardOutput()).value(u"groups"_s).toArray())
                 addSubject(GP::kAppGroup, v.toObject().value(u"name"_s).toString(), v.toObject().value(u"display_name"_s).toString());
-        p->deleteLater();
         finishLoad();
     });
-    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
+    connect(p, &QProcess::errorOccurred, this, [this, p, gen](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         p->deleteLater();
-        finishLoad();
+        if (gen == m_loadGen) finishLoad();
     });
     p->start(appGroupsProgram(), {u"groups"_s, u"--json"_s});
 }

@@ -80,7 +80,7 @@ private:
     struct Subject { QString kind, id, name; GpuPlacement::Choice choice; };
     Taos::Client *client() const;
     void loadPlacements();
-    void loadAppGroups();
+    void loadAppGroups(int gen);
     void finishLoad();
     Subject *find(const QString &kind, const QString &id);
     void addSubject(const QString &kind, const QString &id, const QString &name);
@@ -100,6 +100,7 @@ private:
     QString m_openKind, m_openId;
     QString m_pendingToken;
     int m_pending = 0;
+    int m_loadGen = 0;   // which refresh the answers on their way belong to
     QString m_loadError;
     bool m_busy = false;
     QString m_applyError, m_applyNotice;

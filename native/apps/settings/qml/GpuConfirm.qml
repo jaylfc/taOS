@@ -13,7 +13,9 @@ Rectangle {
     signal confirmed()
     signal cancelled()
     objectName: "gpuConfirm"
-    color: TaosStyle.scrim
+    // Dark themes dim with their scrim; a light theme's scrim lightens, which leaves the sheet floating on a washed
+    // page, so a light theme dims with its own text colour instead.
+    color: TaosStyle.dark ? TaosStyle.scrim : Qt.rgba(TaosStyle.text.r, TaosStyle.text.g, TaosStyle.text.b, 0.32)
     visible: false
     Accessible.role: Accessible.Dialog
     Accessible.name: qsTr("Apply this change?")
