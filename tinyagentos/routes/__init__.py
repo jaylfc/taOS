@@ -195,7 +195,6 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.auth', _csrf)
     _mount(app, 'tinyagentos.routes.system', _csrf)
-    _mount(app, 'tinyagentos.routes.drain', _csrf)
     _mount(app, 'tinyagentos.routes.offline_model', _csrf)
     _mount(app, 'tinyagentos.routes.other_systems', _csrf)
     _mount(app, 'tinyagentos.routes.hardware_wifi', _csrf)
@@ -328,8 +327,9 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.import_data', _csrf)
 
-    _mount(app, 'tinyagentos.routes.cluster', _csrf)
-    _mount(app, 'tinyagentos.routes.cluster_link')  # worker link websocket: HMAC-gated in the route
+    # cluster + drain + lock_feed routers wired together (tsk-iwcu2s rework).
+    from tinyagentos.routes.cluster_group import include_cluster_routers
+    include_cluster_routers(app, _csrf)
 
     _mount(app, 'tinyagentos.routes.cluster_migrate', _csrf)
 
