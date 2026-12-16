@@ -308,6 +308,19 @@ async def test_a_running_managed_engine_is_stopped_and_left_for_its_next_job(tmp
 
 
 @pytest.mark.asyncio
+async def test_an_unreachable_ctl_is_a_502_and_the_card_is_given_back(tmp_path, monkeypatch):
+    class _Down(World):
+        def strata_handler(self, req):
+            raise httpx.ConnectError("ctl down", request=req)
+
+    app, broker, w = await _restart_rig(tmp_path, monkeypatch, world=_Down(managed=True))
+    async with _client(app) as c:
+        r = await c.post("/api/gpu/subjects/engine/chat/restart", headers=ADMIN)
+    assert r.status_code == 502 and "Chat engine" in r.json()["detail"]
+    assert not any(lock.locked() for lock in broker._locks.values())
+
+
+@pytest.mark.asyncio
 async def test_restart_with_no_readable_card_is_a_409_naming_why(tmp_path, monkeypatch):
     app, broker, w = await _restart_rig(tmp_path, monkeypatch, cards="no_cards")
     async with _client(app) as c:

@@ -97,6 +97,8 @@ async def restart_engine(broker, name: str) -> dict:
         if resident:
             return await _restart_resident(broker, adapter, name, label, holder)
         return await _restart_managed(broker, adapter, name, label, holder)
+    except (EngineError, CtlError) as exc:  # a status read the ctl did not answer
+        raise RestartFailed(f"{label}'s engine-ctl did not answer: {exc}") from exc
     finally:
         for d in cards:
             broker.lock_for(d.uuid).release()
