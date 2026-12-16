@@ -248,6 +248,20 @@ and defaults come strictly from the controller API. The shared
 for reuse across apps. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
 to replay bundled sample scenarios without a controller.
 
+### Settings > Graphics & memory (`native/apps/settings`, section `gpu`)
+
+Per app, engine, model and app group: which graphics cards it may use (Any card, the default, or the cards
+chosen) and a memory limit under Advanced. Cards, names and live memory use come from `/api/gpu/devices` (and the
+`/api/gpu/stream` `devices` frames while the page shows); stored choices from `/api/gpu/placement`. A change is
+applied with `PUT`/`DELETE /api/gpu/placement/{kind}/{id}`, or for an app group with
+`taos-appgroups placement set --group <name> --gpu any|<uuid>[,<uuid>] --memory none|<n>MiB --json`; the page
+asks first, says what the change does to running work, and never restarts anything. A memory limit is offered for
+models and app groups only (the controller applies a model's cap; an engine's or app's is not applied yet).
+Graphics memory budget and Combine memory are shown but not switchable yet. Deep link:
+`taos-settings --subject <kind>:<id>` (kinds `app`, `engine`, `model`, `appgroup`). Engine: `src/gpupage.*`;
+rules: `src/gpuplacement.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`); screenshots:
+`gpu_shots <outdir>`.
+
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)
 
 Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):

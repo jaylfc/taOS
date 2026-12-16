@@ -1,7 +1,8 @@
 # Settings: parity with the web app (18 sections)
 
 Native app id `my.taos.settings`, binary `taos-settings`.
-Deep link: `taos-settings --section <id> [--setting <id>]` (second launch navigates the running window).
+Deep link: `taos-settings --section <id> [--setting <id>]` (second launch navigates the running window);
+`taos-settings --subject <kind>:<id>` opens one app, engine, model or app group on Graphics & memory.
 
 | Web section | Native | State |
 | --- | --- | --- |
@@ -25,6 +26,7 @@ Deep link: `taos-settings --section <id> [--setting <id>]` (second launch naviga
 | Demo mode | planned, only when available | not started |
 | Native first: Display | Displays (refresh, scale, recommended, 10 s keep or revert; resolution read only; arrangement diagram later) | working, partial |
 | Native first: wallpaper, keyboard, navigation | planned | not started |
+| Native first: Graphics & memory | cards with live memory use; per app, engine, model and app group: Any card or chosen cards, memory limit (models and app groups), VRAM budget and Combine memory shown as coming later; applies through /api/gpu/placement or taos-appgroups after a confirm | working (app groups need the taos-appgroups placement verb) |
 
 Missing from other components: see the commit report (window buttons key in appearance.json, a persisted reduce
 motion key, a public resolution setter on DisplayController, a standalone shell models library).

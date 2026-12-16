@@ -31,3 +31,9 @@ set_tests_properties(settings_gpuplacementpage PROPERTIES TIMEOUT 300)
 
 # Renders every first-cut page against fake engines and temporary folders: settings-shots <outdir>
 taos_settings_test(settings_shots)
+
+# Graphics cards & memory screenshots on every GPU fixture: gpu_shots <outdir>
+taos_settings_test(gpu_shots)
+target_include_directories(gpu_shots PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(gpu_shots PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_gpu_controller.py"
+                           FAKE_APPGROUPS="${CMAKE_CURRENT_SOURCE_DIR}/fake-taos-appgroups.sh")

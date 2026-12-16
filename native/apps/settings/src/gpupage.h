@@ -13,6 +13,7 @@
 #include "gpuplacement.h"
 
 #include "taosqt/client.h"
+#include "taosqt/eventstream.h"
 
 namespace TaosSettings {
 
@@ -31,6 +32,8 @@ class GpuPage : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY applyChanged)
     Q_PROPERTY(QString applyError READ applyError NOTIFY applyChanged)
     Q_PROPERTY(QString applyNotice READ applyNotice NOTIFY applyChanged)
+    // True while the page shows: follows the controller's card stream for live use.
+    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
 public:
     explicit GpuPage(QObject *parent = nullptr);
 
@@ -48,6 +51,8 @@ public:
     bool busy() const { return m_busy; }
     QString applyError() const { return m_applyError; }
     QString applyNotice() const { return m_applyNotice; }
+    bool active() const { return m_stream != nullptr; }
+    void setActive(bool on);
 
     Q_INVOKABLE void refresh();
     // Open one subject (a row, or a deep link "kind:id" from `taos-settings --subject`).
@@ -67,6 +72,7 @@ signals:
     void subjectChanged();
     void applyChanged();
     void applied(bool ok);
+    void activeChanged();
 
 private:
     struct Subject { QString kind, id, name; GpuPlacement::Choice choice; };
@@ -79,8 +85,11 @@ private:
     void setApplyResult(bool ok, const QString &text);
     void runAppGroups(const QStringList &args, const GpuPlacement::Choice &c);
     void putController(const GpuPlacement::Choice &c);
+    void takeDevices(const QJsonObject &doc);
+    void stored(const GpuPlacement::Choice &c, const QString &notice);
 
     QPointer<Taos::Client> m_client;
+    QPointer<Taos::EventStream> m_stream;
     QString m_appGroups;
     QString m_phase = QStringLiteral("loading");
     QString m_message;
@@ -89,6 +98,7 @@ private:
     QString m_openKind, m_openId;
     QString m_pendingToken;
     int m_pending = 0;
+    QString m_loadError;
     bool m_busy = false;
     QString m_applyError, m_applyNotice;
 };
