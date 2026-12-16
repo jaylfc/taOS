@@ -7,6 +7,21 @@ Versions follow semver beta: `1.0.0-beta.N`, bumped on each dev->master promotio
 
 ## [Unreleased]
 
+## [1.0.0-beta.63] - 2026-12-16
+
+Security release cut from beta.62.
+
+### Security
+
+- Canvas link previews now fetch pages through the shared outbound-request guard, so a preview cannot be pointed at addresses on this machine or its private networks. Thanks to @seoyeon223 for reporting this responsibly. Update soon.
+
+### Fixed
+
+- A fresh install with the public `install.sh` now installs the latest published taOS release instead of an old fixed revision, and creates `data/config.yaml` from the example when it is missing (an existing config is never overwritten).
+- A fresh install refuses a non-empty install directory that is not a taOS checkout, and a failed checkout is undone so a retry starts clean. Re-running over an existing checkout still updates it.
+- The systemd unit now passes `TAOS_DATA_DIR`, so a custom data directory is the one the controller uses.
+- On Debian trixie, the server installer's Docker fallback no longer fails on a file conflict between Debian's `docker-buildx` and Docker's own buildx plugin, and a rolled-back fallback leaves a working buildx and any Docker engine that was already installed.
+
 ## [1.0.0-beta.62] - 2026-12-06
 
 Security release cut from beta.61.
