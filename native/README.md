@@ -250,17 +250,26 @@ to replay bundled sample scenarios without a controller.
 
 ### Settings > Graphics & memory (`native/apps/settings`, section `gpu`)
 
-Per app, engine, model and app group: which graphics cards it may use (Any card, the default, or the cards
-chosen) and a memory limit under Advanced. Cards, names and live memory use come from `/api/gpu/devices` (and the
-`/api/gpu/stream` `devices` frames while the page shows); stored choices from `/api/gpu/placement`. A change is
-applied with `PUT`/`DELETE /api/gpu/placement/{kind}/{id}`, or for an app group with
-`taos-appgroups placement set --group <name> --gpu any|<uuid>[,<uuid>] --memory none|<n>MiB --json`; the page
-asks first, says what the change does to running work, and never restarts anything. A memory limit is offered for
-models and app groups only (the controller applies a model's cap; an engine's or app's is not applied yet).
-Graphics memory budget and Combine memory are shown but not switchable yet. Deep link:
-`taos-settings --subject <kind>:<id>` (kinds `app`, `engine`, `model`, `appgroup`). Engine: `src/gpupage.*`;
-rules: `src/gpuplacement.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`); screenshots:
-`gpu_shots <outdir>`.
+Per app, engine, model and app in an app group: which graphics cards it may use (Any card, the default, or the
+cards chosen) and a memory limit under Advanced. Cards, names and live memory use come from `/api/gpu/devices` (and
+the `/api/gpu/stream` `devices` frames while the page shows); stored choices from `/api/gpu/placement`. A change is
+applied with `PUT`/`DELETE /api/gpu/placement/{kind}/{id}`. Apps in this computer's app groups are listed from
+`taos-appgroups groups|list|placement get --json` and set per app with `taos-appgroups placement set <app-id>
+[--gpu auto | --gpu <pci> ...] --memory none|<n>MiB --json` (reset: `placement clear <app-id> --json`); see
+`native/shell/appgroups/README.md`. The controller names a card by uuid and the CLI takes a PCI address: they are
+matched through the `cards` list `placement get --json` returns (uuid from this computer's NVIDIA driver). The
+card list itself is the controller's, which is right only when the controller is this computer; a card this
+computer cannot hand to an app shows "Not available to apps on this computer" and is never guessed. "Any card" for
+such an app is the CLI's automatic card (the one with the most graphics memory), and its memory limit is its app
+group's (a group holds the largest limit of its apps). An app without the `gpu-compute` grant gets the memory limit
+only. The page asks first, says what the change does, and never restarts anything (it passes on the CLI's
+`restart_needed`). A memory limit is offered for models and apps in app groups only (the controller applies a
+model's cap; an engine's or app's is not applied yet). Graphics memory budget and Combine memory are shown but not
+switchable yet. Deep link: `taos-settings --subject <kind>:<id>` (kinds `app`, `engine`, `model`, `groupapp`
+for one app in an app group, and `appgroup:<group>`, which opens the group's app when it has one and otherwise lists
+its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpuplacement.*` and
+`src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
+taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
 
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)
 

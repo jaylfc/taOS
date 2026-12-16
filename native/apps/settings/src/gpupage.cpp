@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "gpupage.h"
 
+#include "gpugroupapp.h"
+
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
-#include <QProcess>
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
@@ -16,26 +16,9 @@ namespace TaosSettings {
 namespace {
 QString tr(const char *s) { return QCoreApplication::translate("GpuPage", s); }
 
-QString kindLabel(const QString &kind)
-{
-    if (kind == GP::kAppGroup) return tr("App group");
-    if (kind == GP::kApp) return tr("App");
-    if (kind == GP::kEngine) return tr("Engine");
-    return tr("Model");
-}
 int kindOrder(const QString &kind)
 {
-    return kind == GP::kAppGroup ? 0 : kind == GP::kApp ? 1 : kind == GP::kEngine ? 2 : 3;
-}
-// The last JSON line taos-appgroups prints with --json (progress lines come first).
-QJsonObject lastJson(const QByteArray &out)
-{
-    const QList<QByteArray> lines = out.split('\n');
-    for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
-        const QJsonDocument d = QJsonDocument::fromJson(it->trimmed());
-        if (d.isObject()) return d.object();
-    }
-    return {};
+    return kind == GP::kGroupApp ? 0 : kind == GP::kApp ? 1 : kind == GP::kEngine ? 2 : 3;
 }
 } // namespace
 
@@ -82,9 +65,11 @@ QVariantList GpuPage::subjects() const
                                                       : a.name.localeAwareCompare(b.name) < 0;
     });
     QVariantList out;
-    for (const Subject &s : sorted)
-        out << QVariantMap{{u"kind"_s, s.kind}, {u"id"_s, s.id}, {u"name"_s, s.name}, {u"kindLabel"_s, kindLabel(s.kind)},
+    for (const Subject &s : sorted) {
+        if (!m_groupFilter.isEmpty() && (s.kind != GP::kGroupApp || s.group != m_groupFilter)) continue;
+        out << QVariantMap{{u"kind"_s, s.kind}, {u"id"_s, s.id}, {u"name"_s, s.name}, {u"kindLabel"_s, labelOf(s)},
                            {u"summary"_s, GP::shortSummary(s.choice, m_devices)}};
+    }
     return out;
 }
 
@@ -92,9 +77,12 @@ QVariantMap GpuPage::subject() const
 {
     for (const Subject &s : m_subjects) {
         if (s.kind != m_openKind || s.id != m_openId) continue;
-        return {{u"kind"_s, s.kind}, {u"id"_s, s.id}, {u"name"_s, s.name}, {u"kindLabel"_s, kindLabel(s.kind)},
-                {u"anyCard"_s, s.choice.anyCard || s.choice.gpus.isEmpty()}, {u"gpus"_s, GP::canonicalGpus(s.choice.gpus, m_devices)},
-                {u"ramLimitMib"_s, s.choice.ramLimitMib}, {u"ramCapApplies"_s, GP::ramCapApplies(s.kind)}};
+        QVariantMap v{{u"kind"_s, s.kind}, {u"id"_s, s.id}, {u"name"_s, s.name}, {u"kindLabel"_s, labelOf(s)},
+                      {u"anyCard"_s, s.choice.anyCard || s.choice.gpus.isEmpty()}, {u"gpus"_s, GP::canonicalGpus(s.choice.gpus, m_devices)},
+                      {u"ramLimitMib"_s, s.choice.ramLimitMib}, {u"ramCapApplies"_s, GP::ramCapApplies(s.kind)},
+                      {u"cardsChoosable"_s, true}, {u"cardsNote"_s, QString()}, {u"unavailableCards"_s, QStringList()}};
+        if (s.kind == GP::kGroupApp) groupAppView(s, &v);
+        return v;
     }
     return {};
 }
@@ -143,8 +131,9 @@ void GpuPage::refresh()
     for (const Subject &s : m_subjects)
         if (s.kind == m_openKind && s.id == m_openId) keep << s;
     m_subjects = keep;
-    m_pending = 3;
-    // Each refresh counts only its own three answers: one still on its way from an earlier refresh is dropped.
+    m_pending = 5;
+    // Each refresh counts only its own five answers (two from the controller, three from taos-appgroups): one still
+    // on its way from an earlier refresh is dropped.
     const int gen = ++m_loadGen;
     c->http(u"GET"_s, u"/api/gpu/devices"_s)->then(this, [this, gen](const Taos::Result &r) {
         if (gen != m_loadGen) return;
@@ -171,29 +160,10 @@ void GpuPage::refresh()
     loadAppGroups(gen);
 }
 
-void GpuPage::loadAppGroups(int gen)
-{
-    // App groups live on this desktop. No taos-appgroups (or no groups) only means none are listed.
-    auto *p = new QProcess(this);
-    connect(p, &QProcess::finished, this, [this, p, gen](int code, QProcess::ExitStatus st) {
-        p->deleteLater();
-        if (gen != m_loadGen) return;
-        if (st == QProcess::NormalExit && code == 0)
-            for (const QJsonValue &v : lastJson(p->readAllStandardOutput()).value(u"groups"_s).toArray())
-                addSubject(GP::kAppGroup, v.toObject().value(u"name"_s).toString(), v.toObject().value(u"display_name"_s).toString());
-        finishLoad();
-    });
-    connect(p, &QProcess::errorOccurred, this, [this, p, gen](QProcess::ProcessError e) {
-        if (e != QProcess::FailedToStart) return;
-        p->deleteLater();
-        if (gen == m_loadGen) finishLoad();
-    });
-    p->start(appGroupsProgram(), {u"groups"_s, u"--json"_s});
-}
-
 void GpuPage::finishLoad()
 {
     if (--m_pending > 0) return;
+    takeGroupApps();
     m_phase = m_loadError.isEmpty() ? u"ready"_s : u"error"_s;
     m_message = m_loadError;
     emit changed();
@@ -219,9 +189,10 @@ bool GpuPage::selectToken(const QString &token)
 {
     const int colon = token.indexOf(u':');
     const QString kind = token.left(colon), id = token.mid(colon + 1);
-    if (colon <= 0 || id.isEmpty() || !QStringList{GP::kApp, GP::kEngine, GP::kModel, GP::kAppGroup}.contains(kind))
+    if (colon <= 0 || id.isEmpty() || !QStringList{GP::kApp, GP::kEngine, GP::kModel, GP::kGroupApp, GP::kAppGroup}.contains(kind))
         return false;
     if (m_phase == u"loading"_s) m_pendingToken = token;   // opened once the list is known (its name with it)
+    else if (kind == GP::kAppGroup) openGroup(id);
     else select(kind, id);
     return true;
 }
@@ -236,6 +207,9 @@ void GpuPage::closeSubject()
 
 QString GpuPage::effect(bool anyCard, const QStringList &gpus, int ramLimitMib) const
 {
+    for (const Subject &s : m_subjects)
+        if (s.kind == m_openKind && s.id == m_openId && s.kind == GP::kGroupApp && !s.asksCompute)
+            return GP::memoryOnlyEffect(s.name, ramLimitMib);
     return GP::effectSentence(subject().value(u"name"_s).toString(), m_openKind, {anyCard, gpus, ramLimitMib}, m_devices);
 }
 
@@ -279,7 +253,7 @@ void GpuPage::apply(bool anyCard, const QStringList &gpus, int ramLimitMib)
     GP::Choice c{anyCard || gpus.isEmpty(), anyCard ? QStringList() : gpus, GP::ramCapApplies(m_openKind) ? ramLimitMib : -1};
     m_busy = true;
     clearApplyMessages();
-    if (m_openKind == GP::kAppGroup) runAppGroups(GP::appGroupArgs(m_openId, c), c);
+    if (m_openKind == GP::kGroupApp) applyGroupApp(c);
     else putController(c);
 }
 
@@ -288,8 +262,8 @@ void GpuPage::resetToDefault()
     if (m_busy || m_openId.isEmpty()) return;
     m_busy = true;
     clearApplyMessages();
-    if (m_openKind == GP::kAppGroup) {
-        runAppGroups(GP::appGroupArgs(m_openId, {}), {});
+    if (m_openKind == GP::kGroupApp) {
+        runAppGroups(GP::groupAppResetArgs(m_openId), {});
         return;
     }
     if (!client()) { setApplyResult(false, tr("Settings is not connected to a taOS controller.")); return; }
@@ -315,31 +289,6 @@ void GpuPage::putController(const GP::Choice &c)
             }
             stored(GP::parsePlacement(r.value.toObject()), tr("Saved. New work for %1 follows this setting.").arg(name));
         });
-}
-
-void GpuPage::runAppGroups(const QStringList &args, const GP::Choice &c)
-{
-    auto *p = new QProcess(this);
-    const QString name = subject().value(u"name"_s).toString();
-    // Every end of the process lands in finished(), except a program that never started (errorOccurred).
-    connect(p, &QProcess::finished, this, [this, p, c, name](int code, QProcess::ExitStatus st) {
-        const QJsonObject res = lastJson(p->readAllStandardOutput());
-        p->deleteLater();
-        if (st != QProcess::NormalExit)
-            setApplyResult(false, tr("The app group tool stopped before it finished. Nothing may have changed; try again."));
-        else if (code == 0 && res.value(u"ok"_s).toBool(true))
-            stored(c, tr("Saved. Apps in %1 use it the next time they open.").arg(name));
-        else if (code == 2)   // a usage error: this taos-appgroups has no placement verb yet
-            setApplyResult(false, tr("Choosing cards and memory for an app group is not available yet on this computer. Nothing was changed."));
-        else
-            setApplyResult(false, tr("That change was not saved: %1").arg(res.value(u"error"_s).toString(tr("the app group tool reported a problem."))));
-    });
-    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
-        if (e != QProcess::FailedToStart) return;
-        p->deleteLater();
-        setApplyResult(false, tr("The app group tool (taos-appgroups) is not installed on this computer. Nothing was changed."));
-    });
-    p->start(appGroupsProgram(), args);
 }
 
 } // namespace TaosSettings

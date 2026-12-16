@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import Taos.Settings 1.0
 import Taos.Style 1.0
 
-// Where one app, engine, model or app group runs: any card (the default) or the cards chosen, a memory limit under
+// Where one app, engine, model or app in an app group runs: any card (the default) or the cards chosen, a memory limit under
 // Advanced, and the sentence that says what the choice does. Apply asks first (GpuConfirm) and never restarts.
 Column {
     id: ed
@@ -13,6 +13,9 @@ Column {
     readonly property var subj: gpu.subject
     readonly property var cards: gpu.cards
     readonly property bool hasCards: gpu.probeAvailable && cards.length > 0
+    // an app in an app group may not be able to take a card (no CUDA grant, or this computer cannot hand one over)
+    readonly property bool cardsChoosable: subj.cardsChoosable !== false
+    readonly property var unavailable: subj.unavailableCards || []
     property bool compact: false
     property bool advancedOpen: false
     // the page asks first: action "apply" or "reset", with the sentence for what it does
@@ -73,8 +76,9 @@ Column {
     Group {
         SRow {
             settingId: "gpu.runsOn"
-            unavailable: !ed.hasCards
-            note: !ed.gpu.probeAvailable ? qsTr("taOS could not read the cards just now.")
+            unavailable: !ed.hasCards || !ed.cardsChoosable
+            note: !ed.cardsChoosable ? (ed.subj.cardsNote || "")
+                : !ed.gpu.probeAvailable ? qsTr("taOS could not read the cards just now.")
                 : ed.cards.length === 0 ? qsTr("There is no graphics card to choose.") : ""
             Segmented {
                 objectName: "gpuMode"
@@ -85,12 +89,13 @@ Column {
                 current: ed.draftAny ? "any" : "pick"
                 onPicked: (v) => {
                     ed.draftAny = v === "any"
-                    if (!ed.draftAny && ed.draftGpus.length === 0 && ed.cards.length === 1) ed.draftGpus = [ed.cards[0].uuid]
+                    const open = ed.cards.filter(c => ed.unavailable.indexOf(c.uuid) < 0)
+                    if (!ed.draftAny && ed.draftGpus.length === 0 && open.length === 1) ed.draftGpus = [open[0].uuid]
                 }
             }
         }
         Item {
-            visible: !ed.draftAny && ed.hasCards
+            visible: !ed.draftAny && ed.hasCards && ed.cardsChoosable
             width: parent.width
             implicitHeight: tiles.implicitHeight + 32
             Flow {
@@ -106,6 +111,7 @@ Column {
                         card: modelData
                         selectable: true
                         chosen: ed.chosen(modelData.uuid)
+                        unavailableText: ed.unavailable.indexOf(modelData.uuid) >= 0 ? qsTr("Not available to apps on this computer") : ""
                         onFlipped: ed.flip(modelData.uuid)
                     }
                 }
@@ -155,7 +161,9 @@ Column {
         SRow {
             settingId: "gpu.memory"
             unavailable: !ed.subj.ramCapApplies
-            note: ed.subj.ramCapApplies ? "" : qsTr("Coming later for engines and apps: only models and app groups can be limited today.")
+            note: ed.subj.ramCapApplies ? (ed.subj.kind === "groupapp" ? qsTr("Applies to the whole app group: it holds the largest limit any of its apps asks for.") : "")
+                : ed.subj.kind === "groupapp" ? (ed.subj.cardsNote || "")
+                : qsTr("Coming later for engines and apps: only models and apps in app groups can be limited today.")
             Toggle {
                 label: qsTr("Limit memory")
                 checked: ed.limitOn

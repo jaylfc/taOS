@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "gpuplacement.h"
 
+#include "gpugroupapp.h"
+
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QUrl>
@@ -113,20 +115,11 @@ QJsonObject apiPayload(const QString &kind, const Choice &c)
     return body;
 }
 
-QStringList appGroupArgs(const QString &group, const Choice &c)
-{
-    const bool any = c.anyCard || c.gpus.isEmpty();
-    return {u"placement"_s, u"set"_s, u"--group"_s, group,
-            u"--gpu"_s, any ? u"any"_s : c.gpus.join(u','),
-            u"--memory"_s, c.ramLimitMib > 0 ? u"%1MiB"_s.arg(c.ramLimitMib) : u"none"_s,
-            u"--json"_s};
-}
-
 bool ramCapApplies(const QString &kind)
 {
-    // The controller enforces a model's cap (gpu_broker/placement_resolve.py); an app group's is its container's
+    // The controller enforces a model's cap (gpu_broker/placement_resolve.py); an app in an app group sets its group's
     // memory limit. An app's or an engine's cap is stored but not applied yet, so the page does not offer it.
-    return kind == kModel || kind == kAppGroup;
+    return kind == kModel || kind == kGroupApp;
 }
 
 QString cardLabel(const Card &card, const QList<Card> &all)
@@ -139,6 +132,8 @@ QString cardLabel(const Card &card, const QList<Card> &all)
         return card.name;
     return tr("%1 (slot %2)").arg(card.name).arg(card.index + 1);
 }
+
+QString sizeGb(qint64 mib) { return gb(mib); }
 
 QString memoryLine(const Card &card)
 {
@@ -178,6 +173,8 @@ QString effectSentence(const QString &subjectName, const QString &kind, const Ch
     if (d.cards.isEmpty())
         return tr("%1 runs on the processor: this computer has no graphics card taOS can use.").arg(name);
 
+    if (kind == kGroupApp)
+        return groupAppEffect(name, c, d);
     QString out;
     if (c.anyCard || c.gpus.isEmpty()) {
         out = tr("%1 can use any graphics card. taOS picks one with room.").arg(name);
@@ -218,9 +215,9 @@ QString resetSentence(const QString &subjectName, const QString &kind, const Cho
 QString restartNote(const QString &subjectName, const QString &kind)
 {
     const QString name = subjectName.isEmpty() ? tr("this") : subjectName;
-    if (kind == kAppGroup)
-        return tr("Apps in %1 use the new setting the next time they open. Nothing is closed for you: "
-                  "close and reopen them when it suits you.").arg(name);
+    if (kind == kGroupApp)
+        return tr("It applies to the app group of %1 at once. Nothing is closed or restarted for you: if the group "
+                  "needs a restart before a new card can be used, taOS says so.").arg(name);
     return tr("Work that is already running finishes where it is. New work for %1 follows the new setting. "
               "Nothing is restarted for you.").arg(name);
 }

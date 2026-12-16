@@ -38,12 +38,14 @@ struct Choice {
     int ramLimitMib = -1;
 };
 
-// Subject kinds. The first three are the controller's placement kinds (gpu_placement.KINDS); an app group is a
-// container on this desktop, set through taos-appgroups.
+// Subject kinds. The first three are the controller's placement kinds (gpu_placement.KINDS).
 inline const QString kApp = QStringLiteral("app");
 inline const QString kEngine = QStringLiteral("engine");
 inline const QString kModel = QStringLiteral("model");
 inline const QString kAppGroup = QStringLiteral("appgroup");
+// An app installed in an app group on this computer: its cards and memory are set per app through taos-appgroups
+// (src/gpugroupapp.*). "appgroup:<name>" is only a deep link to the apps of one group.
+inline const QString kGroupApp = QStringLiteral("groupapp");
 
 Devices parseDevices(const QJsonObject &doc);
 // A stored placement row ({kind, id, gpus: "any" | [..], ram_limit_mib}).
@@ -58,15 +60,13 @@ QStringList canonicalGpus(const QStringList &tokens, const Devices &d);
 QString apiPath(const QString &kind, const QString &id);
 QJsonObject apiPayload(const QString &kind, const Choice &c);
 
-// taos-appgroups placement set --group <name> --gpu any|<uuid>[,<uuid>] --memory none|<n>MiB --json
-// (the verb tsk-qtstvp names; see the PR for whether it exists yet).
-QStringList appGroupArgs(const QString &group, const Choice &c);
-
 // Which subjects can carry a memory cap that is actually enforced today.
 bool ramCapApplies(const QString &kind);
 
 // The name people see for a card: the reported name, with its position when two cards share a name.
 QString cardLabel(const Card &card, const QList<Card> &all);
+// 8192 -> "8 GB", 6656 -> "6.5 GB".
+QString sizeGb(qint64 mib);
 // "12 GB, 3.1 GB in use" or "Memory use unknown".
 QString memoryLine(const Card &card);
 // For QML: {uuid, label, memoryLine, totalGb, usedFraction (-1 unknown), memoryKnown, connected}.

@@ -206,9 +206,9 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"apps.plugins", u"apps", tr("Plugins"), tr("Switch off or remove the plugins you installed."), {tr("plugin"), tr("extension"), tr("add-on"), tr("airpods")});
     set(u"gpu.cards", u"gpu", tr("Graphics cards"), tr("The cards taOS can use, with how much memory each has in use."),
         {tr("gpu"), tr("vram"), tr("nvidia"), tr("amd"), tr("intel")});
-    set(u"gpu.runsOn", u"gpu", tr("Runs on"), tr("Limit an app, engine, model or app group to certain graphics cards."),
+    set(u"gpu.runsOn", u"gpu", tr("Runs on"), tr("Limit an app, engine or model to certain graphics cards."),
         {tr("gpu"), tr("card"), tr("placement"), tr("pin")});
-    set(u"gpu.memory", u"gpu", tr("Memory limit"), tr("Cap how much memory a model or app group may use."),
+    set(u"gpu.memory", u"gpu", tr("Memory limit"), tr("Cap how much memory a model or an app's app group may use."),
         {tr("ram"), tr("limit"), tr("cap"), tr("vram budget")});
     set(u"about.device", u"about", tr("Device name"), tr("The name this device has on your network."), {tr("hostname")});
     set(u"about.controller", u"about", tr("Controller"), tr("The controller this device's apps are signed in to."), {tr("server"), tr("address"), tr("signed in")});

@@ -103,10 +103,16 @@ int main(int argc, char *argv[])
             }
             shot(u"gpu-model-confirm-%1-%2"_s.arg(size, mode));
             if (QQuickItem *c = findAny(root(), u"gpuConfirm"_s)) QMetaObject::invokeMethod(c, "close");
-            // an app group, on this computer
-            gpu->select(u"appgroup"_s, u"studio"_s);
+            // an app in an app group, on this computer: its stored card, and a card this computer cannot hand it
+            gpu->select(u"groupapp"_s, u"comfy"_s);
             QTest::qWait(200);
             shot(u"gpu-appgroup-%1-%2"_s.arg(size, mode));
+            // the deep link to a group with several apps lists that group's apps
+            gpu->closeSubject();
+            gpu->selectToken(u"appgroup:user-apps"_s);
+            QTest::qWait(200);
+            shot(u"gpu-appgroup-list-%1-%2"_s.arg(size, mode));
+            gpu->clearGroupFilter();
         }
         // no card: the editor says the processor runs it
         load(u"none"_s, 390, 844);

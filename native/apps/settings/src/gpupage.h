@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 // Settings > Graphics cards & memory: the face's engine. Reads the controller's cards (GET /api/gpu/devices) and
-// stored placements (GET /api/gpu/placement), lists app groups (taos-appgroups groups --json), and applies a choice
-// through the controller (PUT/DELETE /api/gpu/placement/{kind}/{id}) or through taos-appgroups for an app group.
+// stored placements (GET /api/gpu/placement), lists the apps in this computer's app groups (taos-appgroups groups,
+// list and placement get, all --json), and applies a choice through the controller (PUT/DELETE
+// /api/gpu/placement/{kind}/{id}) or, for an app in an app group, through taos-appgroups placement set|clear
+// (src/gpupagegroups.cpp).
 // It never restarts anything: the page asks the person first and says what a change does to running work.
+#include <QHash>
+#include <QJsonObject>
 #include <QObject>
+#include <functional>
 #include <QPointer>
 #include <QStringList>
 #include <QVariantList>
@@ -27,11 +32,14 @@ class GpuPage : public QObject {
     // [{kind, id, name, kindLabel, summary}]
     Q_PROPERTY(QVariantList subjects READ subjects NOTIFY changed)
     // The subject being edited ({} when the list shows): {kind, id, name, kindLabel, anyCard, gpus, ramLimitMib,
-    // ramCapApplies}
+    // ramCapApplies, cardsChoosable, cardsNote, unavailableCards}
+    // unavailableCards: the controller's cards this computer cannot hand to an app in an app group.
     Q_PROPERTY(QVariantMap subject READ subject NOTIFY subjectChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY applyChanged)
     Q_PROPERTY(QString applyError READ applyError NOTIFY applyChanged)
     Q_PROPERTY(QString applyNotice READ applyNotice NOTIFY applyChanged)
+    // A deep link to a group with several apps lists only that group's apps ("" when everything shows).
+    Q_PROPERTY(QString groupFilterName READ groupFilterName NOTIFY changed)
     // True while the page shows: follows the controller's card stream for live use.
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
 public:
@@ -54,6 +62,8 @@ public:
     bool active() const { return m_stream != nullptr; }
     void setActive(bool on);
 
+    QString groupFilterName() const;
+    Q_INVOKABLE void clearGroupFilter();
     Q_INVOKABLE void refresh();
     // Open one subject (a row, or a deep link "kind:id" from `taos-settings --subject`).
     Q_INVOKABLE void select(const QString &kind, const QString &id, const QString &name = QString());
@@ -77,15 +87,26 @@ signals:
     void activeChanged();
 
 private:
-    struct Subject { QString kind, id, name; GpuPlacement::Choice choice; };
+    struct Subject {
+        QString kind, id, name;
+        GpuPlacement::Choice choice;
+        QString group;             // an app in an app group: its group
+        bool asksCompute = false;  // ... and whether it asks for a CUDA card (the gpu-compute grant)
+    };
     Taos::Client *client() const;
-    void loadPlacements();
     void loadAppGroups(int gen);
+    void runJson(const QStringList &args, int gen, const std::function<void(const QJsonObject &)> &take);
+    void takeGroupApps();
+    void openGroup(const QString &group);
+    QString labelOf(const Subject &s) const;
+    void groupAppView(const Subject &s, QVariantMap *v) const;
+    void applyGroupApp(const GpuPlacement::Choice &c);
     void finishLoad();
     Subject *find(const QString &kind, const QString &id);
     void addSubject(const QString &kind, const QString &id, const QString &name);
     void setApplyResult(bool ok, const QString &text);
     void runAppGroups(const QStringList &args, const GpuPlacement::Choice &c);
+    void storedNotApplied(const GpuPlacement::Choice &c, const QString &why);
     void putController(const GpuPlacement::Choice &c);
     void takeDevices(const QJsonObject &doc);
     void stored(const GpuPlacement::Choice &c, const QString &notice);
@@ -93,6 +114,11 @@ private:
     QPointer<Taos::Client> m_client;
     QPointer<Taos::EventStream> m_stream;
     QString m_appGroups;
+    QHash<QString, QString> m_localCards;     // uuid -> PCI address of this computer's NVIDIA cards
+    QHash<QString, QString> m_groupNames;     // group -> display name
+    QJsonObject m_groupPlacements;            // taos-appgroups placement get: {app: {gpus, memory}}
+    bool m_placementVerb = false;             // placement get answered: this taos-appgroups has the verb
+    QString m_groupFilter;
     QString m_phase = QStringLiteral("loading");
     QString m_message;
     GpuPlacement::Devices m_devices;

@@ -6,7 +6,7 @@ import Taos.Settings 1.0
 import Taos.Style 1.0
 
 // Settings > Graphics cards & memory: the cards taOS can use, with live memory use, and for each app, engine, model
-// or app group which cards it may use and how much memory it may take. A face over Settings.gpu (src/gpupage.*);
+// or app in an app group which cards it may use and how much memory it may take. A face over Settings.gpu (src/gpupage.*);
 // the same settings are reachable through the controller API and taos-appgroups.
 PageBase {
     id: page
@@ -59,8 +59,8 @@ PageBase {
     }
     Group {
         visible: !page.editing
-        heading: qsTr("Apps, engines and models")
-        footnote: qsTr("App groups run on this computer; engines and models run on the controller.")
+        heading: page.gpu.groupFilterName.length ? qsTr("Apps in %1").arg(page.gpu.groupFilterName) : qsTr("Apps, engines and models")
+        footnote: qsTr("Apps in app groups run on this computer; engines and models run on the controller.")
         Repeater {
             model: page.gpu.subjects
             delegate: GpuSubjectRow {
@@ -77,10 +77,19 @@ PageBase {
                 id: emptyText
                 x: 16; y: 16
                 width: parent.width - 32
-                text: qsTr("Nothing to set yet. Apps, engines and models show here once taOS has used them or you have set one.")
+                text: page.gpu.groupFilterName.length ? qsTr("No apps are installed in this group yet.")
+                      : qsTr("Nothing to set yet. Apps, engines and models show here once taOS has used them or you have set one.")
                 color: TaosStyle.textSecondary
             }
         }
+    }
+
+    Btn {
+        visible: !page.editing && page.gpu.groupFilterName.length > 0
+        objectName: "gpuShowAll"
+        text: qsTr("Show everything")
+        Accessible.name: qsTr("Show every app, engine and model")
+        onClicked: page.gpu.clearGroupFilter()
     }
 
     // ---- one subject --------------------------------------------------------------------------------------------

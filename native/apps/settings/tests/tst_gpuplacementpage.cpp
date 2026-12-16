@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings > Graphics cards & memory: the rules (fixtures for no card, one NVIDIA, one AMD, two mixed, an unreadable
-// probe), the bindings (a choice becomes the controller's PUT body; an app group becomes taos-appgroups arguments)
+// probe), the bindings (a choice becomes the controller's PUT body; an app in an app group becomes taos-appgroups
+// arguments)
 // and the page itself (Combine memory and the VRAM budget are shown but cannot be switched on).
 #include <QFile>
 #include <QJsonArray>
@@ -15,6 +16,7 @@
 
 #include "apphost.h"
 #include "gpupage.h"
+#include "gpugroupapp.h"
 #include "gpuplacement.h"
 #include "rig.h"
 #include "taosqt/client.h"
@@ -75,6 +77,15 @@ class TstGpuPlacementPage : public QObject {
         return p;
     }
 
+    QString lastCall() const { return appGroupCalls().value(appGroupCalls().size() - 1); }
+    bool applyAndWait(TaosSettings::GpuPage *p, bool any, const QStringList &gpus, int mib)
+    {
+        QSignalSpy done(p, &TaosSettings::GpuPage::applied);
+        p->apply(any, gpus, mib);
+        if (!done.wait(5000)) return false;
+        return done.first().first().toBool();
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -88,6 +99,9 @@ private Q_SLOTS:
     {
         QFile::remove(logPath());
         qunsetenv("FAKE_APPGROUPS_NO_PLACEMENT");
+        qunsetenv("FAKE_APPGROUPS_RESTART");
+        qunsetenv("FAKE_APPGROUPS_INCUS_DOWN");
+        qunsetenv("FAKE_APPGROUPS_REFUSE");
         useFixture(u"two_mixed"_s);
     }
 
@@ -221,36 +235,131 @@ private Q_SLOTS:
         QCOMPARE(p->subject().value(u"anyCard"_s).toBool(), true);   // unchanged
     }
 
-    // ---- bindings: an app group goes through taos-appgroups ---------------------------------------------------
-    void appGroupSubjectRunsTaosAppgroups()
+    // ---- bindings: an app in an app group goes through taos-appgroups, in the form the real CLI takes -------------
+    // native/shell/appgroups/src/main.cpp: placement set <app-id> [--gpu <pci> ...|auto] [--memory <n>MiB|none] --json.
+    // The fake answers only those forms; anything else fails as the real CLI does (exit 2, no JSON line).
+    void groupAppChoiceRunsTheRealPlacementForm()
     {
         Taos::Client client(hostOptions(m_fake->url()));
         client.setBearerToken(u"test-token"_s);
         auto p = page(&client);
-        p->select(GP::kAppGroup, u"studio"_s);
-        QCOMPARE(p->subject().value(u"name"_s).toString(), u"Studio"_s);
+        p->select(GP::kGroupApp, u"comfy"_s);
+        QCOMPARE(p->subject().value(u"name"_s).toString(), u"Comfy Studio"_s);
+        // the controller names the card by uuid; taos-appgroups takes the PCI address this computer's driver gives it
+        QVERIFY2(applyAndWait(p.get(), false, {kMixedNvidia}, 4096), qPrintable(p->applyError()));
+        QCOMPARE(lastCall(), u"placement set comfy --gpu 0000:01:00.0 --memory 4096MiB --json"_s);
+        QVERIFY(writes().isEmpty());   // nothing went to the controller
+        // any card is the CLI's automatic card; no limit is none
+        QVERIFY(applyAndWait(p.get(), true, {}, -1));
+        QCOMPARE(lastCall(), u"placement set comfy --gpu auto --memory none --json"_s);
+        // several cards: --gpu once per card
+        QStringList missing;
+        const QHash<QString, QString> pci{{kMixedNvidia, u"0000:01:00.0"_s}, {kNvidia, u"0000:02:00.0"_s}};
+        QCOMPARE(GP::groupAppArgs(u"comfy"_s, GP::Choice{false, {kMixedNvidia, kNvidia}, 8192}, true, pci, &missing),
+                 (QStringList{u"placement"_s, u"set"_s, u"comfy"_s, u"--gpu"_s, u"0000:01:00.0"_s, u"--gpu"_s, u"0000:02:00.0"_s,
+                              u"--memory"_s, u"8192MiB"_s, u"--json"_s}));
+        QVERIFY(missing.isEmpty());
+    }
+    void aCardThisComputerCannotHandToAnAppIsNotAvailable()
+    {
+        // the Intel card is on the controller's list but this computer's NVIDIA driver does not name it
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        p->select(GP::kGroupApp, u"comfy"_s);
+        QCOMPARE(p->subject().value(u"unavailableCards"_s).toStringList(), QStringList{kMixedIntel});
+        QVERIFY(!applyAndWait(p.get(), false, {kMixedIntel}, -1));
+        QVERIFY2(p->applyError().contains(u"not available"_s), qPrintable(p->applyError()));
+        QVERIFY2(!lastCall().startsWith(u"placement set"_s), qPrintable(lastCall()));   // never guessed
+    }
+    void anAppWithoutTheComputeGrantSetsMemoryOnly()
+    {
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        p->select(GP::kGroupApp, u"firefox"_s);
+        QCOMPARE(p->subject().value(u"cardsChoosable"_s).toBool(), false);
+        QVERIFY2(applyAndWait(p.get(), true, {}, 2048), qPrintable(p->applyError()));
+        QCOMPARE(lastCall(), u"placement set firefox --memory 2048MiB --json"_s);
+    }
+    void resetClearsTheAppsPlacement()
+    {
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        p->select(GP::kGroupApp, u"comfy"_s);
         QSignalSpy done(p.get(), &TaosSettings::GpuPage::applied);
-        p->apply(false, {kMixedNvidia}, 4096);
+        p->resetToDefault();
         QVERIFY(done.wait(5000));
         QCOMPARE(done.first().first().toBool(), true);
-        QCOMPARE(appGroupCalls().value(appGroupCalls().size() - 1),
-                 u"placement set --group studio --gpu "_s + kMixedNvidia + u" --memory 4096MiB --json"_s);
-        QVERIFY(writes().isEmpty());   // nothing went to the controller
-        QCOMPARE(GP::appGroupArgs(u"studio"_s, GP::Choice{}),
-                 (QStringList{u"placement"_s, u"set"_s, u"--group"_s, u"studio"_s, u"--gpu"_s, u"any"_s, u"--memory"_s, u"none"_s, u"--json"_s}));
+        QCOMPARE(lastCall(), u"placement clear comfy --json"_s);
+        QCOMPARE(p->subject().value(u"anyCard"_s).toBool(), true);
+        QCOMPARE(p->subject().value(u"ramLimitMib"_s).toInt(), -1);
     }
-    void appGroupWithoutTheVerbSaysNotAvailableYet()
+    void theStoredPlacementOpensAsTheControllersCard()
+    {
+        // placement get --json: comfy holds 0000:01:00.0 and 8GiB; the page shows the controller's uuid for it
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        p->select(GP::kGroupApp, u"comfy"_s);
+        QCOMPARE(p->subject().value(u"anyCard"_s).toBool(), false);
+        QCOMPARE(p->subject().value(u"gpus"_s).toStringList(), QStringList{kMixedNvidia});
+        QCOMPARE(p->subject().value(u"ramLimitMib"_s).toInt(), 8192);
+        QCOMPARE(GP::memoryLimitMib(u"4096MiB"_s), 4096);
+        QCOMPARE(GP::memoryLimitMib(u"none"_s), -1);
+    }
+    void aGroupAppWithoutTheVerbSaysNotAvailableYet()
     {
         qputenv("FAKE_APPGROUPS_NO_PLACEMENT", "1");
         Taos::Client client(hostOptions(m_fake->url()));
         client.setBearerToken(u"test-token"_s);
         auto p = page(&client);
-        p->select(GP::kAppGroup, u"user-apps"_s);
-        QSignalSpy done(p.get(), &TaosSettings::GpuPage::applied);
-        p->apply(false, {kMixedIntel}, -1);
-        QVERIFY(done.wait(5000));
-        QCOMPARE(done.first().first().toBool(), false);
+        p->select(GP::kGroupApp, u"comfy"_s);
+        QVERIFY(!applyAndWait(p.get(), false, {kMixedNvidia}, -1));
         QVERIFY2(p->applyError().contains(u"not available yet"_s), qPrintable(p->applyError()));
+    }
+    void aRefusalIsReportedInTheToolsWords()
+    {
+        // exit 2 with a JSON answer is a real refusal, not a missing verb
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        qputenv("FAKE_APPGROUPS_REFUSE", "--memory takes a whole number of MiB or GiB such as 12GiB, or none");
+        p->select(GP::kGroupApp, u"notes"_s);
+        const bool refused = !applyAndWait(p.get(), true, {}, -1);
+        qunsetenv("FAKE_APPGROUPS_REFUSE");
+        QVERIFY(refused);
+        QVERIFY2(p->applyError().contains(u"whole number of MiB"_s) && !p->applyError().contains(u"not available yet"_s), qPrintable(p->applyError()));
+        qputenv("FAKE_APPGROUPS_INCUS_DOWN", "1");
+        p->select(GP::kGroupApp, u"comfy"_s);
+        QVERIFY(!applyAndWait(p.get(), true, {}, 4096));
+        qunsetenv("FAKE_APPGROUPS_INCUS_DOWN");
+        // saved but not applied: never "not saved"
+        QVERIFY2(p->applyError().contains(u"saved"_s) && !p->applyError().contains(u"not saved"_s), qPrintable(p->applyError()));
+        QCOMPARE(p->subject().value(u"ramLimitMib"_s).toInt(), 4096);
+    }
+    void aNeededRestartIsSaid()
+    {
+        qputenv("FAKE_APPGROUPS_RESTART", "1");
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        p->select(GP::kGroupApp, u"comfy"_s);
+        const bool ok = applyAndWait(p.get(), false, {kMixedNvidia}, -1);
+        qunsetenv("FAKE_APPGROUPS_RESTART");
+        QVERIFY(ok);
+        QVERIFY2(p->applyNotice().contains(u"restart"_s, Qt::CaseInsensitive), qPrintable(p->applyNotice()));
+    }
+    void groupAppSentencesSayWhatTheCliDoes()
+    {
+        const GP::Devices d = devicesOf(u"two_mixed"_s);
+        // "auto" is the one card with the most memory, not "any card with room"
+        QVERIFY2(GP::effectSentence(u"Comfy"_s, GP::kGroupApp, GP::Choice{}, d).contains(u"most graphics memory"_s),
+                 qPrintable(GP::effectSentence(u"Comfy"_s, GP::kGroupApp, GP::Choice{}, d)));
+        // the memory limit is the app group's (a group holds the largest limit of its apps)
+        QVERIFY(GP::effectSentence(u"Comfy"_s, GP::kGroupApp, GP::Choice{true, {}, 8192}, d).contains(u"app group"_s));
+        QVERIFY(GP::ramCapApplies(GP::kGroupApp));
     }
 
     // ---- what the page lists ------------------------------------------------------------------------------------
@@ -262,9 +371,12 @@ private Q_SLOTS:
         QStringList keys;
         for (const QVariant &v : p->subjects())
             keys << v.toMap().value(u"kind"_s).toString() + u':' + v.toMap().value(u"id"_s).toString();
-        for (const QString &k : {u"engine:image-maker"_s, u"engine:speech"_s, u"model:notes-writer"_s, u"appgroup:user-apps"_s, u"appgroup:studio"_s})
+        for (const QString &k : {u"engine:image-maker"_s, u"engine:speech"_s, u"model:notes-writer"_s, u"groupapp:comfy"_s, u"groupapp:firefox"_s})
             QVERIFY2(keys.contains(k), qPrintable(keys.join(u", "_s)));
         QCOMPARE(keys.count(u"engine:image-maker"_s), 1);   // stored and resident: one row
+        for (const QVariant &v : p->subjects())
+            if (v.toMap().value(u"id"_s).toString() == u"comfy"_s)
+                QCOMPARE(v.toMap().value(u"kindLabel"_s).toString(), u"In Studio"_s);
     }
     void deepLinkOpensTheGroup()
     {
@@ -273,10 +385,24 @@ private Q_SLOTS:
         TaosSettings::GpuPage p;
         p.setClient(&client);
         p.setAppGroupsProgram(QStringLiteral(FAKE_APPGROUPS));
+        // a group with one app opens that app (the window button links to the group)
         QVERIFY(p.selectToken(u"appgroup:studio"_s));   // before the load: kept and opened once it is known
         p.refresh();
-        QTRY_COMPARE_WITH_TIMEOUT(p.subject().value(u"id"_s).toString(), u"studio"_s, 8000);
-        QCOMPARE(p.subject().value(u"name"_s).toString(), u"Studio"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(p.subject().value(u"id"_s).toString(), u"comfy"_s, 8000);
+        QCOMPARE(p.subject().value(u"name"_s).toString(), u"Comfy Studio"_s);
+        // a group with several apps lists them
+        p.closeSubject();
+        QVERIFY(p.selectToken(u"appgroup:user-apps"_s));
+        QVERIFY(p.subject().isEmpty());
+        QCOMPARE(p.groupFilterName(), u"My apps"_s);
+        QStringList ids;
+        for (const QVariant &v : p.subjects()) ids << v.toMap().value(u"id"_s).toString();
+        ids.sort();
+        QCOMPARE(ids, (QStringList{u"firefox"_s, u"notes"_s}));
+        p.clearGroupFilter();
+        QVERIFY(p.subjects().size() > 2);
+        QVERIFY(p.selectToken(u"groupapp:firefox"_s));
+        QCOMPARE(p.subject().value(u"id"_s).toString(), u"firefox"_s);
         QVERIFY(!p.selectToken(u"nonsense"_s));
     }
     void indexTokensOpenAsTheirCard()
