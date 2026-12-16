@@ -24,6 +24,10 @@ from tinyagentos.cluster.link_frames import (
 
 logger = logging.getLogger(__name__)
 
+# Closing an upstream body after a cancel or a dropped link must not hang the
+# stream task: serve() waits for every stream task before the worker reconnects.
+BODY_CLOSE_TIMEOUT_S = 5.0
+
 
 @dataclass
 class _WStream:
@@ -146,7 +150,10 @@ class StreamServer:
             aclose = getattr(body, "aclose", None)
             if aclose is not None:
                 try:
-                    await aclose()
+                    await asyncio.wait_for(aclose(), BODY_CLOSE_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    logger.warning("worker link stream %s: upstream body did not close in %ss; left behind",
+                                   st.sid, BODY_CLOSE_TIMEOUT_S)
                 except Exception:  # noqa: BLE001 -- closing an aborted upstream body
                     pass
 

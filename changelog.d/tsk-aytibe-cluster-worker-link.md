@@ -5,4 +5,4 @@
 ### Changed
 
 - Revoking or blocking a cluster worker now also closes its live worker link.
-- A GPU engine on a worker with no live link now reports the worker as unreachable (by name) from every adapter call, including the ComfyUI checkpoint list.
+- The Strata engine adapter and the ComfyUI adapter's status and checkpoint-list calls report a worker with no live link as unreachable, naming the worker (`WorkerUnreachable`), instead of a generic engine error. comfy-ctl calls still surface it as a comfy-ctl error, and the ComfyUI client's generate and free stay fail-soft.

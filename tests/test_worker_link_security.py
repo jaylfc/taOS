@@ -187,3 +187,51 @@ async def test_v_links_that_drop_right_after_the_proof_still_back_off(tmp_path):
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert delays[:5] == [1.0, 2.0, 4.0, 8.0, 16.0]
+
+
+class _StuckBody:
+    """An upstream body whose read and whose close both hang (a stuck socket)."""
+
+    def __init__(self, started: asyncio.Event):
+        self.started = started
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        self.started.set()
+        await asyncio.Event().wait()
+
+    async def aclose(self):
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_w_a_stuck_upstream_close_never_stops_the_worker_reconnecting(tmp_path, monkeypatch):
+    from tinyagentos.worker import link_streams
+    from tinyagentos.worker.link import LinkResponse, WorkerLink
+    monkeypatch.setattr(link_streams, "BODY_CLOSE_TIMEOUT_S", 0.05, raising=False)
+    app, registry = make_controller(make_identity()[0], {"w1": KEY})
+    started = asyncio.Event()
+
+    async def handler(req):
+        return LinkResponse(200, {}, _StuckBody(started))
+
+    bridge = Bridge(app)
+    link = WorkerLink("http://controller.test", "w1", KEY, tmp_path, handler=handler, connect=bridge,
+                      sleep=sleeper([], block_after=3), jitter=lambda: 0.0)
+    task = asyncio.create_task(link.run())
+    first = await registry.wait_for("w1", 1.0)
+    async with _client() as c:
+        req = asyncio.create_task(c.get("taos-worker://w1/svc-x/stream"))
+        await asyncio.wait_for(started.wait(), 1.0)
+        await bridge.conns[0].sever()
+        await asyncio.gather(req, return_exceptions=True)
+    for _ in range(100):
+        second = registry.get("w1")
+        if second is not None and second is not first:
+            break
+        await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert second is not None and second is not first, "the worker never reconnected"
