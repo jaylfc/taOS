@@ -120,13 +120,20 @@ async def _run_helper(args: list[str], timeout: float = 70.0) -> tuple[int, str]
                 proc.terminate()
                 await asyncio.wait_for(proc.wait(), timeout=REAP_TIMEOUT)
             except Exception:
-                # SIGTERM was ignored or the wait failed: SIGKILL, then reap.
+                pass
+            return 124, "helper timed out"
+        finally:
+            # Whatever ended our wait (timeout, an ignored SIGTERM, or our own
+            # cancellation), a child that is still running is killed and reaped.
+            if proc.returncode is None:
                 try:
                     proc.kill()
-                    await asyncio.wait_for(proc.wait(), timeout=REAP_TIMEOUT)
-                except Exception:
+                except ProcessLookupError:
                     pass
-            return 124, "helper timed out"
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=REAP_TIMEOUT)
+                except BaseException:
+                    pass
         return proc.returncode or 0, (out or b"").decode(errors="replace").strip()
     except FileNotFoundError:
         return 127, "helper not found"
@@ -341,12 +348,14 @@ async def set_offline_model(request: Request):
         await asyncio.wait({job["task"]}, timeout=PUT_WAIT)
         if not job["task"].done():
             return JSONResponse({"status": "starting", "state": _job_state(job)}, status_code=202)
-        res = job["result"]
-        if not res["ok"]:
+        res = job["result"] or {}
+        if not res.get("ok"):
             return JSONResponse(
-                {"error": res["error"], "details": res["details"]}, status_code=502
+                {"error": res.get("error") or PLAIN_START_ERROR,
+                 "details": res.get("details") or res.get("error") or ""},
+                status_code=502,
             )
-        return res["body"]
+        return res.get("body") or {}
     else:
         job = getattr(request.app.state, "offline_start", None)
         if job is not None and not job["task"].done():
@@ -427,5 +436,5 @@ async def accept_offline_model_licence(request: Request):
         msg = (out or "").strip().splitlines()[0] if (out or "").strip() else "licence acceptance failed"
         if "sudo" in msg.lower():
             msg = f"sudo refused the licence helper: {msg}"
-        return JSONResponse({"error": msg, "exit_code": rc}, status_code=502)
+        return JSONResponse({"error": msg, "details": (out or "").strip(), "exit_code": rc}, status_code=502)
     return {"accepted": True, "exit_code": rc, "message": out}

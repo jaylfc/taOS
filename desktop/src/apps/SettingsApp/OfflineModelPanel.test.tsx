@@ -211,12 +211,37 @@ describe("OfflineModelPanel", () => {
     render(<OfflineModelPanel />);
     const sw = await screen.findByLabelText(/Offline model/, { selector: "button" });
     fireEvent.click(sw);
-    expect(await screen.findByText(/Downloading the model \(about 1\.0 GB\)\.\.\./)).toBeInTheDocument();
+    // Until the server reports a download, a pending start is only "starting":
+    // a later start of a model already on disk is quick.
+    expect(await screen.findByText("Starting the model...")).toBeInTheDocument();
+    expect(screen.queryByText(/Downloading the model/)).toBeNull();
     expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
     expect(sw).toBeDisabled();
     release(json({ status: "enabled", enabled: true }));
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
     await waitFor(() => expect(sw).not.toBeDisabled());
+  });
+
+  it("names the download size when the server reports a download without a percentage", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      json({ ...licensed(true), state: "downloading", progress: null, size_bytes: 1_000_000_000 }),
+    );
+    render(<OfflineModelPanel />);
+    expect(await screen.findByText("Downloading the model (about 1.0 GB)...")).toBeInTheDocument();
+  });
+
+  it("clears a transient poll error once a later poll succeeds", async () => {
+    // 1: downloading (starts the poller), 2: a transient 503, 3+: downloading again.
+    let calls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      calls += 1;
+      return Promise.resolve(calls === 2 ? json({ error: "busy" }, 503)
+        : json({ ...licensed(true), state: "downloading", progress: 10 * calls }));
+    });
+    render(<OfflineModelPanel />);
+    expect(await screen.findByText("Could not load offline model status.", {}, { timeout: 4000 })).toBeInTheDocument();
+    await waitFor(() => expect(calls).toBeGreaterThanOrEqual(3), { timeout: 4000 });
+    await waitFor(() => expect(screen.queryByText("Could not load offline model status.")).toBeNull());
   });
 
   it("polls a background start and shows the percentage", async () => {

@@ -84,6 +84,9 @@ export function OfflineModelPanel() {
       setData(body as OfflineModelData);
       if (body.state === "failed" && body.start_error) {
         setError({ message: PLAIN_ERROR, details: body.start_error.details });
+      } else {
+        // A good answer clears an earlier transient failure (a 503, a lost connection).
+        setError(null);
       }
       return body as OfflineModelData;
     } catch {
@@ -198,7 +201,8 @@ export function OfflineModelPanel() {
   // Block the switch whenever a licensed model has not been explicitly accepted.
   const needsLicence = !!data.licence && data.licence_accepted !== true;
   const starting = pending || isPending(data.state);
-  const downloading = data.state === "downloading" || (pending && !!data.licence);
+  // Say "downloading" only when the server says so; a pending start may be a quick one.
+  const downloading = data.state === "downloading";
   const progress = typeof data.progress === "number" ? data.progress : null;
   const size = formatSize(data.size_bytes);
 

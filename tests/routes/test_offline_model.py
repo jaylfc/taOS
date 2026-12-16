@@ -364,12 +364,14 @@ async def test_helper_that_ignores_terminate_is_killed_and_reaped(tmp_path, monk
     monkeypatch.setattr(om, "REAP_TIMEOUT", 0.05)
     release = asyncio.Event()  # communicate never returns
     proc = _gated_proc(release, b"")
+    proc.returncode = None  # a real asyncio process has no returncode while it runs
     waits = []
 
     async def wait():
         waits.append(1)
         if proc.kill.call_count == 0:
             await asyncio.sleep(10)  # SIGTERM is ignored: cannot be reaped yet
+        proc.returncode = -9
         return -9
 
     proc.wait = wait
@@ -383,6 +385,62 @@ async def test_helper_that_ignores_terminate_is_killed_and_reaped(tmp_path, monk
     proc.terminate.assert_called_once()
     proc.kill.assert_called_once()
     assert len(waits) == 2  # waited after terminate, and again after kill
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_helper_call_still_kills_and_reaps_the_child(monkeypatch):
+    """A CancelledError during the wait (shutdown) must not leave the helper running."""
+    import asyncio
+    monkeypatch.setattr(om, "REAP_TIMEOUT", 0.05)
+    release = asyncio.Event()
+    proc = _gated_proc(release, b"")
+    proc.returncode = None
+    reaped = []
+
+    async def wait():
+        reaped.append(1)
+        proc.returncode = -9
+        return -9
+
+    proc.wait = wait
+
+    async def fake(*a, **k):
+        return proc
+
+    monkeypatch.setattr(om.asyncio, "create_subprocess_exec", fake)
+    task = asyncio.create_task(om._run_helper(["start"], timeout=60))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    proc.kill.assert_called_once()
+    assert reaped, "the killed helper was never waited for"
+
+
+@pytest.mark.asyncio
+async def test_put_with_a_job_that_left_no_result_is_a_plain_502(client, app, tmp_path, monkeypatch):
+    import asyncio
+    await _make_available(app, tmp_path, monkeypatch)
+
+    async def no_result(job, store):
+        return None  # finished without recording anything
+
+    monkeypatch.setattr(om, "_start_job", no_result)
+    resp = await client.put("/api/system/offline-model", json={"enabled": True})
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["error"] == om.PLAIN_START_ERROR
+
+
+@pytest.mark.asyncio
+async def test_accept_failure_returns_the_raw_text_as_details(client, app, tmp_path, monkeypatch):
+    await _make_licensed(app, tmp_path, monkeypatch)
+    with patch(
+        "tinyagentos.routes.offline_model.asyncio.create_subprocess_exec",
+        return_value=_fake_proc(1, b"sudo: a password is required\nline two"),
+    ):
+        resp = await client.post(ACCEPT_URL, json=_ok_body())
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["details"] == "sudo: a password is required\nline two"
 
 
 @pytest.mark.asyncio
