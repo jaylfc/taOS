@@ -188,3 +188,40 @@ def test_b64u_canonical():
         with pytest.raises(m.CryptosuiteError) as e:
             m.b64u_decode(bad)
         assert e.value.code == "bad_encoding", bad
+
+
+def test_small_order_list_recomputed():
+    """Test-only oracle: derive the Edwards25519 torsion points with plain
+    field arithmetic and check the module's small-order list against them."""
+    p = P
+    d = (-121665 * pow(121666, p - 2, p)) % p
+
+    def add(a, b):
+        (x1, y1), (x2, y2) = a, b
+        t = d * x1 * x2 * y1 * y2 % p
+        return ((x1 * y2 + x2 * y1) * pow(1 + t, p - 2, p) % p, (y1 * y2 + x1 * x2) * pow(1 - t, p - 2, p) % p)
+
+    def mul(k, pt):
+        acc = (0, 1)
+        while k:
+            if k & 1:
+                acc = add(acc, pt)
+            pt, k = add(pt, pt), k >> 1
+        return acc
+
+    def recover(y):
+        x2 = (y * y - 1) * pow(d * y * y + 1, p - 2, p) % p
+        x = pow(x2, (p + 3) // 8, p)
+        if (x * x - x2) % p:
+            x = x * pow(2, (p - 1) // 4, p) % p
+        return (x, y) if (x * x - x2) % p == 0 else None
+
+    ys = set()
+    for y in range(2, 100):
+        pt = recover(y)
+        if pt and mul(8 * L, pt) == (0, 1):
+            torsion = mul(L, pt)
+            ys |= {mul(i, torsion)[1] for i in range(8)}
+        if len(ys) == 5:
+            break
+    assert ys == set(SMALL_ORDER_Y) == set(_algs()._ED_SMALL_ORDER_Y)
