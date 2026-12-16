@@ -123,6 +123,13 @@ class QueueStore(BaseStore):
             rows = await cur.fetchall()
         return [dict(zip(_JOB_COLS, r)) for r in rows]
 
+    async def models_seen(self) -> list[str]:
+        """Every model a job ran with, so a model nobody placed still shows in the settings."""
+        async with self._db.execute(
+                "SELECT DISTINCT model FROM gpu_queue_jobs WHERE model IS NOT NULL AND model != '' "
+                "ORDER BY model") as cur:
+            return [r[0] for r in await cur.fetchall()]
+
     async def add_event(self, job_id: str, state: str, detail: dict | None = None, vram: list | None = None) -> dict:
         """Append one event row and return it as the API shows it (with its id)."""
         ts = time.time()

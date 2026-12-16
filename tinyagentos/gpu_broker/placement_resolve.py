@@ -11,6 +11,18 @@ from dataclasses import dataclass, field
 
 from tinyagentos.gpu_probe import GpuDevice
 
+# Which stored settings admission applies, per subject kind. GET /api/gpu/subjects reports
+# this table so a face never offers a limit that does nothing; tests hold resolve() to it.
+# Only the engine a job runs on (an image kind) is looked up, so an engine of another kind
+# has none of these applied (NOT_APPLIED).
+ENFORCED = {
+    "app": {"gpus": True, "ram_limit": False, "vram_budget": True},
+    "engine": {"gpus": True, "ram_limit": False, "vram_budget": True},
+    "model": {"gpus": True, "ram_limit": True, "vram_budget": True},
+}
+NOT_APPLIED = {"gpus": False, "ram_limit": False, "vram_budget": False}
+
+
 class PlacementRefused(RuntimeError):
     """The job can never run under the current placement; the message is the reason."""
 
@@ -53,7 +65,7 @@ async def resolve(store, devices: list[GpuDevice], *, engine: str, model: str | 
     if fixed_card is not None:
         host = [d for d in devices if d.uuid == fixed_card or str(d.index) == fixed_card]
         layers.append((label, host, None))
-    ram = model_pl.ram_limit_mib if model_pl else None
+    ram = model_pl.ram_limit_mib if model_pl and ENFORCED["model"]["ram_limit"] else None
     for subject, allowed, pl in layers:
         if not allowed:
             where = f"is limited to GPU {', '.join(pl.gpus)}" if pl else f"runs on GPU {fixed_card}"
@@ -66,6 +78,10 @@ async def resolve(store, devices: list[GpuDevice], *, engine: str, model: str | 
         current = [d for d in current if d.uuid in keep]
         if len(allowed) < len(devices):
             pinned = (subject, allowed)
+    over = _over_budget([(label, "engine", engine_pl), (f"model {model}", "model", model_pl),
+                         (f"app {app}", "app", app_pl)], need_mb)
+    if over:
+        return Resolution([], over, ram)
     if need_mb and ram and need_mb > ram:
         return Resolution([], f"model {model} needs {need_mb} MiB but is limited to {ram} MiB", ram)
     if need_mb:
@@ -74,6 +90,20 @@ async def resolve(store, devices: list[GpuDevice], *, engine: str, model: str | 
             return Resolution([], f"{label} needs {need_mb} MiB, more than {_names(current)} can hold", ram)
         current = fits
     return Resolution(sorted(current, key=lambda d: d.index), None, ram)
+
+
+def _over_budget(layers, need_mb: int | None) -> str | None:
+    """The first layer whose VRAM budget the job's estimate exceeds. An unknown estimate is
+    never read as zero: with a budget set it refuses too."""
+    for subject, kind, pl in layers:
+        budget = pl.vram_budget_mib if pl and ENFORCED[kind]["vram_budget"] else None
+        if budget is None:
+            continue
+        if need_mb is None:
+            return f"{subject} has a graphics memory budget of {budget} MiB, but this job's memory need is unknown"
+        if need_mb > budget:
+            return f"{subject} has a graphics memory budget of {budget} MiB, but this job needs {need_mb} MiB"
+    return None
 
 
 def _conflict(pinned, subject, allowed, own_card: bool, label: str) -> str:

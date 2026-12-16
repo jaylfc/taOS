@@ -1,10 +1,13 @@
-"""taosctl gpu placement -- which cards an app, engine or model may use, and a model's RAM cap.
+"""taosctl gpu placement -- which cards an app, engine or model may use, a model's RAM cap, a VRAM budget.
 Also the GPU queue: taosctl gpu jobs|bump|devices|config (see commands/_gpu_queue.py).
 
   taosctl gpu placement list [--kind app|engine|model]
   taosctl gpu placement get <id> --kind model
-  taosctl gpu placement set <id> --kind model --gpus 0,1 [--ram-limit-mib 4096]   (--gpus any lifts the pin)
+  taosctl gpu placement set <id> --kind model --gpus 0,1 [--ram-limit-mib 4096] [--vram-budget-mib 6144]
+                     (--gpus any lifts the pin; set replaces the row but keeps a budget it is not given)
   taosctl gpu placement clear <id> --kind model
+  taosctl gpu subjects [--kind engine]      every engine, GPU app and known model, placed or not
+  taosctl gpu restart <engine>              restart an engine through its engine-ctl (admin)
 """
 from __future__ import annotations
 
@@ -36,6 +39,14 @@ def register(subparsers) -> None:
         if verb == "set":
             vp.add_argument("--gpus", default="any", help='Comma separated GPU indexes or UUIDs, or "any"')
             vp.add_argument("--ram-limit-mib", type=positive_int, default=None, help="RAM cap in MiB")
+            vp.add_argument("--vram-budget-mib", type=positive_int, default=None,
+                            help="Graphics memory budget in MiB: a bigger job is refused")
+    sp = nouns.add_parser("subjects", help="Every engine, GPU app and known model, with its placement")
+    sp.add_argument("--kind", choices=KINDS, default=None)
+    sp.set_defaults(func=_subjects)
+    rp = nouns.add_parser("restart", help="Restart an engine through its engine-ctl (admin)")
+    rp.add_argument("id", help="Engine name")
+    rp.set_defaults(func=_restart)
     _gpu_queue.register(nouns)
 
 
@@ -57,4 +68,16 @@ def _clear(args, client):
 
 def _set(args, client):
     gpus = "any" if args.gpus.strip() == "any" else [g.strip() for g in args.gpus.split(",") if g.strip()]
-    return client.put(_path(args), json={"gpus": gpus, "ram_limit_mib": args.ram_limit_mib})
+    body = {"gpus": gpus, "ram_limit_mib": args.ram_limit_mib}
+    if args.vram_budget_mib is not None:  # left out keeps the stored budget; `clear` lifts everything
+        body["vram_budget_mib"] = args.vram_budget_mib
+    return client.put(_path(args), json=body)
+
+
+def _subjects(args, client):
+    return client.get("/api/gpu/subjects", params={"kind": args.kind} if args.kind else None)
+
+
+def _restart(args, client):
+    kind = "engine"  # only engines restart; the route answers 409 for the other kinds
+    return client.post(f"/api/gpu/subjects/{kind}/{quote(args.id, safe='/')}/restart")

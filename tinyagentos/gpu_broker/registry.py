@@ -35,6 +35,7 @@ from dataclasses import dataclass
 
 KINDS = ("strata-ctl", "comfyui")
 IMAGE_KINDS = ("comfyui",)  # kinds that can run an image job
+CTL_KINDS = ("strata-ctl",)  # kinds whose url IS an engine-ctl sidecar (unload, load, status)
 
 
 class EngineConfigError(ValueError):
@@ -79,6 +80,22 @@ def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
             label=str(raw["label"]) if raw.get("label") else None,
         ))
     return specs
+
+
+def lifecycle_ctl(spec: EngineSpec) -> str | None:
+    """Which engine-ctl can unload and load this engine: "self" (its url is the ctl),
+    "ctl_url" (a separate sidecar starts and stops its server) or None (nothing can)."""
+    if spec.kind in CTL_KINDS:
+        return "self"
+    return "ctl_url" if spec.ctl_url else None
+
+
+def restart_support(spec: EngineSpec) -> tuple[bool, str | None]:
+    """(can taOS restart it, the plain reason when it cannot)."""
+    if lifecycle_ctl(spec) is not None:
+        return True, None
+    return False, (f"{spec.display_label} has no engine-ctl that can unload and load it, so taOS cannot "
+                   "restart it; restart it where it runs")
 
 
 def image_engine_names(specs) -> list[str]:
