@@ -131,8 +131,12 @@ private Q_SLOTS:
         GP::Choice both{false, {kMixedIntel, kMixedNvidia}, 8192};
         QCOMPARE(GP::effectSentence(u"Notes writer"_s, GP::kModel, both, devicesOf(u"two_mixed"_s)),
                  u"Notes writer can use the Intel Arc A770 or the NVIDIA RTX A4000, whichever has room first. It may use up to 8 GB of memory."_s);
-        GP::Choice gone{false, {u"GPU-not-here"_s}, -1};
-        QVERIFY(GP::effectSentence(u"Speech"_s, GP::kEngine, gone, devicesOf(u"one_amd"_s)).contains(u"not connected"_s));
+        GP::Choice gone{false, {u"GPU-not-here"_s}, 4096};
+        QCOMPARE(GP::effectSentence(u"Speech"_s, GP::kModel, gone, devicesOf(u"one_amd"_s)),
+                 u"Speech is set to a card that is not connected. Its work will not run until you choose another card. It may use up to 4 GB of memory."_s);
+        // a reset says when it takes a memory limit away with it
+        QCOMPARE(GP::resetSentence(u"Notes writer"_s, GP::kModel, both, devicesOf(u"two_mixed"_s)),
+                 u"Notes writer can use any graphics card. taOS picks one with room. Its memory limit of 8 GB is removed."_s);
     }
     void twoCardsWithOneNameAreToldApart()
     {
@@ -220,8 +224,8 @@ private Q_SLOTS:
         p->apply(false, {kMixedNvidia}, 4096);
         QVERIFY(done.wait(5000));
         QCOMPARE(done.first().first().toBool(), true);
-        QVERIFY2(appGroupCalls().contains(u"placement set --group studio --gpu "_s + kMixedNvidia + u" --memory 4096MiB --json"_s),
-                 qPrintable(appGroupCalls().join(u" | "_s)));
+        QCOMPARE(appGroupCalls().value(appGroupCalls().size() - 1),
+                 u"placement set --group studio --gpu "_s + kMixedNvidia + u" --memory 4096MiB --json"_s);
         QVERIFY(writes().isEmpty());   // nothing went to the controller
         QCOMPARE(GP::appGroupArgs(u"studio"_s, GP::Choice{}),
                  (QStringList{u"placement"_s, u"set"_s, u"--group"_s, u"studio"_s, u"--gpu"_s, u"any"_s, u"--memory"_s, u"none"_s, u"--json"_s}));

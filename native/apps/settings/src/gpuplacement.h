@@ -68,8 +68,10 @@ QString memoryLine(const Card &card);
 // For QML: {uuid, label, memoryLine, totalGb, usedFraction (-1 unknown), memoryKnown, connected}.
 QVariantMap cardView(const Card &card, const QList<Card> &all);
 
-// The plain sentence for a choice: "ComfyUI will only use <card>." etc.
+// The plain sentence for a choice: "<name> will use the <card> only." etc.
 QString effectSentence(const QString &subjectName, const QString &kind, const Choice &c, const Devices &d);
+// What "Reset to any card" does to what is stored now (the cards, and a memory limit if one is set).
+QString resetSentence(const QString &subjectName, const QString &kind, const Choice &current, const Devices &d);
 // What applying does to things already running, in plain words (shown before anything is changed).
 QString restartNote(const QString &subjectName, const QString &kind);
 // A short summary for a subject row: "Any card", "<card>", "<card> and <card>".

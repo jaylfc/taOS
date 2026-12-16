@@ -61,6 +61,8 @@ public:
     Q_INVOKABLE void closeSubject();
     Q_INVOKABLE QString effect(bool anyCard, const QStringList &gpus, int ramLimitMib) const;
     Q_INVOKABLE QString restartNote() const;
+    // What "Reset to any card" does to the open subject (says so when a memory limit goes with it).
+    Q_INVOKABLE QString resetEffect() const;
     // Apply to the open subject. Call only after the person confirmed the prompt.
     Q_INVOKABLE void apply(bool anyCard, const QStringList &gpus, int ramLimitMib);
     // Back to the default: any card, no cap (DELETE on the controller; "any"/"none" for an app group).

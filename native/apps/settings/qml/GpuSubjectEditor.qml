@@ -204,7 +204,7 @@ Column {
         Btn {
             text: qsTr("Reset to any card")
             enabled: !ed.gpu.busy && (ed.subj.anyCard === false || (ed.subj.ramLimitMib || -1) > 0)
-            onClicked: ed.confirmRequested("reset", ed.gpu.effect(true, [], -1))
+            onClicked: ed.confirmRequested("reset", ed.gpu.resetEffect())
         }
     }
 }

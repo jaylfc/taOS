@@ -181,16 +181,24 @@ QString effectSentence(const QString &subjectName, const QString &kind, const Ch
                 ++missing;
         }
         if (labels.isEmpty())
-            return tr("%1 is set to a card that is not connected. Its work will not run until you choose another card.").arg(name);
-        if (labels.size() == 1)
+            out = tr("%1 is set to a card that is not connected. Its work will not run until you choose another card.").arg(name);
+        else if (labels.size() == 1)
             out = tr("%1 will use %2 only. If it is busy, its work waits.").arg(name, joinCards(labels));
         else
             out = tr("%1 can use %2, whichever has room first.").arg(name, joinCards(labels));
-        if (missing > 0)
+        if (missing > 0 && !labels.isEmpty())
             out += u' ' + tr("One chosen card is not connected.");
     }
     if (ramCapApplies(kind) && c.ramLimitMib > 0)
         out += u' ' + tr("It may use up to %1 of memory.").arg(gb(c.ramLimitMib));
+    return out;
+}
+
+QString resetSentence(const QString &subjectName, const QString &kind, const Choice &current, const Devices &d)
+{
+    QString out = effectSentence(subjectName, kind, Choice{}, d);
+    if (ramCapApplies(kind) && current.ramLimitMib > 0)
+        out += u' ' + tr("Its memory limit of %1 is removed.").arg(gb(current.ramLimitMib));
     return out;
 }
 

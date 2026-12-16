@@ -171,8 +171,8 @@ void GpuPage::loadAppGroups()
 {
     // App groups live on this desktop. No taos-appgroups (or no groups) only means none are listed.
     auto *p = new QProcess(this);
-    connect(p, &QProcess::finished, this, [this, p](int code) {
-        if (code == 0)
+    connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
+        if (st == QProcess::NormalExit && code == 0)
             for (const QJsonValue &v : lastJson(p->readAllStandardOutput()).value(u"groups"_s).toArray())
                 addSubject(GP::kAppGroup, v.toObject().value(u"name"_s).toString(), v.toObject().value(u"display_name"_s).toString());
         p->deleteLater();
@@ -232,6 +232,14 @@ void GpuPage::closeSubject()
 QString GpuPage::effect(bool anyCard, const QStringList &gpus, int ramLimitMib) const
 {
     return GP::effectSentence(subject().value(u"name"_s).toString(), m_openKind, {anyCard, gpus, ramLimitMib}, m_devices);
+}
+
+QString GpuPage::resetEffect() const
+{
+    for (const Subject &s : m_subjects)
+        if (s.kind == m_openKind && s.id == m_openId)
+            return GP::resetSentence(s.name, s.kind, s.choice, m_devices);
+    return {};
 }
 
 QString GpuPage::restartNote() const { return GP::restartNote(subject().value(u"name"_s).toString(), m_openKind); }
@@ -308,10 +316,13 @@ void GpuPage::runAppGroups(const QStringList &args, const GP::Choice &c)
 {
     auto *p = new QProcess(this);
     const QString name = subject().value(u"name"_s).toString();
-    connect(p, &QProcess::finished, this, [this, p, c, name](int code) {
+    // Every end of the process lands in finished(), except a program that never started (errorOccurred).
+    connect(p, &QProcess::finished, this, [this, p, c, name](int code, QProcess::ExitStatus st) {
         const QJsonObject res = lastJson(p->readAllStandardOutput());
         p->deleteLater();
-        if (code == 0 && res.value(u"ok"_s).toBool(true))
+        if (st != QProcess::NormalExit)
+            setApplyResult(false, tr("The app group tool stopped before it finished. Nothing may have changed; try again."));
+        else if (code == 0 && res.value(u"ok"_s).toBool(true))
             stored(c, tr("Saved. Apps in %1 use it the next time they open.").arg(name));
         else if (code == 2)   // a usage error: this taos-appgroups has no placement verb yet
             setApplyResult(false, tr("Choosing cards and memory for an app group is not available yet on this computer. Nothing was changed."));
