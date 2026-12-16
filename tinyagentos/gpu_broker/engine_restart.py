@@ -102,17 +102,23 @@ async def restart_engine(broker, name: str) -> dict:
         raise RestartRefused(f"{label} runs on card {adapter.spec.gpu}, which is not present")
     if not cards:
         raise RestartRefused(f"no graphics card is present for {label}")
+    _state, job = broker.ledger.engines.get(name, (None, None))
+    if await _holder(broker, job) == "active":  # read before the lock check: nothing is awaited after it
+        raise RestartRefused(f"{label} is in use by job {job}; restart it when that job finishes")
     busy = [d.name for d in cards if broker.lock_for(d.uuid).locked()]
     if busy:
         raise RestartRefused(f"a job is using {', '.join(busy)}; restart {label} when it finishes")
-    _state, job = broker.ledger.engines.get(name, (None, None))
-    if await _holder(broker, job) == "active":
-        raise RestartRefused(f"{label} is in use by job {job}; restart it when that job finishes")
-    # none is locked and nothing was awaited since the check; admission only takes a free card lock and
-    # never queues on one, so no waiter can be ahead of us and each acquire returns at once
-    for d in cards:
-        await broker.lock_for(d.uuid).acquire()
+    # No await between the check and the acquires, so no lock was taken since; each card is checked
+    # again before its acquire (an acquire of a free lock returns without yielding) and only the
+    # locks actually taken are given back, so a refusal or a cancellation never leaves one held.
+    acquired = []
     try:
+        for d in cards:
+            lock = broker.lock_for(d.uuid)
+            if lock.locked():
+                raise RestartRefused(f"a job is using {d.name}; restart {label} when it finishes")
+            await lock.acquire()
+            acquired.append(lock)
         holder = f"restart-{uuid.uuid4().hex[:12]}"
         if resident:
             return await _restart_resident(broker, adapter, name, label, holder)
@@ -120,28 +126,32 @@ async def restart_engine(broker, name: str) -> dict:
     except (EngineError, CtlError) as exc:  # a status read the ctl did not answer
         raise RestartFailed(f"{label}'s engine-ctl did not answer: {exc}") from exc
     finally:
-        for d in cards:
-            broker.lock_for(d.uuid).release()
+        for lock in acquired:
+            lock.release()
         broker.notify_placement_changed()  # jobs that waited behind the restart try again
 
 
 async def _restart_resident(broker, adapter, name: str, label: str, holder: str) -> dict:
     t = broker.t
     st = await adapter.status()
-    if st.get("held"):
-        await _refuse_held(broker, st.get("holder"), label)
+    stored = st.get("holder") if st.get("held") else None
+    if st.get("held") and not stored:
+        raise RestartRefused(f"{label} is held by a holder it does not name, which this controller did "
+                             "not start; restart it where that hold was taken, or wait for it to end")
+    await _refuse_held(broker, stored, label)  # only a finished job of this queue is taken over
+    use = stored or holder  # strata-ctl refuses an unload or load by any holder but the one it holds for
     max_hold_s = int(t.ready_timeout_s + t.hold_margin_s)
     try:
-        await _call(lambda: adapter.unload(holder=holder, reason="restart", max_hold_s=max_hold_s),
+        await _call(lambda: adapter.unload(holder=use, reason="restart", max_hold_s=max_hold_s),
                     adapter.status, label, t.ready_timeout_s, t.poll_s)
     except EngineError as exc:
         raise RestartFailed(f"{label} did not stop: {exc}") from exc
     except RestartRefused:
         raise  # refused before anything changed: the engine is as it was
-    logger.info("gpu engine %s unloaded for a restart (holder %s)", name, holder)
+    logger.info("gpu engine %s unloaded for a restart (holder %s)", name, use)
     broker.ledger.engine(name, "loading")
     try:
-        await _call(lambda: adapter.load(holder=holder), adapter.status, label, t.ready_timeout_s, t.poll_s)
+        await _call(lambda: adapter.load(holder=use), adapter.status, label, t.ready_timeout_s, t.poll_s)
         ready = await adapter.wait_ready(t.ready_timeout_s)
     except (EngineError, RestartRefused) as exc:
         broker.ledger.engine(name, "failed")
