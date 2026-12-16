@@ -32,8 +32,14 @@ class CardReading:
     devices: list[GpuDevice] | None   # None = unknown (see reason)
     sampled_at: float | None          # controller clock
     source: str                       # "local" or the worker name
-    reason: str | None = None         # why devices is None
+    reason: str | None = None         # why devices is None (may carry an age that changes)
     fatal: bool = False               # waiting will not fix it
+    kind: str = ""                    # stable name of the reason, e.g. "stale"; the age is not in it
+
+    @property
+    def wait_key(self) -> str:
+        """Same while the cause is the same, so a waiting job records it once, not every poll."""
+        return f"{self.source}:{self.kind}"
 
 
 class LocalCards:
@@ -63,21 +69,29 @@ class WorkerCards:
         get = getattr(self._cluster, "get_worker", None)
         worker = get(src) if get is not None else None
         if worker is None:
-            return CardReading(None, None, src, f"worker {src} is not a registered cluster worker", fatal=True)
+            return CardReading(None, None, src, f"worker {src} is not a registered cluster worker",
+                               fatal=True, kind="unknown-worker")
         views = device_views(worker, max_age_s=self._max_age_s)
         if views is None:
-            return CardReading(None, None, src, f"worker {src} has not reported its cards yet")
+            return CardReading(None, None, src, f"worker {src} has not reported its cards yet", kind="unreported")
         if not views[0]["fresh"]:
             age = views[0]["age_s"]
             when = f"for {int(age)} s" if age is not None else "yet"
-            return CardReading(None, None, src, f"worker {src} has not reported its cards {when}")
+            return CardReading(None, None, src, f"worker {src} has not reported its cards {when}", kind="stale")
+        measured = [v for v in views if v["used_mb"] is not None and v.get("total_mb")]
+        # A leasable card the worker cannot measure makes the reading unknown (the job
+        # waits): dropping it would let placement refuse a job pinned to it for good.
+        # A card with no lease class (an iGPU, say) is simply left out.
+        leasable = set(getattr(worker, "resources", None) or [])
+        blind = [v["id"] for v in views if v not in measured and v["id"] in leasable]
+        if blind or not measured:
+            what = f"card {', '.join(blind)}" if blind else "any of its cards"
+            return CardReading(None, None, src, f"worker {src} cannot measure {what}", kind="unmeasured")
         devs = [
             GpuDevice(uuid=v.get("uuid") or v["id"], index=int(v.get("index", 0)), name=v.get("name") or v["id"],
                       total_mb=int(v["total_mb"]), used_mb=int(v["used_mb"]))
-            for v in views if v["used_mb"] is not None and v.get("total_mb")
+            for v in measured
         ]
-        if not devs:
-            return CardReading(None, None, src, f"worker {src} reports no card it can measure")
         return CardReading(devs, worker.gpu_devices_sampled_at, src)
 
     def __call__(self):
@@ -90,12 +104,12 @@ def host_label(worker: str | None) -> str:
 
 def cards_for(specs, cluster, max_age_s: float, local_probe):
     """The card source for a broker's engines. All of them must be on one host."""
-    hosts = sorted({s.worker or "" for s in specs})
+    hosts = sorted({(s.worker or "").casefold() for s in specs})
     if len(hosts) > 1:
         raise EngineConfigError(
             "all GPU engines of the queue must run on one host, but they are configured on "
             + " and ".join(host_label(h or None) for h in hosts))
-    host = hosts[0] if hosts else ""
+    host = next((s.worker for s in specs if s.worker), "")  # the name as configured
     return WorkerCards(cluster, host, max_age_s) if host else LocalCards(local_probe)
 
 

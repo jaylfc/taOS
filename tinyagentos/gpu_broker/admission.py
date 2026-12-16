@@ -61,16 +61,17 @@ async def choose_checkpoint(b, job, comfy, dev, checkpoints) -> str:
     raise PlacementRefused(why or "no image model installed in ComfyUI")
 
 
-async def _wait_blocked(b, job_id: str, reason: str, said: str | None, woke) -> str:
-    """Mark the job blocked with *reason* (once per new reason) and wait for a wake or the poll."""
-    if reason != said:
+async def _wait_blocked(b, job_id: str, reading, said: str | None, woke) -> str:
+    """Mark the job blocked with the reading's reason (once per cause) and wait for a wake or the poll."""
+    if reading.wait_key != said:
         await b._status(job_id, "blocked")
-        await b._event(job_id, "blocked", {"reason": reason, "fatal": False, "engine": engine_label(b.image_engine)})
+        await b._event(job_id, "blocked", {"reason": reading.reason, "fatal": False,
+                                           "engine": engine_label(b.image_engine), "source": reading.source})
     try:
         await asyncio.wait_for(woke.wait(), timeout=b.t.blocked_poll_s)
     except asyncio.TimeoutError:
         pass
-    return reason
+    return reading.wait_key
 
 
 async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
@@ -84,7 +85,7 @@ async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
         if reading.devices is None and reading.fatal:
             raise PlacementRefused(reading.reason)
         if reading.devices is None:  # a worker's cards are unknown right now: wait, naming it and the age
-            said = await _wait_blocked(b, job_id, reading.reason, said, woke)
+            said = await _wait_blocked(b, job_id, reading, said, woke)
             continue
         devs = reading.devices
         res, model, checkpoints = await _candidates(b, comfy, job, devs, checkpoints, fetch_checkpoints)

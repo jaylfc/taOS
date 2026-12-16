@@ -31,8 +31,16 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
 - A worker reading older than `gpu_queue_timings.worker_sample_max_age_s` (default 15 s, three
   heartbeats) counts as unknown, never as an empty card. The job waits with status `blocked`
   and a reason such as `worker <name> has not reported its cards for 95 s`. A worker that is
-  not registered with the cluster fails the job at once.
+  not registered with the cluster fails the job at once. A worker that has not sent its cards yet
+  (just after a restart, or an older worker build) also keeps the job waiting, with
+  `worker <name> has not reported its cards yet`; cancel it if that worker will not report.
+- A card the worker cannot measure keeps the job waiting (`worker <name> cannot measure card
+  <id>`) when it is a leasable GPU, so a job pinned to it is never refused for good. A card with
+  no lease class (an integrated GPU, for example) is left out of the reading.
+- `gpu: "<n>"` and placement pins match a worker card by uuid or by its index within its vendor.
+  On a worker with cards from two vendors, pin by uuid: both vendors have a card `0`.
 - Waits that follow an action (the card freeing after an unload, the card returning to its
-  baseline after the image engine stops) only accept a reading taken after that action.
+  baseline after the image engine stops) only accept a reading taken after that action, and the
+  pre-job baseline is read after the unloads too.
 - Each event's VRAM sample records its `source`: `local` or the worker name.
 - How the controller reaches the engine endpoints on the worker is configured by URL as before.

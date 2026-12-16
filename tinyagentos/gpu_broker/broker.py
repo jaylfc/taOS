@@ -218,6 +218,7 @@ class GpuBroker:
             unloaded.append(b)
             renewers[b.name] = asyncio.get_running_loop().create_task(
                 self._renew_loop(b, job_id, hold_s, est.load_s + est.run_s))
+        sw.after = time.time()  # after the unloads: the baseline must not predate them
         if not await self._wait_vram(dev.uuid, need_mb):
             raise JobError(f"card {dev.index} did not free {need_mb} MiB in time")
         await self._event(job_id, "vram_free", {"need_mb": need_mb, "device": dev.uuid})

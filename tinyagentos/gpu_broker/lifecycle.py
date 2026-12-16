@@ -23,6 +23,7 @@ class SwapState:
     comfy_started: bool = False
     baseline_mb: int | None = None
     dev_uuid: str | None = None
+    after: float | None = None  # when the card was cleared for the job: the baseline is read after it
 
 
 async def _used_mb(broker, dev_uuid: str, since: float | None = None) -> int | None:
@@ -35,7 +36,7 @@ async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState) -> None:
     """Record the baseline, start the server, wait until it answers. Raises JobError-compatible RuntimeError."""
     from tinyagentos.gpu_broker.broker import JobError
 
-    sw.dev_uuid, sw.baseline_mb = dev.uuid, await _used_mb(broker, dev.uuid)
+    sw.dev_uuid, sw.baseline_mb = dev.uuid, await _used_mb(broker, dev.uuid, sw.after)
     await broker._event(job_id, "comfy_starting", {"baseline_mb": sw.baseline_mb})
     sw.comfy_started = True  # stop it in the give-back even if the start half-failed
     try:

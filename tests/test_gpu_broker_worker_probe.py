@@ -38,10 +38,15 @@ class FakeWorker:
         self.lag_s = 0.0          # how old the last heartbeat sample is
         self.frozen_at = None     # a sample taken at this instant, not refreshed
         self.frozen_used = None
+        self.resources = []
+        self.unmeasured = False
 
     @property
     def gpu_devices(self):
         used = self.frozen_used if self.frozen_at is not None else self.world.used_mb()
+        if self.unmeasured:
+            return [{"id": "gpu-cuda-0", "uuid": GPU0, "vendor": "nvidia", "index": 0, "name": "card 0",
+                     "total_mb": 24576, "used_mb": None, "free_mb": None, "measured": False}]
         return [{"id": "gpu-cuda-0", "uuid": GPU0, "vendor": "nvidia", "index": 0, "name": "card 0",
                  "total_mb": 24576, "used_mb": used, "free_mb": 24576 - used, "measured": True}]
 
@@ -116,13 +121,16 @@ async def test_image_job_runs_on_the_workers_card_with_no_local_probe(tmp_path, 
     samples = [e["vram"] for e in await qs.events(job_id) if e["vram"]]
     assert samples, "no event carried a VRAM sample"
     assert all(card["source"] == WORKER and card["uuid"] == GPU0 for s in samples for card in s)
+    assert not [c for c in world.calls if c[0] == "probe"], "the local probe was read"
 
 
 @pytest.mark.asyncio
 async def test_stale_worker_sample_blocks_naming_the_worker_never_reads_zero(tmp_path, monkeypatch):
     world = World(loads_to_ready=1)
     worker = FakeWorker(world)
-    worker.lag_s = 95.0
+    # The last heartbeat sample was taken 95.7 s ago and is not refreshed: its
+    # age crosses a whole second during the polls below.
+    worker.frozen_at, worker.frozen_used = time.time() - 95.7, world.used_mb()
     app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(worker), _engines())
     broker = await get_broker(app)
     try:
@@ -134,7 +142,70 @@ async def test_stale_worker_sample_blocks_naming_the_worker_never_reads_zero(tmp
         # nothing was unloaded or started on a reading nobody has
         assert ("strata", "unload") not in world.names()
         assert all(e["vram"] is None for e in await qs.events(job_id))
+        # the age in the reason changes every poll; the job records the cause once
+        await asyncio.sleep(0.4)  # several blocked polls
+        blocked = [e for e in await qs.events(job_id) if e["state"] == "blocked"]
+        assert len(blocked) == 1, [e["detail"] for e in blocked]
+        # the next heartbeat brings a fresh sample: the job runs
+        worker.frozen_at = None
+        job = await _until(qs, job_id, {"done", "failed"})
+        assert job["status"] == "done", job
+    finally:
+        await broker.stop()
+
+
+@pytest.mark.asyncio
+async def test_unregistered_worker_fails_the_job_at_once(tmp_path, monkeypatch):
+    world = World(loads_to_ready=1)
+    app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(), _engines())
+    broker = await get_broker(app)
+    try:
+        job_id = await broker.submit(prompt="a fox", size="512x512", chat_ref=None)
+        job = await _until(qs, job_id, {"failed", "done"})
+    finally:
+        await broker.stop()
+    assert job["status"] == "failed"
+    assert f"worker {WORKER} is not a registered cluster worker" in job["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_leasable_card_the_worker_cannot_measure_waits_not_refused(tmp_path, monkeypatch):
+    world = World(loads_to_ready=1)
+    worker = FakeWorker(world)
+    worker.resources = ["gpu-cuda-0"]
+    worker.unmeasured = True
+    app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(worker), _engines())
+    broker = await get_broker(app)
+    try:
+        job_id = await broker.submit(prompt="a fox", size="512x512", chat_ref=None)
+        job = await _until(qs, job_id, {"blocked", "failed", "done"})
+        assert job["status"] == "blocked", job
+        reasons = [e["detail"]["reason"] for e in await qs.events(job_id) if e["state"] == "blocked"]
+        assert reasons == [f"worker {WORKER} cannot measure card gpu-cuda-0"], reasons
         assert await broker.cancel_job(job_id)
+    finally:
+        await broker.stop()
+
+
+@pytest.mark.asyncio
+async def test_baseline_check_ignores_a_sample_older_than_the_stop(tmp_path, monkeypatch):
+    from tinyagentos.gpu_broker.lifecycle import SwapState, _check_baseline
+
+    world = World(loads_to_ready=1)
+    worker = FakeWorker(world)
+    app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(worker), _engines())
+    broker = await get_broker(app)
+    try:
+        job_id = await broker.submit(prompt="a fox", size="512x512", chat_ref=None)
+        await broker.cancel_job(job_id)
+        # A reading at the baseline, but taken before the engine stopped.
+        worker.frozen_at, worker.frozen_used = time.time() - 1.0, 431
+        sw = SwapState(comfy_started=True, baseline_mb=431, dev_uuid=GPU0)
+        note = await _check_baseline(broker, job_id, sw)
+        assert note is not None and "did not return to baseline" in note
+        worker.frozen_at = None
+        world.strata = "unloaded"
+        assert await _check_baseline(broker, job_id, sw) is None
     finally:
         await broker.stop()
 
