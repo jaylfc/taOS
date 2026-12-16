@@ -97,6 +97,8 @@ entries of kind `containerapp`. The Store UI calls `StoreEngine::install/remove/
 `tst_gpucompute` covers the gpu-compute device, placement, the memory cap, the suggested group and the ComfyUI manifest.
 `tst_appgroups` drives the real CLI against a fake `incus` (tests/fakeincus.sh): manifest rules, install, refusals
 (checksum, key fingerprint, bad manifest), remove keeps data, listings, targets, exit codes. No container is touched.
+`tst_launchdisplay` drives `run` against the fake incus with a stand-in forkproxy per proxy device (tests/fakedevices.py):
+one link per launch, a killed link ends only its own app, a relaunch works, links are removed when nothing of a launch runs.
 
 ## Schema 2: licence, data, update
 
@@ -185,6 +187,30 @@ per-app lock from before its running check until the switch, so a launch cannot 
 
 ## Session socket devices
 
-Each launch gives the group container proxy devices for its own session sockets (`wl-<id>`, `pa-<id>`). The creating session and its runtime dir are recorded in a per-container file under `sessions/` in the data dir. A launch removes a device only if its own session made it and the socket is verifiably missing from that runtime dir; it never touches another session's devices or devices without a record. Every removal is written to the devices log under `logs/`. `taos-appgroups devices prune` lists devices whose socket this caller cannot see; `--force` removes them (owner only).
+Each launch gives the group container proxy devices for its own session sockets: a Wayland link of its own (`wl-<session>-<launch>`, see below) and the session's audio socket (`pa-<session>`, shared by the group's apps). The session start check below also keeps a group-wide `wl-<session>`. The creating session and its runtime dir are recorded in a per-container file under `sessions/` in the data dir. A launch removes a device only if its own session made it and the socket is verifiably missing from that runtime dir; it never touches another session's devices or devices without a record. Every removal is written to the devices log under `logs/`. `taos-appgroups devices prune` lists devices whose socket this caller cannot see; `--force` removes them (owner only).
 
 `taos-appgroups health` is the session-start check: for every app group container it verifies each session socket device's connect socket, removes the ones whose socket is gone (a reboot moved the runtime dir and the stale device would launch the app into a dead socket), and re-applies the live session's Wayland device (and the audio device when the group holds the audio grant and its pulse socket is live) so the group can show a window and play sound. The desktop session runs it at start (`taos-kwin-session` calls it before the shell begins), so a reboot heals the groups without a person doing anything. Every device the engine creates listens under the session directory (`/var/lib/taos/session`), which is the LISTEN path inside each container (every session device is `bind=container`; the host has no such directory), never under the container's `/run` (a proxy listening under `/run` dies with the container's tmpfs, which is how a reboot took a group's Wayland socket). The health check never creates that directory on the host and never touches another group's devices or sockets.
+
+## Not responding: one display link per launch
+
+KWin asks "not responding, Terminate?" when a person closes a window whose app no longer answers its ping
+(`KillPingTimeout`, 5 s by default). On Terminate, `kwin_killer_helper` sends SIGABRT and then SIGKILL to the pid KWin
+holds for the window. That pid comes from the Wayland socket's peer credentials, and for an app in a group the peer is
+the incus `forkproxy` of the proxy device, not the app. A window rule, an environment variable or `wp_security_context_v1`
+cannot change that pid (the security context gives an app id for interface filtering only). When the group shared one
+proxy, one frozen app took every window of the group with it, and the dead proxy refused every relaunch.
+
+So every `run` gets its own Wayland proxy device, `wl-<session hash>-<launch id>`. The app's processes carry the launch
+marker `TAOS_APPGROUPS_LAUNCH=<launch id>` in their environment. While the app runs, `run` checks once a second
+(`TAOS_APPGROUPS_SUPERVISE_MS`) that the launch's forkproxy is still in the host's process table. The check starts when the
+device is added, before the app starts. When the proxy is missing on two checks in a row, KWin's Terminate has landed on it.
+`run` then ends that launch inside the group: SIGKILL to every process with the marker, found through `/proc/*/environ` as
+root in the container, because a frozen or stopped app never acts on SIGTERM. It removes the dead device, logs
+`display link lost` in the devices log, and exits 1 with `"terminated": "display_link_lost"` in its `--json` result. The
+group's other apps keep their own links, and a relaunch gets a fresh one. A process table that cannot be read, or a proxy
+never seen, counts as unknown, and the app is left running.
+
+When a launch ends normally, its device is removed if no process with its marker is left. Otherwise it stays for the
+processes still using it, and a later launch removes it once the supervising `run` is gone (recorded pid and start time)
+and nothing of the launch runs. Per-launch devices belong to the `run` that made them: tools that rebuild a group's
+display link must leave devices with a `launch` record alone.

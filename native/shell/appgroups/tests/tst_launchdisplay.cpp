@@ -88,7 +88,7 @@ class TstLaunchDisplay : public QObject
     {
         auto p = std::make_unique<QProcess>();
         p->setProcessEnvironment(env(extra));
-        p->start(QStringLiteral(APPGROUPS_CLI), {u"run"_s, id, u"--json"_s});
+        p->start(QStringLiteral(APPGROUPS_CLI), {u"--json"_s, u"run"_s, id});
         return p;
     }
     QString appsDir() const { return fakeDir + u"/apps"_s; }
@@ -216,6 +216,20 @@ private slots:
         QVERIFY2(QString::fromUtf8(readAll(dataDir + u"/logs/devices.log"_s)).contains(devA + u" display link lost: "_s), "the event is logged");
         quit(u"testb"_s);
         QVERIFY(b->waitForFinished(10000));
+    }
+
+    // A kill that lands before the watch's first check is still a loss: the proxy was seen when the device was added,
+    // before the app started, so it is never taken for a proxy that was never there (which would leave the app frozen).
+    void aKillBeforeTheFirstCheckStillEndsTheApp()
+    {
+        auto a = launch(u"testa"_s, {{u"TAOS_APPGROUPS_SUPERVISE_MS"_s, u"2000"_s}});
+        QTRY_VERIFY_WITH_TIMEOUT(isRunning(u"testa"_s), 10000);
+        killProxy(proxyOf(running(u"testa"_s).value(u"device"_s).toString()));
+        const bool ended = a->waitForFinished(15000);
+        if (!ended)
+            stop(a);
+        QVERIFY2(ended, "the app is ended even though its proxy died before the first check");
+        QCOMPARE(lastJson(*a).value(u"terminated"_s).toString(), u"display_link_lost"_s);
     }
 
     // After the kill the app starts again at once, on a fresh link (the old one refused every relaunch).

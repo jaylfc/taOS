@@ -3,6 +3,7 @@
 #include "placement.h"
 #include "callbackbroker.h"
 #include "sessiondevices.h"
+#include "launchdisplay.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -2053,12 +2054,25 @@ Result Engine::run(const QString &appId, const QStringList &extra)
             records.remove(k);
             recordsChanged = true;
         }
-    const QString wl = u"wl-"_s + s.hash, pa = u"pa-"_s + s.hash;
+    // One Wayland link per launch (launchdisplay.h): the compositor's kill of a frozen window can only ever reach it.
+    const LaunchIo io{ct, [&](const QStringList &argv, QString *out) {
+        const Proc pr = d->incusRun(QStringList{u"exec"_s, ct, u"--"_s} + argv);
+        *out = pr.out;
+        return pr.ok();
+    }, [&](const QString &dev, QString *e) { return removeDevice(d, ct, dev, e); }};
+    sweepLaunchLinks(io, records, devs, &recordsChanged);
+    QString launchId = newLaunchId();
+    while (hasDevice(c, launchDisplayDevice(s.hash, launchId)))
+        launchId = newLaunchId();
+    const QString wl = launchDisplayDevice(s.hash, launchId), pa = u"pa-"_s + s.hash;
     const QStringList common = {u"proxy"_s, u"bind=container"_s, u"uid=1000"_s, u"gid=1000"_s, u"mode=0700"_s,
                                 u"security.uid=1000"_s, u"security.gid=1000"_s};
-    const auto record = [&](const QString &name, const QString &conn, const QString &listen) {
-        records[name] = QJsonObject{{u"session"_s, s.hash}, {u"runtime"_s, s.runtime}, {u"connect"_s, conn},
-                                    {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+    const auto record = [&](const QString &name, const QString &conn, const QString &listen, const QJsonObject &more = {}) {
+        QJsonObject o{{u"session"_s, s.hash}, {u"runtime"_s, s.runtime}, {u"connect"_s, conn},
+                      {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+        for (auto it = more.begin(); it != more.end(); ++it)
+            o.insert(it.key(), it.value());
+        records[name] = o;
         recordsChanged = true;
     };
     if (!hasDevice(c, wl)) {
@@ -2067,7 +2081,7 @@ Result Engine::run(const QString &appId, const QStringList &extra)
             return Result::fail(ExitRefused, u"the Wayland socket device would listen outside the session dir; refusing"_s);
         if (!addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s.socket, u"listen=unix:"_s + listen}, &err))
             return Result::fail(ExitIncus, u"cannot give the container the Wayland socket: %1"_s.arg(err));
-        record(wl, s.socket, listen);
+        record(wl, s.socket, listen, launchRecordFields(launchId, appId));
     }
     const QString pulse = s.runtime + u"/pulse/native"_s;
     const bool audio = m.grants.audio && QFileInfo::exists(pulse);
@@ -2097,7 +2111,7 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     QStringList a = {u"exec"_s, ct, u"--user"_s, u"1000"_s, u"--group"_s, u"1000"_s, u"--cwd"_s, home,
                      u"--env"_s, u"HOME="_s + home, u"--env"_s, u"XDG_RUNTIME_DIR=/run/user/1000"_s,
                      u"--env"_s, u"WAYLAND_DISPLAY="_s + kSessionDir + u"/"_s + wl, u"--env"_s, u"XDG_SESSION_TYPE=wayland"_s,
-                     u"--env"_s, u"LANG=C.UTF-8"_s, u"--env"_s, u"XDG_CURRENT_DESKTOP=taOS"_s,
+                     u"--env"_s, QLatin1String(kLaunchEnv) + u"="_s + launchId, u"--env"_s, u"LANG=C.UTF-8"_s, u"--env"_s, u"XDG_CURRENT_DESKTOP=taOS"_s,
                      u"--env"_s, u"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"_s};
     if (audio)
         a << u"--env"_s << u"PULSE_SERVER=unix:"_s + kSessionDir + u"/"_s + pa;
@@ -2122,17 +2136,54 @@ Result Engine::run(const QString &appId, const QStringList &extra)
         a << u"--env"_s << it.key() + u"="_s + it.value().toString();
     a << u"--"_s << m.launchArgv << extra;
     lock.reset();
+    // The proxy is up once its device is added: seen here, before the app starts, so a kill that lands before the first
+    // check is still a loss and never mistaken for a proxy that was never there.
+    ProxyWatch watch(sessionDir() + u"/"_s + wl);
+    QElapsedTimer t;
+    t.start();
+    watch.poll(0);
     QProcess p;
     p.setProcessEnvironment(d->penv);
     p.setProcessChannelMode(QProcess::ForwardedChannels);
     p.start(d->incus, a);
     if (!p.waitForStarted(5000))
         return Result::fail(ExitIncus, u"cannot start incus"_s);
-    p.waitForFinished(-1);
+    // Watch this launch's proxy while the app runs. Gone (the compositor's Terminate for a frozen window lands on it):
+    // end exactly this launch inside the group; every other app of the group keeps its own link.
+    bool lost = false;
+    while (p.state() != QProcess::NotRunning && !p.waitForFinished(superviseIntervalMs()))
+        if (p.state() != QProcess::NotRunning && watch.poll(t.elapsed()) == ProxyWatch::Lost) {
+            lost = true;
+            break;
+        }
+    int killed = 0;
+    if (lost) {
+        logDeviceEvent(ct, wl, u"display link lost"_s, u"its proxy (pid %1) ended while %2 ran (the desktop's Terminate for a window that stopped responding); ending this launch inside the group"_s.arg(watch.lastPid()).arg(m.name));
+        killed = terminateLaunch(io, launchId);
+        if (!p.waitForFinished(10000)) {
+            p.kill();
+            p.waitForFinished(2000);
+        }
+    }
+    if (DeviceLock rl(ct); rl.held && releaseLaunchLink(io, wl, launchId, lost)) {
+        QJsonObject now = readSessionRecords(ct);
+        now.remove(wl);
+        QString rerr;
+        if (!writeSessionRecords(ct, now, &rerr))
+            logDeviceEvent(ct, wl, u"not recorded"_s, u"could not drop the record of the removed device: "_s + rerr);
+    } else if (!rl.held) {
+        logDeviceEvent(ct, wl, u"kept"_s, u"another taos-appgroups held the group's devices; a later launch removes it"_s);
+    }
     Result r;
     r.data[u"exit_code"_s] = p.exitCode();
     r.data[u"id"_s] = appId;
-    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+    if (lost) {
+        r.ok = false;
+        r.exit = ExitFailed;
+        r.data[u"terminated"_s] = u"display_link_lost"_s;
+        r.data[u"killed"_s] = killed;
+        r.error = u"%1 stopped responding and was ended inside its group (the desktop's Terminate); the group's other apps keep running"_s.arg(m.name);
+    } else if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
         r.ok = false;
         r.exit = p.exitCode() > 0 && p.exitCode() < 256 ? ExitFailed : ExitFailed;
         r.error = u"%1 exited with code %2"_s.arg(m.name).arg(p.exitCode());
