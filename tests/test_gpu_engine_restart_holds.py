@@ -120,3 +120,23 @@ async def test_a_cancelled_restart_leaves_no_card_lock_held(tmp_path, monkeypatc
         pass
     taken.release()
     assert not any(lock.locked() for lock in broker._locks.values())
+
+
+@pytest.mark.asyncio
+async def test_a_restart_cancelled_while_it_holds_the_card_gives_the_card_back(tmp_path, monkeypatch):
+    app, broker, w = await _restart_rig(tmp_path, monkeypatch)
+    card = probe_for("one_nvidia")()[0]
+    inside = asyncio.Event()
+
+    async def stuck_status():  # the ctl's first answer after the card is taken never comes
+        inside.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(broker.adapters["chat"], "status", stuck_status)
+    task = asyncio.create_task(restart_engine(broker, "chat"))
+    await asyncio.wait_for(inside.wait(), 5)
+    assert broker.lock_for(card.uuid).locked()  # the restart holds the card now
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not broker.lock_for(card.uuid).locked()
+    assert _ctl_calls(w) == []
