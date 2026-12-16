@@ -29,7 +29,7 @@ def _suite():
 
 
 def _check_suite(suite: str) -> None:
-    if suite not in SEAL_SUITES:
+    if not isinstance(suite, str) or suite not in SEAL_SUITES:
         raise refuse("unknown_suite", f"unknown sealing suite {suite!r}")
 
 

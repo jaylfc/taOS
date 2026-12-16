@@ -94,20 +94,24 @@ class DeviceRow:
 _OS = frozenset({"os"})
 _HW = frozenset({"hw"})
 
-# Compiled per-device-kind table.
-# desktop/laptop/server/kiosk: ML-DSA required (D15 recommendation (a);
-#   fail-closed choice while D15 is open).
-# phone: P-256 in the secure chip (F3 (a)); ML-DSA joins later by rotation.
+_DESKTOP_ROW = DeviceRow("ed25519", _OS, "required", "required", True)
+
+# Compiled per-device-kind table. Each kind lists the shapes it may take; a
+# key set must fit one of them exactly.
+# desktop/laptop/server/kiosk: Ed25519 plus ML-DSA, both required (the
+#   fail-closed choice; relaxing it is a one-row change).
+# phone: a native app keeps P-256 in the secure chip, ML-DSA joins later by
+#   rotation; a phone on a Linux base holds keys like a desktop.
 # watch: P-256 in the secure chip; no ML-DSA.
 # web: engine device list only (custody page), never the account roster.
 DEVICE_TABLE: Final = MappingProxyType({
-    "desktop": DeviceRow("ed25519", _OS, "required", "required", True),
-    "laptop": DeviceRow("ed25519", _OS, "required", "required", True),
-    "server": DeviceRow("ed25519", _OS, "required", "required", True),
-    "kiosk": DeviceRow("ed25519", _OS, "required", "required", True),
-    "phone": DeviceRow("ecdsa-p256-sha256", _HW, "allowed", "required", True),
-    "watch": DeviceRow("ecdsa-p256-sha256", _HW, "absent", "required", True),
-    "web": DeviceRow("ecdsa-p256-sha256", frozenset({"page"}), "absent", "allowed", False),
+    "desktop": (_DESKTOP_ROW,),
+    "laptop": (_DESKTOP_ROW,),
+    "server": (_DESKTOP_ROW,),
+    "kiosk": (_DESKTOP_ROW,),
+    "phone": (DeviceRow("ecdsa-p256-sha256", _HW, "allowed", "required", True), _DESKTOP_ROW),
+    "watch": (DeviceRow("ecdsa-p256-sha256", _HW, "absent", "required", True),),
+    "web": (DeviceRow("ecdsa-p256-sha256", frozenset({"page"}), "absent", "allowed", False),),
 })
 
 # Limits.

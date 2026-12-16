@@ -125,6 +125,7 @@ endorsements.
 |---|---|---|---|---|
 | desktop, laptop, server, kiosk | `ed25519`, `os` | required | required | account roster |
 | phone | `ecdsa-p256-sha256`, `hw` | allowed (added later by rotation) | required | account roster |
+| phone on a Linux base | `ed25519`, `os` | required | required | account roster (same row as a desktop) |
 | watch | `ecdsa-p256-sha256`, `hw` | absent | required | account roster |
 | web | `ecdsa-p256-sha256`, `page` | absent | allowed | a streaming engine's own device list ONLY |
 
@@ -195,7 +196,8 @@ in the JavaScript and Rust clients.
 - per-algorithm keys, kids and signatures;
 - negative encodings with stable error codes;
 - TCJ2 accept and refuse sets;
-- four roster key sets and one engine-list key set, with their `ksid`;
+- five roster key sets (including both phone shapes) and one engine-list key set, with their `ksid`;
+- X-Wing key negatives (wrong length, invalid ML-KEM key, a bare X25519 key);
 - frame separation by kind;
 - a five-entry roster log (marker, two endorsements, a rotation, a removal) and
   the side statements;

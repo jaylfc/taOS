@@ -63,7 +63,8 @@ def _signers():
     b = cs.Signer("phone", [("hw", p256("b.p"))], kem_pub=("os", kem("b.kem").public_raw))
     c = cs.Signer("laptop", [("os", ed("c.ed")), ("os", ml("c.ml"))], kem_pub=("os", kem("c.kem").public_raw))
     w = cs.Signer("web", [("page", p256("w.p"))])
-    return {"A": a, "A2": a2, "B": b, "C": c, "W": w}
+    lp = cs.Signer("phone", [("os", ed("lp.ed")), ("os", ml("lp.ml"))], kem_pub=("os", kem("lp.kem").public_raw))
+    return {"A": a, "A2": a2, "B": b, "C": c, "W": w, "LP": lp}
 
 
 def _alg_section():
@@ -112,11 +113,18 @@ def _negatives(e, p, m, msg, r, s):
         ("ml-dsa-65 non-empty context", "ml-dsa-65", mpub, m.sign(msg, b"ctx"), ["bad_signature"]),
         ("unknown alg", "slh-dsa-128s", epub, esig, ["unknown_alg"]),
     ]
+    kem_pub = kem("alg.kem").public_raw
+    bad_mlkem = b"\xff\xff" + kem_pub[2:]
+    kem_neg = [{"case": "xwing-d06 wrong length", "alg": "xwing-d06", "pub_hex": kem_pub[:-1].hex(), "expect": ["bad_length"]},
+               {"case": "xwing-d06 invalid ML-KEM key (coefficient >= q)", "alg": "xwing-d06",
+                "pub_hex": bad_mlkem.hex(), "expect": ["bad_key"]},
+               {"case": "bare x25519 key under the hybrid suite", "alg": "xwing-d06", "pub_hex": kem_pub[-32:].hex(),
+                "expect": ["bad_length"]}]
     high = psig[:32] + (N - s).to_bytes(32, "big")
     accept = [{"case": "p256 high-S or low-S counterpart accepted", "alg": "ecdsa-p256-sha256",
                "pub_hex": ppub.hex(), "sig_hex": high.hex(), "msg_hex": msg.hex()}]
     return ([{"case": c, "alg": a, "pub_hex": pk.hex(), "sig_hex": sg.hex(), "msg_hex": msg.hex(), "expect": x}
-             for c, a, pk, sg, x in neg], accept)
+             for c, a, pk, sg, x in neg], accept, kem_neg)
 
 
 TCJ2_ACCEPT = [b'{"a":1,"b":[1,"x",{"c":"d"}],"z":-5}', b'{"m":-9007199254740991,"n":9007199254740991}',
@@ -186,9 +194,9 @@ def _log(s):
 def build() -> dict:
     s = _signers()
     algs, keys = _alg_section()
-    negative, accept = _negatives(*keys)
+    negative, accept, kem_negative = _negatives(*keys)
     log, statements, endorse_b = _log(s)
-    kinds = {"A": "desktop", "A2": "desktop", "B": "phone", "C": "laptop", "W": "web"}
+    kinds = {"A": "desktop", "A2": "desktop", "B": "phone", "C": "laptop", "W": "web", "LP": "phone"}
     key_sets = [{"name": n, "device_kind": kinds[n], "roster": n != "W", "key_set": sg.key_set.obj,
                  "tcj2_hex": sg.key_set.bytes.hex(), "ksid": sg.ksid} for n, sg in s.items()]
     payload = b'{"kind":"x"}'
@@ -212,7 +220,7 @@ def build() -> dict:
                  "seal_suite": cs.SEAL_SUITE, "doc": "docs/specs/cryptosuite-v2.md",
                  "randomised": "ml-dsa-65 sig values and hpke sealed are verify-only / open-only",
                  "not_included": "v1 to v2 upgrade statement (vector 8): owed with the v1 decision"},
-        "algs": algs, "negative": negative, "accept": accept,
+        "algs": algs, "negative": negative, "accept": accept, "kem_negative": kem_negative,
         "tcj2": {"accept_hex": [x.hex() for x in TCJ2_ACCEPT],
                  "refuse": [{"hex": x.hex(), "expect": c} for x, c in TCJ2_REFUSE]},
         "key_sets": key_sets, "frame": frame, "log": log, "statements": statements, "macs": macs, "hpke": hpke,

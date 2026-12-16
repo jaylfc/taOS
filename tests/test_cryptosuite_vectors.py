@@ -61,6 +61,10 @@ def test_alg_vectors():
             _algs().verify_raw(n["alg"], bytes.fromhex(n["pub_hex"]), bytes.fromhex(n["sig_hex"]),
                                bytes.fromhex(n["msg_hex"]))
         assert e.value.code in n["expect"], (n["case"], e.value.code)
+    for n in v["kem_negative"]:
+        with pytest.raises(m.CryptosuiteError) as e:
+            m.key_entry(n["alg"], "os", bytes.fromhex(n["pub_hex"]))
+        assert e.value.code in n["expect"], n["case"]
     for n in v["accept"]:
         _algs().verify_raw(n["alg"], bytes.fromhex(n["pub_hex"]), bytes.fromhex(n["sig_hex"]),
                            bytes.fromhex(n["msg_hex"]))

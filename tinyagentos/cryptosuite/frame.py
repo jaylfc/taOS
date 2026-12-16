@@ -23,7 +23,7 @@ from .algs import spec as alg_spec
 from .algs import verify_raw
 from .errors import refuse
 from .keyset import KeySet, key_entry
-from .policy import check_device_policy, check_rotation, check_signer_rights, device_row
+from .policy import check_device_policy, check_rotation, check_signer_rights, is_roster_kind
 from .registry import (
     FORMAT_V,
     KINDS,
@@ -95,7 +95,7 @@ class Signer:
         entries.sort(key=lambda e: (e["use"], e["alg"]))
         self.key_set = KeySet.parse({"keys": entries, "v": FORMAT_V})
         self.device_kind = device_kind
-        check_device_policy(self.key_set, device_kind, roster=device_row(device_kind).roster)
+        check_device_policy(self.key_set, device_kind, roster=is_roster_kind(device_kind))
 
     @property
     def ksid(self) -> str:

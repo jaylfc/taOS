@@ -26,6 +26,9 @@ def _key(s: int) -> bytes:
 
 
 def _mac(s: int, purpose: bytes, fields: dict) -> str:
+    for k, v in fields.items():
+        if not (type(v) is int if k == "gen" else isinstance(v, str) and v):
+            raise refuse("shape", f"MAC field {k!r} has the wrong type")
     h = hmac.HMAC(_key(s), hashes.SHA256())
     h.update(MAC_PREFIX + b"\x00" + purpose + b"\x00" + tcj2_encode(dict(fields, v=FORMAT_V)))
     return b64u_encode(h.finalize())

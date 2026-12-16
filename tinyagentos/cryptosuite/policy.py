@@ -6,24 +6,38 @@
 """
 from __future__ import annotations
 
-from .errors import refuse
+from .errors import CryptosuiteError, refuse
 from .keyset import KeySet
 from .registry import ALGS, CLASSICAL_SIG_ALGS, DEVICE_TABLE, KINDS
 
 
-def device_row(device_kind: str):
-    row = DEVICE_TABLE.get(device_kind)
-    if row is None:
+def device_rows(device_kind) -> tuple:
+    rows = DEVICE_TABLE.get(device_kind) if isinstance(device_kind, str) else None
+    if rows is None:
         raise refuse("policy_refused", f"unknown device kind {device_kind!r}")
-    return row
+    return rows
+
+
+def is_roster_kind(device_kind) -> bool:
+    return device_rows(device_kind)[0].roster
 
 
 def check_device_policy(ks: KeySet, device_kind: str, roster: bool = True) -> None:
-    """Refuse a key set that does not fit the compiled row for its kind.
+    """Refuse a key set that does not fit one compiled row for its kind.
 
     `roster=True` is the account roster; `roster=False` is a streaming
     engine's own device list, the only place a `web`/`page` set may live."""
-    row = device_row(device_kind)
+    first = None
+    for row in device_rows(device_kind):
+        try:
+            _check_row(ks, device_kind, row, roster)
+            return
+        except CryptosuiteError as exc:
+            first = first or exc
+    raise first
+
+
+def _check_row(ks: KeySet, device_kind: str, row, roster: bool) -> None:
     if row.roster != roster:
         where = "the account roster" if roster else "an engine device list"
         raise refuse("policy_refused", f"device kind {device_kind!r} is not allowed in {where}")
@@ -47,13 +61,13 @@ def check_device_policy(ks: KeySet, device_kind: str, roster: bool = True) -> No
 
 
 def check_signer_rights(kind: str, ks: KeySet, device_kind: str, roster: bool | None = None) -> None:
-    """Refuse a signature kind the signer may not make (table 2.5)."""
-    spec = KINDS.get(kind)
+    """Refuse a signature kind the signer may not make (compiled kind table)."""
+    spec = KINDS.get(kind) if isinstance(kind, str) else None
     if spec is None:
         raise refuse("unknown_kind", f"unknown signature kind {kind!r}")
-    row = device_row(device_kind)
-    check_device_policy(ks, device_kind, roster=row.roster if roster is None else roster)
-    is_page = not row.roster
+    kind_roster = is_roster_kind(device_kind)
+    check_device_policy(ks, device_kind, roster=kind_roster if roster is None else roster)
+    is_page = not kind_roster
     if is_page and not spec.page_may_sign:
         raise refuse("policy_refused", f"a page-held key may not sign {kind}")
     if spec.signer_kinds is not None and device_kind not in spec.signer_kinds:

@@ -391,7 +391,7 @@ def test_compiled_tables_are_read_only():
         with pytest.raises(TypeError):
             table["x"] = None
     with pytest.raises(AttributeError):
-        m.DEVICE_TABLE["desktop"].mldsa = "absent"
+        m.DEVICE_TABLE["desktop"][0].mldsa = "absent"
 
 
 def test_version_range_and_seal_size_limit():
@@ -404,3 +404,72 @@ def test_version_range_and_seal_size_limit():
         m.open_sealed(m.SEAL_SUITE, kem, huge, "test.purpose", b"")
     assert _code(e) == "too_large"
     assert m.mac_equal("abc", "abc") and not m.mac_equal("abc", None) and not m.mac_equal("é", "é")
+
+
+def test_phone_takes_either_compiled_shape():
+    """A native phone app holds P-256 in the secure chip; a phone on a Linux
+    base holds keys like a desktop. Nothing else is a phone."""
+    m = cs()
+    from cryptosuite_testkeys import ed_key, mldsa_key, p256_key
+
+    native = m.Signer("phone", [("hw", p256_key("ph"))], kem_pub=("os", kem_key("phk").public_raw))
+    linux = m.Signer("phone", [("os", ed_key("lph")), ("os", mldsa_key("lpm"))], kem_pub=("os", kem_key("lpk").public_raw))
+    for s in (native, linux):
+        m.check_device_policy(s.key_set, "phone")
+    with pytest.raises(m.CryptosuiteError) as e:
+        m.Signer("phone", [("os", ed_key("lph"))], kem_pub=("os", kem_key("lpk").public_raw))  # no ML-DSA
+    assert _code(e) == "policy_refused"
+    with pytest.raises(m.CryptosuiteError):
+        m.Signer("phone", [("os", p256_key("ph"))], kem_pub=("os", kem_key("phk").public_raw))  # P-256 not in hw
+
+
+WRONG = [[], {}, 7, None, True, 1.5]
+
+
+def test_wrong_types_raise_only_coded_errors():
+    """Every public entry point refuses wrong-typed input with a coded
+    CryptosuiteError, never a bare TypeError or KeyError."""
+    m = cs()
+    d = desktop_signer()
+    good_entry = d.key_set.obj["keys"][1]
+    env = d.sign_framed("payload.sign", base_obj(d, "payload.sign"))
+    calls = []
+    for w in WRONG:
+        calls += [
+            lambda w=w: m.KeySet.parse(w),
+            lambda w=w: m.KeySet.parse({"keys": w, "v": 2}),
+            lambda w=w: m.KeySet.parse({"keys": [dict(good_entry, custody=w)], "v": 2}),
+            lambda w=w: m.KeySet.parse({"keys": [dict(good_entry, alg=w)], "v": 2}),
+            lambda w=w: m.KeySet.parse({"keys": [dict(good_entry, pub=w)], "v": 2}),
+            lambda w=w: m.KeySet.parse({"keys": [good_entry], "v": w}),
+            lambda w=w: m.check_statement({"kind": w}),
+            lambda w=w: m.check_statement(dict(base_obj(d, "payload.sign"), ts=[w])),
+            lambda w=w: m.check_chain(None, m.tcj2_encode({"kind": w} if not isinstance(w, (bool, type(None))) else {"kind": []})),
+            lambda w=w: m.verify_framed("payload.sign", w, d.key_set, "desktop"),
+            lambda w=w: m.verify_framed("payload.sign", {"signed": w, "sigs": env["sigs"]}, d.key_set, "desktop"),
+            lambda w=w: m.verify_framed("payload.sign", {"signed": env["signed"], "sigs": w}, d.key_set, "desktop"),
+            lambda w=w: m.verify_framed("payload.sign", {"signed": env["signed"], "sigs": [w]}, d.key_set, "desktop"),
+            lambda w=w: m.verify_framed(w, env, d.key_set, "desktop"),
+            lambda w=w: m.verify_framed("payload.sign", env, d.key_set, w),
+            lambda w=w: m.verify_possession(w),
+            lambda w=w: m.check_device_policy(d.key_set, w),
+            lambda w=w: m.b64u_decode(w),
+            lambda w=w: m.tcj2_decode(w),
+            lambda w=w: m.hpke_info(w, b""),
+            lambda w=w: m.seal(m.SEAL_SUITE, w, b"x", "p", b""),
+            lambda w=w: m.seal(w, kem_key().public_raw, b"x", "p", b""),
+            lambda w=w: m.open_sealed(m.SEAL_SUITE, kem_key(), w, "p", b""),
+            lambda w=w: m.key_mac([w], "a", "d", "phone", "i", "k"),
+            lambda w=w: m.key_mac(1, "a", [w], "phone", "i", "k"),
+            lambda w=w: m.key_entry(w, "os", b"\x00" * 32),
+            lambda w=w: m.key_entry("ed25519", w, b"\x00" * 32),
+        ]
+    for i, call in enumerate(calls):
+        try:
+            call()
+        except m.CryptosuiteError:
+            continue
+        except Exception as exc:  # noqa: BLE001
+            pytest.fail(f"call {i} raised {type(exc).__name__}: {exc}")
+        else:
+            pytest.fail(f"call {i} accepted wrong-typed input")

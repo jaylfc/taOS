@@ -32,7 +32,7 @@ _ENTRY_FIELDS = frozenset({"alg", "custody", "kid", "pub", "use"})
 def key_entry(alg: str, custody: str, raw_pub: bytes) -> dict:
     """Build a checked key entry from a raw public key."""
     s = spec(alg)
-    if custody not in CUSTODIES:
+    if not isinstance(custody, str) or custody not in CUSTODIES:
         raise refuse("keyset_invalid", f"unknown custody {custody!r}")
     load_pub(alg, raw_pub)
     return {"alg": alg, "custody": custody, "kid": kid_for(alg, raw_pub),
@@ -83,7 +83,7 @@ class KeySet:
             s = spec(e["alg"])
             if e["use"] != s.use:
                 raise refuse("keyset_invalid", f"{e['alg']} has use {s.use}")
-            if e["custody"] not in CUSTODIES:
+            if not isinstance(e["custody"], str) or e["custody"] not in CUSTODIES:
                 raise refuse("keyset_invalid", f"unknown custody {e['custody']!r}")
             pub = b64u_decode(e["pub"])
             load_pub(e["alg"], pub)

@@ -44,7 +44,7 @@ _HASHES = frozenset({"prev", "possess_hash", "req_hash"})
 
 
 def signer_field(kind: str) -> str:
-    return SIGNER_FIELD.get(kind, "by_ksid")
+    return SIGNER_FIELD.get(kind, "by_ksid") if isinstance(kind, str) else "by_ksid"
 
 
 def entry_hash(entry_bytes: bytes) -> str:
@@ -85,7 +85,9 @@ def check_statement(obj: dict) -> None:
     """Exact field set, field types and the shape rules for a 2.6 statement.
 
     Kinds without a fixed shape need the common fields and may add their own."""
-    kind = obj.get("kind")
+    if not isinstance(obj, dict) or not isinstance(obj.get("kind"), str):
+        raise refuse("shape", "a statement is an object with a string kind")
+    kind = obj["kind"]
     shape = SHAPES.get(kind)
     keys = set(obj)
     if shape is None:
@@ -131,6 +133,8 @@ def check_chain(pin, entry_bytes: bytes):
     a stale prev."""
     obj = tcj2_decode(entry_bytes)
     kind = obj.get("kind")
+    if not isinstance(kind, str):
+        raise refuse("not_log_entry", "an entry has a string kind")
     if kind in MARKER_KINDS:
         _check_marker(obj)
     elif kind in CHAINED:
