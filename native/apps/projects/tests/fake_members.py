@@ -38,9 +38,9 @@ def seed():
                 dict(canonical_id="ag-1b2c3d", handle="hognek", display_name=None, status="suspended",
                      origin="deployed", framework="hermes", user_id="usr_1"),
             ],
-            invites={"inv-seed000001": dict(invite_id="inv-seed000001", project_id="prj-taos", scopes='["project_tasks"]',
+            invites={"510204": dict(invite_id="510204", project_id="prj-taos", scopes='["project_tasks"]',
                                             status="pending", expires_ts=now + 1800, redeemed_by=None, kind="agent"),
-                     "inv-used000002": dict(invite_id="inv-used000002", project_id="prj-taos", scopes='["project_tasks"]',
+                     "510205": dict(invite_id="510205", project_id="prj-taos", scopes='["project_tasks"]',
                                             status="redeemed", expires_ts=now + 600, redeemed_by="taos-claude", kind="agent")},
         )
 
@@ -123,8 +123,8 @@ def handle(h, verb, project, rest, body, fixture_admin):
             if kind == "cloud_agent" and not M["relay"]:
                 return h.send_json({"error": CLOUD_REFUSAL}, 400)
             M["seq"] += 1
-            iid = "inv-%08x%04d" % (0xa11ce, M["seq"])
-            pin = "%06d" % (482913 + M["seq"])
+            iid = "%06d" % (314000 + M["seq"])   # invite_store: a 6-digit id and a 4-digit PIN
+            pin = "%04d" % (7300 + M["seq"])
             rec = dict(invite_id=iid, project_id=pid, scopes=json.dumps(body.get("scopes", [])), status="pending",
                        expires_ts=time.time() + (ttl or 3600), redeemed_by=None, kind=kind)
             M["invites"][iid] = rec

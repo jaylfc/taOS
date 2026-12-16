@@ -185,7 +185,7 @@ class H(fc.H):
         if path.startswith("/api/projects"):
             return self.projects("GET", path, q)
         if path == "/auth/me" and not self.headers.get("Authorization", "").startswith("Bearer "):
-            me = fc.fx("auth_me.json")
+            me = json.loads(fc.fx("auth_me.json"))
             me["user"]["is_admin"] = fake_members.me_admin(me["user"]["is_admin"])
             return self.send_json(me)
         if path == "/api/agents/registry":
@@ -262,7 +262,7 @@ class H(fc.H):
             project["user_id"] = fake_members.owner_of(project)
             return self.send_json(project)
         if rest[0] in ("members", "invites"):
-            return fake_members.handle(self, verb, project, rest, body, fc.fx("auth_me.json")["user"]["is_admin"])
+            return fake_members.handle(self, verb, project, rest, body, json.loads(fc.fx("auth_me.json"))["user"]["is_admin"])
         if rest == ["events"]:
             return self.events(pid)
         if rest == ["activity"]:

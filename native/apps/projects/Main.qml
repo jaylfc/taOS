@@ -32,10 +32,10 @@ TaosWindow {
         windowActive: win.active
     }
 
-    Component.onCompleted: board.applyArguments(Taos.arguments)
+    Component.onCompleted: { board.applyArguments(Taos.arguments); takePanelFlag(Taos.arguments) }
     Connections {
         target: Taos
-        function onActivated(args) { board.applyArguments(args) }
+        function onActivated(args) { board.applyArguments(args); win.takePanelFlag(args) }
     }
 
     SignInForm { anchors.fill: parent; visible: !win.signedIn; appName: qsTr("Projects") }
@@ -46,7 +46,7 @@ TaosWindow {
         anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
         active: win.signedIn && !win.narrow
         visible: active
-        sourceComponent: DesktopLayout { engine: board; mid: win.mid }
+        sourceComponent: DesktopLayout { engine: board; mid: win.mid; onMembersRequested: members.open() }
     }
     Loader {
         id: phone
@@ -54,7 +54,34 @@ TaosWindow {
         anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
         active: win.signedIn && win.narrow
         visible: active
-        sourceComponent: PhoneLayout { engine: board }
+        sourceComponent: PhoneLayout { engine: board; onMembersRequested: members.open() }
+    }
+
+    // The project's members and agent invites: a dialog, or a sheet on a phone. `--members` opens it and
+    // `--invite` opens it on "Invite an agent", once the board is up.
+    MembersPanel {
+        id: members
+        parent: C.Overlay.overlay
+        sheet: win.narrow
+        projectId: board.myWork ? "" : board.selectedProjectId
+        projectName: board.selectedProjectName
+    }
+    property string startPanel: ""
+    function takePanelFlag(args) {
+        if (args.indexOf("--invite") >= 0) startPanel = "invite"
+        else if (args.indexOf("--members") >= 0) startPanel = "list"
+        panelTimer.restart()
+    }
+    Timer {
+        id: panelTimer
+        interval: 700
+        onTriggered: {
+            if (win.startPanel === "" || members.projectId === "") return
+            if (board.state !== "ready") { restart(); return }
+            members.open()
+            if (win.startPanel === "invite") members.view = "invite"
+            win.startPanel = ""
+        }
     }
 
     // a move or refusal is spoken for the screen reader

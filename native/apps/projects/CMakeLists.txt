@@ -14,7 +14,7 @@ set_tests_properties(apps_tst_projects_logic PROPERTIES TIMEOUT 120)
 
 # The engine, its models and the read cache, linked into the app and into the tests.
 add_library(taos_projects_engine OBJECT src/boardmodels.cpp src/boardmodels.h src/boardcache.cpp src/boardcache.h
-            src/boardengine.cpp src/boardengine.h)
+            src/boardengine.cpp src/boardengine.h src/membersengine.cpp src/membersengine.h)
 target_include_directories(taos_projects_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(taos_projects_engine PUBLIC taos_projects_logic taosqt Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taos_projects_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -31,7 +31,8 @@ set_tests_properties(apps_tst_projects_engine PROPERTIES TIMEOUT 300)
 
 # ---- the app -------------------------------------------------------------------------------------
 set(PROJECTS_QML Main.qml DesktopLayout.qml PhoneLayout.qml Sidebar.qml Toolbar.qml FilterPanel.qml Board.qml Lanes.qml
-    BoardTile.qml AttentionStrip.qml StateCard.qml CardInspector.qml NewCard.qml JumpPalette.qml TrayPanel.qml)
+    BoardTile.qml AttentionStrip.qml StateCard.qml CardInspector.qml NewCard.qml JumpPalette.qml TrayPanel.qml
+    MembersPanel.qml MembersList.qml InviteForm.qml InviteResult.qml)
 taos_add_native_app(
   APP_ID my.taos.projects
   DISPLAY_NAME "Projects"

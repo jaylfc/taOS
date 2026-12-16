@@ -44,6 +44,10 @@ QQuickItem *withText(QQuickWindow *w, const QString &text)
         return i->isVisible() && i->property("text").toString().contains(text);
     });
 }
+QQuickItem *withTextIn(QQuickItem *root, const QString &text)
+{
+    return findItem(root, [&](QQuickItem *i) { return i->isVisible() && i->property("text").toString().contains(text); });
+}
 QPoint centre(QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); }
 void clickItem(QQuickWindow *w, QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, centre(i)); }
 } // namespace
@@ -79,6 +83,15 @@ class TstProjectsMembers : public QObject
         QTest::qWait(350);   // let the sheet finish its motion
         QDir().mkpath(dir);
         w->grabWindow().save(dir + u'/' + name + u"-%1x%2.png"_s.arg(w->width()).arg(w->height()));
+    }
+    // what the panel's engine thinks, for a failure message
+    QByteArray diag(QQuickWindow *w)
+    {
+        QObject *m = w->findChild<QObject *>(u"membersEngine"_s);
+        if (!m)
+            return "no members engine";
+        return u"state=%1 error=%2 canManage=%3 members=%4 project=%5"_s.arg(m->property("state").toString(), m->property("errorText").toString())
+            .arg(m->property("canManage").toBool()).arg(m->property("members").toList().size()).arg(m->property("projectId").toString()).toUtf8();
     }
     QQuickWindow *openPanel(int width, int height)
     {
@@ -137,14 +150,14 @@ private Q_SLOTS:
         QVERIFY2(w, "the Members button did not open the Members panel");
         // members: the registry gives the name, handle and status; an agent it does not know is "unknown", not active
         QQuickItem *dev = nullptr;
-        QVERIFY(waitFor([&] { dev = shown(w, u"member-ag-7f3a21"_s); return dev != nullptr; }));
+        QVERIFY2(waitFor([&] { dev = shown(w, u"member-ag-7f3a21"_s); return dev != nullptr; }), diag(w).constData());
         QCOMPARE(dev->property("title").toString(), u"taOS dev"_s);
         QVERIFY2(dev->property("subtitle").toString().contains(u"@taos-dev"_s), qPrintable(dev->property("subtitle").toString()));
         QVERIFY(withText(w, u"Status unknown"_s));
         shot(w, u"members-list"_s);
 
-        QQuickItem *invite = shown(w, u"inviteAgentButton"_s);
-        QVERIFY(invite);
+        QQuickItem *invite = nullptr;
+        QVERIFY(waitFor([&] { invite = shown(w, u"inviteAgentButton"_s); return invite != nullptr; }));
         clickItem(w, invite);
         QQuickItem *label = nullptr;
         QVERIFY(waitFor([&] { label = shown(w, u"inviteLabel"_s); return label != nullptr; }));
@@ -157,9 +170,9 @@ private Q_SLOTS:
         QQuickItem *link = nullptr, *pin = nullptr;
         QVERIFY(waitFor([&] { link = shown(w, u"inviteLink"_s); pin = shown(w, u"invitePin"_s); return link && pin; }));
         const QString base = m_fake->url().toString(QUrl::StripTrailingSlash);
-        QVERIFY2(link->property("text").toString().startsWith(base + u"/i/inv-"_s), qPrintable(link->property("text").toString()));
+        QVERIFY2(link->property("text").toString().startsWith(base + u"/i/"_s), qPrintable(link->property("text").toString()));
         const QString thePin = pin->property("text").toString();
-        QVERIFY2(QRegularExpression(u"^\\d{6}$"_s).match(thePin).hasMatch(), qPrintable(thePin));
+        QVERIFY2(QRegularExpression(u"^\\d{4}$"_s).match(thePin).hasMatch(), qPrintable(thePin));
         QVERIFY(shown(w, u"copyLink"_s) && shown(w, u"copyPin"_s) && shown(w, u"copyInstruction"_s));
         QVERIFY(withText(w, u"label \"muse\""_s));
         shot(w, u"members-invite-minted"_s);
@@ -180,12 +193,14 @@ private Q_SLOTS:
         // once: Done drops it, and it is not there when the panel opens again
         const QString inviteId = link->property("text").toString().section(u'/', -1);
         clickItem(w, shown(w, u"inviteDone"_s));
-        QVERIFY(waitFor([&] { return !withText(w, thePin); }));
+        QQuickItem *panel = objNamed(w, u"membersPanel"_s)->property("contentItem").value<QQuickItem *>();
+        QVERIFY(panel);
+        QVERIFY(waitFor([&] { return !withTextIn(panel, thePin); }));
         QTest::keyClick(w, Qt::Key_Escape);
         QVERIFY(waitFor([&] { return !objNamed(w, u"membersPanel"_s)->property("visible").toBool(); }));
         clickItem(w, shown(w, width < 700 ? u"phoneMembersButton"_s : u"membersButton"_s));
         QVERIFY(waitFor([&] { return shown(w, u"invite-"_s + inviteId) != nullptr; }));
-        QVERIFY(!withText(w, thePin));
+        QVERIFY(!withTextIn(panel, thePin));
         QVERIFY(!shown(w, u"invitePin"_s));
     }
 
@@ -194,11 +209,11 @@ private Q_SLOTS:
         QQuickWindow *w = openPanel(1280, 820);
         QVERIFY2(w, "the Members button did not open the Members panel");
         QQuickItem *row = nullptr;
-        QVERIFY(waitFor([&] { row = shown(w, u"invite-inv-seed000001"_s); return row != nullptr; }));
-        QVERIFY(!shown(w, u"invite-inv-used000002"_s));   // a redeemed invite is not open
-        clickItem(w, shown(w, u"revoke-inv-seed000001"_s));
-        QVERIFY(waitFor([&] { return shown(w, u"invite-inv-seed000001"_s) == nullptr; }));
-        QVERIFY(sent(u"DELETE"_s, u"/api/projects/prj-taos/invites/inv-seed000001"_s));
+        QVERIFY(waitFor([&] { row = shown(w, u"invite-510204"_s); return row != nullptr; }));
+        QVERIFY(!shown(w, u"invite-510205"_s));   // a redeemed invite is not open
+        clickItem(w, shown(w, u"revoke-510204"_s));
+        QVERIFY(waitFor([&] { return shown(w, u"invite-510204"_s) == nullptr; }));
+        QVERIFY(sent(u"DELETE"_s, u"/api/projects/prj-taos/invites/510204"_s));
         QTest::qWait(300);
         QVERIFY(!shown(w, u"membersActionError"_s));   // the 204 with no body is a success
     }
@@ -207,7 +222,9 @@ private Q_SLOTS:
     {
         QQuickWindow *w = openPanel(1280, 820);
         QVERIFY2(w, "the Members button did not open the Members panel");
-        clickItem(w, shown(w, u"inviteAgentButton"_s));
+        QQuickItem *invite = nullptr;
+        QVERIFY2(waitFor([&] { invite = shown(w, u"inviteAgentButton"_s); return invite != nullptr; }), diag(w).constData());
+        clickItem(w, invite);
         QQuickItem *kind = nullptr;
         QVERIFY(waitFor([&] { kind = shown(w, u"inviteKind"_s); return kind != nullptr; }));
         kind->setProperty("currentId", u"cloud_agent"_s);
