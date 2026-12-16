@@ -1,7 +1,8 @@
 """The compiled registry: algorithms, the sealing suite, signature kinds,
 device kinds and limits.
 
-Everything here is a constant compiled into the controller. Nothing is read
+Everything here is a constant compiled into the controller (read-only
+mappings, frozen rows). Nothing is read
 from configuration, the environment or a server: a server that could lower
 the minimum version or the required-algorithm table would hold a downgrade
 lever. Changing a row is a code change with its own review.
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 FORMAT_V: Final = 2
@@ -26,12 +28,12 @@ class AlgSpec:
     cls: str  # "classical", "pq" or "hybrid"
 
 
-ALGS: Final = {
+ALGS: Final = MappingProxyType({
     "ed25519": AlgSpec("sig", 32, 64, "classical"),
     "ecdsa-p256-sha256": AlgSpec("sig", 65, 64, "classical"),
     "ml-dsa-65": AlgSpec("sig", 1952, 3309, "pq"),
     "xwing-d06": AlgSpec("kem", 1216, 1120, "hybrid"),
-}
+})
 CLASSICAL_SIG_ALGS: Final = frozenset({"ed25519", "ecdsa-p256-sha256"})
 
 # One sealing suite. `-d06` is provisional until the cross-library vector
@@ -55,7 +57,7 @@ class KindSpec:
 _DESKTOP_SERVER = frozenset({"desktop", "server"})
 
 # Signature kinds (what a listed key may sign). Anything else is refused.
-KINDS: Final = {
+KINDS: Final = MappingProxyType({
     "device.possess": KindSpec("tcj2"),
     "device.endorse": KindSpec("tcj2"),
     "device.remove_request": KindSpec("tcj2"),
@@ -68,7 +70,7 @@ KINDS: Final = {
     "face.keys.update": KindSpec("tcj2"),
     "channel.auth.v3": KindSpec("binary", page_may_sign=True),
     "ledger.entry": KindSpec("tcj2", signer_kinds=_DESKTOP_SERVER),
-}
+})
 
 # Unsigned server markers in the roster log. Never signed, never counted as
 # an endorsement.
@@ -93,7 +95,7 @@ _HW = frozenset({"hw"})
 # phone: P-256 in the secure chip (F3 (a)); ML-DSA joins later by rotation.
 # watch: P-256 in the secure chip; no ML-DSA.
 # web: engine device list only (custody page), never the account roster.
-DEVICE_TABLE: Final = {
+DEVICE_TABLE: Final = MappingProxyType({
     "desktop": DeviceRow("ed25519", _OS, "required", "required", True),
     "laptop": DeviceRow("ed25519", _OS, "required", "required", True),
     "server": DeviceRow("ed25519", _OS, "required", "required", True),
@@ -101,7 +103,7 @@ DEVICE_TABLE: Final = {
     "phone": DeviceRow("ecdsa-p256-sha256", _HW, "allowed", "required", True),
     "watch": DeviceRow("ecdsa-p256-sha256", _HW, "absent", "required", True),
     "web": DeviceRow("ecdsa-p256-sha256", frozenset({"page"}), "absent", "allowed", False),
-}
+})
 
 # Limits.
 MAX_KEYS: Final = 4

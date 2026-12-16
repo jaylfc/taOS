@@ -382,3 +382,12 @@ def test_fails_at_start_without_hybrid_kem():
     )
     assert out.stdout.strip() == "CryptosuiteUnavailable", out.stdout + out.stderr
     cs().require_hybrid_kem()  # positive control: passes on this host
+
+
+def test_compiled_tables_are_read_only():
+    m = cs()
+    for table in (m.ALGS, m.KINDS, m.DEVICE_TABLE):
+        with pytest.raises(TypeError):
+            table["x"] = None
+    with pytest.raises(AttributeError):
+        m.DEVICE_TABLE["desktop"].mldsa = "absent"
