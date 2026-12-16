@@ -3729,6 +3729,23 @@ A paired node may only vouch for a person who has APPROVED that node on the home
 
 The ruling's second approval source, "signing in on the node once", is deliberately NOT wired: the vouch envelope carries only a username, so the home controller cannot verify a sign-in the node claims happened on it, and trusting a node's self-declaration would let any paired node vouch for any linked user. Until a verifiable sign-in bootstrap lands (follow-up, coordinate tsk-edrlfa), owner-route approval is the only path (fail closed).
 
+### Pair once, then signed in everywhere (worker nodes, tsk-4j6xcg)
+
+Local controllers are retiring: taosdesktop and the phone run only the cluster worker, so the vouching above (which runs inside a local controller) has nobody to run it. A paired WORKER node now vouches instead, through the node sign-in service `tinyagentos/worker/node_signin.py` (unit `systemd/taos-node-signin.service`). It serves the same local socket and one-line protocol the native apps already speak (`/run/taos-sso/desktop-sso.sock`, `{"op":"session","kind":...}` / `{"op":"release"}`), reads the caller's uid from the kernel (SO_PEERCRED), forwards only a person's account (`1000 <= uid < 60000` with a real login shell), and never takes over a socket another process is serving. A successful reply carries `base_url`, the hub the session belongs to.
+
+Workers hold no device-link key, so the hub routes are authenticated by the worker's cluster-pairing HMAC (`require_worker_hmac`, like the heartbeat), exempt from session auth by exact path, no CSRF, and carry a single-use nonce (a replay gets `409 replayed`; nonces are pruned past the 300 s skew window). They are NOT agent-token routes:
+
+- `POST /api/cluster/sso/node-issue` (`{"local_uid","local_user","kind","nonce"}`) - a session for the person linked to that uid on that node, bound to user agent `taOS-node-sso/1`. One live session per (node, person, kind): a renewal replaces the previous one, and a `cli` acquire never ends the `desktop` one.
+- `POST /api/cluster/sso/node-release` (`{"local_uid","kind","nonce"}`) - ends that uid's session of that kind only.
+
+Node identity is `worker:<name>:<sha256(pairing key)[:16]>`: every link, opt-in and session is bound to the key, so a re-paired name inherits nothing. `kind='device'` keys (taOSusb boards) are refused (`403 not_a_worker`).
+
+Account linking: the first request from an unlinked uid raises ONE server-raised Decision (kind `node_signin_link`) to the owner naming the worker, the Linux account, the uid and the key fingerprint, and answers `403 pending_approval`. The Decision is read on the node's next request: approve links the uid to the addressee and is the addressee's own opt-in for that node (`sso_device_approvals`, tsk-vrdlyg option A); deny is final (`403 approval_denied`, no new Decision). The kind is in both `GATE_DECISION_KINDS` and `SESSION_ONLY_KINDS`: only a signed-in session can answer it, `answered_by` is taken from that session (never from the body), and an answer by anyone but the addressee is refused and audited (`approver_mismatch`). A linked person whose opt-in is removed (`DELETE /api/settings/cluster-sso/approvals/{node_did}`) gets `403 not_opted_in`; they turn it back on with `POST /api/settings/cluster-sso/approvals` (`{"peer_did": "<node_did>"}`), which for a `worker:` node is accepted only when that live key has an account linked to them. A denial is cleared by its addressee with `DELETE /api/settings/cluster-sso/node-requests/{node_did}/{uid}` (owner session + CSRF), after which the node's next request raises a fresh Decision.
+
+Known limit: re-confirming a worker name WITHOUT revoking it first mints a new key; the old key's node-issued sessions are not ended by that step and live until their short TTL runs out (they cannot be renewed, the old key no longer authenticates). Revoke first to end them at once.
+
+Revoke: revoking, blocking or unregistering a worker (`/api/cluster/workers/{name}...`) ends every session issued through any key of that name and forgets its links and opt-ins (`routes/cluster_sso_node.install_node_revoke_hook`, decided by whether the name still holds a live key after the call). The dead key fails HMAC, so the node can no longer renew.
+
 ## GPU placement and queue jobs (`/api/gpu/placement`, `/api/images/jobs`)
 
 Which cards an app, engine or model may use is stored per subject. The GPU queue (`TAOS_GPU_QUEUE=on`) intersects model, engine and app placement for every job, so a job only runs on a card all of them allow.

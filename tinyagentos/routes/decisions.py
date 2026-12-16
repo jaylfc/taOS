@@ -55,8 +55,8 @@ _ANSWER_THREAD = "decisions"
 # place prevents drift between the two call sites and the applier functions.
 #: Kinds answered only from a signed-in owner or admin session, never a token
 #: and never a paired device key.
-SESSION_ONLY_KINDS = ("memory_store_convert",)
-GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert")
+SESSION_ONLY_KINDS = ("memory_store_convert", "node_signin_link")
+GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert", "node_signin_link")
 
 # Server-stamped provenance marker for gate decisions (tsk-mul5pa).  The
 # public create path strips this key so an API caller can never self-stamp a
@@ -1016,15 +1016,15 @@ async def answer_decision(
     """
     store = request.app.state.decision_store
     existing = await store.get(decision_id)
-    # Authorization check: humans can answer decisions they own or admins; agents are
-    # covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
-    if existing is None or (not user.is_admin and existing["user_id"] != user.user_id):
+    # Authorization check: humans can answer decisions they own or admins (a node sign-in link only its addressee);
+    # agents are covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
+    if existing is None or ((not user.is_admin or (existing.get("metadata") or {}).get("kind") == "node_signin_link") and existing["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
 
-    # A memory store conversion is the owner's explicit act: only a signed-in
+    # A session-only card (memory store conversion, node sign-in link): only a signed-in
     # owner or admin session may answer its card, never a token (the local
     # token, an agent or service token, a device) that could also have asked.
-    if (existing.get("metadata") or {}).get("kind") == "memory_store_convert" and not (
+    if (existing.get("metadata") or {}).get("kind") in SESSION_ONLY_KINDS and not (
         getattr(request.state, "via", None) == "session" and getattr(request.state, "is_admin", False)
     ):
         return JSONResponse(
@@ -1060,7 +1060,7 @@ async def answer_decision(
             status_code=400,
         )
     source = "in_app"
-    answered_by = body.answered_by or user.user_id or "user"
+    answered_by = (None if (existing.get("metadata") or {}).get("kind") in SESSION_ONLY_KINDS else body.answered_by) or user.user_id or "user"
     updated = await store.answer(
         decision_id, stored_value, answered_by, source=source,
         other_value=body.other_value, note=body.note,

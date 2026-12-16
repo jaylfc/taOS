@@ -140,6 +140,30 @@ out. The URL and fingerprint records are always advertised.
 When nothing is discovered the pair CLI falls back to asking for the URL
 by hand. Discovery is LAN-only; remote attach still uses pairing codes.
 
+### Sign-in on this machine (pair once, signed in everywhere)
+
+On a desktop or phone that runs only the worker (no local controller), the
+node sign-in service signs the person logged in here in to the hub with no
+username or password. It serves the desktop sign-in socket
+(`/run/taos-sso/desktop-sso.sock`) that the native apps already ask, reads the
+caller's uid from the kernel, and signs the request with this worker's
+pairing key:
+
+```bash
+python -m tinyagentos.worker.node_signin http://<hub>:6969 --name <worker name> --state-dir <worker state dir>
+```
+
+As a system service: `systemd/taos-node-signin.service`, configured by
+`/etc/taos/node-signin.env` (`TAOS_WORKER_PYTHON`, `TAOS_CONTROLLER_URL`,
+`TAOS_WORKER_NAME`, `TAOS_WORKER_STATE_DIR`). It refuses to start over a
+socket another process (a local controller) is serving.
+
+The first time a person signs in to this machine, the hub owner gets one
+Decision ("Sign in <account> on <worker> as you?"). Approving it links the
+account and turns on sign-in from this machine for the owner; revoking the
+worker on the hub ends its sessions. Only accounts with uid 1000 to 59999 and a
+login shell are ever forwarded.
+
 ## What it does
 
 1. **Detects hardware** — CPU, GPU, NPU, RAM via `tinyagentos.hardware`
