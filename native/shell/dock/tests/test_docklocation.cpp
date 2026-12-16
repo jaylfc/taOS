@@ -12,6 +12,7 @@
 
 #include "dockcontroller.h"
 #include "iconprovider.h"
+#include "location.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -170,6 +171,20 @@ private slots:
         dock->model()->setWindows({win(8, "chromium", "Host", true, false, "host")});
         QVERIFY(!dock->model()->items()[rowOf(QStringLiteral("taos-appgroups-chromium"))].running);
         QCOMPARE(role(QStringLiteral("chromium"), DockModel::TooltipRole), QStringLiteral("Chromium - This computer"));
+    }
+    // The raw value the dock carries reads back as exactly what the launcher derives from the same four keys.
+    void rawLocationRoundTripsToTheLaunchersModel() {
+        const QString none;
+        const QList<QStringList> cases = {
+            {none, none, none, none}, {QStringLiteral("remote:lab"), QStringLiteral("g"), none, none},
+            {none, QStringLiteral("internet-apps"), QStringLiteral("chromium"), none}, {none, none, QStringLiteral("firefox"), none},
+            {none, none, none, QStringLiteral("mail")}, {QStringLiteral("vm:win"), none, none, none}};
+        for (const QStringList &c : cases) {
+            const QString raw = taos::locationRawFrom(c[0], c[1], c[2], c[3]);
+            QVERIFY(!raw.isEmpty());
+            QCOMPARE(taos::locationFromRaw(raw), taos::locationFrom(c[0], c[1], c[2], c[3]));
+        }
+        QCOMPARE(taos::locationRawFrom(none, QStringLiteral("internet-apps"), QStringLiteral("chromium"), none), QStringLiteral("app-group:internet-apps"));
     }
     // The taskbar variant names the location too.
     void taskbarNamesTheLocation() {

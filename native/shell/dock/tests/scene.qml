@@ -14,6 +14,7 @@ Item {
     property real ax: 0
     property real ay: 0
     property int subRow: -1
+    property string tipText: ""
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
@@ -26,6 +27,12 @@ Item {
     Rectangle { x: 360; y: 200; width: 520; height: 320; radius: 10; color: Theme.raised; border.width: 1; border.color: Theme.hairline }
     Dock { visible: scene.overlay !== "taskbar-menu"; x: scene.sx; y: scene.sy; width: scene.sw; height: scene.sh }
     Taskbar { visible: scene.overlay === "taskbar-menu"; x: 0; y: scene.height - Theme.taskbarHeight; width: scene.width; height: Theme.taskbarHeight }
+    Tip {   // the hover tooltip, where DockManager::showTip puts it: centred on the item, 6 px above the strip
+        visible: scene.overlay === "tip"
+        text: scene.tipText
+        x: Math.round(scene.ax - width / 2)
+        y: Math.round(scene.ay - height - 6)
+    }
     Loader {
         anchors.fill: parent
         source: scene.overlay === "menu" || scene.overlay === "taskbar-menu" ? "../qml/DockMenu.qml" : scene.overlay === "settings" ? "../qml/DockSettings.qml" : ""

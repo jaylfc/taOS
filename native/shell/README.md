@@ -617,7 +617,16 @@ The application dock: a layer-shell strip with pinned apps, running apps and min
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
 small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
-belongs to an app by its app_id (file id or StartupWMClass). Minimised state lives in the compositor (the sway
+belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
+four X-taOS keys exactly as the launcher does (`taos::locationRawFrom` in `common/location.h`: X-taOS-Location, else
+X-taOS-AppGroup, X-taOS-ContainerApp, X-taOS-WebApp, else the host). The tooltip and the accessible name always name it
+("Chromium - internet-apps", "Files - This computer", "Mail - Web"; a minimised cell is its title plus the location; the
+taskbar button the same), and a non-host item, or one whose name another item shares, carries a corner letter
+(G group, C container, V vm, R remote, W web, H host). A window that matches no entry and whose engine reports no
+location shows its bare name: the location is unknown, never assumed to be the host. The KWin bridge reports no
+location per window today, so a running app-group window pairs with its entry through StartupWMClass and
+`X-taOS-AppId` (`DesktopIndex::matchWindow`). `dockshot --scene tip --app <key> [--apps dir]` renders a hovered tip.
+Minimised state lives in the compositor (the sway
 mark `taos_min_<conid>`); the dock keeps none, so a restarted dock rebuilds from the window list. The window
 engine behind it is `SwayEngine` (a fallback to be replaced by `taos_window_core`) or, with
 `TAOS_DOCK_ENGINE=cli`, the `taos-window` tool. Include `sway/47-taos-dock.conf`. The six native apps (Activity, Notifications, Decisions, Settings, Agents, Messages) are

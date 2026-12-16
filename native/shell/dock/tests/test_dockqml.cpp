@@ -90,7 +90,7 @@ private slots:
         walk(root);
         QCOMPARE(buttons.size(), dock->model()->items().size() + 1);   // + the apps cell   // Dock.qml draws one slot per model row
         bool found = false;
-        for (QQuickItem *b : buttons) if (b->property("accessibleText").toString() == QStringLiteral("Activity, running, 1 window, focused")) found = true;
+        for (QQuickItem *b : buttons) if (b->property("accessibleText").toString() == QStringLiteral("Activity (This computer), running, 1 window, focused")) found = true;
         QVERIFY(found);
     }
     void superDGrabsTheKeyboardAndArrowsMove() {

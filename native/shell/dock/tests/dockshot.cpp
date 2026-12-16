@@ -6,7 +6,10 @@
 //            [--windows single|several]   Activity with one window or with two (default several)
 //            [--sub]                open the "Move to space" submenu beside its row
 //   taskbar-menu: the Workbench taskbar (use --theme workbench) and the menu of the Activity window button
+//   tip: the hover tooltip of the --app item, placed as the dock places it (Tip.qml above the strip)
+//   --apps dir             an extra applications directory, searched before the fixtures (tests/fixtures/appgroup-applications)
 #include <QGuiApplication>
+#include <QFileInfo>
 #include <QIcon>
 #include <QImage>
 #include <QQmlContext>
@@ -66,6 +69,7 @@ int main(int argc, char **argv) {
     o.configPath = tmp.path() + QStringLiteral("/dock.json");
     o.modePath = tmp.path() + QStringLiteral("/desktop.json");
     o.appDirs = {QStringLiteral(TAOS_DOCK_FIXTURES "/applications")};
+    if (const QString extra = opt("--apps", QString()); !extra.isEmpty()) o.appDirs.prepend(QFileInfo(extra).absoluteFilePath());
     o.watch = false;
     o.swaySocket = tmp.path() + QStringLiteral("/none");
     o.engine = QStringLiteral("sway");   // never the installed taos-window: a screenshot tool must not reach any compositor
@@ -105,6 +109,12 @@ int main(int argc, char **argv) {
         const QVariantList rows = dock.menuRows();
         for (int i = 0; i < rows.size(); ++i) if (rows[i].toMap().value(QStringLiteral("id")).toString().startsWith(QLatin1String("window-spaces:"))) subRow = i;
     }
+    QString tipText;
+    const int tipRow = scene == QLatin1String("tip") ? dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard"))) : -1;
+    if (tipRow >= 0) {
+        anchor = QPointF(l.strip.center().x(), l.strip.y());   // the strip's top edge; x follows the live item once laid out
+        tipText = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipRole).toString();
+    }
     if (scene == QLatin1String("menu")) {
         const int row = dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard")));
         const qreal along = l.padding + dock.cell() * (row + 0.5);
@@ -117,6 +127,7 @@ int main(int argc, char **argv) {
         }
     }
     v.setInitialProperties({{QStringLiteral("overlay"), scene == QLatin1String("dock") ? QString() : scene},
+                            {QStringLiteral("tipText"), tipText},
                             {QStringLiteral("subRow"), a.contains(QLatin1String("--sub")) ? subRow : -1},
                             {QStringLiteral("sx"), pos.x()}, {QStringLiteral("sy"), pos.y()},
                             {QStringLiteral("sw"), l.surface.width()}, {QStringLiteral("sh"), l.surface.height()},
@@ -128,6 +139,17 @@ int main(int argc, char **argv) {
         return 1;
     }
     v.show();
+    if (tipRow >= 0) {   // centre the tip on the item's delegate, as DockItem.qml asks for it (slot.centre())
+        QTimer::singleShot(400, [&] {
+            std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *i) -> QQuickItem * {
+                if (i->metaObject()->indexOfProperty("locationLetter") >= 0 && i->property("index").toInt() == tipRow) return i;
+                for (QQuickItem *c : i->childItems()) if (QQuickItem *f = find(c)) return f;
+                return nullptr;
+            };
+            if (QQuickItem *it = find(v.rootObject()))
+                v.rootObject()->setProperty("ax", it->mapToItem(v.rootObject(), QPointF(it->width() / 2, 0)).x());
+        });
+    }
     QTimer::singleShot(900, [&] {
         const QImage img = v.grabWindow();
         if (!img.save(a.at(1))) { fprintf(stderr, "cannot save %s\n", qPrintable(a.at(1))); app.exit(1); return; }

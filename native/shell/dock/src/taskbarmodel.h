@@ -13,10 +13,11 @@ struct TaskbarButton {
     QString title;            // the window title; the app's name when the window has none
     QString name;             // the application's display name
     QString icon;             // icon name or path, "" when unknown
+    QString location;         // where the app runs (raw X-taOS-Location value); "" when unknown
     bool focused = false;
     bool minimised = false;
     bool operator==(const TaskbarButton &o) const {
-        return id == o.id && appId == o.appId && title == o.title && name == o.name && icon == o.icon
+        return id == o.id && appId == o.appId && title == o.title && name == o.name && icon == o.icon && location == o.location
             && focused == o.focused && minimised == o.minimised;
     }
 };

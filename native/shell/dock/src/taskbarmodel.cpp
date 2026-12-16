@@ -3,6 +3,8 @@
 
 #include <algorithm>
 
+#include "location.h"
+
 TaskbarModel::TaskbarModel(QObject *parent) : QAbstractListModel(parent) {}
 
 int TaskbarModel::focusedPosition() const {
@@ -31,13 +33,14 @@ void TaskbarModel::setWindows(const QVector<WindowInfo> &ws) {
     QVector<TaskbarButton> next;
     for (int id : std::as_const(order)) {
         const WindowInfo &w = *byId.value(id);
-        const DesktopEntry *e = m_idx ? m_idx->matchWindow(w.appId) : nullptr;
+        const DesktopEntry *e = m_idx ? m_idx->matchWindowWithSandbox(w.appId, w.location) : nullptr;
         TaskbarButton b;
         b.id = id;
         b.appId = w.appId;
         b.name = e ? e->name : w.appId;
         b.title = w.title.isEmpty() ? b.name : w.title;
         b.icon = e ? e->icon : w.appId;
+        b.location = e ? e->effectiveLocation() : w.location;
         b.focused = w.focused && !w.minimised;
         b.minimised = w.minimised;
         next << b;
@@ -60,9 +63,16 @@ QVariant TaskbarModel::data(const QModelIndex &i, int role) const {
     case IconRole: return b.icon;
     case FocusedRole: return b.focused;
     case MinimisedRole: return b.minimised;
-    case AccessibleRole:
-        return b.minimised ? tr("%1, minimised").arg(b.title) : b.focused ? tr("%1, active").arg(b.title) : b.title;
-    case TooltipRole: return b.title == b.name ? b.title : b.name + QStringLiteral(": ") + b.title;
+    case AccessibleRole: {
+        // The location, as on the dock: "News (internet-apps), active". Unknown is left out, never shown as the host.
+        const QString label = b.location.isEmpty() ? QString() : taos::locationFromRaw(b.location).label;
+        const QString t = label.isEmpty() ? b.title : QStringLiteral("%1 (%2)").arg(b.title, label);
+        return b.minimised ? tr("%1, minimised").arg(t) : b.focused ? tr("%1, active").arg(t) : t;
+    }
+    case TooltipRole: {
+        const QString tip = b.title == b.name ? b.title : b.name + QStringLiteral(": ") + b.title;
+        return b.location.isEmpty() ? tip : tip + QStringLiteral(" - ") + taos::locationFromRaw(b.location).label;
+    }
     }
     return {};
 }

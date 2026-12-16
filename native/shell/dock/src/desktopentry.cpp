@@ -9,6 +9,8 @@
 #include <QProcess>
 #include <QStandardPaths>
 
+#include "location.h"
+
 namespace {
 QString unescape(const QString &v) {
     QString o;
@@ -37,6 +39,10 @@ const DesktopAction *DesktopEntry::newWindowAction() const {
     for (const DesktopAction &a : actions)
         if (a.name.compare(QLatin1String("New Window"), Qt::CaseInsensitive) == 0) return &a;
     return nullptr;
+}
+
+QString DesktopEntry::effectiveLocation() const {
+    return taos::locationRawFrom(location, appGroup, containerApp, webApp);
 }
 
 QString DesktopEntry::execBase() const {
@@ -206,7 +212,7 @@ const DesktopEntry *DesktopIndex::matchWindowWithSandbox(const QString &appId, c
     // same program each resolve to their own entry instead of folding into one.
     if (!location.isEmpty()) {
         for (const DesktopEntry &e : m_entries)
-            if (e.location == location && (e.startupWMClass.toLower() == lower || e.taosAppId.toLower() == lower || e.id.toLower() == lower))
+            if (e.effectiveLocation() == location && (e.startupWMClass.toLower() == lower || e.taosAppId.toLower() == lower || e.id.toLower() == lower))
                 return &e;
     }
     return matchWindow(appId);
