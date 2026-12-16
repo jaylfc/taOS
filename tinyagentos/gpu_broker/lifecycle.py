@@ -12,7 +12,7 @@ import logging
 import time
 from dataclasses import dataclass
 
-from tinyagentos.gpu_broker.card_source import read_card
+from tinyagentos.gpu_broker.card_source import read_card, unknown_reason
 from tinyagentos.gpu_broker.comfy_ctl_client import CtlError
 
 logger = logging.getLogger(__name__)
@@ -85,5 +85,8 @@ async def _check_baseline(broker, job_id: str, sw: SwapState) -> str | None:
             break
         await asyncio.sleep(broker.t.poll_s)
     await broker._event(job_id, "vram_not_returned", {"used_mb": used, "baseline_mb": sw.baseline_mb})
+    why = await unknown_reason(broker, since) if used is None else None
+    if why:  # no reading after the stop: say whose, never "None MiB used"
+        return f"card not confirmed back at baseline after ComfyUI stopped: {why}; reloading Strata anyway"
     return (f"card did not return to baseline after ComfyUI stopped "
             f"({used} MiB used, baseline {sw.baseline_mb} MiB); reloading Strata anyway")

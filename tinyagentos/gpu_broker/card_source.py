@@ -99,7 +99,7 @@ class WorkerCards:
 
 
 def host_label(worker: str | None) -> str:
-    return f"worker {worker}" if worker else "this controller"
+    return f"worker {worker}" if worker and worker != LOCAL else "this controller"
 
 
 def cards_for(specs, cluster, max_age_s: float, local_probe):
@@ -120,6 +120,23 @@ async def read_cards(broker) -> CardReading:
         return await asyncio.to_thread(probe.read)
     devs = await asyncio.to_thread(probe) or None
     return CardReading(devs, time.time(), LOCAL, None if devs else LOCAL_UNAVAILABLE, fatal=not devs)
+
+
+async def unknown_reason(broker, since: float | None = None) -> str | None:
+    """Why the broker has no usable reading of its cards (taken after *since*), or None.
+
+    Used to say why a wait ran out: "worker <name> has not reported its cards
+    for <n> s" rather than a card that merely "did not free" in time.
+    """
+    reading = await read_cards(broker)
+    if reading.devices is None:
+        return reading.reason
+    if since is not None and (reading.sampled_at is None or reading.sampled_at < since):
+        if reading.sampled_at is None:
+            return f"{host_label(reading.source)} gave no dated reading of its cards"
+        return (f"{host_label(reading.source)} has not reported its cards "
+                f"for {int(time.time() - reading.sampled_at)} s")
+    return None
 
 
 async def read_card(broker, dev_uuid: str, since: float | None = None) -> GpuDevice | None:

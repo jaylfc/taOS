@@ -17,7 +17,7 @@ from pathlib import Path
 from tinyagentos.gpu_broker.adapters import EngineError
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.gpu_broker.admission import Cancelled, admit, choose_checkpoint
-from tinyagentos.gpu_broker.card_source import read_card, read_cards
+from tinyagentos.gpu_broker.card_source import read_card, read_cards, unknown_reason
 from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
 from tinyagentos.gpu_broker.placement_resolve import PlacementRefused
 from tinyagentos.gpu_broker.workflow import default_txt2img
@@ -220,7 +220,8 @@ class GpuBroker:
                 self._renew_loop(b, job_id, hold_s, est.load_s + est.run_s))
         sw.after = time.time()  # after the unloads: the baseline must not predate them
         if not await self._wait_vram(dev.uuid, need_mb):
-            raise JobError(f"card {dev.index} did not free {need_mb} MiB in time")
+            why = await unknown_reason(self, sw.after)  # a silent worker, named with its age
+            raise JobError(f"card {dev.index} did not free {need_mb} MiB in time" + (f": {why}" if why else ""))
         await self._event(job_id, "vram_free", {"need_mb": need_mb, "device": dev.uuid})
         if comfy.ctl is not None:
             await start_comfy(self, job_id, comfy, dev, sw)

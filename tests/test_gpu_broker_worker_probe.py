@@ -40,6 +40,7 @@ class FakeWorker:
         self.frozen_used = None
         self.resources = []
         self.unmeasured = False
+        self.freeze_on_unload = False  # the worker goes silent the moment the engine unloads
 
     @property
     def gpu_devices(self):
@@ -52,6 +53,8 @@ class FakeWorker:
 
     @property
     def gpu_devices_sampled_at(self):
+        if self.freeze_on_unload and self.frozen_at is None and self.world.strata == "unloaded":
+            self.frozen_at, self.frozen_used = time.time() - 0.5, 21431  # last sample: before the unload
         return self.frozen_at if self.frozen_at is not None else time.time() - self.lag_s
 
 
@@ -155,6 +158,23 @@ async def test_stale_worker_sample_blocks_naming_the_worker_never_reads_zero(tmp
 
 
 @pytest.mark.asyncio
+async def test_worker_silent_after_admission_fails_naming_the_worker(tmp_path, monkeypatch):
+    world = World(loads_to_ready=1)
+    worker = FakeWorker(world)
+    worker.freeze_on_unload = True
+    app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(worker), _engines())
+    broker = await get_broker(app)
+    try:
+        job_id = await broker.submit(prompt="a fox", size="512x512", chat_ref=None)
+        job = await _until(qs, job_id, {"failed", "done"})
+    finally:
+        await broker.stop()
+    assert job["status"] == "failed", job
+    assert f"worker {WORKER} has not reported its cards" in job["error"], job["error"]
+    assert ("comfy", "prompt") not in world.names()
+
+
+@pytest.mark.asyncio
 async def test_unregistered_worker_fails_the_job_at_once(tmp_path, monkeypatch):
     world = World(loads_to_ready=1)
     app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(), _engines())
@@ -202,7 +222,8 @@ async def test_baseline_check_ignores_a_sample_older_than_the_stop(tmp_path, mon
         worker.frozen_at, worker.frozen_used = time.time() - 1.0, 431
         sw = SwapState(comfy_started=True, baseline_mb=431, dev_uuid=GPU0)
         note = await _check_baseline(broker, job_id, sw)
-        assert note is not None and "did not return to baseline" in note
+        assert note is not None and f"worker {WORKER} has not reported its cards" in note, note
+        assert "None MiB" not in note
         worker.frozen_at = None
         world.strata = "unloaded"
         assert await _check_baseline(broker, job_id, sw) is None
