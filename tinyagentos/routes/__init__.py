@@ -400,9 +400,8 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.terminal', _csrf)
 
-    _mount(app, 'tinyagentos.routes.skills', _csrf)
-
-    _mount(app, 'tinyagentos.routes.skill_exec', _csrf)
+    for _name in ('skills', 'skill_exec', 'mcp_agent'):
+        _mount(app, f'tinyagentos.routes.{_name}', _csrf)
 
     _mount(app, 'tinyagentos.routes.activity', _csrf)
 
