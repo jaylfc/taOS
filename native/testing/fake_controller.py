@@ -24,6 +24,7 @@ Test controls (no auth), all under /__fake/:
         push: {"kind": "notification.added", ...} -> send to every open SSE
         burst: N      -> push N numbered events quickly
         add_notification: {...} -> insert a row (newest first) and push notification.added
+        add_decision: {id, type, options?, metadata?, status?} -> store a decision (GET and answer see it)
         bearer: "tok" -> accept this bearer token
         me_cookie_only: true -> /auth/me ignores a bearer (the controller today)
         snapshot_delay_ms: GET /api/notifications answers with its snapshot this late
@@ -218,6 +219,11 @@ class H(BaseHTTPRequestHandler):
                 state["notifications"].insert(0, row)
             for q in qs:
                 q.put(("data", {"kind": "notification.added", "id": "n%d" % row["id"]}))
+        if "add_decision" in b:  # a decision as the controller stores it (pending unless told otherwise)
+            with lock:
+                d = dict(status="pending", options=[], metadata={}, answer=None)
+                d.update(b["add_decision"])
+                state["decisions"] = [x for x in state["decisions"] if x["id"] != d["id"]] + [d]
         if "push" in b:
             for q in qs:
                 q.put(("data", b["push"]))
@@ -265,7 +271,7 @@ class H(BaseHTTPRequestHandler):
                 if d["id"] == path.rsplit("/", 1)[1]:
                     return self.send_json(d)
             return self.send_json({"error": "decision not found"}, 404)
-        if path == "/api/os/events":
+        if path in ("/api/os/events", "/api/events/stream"):  # the same stream: frames are what `push` sends
             return self.sse()
         self.send_json({"detail": "Not Found"}, 404)
 

@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+// The controller's own notifications on the toast surface, with the person's session (the shared desktop session
+// file the native apps use, read afresh on every connect):
+//   * /api/events/stream (SSE): notification.added rows. Decisions get Approve and Deny when they are approve_deny
+//     and may be answered from here (session-only kinds and other types open the Decisions app instead); everything
+//     else is shown with its source. This computer's own rows (source os:*), the stream's replay of what came
+//     before it connected, and repeats (by event id) are not shown.
+//   * /ws/chat: an unread_tick on a direct conversation with an agent shows its newest message with an inline reply,
+//     posted back with POST /api/chat/messages.
+// Controller items are live entries of the presenter hub that never reach the buffer or the forwarder (the
+// controller has them already). They close only when the controller has taken the answer; a refused answer brings
+// the toast back saying why.
+#include <QHash>
+#include <QJsonObject>
+#include <QObject>
+#include <QSet>
+#include <QTimer>
+#include <functional>
+#include <memory>
+
+namespace Taos::Notifyd {
+
+class PresenterHub;
+class ControllerHttp;
+class SseStream;
+class WsClient;
+
+class ControllerFeed : public QObject
+{
+    Q_OBJECT
+public:
+    struct Options
+    {
+        QString runtimeDir;            ///< where taos/session lives ($XDG_RUNTIME_DIR)
+        int reconnectMinMs = 1000;     ///< first retry after a lost or refused connection, doubling
+        int reconnectMaxMs = 60000;
+        int requestTimeoutMs = 15000;
+        /// Starts an app (program, args). Default: taos::launchApp-like detached start.
+        std::function<bool(const QString &, const QStringList &)> launcher;
+    };
+    ControllerFeed(PresenterHub *hub, const Options &o, QObject *parent = nullptr);
+    ~ControllerFeed() override;
+    void start();
+    bool streaming() const { return m_streaming; }
+    bool chatting() const { return m_chatting; }
+
+Q_SIGNALS:
+    void streamingChanged(bool on);
+    void chattingChanged(bool on);
+
+private:
+    struct Item
+    {
+        enum Kind { Plain, Decision, OpenOnly, Dm } kind = Plain;
+        QString decisionId, channelId;
+        QJsonObject json; ///< as shown (the body is restored when an answer is retried)
+    };
+    void onFrame(const QJsonObject &frame);
+    void onNotification(const QJsonObject &row);
+    void connectChat();
+    void onChat(const QJsonObject &frame);
+    void onTick(const QString &channelId, bool refreshed);
+    void refreshChannels(const std::function<void()> &then);
+    void showDm(const QString &channelId, const QJsonObject &message);
+    void launch(const Item &item);
+    void onAction(quint32 id, const QString &key);
+    void onReply(quint32 id, const QString &text);
+    void failed(quint32 id, const QString &why);
+    quint32 show(const Item &item, quint32 replaces = 0);
+    QString location() const;
+    void setStreaming(bool on);
+    void setChatting(bool on);
+
+    PresenterHub *m_hub;
+    Options m_o;
+    std::unique_ptr<ControllerHttp> m_http;
+    std::unique_ptr<SseStream> m_sse;
+    std::unique_ptr<WsClient> m_ws;
+    QHash<quint32, Item> m_items;
+    QHash<QString, quint32> m_byChannel;     ///< one toast per conversation: a new message replaces it
+    QHash<QString, QJsonObject> m_channels;  ///< the person's channels, by id (refreshed on an unknown one)
+    QHash<QString, QString> m_lastMessage;   ///< per conversation: the message last shown (a repeated tick is not)
+    QTimer m_chatRetry;
+    int m_chatBackoff = 0;
+    QSet<QString> m_seen;                    ///< event ids shown (bounded), so a reconnect's replay is not
+    QList<QString> m_seenOrder;
+    double m_connectedAt = 0;
+    quint32 m_nextId = 0x40000000;           ///< far from the freedesktop ids taos-notifyd hands out
+    bool m_streaming = false, m_chatting = false;
+};
+
+} // namespace Taos::Notifyd

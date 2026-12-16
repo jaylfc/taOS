@@ -9,8 +9,14 @@ add_library(taosnotifyd_core STATIC
     src/forwarder.cpp src/forwarder.h
     src/lockgate.cpp src/lockgate.h
     src/presenter.cpp src/presenter.h
+    src/controllerfeed.cpp src/controllerfeed.h
+    src/controllerhttp.cpp src/controllerhttp.h
+    src/ssestream.cpp src/ssestream.h
+    src/wsclient.cpp src/wsclient.h
+    ../common/applaunch.cpp ../common/applaunch.h
     src/service.cpp src/service.h)
-target_include_directories(taosnotifyd_core PUBLIC src)
+# applaunch (QtCore only): the one way a shell component starts an app (clean environment, its own scope).
+target_include_directories(taosnotifyd_core PUBLIC src ../common)
 target_link_libraries(taosnotifyd_core PUBLIC Qt6::Core Qt6::Network Qt6::DBus)
 target_compile_definitions(taosnotifyd_core PUBLIC TAOS_NOTIFYD_VERSION="${PROJECT_VERSION}")
 
@@ -33,6 +39,10 @@ taos_notifyd_test(test_forwarder)
 taos_notifyd_test(test_lockgate)
 taos_notifyd_test(test_service)
 taos_notifyd_test(test_presenter)
+# The controller feed against the shared fake controller (python3, stdlib only; 127.0.0.1 only).
+taos_notifyd_test(test_controllerfeed)
+target_compile_definitions(test_controllerfeed PRIVATE
+    TAOS_FAKE_CHAT_CONTROLLER="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/messages/tests/fake_chat_controller.py")
 
 add_test(NAME notifyd-e2e COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e-notifyd.sh $<TARGET_FILE:taos-notifyd>)
 set_tests_properties(notifyd-e2e PROPERTIES TIMEOUT 180 LABELS e2e SKIP_RETURN_CODE 77)
