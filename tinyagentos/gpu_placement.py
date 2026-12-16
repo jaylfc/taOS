@@ -91,7 +91,7 @@ def make_placement(
         kind=kind,
         subject_id=subject_id,
         gpus=_normalise_gpus(gpus),
-        ram_limit_mib=_positive_mib(ram_limit_mib, "ram_limit_mib"),
+        ram_limit_mib=_normalise_ram(ram_limit_mib),
         vram_budget_mib=_positive_mib(vram_budget_mib, "vram_budget_mib"),
     )
 
@@ -113,6 +113,10 @@ def _normalise_gpus(gpus: object) -> str | tuple[str, ...]:
         if token not in tokens:
             tokens.append(token)
     return tuple(tokens)
+
+
+def _normalise_ram(value: object) -> int | None:
+    return _positive_mib(value, "ram_limit_mib")
 
 
 def _positive_mib(value: object, field: str) -> int | None:
