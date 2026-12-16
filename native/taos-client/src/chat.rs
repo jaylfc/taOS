@@ -13,10 +13,13 @@
 //! of joined channels ([`Chat::set_joined`]) and re-joins it after every
 //! reconnect, as the web app does.
 //!
-//! The socket is a small hand-written RFC 6455 client over a plain TCP stream
-//! (no new dependency): `ws://` only, which is what a desktop controller on
-//! loopback or the LAN serves. A controller behind `https://` gets
-//! [`Error::Unsupported`] (a TLS socket needs `tokio-rustls`, a later change).
+//! The socket is a small hand-written RFC 6455 client over a TCP stream. An
+//! `http://` controller gets `ws://` (what a desktop controller on loopback or
+//! the LAN serves); an `https://` controller gets `wss://` on the same host,
+//! port and path, over rustls with the webpki-roots trust store (the one the
+//! REST calls use). A certificate that fails verification is an
+//! [`Error::Protocol`] the caller sees and the stream ends on: there is no
+//! fallback to polling and no downgrade to `ws://`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::pin::Pin;
@@ -28,7 +31,7 @@ use futures_util::Stream;
 use rustls::ClientConfig;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
 use tokio::task::JoinHandle;
@@ -831,9 +834,13 @@ enum Msg {
     Close,
 }
 
+/// The byte stream under the socket: plain TCP, or TCP wrapped in TLS.
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
 /// A connected socket: the stream plus the bytes read but not yet parsed.
 struct Socket {
-    stream: TcpStream,
+    stream: Box<dyn Io>,
     buf: Vec<u8>,
     frag: Vec<u8>,
 }
@@ -862,19 +869,28 @@ fn tls_config() -> Arc<ClientConfig> {
 }
 
 impl Socket {
-    async fn connect_with(client: &Client, _tls: &Arc<ClientConfig>) -> Result<Self> {
+    /// Connect to the controller of `client`: `ws://` for an `http` base URL,
+    /// `wss://` (verified against `tls`) for `https`. The scheme is never
+    /// relaxed: a failed TLS handshake is an error, not a plain connection.
+    async fn connect_with(client: &Client, tls: &Arc<ClientConfig>) -> Result<Self> {
         let url = url::Url::parse(&client.base_url())
             .map_err(|e| Error::InvalidInput(format!("base url: {e}")))?;
-        if url.scheme() != "http" {
-            return Err(Error::Unsupported(
-                "the chat socket over TLS (https controllers)",
-            ));
-        }
+        let secure = match url.scheme() {
+            "http" => false,
+            "https" => true,
+            _ => {
+                return Err(Error::Unsupported(
+                    "the chat socket for a base url that is neither http nor https",
+                ))
+            }
+        };
         let host = url
             .host_str()
             .ok_or_else(|| Error::InvalidInput("base url has no host".into()))?
             .to_string();
-        let port = url.port_or_known_default().unwrap_or(80);
+        let port = url
+            .port_or_known_default()
+            .unwrap_or(if secure { 443 } else { 80 });
         let session = client.export_session().ok_or(Error::Unauthenticated {
             message: "not signed in".into(),
         })?;
@@ -883,22 +899,39 @@ impl Socket {
             Some(p) => format!("{host}:{p}"),
             None => host.clone(),
         };
+        let origin_scheme = if secure { "https" } else { "http" };
         let req = format!(
             "GET {WS_PATH} HTTP/1.1\r\nHost: {host_header}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nOrigin: http://{host_header}\r\n\
+             Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin_scheme}://{host_header}\r\n\
              User-Agent: {}\r\nCookie: {}={}\r\n\r\n",
             session.user_agent(),
             crate::session::SESSION_COOKIE,
             session.token()
         );
-        let mut stream = tokio::time::timeout(
+        // `host_str` keeps the brackets of an IPv6 literal; the resolver and the
+        // certificate name do not want them.
+        let bare_host = host.trim_start_matches('[').trim_end_matches(']').to_string();
+        let tcp = tokio::time::timeout(
             Duration::from_secs(10),
-            TcpStream::connect((host.as_str(), port)),
+            TcpStream::connect((bare_host.as_str(), port)),
         )
         .await
         .map_err(|_| Error::Disconnected)?
         .map_err(|_| Error::Disconnected)?;
-        let _ = stream.set_nodelay(true);
+        let _ = tcp.set_nodelay(true);
+        let mut stream: Box<dyn Io> = if secure {
+            let name = rustls::pki_types::ServerName::try_from(bare_host)
+                .map_err(|e| Error::InvalidInput(format!("base url host: {e}")))?;
+            let connector = tokio_rustls::TlsConnector::from(tls.clone());
+            let tls_stream =
+                tokio::time::timeout(Duration::from_secs(10), connector.connect(name, tcp))
+                    .await
+                    .map_err(|_| Error::Disconnected)?
+                    .map_err(tls_error)?;
+            Box::new(tls_stream)
+        } else {
+            Box::new(tcp)
+        };
         stream
             .write_all(req.as_bytes())
             .await
@@ -989,6 +1022,25 @@ impl Socket {
                 _ => return Err(Error::Protocol("unknown websocket opcode".into())),
             }
         }
+    }
+}
+
+/// Map a failed TLS handshake. A rustls verdict (an untrusted, expired or
+/// mismatched certificate, a protocol failure) cannot succeed on retry until the
+/// caller changes something, so it is fatal; a bare I/O failure is a dropped
+/// connection and is retried.
+fn tls_error(e: std::io::Error) -> Error {
+    match e
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+    {
+        Some(rustls::Error::InvalidCertificate(reason)) => Error::Protocol(format!(
+            "TLS certificate verification failed for the chat socket: {reason:?}"
+        )),
+        Some(other) => {
+            Error::Protocol(format!("TLS handshake failed for the chat socket: {other}"))
+        }
+        None => Error::Disconnected,
     }
 }
 
@@ -1579,13 +1631,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn https_controllers_are_unsupported_not_a_retry_loop() {
+    async fn https_controller_without_a_session_is_unauthenticated_not_a_retry_loop() {
         use futures_util::StreamExt;
         let client = Client::with_base_url("https://controller.invalid").unwrap();
         let mut stream = client.chat_stream(SseOptions::default());
-        // Not signed in: the first fatal error is about credentials or TLS.
+        // Not signed in: the first fatal error is about credentials, not the scheme.
         let item = stream.next().await.unwrap();
-        assert!(matches!(item, Err(Error::Unsupported(_))));
+        assert!(matches!(item, Err(Error::Unauthenticated { .. })));
+        assert!(stream.next().await.is_none(), "no retry loop");
     }
 
     // -----------------------------------------------------------------------
