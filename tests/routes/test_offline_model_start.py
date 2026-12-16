@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import tinyagentos.routes.offline_model as om
-from tests.routes.test_offline_model import _fake_proc, _helper_cmd, _make_available, _member_client  # noqa: F401
+from helpers.offline_model_helpers import _fake_proc, _helper_cmd, _make_available, _member_client  # noqa: F401
 
 
 def _gated_proc(release, out: bytes, returncode: int = 0) -> MagicMock:

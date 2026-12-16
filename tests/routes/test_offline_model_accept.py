@@ -7,7 +7,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 import tinyagentos.routes.offline_model as om
-from tests.routes.test_offline_model import _fake_proc, _helper_cmd, _make_available, _member_client  # noqa: F401
+from helpers.offline_model_helpers import _fake_proc, _helper_cmd, _make_available, _member_client  # noqa: F401
 
 
 ACCEPT_URL = "/api/system/offline-model/accept-licence"
