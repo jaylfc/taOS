@@ -66,3 +66,42 @@ def test_mark_moved_sends_only_rows_the_controller_holds(monkeypatch, tmp_path):
     assert fake.calls == [("POST", "/api/agents/registry/mark-moved",
                            {"controller": "http://controller.test:6969",
                             "canonical_ids": ["a", "b"]})]
+
+
+ADOPTED = {"canonical_id": "strata-20261203-170323", "name": "strata",
+           "token": "jwt-secret", "local_token": "local-secret", "llm_key": "key-secret"}
+
+
+def test_adopt_posts_the_fields_and_keeps_secrets_off_stdout(monkeypatch, tmp_path, capsys):
+    soul = tmp_path / "soul.md"
+    soul.write_text("I am strata.")
+    fake = _FakeClient({("POST", "/api/agents/registry/adopt"): ADOPTED})
+    out = tmp_path / "adopt.json"
+    assert _run(monkeypatch, ["agent-registry", "adopt", "strata-20261203-170323",
+                              "--name", "strata", "--model", "strata", "--memory-mode", "both",
+                              "--fallback-model", "m2", "--soul-md-file", str(soul),
+                              "--result-out", str(out)], fake) == 0
+    assert fake.calls == [("POST", "/api/agents/registry/adopt", {
+        "canonical_id": "strata-20261203-170323", "name": "strata", "model": "strata",
+        "memory_mode": "both", "fallback_models": ["m2"], "soul_md": "I am strata."})]
+    assert json.loads(out.read_text()) == ADOPTED
+    assert out.stat().st_mode & 0o077 == 0
+    printed = capsys.readouterr().out
+    assert "strata" in printed
+    for secret in ("jwt-secret", "local-secret", "key-secret"):
+        assert secret not in printed
+
+
+def test_adopt_refuses_an_existing_result_file_before_asking(monkeypatch, tmp_path, capsys):
+    out = tmp_path / "adopt.json"
+    out.write_text("{}")
+    fake = _FakeClient({("POST", "/api/agents/registry/adopt"): ADOPTED})
+    try:
+        code = _run(monkeypatch, ["agent-registry", "adopt", "strata-20261203-170323",
+                                  "--result-out", str(out)], fake)
+    except SystemExit as exc:
+        code = exc.code
+    assert code != 0
+    assert "already exists" in capsys.readouterr().err
+    assert fake.calls == []
+    assert out.read_text() == "{}"

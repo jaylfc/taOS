@@ -8,6 +8,7 @@ reactivate) on registered agent identities without the web UI. Distinct from the
 
 Moving a registry to another controller (ids unchanged): ``export`` on the
 source, ``import`` on the controller, then ``mark-moved`` on the source.
+``adopt`` then makes an imported row a working agent on the controller.
 
 Skipped: POST /api/agents/registry/register, a signed-pubkey enrolment flow that
 expects a cryptographically prepared payload, not a shell verb.
@@ -95,6 +96,25 @@ def register(subparsers) -> None:
     mm.add_argument("--controller", required=True, help="The controller's address")
     mm.add_argument("--result", required=True, help="Result file from `agent-registry import`")
     mm.set_defaults(func=_mark_moved)
+
+    ad = verbs.add_parser("adopt", help="Make an imported (moved) agent a local agent, id unchanged (admin)")
+    ad.add_argument("canonical_id")
+    ad.add_argument("--name", default=None,
+                    help="Config name, a slug (default: the slug inside the canonical id)")
+    ad.add_argument("--display-name", default=None)
+    ad.add_argument("--framework", default=None, help="Default: the registry row's framework")
+    ad.add_argument("--model", default=None)
+    ad.add_argument("--fallback-model", action="append", dest="fallback_models", default=None,
+                    help="Fallback model (repeatable)")
+    ad.add_argument("--memory-plugin", default=None, help="taosmd (default) or none")
+    ad.add_argument("--memory-mode", default=None, help="both (default), taosmd or framework")
+    ad.add_argument("--soul-md-file", default=None, help="File holding the agent's soul_md")
+    ad.add_argument("--agent-md-file", default=None, help="File holding the agent's agent_md")
+    ad.add_argument("--host", default=None)
+    ad.add_argument("--result-out", default=None,
+                    help="Write the tokens and key to this NEW file (mode 0600) and print "
+                         "only a summary; without it they are printed once")
+    ad.set_defaults(func=_adopt)
 
 
 def _cid(args):
@@ -210,3 +230,34 @@ def _mark_moved(args, client):
     ids = [r["canonical_id"] for r in rows if r.get("outcome") in ("imported", "unchanged")]
     return client.post("/api/agents/registry/mark-moved",
                        {"controller": args.controller, "canonical_ids": ids})
+
+
+def _read_text(path):
+    with open(path) as fh:
+        return fh.read()
+
+
+def _adopt(args, client):
+    if args.result_out and os.path.lexists(args.result_out):
+        # Checked before the request: the secrets exist only in its answer.
+        print(f"{args.result_out} already exists; choose a new file", file=sys.stderr)
+        raise SystemExit(2)
+    body = {"canonical_id": args.canonical_id}
+    for key in ("name", "display_name", "framework", "model", "memory_plugin",
+                "memory_mode", "host"):
+        if getattr(args, key) is not None:
+            body[key] = getattr(args, key)
+    if args.fallback_models:
+        body["fallback_models"] = args.fallback_models
+    if args.soul_md_file:
+        body["soul_md"] = _read_text(args.soul_md_file)
+    if args.agent_md_file:
+        body["agent_md"] = _read_text(args.agent_md_file)
+    result = client.post("/api/agents/registry/adopt", body)
+    if not args.result_out:
+        return result
+    fd = os.open(args.result_out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(result, fh, indent=2)
+    return {"written": args.result_out, "canonical_id": result.get("canonical_id"),
+            "name": result.get("name")}
