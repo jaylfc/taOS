@@ -351,6 +351,7 @@ class TestRefusals:
         bindings = controller.app.state.auth._local_token_agent_path()
         assert not bindings.exists() or "strata" not in bindings.read_text()
         assert len(minted) == 1 and proxy._keystore().lookup(minted[0]) is None
+        assert not controller.app.state.taosmd_agent_registry.agent_exists("strata")
         # Nothing was claimed: the same adopt succeeds once the fault is gone.
         monkeypatch.undo()
         r = await controller.admin.post(ADOPT, json=_adopt_body(cid))

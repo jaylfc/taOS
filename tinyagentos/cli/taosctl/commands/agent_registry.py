@@ -233,8 +233,12 @@ def _mark_moved(args, client):
 
 
 def _read_text(path):
-    with open(path) as fh:
-        return fh.read()
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError as exc:
+        print(f"cannot read {path}: {exc.strerror}", file=sys.stderr)
+        raise SystemExit(2) from None
 
 
 def _adopt(args, client):

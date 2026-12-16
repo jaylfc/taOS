@@ -236,12 +236,10 @@ async def _write(state, body, row, moved, name, owner_id, actor_user_id) -> dict
         if entry["memory_mode"] != "framework":
             # Register the shelf with the memory service, as a deploy does.
             tm = getattr(state, "taosmd_agent_registry", None)
-            if tm is not None:
-                try:
-                    tm.register_agent(name)
-                except Exception as exc:  # noqa: BLE001 - AgentExistsError is fine
-                    if type(exc).__name__ != "AgentExistsError":
-                        raise
+            if tm is not None and not tm.agent_exists(name):
+                tm.register_agent(name)
+                # Only the record is removed; its (new, empty) directory stays.
+                undo.add("memory service record", lambda: tm.delete_agent(name))
 
         models = [m for m in [entry.get("model"), *entry["fallback_models"]] if m]
         llm_key = await _mint_llm_key(state, name, models)
