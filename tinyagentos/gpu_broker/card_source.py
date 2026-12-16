@@ -1,0 +1,118 @@
+"""Where the GPU broker reads its cards: this host's probe, or a cluster worker's report.
+
+tsk-57ooag. A controller with no graphics card (an ARM board) whose engines run
+on a paired cluster worker cannot measure those cards itself: engines configured
+with ``worker: <name>`` make the broker read that worker's per-card heartbeat
+rows (tsk-3whzhd, ``tinyagentos/cluster/gpu_devices.py``) instead. Engines with
+no ``worker`` keep this host's nvidia-smi probe, unchanged.
+
+Every reading carries its source (``local`` or the worker name) and the time it
+was sampled, on the controller's clock. A worker sample older than
+``BrokerTimings.worker_sample_max_age_s`` reads as unknown with a reason that
+names the worker and the age: never as 0 MiB used, never as the last value.
+Wait loops pass the time of the action they wait for, so a sample taken before
+it cannot end the wait.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+
+from tinyagentos.cluster.gpu_devices import device_views
+from tinyagentos.gpu_broker.registry import EngineConfigError
+from tinyagentos.gpu_probe import GpuDevice
+
+LOCAL = "local"
+LOCAL_UNAVAILABLE = "GPU probe unavailable: cannot confirm free VRAM"
+
+
+@dataclass(frozen=True)
+class CardReading:
+    devices: list[GpuDevice] | None   # None = unknown (see reason)
+    sampled_at: float | None          # controller clock
+    source: str                       # "local" or the worker name
+    reason: str | None = None         # why devices is None
+    fatal: bool = False               # waiting will not fix it
+
+
+class LocalCards:
+    """This host's probe (the behaviour before worker engines existed)."""
+
+    source = LOCAL
+
+    def __init__(self, probe):
+        self._probe = probe
+
+    def read(self) -> CardReading:
+        devs = self._probe() or None
+        return CardReading(devs, time.time(), LOCAL, None if devs else LOCAL_UNAVAILABLE, fatal=not devs)
+
+    def __call__(self):
+        return self.read().devices
+
+
+class WorkerCards:
+    """The cards a cluster worker reported in its last heartbeat."""
+
+    def __init__(self, cluster, worker: str, max_age_s: float):
+        self._cluster, self.source, self._max_age_s = cluster, worker, max_age_s
+
+    def read(self) -> CardReading:
+        src = self.source
+        get = getattr(self._cluster, "get_worker", None)
+        worker = get(src) if get is not None else None
+        if worker is None:
+            return CardReading(None, None, src, f"worker {src} is not a registered cluster worker", fatal=True)
+        views = device_views(worker, max_age_s=self._max_age_s)
+        if views is None:
+            return CardReading(None, None, src, f"worker {src} has not reported its cards yet")
+        if not views[0]["fresh"]:
+            age = views[0]["age_s"]
+            when = f"for {int(age)} s" if age is not None else "yet"
+            return CardReading(None, None, src, f"worker {src} has not reported its cards {when}")
+        devs = [
+            GpuDevice(uuid=v.get("uuid") or v["id"], index=int(v.get("index", 0)), name=v.get("name") or v["id"],
+                      total_mb=int(v["total_mb"]), used_mb=int(v["used_mb"]))
+            for v in views if v["used_mb"] is not None and v.get("total_mb")
+        ]
+        if not devs:
+            return CardReading(None, None, src, f"worker {src} reports no card it can measure")
+        return CardReading(devs, worker.gpu_devices_sampled_at, src)
+
+    def __call__(self):
+        return self.read().devices
+
+
+def host_label(worker: str | None) -> str:
+    return f"worker {worker}" if worker else "this controller"
+
+
+def cards_for(specs, cluster, max_age_s: float, local_probe):
+    """The card source for a broker's engines. All of them must be on one host."""
+    hosts = sorted({s.worker or "" for s in specs})
+    if len(hosts) > 1:
+        raise EngineConfigError(
+            "all GPU engines of the queue must run on one host, but they are configured on "
+            + " and ".join(host_label(h or None) for h in hosts))
+    host = hosts[0] if hosts else ""
+    return WorkerCards(cluster, host, max_age_s) if host else LocalCards(local_probe)
+
+
+async def read_cards(broker) -> CardReading:
+    """The broker's cards now. A bare probe function reads as this host's."""
+    probe = broker._probe
+    if hasattr(probe, "read"):
+        return await asyncio.to_thread(probe.read)
+    devs = await asyncio.to_thread(probe) or None
+    return CardReading(devs, time.time(), LOCAL, None if devs else LOCAL_UNAVAILABLE, fatal=not devs)
+
+
+async def read_card(broker, dev_uuid: str, since: float | None = None) -> GpuDevice | None:
+    """One card, or None when unknown or (with *since*) sampled before that time."""
+    reading = await read_cards(broker)
+    if reading.devices is None:
+        return None
+    if since is not None and (reading.sampled_at is None or reading.sampled_at < since):
+        return None
+    return next((d for d in reading.devices if d.uuid == dev_uuid), None)

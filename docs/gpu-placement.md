@@ -10,3 +10,29 @@ Which graphics cards an app, engine or model may use, and how much RAM it may ho
 - If the allowed card is only busy, the job waits with status `blocked`; the reason is in
   `GET /api/gpu/queue/events?job_id=`.
 - `DELETE /api/images/jobs/{job_id}` cancels a queued or blocked job (the owner or an admin).
+
+## Engines on a cluster worker
+
+A controller with no graphics card (for example an ARM board) can run the GPU queue for engines on a
+paired cluster worker. Give each engine in `gpu_engines` the worker's name:
+
+```yaml
+- name: <engine>
+  kind: comfyui
+  url: <engine URL the controller can reach>
+  gpu: "0"
+  worker: <cluster worker name>
+```
+
+- The broker then reads that worker's cards from its heartbeat (one row per card, sent every 5 s)
+  instead of this host's `nvidia-smi`. Engines without `worker` keep using this host's probe.
+- All engines of the queue must be on one host. A mix (two workers, or a worker and this
+  controller) refuses when the broker is built, with an error naming both hosts.
+- A worker reading older than `gpu_queue_timings.worker_sample_max_age_s` (default 15 s, three
+  heartbeats) counts as unknown, never as an empty card. The job waits with status `blocked`
+  and a reason such as `worker <name> has not reported its cards for 95 s`. A worker that is
+  not registered with the cluster fails the job at once.
+- Waits that follow an action (the card freeing after an unload, the card returning to its
+  baseline after the image engine stops) only accept a reading taken after that action.
+- Each event's VRAM sample records its `source`: `local` or the worker name.
+- How the controller reaches the engine endpoints on the worker is configured by URL as before.

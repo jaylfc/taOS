@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from tinyagentos.gpu_broker.adapters import EngineError
+from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.gpu_broker.admission import Cancelled, admit, choose_checkpoint
+from tinyagentos.gpu_broker.card_source import read_card, read_cards
 from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
 from tinyagentos.gpu_broker.placement_resolve import PlacementRefused
 from tinyagentos.gpu_broker.workflow import default_txt2img
@@ -36,6 +39,8 @@ class BrokerTimings:
     renew_every_s: float = 60.0
     blocked_poll_s: float = 5.0  # how often a waiting job re-reads placement and the cards when nothing woke it
     baseline_margin_mb: int = 256  # how far above the pre-job reading the card may sit once ComfyUI stopped
+    # engines on a cluster worker: a card sample older than this reads as unknown
+    worker_sample_max_age_s: float = 3 * WORKER_HEARTBEAT_INTERVAL_S
 
 
 def _matches(dev, token: str) -> bool:
@@ -110,11 +115,11 @@ class GpuBroker:
 
     # -- helpers --------------------------------------------------------
     async def _sample(self) -> list | None:
-        devs = await asyncio.to_thread(self._probe)
-        if not devs:
+        r = await read_cards(self)
+        if not r.devices:
             return None
         return [{"uuid": d.uuid, "index": d.index, "total_mb": d.total_mb, "used_mb": d.used_mb,
-                 "free_mb": d.free_mb} for d in devs]
+                 "free_mb": d.free_mb, "source": r.source} for d in r.devices]
 
     async def _event(self, job_id: str, state: str, detail: dict | None = None) -> None:
         try:
@@ -131,10 +136,12 @@ class GpuBroker:
         return [a for a in self.adapters.values() if a is not comfy and a.spec.exclusive and _matches(dev, a.spec.gpu)]
 
     async def _wait_vram(self, dev_uuid: str, need_mb: int) -> bool:
+        """Wait for *need_mb* free on the card, read only from samples taken after the call
+        (it follows the unloads): a worker's older heartbeat must not end the wait."""
         loop, end = asyncio.get_running_loop(), asyncio.get_running_loop().time() + self.t.vram_timeout_s
+        since = time.time()
         while True:
-            devs = await asyncio.to_thread(self._probe) or []
-            d = next((x for x in devs if x.uuid == dev_uuid), None)
+            d = await read_card(self, dev_uuid, since)
             if d is not None and d.free_mb >= need_mb:
                 return True
             if loop.time() >= end:

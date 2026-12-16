@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 
+from tinyagentos.gpu_broker.card_source import read_card
 from tinyagentos.gpu_broker.comfy_ctl_client import CtlError
 
 logger = logging.getLogger(__name__)
@@ -23,9 +25,9 @@ class SwapState:
     dev_uuid: str | None = None
 
 
-async def _used_mb(broker, dev_uuid: str) -> int | None:
-    devs = await asyncio.to_thread(broker._probe) or []
-    d = next((x for x in devs if x.uuid == dev_uuid), None)
+async def _used_mb(broker, dev_uuid: str, since: float | None = None) -> int | None:
+    """The card's used MiB; None when unknown or (with *since*) sampled before that time."""
+    d = await read_card(broker, dev_uuid, since)
     return d.used_mb if d is not None else None
 
 
@@ -72,8 +74,9 @@ async def _check_baseline(broker, job_id: str, sw: SwapState) -> str | None:
     limit = sw.baseline_mb + broker.t.baseline_margin_mb
     loop = asyncio.get_running_loop()
     end, used = loop.time() + broker.t.vram_timeout_s, None
+    since = time.time()  # the server is stopped: only a later sample can show the card returned
     while True:
-        used = await _used_mb(broker, sw.dev_uuid)
+        used = await _used_mb(broker, sw.dev_uuid, since)
         if used is not None and used <= limit:
             await broker._event(job_id, "vram_returned", {"used_mb": used, "baseline_mb": sw.baseline_mb})
             return None

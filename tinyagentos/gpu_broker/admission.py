@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 
+from tinyagentos.gpu_broker.card_source import read_cards
 from tinyagentos.gpu_broker.placement_resolve import PlacementRefused, engine_label, resolve
 
 
@@ -60,6 +61,18 @@ async def choose_checkpoint(b, job, comfy, dev, checkpoints) -> str:
     raise PlacementRefused(why or "no image model installed in ComfyUI")
 
 
+async def _wait_blocked(b, job_id: str, reason: str, said: str | None, woke) -> str:
+    """Mark the job blocked with *reason* (once per new reason) and wait for a wake or the poll."""
+    if reason != said:
+        await b._status(job_id, "blocked")
+        await b._event(job_id, "blocked", {"reason": reason, "fatal": False, "engine": engine_label(b.image_engine)})
+    try:
+        await asyncio.wait_for(woke.wait(), timeout=b.t.blocked_poll_s)
+    except asyncio.TimeoutError:
+        pass
+    return reason
+
+
 async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
     """Block until a card is free for the job; returns (device, blockers, model) with the card locked."""
     job_id, said = job["id"], None
@@ -67,9 +80,13 @@ async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
         woke = b.wake_event()  # taken before reading placement, so a change during the read is not lost
         if (await b.store.get_job(job_id))["status"] == "cancelled":
             raise Cancelled
-        devs = await asyncio.to_thread(b._probe)
-        if not devs:
-            raise PlacementRefused("GPU probe unavailable: cannot confirm free VRAM")
+        reading = await read_cards(b)
+        if reading.devices is None and reading.fatal:
+            raise PlacementRefused(reading.reason)
+        if reading.devices is None:  # a worker's cards are unknown right now: wait, naming it and the age
+            said = await _wait_blocked(b, job_id, reading.reason, said, woke)
+            continue
+        devs = reading.devices
         res, model, checkpoints = await _candidates(b, comfy, job, devs, checkpoints, fetch_checkpoints)
         if not res.devices:
             await b._event(job_id, "blocked", {"reason": res.reason, "fatal": True})
