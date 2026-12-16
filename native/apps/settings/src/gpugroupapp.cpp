@@ -99,6 +99,12 @@ QString groupAppEffect(const QString &name, const Choice &c, const Devices &d)
     return out + memorySentence(c.ramLimitMib);
 }
 
+QString unknownCardEffect(const QString &name, int ramLimitMib)
+{
+    return tr("taOS cannot tell which graphics card %1 gets on this computer: its graphics driver did not name one.").arg(name)
+        + memorySentence(ramLimitMib);
+}
+
 QString memoryOnlyEffect(const QString &name, int ramLimitMib)
 {
     const QString out = tr("%1 does not use a graphics card for its own work, so only its memory can be limited.").arg(name);

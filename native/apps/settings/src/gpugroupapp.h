@@ -31,6 +31,8 @@ QStringList groupAppArgs(const QString &appId, const Choice &c, bool withCards, 
 QStringList groupAppResetArgs(const QString &appId);
 // The plain sentence for an app in an app group (effectSentence calls it for kGroupApp).
 QString groupAppEffect(const QString &name, const Choice &c, const Devices &d);
+// The sentence for an app whose card this computer cannot name (its driver listed no card): never a guess.
+QString unknownCardEffect(const QString &name, int ramLimitMib);
 // The sentence for an app that does not ask for a CUDA card: only its memory limit can be set.
 QString memoryOnlyEffect(const QString &name, int ramLimitMib);
 

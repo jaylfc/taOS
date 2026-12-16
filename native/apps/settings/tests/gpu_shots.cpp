@@ -113,6 +113,17 @@ int main(int argc, char *argv[])
             QTest::qWait(200);
             shot(u"gpu-appgroup-list-%1-%2"_s.arg(size, mode));
             gpu->clearGroupFilter();
+            // an app without the CUDA grant: its memory limit only
+            gpu->select(u"groupapp"_s, u"firefox"_s);
+            QTest::qWait(200);
+            shot(u"gpu-appgroup-memoryonly-%1-%2"_s.arg(size, mode));
+            // this computer's driver names no card: not available, never a guess
+            qputenv("FAKE_APPGROUPS_NO_CARDS", "1");
+            load(u"two_mixed"_s, phone ? 390 : 900, phone ? 844 : 640);
+            qunsetenv("FAKE_APPGROUPS_NO_CARDS");
+            gpu->select(u"groupapp"_s, u"comfy"_s);
+            QTest::qWait(200);
+            shot(u"gpu-appgroup-nocards-%1-%2"_s.arg(size, mode));
         }
         // no card: the editor says the processor runs it
         load(u"none"_s, 390, 844);

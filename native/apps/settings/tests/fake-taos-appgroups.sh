@@ -8,6 +8,8 @@
 # Any other form fails like the real CLI does with a form it does not know: usage on stderr, exit 2, no JSON line.
 # FAKE_APPGROUPS_NO_PLACEMENT: a CLI from before the placement verb (every placement form is unknown).
 # FAKE_APPGROUPS_REFUSE=<text>: placement set refuses with that error (exit 2 with a JSON answer, as a real usage error).
+# FAKE_APPGROUPS_NO_CARDS: placement get lists no cards (the driver named none). FAKE_APPGROUPS_BUSY: the group's
+# device lock is held after the setting was written (exit 7).
 # FAKE_APPGROUPS_RESTART: placement set answers restart_needed. FAKE_APPGROUPS_INCUS_DOWN: saved, not applied (exit 4).
 [ -n "$FAKE_APPGROUPS_LOG" ] && printf '%s\n' "$*" >> "$FAKE_APPGROUPS_LOG"
 usage() { printf '%s\n' 'usage: taos-appgroups <command> [--json]' >&2; exit 2; }
@@ -28,6 +30,9 @@ case "$1" in
     case "$2" in
       get)
         [ "$*" = "placement get --json" ] || usage
+        if [ -n "$FAKE_APPGROUPS_NO_CARDS" ]; then
+          printf '%s\n' '{"event":"done","ok":true,"apps":{},"cards":[]}'; exit 0
+        fi
         # this computer's NVIDIA cards: the two-mixed fixture's NVIDIA card and the one-NVIDIA fixture's card
         printf '%s\n' '{"event":"done","ok":true,"apps":{"comfy":{"gpus":["0000:01:00.0"],"memory":"8GiB"}},"cards":[{"pci":"0000:01:00.0","uuid":"GPU-9f8e7d6c-0000-4000-8000-00000000b002","name":"NVIDIA RTX A4000","memory_mib":16376},{"pci":"0000:02:00.0","uuid":"GPU-1a2b3c4d-0000-4000-8000-00000000a001","name":"NVIDIA GeForce RTX 3060","memory_mib":12288}]}'
         exit 0 ;;
@@ -58,6 +63,7 @@ case "$1" in
         known_app "$app" || done_fail 3 "no app called $app"
         [ "$app" != comfy ] && [ -n "$gpus$auto" ] && done_fail 5 "$app does not ask for the gpu-compute grant, so it has no CUDA card to choose"
         [ -n "$FAKE_APPGROUPS_REFUSE" ] && done_fail 2 "$FAKE_APPGROUPS_REFUSE"
+        [ -n "$FAKE_APPGROUPS_BUSY" ] && done_fail 7 "another taos-appgroups is changing appgroup-studio; try again in a moment"
         [ -n "$FAKE_APPGROUPS_INCUS_DOWN" ] && done_fail 4 "the setting is saved, but incus cannot be reached to apply it"
         restart=false; [ -n "$FAKE_APPGROUPS_RESTART" ] && restart=true
         printf '{"event":"done","ok":true,"id":"%s","memory":"%s","restart_needed":%s}\n' "$app" "$mem" "$restart"

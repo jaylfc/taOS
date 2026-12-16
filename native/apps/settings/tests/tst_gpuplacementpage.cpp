@@ -102,6 +102,8 @@ private Q_SLOTS:
         qunsetenv("FAKE_APPGROUPS_RESTART");
         qunsetenv("FAKE_APPGROUPS_INCUS_DOWN");
         qunsetenv("FAKE_APPGROUPS_REFUSE");
+        qunsetenv("FAKE_APPGROUPS_NO_CARDS");
+        qunsetenv("FAKE_APPGROUPS_BUSY");
         useFixture(u"two_mixed"_s);
     }
 
@@ -350,6 +352,41 @@ private Q_SLOTS:
         qunsetenv("FAKE_APPGROUPS_RESTART");
         QVERIFY(ok);
         QVERIFY2(p->applyNotice().contains(u"restart"_s, Qt::CaseInsensitive), qPrintable(p->applyNotice()));
+    }
+    void groupAppSentencesNeverGuessACard()
+    {
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        {
+            // an app without the CUDA grant: reset speaks of its memory only, never of a card
+            auto p = page(&client);
+            p->select(GP::kGroupApp, u"firefox"_s);
+            QVERIFY2(!p->resetEffect().contains(u"graphics memory"_s) && p->resetEffect().contains(u"does not use a graphics card"_s),
+                     qPrintable(p->resetEffect()));
+        }
+        // this computer's driver names no card: the page cannot say which card the app gets
+        qputenv("FAKE_APPGROUPS_NO_CARDS", "1");
+        auto p = page(&client);
+        qunsetenv("FAKE_APPGROUPS_NO_CARDS");
+        p->select(GP::kGroupApp, u"comfy"_s);
+        QVERIFY2(p->effect(true, {}, -1).contains(u"cannot tell"_s), qPrintable(p->effect(true, {}, -1)));
+        QVERIFY2(p->resetEffect().contains(u"cannot tell"_s), qPrintable(p->resetEffect()));
+        QVERIFY2(!p->subject().value(u"cardsNote"_s).toString().contains(u"most graphics memory"_s),
+                 qPrintable(p->subject().value(u"cardsNote"_s).toString()));
+    }
+    void aBusyGroupHasTheSettingSavedNotLost()
+    {
+        // exit 7 from placement set is the group's device lock, after the setting was written
+        qputenv("FAKE_APPGROUPS_BUSY", "1");
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        p->select(GP::kGroupApp, u"comfy"_s);
+        const bool ok = applyAndWait(p.get(), true, {}, 2048);
+        qunsetenv("FAKE_APPGROUPS_BUSY");
+        QVERIFY(!ok);
+        QVERIFY2(p->applyError().contains(u"saved"_s) && !p->applyError().contains(u"not saved"_s), qPrintable(p->applyError()));
+        QCOMPARE(p->subject().value(u"ramLimitMib"_s).toInt(), 2048);
     }
     void groupAppSentencesSayWhatTheCliDoes()
     {

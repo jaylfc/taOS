@@ -208,8 +208,8 @@ void GpuPage::closeSubject()
 QString GpuPage::effect(bool anyCard, const QStringList &gpus, int ramLimitMib) const
 {
     for (const Subject &s : m_subjects)
-        if (s.kind == m_openKind && s.id == m_openId && s.kind == GP::kGroupApp && !s.asksCompute)
-            return GP::memoryOnlyEffect(s.name, ramLimitMib);
+        if (s.kind == m_openKind && s.id == m_openId && s.kind == GP::kGroupApp)
+            return groupAppSentence(s, {anyCard, gpus, ramLimitMib});
     return GP::effectSentence(subject().value(u"name"_s).toString(), m_openKind, {anyCard, gpus, ramLimitMib}, m_devices);
 }
 
@@ -217,7 +217,8 @@ QString GpuPage::resetEffect() const
 {
     for (const Subject &s : m_subjects)
         if (s.kind == m_openKind && s.id == m_openId)
-            return GP::resetSentence(s.name, s.kind, s.choice, m_devices);
+            return s.kind == GP::kGroupApp ? groupAppSentence(s, {}, s.choice.ramLimitMib)
+                                           : GP::resetSentence(s.name, s.kind, s.choice, m_devices);
     return {};
 }
 

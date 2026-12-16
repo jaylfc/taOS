@@ -116,9 +116,18 @@ void GpuPage::groupAppView(const Subject &s, QVariantMap *v) const
         (*v)[u"cardsNote"_s] = tr("%1 does not ask for a graphics card for its own work.").arg(s.name);
     } else if (m_localCards.isEmpty()) {
         (*v)[u"cardsChoosable"_s] = false;
-        (*v)[u"cardsNote"_s] = tr("Not available: this computer's graphics driver names no card that taOS can hand to an app. "
-                                  "It uses the card with the most graphics memory.");
+        (*v)[u"cardsNote"_s] = tr("Not available: this computer's graphics driver names no card that taOS can hand to an app.");
     }
+}
+
+QString GpuPage::groupAppSentence(const Subject &s, const GP::Choice &c, int removedLimitMib) const
+{
+    QString out = !s.asksCompute ? GP::memoryOnlyEffect(s.name, c.ramLimitMib)
+                : m_localCards.isEmpty() ? GP::unknownCardEffect(s.name, c.ramLimitMib)
+                                         : GP::effectSentence(s.name, s.kind, c, m_devices);
+    if (removedLimitMib > 0)
+        out += u' ' + tr("Its memory limit of %1 is removed.").arg(GP::sizeGb(removedLimitMib));
+    return out;
 }
 
 QString GpuPage::groupFilterName() const
@@ -190,7 +199,7 @@ void GpuPage::runAppGroups(const QStringList &args, const GP::Choice &c)
                           : tr("Saved. %1's app group uses it now.").arg(name));
         else if (code == 2 && res.isEmpty())   // the form is unknown: this taos-appgroups has no placement verb yet
             setApplyResult(false, notYet());
-        else if (code == 4)   // saved, but Incus could not be reached to apply it
+        else if (code == 4 || code == 7)   // saved, but Incus could not be reached or the group was busy
             storedNotApplied(c, err);
         else
             setApplyResult(false, tr("That change was not saved: %1").arg(err));

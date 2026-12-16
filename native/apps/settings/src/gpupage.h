@@ -100,6 +100,8 @@ private:
     void openGroup(const QString &group);
     QString labelOf(const Subject &s) const;
     void groupAppView(const Subject &s, QVariantMap *v) const;
+    // What a choice (or, with removedLimitMib, a reset) does to an app in an app group, in plain words.
+    QString groupAppSentence(const Subject &s, const GpuPlacement::Choice &c, int removedLimitMib = -1) const;
     void applyGroupApp(const GpuPlacement::Choice &c);
     void finishLoad();
     Subject *find(const QString &kind, const QString &id);
