@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, Response
 
 from tinyagentos.llm_gateway.auth import gateway_caller
 from tinyagentos.llm_gateway.errors import GatewayError
-from tinyagentos.mcp.agent_server import E_INVALID, E_PARSE, TaosMcpServer, _err
+from tinyagentos.mcp.agent_server import E_INVALID, E_PARSE, TaosMcpServer, jsonrpc_error
 from tinyagentos.routes.skill_exec import SKILL_IMPLEMENTATIONS, run_skill
 from tinyagentos.skill_tools import build_tool_defs
 
@@ -24,7 +24,7 @@ MCP_PATH = "/mcp/agent"
 
 
 def _unauthorized() -> JSONResponse:
-    return JSONResponse(_err(None, -32001, "missing or invalid credentials"), status_code=401,
+    return JSONResponse(jsonrpc_error(None, -32001, "missing or invalid credentials"), status_code=401,
                         headers={"WWW-Authenticate": "Bearer"})
 
 
@@ -47,7 +47,7 @@ async def mcp_agent(request: Request):
     try:
         payload = json.loads(await request.body())
     except ValueError:
-        return JSONResponse(_err(None, E_PARSE, "parse error"), status_code=400)
+        return JSONResponse(jsonrpc_error(None, E_PARSE, "parse error"), status_code=400)
 
     # The caller is this agent and nothing else: skill-exec's own fence
     # (assignment check, governance gate, receipts) keys off these.
@@ -62,7 +62,7 @@ async def mcp_agent(request: Request):
     server = TaosMcpServer(request, agent, tool_defs, run_skill)
     if isinstance(payload, list):
         if not payload:
-            return JSONResponse(_err(None, E_INVALID, "empty batch"), status_code=400)
+            return JSONResponse(jsonrpc_error(None, E_INVALID, "empty batch"), status_code=400)
         replies = [r for r in [await server.handle(m) for m in payload] if r is not None]
         return JSONResponse(replies) if replies else Response(status_code=202)
     reply = await server.handle(payload)

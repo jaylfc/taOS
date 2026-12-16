@@ -184,3 +184,22 @@ def test_hermes_deploy_writes_the_taos_mcp_entry(tmp_path):
     assert data["mcp_servers"]["mine"] == {"url": "http://x/mcp"}  # the owner's own entries survive
     again = _run_block(cfg, {"TAOS_BRIDGE_URL_ENV": "http://127.0.0.1:6969"})
     assert again == data  # idempotent
+
+
+def test_mcp_tool_strips_chat_ref_from_required_list():
+    from tinyagentos.mcp.agent_server import _mcp_tool
+
+    tool = _mcp_tool({
+        "skill_id": "image_generation",
+        "function": {
+            "name": "generate_image",
+            "description": "old",
+            "parameters": {
+                "type": "object",
+                "properties": {"prompt": {"type": "string"}, "chat_ref": {"type": "string"}},
+                "required": ["prompt", "chat_ref"],
+            },
+        },
+    })
+    assert "chat_ref" not in tool["inputSchema"]["properties"]
+    assert tool["inputSchema"]["required"] == ["prompt"]

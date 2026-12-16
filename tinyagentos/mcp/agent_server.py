@@ -36,7 +36,7 @@ DESCRIPTION_OVERRIDES = {
 E_PARSE, E_INVALID, E_METHOD, E_PARAMS = -32700, -32600, -32601, -32602
 
 
-def _err(rid: Any, code: int, message: str) -> dict:
+def jsonrpc_error(rid: Any, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
 
 
@@ -49,6 +49,8 @@ def _mcp_tool(defn: dict) -> dict:
     params = json.loads(json.dumps(fn.get("parameters") or {"type": "object", "properties": {}}))
     if defn["skill_id"] in CHAT_REF_SKILLS:
         (params.get("properties") or {}).pop("chat_ref", None)
+        if isinstance(params.get("required"), list):
+            params["required"] = [k for k in params["required"] if k != "chat_ref"]
     return {
         "name": fn["name"],
         "description": DESCRIPTION_OVERRIDES.get(defn["skill_id"], fn.get("description", "")),
@@ -73,7 +75,7 @@ class TaosMcpServer:
     async def handle(self, msg: Any) -> dict | None:
         """One JSON-RPC message in, the reply out (None for a notification)."""
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
-            return _err(msg.get("id") if isinstance(msg, dict) else None, E_INVALID, "invalid request")
+            return jsonrpc_error(msg.get("id") if isinstance(msg, dict) else None, E_INVALID, "invalid request")
         rid, method = msg.get("id"), msg["method"]
         if "id" not in msg:
             return None  # notification (initialized, cancelled, ...): no reply
@@ -90,15 +92,15 @@ class TaosMcpServer:
             return _ok(rid, {"tools": [_mcp_tool(d) for d in defs]})
         if method == "tools/call":
             return await self._call(rid, params)
-        return _err(rid, E_METHOD, f"method not found: {method}")
+        return jsonrpc_error(rid, E_METHOD, f"method not found: {method}")
 
     async def _call(self, rid: Any, params: dict) -> dict:
         name, args = params.get("name"), params.get("arguments") or {}
         if not isinstance(name, str) or not isinstance(args, dict):
-            return _err(rid, E_PARAMS, "tools/call needs a name and an arguments object")
+            return jsonrpc_error(rid, E_PARAMS, "tools/call needs a name and an arguments object")
         defn = next((d for d in await self._tool_defs(self._agent) if d["function"]["name"] == name), None)
         if defn is None:
-            return _err(rid, E_PARAMS, f"unknown tool: {name}")
+            return jsonrpc_error(rid, E_PARAMS, f"unknown tool: {name}")
         skill_id = defn["skill_id"]
         args = {k: v for k, v in args.items() if k != "agent_name"}
         args["agent_name"] = self._agent
