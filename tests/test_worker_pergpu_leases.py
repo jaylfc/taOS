@@ -20,6 +20,7 @@ Contract pinned here, through the real routes and the real heartbeat:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -142,6 +143,36 @@ class TestClusterLeaseClaimPerDevice:
         assert resp.status_code == 200, resp.text
         assert resp.json()["device"]["measured"] is False
 
+    async def test_freshness_bound_is_three_heartbeats(self, client, app):
+        full_1 = _card(1, "GPU-bbbb-1111", 12288, 12288)
+        # 14 s old: still fresh, so the full card is refused on its own figure.
+        await _two_card_worker(client, app, legacy_free=0, devices=[_BUSY_0, full_1], age_ms=14_000)
+        assert (await _claim(client, app, "gpu-cuda-1", 6000)).status_code == 409
+
+    async def test_sample_just_past_the_bound_reads_unknown(self, client, app):
+        full_1 = _card(1, "GPU-bbbb-1111", 12288, 12288)
+        await _two_card_worker(client, app, legacy_free=0, devices=[_BUSY_0, full_1], age_ms=16_000)
+        resp = await _claim(client, app, "gpu-cuda-1", 6000)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["device"]["free_mb"] is None
+
+    async def test_bad_and_duplicate_rows_are_dropped_not_the_heartbeat(self, client, app):
+        bad = {**_IDLE_1, "id": "NOT VALID", "uuid": "GPU-cccc"}
+        dup = {**_card(1, "GPU-aaaa-0000", 12288, 0)}  # claims card 0's uuid under card 1's id
+        await _two_card_worker(client, app, legacy_free=0, devices=[_BUSY_0, bad, dup, _IDLE_1])
+        worker = app.state.cluster_manager.get_worker(_NODE)
+        assert [r["id"] for r in worker.gpu_devices] == ["gpu-cuda-0", "gpu-cuda-1"]
+        assert worker.gpu_devices[1]["uuid"] == "GPU-bbbb-1111"
+
+    async def test_two_any_claims_land_on_different_cards(self, client, app):
+        roomy_0 = _card(0, "GPU-aaaa-0000", 24576, 100)
+        await _two_card_worker(client, app, legacy_free=0, devices=[roomy_0, _IDLE_1])
+        first, second = await asyncio.gather(
+            _claim(client, app, "any", 6000), _claim(client, app, "any", 6000))
+        assert first.status_code == second.status_code == 200, (first.text, second.text)
+        assert {first.json()["resource_id"], second.json()["resource_id"]} == {
+            f"{_NODE}:gpu-cuda-0", f"{_NODE}:gpu-cuda-1"}
+
     async def test_old_single_device_heartbeat_still_admitted_against_its_card(self, client, app):
         key = await _register_worker(client, app, _NODE, _URL)
         await _heartbeat(
@@ -209,6 +240,19 @@ class TestA2ACheckPerDevice:
         assert resp.status_code == 200, resp.text
         leases = app.state.cluster_manager.get_leases()
         assert [lease.resource_id for lease in leases] == [f"{_NODE}:gpu-cuda-1"]
+
+
+    async def test_release_by_uuid_frees_the_card(self, a2a_client):
+        app = a2a_client._app
+        await _two_card_worker(a2a_client, app, legacy_free=484)
+        claimed = await a2a_client.post(
+            "/api/a2a/gpu/claim", json={"node": _NODE, "vram_mb": 6000, "resource": "gpu-cuda-1"})
+        assert claimed.status_code == 200, claimed.text
+        released = await a2a_client.post(
+            "/api/a2a/gpu/release", json={"node": _NODE, "resource": "GPU-bbbb-1111"})
+        assert released.status_code == 200, released.text
+        assert released.json()["lease_id"] == claimed.json()["lease_id"]
+        assert app.state.cluster_manager.get_leases() == []
 
 
 # ── the worker side: what the real heartbeat sends ──────────────────────────
@@ -282,3 +326,22 @@ async def test_worker_heartbeat_sends_one_row_per_card_joined_by_pci():
     assert rows["GPU-aaaa-0000"]["free_mb"] == 12188
     assert all(r["vendor"] == "nvidia" and r["measured"] is True for r in rows.values())
     assert isinstance(body["gpu_devices_age_ms"], int)
+
+
+def test_without_a_pci_join_a_skipped_probe_row_is_sent_unmeasured():
+    """nvidia-smi dropped card 0's row and nothing carries a PCI address: the
+    remaining row cannot be named by position, so its figures must not be
+    trusted under a neighbour's name."""
+    from tinyagentos.cluster.gpu_device_probe import probe_gpu_devices
+
+    a = GpuInfo(type="nvidia", model="A", vram_mb=24576, cuda=True)
+    b = GpuInfo(type="nvidia", model="B", vram_mb=12288, cuda=True)
+    hardware = {"gpus": [vars(a), vars(b)]}
+    smi = SimpleNamespace(returncode=0, stdout="1, GPU-bbbb-1111, B, 12288, 100, \n", stderr="")
+    with patch("tinyagentos.gpu_probe.shutil.which", return_value="/usr/bin/nvidia-smi"), \
+            patch("tinyagentos.gpu_probe.subprocess.run", return_value=smi), \
+            patch("tinyagentos.system_stats.read_all_amd_gpus", return_value=None), \
+            patch("tinyagentos.system_stats.read_all_intel_gpus", return_value=None):
+        rows = probe_gpu_devices(hardware)
+    assert len(rows) == 1
+    assert rows[0]["measured"] is False and rows[0]["free_mb"] is None

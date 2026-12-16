@@ -88,14 +88,24 @@ def _assign_ids(rows: list[dict], slots: list[dict], vendor: str) -> None:
     # Join by PCI only when every row has a distinct address the profile knows;
     # a partial join could hand two rows the same name.
     joinable = bool(rows) and len(set(pcis)) == len(pcis) and all(p in by_pci for p in pcis)
+    # Without the PCI join, position is only trustworthy when the probe saw
+    # exactly the cards the profile lists; otherwise a skipped row would shift
+    # every later card's memory onto its neighbour's name. Such rows keep a
+    # name but are sent unmeasured, so admission reads them as unknown.
+    positional = len(rows) == len(mine)
     for pos, row in enumerate(rows):
         if joinable:
             row["id"] = by_pci[row["pci"]]
-        elif pos < len(mine):
+            continue
+        if pos < len(mine):
             row["id"] = mine[pos]["resource"]
         else:
+            # Vendors with no lease class (Intel today) get an informational id
+            # that is never in the worker's resources, so it is never leased.
             klass = _RESOURCE_CLASS.get(vendor, (f"gpu-{vendor}", ""))[0]
             row["id"] = f"{klass}-{row['index']}"
+        if mine and not positional:
+            row.update(measured=False, used_mb=None, free_mb=None)
 
 
 def _row(vendor: str, index: int, name: str, total, used, *, uuid=None, pci="") -> dict:
@@ -105,7 +115,7 @@ def _row(vendor: str, index: int, name: str, total, used, *, uuid=None, pci="") 
         "uuid": uuid or None,
         "vendor": vendor,
         "index": index,
-        "name": name or "",
+        "name": (name or "")[:128],
         "total_mb": total if isinstance(total, int) and total > 0 else None,
         "used_mb": used if measured else None,
         "free_mb": max(0, total - used) if measured else None,

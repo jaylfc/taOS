@@ -406,7 +406,9 @@ async def _check_node(
     # A card named by uuid or "any" resolves to its id (tsk-3whzhd). An unnamed
     # resource defaults to one the TARGET worker advertises, not to this
     # controller's own GPU class.
-    resource = resolve_named_resource(cluster, worker, resource, required_mb)
+    own = _lease_for_actor_on_node(cluster, _canonical_node(cluster, node), actor) if worker else None
+    resource = resolve_named_resource(cluster, worker, resource, required_mb,
+                                      own_resource=own.resource_id.partition(":")[2] if own else None)
     resource = (resource or "").strip() or _default_resource_for(cluster, node)
     folded = await _folded_claims(request, channel, actor)
     bus_claims = claims_for_node(folded, node)

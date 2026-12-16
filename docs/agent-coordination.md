@@ -2709,7 +2709,10 @@ registrations and heartbeats.
   probe, any vendor, as `{id, uuid, vendor, index, name, total_mb, used_mb,
   free_mb, measured}`. `id` is the lease resource the card backs
   (`gpu-cuda-1`), joined to the hardware profile's card by PCI address;
-  `measured: false` rows carry null free/used. The rows are kept in memory
+  `measured: false` rows carry null free/used. Each row is checked on its own:
+  an invalid row, or one naming a card another row already named (id or
+  uuid), is dropped without refusing the heartbeat, and a measured row whose
+  figures do not add up is kept as unmeasured. The rows are kept in memory
   only (`WorkerInfo.gpu_devices`, dated on the controller clock in
   `gpu_devices_sampled_at`). `POST /api/cluster/leases/claim` resolves
   `resource_id` `<worker>:<card id | uuid | any>` to the card, admits against

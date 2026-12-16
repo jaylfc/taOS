@@ -20,9 +20,10 @@ last value. A worker that never sent the list (older worker) keeps the single
 """
 from __future__ import annotations
 
+import logging
 import time
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 
@@ -30,6 +31,8 @@ from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 DEVICE_SAMPLE_MAX_AGE_S = 3 * WORKER_HEARTBEAT_INTERVAL_S
 MAX_GPU_DEVICES = 64
 ANY_RESOURCE = "any"
+
+logger = logging.getLogger(__name__)
 
 
 class GpuDeviceReport(BaseModel):
@@ -44,6 +47,34 @@ class GpuDeviceReport(BaseModel):
     used_mb: int | None = Field(default=None, ge=0)
     free_mb: int | None = Field(default=None, ge=0)
     measured: bool = False
+
+
+def clean_device_rows(rows) -> list[dict]:
+    """The usable rows of a heartbeat's list, at most :data:`MAX_GPU_DEVICES`.
+
+    A row that does not validate, or names a card another row already named
+    (by id or uuid), is dropped: one card must never be reachable under two
+    names. A measured row whose figures do not add up is kept unmeasured.
+    """
+    out: list[dict] = []
+    names: set[str] = set()
+    for raw in (rows if isinstance(rows, list) else [])[:MAX_GPU_DEVICES]:
+        try:
+            row = GpuDeviceReport.model_validate(raw).model_dump()
+        except ValidationError:
+            logger.warning("worker heartbeat: dropped an invalid gpu_devices row")
+            continue
+        keys = {row["id"]} | ({row["uuid"].casefold()} if row["uuid"] else set())
+        if keys & names:
+            logger.warning("worker heartbeat: dropped a duplicate gpu_devices row %s", row["id"])
+            continue
+        names |= keys
+        total, used, free = row["total_mb"], row["used_mb"], row["free_mb"]
+        if row["measured"] and (total is None or free is None or free > total
+                                or (used is not None and used + free > total + 1)):
+            row.update(measured=False, used_mb=None, free_mb=None)
+        out.append(row)
+    return out
 
 
 def apply_vram_report(worker, free_vram_mb, used_vram_mb, vram_sampled_age_ms) -> None:
@@ -72,9 +103,10 @@ def apply_device_report(worker, devices: list[dict] | None, age_ms: int | None) 
     A heartbeat without the list leaves the previous one in place; its sample
     time keeps aging, so it reads as unknown once past the bound.
     """
-    if not devices:
+    rows = clean_device_rows(devices) if devices else []
+    if not rows:
         return
-    worker.gpu_devices = [dict(d) for d in devices[:MAX_GPU_DEVICES]]
+    worker.gpu_devices = rows
     worker.gpu_devices_sampled_at = time.time() - max(0, age_ms or 0) / 1000.0
 
 
@@ -138,6 +170,8 @@ def pick_any(worker, required_mb: int, leased: set[str], now: float | None = Non
             return None
         names = sorted(r for r in (getattr(worker, "resources", None) or []) if r.startswith("gpu-"))
         return next((r for r in names if r not in leased), None)
+    # Only cards with no lease at all are candidates, so no lease granted after
+    # the sample needs subtracting here (vram_refusal does that for named cards).
     open_cards = [v for v in views if v["id"] not in leased and _leasable(worker, v["id"])]
     roomy = [v for v in open_cards if v["free_mb"] is not None and v["free_mb"] >= required_mb]
     if roomy:

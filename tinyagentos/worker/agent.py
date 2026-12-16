@@ -1190,7 +1190,7 @@ class WorkerAgent:
                 backends, live_hardware, platform.system().lower()
             )
             snap = capacity_snapshot()
-            gpu_fields = gpu_heartbeat_fields(live_hardware)
+            gpu_fields = await asyncio.to_thread(gpu_heartbeat_fields, live_hardware)
             adv_ip = os.environ.get("TAOS_ADVERTISE_IP", "").strip()
             live_url = self._advertised_url(backends)
             live_host_lan_ip = adv_ip or _detect_lan_ip(self.controller_url)
