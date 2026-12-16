@@ -235,6 +235,19 @@ registers the machine as a worker (`POST /api/cluster/workers`, HMAC). A
 restart resumes the pending pairing: `/api/setup/first-run` reports it and the
 wizard returns to the join page. `taos-setup --tui` walks the same steps.
 
+### taOStask (`native/apps/taostask`, `taos-task`, `my.taos.task`)
+
+Native live monitor and controller for graphics card work, queues, priorities,
+placement, and queue settings. Driven by a pure QtCore reducer (`TaskLogic`)
+and `TaskEngine` over `/api/gpu/devices`, `/api/gpu/jobs`, `/api/gpu/stream`
+(SSE, active only while the window is visible, with automatic fallback to
+`/api/gpu/queue` and `/api/gpu/queue/events` when the stream endpoint is absent),
+`/api/gpu/placement`, and `/api/gpu/queue/config`. All lanes, engines, labels,
+and defaults come strictly from the controller API. The shared
+`PlacementEditor` lives in `Taos.Apps 1.0` (`native/apps/common/qml/Taos/Apps/PlacementEditor.qml`)
+for reuse across apps. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
+to replay bundled sample scenarios without a controller.
+
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)
 
 Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):

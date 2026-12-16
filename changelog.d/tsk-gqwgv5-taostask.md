@@ -1,0 +1,1 @@
+- Added native `taOStask` desktop and mobile app (`taos-task`, `my.taos.task`) for live graphics card lanes, task timelines, priority bands, placement, and queue settings, plus shared `PlacementEditor` in `Taos.Apps` and offline `--sample` scenarios (`swap`, `amd`, `mixed`, `cpu`).

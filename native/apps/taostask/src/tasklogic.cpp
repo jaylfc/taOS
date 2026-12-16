@@ -14,17 +14,9 @@ QString titleCaseWord(const QString &raw)
 {
     if (raw.isEmpty())
         return {};
-    if (raw.compare(u"strata"_s, Qt::CaseInsensitive) == 0)
-        return u"Strata"_s;
-    if (raw.compare(u"comfyui"_s, Qt::CaseInsensitive) == 0)
-        return u"ComfyUI"_s;
-    if (raw.compare(u"ollama"_s, Qt::CaseInsensitive) == 0)
-        return u"Ollama"_s;
-    if (raw.compare(u"llamacpp"_s, Qt::CaseInsensitive) == 0
-        || raw.compare(u"llama-cpp"_s, Qt::CaseInsensitive) == 0)
-        return u"llama.cpp"_s;
-    QString out = raw;
-    out[0] = out[0].toUpper();
+    QString out = raw.trimmed();
+    if (!out.isEmpty())
+        out[0] = out[0].toUpper();
     return out;
 }
 
@@ -305,7 +297,7 @@ JobInfo TaskLogic::normaliseJob(const QJsonObject &obj)
     j.device = obj.value(u"device"_s).toString();
     if (j.device.isEmpty() && obj.value(u"device"_s).isDouble())
         j.device = QString::number(qRound(obj.value(u"device"_s).toDouble()));
-    j.engine = obj.value(u"engine"_s).toString(u"comfyui"_s);
+    j.engine = obj.value(u"engine"_s).toString();
     j.model = obj.value(u"model"_s).toString();
 
     if (obj.value(u"requester"_s).isObject()) {
@@ -1123,7 +1115,7 @@ PlainFailure TaskLogic::plainFailure(const QString &rawError)
     if (lower.contains(u"no image model installed"_s)) {
         return {u"No image model is installed yet. Add one from the Store."_s, u"store"_s};
     }
-    if (lower.contains(u"not ready"_s) || lower.contains(u"comfy-ctl load failed"_s)) {
+    if (lower.contains(u"not ready"_s) || lower.contains(u"load failed"_s)) {
         return {u"The image engine did not start in time."_s, u"retry"_s};
     }
     if (lower.contains(u"did not return an image"_s)) {

@@ -128,8 +128,8 @@ struct QueueConfig {
     int bundleMaxJobs = 5;
     int bundleMaxS = 60;
     int baselineMarginMb = 512;
-    QString gpuImageEngine = QStringLiteral("comfyui");
-    QStringList imageEngines = {QStringLiteral("comfyui")};
+    QString gpuImageEngine;
+    QStringList imageEngines;
 };
 
 struct PlainFailure {
