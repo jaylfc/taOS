@@ -205,6 +205,7 @@ def register_all_routers(app):
 
     # Agent registry must be registered before the generic /api/agents/{name}
     # route so that /api/agents/registry/* paths resolve correctly.
+    _mount(app, 'tinyagentos.routes.agent_registry_transfer', _csrf)
     _mount(app, 'tinyagentos.routes.agent_registry', _csrf)
 
     # Consent loop - registered before /api/agents/{name} so that

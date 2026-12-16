@@ -840,6 +840,30 @@ prefixes, so their long cache is unchanged.
 A client that caches `/api/` responses itself must therefore do so in memory for
 the life of the session, not on disk.
 
+## Moving agent identities to another controller (registry import)
+
+A machine that ran its own controller hands its agents to the household
+controller with every `canonical_id` unchanged. Admin-only (admin session or
+the host local token; agent tokens get 403):
+
+- `GET /api/agents/registry/export?source=<name>`: every `agent_registry` and
+  `agent_sponsorship` row as `{"format": "taos-agent-registry-export",
+  "version": 1, "source", "agents", "sponsorships"}`.
+- `POST /api/agents/registry/import` with `{"document", "include_inactive",
+  "owner_user_id"}`: inserts each row as is and records the source machine.
+  All or nothing: any clash (same canonical_id with different fields, a handle
+  held by another active agent, a differing sponsorship) answers 409 with
+  `conflicts` and writes nothing. Identical rows report `unchanged`; rows that
+  are not active report `skipped_inactive` unless `include_inactive` is true.
+  A handle is never renamed or reassigned.
+- `POST /api/agents/registry/mark-moved` with `{"controller", "canonical_ids"}`
+  on the source: those rows get status `moved`, stop being served (token
+  checks and handle lookups need `active`), and `GET
+  /api/agents/registry/{id}` answers 410 with `moved_to`.
+
+taosctl: `agent-registry export|import|mark-moved`. Operator steps:
+[docs/runbooks/agent-registry-move.md](runbooks/agent-registry-move.md).
+
 ## Agent API surface (scoped registry JWT)
 
 A registered external agent authenticates with its registry JWT
