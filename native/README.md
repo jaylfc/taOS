@@ -396,6 +396,16 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
 
+### Settings > Notifications (`native/apps/settings`, section `notifications`)
+
+The pop-ups of `taos-toasts` (see `native/shell/README.md`, "Toasts"): Do Not Disturb, the corner they appear in,
+how long they stay, how many show at once, which screens, and a pop-up switch per app for every app that has
+notified (mute keeps the notification in the Notifications history; it only never pops up). It reads and writes
+`~/.config/taos/notifications.json` through the shell's own `ToastSettings` (compiled in from
+`native/shell/toasts/src`), so Settings and `taos-toasts set|mute|dnd` share one set of rules, and a running
+`taos-toasts` follows every change at once. When `taos-toasts` is not installed the page says so and still saves.
+Tests: `tst_settings` (`notifications*`); screenshots: `settings-shots <outdir>`.
+
 ## Sign-in on a paired worker node (pair once, signed in everywhere)
 
 `taos-session sso` asks the local sign-in socket (`/run/taos-sso/desktop-sso.sock`) for this Linux account's
