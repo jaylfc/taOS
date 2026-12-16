@@ -113,53 +113,115 @@ QStringList nvidiaCards()
 
 bool isNvidiaCard(const QString &pci) { return validPci(pci) && nvidiaCards().contains(pci); }
 
-QString defaultComputeCard(QString *why)
+QList<LocalCard> localCards()
 {
-    const QStringList present = nvidiaCards();
-    if (present.isEmpty()) {
-        *why = u"no NVIDIA graphics card was found on this computer"_s;
-        return {};
-    }
-    // video memory per card, from the driver's own tool
+    QList<LocalCard> cards;
+    for (const QString &pci : nvidiaCards())
+        cards.append(LocalCard{pci, {}, {}, -1});
+    if (cards.isEmpty())
+        return cards;
+    // the driver's own tool: memory first (the default card is chosen by it), then the card's id and name
     QString smi = qEnvironmentVariable("TAOS_APPGROUPS_NVIDIA_SMI");
     if (smi.isEmpty())
         smi = u"nvidia-smi"_s;
     QProcess p;
-    p.start(smi, {u"--query-gpu=pci.bus_id,memory.total"_s, u"--format=csv,noheader,nounits"_s});
-    QString best;
-    qint64 bestMem = -1;
-    if (p.waitForStarted(3000) && p.waitForFinished(15000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) {
-        for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).split(u'\n', Qt::SkipEmptyParts)) {
-            const QString pci = normalizePci(line.section(u',', 0, 0));
+    p.start(smi, {u"--query-gpu=pci.bus_id,memory.total,uuid,name"_s, u"--format=csv,noheader,nounits"_s});
+    if (!p.waitForStarted(3000) || !p.waitForFinished(15000) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0)
+        return cards;
+    for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).split(u'\n', Qt::SkipEmptyParts)) {
+        const QString pci = normalizePci(line.section(u',', 0, 0));
+        for (LocalCard &c : cards) {
+            if (pci.isEmpty() || c.pci != pci)
+                continue;
             bool ok = false;
             const qint64 mem = line.section(u',', 1, 1).trimmed().toLongLong(&ok);
-            if (!ok || pci.isEmpty() || !present.contains(pci))
-                continue;
-            if (mem > bestMem) {
-                best = pci;
-                bestMem = mem;
-            }
+            c.memoryMiB = ok ? mem : -1;
+            c.uuid = line.section(u',', 2, 2).trimmed();
+            c.name = line.section(u',', 3).trimmed();
+        }
+    }
+    return cards;
+}
+
+QJsonArray localCardsJson()
+{
+    QJsonArray a;
+    for (const LocalCard &c : localCards())
+        a.append(QJsonObject{{u"pci"_s, c.pci}, {u"uuid"_s, c.uuid}, {u"name"_s, c.name},
+                             {u"memory_mib"_s, c.memoryMiB < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(c.memoryMiB)}});
+    return a;
+}
+
+QString defaultComputeCard(QString *why)
+{
+    const QList<LocalCard> present = localCards();
+    if (present.isEmpty()) {
+        *why = u"no NVIDIA graphics card was found on this computer"_s;
+        return {};
+    }
+    QString best;
+    qint64 bestMem = -1;
+    for (const LocalCard &c : present) {
+        if (c.memoryMiB > bestMem) {
+            best = c.pci;
+            bestMem = c.memoryMiB;
         }
     }
     if (!best.isEmpty())
         return best;
     if (present.size() == 1)
-        return present.first();
+        return present.first().pci;
     *why = u"cannot tell which GPU has the most video memory (nvidia-smi gave no answer); choose one with: taos-appgroups placement set <app-id> --gpu <pci address>"_s;
     return {};
 }
 
-QJsonObject allPlacements() { return readPlacementFile(); }
+namespace {
+// {"gpus": [..]}, or {"gpu": ".."} as the first version wrote it. A value that does not validate is dropped: a file
+// edited by hand is not trusted.
+QStringList gpusOf(const QJsonObject &o)
+{
+    QStringList raw;
+    if (o.value(u"gpus"_s).isArray())
+        for (const QJsonValue &v : o.value(u"gpus"_s).toArray())
+            raw << v.toString();
+    else if (o.value(u"gpu"_s).isString())
+        raw << o.value(u"gpu"_s).toString();
+    QStringList out;
+    for (const QString &g : raw)
+        if (validPci(g) && !out.contains(g))
+            out << g;
+    return out;
+}
+
+QJsonObject placementRecord(const AppPlacement &p)
+{
+    QJsonObject o;
+    if (!p.gpus.isEmpty())
+        o[u"gpus"_s] = QJsonArray::fromStringList(p.gpus);
+    if (!p.memory.isEmpty())
+        o[u"memory"_s] = p.memory;
+    return o;
+}
+} // namespace
+
+QJsonObject allPlacements()
+{
+    QJsonObject out;
+    const QJsonObject apps = readPlacementFile();
+    for (auto it = apps.begin(); it != apps.end(); ++it) {
+        const QJsonObject o = placementRecord(placementOf(it.key()));
+        if (!o.isEmpty())
+            out[it.key()] = o;
+    }
+    return out;
+}
 
 AppPlacement placementOf(const QString &appId)
 {
     const QJsonObject o = readPlacementFile().value(appId).toObject();
     AppPlacement p;
-    p.gpu = o.value(u"gpu"_s).toString();
+    p.gpus = gpusOf(o);
     p.memory = o.value(u"memory"_s).toString();
-    // A file edited by hand is not trusted: a value that does not validate is treated as unset.
-    if (!p.gpu.isEmpty() && !validPci(p.gpu))
-        p.gpu.clear();
     if (!p.memory.isEmpty() && p.memory != u"none"_s && !validMemoryLimit(p.memory))
         p.memory.clear();
     return p;
@@ -168,11 +230,7 @@ AppPlacement placementOf(const QString &appId)
 bool setPlacement(const QString &appId, const AppPlacement &p, QString *err)
 {
     QJsonObject apps = readPlacementFile();
-    QJsonObject o;
-    if (!p.gpu.isEmpty())
-        o[u"gpu"_s] = p.gpu;
-    if (!p.memory.isEmpty())
-        o[u"memory"_s] = p.memory;
+    const QJsonObject o = placementRecord(p);
     if (o.isEmpty())
         apps.remove(appId);
     else
@@ -181,6 +239,28 @@ bool setPlacement(const QString &appId, const AppPlacement &p, QString *err)
 }
 
 bool clearPlacement(const QString &appId, QString *err) { return setPlacement(appId, {}, err); }
+
+Result chooseCards(const Manifest &m, const QStringList &gpus, QStringList *cards)
+{
+    if (gpus == QStringList{u"auto"_s}) {
+        cards->clear();
+        return {};
+    }
+    QStringList chosen;
+    for (const QString &gpu : gpus) {
+        if (!validPci(gpu))
+            return Result::fail(ExitUsage, u"--gpu takes PCI addresses such as 0000:01:00.0 (repeat it for several cards), or auto alone"_s);
+        if (!m.grants.gpuCompute)
+            return Result::fail(ExitRefused, u"%1 does not ask for the gpu-compute grant, so it has no CUDA card to choose"_s.arg(m.name));
+        if (!isNvidiaCard(gpu))
+            return Result::fail(ExitRefused, u"%1 is not an NVIDIA graphics card on this computer"_s.arg(gpu));
+        if (!chosen.contains(gpu))
+            chosen << gpu;
+    }
+    if (!gpus.isEmpty())
+        *cards = chosen;
+    return {};
+}
 
 QString largerMemory(const QString &a, const QString &b)
 {

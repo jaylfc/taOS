@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Placement: which CUDA card an app may use (the gpu-compute grant) and an optional memory cap for its group. A person
+// Placement: which CUDA cards an app may use (the gpu-compute grant) and an optional memory cap for its group. A person
 // or agent sets it per app (`taos-appgroups placement`); an app that has no setting gets the NVIDIA card with the most
 // video memory, and no memory cap. The settings live in <data>/placement.json, next to the app index.
 #pragma once
+#include "appgroups.h"
+#include "manifest.h"
+
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
 namespace TaosAppGroups {
 
 struct AppPlacement {
-    QString gpu;      // a PCI address "0000:01:00.0"; empty = automatic
+    QStringList gpus; // PCI addresses "0000:01:00.0", one per chosen card; empty = automatic (the default card)
     QString memory;   // "12GiB", "4096MiB" or "none" (no cap even if the manifest names one); empty = the manifest's
 };
 
@@ -31,6 +36,17 @@ QString normalizePci(const QString &busId);
 // True when `pci` is one of them.
 bool isNvidiaCard(const QString &pci);
 QStringList nvidiaCards();
+// One NVIDIA card on this machine as a page or agent sees it: the PCI address placement takes, and what the driver
+// says about it (uuid "GPU-..." as nvidia-smi and the controller's card list name it, name, memory). What the driver
+// did not say is empty (memoryMiB -1), never guessed.
+struct LocalCard {
+    QString pci, uuid, name;
+    qint64 memoryMiB = -1;
+};
+QList<LocalCard> localCards();
+// [{pci, uuid, name, memory_mib}] for --json (memory_mib null when unknown).
+QJsonArray localCardsJson();
+
 // The card an app with no setting gets: the one with the most video memory (nvidia-smi; TAOS_APPGROUPS_NVIDIA_SMI in
 // tests). If memory cannot be read, a lone card is used; with several cards and no memory figures nothing is guessed:
 // the result is empty and `why` says so.
@@ -40,7 +56,11 @@ AppPlacement placementOf(const QString &appId);
 // Empty gpu/memory fields clear that field. Returns false with `err` on a write problem.
 bool setPlacement(const QString &appId, const AppPlacement &p, QString *err);
 bool clearPlacement(const QString &appId, QString *err);
-QJsonObject allPlacements();   // {appId: {gpu, memory}}
+QJsonObject allPlacements();   // {appId: {gpus, memory}}, only what is set
+
+// Applies `--gpu` to `cards`: empty leaves them, {"auto"} clears them (the default card), else every address must be an
+// NVIDIA card on this computer and the app must ask for gpu-compute. One bad card refuses the whole change.
+Result chooseCards(const Manifest &m, const QStringList &gpus, QStringList *cards);
 
 // The cap a group gets: the largest of its apps' caps (a container has one limit), empty when none asks for one.
 QString largerMemory(const QString &a, const QString &b);

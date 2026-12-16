@@ -253,6 +253,50 @@ private Q_SLOTS:
         QCOMPARE(stateOf(u"chromium"_s), u"idle"_s);
         qputenv("TAOS_APPGROUPS_BIN", "/nonexistent/taos-appgroups");
     }
+    void a_suggested_group_is_checked_before_the_picker_shows_it()
+    {
+        // the picker shows what the engine would accept: the manifest's own rule for default_group
+        const auto dg = [](const char *json) {
+            return normalizeContainerAppEntry(QJsonDocument::fromJson(QByteArray("{\"id\":\"a\",\"name\":\"A\",\"default_group\":") + json + "}").object())
+                .value(u"defaultGroup"_s).toMap();
+        };
+        QCOMPARE(dg(R"({"name":"image-gen","display_name":"  Image generation  "})").value(u"name"_s).toString(), u"image-gen"_s);
+        QCOMPARE(dg(R"({"name":"image-gen","display_name":"  Image generation  "})").value(u"display_name"_s).toString(), u"Image generation"_s);
+        QVERIFY(dg(R"({"name":"Image Gen!","display_name":"Image generation"})").isEmpty());
+        QVERIFY(dg(R"({"name":"default","display_name":"Mine"})").isEmpty());
+        QVERIFY(dg(R"({"name":"image-gen"})").isEmpty());
+        QVERIFY(dg(R"({"name":"image-gen","display_name":"a\nb"})").isEmpty());
+        QVERIFY(dg(R"({"name":"image-gen","display_name":"0123456789012345678901234567890123456789x"})").isEmpty());
+        QVERIFY(dg(R"({"name":7,"display_name":"x"})").isEmpty());
+        QVERIFY(dg(R"("image-gen")").isEmpty());
+    }
+    void installing_into_the_suggested_group_leaves_the_target_to_the_engine()
+    {
+        // only the engine's no --target path makes an app's suggested group, so the Store does not name it
+        QTemporaryDir ag;
+        const QString d = ag.path();
+        writeFile(d + u"/catalog.json"_s, jq("{'ok':true,'apps':[{'id':'painter','name':'Painter','type':'container-desktop-app','description':'d','publisher':'p','homepage':'https://x.example/','licence':'MIT','terms_note':'Open','version':'debian','categories':['Graphics'],'window_app_id':'painter','grants':{},'default_group':{'name':'image-gen','display_name':'Image generation'}}, {'id':'chromium','name':'Chromium','type':'container-desktop-app','description':'d','publisher':'p','homepage':'https://x.example/','licence':'BSD','terms_note':'Open','version':'debian','categories':['Network'],'window_app_id':'chromium','grants':{}}]}"));
+        writeFile(d + u"/list.json"_s, jq("{'ok':true,'apps':[]}"));
+        writeFile(d + u"/groups.json"_s, jq("{'ok':true,'groups':[{'name':'default','display_name':'My apps','state':'running','apps':[]}]}"));
+        qputenv("TAOS_APPGROUPS_BIN", QByteArray(FAKE_APPGROUPS));
+        qputenv("FAKE_AG_DIR", d.toUtf8());
+        start();
+        loaded();
+        QVERIFY(waitFor([this] { return !m_e->app(u"painter"_s).isEmpty(); }));
+        const auto log = [&] { QFile f(d + u"/args.log"_s); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
+        m_e->install(u"painter"_s);
+        m_e->chooseGroup(u"painter"_s, u"image-gen"_s);
+        m_e->acceptConsent(u"painter"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"painter"_s) == u"installed"_s; }));
+        QVERIFY2(log().contains(u"install painter --json\n"_s), qPrintable(log()));
+        // any other group is named, as before
+        m_e->install(u"chromium"_s);
+        m_e->chooseGroup(u"chromium"_s, u"default"_s);
+        m_e->acceptConsent(u"chromium"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"chromium"_s) == u"installed"_s; }));
+        QVERIFY2(log().contains(u"install chromium --json --target group:default"_s), qPrintable(log()));
+        qputenv("TAOS_APPGROUPS_BIN", "/nonexistent/taos-appgroups");
+    }
     void container_apps_make_a_group_and_move_into_it()
     {
         QTemporaryDir ag;

@@ -576,8 +576,10 @@ GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const
         g.network |= x.network; g.gpu |= x.gpu; g.audio |= x.audio; g.documents |= x.documents;
         g.downloads |= x.downloads; g.nesting |= x.nesting; g.gpuCompute |= x.gpuCompute;
         const AppPlacement pl = placementOf(m.id);
-        if (x.gpuCompute && !g.computeRequests.contains(pl.gpu))
-            g.computeRequests << pl.gpu;
+        // no chosen card is a request for the default card (an empty entry)
+        for (const QString &req : pl.gpus.isEmpty() ? QStringList{QString()} : pl.gpus)
+            if (x.gpuCompute && !g.computeRequests.contains(req))
+                g.computeRequests << req;
         // a placement of "none" lifts the manifest's cap for this app; a group holds the largest cap of its apps
         g.memory = largerMemory(g.memory, pl.memory == u"none"_s ? QString() : (pl.memory.isEmpty() ? m.limitsMemory : pl.memory));
     };
@@ -1281,7 +1283,7 @@ Result Engine::install(const QString &appId, const QString &groupIn, const Progr
         d->containerInfo(containerFor(group), &exists, &ok);
         if (!ok)
             return Result::fail(ExitIncus, u"cannot talk to incus"_s);
-        if (!exists && group == m.defaultGroup) {
+        if (!exists && opt.useSuggestedGroup && group == m.defaultGroup) {
             // the group this app suggests is made on first use (the licence gate above has already passed)
             if (Result made = groupCreate(group, p, m.defaultGroupDisplay); !made.ok)
                 return made;
@@ -1381,31 +1383,20 @@ namespace {
 
 QJsonObject placementJson(const QString &id, const AppPlacement &p)
 {
-    return QJsonObject{{u"id"_s, id}, {u"gpu"_s, p.gpu}, {u"memory"_s, p.memory}};
+    return QJsonObject{{u"id"_s, id}, {u"gpus"_s, QJsonArray::fromStringList(p.gpus)}, {u"memory"_s, p.memory}};
 }
 
 } // namespace
 
-Result Engine::placementSet(const QString &appId, const QString &gpu, const QString &memory)
+Result Engine::placementSet(const QString &appId, const QStringList &gpus, const QString &memory)
 {
     Manifest m;
     QString err;
     if (!findManifest(*this, appId, &m, &err))
         return Result::fail(err.startsWith(u"no app"_s) ? ExitNotFound : ExitRefused, err);
     AppPlacement pl = placementOf(appId);
-    if (!gpu.isEmpty()) {
-        if (gpu == u"auto"_s) {
-            pl.gpu.clear();
-        } else {
-            if (!validPci(gpu))
-                return Result::fail(ExitUsage, u"--gpu takes a PCI address such as 0000:01:00.0, or auto"_s);
-            if (!m.grants.gpuCompute)
-                return Result::fail(ExitRefused, u"%1 does not ask for the gpu-compute grant, so it has no CUDA card to choose"_s.arg(m.name));
-            if (!isNvidiaCard(gpu))
-                return Result::fail(ExitRefused, u"%1 is not an NVIDIA graphics card on this computer"_s.arg(gpu));
-            pl.gpu = gpu;
-        }
-    }
+    if (Result c = chooseCards(m, gpus, &pl.gpus); !c.ok)
+        return c;
     if (!memory.isEmpty()) {
         if (memory != u"none"_s && !validMemoryLimit(memory))
             return Result::fail(ExitUsage, u"--memory takes a whole number of MiB or GiB such as 12GiB, or none"_s);
@@ -1460,6 +1451,7 @@ Result Engine::placementGet(const QString &appId)
     Result r;
     if (appId.isEmpty()) {
         r.data[u"apps"_s] = allPlacements();
+        r.data[u"cards"_s] = localCardsJson();
         return r;
     }
     Manifest m;
@@ -1471,8 +1463,8 @@ Result Engine::placementGet(const QString &appId)
     r.data[u"asks_for_gpu_compute"_s] = m.grants.gpuCompute;
     if (m.grants.gpuCompute) {
         QString why;
-        const QString eff = pl.gpu.isEmpty() ? defaultComputeCard(&why) : pl.gpu;
-        r.data[u"effective_gpu"_s] = eff;
+        const QStringList eff = pl.gpus.isEmpty() ? QStringList{defaultComputeCard(&why)}.filter(u":"_s) : pl.gpus;
+        r.data[u"effective_gpus"_s] = QJsonArray::fromStringList(eff);
         if (eff.isEmpty())
             r.data[u"gpu_note"_s] = why;
     }

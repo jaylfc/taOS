@@ -92,8 +92,9 @@ public:
     Result update(const QString &appId, bool checkOnly, const Progress &p = {}, const QString &ownerNonce = {});
     // Placement (see placement.h): which CUDA card an app gets and an optional memory cap for its group. `gpu` is a PCI
     // address or "auto"; `memory` is "12GiB", "4096MiB" or "none"; an empty string leaves that setting as it is. The
-    // group's devices and limit are re-applied at once. `placementGet` with an empty id lists every setting.
-    Result placementSet(const QString &appId, const QString &gpu, const QString &memory);
+    // group's devices and limit are re-applied at once. `placementGet` with an empty id lists every setting and this computer's NVIDIA cards.
+    // `gpus` empty leaves the cards as they are; {"auto"} goes back to the default card.
+    Result placementSet(const QString &appId, const QStringList &gpus, const QString &memory);
     Result placementClear(const QString &appId);
     Result placementGet(const QString &appId);
     Result remove(const QString &appId, bool purgeData, const Progress &p = {});

@@ -6,7 +6,7 @@ launcher entry on the host and runs the app's window in the person's own desktop
 
     taos-appgroups ensure-default | groups | group create <name> [--display-name TEXT] | catalog | list [--available]
     taos-appgroups install <app-id> [--target group:<name>|host|worker:<name>] [--accept-host-warning]
-    taos-appgroups placement set <app-id> [--gpu <pci>|auto] [--memory <12GiB>|none] | get [<app-id>] | clear <app-id>
+    taos-appgroups placement set <app-id> [--gpu <pci> ...|auto] [--memory <12GiB>|none] | get [<app-id>] | clear <app-id>
     taos-appgroups move <app-id> --to group:<name>
     taos-appgroups update <app-id> [--check] | backups | backups delete <app-id> <stamp>
     taos-appgroups remove <app-id> [--purge-data] | run <app-id> [args] | status | launchers sync
@@ -43,7 +43,15 @@ is not visible in the group. The key is read when the container starts, so a gro
 once (nothing of the person's runs there); a group that already has apps is never restarted under them: the command says
 so and the card shows up after the group is restarted. `nvidia.runtime` needs an unprivileged container (the groups are).
 
-Which card: `taos-appgroups placement set <app-id> --gpu 0000:01:00.0` (a PCI address; `lspci` shows them) or `--gpu auto`.
+Which card: `taos-appgroups placement set <app-id> --gpu 0000:01:00.0` (a PCI address; `lspci` shows them), repeated for
+several cards (`--gpu 0000:01:00.0 --gpu 0000:02:00.0`), or `--gpu auto` alone. Every card is checked before anything is
+stored: one that is not an NVIDIA card on this computer refuses the whole change (exit 5), and `auto` mixed with cards
+is a usage error (exit 2). `placement get --json` without an app lists every stored setting (`apps: {<id>: {gpus,
+memory}}`) and this computer's NVIDIA cards (`cards: [{pci, uuid, name, memory_mib}]`, the uuid and name as
+`nvidia-smi` gives them, empty when it gives no answer), so a settings page can match a card from the controller's list
+by its uuid. With an app it returns `{id, gpus, memory, asks_for_gpu_compute, effective_gpus, manifest_memory}`. Every
+command with `--json` ends with `{"event":"done","ok":...}` (and `error`, `code` when it failed). A placement file from
+the first version (`{"gpu": "<pci>"}` per app) is still read.
 With no setting an app gets the NVIDIA card with the most video memory (`nvidia-smi`). If memory cannot be read and
 there is more than one card, nothing is guessed: the app gets no CUDA card and a message names the command above. A
 container's devices are shared by its apps, so a group holds one device per distinct card its gpu-compute apps chose, and
@@ -57,9 +65,12 @@ cap this program set is removed again when no app asks for it.
 
 ## Suggested group
 
-A manifest with `default_group` is installed into that group when no `--target` is given, and when `--target group:<that
-name>` names it; the group is created (with its display name) if it is missing, after the licence gate. Any other missing
-group is still refused. The Store's group picker lists the suggested group first, marked "New" until it exists, preselected.
+A manifest with `default_group` is installed into that group when no `--target` is given; the group is created (with
+its display name) if it is missing, after the licence gate. Only that path creates it: `--target group:<that name>`
+installs into it once it exists and is refused (exit 3) while it is missing, like any other missing group. The Store's
+group picker lists the suggested group first, marked "New" until it exists, preselected; when the person keeps it the
+Store runs the install without `--target`. The Store shows a `default_group` only when it passes the same check as the
+manifest (a valid name that is not `default`, a display name of 1 to 40 characters).
 
 ## ComfyUI (`comfyui-desktop`)
 

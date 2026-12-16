@@ -34,10 +34,12 @@ QString usage()
                                  Apps with a proprietary licence are accepted by the person in the Store, which hands
                                  this command a single-use confirmation (environment TAOS_OWNER_NONCE). Without a valid
                                  one the command exits 10 and says what the person must accept; no flag can stand in.
-  placement set <app-id> [--gpu <pci address>|auto] [--memory <12GiB>|none]
-                                 which CUDA card an app may use (default: the NVIDIA card with the most video memory)
-                                 and an optional memory cap for its group (default: none); applied to the group at once
+  placement set <app-id> [--gpu <pci address> ...|auto] [--memory <12GiB>|none]
+                                 which CUDA cards an app may use (repeat --gpu for several; default: the NVIDIA card
+                                 with the most video memory) and an optional memory cap for its group (default: none);
+                                 applied to the group at once
   placement get [<app-id>] | clear <app-id>
+                                 without an app: every stored setting and this computer's NVIDIA cards (pci, uuid)
   move <app-id> --to group:<name> move an installed app and its data to another group (refused while it runs);
                                  the old data is kept as a dated backup until you delete it
   open-url [--from <group>] <url> open a link the way the desktop would: web links in the chosen browser, sign-in
@@ -63,6 +65,15 @@ QString usage()
   status                         containers, grants and devices
 exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 incus unavailable, 5 refused, 6 install step failed,
             7 conflict, 8 no desktop session, 9 target not available yet, 10 needs the person's confirmation)"_s;
+}
+
+// "0000:01:00.0, 0000:02:00.0", or "auto" when no card is named
+QString cardsText(const QJsonValue &gpus)
+{
+    QStringList l;
+    for (const QJsonValue &v : gpus.toArray())
+        l << v.toString();
+    return l.isEmpty() ? u"auto"_s : l.join(u", "_s);
 }
 
 QString line(const QJsonObject &o) { return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)); }
@@ -95,7 +106,8 @@ int main(int argc, char *argv[])
     QCoreApplication app(argc, argv);
     QStringList a = app.arguments().mid(1);
     bool json = false, available = false, purge = false, acceptHost = false;
-    QString target, to, displayName, acceptLicence, fromGroup, gpuOpt, memoryOpt;
+    QString target, to, displayName, acceptLicence, fromGroup, memoryOpt;
+    QStringList gpuOpts;
     bool check = false, groupGiven = false, force = false;
     QString group = QString::fromLatin1(kDefaultGroup);
     QStringList pos, rest;
@@ -115,7 +127,7 @@ int main(int argc, char *argv[])
         } else if (s == u"--from"_s && i + 1 < a.size()) {
             fromGroup = a[++i];
         } else if (s == u"--gpu"_s && i + 1 < a.size()) {
-            gpuOpt = a[++i];
+            gpuOpts << a[++i];   // repeated for several cards
         } else if (s == u"--memory"_s && i + 1 < a.size()) {
             memoryOpt = a[++i];
         } else if (s == u"--force"_s) {
@@ -209,10 +221,12 @@ int main(int argc, char *argv[])
         return finish(e.install(pos[1], group, prog, opt), json, [](const QJsonObject &d) { return u"installed %1 into %2"_s.arg(d.value(u"id"_s).toString(), d.value(u"container"_s).toString()); });
     }
     if (cmd == u"placement"_s && pos.value(1) == u"set"_s && pos.size() == 3) {
-        if (gpuOpt.isEmpty() && memoryOpt.isEmpty())
-            return finish(Result::fail(ExitUsage, u"placement set needs --gpu <pci address>|auto and/or --memory <12GiB>|none"_s), json, [](const QJsonObject &) { return QString(); });
-        return finish(e.placementSet(pos[2], gpuOpt, memoryOpt), json, [](const QJsonObject &d) {
-            return u"%1: gpu %2, memory %3"_s.arg(d.value(u"id"_s).toString(), d.value(u"gpu"_s).toString(u"auto"_s), d.value(u"memory"_s).toString(u"manifest default"_s));
+        if (gpuOpts.isEmpty() && memoryOpt.isEmpty())
+            return finish(Result::fail(ExitUsage, u"placement set needs --gpu <pci address> (repeat for several cards)|auto and/or --memory <12GiB>|none"_s), json, [](const QJsonObject &) { return QString(); });
+        if (gpuOpts.contains(u"auto"_s) && gpuOpts.size() > 1)
+            return finish(Result::fail(ExitUsage, u"--gpu auto is the default card: it cannot be combined with chosen cards"_s), json, [](const QJsonObject &) { return QString(); });
+        return finish(e.placementSet(pos[2], gpuOpts, memoryOpt), json, [](const QJsonObject &d) {
+            return u"%1: gpu %2, memory %3"_s.arg(d.value(u"id"_s).toString(), cardsText(d.value(u"gpus"_s)), d.value(u"memory"_s).toString(u"manifest default"_s));
         });
     }
     if (cmd == u"placement"_s && pos.value(1) == u"clear"_s && pos.size() == 3)
@@ -223,11 +237,16 @@ int main(int argc, char *argv[])
                 QStringList l;
                 const QJsonObject apps = d.value(u"apps"_s).toObject();
                 for (auto it = apps.begin(); it != apps.end(); ++it)
-                    l << u"%1\tgpu %2\tmemory %3"_s.arg(it.key(), it.value().toObject().value(u"gpu"_s).toString(u"auto"_s), it.value().toObject().value(u"memory"_s).toString(u"-"_s));
-                return l.isEmpty() ? u"no placement settings (every app gets the defaults)"_s : l.join(u'\n');
+                    l << u"%1\tgpu %2\tmemory %3"_s.arg(it.key(), cardsText(it.value().toObject().value(u"gpus"_s)), it.value().toObject().value(u"memory"_s).toString(u"-"_s));
+                if (l.isEmpty())
+                    l << u"no placement settings (every app gets the defaults)"_s;
+                for (const QJsonValue &v : d.value(u"cards"_s).toArray())
+                    l << u"card %1\t%2\t%3"_s.arg(v.toObject().value(u"pci"_s).toString(), v.toObject().value(u"name"_s).toString(u"?"_s), v.toObject().value(u"uuid"_s).toString(u"-"_s));
+                return l.join(u'\n');
             }
-            return u"%1: gpu %2 (in use: %3), memory %4"_s.arg(d.value(u"id"_s).toString(), d.value(u"gpu"_s).toString(u"auto"_s),
-                                                           d.value(u"effective_gpu"_s).toString(u"none"_s), d.value(u"memory"_s).toString(u"-"_s));
+            const QString inUse = cardsText(d.value(u"effective_gpus"_s));
+            return u"%1: gpu %2 (in use: %3), memory %4"_s.arg(d.value(u"id"_s).toString(), cardsText(d.value(u"gpus"_s)),
+                                                           inUse == u"auto"_s ? u"none"_s : inUse, d.value(u"memory"_s).toString(u"-"_s));
         });
     if (cmd == u"move"_s && pos.size() == 2) {
         QString dest;

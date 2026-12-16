@@ -210,6 +210,22 @@ QVariantMap normalizeWebappEntry(const QJsonObject &o)
     return e;
 }
 
+namespace {
+// A manifest's default_group as the engine's manifest check accepts it (native/shell/appgroups/src/manifest.cpp):
+// a group name that is not "default" and a display name of 1 to 40 characters with no control characters. Anything
+// else is left out, so the picker never offers a group the install would refuse.
+QVariantMap suggestedGroup(const QJsonValue &v)
+{
+    const QJsonObject dg = v.toObject();
+    const QString name = dg.value(u"name"_s).toString();
+    const QString display = dg.value(u"display_name"_s).toString().trimmed();
+    static const QRegularExpression nameRe(u"^[a-z][a-z0-9-]{1,30}$"_s), control(u"[\\x00-\\x1f\\x7f]"_s);
+    if (!nameRe.match(name).hasMatch() || name == u"default"_s || display.isEmpty() || display.size() > 40 || display.contains(control))
+        return {};
+    return {{u"name"_s, name}, {u"display_name"_s, display}};
+}
+} // namespace
+
 QVariantMap normalizeContainerAppEntry(const QJsonObject &o)
 {
     QJsonObject s = o;
@@ -230,7 +246,7 @@ QVariantMap normalizeContainerAppEntry(const QJsonObject &o)
         e[u"version"_s] = QString();
     e[u"windowAppId"_s] = o.value(u"window_app_id"_s).toString();
     // the group this app suggests ({name, display_name}); the install picker offers it, and the engine makes it on first use
-    e[u"defaultGroup"_s] = o.value(u"default_group"_s).toObject().toVariantMap();
+    e[u"defaultGroup"_s] = suggestedGroup(o.value(u"default_group"_s));
     e[u"grants"_s] = o.value(u"grants"_s).toVariant();
     e[u"runtimeText"_s] = QObject::tr("Runs in an app group, apart from your files");
     return e;
