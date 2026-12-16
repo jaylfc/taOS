@@ -46,6 +46,7 @@ async def test_impossible_pin_fails_at_once_with_reason_and_touches_nothing(tmp_
     blocked = [e for e in events if e["state"] == "blocked"]
     assert blocked and blocked[0]["detail"]["reason"] == job["error"] and blocked[0]["detail"]["fatal"] is True
     assert adapter_calls(w) == []  # no strata-ctl, comfy-ctl or ComfyUI call at all
+    assert w.object_info_calls == 0  # not even an /object_info probe
 
 
 @pytest.mark.asyncio
@@ -148,3 +149,32 @@ async def test_delete_route_owner_or_admin(tmp_path, monkeypatch, who, code):
             assert r.json()["status"] == "cancelled"
             assert "cancelled" in _states(await qs.events(job_id))
         assert (await c.delete("/api/images/jobs/nope")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_delete_route_returns_409_once_started(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_GPU_QUEUE", "on")
+    w = World()
+    broker, qs, _ps = await make_broker(tmp_path, monkeypatch, w)
+    job_id = await broker.submit(**S, user_id="u1")
+    await broker.run_job(job_id)
+    assert (await qs.get_job(job_id))["status"] == "done"
+    app = _app(broker, user_id="u1", admin=False)
+    async with RealClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        r = await c.delete(f"/api/images/jobs/{job_id}")
+        assert r.status_code == 409, r.text
+
+
+@pytest.mark.asyncio
+async def test_card_lock_released_when_give_back_raises(tmp_path, monkeypatch):
+    w = World()
+    broker, qs, _ps = await make_broker(tmp_path, monkeypatch, w)
+
+    async def boom(*_a, **_kw):
+        raise RuntimeError("give_back exploded")
+
+    monkeypatch.setattr(broker, "_give_back", boom)
+    job_id = await broker.submit(**S)
+    await broker.run_job(job_id)
+    assert (await qs.get_job(job_id))["status"] == "failed"
+    assert not broker.lock_for(GPU0).locked()

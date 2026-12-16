@@ -15,6 +15,7 @@ class ImageJobBody(BaseModel):
     size: str = "512x512"
     chat_ref: str | None = None
     agent: str | None = None
+    app: str | None = None
 
 
 async def _broker(request: Request):
@@ -33,7 +34,7 @@ async def submit_image_job(request: Request, body: ImageJobBody):
         raise HTTPException(400, "prompt required")
     agent = getattr(request.state, "agent_name", None) or body.agent
     job_id = await broker.submit(prompt=body.prompt, size=body.size, chat_ref=body.chat_ref, agent=agent,
-                                 user_id=getattr(request.state, "user_id", None))
+                                 user_id=getattr(request.state, "user_id", None), app=body.app)
     return {"job_id": job_id}
 
 

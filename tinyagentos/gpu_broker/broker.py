@@ -57,9 +57,9 @@ class GpuBroker:
 
     # -- intake ---------------------------------------------------------
     async def submit(self, *, prompt: str, size: str, chat_ref: str | None, agent: str | None = None,
-                     user_id: str | None = None) -> str:
+                     user_id: str | None = None, app: str | None = None) -> str:
         job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
-                                             user_id=user_id, engine=self.image_engine)
+                                             user_id=user_id, engine=self.image_engine, app=app)
         await self._event(job_id, "queued", {"engine": self.image_engine})
         self._queue.put_nowait(job_id)
         return job_id
@@ -163,20 +163,26 @@ class GpuBroker:
         error: str | None = None
         dev = None
         try:
-            checkpoints = None  # a comfy-ctl managed server is not running yet: asked after it starts
-            if comfy.ctl is None:
-                checkpoints = await comfy.checkpoints()
-                if not checkpoints:
+            async def _fetch_checkpoints():
+                found = await comfy.checkpoints()
+                if not found:
                     raise JobError("no image model installed in ComfyUI")
-            dev, blockers, model = await admit(self, job, comfy, checkpoints)  # returns with the card locked
+                return found
+
+            # An unmanaged server's checkpoints are fetched inside admit only after engine/app placement passes.
+            checkpoints = None
+            fetch = _fetch_checkpoints if comfy.ctl is None else None
+            dev, blockers, model = await admit(self, job, comfy, checkpoints, fetch)  # returns with the card locked
             if model:
                 checkpoints = [model]
             try:
                 image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw)
             finally:
-                error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
-                self.lock_for(dev.uuid).release()
-                self.notify_placement_changed()
+                try:
+                    error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
+                finally:
+                    self.lock_for(dev.uuid).release()
+                    self.notify_placement_changed()
         except Cancelled:
             return
         except (JobError, EngineError, PlacementRefused) as exc:

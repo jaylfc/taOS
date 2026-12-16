@@ -23,35 +23,44 @@ def _fixed_card(comfy) -> str | None:
     return comfy.spec.gpu if comfy.ctl is None else None
 
 
-async def _candidates(b, comfy, job, devs, checkpoints):
-    """(devices, model) for the first model placement lets run, else the refusal."""
+def _job_app(b, job) -> str:
+    """The app subject for placement resolution (explicit job app, else the engine id)."""
+    return job.get("app") or b.image_engine
+
+
+async def _candidates(b, comfy, job, devs, checkpoints, fetch_checkpoints=None):
+    """(devices, model, checkpoints) for the first model placement lets run, else the refusal."""
     need = await comfy.memory_needed(job)
-    kw = dict(engine=b.image_engine, fixed_card=_fixed_card(comfy), need_mb=need)
+    kw = dict(engine=b.image_engine, app=_job_app(b, job), fixed_card=_fixed_card(comfy), need_mb=need)
+    base = await resolve(b.placement, devs, **kw)
+    if not base.devices:
+        return base, None, checkpoints
+    if checkpoints is None and fetch_checkpoints is not None:
+        checkpoints = await fetch_checkpoints()
     if checkpoints is None:  # managed server not started yet: models are filtered once it lists them
-        res = await resolve(b.placement, devs, **kw)
-        return res, None
+        return base, None, None
     first = None
     for ck in checkpoints:
         res = await resolve(b.placement, devs, model=ck, **kw)
         if res.devices:
-            return res, ck
+            return res, ck, checkpoints
         first = first or res
-    return first, None
+    return first, None, checkpoints
 
 
 async def choose_checkpoint(b, job, comfy, dev, checkpoints) -> str:
     """After a managed server lists its models: the first one placement allows on *dev*."""
     need, why = await comfy.memory_needed(job), None
     for ck in checkpoints:
-        res = await resolve(b.placement, [dev], engine=b.image_engine, model=ck, need_mb=need,
-                            fixed_card=_fixed_card(comfy))
+        res = await resolve(b.placement, [dev], engine=b.image_engine, app=_job_app(b, job),
+                            model=ck, need_mb=need, fixed_card=_fixed_card(comfy))
         if res.devices:
             return ck
         why = why or res.reason
     raise PlacementRefused(why or "no image model installed in ComfyUI")
 
 
-async def admit(b, job, comfy, checkpoints):
+async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
     """Block until a card is free for the job; returns (device, blockers, model) with the card locked."""
     job_id, said = job["id"], None
     while True:
@@ -61,7 +70,7 @@ async def admit(b, job, comfy, checkpoints):
         devs = await asyncio.to_thread(b._probe)
         if not devs:
             raise PlacementRefused("GPU probe unavailable: cannot confirm free VRAM")
-        res, model = await _candidates(b, comfy, job, devs, checkpoints)
+        res, model, checkpoints = await _candidates(b, comfy, job, devs, checkpoints, fetch_checkpoints)
         if not res.devices:
             await b._event(job_id, "blocked", {"reason": res.reason, "fatal": True})
             raise PlacementRefused(res.reason)

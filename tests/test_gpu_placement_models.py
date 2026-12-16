@@ -75,6 +75,22 @@ async def test_app_layer_intersects_too(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("app_subject,submit_app", [("comfyui", None), ("studio", "studio")])
+async def test_app_pin_blocks_broker_job_with_no_engine_calls(tmp_path, monkeypatch, app_subject, submit_app):
+    w = World()
+    broker, qs, ps = await make_broker(tmp_path, monkeypatch, w, engine_pin=("0",))
+    await ps.set("app", app_subject, ["1"])
+    job_id = await broker.submit(**S, app=submit_app)
+    await broker.run_job(job_id)
+    job = await qs.get_job(job_id)
+    assert job["status"] == "failed"
+    assert f"app {app_subject} is limited to RTX 3060" in job["error"]
+    blocked = [e for e in await qs.events(job_id) if e["state"] == "blocked"]
+    assert blocked and blocked[0]["detail"]["fatal"] is True and blocked[0]["detail"]["reason"] == job["error"]
+    assert adapter_calls(w) == [] and w.object_info_calls == 0
+
+
+@pytest.mark.asyncio
 async def test_model_ram_limit_below_need_fails_before_loading(tmp_path, monkeypatch):
     w = World()
     broker, qs, ps = await make_broker(tmp_path, monkeypatch, w, engine_pin=None)

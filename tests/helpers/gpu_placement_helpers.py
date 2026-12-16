@@ -11,8 +11,7 @@ from tinyagentos.gpu_probe import GpuDevice
 
 GPU1 = "GPU-3060-uuid"
 FAST = BrokerTimings(poll_s=0.01, ready_timeout_s=5, free_timeout_s=2, vram_timeout_s=2,
-                     hold_margin_s=60, renew_every_s=0.05)
-FAST.blocked_poll_s = 0.05  # attribute set, so the module imports on a base without the field
+                     hold_margin_s=60, renew_every_s=0.05, blocked_poll_s=0.05)
 
 
 class Posted:

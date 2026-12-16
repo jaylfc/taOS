@@ -10,7 +10,7 @@ from tinyagentos.base_store import BaseStore
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS gpu_queue_jobs (
     id TEXT PRIMARY KEY, status TEXT NOT NULL, prompt TEXT NOT NULL, size TEXT NOT NULL,
-    chat_ref TEXT, agent TEXT, user_id TEXT, engine TEXT, error TEXT, result_path TEXT,
+    chat_ref TEXT, agent TEXT, user_id TEXT, engine TEXT, app TEXT, error TEXT, result_path TEXT,
     created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS gpu_queue_events (
@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS gpu_queue_events (
 );
 CREATE INDEX IF NOT EXISTS idx_gpu_queue_events_job ON gpu_queue_events(job_id, id);
 """
-_JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "error",
+_JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "app", "error",
              "result_path", "created_at", "updated_at")
 _UPDATABLE = {"status", "error", "result_path", "engine"}
 
@@ -27,12 +27,19 @@ _UPDATABLE = {"status", "error", "result_path", "engine"}
 class QueueStore(BaseStore):
     SCHEMA = SCHEMA
 
-    async def create_job(self, *, prompt, size, chat_ref, agent, user_id, engine) -> str:
+    async def _post_init(self) -> None:
+        async with self._db.execute("PRAGMA table_info(gpu_queue_jobs)") as cur:
+            cols = {row[1] for row in await cur.fetchall()}
+        if "app" not in cols:
+            await self._db.execute("ALTER TABLE gpu_queue_jobs ADD COLUMN app TEXT")
+            await self._db.commit()
+
+    async def create_job(self, *, prompt, size, chat_ref, agent, user_id, engine, app: str | None = None) -> str:
         job_id, now = uuid.uuid4().hex[:12], time.time()
         await self._db.execute(
-            "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,created_at,updated_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, now, now))
+            "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,app,created_at,updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now))
         await self._db.commit()
         return job_id
 
