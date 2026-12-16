@@ -67,6 +67,10 @@ private slots:
         QCOMPARE(root->property("titleBar").toBool(), false);
         // the header (the title bar item) is gone, so the content starts at the top of the window
         QCOMPARE(root->property("header").value<QObject *>(), nullptr);
+        // and the window stays frameless, so the compositor draws no title bar of its own either
+        auto *w = qobject_cast<QWindow *>(root);
+        QVERIFY(w);
+        QVERIFY(w->flags().testFlag(Qt::FramelessWindowHint));
     }
 
     void unsetLeavesTheTitleBar()
