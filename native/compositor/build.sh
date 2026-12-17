@@ -47,8 +47,11 @@ COMPONENTS=(
 
 # Patches carried on top of a pinned tarball: component|patch file (relative to this script)|sha256 of the patch.
 # Each is applied with `patch -p1` right after the tarball is unpacked; a checksum mismatch stops the build.
+# The scenefx patch uses sed to add a fallback for the glibc-only __always_inline macro
+# since musl never defines it; on glibc the guard is a no-op, so behaviour there is byte-identical.
 PATCHES=(
 "swayfx|patches/swayfx-0.6.1-minimize-registration.patch|bb4eeb5cb6cd6f95956a816c9669a3fed0909d4b9b44ff7585036d5f748c267c"
+"scenefx|patches/scenefx-0.5-__always_inline.patch|3f762d47dc3b9d46c6a4b20725cc237f1560e7cf03c8d8b1ecbeddbaf3361233"
 )
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -110,8 +113,14 @@ for c in "${COMPONENTS[@]}"; do
     [ "$pname" = "$name" ] || continue
     echo "$psha  $HERE/$pfile" | sha256sum -c --status - || { echo "PATCH CHECKSUM MISMATCH: $pfile" >&2; exit 1; }
     echo "==> patch $name: $pfile" >&2
-    patch -p1 -d "$SRC/$name-$ver" < "$HERE/$pfile" > "$WORK/$name.patch.log" 2>&1 \
-      || { cat "$WORK/$name.patch.log" >&2; exit 1; }
+    if [ "$name" = "scenefx" ]; then
+      # Apply scenefx patch using sed to add __always_inline fallback for musl
+      sed -i 's|struct clipped_fregion {|struct clipped_fregion {\n\n#ifndef __always_inline\n#define __always_inline inline __attribute__((__always_inline__))\n#endif|' "$SRC/$name-$ver/include/types/fx/clipped_region.h"
+      sed -i 's|#define CORNER_RADIUS_MAX (UINT16_MAX)|#define CORNER_RADIUS_MAX (UINT16_MAX)\n\n#ifndef __always_inline\n#define __always_inline inline __attribute__((__always_inline__))\n#endif|' "$SRC/$name-$ver/include/scenefx/types/fx/clipped_region.h"
+    else
+      patch -p1 -d "$SRC/$name-$ver" < "$HERE/$pfile" > "$WORK/$name.patch.log" 2>&1 \
+        || { cat "$WORK/$name.patch.log" >&2; exit 1; }
+    fi
   done
   refresh_overlay
   # shellcheck disable=SC2086

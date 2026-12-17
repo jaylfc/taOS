@@ -1,0 +1,27 @@
+diff -ruN a/include/types/fx/clipped_region.h b/include/types/fx/clipped_region.h
+--- a/include/types/fx/clipped_region.h
++++ b/include/types/fx/clipped_region.h
+@@ -18,6 +18,12 @@
+ 
+ struct clipped_fregion {
+     struct wlr_box area;
+     struct fx_corner_fradii corners;
+ };
++
++#ifndef __always_inline
++#define __always_inline inline __attribute__((__always_inline__))
++#endif
+ 
+ static __always_inline bool clipped_fregion_is_valid(const struct clipped_fregion *fregion) {
+
+diff -ruN a/include/scenefx/types/fx/clipped_region.h b/include/scenefx/types/fx/clipped_region.h
+--- a/include/scenefx/types/fx/clipped_region.h
++++ b/include/scenefx/types/fx/clipped_region.h
+@@ -13,6 +13,12 @@
+ 
+ #define CORNER_RADIUS_MAX (UINT16_MAX)
+ 
++#ifndef __always_inline
++#define __always_inline inline __attribute__((__always_inline__))
++#endif
+ static __always_inline uint16_t corner_radius_clamp(int radius) {
