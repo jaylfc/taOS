@@ -28,6 +28,7 @@ session. The greeter runs in `cage`, not in either desktop compositor.
 | `plugins/` : `taos-plugins`, the plugin host | see [`plugins/README.md`](plugins/README.md) |
 | `webapp/` : `taos-webapp`, web apps on the host's Chromium | see [`webapp/README.md`](webapp/README.md) |
 | `themes/`, `common/` | shipped themes; theme loader, `taos-theme`, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
+| `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server. Its tests reuse the bar's D-Bus test fakes (`bar/tests/fakebus.h`), so they compile `bar/src/dbusutil.cpp` and add `bar/src` to the include path rather than linking the whole bar core. |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `sway/` | the sway config snippets (key bindings, audio keys, dock, display) of the earlier sway session |
 | `taos-shell-session` | session entry point and supervisor |
@@ -649,7 +650,19 @@ The application dock: a layer-shell strip with pinned apps, running apps and min
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
 small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
-belongs to an app by its app_id (file id or StartupWMClass). Minimised state lives in the compositor (on sway the
+belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
+four X-taOS keys exactly as the launcher does (`taos::locationRawFrom` in `common/location.h`: X-taOS-Location, else
+X-taOS-AppGroup, X-taOS-ContainerApp, X-taOS-WebApp, else the host). The tooltip and the accessible name always name it.
+The tooltip is two lines: the app's name, with the location below it, smaller and in the theme's secondary text colour
+("Chromium" over "internet-apps", "Files" over "This computer", "Mail" over "Web"; a minimised cell is its title over the
+location; the taskbar button its "Name: Title" over the location). The models carry the two lines as the `tooltip` and
+`tooltipDetail` roles; a tip with no location (unknown, or the Apps cell) stays one line. The accessible name keeps one
+string ("Chromium (internet-apps), not running"), and a non-host item, or one whose name another item shares, carries a corner letter
+(G group, C container, V vm, R remote, W web, H host). A window that matches no entry and whose engine reports no
+location shows its bare name: the location is unknown, never assumed to be the host. The KWin bridge reports no
+location per window today, so a running app-group window pairs with its entry through StartupWMClass and
+`X-taOS-AppId` (`DesktopIndex::matchWindow`). `dockshot --scene tip --app <key> [--apps dir]` renders a hovered tip.
+Minimised state lives in the compositor (on sway the
 mark `taos_min_<conid>`; on KWin the window's own minimised state, read through the bridge); the dock keeps none, so
 a restarted dock rebuilds from the window list. The window engine behind it is `taos-window` when that is on `PATH`
 (`TAOS_DOCK_ENGINE=cli`, or `auto`, the default; on the KWin session `taos-window` is the window bridge and the KWin

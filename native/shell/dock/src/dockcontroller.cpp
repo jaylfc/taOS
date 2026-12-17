@@ -174,7 +174,7 @@ void DockController::setPointerInside(bool inside) {
     else m_hideTimer.start();
 }
 
-void DockController::showTip(const QString &text, qreal x, qreal y) { emit tipRequested(text, x, y); }
+void DockController::showTip(const QString &text, qreal x, qreal y, const QString &detail) { emit tipRequested(text, x, y, detail); }
 void DockController::hideTip() { emit tipHidden(); }
 
 void DockController::grabKeyboard() {

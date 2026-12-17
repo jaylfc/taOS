@@ -218,7 +218,7 @@ void DockManager::closeMenu() {
 
 // Tooltips live in their own small surface (sized to the text, input-transparent), so they never
 // enlarge the dock's surface or the area swayfx blurs behind it.
-void DockManager::showTip(const QString &text, qreal x, qreal y) {
+void DockManager::showTip(const QString &text, qreal x, qreal y, const QString &detail) {
     hideTip();
     if (text.isEmpty() || m_views.isEmpty()) return;
     QScreen *s = m_views.constBegin().key();
@@ -231,7 +231,7 @@ void DockManager::showTip(const QString &text, qreal x, qreal y) {
     v->setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
     v->setResizeMode(QQuickView::SizeViewToRootObject);
     v->setTitle(QStringLiteral("taos-dock-tip"));
-    v->setInitialProperties({{QStringLiteral("text"), text}});
+    v->setInitialProperties({{QStringLiteral("text"), text}, {QStringLiteral("detail"), detail}});
     v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/Tip.qml")));
     if (v->status() != QQuickView::Ready) {
         for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: tip qml: %s\n", qPrintable(e.toString()));

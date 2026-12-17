@@ -52,7 +52,8 @@ Procedures and architecture for contributing to
   exists (`agent_debugger.html`); if you must touch it, match its existing Pico CSS + htmx style.
 - **Frontend** - React + TypeScript SPA in `desktop/`. Built with Vite: `npm run build` outputs
   to `static/desktop/` (gitignored). For development: `npm run dev` serves with hot reload on
-  port 5173. One concern per component; API calls in dedicated hooks or service files.
+  port 5173, localhost only (never add `--host` or a network `server.host`/`preview.host`;
+  `scripts/vite_dev_server_exposure_guard.py` fails CI if anything does). One concern per component; API calls in dedicated hooks or service files.
 - **Cluster** - worker registration, routing to remote nodes, model archive/promotion on capable
   hardware, GPU lease claim/release, hardware-tier compatibility.
 

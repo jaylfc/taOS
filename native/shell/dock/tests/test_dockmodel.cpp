@@ -55,9 +55,9 @@ private slots:
     }
     void accessibleNames() {
         mp->setWindows({win(1, "act.app", "A", true), win(2, "act.app", "B"), win(3, "foot", "t", false, true)});
-        QCOMPARE(mp->data(mp->index(2), DockModel::AccessibleRole).toString(), QStringLiteral("Activity, running, 2 windows, focused"));
-        QCOMPARE(mp->data(mp->index(0), DockModel::AccessibleRole).toString(), QStringLiteral("Files, not running"));
-        QVERIFY(mp->data(mp->index(1), DockModel::AccessibleRole).toString().startsWith(QStringLiteral("Terminal, running, 1 window")));
+        QCOMPARE(mp->data(mp->index(2), DockModel::AccessibleRole).toString(), QStringLiteral("Activity (This computer), running, 2 windows, focused"));
+        QCOMPARE(mp->data(mp->index(0), DockModel::AccessibleRole).toString(), QStringLiteral("Files (This computer), not running"));
+        QVERIFY(mp->data(mp->index(1), DockModel::AccessibleRole).toString().startsWith(QStringLiteral("Terminal (This computer), running, 1 window")));
         QCOMPARE(mp->items().last().kind, DockItem::Minimised);
         QVERIFY(DockModel::accessibleName(mp->items().last()).contains(QStringLiteral("minimised")));
     }
@@ -306,7 +306,9 @@ private slots:
         m.setPinned({ QStringLiteral("chromium") });
         m.setWindows({ win(1, "chromium", "Host Chromium") });
         const QVariant tip = m.data(m.index(0), DockModel::TooltipRole);
-        QCOMPARE(tip.toString(), QStringLiteral("Chromium - This computer"));
+        QCOMPARE(tip.toString(), QStringLiteral("Chromium"));
+        const int detail = m.roleNames().key("tooltipDetail", -1);
+        QCOMPARE(m.data(m.index(0), detail).toString(), QStringLiteral("This computer"));
         const QVariant acc = m.data(m.index(0), DockModel::AccessibleRole);
         QVERIFY(acc.toString().contains(QStringLiteral("This computer")));
     }
