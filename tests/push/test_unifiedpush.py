@@ -5,7 +5,6 @@ import pytest
 
 from tinyagentos.push import (
     NullUnifiedPushSender,
-    UnifiedPushSender,
     build_unifiedpush_payload,
     send_device_push,
 )
@@ -512,3 +511,61 @@ async def test_send_refuses_host_that_resolves_to_cgnat_at_send_time():
     assert ok is False
     assert "called" not in seen
     await client.aclose()
+
+
+# --- tsk-fl4vcs: config-driven sender selection (S2 remainder of #2128) ---
+
+
+def _clear_up_env(monkeypatch):
+    monkeypatch.delenv("TAOS_UP_DISTRIBUTOR_URL", raising=False)
+
+
+def test_up_sender_from_env_defaults_to_null(monkeypatch):
+    _clear_up_env(monkeypatch)
+    from tinyagentos.push.unifiedpush import unifiedpush_sender_from_env
+    sender = unifiedpush_sender_from_env()
+    assert isinstance(sender, NullUnifiedPushSender)
+
+
+def test_up_sender_from_env_builds_http_sender(monkeypatch):
+    _clear_up_env(monkeypatch)
+    monkeypatch.setenv("TAOS_UP_DISTRIBUTOR_URL", "https://up.example.com/")
+    from tinyagentos.push.unifiedpush import unifiedpush_sender_from_env, HttpUnifiedPushSender
+    sender = unifiedpush_sender_from_env()
+    assert isinstance(sender, HttpUnifiedPushSender)
+
+
+def test_up_sender_from_env_rejects_malformed_url(monkeypatch):
+    # A bad config must not crash startup: fall back to the null sender and
+    # log a warning, mirroring how an unconfigured APNs degrades to null.
+    _clear_up_env(monkeypatch)
+    monkeypatch.setenv("TAOS_UP_DISTRIBUTOR_URL", "not-a-url")
+    from tinyagentos.push.unifiedpush import unifiedpush_sender_from_env
+    assert isinstance(unifiedpush_sender_from_env(), NullUnifiedPushSender)
+
+
+def test_up_sender_from_env_rejects_non_http_scheme(monkeypatch):
+    _clear_up_env(monkeypatch)
+    monkeypatch.setenv("TAOS_UP_DISTRIBUTOR_URL", "ftp://up.example.com/x")
+    from tinyagentos.push.unifiedpush import unifiedpush_sender_from_env
+    assert isinstance(unifiedpush_sender_from_env(), NullUnifiedPushSender)
+
+
+def test_app_wires_http_sender_when_distributor_configured(monkeypatch, tmp_path):
+    from tinyagentos.app import create_app
+    from tinyagentos.push.unifiedpush import HttpUnifiedPushSender
+    monkeypatch.setenv("TAOS_UP_DISTRIBUTOR_URL", "https://up.example.com/")
+    (tmp_path / ".setup_complete").touch()
+    app = create_app(data_dir=tmp_path)
+    try:
+        assert isinstance(app.state.unifiedpush_sender, HttpUnifiedPushSender)
+    finally:
+        pass
+
+
+def test_app_wires_null_sender_without_distributor(monkeypatch, tmp_path):
+    from tinyagentos.app import create_app
+    _clear_up_env(monkeypatch)
+    (tmp_path / ".setup_complete").touch()
+    app = create_app(data_dir=tmp_path)
+    assert isinstance(app.state.unifiedpush_sender, NullUnifiedPushSender)
