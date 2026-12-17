@@ -35,10 +35,15 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
-from tinyagentos.kilo_runtime import ensure_taos_kilo_harness  # noqa: F401  (moved; re-exported)
+from tinyagentos import kilo_runtime as _kilo_runtime
 from tinyagentos.opencode_runtime import OpenCodeServer, OpenCodeServerConfig
 
 logger = logging.getLogger(__name__)
+
+
+async def ensure_taos_kilo_harness(app_state, model: str, system_prompt: str | None):
+    """Moved to ``tinyagentos.kilo_runtime``; kept here so existing callers and patches keep working."""
+    return await _kilo_runtime.ensure_taos_kilo_harness(app_state, model, system_prompt)
 
 TAOS_OPENCODE_PORT = 4188  # local-only port for the taOS agent opencode server
 
