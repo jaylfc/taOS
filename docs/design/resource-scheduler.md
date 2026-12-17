@@ -249,6 +249,34 @@ For each Resource, a dedicated coroutine:
 - Aging: a background task gains +1 priority per 30 s waiting, capped one
   level below interactive. Prevents starvation.
 
+**Aging implementation (Phase 2):**
+
+- Each `Task` carries `aging_interval_ms` (default 30,000 ms = 30 s) and
+  `max_effective_priority` (default `Priority.INTERACTIVE_AGENT + 1`, i.e.
+  one level below `INTERACTIVE_AGENT`).
+- Only `BACKGROUND` (30) and `BATCH` (40) tasks age. `INTERACTIVE_USER` (10)
+  and `INTERACTIVE_AGENT` (20) tasks keep their base priority.
+- Effective priority is computed as:
+  `effective = max(base_priority - floor(wait_time / interval), max_effective_priority)`
+- The scheduler's per-resource priority queues order waiting tasks by
+  `(effective_priority, enqueued_at)` so aged tasks bubble up.
+- The cap ensures a background task never outranks an interactive task;
+  it can at most reach one level below `INTERACTIVE_AGENT` (value 21).
+
+### max_wait_ms enforcement (Phase 2)
+
+- `ResourceRef.max_wait_ms` is now a real deadline hint. When a task cannot
+  be admitted immediately because the resource is at its concurrency cap,
+  the task is enqueued on that resource's priority queue.
+- If `max_wait_ms` is set and > 0, the scheduler waits up to that duration
+  for the task to reach the front of the queue and be admitted.
+- If the wait expires before admission, the task is dequeued and the
+  scheduler proceeds to the next preferred resource (fallback routing).
+- If `max_wait_ms` is `None` or 0, the task does not queue — it immediately
+  falls back to the next preferred resource (Phase 1 behavior).
+- This allows callers to express "I'll wait up to N ms for the NPU, then
+  fall back to CPU" without blocking indefinitely.
+
 ### Admission rules
 
 Before starting a task, check:

@@ -450,3 +450,60 @@ async def test_backend_catalog_marks_unhealthy_stale():
         assert entries[0].models == [{"name": "m1"}]
     finally:
         await catalog.stop()
+
+
+@pytest.mark.asyncio
+async def test_background_task_gains_priority_after_aging_interval():
+    """Background task effective priority increases after aging interval.
+
+    A BACKGROUND task that waits long enough should gain effective priority
+    (+1 per aging interval, capped one level below INTERACTIVE_AGENT).
+    A freshly submitted INTERACTIVE_AGENT task should still run first.
+    """
+    import time
+    from tinyagentos.scheduler import Priority, ResourceRef, Task
+    from tinyagentos.scheduler.types import Capability
+
+    # Create a task with BACKGROUND priority and a short aging interval for testing
+    aging_interval_ms = 100  # 100ms for fast test
+    cap = Priority.INTERACTIVE_AGENT + 1  # one level below INTERACTIVE_AGENT (21)
+
+    async def payload(resource):
+        return "done"
+
+    task = Task(
+        capability=Capability.EMBEDDING,
+        payload=payload,
+        preferred_resources=[ResourceRef("cpu")],
+        priority=Priority.BACKGROUND,
+        submitter="test",
+    )
+    # Manually set aging fields (will be added by implementation)
+    task.aging_interval_ms = aging_interval_ms
+    task.max_effective_priority = cap
+
+    # Initially, effective priority should equal base priority (BACKGROUND = 30)
+    assert task.effective_priority() == Priority.BACKGROUND
+
+    # Advance submitted_at to simulate waiting for 2 aging intervals (200ms)
+    task.submitted_at = time.time() - 0.25  # 250ms ago
+
+    # After 2 intervals, effective priority should be BACKGROUND - 2 = 28
+    # But capped at 21 (one below INTERACTIVE_AGENT)
+    effective = task.effective_priority()
+    assert effective < Priority.BACKGROUND  # priority improved (lower number)
+    assert effective >= cap  # but not better than cap
+
+    # Fresh INTERACTIVE_AGENT task should have higher priority (lower number)
+    fresh_task = Task(
+        capability=Capability.EMBEDDING,
+        payload=payload,
+        preferred_resources=[ResourceRef("cpu")],
+        priority=Priority.INTERACTIVE_AGENT,
+        submitter="test",
+    )
+    fresh_task.aging_interval_ms = aging_interval_ms
+    fresh_task.max_effective_priority = cap
+
+    assert fresh_task.effective_priority() == Priority.INTERACTIVE_AGENT
+    assert fresh_task.effective_priority() < task.effective_priority()

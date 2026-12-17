@@ -92,6 +92,35 @@ class Task:
     required_signatures: list[ResourceSignature] = field(default_factory=list)
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     submitted_at: float = field(default_factory=time.time)
+    # Phase 2: priority aging
+    aging_interval_ms: int = 30_000  # 30 seconds per priority boost
+    max_effective_priority: int = Priority.INTERACTIVE_AGENT + 1  # capped one level below interactive
+
+    def effective_priority(self, now: Optional[float] = None) -> int:
+        """Compute effective priority with aging.
+
+        Background/batch tasks gain +1 priority (lower integer = higher priority)
+        per aging interval, capped at max_effective_priority.
+        Interactive tasks (INTERACTIVE_USER, INTERACTIVE_AGENT) do not age.
+
+        Args:
+            now: Current time (monotonic epoch). Defaults to time.time().
+
+        Returns:
+            Effective priority integer (lower = higher priority).
+        """
+        if now is None:
+            now = time.time()
+        # Only BACKGROUND and BATCH tasks age
+        if self.priority < Priority.BACKGROUND:
+            return self.priority
+        wait_time_s = now - self.submitted_at
+        if wait_time_s <= 0:
+            return self.priority
+        intervals = wait_time_s / (self.aging_interval_ms / 1000.0)
+        boost = int(intervals)
+        effective = self.priority - boost
+        return max(effective, self.max_effective_priority)
 
 
 @dataclass
