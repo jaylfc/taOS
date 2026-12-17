@@ -1,0 +1,1 @@
+../../../../../desktop/public/gamestudio-seeds/platformer-lite/three.module.js
