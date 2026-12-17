@@ -47,6 +47,10 @@ def register_all_routers(app):
     from tinyagentos.routes.github_sync import router as github_sync_router  # noqa: F401
     from tinyagentos.routes.decisions import router as decisions_router  # noqa: F401
     from tinyagentos.routes.devices import router as devices_router  # noqa: F401
+    from tinyagentos.routes.device_pair_requests import router as device_pair_requests_router  # noqa: F401
+    from tinyagentos.routes.device_voice import router as device_voice_router  # noqa: F401
+    from tinyagentos.routes.device_state import router as device_state_router  # noqa: F401
+    from tinyagentos.routes.device_avatar import router as device_avatar_router  # noqa: F401
     from tinyagentos.routes.observatory import router as observatory_router  # noqa: F401
     from tinyagentos.routes.store_install import router as store_install_router  # noqa: F401
     from tinyagentos.routes.guides import router as guides_router  # noqa: F401
@@ -247,26 +251,9 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.decisions', _csrf)
     _mount(app, 'tinyagentos.routes.devices', _csrf)
 
-    # CSRF-exempt like peer_router: the pairing endpoints are called by an
-    # external device that has no session cookie yet (the opaque
-    # pair_request_id is the capability); CSRF is a cookie-auth defence.
-    from tinyagentos.routes.device_pair_requests import router as device_pair_requests_router
-    app.include_router(device_pair_requests_router)
-
-    # Device voice (S6/S6b): device-bearer only, so CSRF-exempt like the pair
-    # routes (the bearer is not an ambient cookie credential).
-    from tinyagentos.routes.device_voice import router as device_voice_router
-    app.include_router(device_voice_router)
-
-    # Device state (S2b): device-bearer only, so CSRF-exempt like the pair
-    # routes (the bearer is not an ambient cookie credential).
-    from tinyagentos.routes.device_state import router as device_state_router
-    app.include_router(device_state_router)
-
-    # Device avatar (S2b/S3): device-bearer only, so CSRF-exempt like the pair
-    # routes (the bearer is not an ambient cookie credential).
-    from tinyagentos.routes.device_avatar import router as device_avatar_router
-    app.include_router(device_avatar_router)
+    # Device-bearer routers (pair, voice, state, avatar), CSRF-exempt.
+    from tinyagentos.routes.device_group import include_device_routers
+    include_device_routers(app)
 
     _mount(app, 'tinyagentos.routes.observatory', _csrf)
     _mount(app, 'tinyagentos.routes.store_install', _csrf)

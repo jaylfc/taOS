@@ -2019,6 +2019,12 @@ Route module `tinyagentos/routes/device_pair_requests.py`:
   exceed it.
 - `GET /api/devices/pair-requests/{pair_request_id}` returns its status.
 
+The device-bearer routers (pair requests, voice, state, avatar) mount without
+the CSRF dependency from `tinyagentos/routes/device_group.py`
+(`include_device_routers`), called from `register_all_routers` at the same
+point in the mount order; it was split out of `routes/__init__.py` for the
+file-size ratchet, like `cluster_group.py`.
+
 Approval or denial of a pair request is surfaced to the user through the Decisions app;
 agents must not grant pairing directly.
 
