@@ -15,6 +15,7 @@ import time
 SNAPSHOT_TIMEOUT_S = 1800
 
 from .backend import ContainerInfo, _parse_memory, detect_runtime, get_backend, set_backend
+from .bind_mounts import apply_mounts
 from .docker import DockerBackend
 from .lxc import LXCBackend
 from .native import NativeBackend as NativeBackend
@@ -438,47 +439,9 @@ async def create_container(
     if remote and mounts:
         logger.info("create_container: skipping %d bind mount(s) for remote %s", len(mounts), remote)
     elif not remote:
-        for idx, mount in enumerate(mounts or []):
-            if isinstance(mount, dict):
-                host_path = mount.get("source", mount.get("host_path", ""))
-                container_path = mount.get("path", mount.get("container_path", ""))
-                readonly = bool(mount.get("readonly", False))
-                shift = mount.get("shift")
-            elif len(mount) == 3:
-                host_path, container_path, readonly = mount
-                shift = None
-            elif len(mount) == 2:
-                host_path, container_path = mount
-                readonly = False
-                shift = None
-            else:
-                host_path, container_path = mount
-                readonly = False
-                shift = None
-
-            if readonly and not host_path:
-                return {
-                    "success": False,
-                    "error": f"mount {idx}: host path is required for readonly mount",
-                }
-
-            device_name = f"taos-mount-{idx}"
-            cmd = [
-                "incus", "config", "device", "add", target, device_name, "disk",
-                f"source={host_path}", f"path={container_path}",
-            ]
-            if readonly:
-                cmd.append("readonly=true")
-            # Honour uid mapping: raw.idmap is set on the container when host_uid
-            # is provided; shift=true on the disk device is also accepted by Incus
-            # for idmapped mounts and satisfies per-device idmap/shift requirements.
-            if shift is True or (shift is None and host_uid is not None):
-                cmd.append("shift=true")
-            elif isinstance(shift, str) and shift:
-                cmd.append(f"shift={shift}")
-            mcode, mout = await _run(cmd)
-            if mcode != 0:
-                logger.error(f"incus mount {host_path}->{container_path} failed: {mout}")
+        mount_error = await apply_mounts(target, mounts, host_uid, _run)
+        if mount_error is not None:
+            return mount_error
     for key, value in (env or {}).items():
         ecode, eout = await _run([
             "incus", "config", "set", target, f"environment.{key}={value}",
