@@ -167,13 +167,19 @@ async def os_events(request: Request):
                     ) + "\n\n"
                 # No kind filter here: _relay already dropped everything this
                 # subscriber did not ask for, before it could take a slot.
-                data = json.dumps(
-                    {
-                        "kind": event.kind,
-                        "id": event.trace_id,
-                        "ts": event.ts,
-                    }
-                )
+                # tsk-yh36f7: lift the scalar project_id out of the payload so
+                # a projects.task.changed frame tells the client WHICH project
+                # changed. Only that one scalar is passed through; the payload
+                # itself (task body etc.) is still never sent (S2 contract).
+                frame = {
+                    "kind": event.kind,
+                    "id": event.trace_id,
+                    "ts": event.ts,
+                }
+                project_id = (event.payload or {}).get("project_id")
+                if isinstance(project_id, str) and project_id:
+                    frame["project_id"] = project_id
+                data = json.dumps(frame)
                 # No SSE "id:" line: emitting one makes a browser send
                 # Last-Event-ID on reconnect, which this endpoint ignores --
                 # resume is best-effort via the bus replay buffer.

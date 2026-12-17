@@ -44,6 +44,7 @@ from tinyagentos.containers import (
     exec_in_container,
     push_file,
 )
+from tinyagentos.kilo_agent.provision import provision_kilo_agent, split_kilo_secret
 from tinyagentos.llm_proxy import EMBEDDING_ALIAS
 
 logger = logging.getLogger(__name__)
@@ -249,6 +250,48 @@ def _mint_gateway_key_for(req: DeployRequest, llm_key: str) -> bool:
         return False
 
 
+async def push_framework_bridge_dir(
+    container_name: str,
+    scripts_dir: Path,
+    framework: str,
+) -> int:
+    """Push tinyagentos/scripts/<framework>_bridge/*.py into /tmp/<framework>_bridge/.
+
+    Frameworks that ship a bridge package (one small .py module per job) get
+    the files in the container BEFORE the install script runs, so the script
+    can copy them to their final home (for example /opt/taos/<framework>_bridge)
+    and wire a systemd unit around them. Returns the number of modules pushed;
+    raises RuntimeError when a push fails or the directory holds no .py files.
+    """
+    src_dir = scripts_dir / f"{framework}_bridge"
+    if not src_dir.is_dir():
+        return 0
+    modules = sorted(src_dir.glob("*.py"))
+    if not modules:
+        raise RuntimeError(f"bridge directory {src_dir} contains no .py modules")
+    # incus file push fails on a missing target directory, and a fresh
+    # container has no /tmp/<framework>_bridge/, so create it first.
+    rc, out = await exec_in_container(
+        container_name, ["mkdir", "-p", f"/tmp/{framework}_bridge"],
+    )
+    if rc != 0:
+        raise RuntimeError(
+            f"Failed to create bridge dir /tmp/{framework}_bridge (rc={rc}): {out[-300:]}"
+        )
+    pushed = 0
+    for module in modules:
+        rc, out = await push_file(
+            container_name, str(module), f"/tmp/{framework}_bridge/{module.name}",
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"Failed to push bridge module {module.name} (rc={rc}): {out[-300:]}"
+            )
+        pushed += 1
+    logger.info(f"Pushed {pushed} {framework}_bridge modules into {container_name}")
+    return pushed
+
+
 async def deploy_agent(req: DeployRequest) -> dict:
     """Full agent deployment: create container → install framework → start.
 
@@ -397,6 +440,7 @@ async def deploy_agent(req: DeployRequest) -> dict:
     # Generate a per-deployment secret so only the controller (which knows
     # the token) can call the command-executing bridge endpoints.
     env["TAOS_BRIDGE_TOKEN"] = secrets.token_hex(32)
+    _kilo_key = None  # set below from the agent's KILO_API_KEY secret
 
     # openclaw bridge connection info — injected so install.sh can write
     # /root/.openclaw/openclaw.json and /root/.openclaw/env inside the container
@@ -419,6 +463,9 @@ async def deploy_agent(req: DeployRequest) -> dict:
     # to clobber those. Secret VALUES are never logged.
     if req.secrets_store is not None:
         agent_secrets = await req.secrets_store.get_agent_secrets(req.name)
+        # A Kilo agent's API key never becomes container env (the bridge would
+        # inherit it); it is written to a 0600 env file read by kilo-serve only.
+        _kilo_key, agent_secrets = split_kilo_secret(req.framework, agent_secrets)
         injected: list[str] = []
         # Snapshot the platform var names set above so injecting a secret does
         # not make a later secret look like it collides with a platform var.
@@ -700,6 +747,15 @@ async def deploy_agent(req: DeployRequest) -> dict:
 
             logger.info(f"Installing framework {req.framework} via {method} in {container_name}")
 
+            # Frameworks that ship a bridge package (tinyagentos/scripts/
+            # <framework>_bridge/*.py) get its modules pushed to
+            # /tmp/<framework>_bridge/ BEFORE the install script runs, so the
+            # script can copy them to their final home and wire a systemd unit
+            # around them. No directory, no push (most frameworks ship none).
+            await push_framework_bridge_dir(
+                container_name, Path(__file__).parent / "scripts", req.framework,
+            )
+
             # If a framework ships an in-repo install script at
             # tinyagentos/scripts/install_<framework>.sh, prefer that over the
             # generic pip path. These scripts drop the full per-framework bridge
@@ -756,6 +812,14 @@ async def deploy_agent(req: DeployRequest) -> dict:
                 raise RuntimeError(f"Unsupported install method: {method!r} for framework {req.framework}")
 
             steps.append("framework_installed")
+
+        # Step 4a: Kilo agents get their key file, git author guard and bus
+        # identity gate (tinyagentos/kilo_agent). Any failure fails the deploy:
+        # a half-provisioned Kilo agent must not come up.
+        if req.framework == "kilo":
+            steps.extend(await provision_kilo_agent(
+                container_name, _kilo_key, push=push_file, run=exec_in_container,
+            ))
 
         # Inject taosmd agent rules into AGENTS.md for supported frameworks so
         # the framework picks them up on every turn (per taosmd contract —

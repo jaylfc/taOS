@@ -5,10 +5,11 @@ import shutil
 import time
 
 import psutil
-from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import tinyagentos
+from tinyagentos.auth_context import is_cross_site_post, require_admin
 from tinyagentos.backend_adapters import check_backend_health
 from tinyagentos.first_boot import mark_setup_complete
 
@@ -23,16 +24,27 @@ async def root_redirect(request: Request):
 
 @router.post("/setup/complete")
 async def setup_complete(request: Request):
+    auth_mgr = request.app.state.auth
+    # First-boot only. Once any account (or the legacy password) exists this
+    # route is unauthenticated and CSRF-exempt, so it must do nothing at all:
+    # no password, no marker, and above all no session.
+    if is_cross_site_post(request):
+        return JSONResponse({"error": "cross-site request refused"}, status_code=403)
+    if auth_mgr.is_configured():
+        return JSONResponse({"error": "already configured"}, status_code=409)
     data_dir = request.app.state.config_path.parent
     form = await request.form()
+    # Look again: an account may have been created while the body was read.
+    if auth_mgr.is_configured():
+        return JSONResponse({"error": "already configured"}, status_code=409)
     password = form.get("password", "")
+    if password and len(password) < 8:
+        return JSONResponse({"error": "password must be at least 8 characters"}, status_code=400)
     if password:
-        auth_mgr = request.app.state.auth
-        if not auth_mgr.is_configured():
-            auth_mgr.set_password(password)
+        auth_mgr.set_password(password)
     mark_setup_complete(data_dir)
     response = RedirectResponse(url="/", status_code=303)
-    # If password was just set, create a session so user is logged in
+    # Only the password this very request set gets a session.
     if password:
         token = auth_mgr.create_session()
         response.set_cookie("taos_session", token, httponly=True, samesite="lax", max_age=auth_mgr.session_ttl)
@@ -329,7 +341,7 @@ async def _check_docker_compose() -> dict:
         return {"status": "error", "detail": str(e)}
 
 
-@router.get("/api/health-check")
+@router.get("/api/health-check", dependencies=[Depends(require_admin)])
 async def api_health_check(request: Request):
     """Run all health checks and return results."""
     config = request.app.state.config

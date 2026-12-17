@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import shlex
+from pathlib import Path
 
 import tinyagentos.containers as containers
 from tinyagentos.installers.base import AppInstaller
@@ -125,6 +127,45 @@ def _parse_memlock_limit(limit: str | None) -> str | None:
     return limit
 
 
+_PCI_ADDRESS_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$")
+
+
+def _validate_pci_address_format(addr: str) -> tuple[bool, str]:
+    """Validate PCI address format (DDDD:BB:DD.F).
+
+    Returns (valid, error_message).
+    """
+    if not _PCI_ADDRESS_RE.match(addr):
+        return False, f"Invalid PCI address format: {addr!r} (expected DDDD:BB:DD.F)"
+    return True, ""
+
+
+def _is_gpu_pci_address(addr: str) -> tuple[bool, str]:
+    """Check if a PCI address corresponds to a GPU device (class 0x03xxxx).
+
+    Reads /sys/bus/pci/devices/<addr>/class and verifies it starts with 0x03.
+
+    Returns (is_gpu, error_message).
+    """
+    class_path = Path(f"/sys/bus/pci/devices/{addr.lower()}/class")
+    try:
+        class_hex = class_path.read_text().strip()
+    except FileNotFoundError:
+        return False, f"PCI device not found: {addr}"
+    except OSError as e:
+        return False, f"Failed to read PCI class for {addr}: {e}"
+
+    # PCI class 0x03xxxx = Display controller (0x0300) / 3D controller (0x0302) / etc.
+    try:
+        class_val = int(class_hex, 16)
+    except ValueError:
+        return False, f"Invalid PCI class value: {class_hex}"
+
+    if (class_val >> 16) != 0x03:
+        return False, f"PCI device {addr} is not a GPU (class={class_hex}, expected 0x03xxxx)"
+    return True, ""
+
+
 class LXCInstaller(AppInstaller):
     """Install a service into an isolated incus/LXC container.
 
@@ -155,7 +196,7 @@ class LXCInstaller(AppInstaller):
         taos_email: str = "",
         restore_tarball: str | None = None,
         target_remote: str | None = None,
-        **kwargs,
+        gpu_pci_addresses: list[str] | None = None,
     ) -> dict:
         """Install app_id into a new LXC container.
 
@@ -168,7 +209,7 @@ class LXCInstaller(AppInstaller):
             - image: base image (default: images:debian/bookworm)
             - memory_limit: memory limit string (default: 512MiB)
             - cpu_limit: CPU cores (default: 1)
-            - gpu_pci_addresses: list of PCI addresses for GPU pass-through
+            - gpu: dict with keys "kind" (must be "cuda") and "count" (int)
             - memlock_limit: memlock limit for incus (e.g. "unlimited")
             - swap: boolean, whether to enable memory swap (default: True)
             - wait_for_mounts: list of host mount paths to wait for before starting
@@ -192,6 +233,11 @@ class LXCInstaller(AppInstaller):
         target_remote:
             incus remote name. When set, all container operations target
             ``<target_remote>:<container_name>`` instead of the local daemon.
+        gpu_pci_addresses:
+            List of PCI addresses for GPU pass-through, provided at install time
+            by the owner (Store install dialog / CLI flag). Must match the count
+            declared in the manifest's gpu.count. Each address is validated
+            against /sys/bus/pci/devices/<addr>/class (must be 0x03xxxx).
         """
         is_gitea = self._is_gitea_install(install_config)
 
@@ -220,8 +266,47 @@ class LXCInstaller(AppInstaller):
         memory_limit = install_config.get("memory_limit", "512MiB")
         cpu_limit = int(install_config.get("cpu_limit", 1))
 
-        # GPU configuration
-        gpu_pci_addresses = install_config.get("gpu_pci_addresses", [])
+        # GPU configuration: manifest declares need via gpu:{kind:"cuda",count:N}
+        # Owner grants PCI addresses at install time via gpu_pci_addresses kwarg.
+        # Reject legacy gpu_pci_addresses in manifest unconditionally
+        if "gpu_pci_addresses" in install_config:
+            return {
+                "success": False,
+                "error": "Manifest must not contain 'gpu_pci_addresses'; declare GPU need via 'gpu: {kind: \"cuda\", count: N}' instead"
+            }
+
+        gpu_manifest = install_config.get("gpu")
+        if gpu_manifest is not None:
+            # Validate manifest gpu structure
+            if not isinstance(gpu_manifest, dict):
+                return {"success": False, "error": "Manifest 'gpu' must be an object with 'kind' and 'count'"}
+            if gpu_manifest.get("kind") != "cuda":
+                return {"success": False, "error": f"Unsupported GPU kind: {gpu_manifest.get('kind')!r}; only 'cuda' is supported"}
+            gpu_count = gpu_manifest.get("count")
+            if not isinstance(gpu_count, int) or gpu_count < 1:
+                return {"success": False, "error": "Manifest 'gpu.count' must be a positive integer"}
+
+            # gpu_pci_addresses must be provided at install time
+            if gpu_pci_addresses is None:
+                return {"success": False, "error": f"GPU install requires {gpu_count} PCI address(es) via gpu_pci_addresses parameter"}
+            if len(gpu_pci_addresses) != gpu_count:
+                return {
+                    "success": False,
+                    "error": f"GPU count mismatch: manifest declares {gpu_count} but {len(gpu_pci_addresses)} PCI address(es) granted"
+                }
+
+            # Validate each PCI address
+            for addr in gpu_pci_addresses:
+                valid, err = _validate_pci_address_format(addr)
+                if not valid:
+                    return {"success": False, "error": err}
+                is_gpu, err = _is_gpu_pci_address(addr)
+                if not is_gpu:
+                    return {"success": False, "error": err}
+        else:
+            # No GPU declared in manifest; ignore any granted addresses
+            gpu_pci_addresses = []
+
         memlock_limit = install_config.get("memlock_limit")
         swap = install_config.get("swap")
         wait_for_mounts = install_config.get("wait_for_mounts", [])

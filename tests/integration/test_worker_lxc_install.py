@@ -47,7 +47,7 @@ def test_worker_lxc_install_full_flow(ubuntu_vm):
 
     # Run install-worker.sh from the feature branch.
     install_cmd = (
-        "curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/"
+        "curl -sL https://raw.githubusercontent.com/jaylfc/taOS/"
         "feat/worker-as-lxc/scripts/install-worker.sh | "
         f"sudo bash -s -- http://{controller_ip}:6969"
     )

@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,9 @@ from fastapi import HTTPException, Request
 from filelock import FileLock
 
 from tinyagentos.atomic_io import atomic_write_text
+
+# Re-exported so existing importers/tests keep working after the move to auth_sessions.py.
+from tinyagentos.auth_sessions import _PersistentSessions  # noqa: F401
 from tinyagentos.shortcuts.capabilities import default_caps_for_admin, default_caps_for_new_user
 
 _ph = PasswordHasher()
@@ -61,105 +64,6 @@ class AuthStoreCorruptError(RuntimeError):
     submission away from claiming the box and overwriting the real users.
     Callers must fail closed on this rather than treat it as "no users".
     """
-
-
-class _PersistentSessions:
-    """Dict-like wrapper that reads/writes sessions from a JSON file on every access.
-
-    Session entries are dicts: {user_id, expires_at, long_lived}.
-    Old float entries (single-user legacy) are tolerated and treated as the
-    first user's session.
-
-    Thread-safe: all mutating operations (set, delete, pop) are protected by a
-    lock to prevent lost updates from concurrent read-modify-write cycles.
-    """
-
-    def __init__(self, path: Path):
-        self._path = path
-        self._lock = threading.Lock()
-
-    def _load(self) -> dict:
-        if not self._path.exists():
-            return {}
-        try:
-            data = json.loads(self._path.read_text())
-        except (json.JSONDecodeError, OSError):
-            return {}
-        self._prune_expired(data)
-        return data
-
-    def _save(self, data: dict) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._save_pruned(data)
-
-    def _save_pruned(self, data: dict) -> None:
-        self._prune_expired(data)
-        atomic_write_text(self._path, json.dumps(data), mode=0o600)
-
-    def _prune_expired(self, data: dict) -> None:
-        now = time.time()
-        expired_keys = [
-            token for token, entry in data.items()
-            if isinstance(entry, dict) and entry.get("expires_at") is not None and now >= entry.get("expires_at")
-        ]
-        for token in expired_keys:
-            del data[token]
-
-    def __getitem__(self, key: str):
-        return self._load()[key]
-
-    def __setitem__(self, key: str, value) -> None:
-        with self._lock:
-            data = self._load()
-            data[key] = value
-            self._save(data)
-
-    def __delitem__(self, key: str) -> None:
-        with self._lock:
-            data = self._load()
-            del data[key]
-            self._save(data)
-
-    def __contains__(self, key: object) -> bool:
-        return key in self._load()
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._load())
-
-    def get(self, key: str, default=None):
-        return self._load().get(key, default)
-
-    def pop(self, key: str, *args):
-        with self._lock:
-            data = self._load()
-            result = data.pop(key, *args)
-            self._save(data)
-            return result
-
-    def items(self):
-        return list(self._load().items())
-
-    def set_capped(self, key: str, value: dict, limit: int) -> None:
-        """Store *value* under *key*, then evict the same user's oldest
-        sessions so that user keeps at most *limit* live ones.
-
-        One load/modify/save under the lock, so concurrent mints cannot race
-        each other past the cap. "Oldest" is dict insertion order, which is
-        mint order: tokens are never re-inserted and JSON round-trips keep
-        the order. Legacy float entries carry no user_id and are not counted.
-        """
-        user_id = value.get("user_id", "")
-        with self._lock:
-            data = self._load()
-            data[key] = value
-            if limit > 0:
-                owned = [
-                    token for token, entry in data.items()
-                    if isinstance(entry, dict) and entry.get("user_id", "") == user_id
-                ]
-                for token in owned[: max(0, len(owned) - limit)]:
-                    del data[token]
-            self._save(data)
 
 
 def hash_password(password: str, salt: str = "") -> str:
@@ -541,6 +445,39 @@ class AuthManager:
         self.max_sessions_per_user = 50
         self._prune_sessions_on_startup()
 
+    def _drop_empty_id_sessions_once(self) -> None:
+        """First start of a release that stopped honouring empty-id sessions:
+        end every stored one, once (a marker file records it). Anyone on a
+        legacy single-password install signs in again; sessions minted after
+        this point are left alone."""
+        marker = self.data_dir / ".sessions_emptyid_dropped"
+        if marker.exists():
+            return
+        if self._sessions_file.exists():
+            # Read the file directly: _load() answers {} for an unreadable
+            # file, and writing the marker after that would skip the cleanup
+            # for good. Leave the marker unwritten so the next start retries.
+            try:
+                data = json.loads(self._sessions_file.read_text())
+            except (json.JSONDecodeError, OSError) as exc:
+                logger.warning("Session store unreadable, empty-id cleanup postponed: %s", exc)
+                return
+            if not isinstance(data, dict):
+                logger.warning("Session store is not a mapping, empty-id cleanup postponed")
+                return
+            keep = {
+                t: e for t, e in data.items()
+                if isinstance(e, dict) and e.get("user_id")
+            }
+            if len(keep) != len(data):
+                try:
+                    self._sessions._save(keep)
+                except OSError as exc:
+                    logger.warning("Could not rewrite the session store, empty-id cleanup postponed: %s", exc)
+                    return
+                logger.info("Ended %s legacy sessions with no user id", len(data) - len(keep))
+        atomic_write_text(marker, "1\n", mode=0o600)
+
     def _prune_sessions_on_startup(self) -> None:
         """Prune expired sessions at startup AND persist the shrunk file.
 
@@ -548,6 +485,7 @@ class AuthManager:
         write, so correctness never depends on this -- but without a write-back
         here, a grown sessions file only shrinks on the next session mint.
         Load (which prunes) then save once, so startup leaves the file small."""
+        self._drop_empty_id_sessions_once()
         if not self._sessions_file.exists():
             return
         try:
@@ -1356,7 +1294,20 @@ class AuthManager:
                 stored_ua, hashlib.sha256(user_agent.encode()).hexdigest()
             ):
                 return None
-        return entry.get("user_id", "") or ""
+        uid = entry.get("user_id", "") or ""
+        if not uid and self._accounts_exist():
+            # An empty-id session belongs to the legacy single-password mode.
+            # Once accounts exist it names nobody, and must never be read as
+            # the first (admin) user.
+            return None
+        return uid
+
+    def _accounts_exist(self) -> bool:
+        """True when any account exists; an unreadable store counts as yes."""
+        try:
+            return bool(self._read_users().get("users"))
+        except Exception:
+            return True
 
     def revoke_session(self, token: str) -> None:
         self._sessions.pop(token, None)
@@ -1398,7 +1349,10 @@ class AuthManager:
             record = self._find_user_by_id(user_id)
             if record:
                 return self._public_user(record)
-        # Legacy or no user_id — return first user
+        # Legacy single-password session (no user_id): only valid while no
+        # account exists; with accounts it names nobody.
+        if self._accounts_exist():
+            return None
         return self.get_user()
 
     def session_user_for_request(self, request: Request) -> dict | None:

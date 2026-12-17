@@ -18,8 +18,8 @@
 site_name: TinyAgentOS
 site_description: Self-hosted AI agent platform documentation
 site_url: https://docs.tinyagentos.com
-repo_url: https://github.com/jaylfc/tinyagentos
-repo_name: jaylfc/tinyagentos
+repo_url: https://github.com/jaylfc/taOS
+repo_name: jaylfc/taOS
 edit_uri: edit/master/docs/
 
 # Path relative to site/docs/, resolves to the repo root's docs/
@@ -60,8 +60,8 @@ extra_css:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/jaylfc/tinyagentos
-      name: jaylfc/tinyagentos on GitHub
+      link: https://github.com/jaylfc/taOS
+      name: jaylfc/taOS on GitHub
 
 copyright: "TinyAgentOS, AGPL-3.0. Built by jaylfc and contributors."
 

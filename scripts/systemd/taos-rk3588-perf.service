@@ -37,7 +37,7 @@
 #     sudo systemctl stop taos-rk3588-perf.service
 [Unit]
 Description=Rockchip RK3588 performance mode — devfreq governors + NPU tuning
-Documentation=https://github.com/jaylfc/tinyagentos/issues/361
+Documentation=https://github.com/jaylfc/taOS/issues/361
 # Gate: only activate on boards that expose an NPU devfreq entry.
 ConditionPathExists=/sys/class/devfreq
 # Gate: the Settings performance toggle's persisted on/off flag.

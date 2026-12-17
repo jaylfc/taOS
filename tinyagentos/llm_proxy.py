@@ -13,6 +13,7 @@ rename (stage 2b-2b).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -85,13 +86,13 @@ class LLMProxy:
         """Mint a per-agent key in the local key store."""
         try:
             allowed = scoped_key_models(models)
-            token = self._keystore().mint(agent_name, allowed)
+            token = await asyncio.to_thread(self._keystore().mint, agent_name, allowed)
         except Exception as e:
             logger.warning("key store mint failed for %s: %s", agent_name, e)
             return None
         if max_budget is not None:
             try:
-                self._budget_store().set_budget(agent_name, max_budget)
+                await asyncio.to_thread(self._budget_store().set_budget, agent_name, max_budget)
             except Exception as e:
                 logger.warning("budget set failed for %s: %s", agent_name, e)
         return token
@@ -108,7 +109,7 @@ class LLMProxy:
             return False
         try:
             allowed = scoped_key_models(models)
-            ok = self._keystore().set_models(key, allowed)
+            ok = await asyncio.to_thread(self._keystore().set_models, key, allowed)
         except Exception as e:
             logger.warning("key re-scope failed: %s", e)
             return False
@@ -125,7 +126,7 @@ class LLMProxy:
         if not key:
             return False
         try:
-            ok = self._keystore().delete(key)
+            ok = await asyncio.to_thread(self._keystore().delete, key)
         except Exception as e:
             logger.warning("key delete failed: %s", e)
             return False
@@ -145,7 +146,7 @@ class LLMProxy:
         if not key:
             return None
         try:
-            rec = self._keystore().lookup(key)
+            rec = await asyncio.to_thread(self._keystore().lookup, key)
         except Exception as e:
             logger.warning("key usage lookup failed: %s", e)
             return None
@@ -154,7 +155,7 @@ class LLMProxy:
         agent = rec["agent"]
         budget = None
         try:
-            budget = self._budget_store().get(agent)
+            budget = await asyncio.to_thread(self._budget_store().get, agent)
         except Exception as e:
             logger.warning("budget lookup failed for %s: %s", agent, e)
         return {

@@ -1268,11 +1268,12 @@ class TestAuthRequestRoutes:
         async with AsyncClient(transport=transport, base_url="http://test") as bare:
             create_resp = await bare.post("/api/agents/auth-requests", json=_CREATE_BODY)
         request_id = create_resp.json()["request_id"]
-        with pytest.raises(ValueError, match="reserved"):
-            await consent_client.post(
-                f"/api/agents/auth-requests/{request_id}/approve",
-                json={"granted_scopes": ["a2a_send"]},
-            )
+        resp = await consent_client.post(
+            f"/api/agents/auth-requests/{request_id}/approve",
+            json={"granted_scopes": ["a2a_send"]},
+        )
+        assert resp.status_code == 422
+        assert "reserved" in resp.json()["detail"]
 
     async def test_a_failed_grant_write_undoes_the_whole_approval(
         self, consent_client, monkeypatch

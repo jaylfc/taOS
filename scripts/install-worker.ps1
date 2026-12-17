@@ -2,11 +2,11 @@
 # Mirror of scripts/install-worker.sh for Windows 10/11 hosts.
 #
 # Usage:
-#     iwr -useb https://raw.githubusercontent.com/jaylfc/tinyagentos/master/scripts/install-worker.ps1 | iex
+#     iwr -useb https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-worker.ps1 | iex
 #
 # or with arguments:
 #     $env:TAOS_CONTROLLER_URL = 'http://10.0.0.5:6969'
-#     iwr -useb https://raw.githubusercontent.com/jaylfc/tinyagentos/master/scripts/install-worker.ps1 | iex
+#     iwr -useb https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-worker.ps1 | iex
 #
 # Environment / parameter overrides (matches the bash version):
 #     TAOS_CONTROLLER_URL     controller URL (required)
@@ -48,7 +48,7 @@ if (-not $WorkerName) {
 }
 if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'tinyagentos-worker' }
 if (-not $Branch) { $Branch = 'master' }
-if (-not $Repo) { $Repo = 'https://github.com/jaylfc/tinyagentos' }
+if (-not $Repo) { $Repo = 'https://github.com/jaylfc/taOS' }
 if (-not $ServiceMode) { $ServiceMode = 'auto' }
 if ($env:TAOS_SKIP_BENCHMARK) { $SkipBenchmark = $true }
 

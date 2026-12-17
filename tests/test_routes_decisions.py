@@ -4,7 +4,26 @@ import time
 
 import pytest
 
+from tinyagentos.agent_registry_store import mint_registry_token
+from tinyagentos.controller_service_identity import controller_token_path
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
+
+
+async def _write_controller_token(app):
+    """The answer post-back is sent as the controller's service identity; with
+    no token on disk nothing is posted (there is no unauthenticated fallback)."""
+    registry = app.state.agent_registry
+    if registry._db is None:
+        await registry.init()
+    priv, _pub = app.state.agent_registry_keypair
+    rec = await registry.register(
+        framework="taos", display_name="controller", allow_reserved=True,
+        origin="internal", handle="@taos-controller", allow_service_handle=True,
+    )
+    tok = mint_registry_token(rec["canonical_id"], priv, principal_type="service")
+    path = controller_token_path(app.state.data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tok)
 
 
 @pytest.mark.asyncio
@@ -246,6 +265,8 @@ async def test_app_grant_payload_builder():
 async def test_answer_routes_back_to_bus_agent(client, monkeypatch):
     import tinyagentos.routes.decisions as dmod
 
+    await _write_controller_token(client._transport.app)
+
     posted = {}
 
     class _FakeClient:
@@ -258,7 +279,7 @@ async def test_answer_routes_back_to_bus_agent(client, monkeypatch):
         async def __aexit__(self, *a):
             return False
 
-        async def post(self, url, json=None):
+        async def post(self, url, json=None, headers=None):
             posted["url"] = url
             posted["json"] = json
             return None
@@ -591,6 +612,8 @@ async def test_device_bearer_answer_routes_back_to_bus(client, app, monkeypatch)
     A2A bus identically to a user-session answer."""
     import tinyagentos.routes.decisions as dmod
 
+    await _write_controller_token(app)
+
     posted = {}
 
     class _FakeAsyncClient:
@@ -603,7 +626,7 @@ async def test_device_bearer_answer_routes_back_to_bus(client, app, monkeypatch)
         async def __aexit__(self, *a):
             return False
 
-        async def post(self, url, json=None):
+        async def post(self, url, json=None, headers=None):
             posted["url"] = url
             posted["json"] = json
             return None
@@ -1049,6 +1072,8 @@ async def test_other_answer_routes_to_agent_with_note(client, monkeypatch):
     shape as an option answer, with the note appended."""
     import tinyagentos.routes.decisions as dmod
 
+    await _write_controller_token(client._transport.app)
+
     posted = {}
 
     class _FakeClient:
@@ -1061,7 +1086,7 @@ async def test_other_answer_routes_to_agent_with_note(client, monkeypatch):
         async def __aexit__(self, *a):
             return False
 
-        async def post(self, url, json=None):
+        async def post(self, url, json=None, headers=None):
             posted["url"] = url
             posted["json"] = json
             return None
