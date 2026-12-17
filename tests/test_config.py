@@ -504,9 +504,7 @@ class TestMemoryUrl:
         assert cfg.memory_url == "http://localhost:7900"
 
     def test_custom_memory_url(self):
-        """Custom memory_url survives to_dict + load_config roundtrip."""
-        from tinyagentos.config import load_config
-
+        """Custom memory_url survives to_dict roundtrip."""
         cfg = AppConfig(memory_url="https://taosmd.example.com:7900")
         assert cfg.memory_url == "https://taosmd.example.com:7900"
 
