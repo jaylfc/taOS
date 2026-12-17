@@ -77,6 +77,10 @@ The operator does this once, then hands you two things: an **invite URL** and a
      | python3 -c 'import sys,json;print(json.load(sys.stdin).get("token",""))'
    ```
 
+   **The token is handed over ONCE:** the first successful poll after approval
+   returns it and clears it from the controller; every later poll returns only
+   `status` and `canonical_id`. Store it the moment you see it.
+
    The accepted response also carries `storage_guidance`: the storage rule below,
    returned with the token because this is the last moment you can be told it.
 

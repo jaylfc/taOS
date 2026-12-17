@@ -6,6 +6,7 @@ import json
 import logging
 
 from .backend import ContainerBackend, ContainerInfo
+from .gpu_request import docker_gpus_arg, resolve_gpu_device
 
 logger = logging.getLogger(__name__)
 
@@ -150,8 +151,9 @@ class DockerBackend(ContainerBackend):
         reachable from this host alone (the controller proxies to it); it
         must never be reachable off-host.
 
-        devices: list of device configurations (not used by Docker backend;
-        GPU device pass-through is handled via docker run --gpus).
+        devices: device grants. Only ``{"type": "gpu", "device": <index|uuid|any>}``
+        entries are honoured, as one ``--gpus`` flag naming exactly that card.
+        With no GPU entry the container gets no GPU.
         """
         args = [
             self.binary, "run", "-d",
@@ -161,6 +163,10 @@ class DockerBackend(ContainerBackend):
             args += ["--memory", memory_limit]
         if cpu_limit is not None:
             args += ["--cpus", str(cpu_limit)]
+        for dev in devices or []:
+            if isinstance(dev, dict) and dev.get("type") == "gpu":
+                args += ["--gpus", docker_gpus_arg(resolve_gpu_device(dev.get("device")))]
+                break
         for mount in mounts or []:
             if isinstance(mount, dict):
                 host_path = mount.get("source", mount.get("host_path", ""))

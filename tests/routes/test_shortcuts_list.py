@@ -58,9 +58,17 @@ def test_chat_only_user_sees_no_shortcuts(
 
 
 def test_agent_shell_cap_only(
-    test_client, shell_only_auth_headers, agent_with_shortcuts
+    test_client, shell_only_auth_headers, agent_with_shortcuts, monkeypatch
 ):
-    """User with agent.shell cap only sees the terminal shortcut, not dashboard."""
+    """User with agent.shell cap only sees the terminal shortcut, not dashboard.
+
+    Ownership is covered in tests/test_route_access_gates.py; this case isolates
+    the capability filter, so the owner check is stubbed out.
+    """
+    async def _owner(*_a, **_k):
+        return None
+
+    monkeypatch.setattr("tinyagentos.routes.shortcuts.require_agent_owner_or_admin", _owner)
     agent_id = agent_with_shortcuts["id"]
     resp = test_client.get(
         f"/api/agents/{agent_id}/shortcuts", headers=shell_only_auth_headers

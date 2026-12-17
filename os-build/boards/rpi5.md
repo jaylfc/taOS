@@ -54,7 +54,7 @@
 ./build.sh rpi5 BRANCH=current
 
 # Or stock Raspberry Pi OS with install script
-curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/install.sh | sudo bash
+curl -sL https://raw.githubusercontent.com/jaylfc/taOS/master/install.sh | sudo bash
 ```
 
 ## Kernel

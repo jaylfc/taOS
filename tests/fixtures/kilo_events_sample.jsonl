@@ -1,0 +1,9 @@
+{"type": "server.connected", "properties": {}}
+{"type": "session.created", "properties": {"sessionID": "ses_test01"}}
+{"type": "message.part.delta", "properties": {"sessionID": "ses_test01", "messageID": "msg_001", "partID": "p0", "field": "text", "delta": "Hello"}}
+{"type": "message.part.delta", "properties": {"sessionID": "ses_test01", "field": "reasoning", "delta": "Let me think..."}}
+{"type": "message.part.updated", "properties": {"sessionID": "ses_test01", "part": {"type": "tool", "callID": "call_1", "tool": "bash", "input": {"command": "ls"}, "state": {"status": "started"}}}}
+{"type": "message.part.updated", "properties": {"sessionID": "ses_test01", "part": {"type": "tool", "callID": "call_1", "tool": "bash", "state": {"status": "completed", "output": "file1.txt\nfile2.txt"}}}}
+{"type": "message.part.updated", "properties": {"sessionID": "ses_test01", "part": {"type": "tool", "callID": "call_2", "tool": "bash", "state": {"status": "error", "error": "command not found"}}}}
+{"type": "session.next.model.switched", "properties": {"model": "kilo-auto/free"}}
+{"type": "session.idle", "properties": {"sessionID": "ses_test01"}}

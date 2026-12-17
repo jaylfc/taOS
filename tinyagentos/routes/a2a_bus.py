@@ -46,9 +46,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.agent_token_auth import check_agent_scope, check_human_identity
 from tinyagentos.auth_context import CurrentUser, current_user
+from tinyagentos.human_assertion import (
+    configured_bus_id,
+    human_handle,
+    mint_human_assertion,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -234,9 +238,11 @@ async def bus_messages(request: Request):
     ``thread`` is accepted as an alias because that is the raw bus's own name
     for it.  ``channel=all`` (or ``*``) reads every thread.  ``limit`` is clamped
     to 1..500.  ``since`` is the cursor and is a message ``ts`` (a float), NOT an
-    id -- it is forwarded verbatim and the bus replays everything after it.  Any
-    other query param is a 400.  On a bus error this returns an empty list with
-    ``available: false`` and HTTP 200.
+    id -- it is forwarded verbatim and the bus replays everything after it.
+    ``since <= 0`` means "read from the beginning" and is omitted upstream.
+    Any other query param is a 400.  A bus-side 4xx error surfaces with the
+    bus's status and message; only genuine outages (connection failure, 5xx)
+    return ``available: false`` with HTTP 200.
 
     A named channel that the bus does not know is reported as ``channel_known:
     false`` alongside the empty list.  Channels on this bus exist only once
@@ -306,7 +312,11 @@ async def bus_messages(request: Request):
                 {"error": "since must be a finite message ts (float), not an id"},
                 status_code=400,
             )
-        params["since"] = since_val
+        # since <= 0 means "read from the beginning": omit the cursor upstream.
+        # The raw bus rejects since=0 with 400; we normalise it here so a new
+        # agent can pass since=0 and get the full history.
+        if since_val > 0:
+            params["since"] = since_val
 
     bus = _bus_url()
     try:
@@ -317,6 +327,23 @@ async def bus_messages(request: Request):
             )
             resp.raise_for_status()
             data = resp.json()
+    except httpx.HTTPStatusError as exc:
+        # 4xx from the bus is a client error (bad cursor, unknown channel, etc.):
+        # surface it with the bus's status and message so the caller can react.
+        # 5xx and transport errors are real outages: degrade to available:false.
+        status = exc.response.status_code
+        if 400 <= status < 500:
+            try:
+                err_data = exc.response.json()
+                message = err_data.get("error", str(exc))
+            except Exception:
+                message = str(exc)
+            return JSONResponse(
+                {"error": message, "status": status, "available": True},
+                status_code=status,
+            )
+        logger.warning("A2A bus messages fetch failed (%s): %s", bus, exc)
+        return JSONResponse({"messages": [], "available": False}, status_code=200)
     except Exception as exc:  # noqa: BLE001 (degrade to an offline state)
         logger.warning("A2A bus messages fetch failed (%s): %s", bus, exc)
         return JSONResponse({"messages": [], "available": False}, status_code=200)
@@ -587,18 +614,12 @@ async def _resolve_send_identity(
     if human_id is not None:
         auth = getattr(request.app.state, "auth", None)
         user = auth.get_user_by_id(human_id) if auth else None
-        username = ((user or {}).get("username") or "").strip()
-        if not username:
+        if not (user or {}).get("username"):
             raise HTTPException(status_code=403, detail="human has no username")
-        # The assertion is NOT forwarded: a human assertion's ``sub`` is the
-        # user_id while its bus ``from`` is ``@<username>``, and the bus's
-        # principal-spelling policy for humans is not settled yet (taosmd
-        # a2a-bus-auth-transition, open question 1). Forwarding it today would
-        # present a credential whose sub cannot match the from it accompanies.
-        # A username of only non-printable characters sanitises to a bare "@";
-        # fall back to "@operator" exactly as the admin branch does.
-        handle = _sanitise_handle(f"@{username}")
-        return _BusIdentity(handle if handle != "@" else "@operator")
+        # ``from`` is the assertion's ``sub`` (``human:<user_id>``), so the
+        # bus's from == sub rule holds and the assertion is forwarded as the
+        # proof. The UI maps the handle to a display name.
+        return _BusIdentity(human_handle(human_id), _bearer_token(request))
 
     raise HTTPException(status_code=403, detail="forbidden")
 
@@ -678,17 +699,27 @@ async def issue_human_assertion(
     request: Request,
     _user: CurrentUser = Depends(current_user),
 ):
-    """Issue a signed assertion for the currently authenticated human user.
+    """Issue a short-lived signed assertion for the signed-in human.
 
-    The assertion is a compact EdDSA JWT (the same format and signing key as
-    agent registry tokens) with ``principal_type="human"`` and ``sub`` set to
-    the caller's ``user_id``.  It can be presented as ``Authorization: Bearer
-    <assertion>`` to the bus read/write proxies, where it is verified through
-    the SAME chain as agent JWTs.  The bus derives ``from`` from the credential
-    (``@<username>``), so a human cannot post as anyone else.
+    Minted ONLY for a human session (the session cookie). A per-agent local
+    token, the host local token, a device bearer and a registry JWT are all
+    refused with 403: agents and scripts can never obtain a ``human`` principal.
 
-    Returns the assertion token once; the caller must store it securely.
+    The assertion is a compact EdDSA JWT (same format and key as agent registry
+    tokens) with ``principal_type="human"``, ``sub="human:<user_id>"``, integer
+    ``iat``/``exp`` (10 minutes) and ``aud`` = the configured bus id
+    (``a2a.bus_id`` or env ``TAOS_A2A_BUS_ID``). With no bus id configured it
+    answers 503 and never mints an assertion without ``aud``. Present it as
+    ``Authorization: Bearer <assertion>`` to the bus proxies; clients keep it in
+    memory only and refresh at 2/3 of its life or on a 401.
     """
+    if getattr(request.state, "via", None) != "session":
+        raise HTTPException(
+            status_code=403, detail="human assertions require a human session"
+        )
+    bus_id = configured_bus_id(getattr(request.app.state, "config", None))
+    if not bus_id:
+        raise HTTPException(status_code=503, detail="bus id not configured")
     auth = getattr(request.app.state, "auth", None)
     if auth is None:
         raise RuntimeError("auth store not on app.state")
@@ -697,9 +728,4 @@ async def issue_human_assertion(
         raise HTTPException(status_code=403, detail="forbidden")
 
     priv, _pub = request.app.state.agent_registry_keypair
-    token = mint_registry_token(
-        _user.user_id,
-        priv,
-        principal_type="human",
-    )
-    return {"assertion": token}
+    return {"assertion": mint_human_assertion(_user.user_id, priv, bus_id)}

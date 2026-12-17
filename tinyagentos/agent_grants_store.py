@@ -20,6 +20,17 @@ import aiosqlite
 
 from tinyagentos.base_store import BaseStore
 
+def shelf_grant_active(g: dict) -> bool:
+    """True if a shelf grant record has no expiry or expires in the future."""
+    exp = g.get("expires_at")
+    if not exp:
+        return True
+    try:
+        return datetime.fromisoformat(exp) > datetime.now(timezone.utc)
+    except ValueError:
+        return False
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_grants (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -41,7 +41,7 @@ What happens:
 3. Chat history is exported to
    `{data_dir}/archive/{slug}-<ts>/chat/chat-export.jsonl` on the host.
    This copy is host-owned and survives even if the snapshot is later purged.
-4. The agent's LiteLLM key is revoked.
+4. The agent's gateway key is revoked.
 5. The DM channel is flagged archived in the chat store.
 6. The config entry moves from `agents` to `archived_agents`, with
    `snapshot_name: taos-archive-<ts>` recorded.
@@ -138,7 +138,7 @@ Expected response on success:
 2. Restores the snapshot:
    `incus snapshot restore taos-agent-{slug} taos-archive-<ts>`.
    The container comes back with all its state exactly as it was at archive time.
-3. Mints a new LiteLLM key (the old one was revoked at archive time).
+3. Mints a new gateway key (the old one was revoked at archive time).
 4. Writes the new key into the container via
    `incus config set taos-agent-{slug} environment.OPENAI_API_KEY=<new_key>`.
 5. Restarts openclaw inside the container:

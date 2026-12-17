@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 export interface ParsedCombo {
   ctrl: boolean;
@@ -25,6 +25,23 @@ export function matchesEvent(parsed: ParsedCombo, e: KeyboardEvent): boolean {
   return e.key.toLowerCase() === parsed.key;
 }
 
+// Only these input types accept typed text, so only they should suppress
+// global shortcuts. Missing or unknown types normalize to "text" in the DOM.
+const TEXT_LIKE_INPUT_TYPES = new Set([
+  "text", "search", "email", "url", "tel", "password",
+  "number", "date", "time", "datetime-local", "month", "week",
+]);
+
+export function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT") return TEXT_LIKE_INPUT_TYPES.has((target as HTMLInputElement).type);
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if ((target as HTMLElement).isContentEditable) return true;
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
+}
+
 export type ShortcutScope = "system" | "app" | "overlay";
 
 export interface ShortcutEntry {
@@ -39,7 +56,7 @@ export interface ShortcutEntry {
 interface ShortcutRegistryContext {
   register: (id: string, combo: string, action: () => void, label: string, scope?: ShortcutScope) => void;
   unregister: (id: string) => void;
-  getAll: () => { combo: string; label: string; scope: ShortcutScope }[];
+  getAll: () => { id: string; combo: string; label: string; scope: ShortcutScope }[];
   keyboardLockActive: boolean;
 }
 
@@ -77,6 +94,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "escape" && isTextEntryTarget(e.target)) return;
       const entries = Array.from(entriesRef.current.values())
         .filter((s) => s.enabled)
         .sort((a, b) => SCOPE_PRIORITY[a.scope] - SCOPE_PRIORITY[b.scope]);
@@ -107,6 +125,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
   const getAll = useCallback(() => {
     return Array.from(entriesRef.current.values()).map((e) => ({
+      id: e.id,
       combo: formatCombo(e.combo),
       label: e.label,
       scope: e.scope,
@@ -118,12 +137,12 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
 export function useShortcut(combo: string, action: () => void, label: string, scope: ShortcutScope = "system") {
   const ctx = useContext(Ctx);
-  const idRef = useRef(`shortcut-${combo}-${Math.random().toString(36).slice(2, 8)}`);
+  const id = `shortcut-${useId()}`;
 
   useEffect(() => {
-    ctx?.register(idRef.current, combo, action, label, scope);
-    return () => ctx?.unregister(idRef.current);
-  }, [ctx, combo, action, label, scope]);
+    ctx?.register(id, combo, action, label, scope);
+    return () => ctx?.unregister(id);
+  }, [ctx, id, combo, action, label, scope]);
 }
 
 export function useShortcuts() {

@@ -110,6 +110,93 @@ def _describe_error(resp) -> str:
         return resp.text
 
 
+async def verify_controller_proof(
+    client,
+    controller_url: str,
+    expected_fingerprint: str,
+    *,
+    nonce: str | None = None,
+) -> bool:
+    """Verify the controller at ``controller_url`` holds the hub key
+    whose fingerprint is ``expected_fingerprint``.
+
+    Challenges the controller's pairing identity-proof endpoint with a
+    random nonce and checks the reply: the returned signing public key
+    must hash to ``expected_fingerprint`` (the fingerprint the mDNS
+    TXT record advertised) and its signature over the nonce must
+    verify. Any failure -- unreachable, no proof endpoint, malformed
+    reply, wrong key, bad signature -- returns False (fail closed): a
+    controller discovered over unauthenticated mDNS that cannot prove
+    its advertised identity is treated as an impostor.
+    """
+    nonce = nonce or secrets.token_hex(32)
+    try:
+        resp = await client.post(
+            f"{controller_url.rstrip('/')}/api/cluster/pairing/identity-proof",
+            json={"nonce": nonce},
+        )
+    except Exception:  # noqa: BLE001 -- any transport failure is a refusal
+        return False
+    if getattr(resp, "status_code", None) != 200:
+        return False
+    try:
+        data = resp.json()
+    except Exception:  # noqa: BLE001 -- a malformed reply is a refusal
+        return False
+    got = controller_proof_fingerprint(data, nonce)
+    return got is not None and hmac.compare_digest(got, expected_fingerprint)
+
+
+def controller_proof_fingerprint(data, nonce: str) -> str | None:
+    """Pure check of a controller identity proof over ``nonce``.
+
+    Returns the fingerprint of the key that signed it, computed from the
+    public key (never taken from the reply's ``fingerprint`` field), or None
+    when the reply is malformed or the signature does not verify. Shared by
+    the HTTP pairing check and the worker link's in-session proof.
+    """
+    from tinyagentos.hub.identity import (
+        fingerprint,
+        pairing_proof_message,
+        verify_signature,
+    )
+
+    try:
+        signing_pubkey = data["signing_pubkey"]
+        signature = data["signature"]
+        got = fingerprint(signing_pubkey)
+    except Exception:  # noqa: BLE001 -- a malformed reply is a refusal
+        return None
+    if not verify_signature(signing_pubkey, pairing_proof_message(nonce), signature):
+        return None
+    return got
+
+
+async def pin_controller_after_pairing(client, controller_url: str, state_dir: Path) -> str | None:
+    """Pin the controller's hub fingerprint right after a pairing claim.
+
+    The pairing code and the owner's approval just established trust in the
+    controller at ``controller_url``; its identity proof names the hub key the
+    worker link must see from now on (worker/link_pin.py). A controller too
+    old to answer leaves the worker unpinned; its first verified link then
+    pins once, as a logged migration.
+    """
+    from tinyagentos.worker.link_pin import save_pin
+
+    nonce = secrets.token_hex(32)
+    try:
+        resp = await client.post(
+            f"{controller_url.rstrip('/')}/api/cluster/pairing/identity-proof",
+            json={"nonce": nonce},
+        )
+        fp = controller_proof_fingerprint(resp.json(), nonce) if resp.status_code == 200 else None
+    except Exception:  # noqa: BLE001 -- an old controller: pin on the first link instead
+        return None
+    if fp is not None:
+        save_pin(state_dir, fp)
+    return fp
+
+
 async def run_pairing(
     client,
     controller_url: str,
@@ -162,6 +249,7 @@ async def run_pairing(
         if resp.status_code == 200:
             key = bytes.fromhex(resp.json()["signing_key"])
             save_signing_key(state_dir, key)
+            await pin_controller_after_pairing(client, controller_url, state_dir)
             return key
         # 404 or any other error
         raise RuntimeError(
@@ -218,6 +306,7 @@ async def run_manual_pairing(
         if resp.status_code == 200:
             key = bytes.fromhex(resp.json()["signing_key"])
             save_signing_key(state_dir, key)
+            await pin_controller_after_pairing(client, controller_url, state_dir)
             return key
         raise RuntimeError(
             f"manual pairing claim failed with HTTP {resp.status_code}: "

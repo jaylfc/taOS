@@ -1,0 +1,3 @@
+### Security
+
+- Device-link: only a signed-in owner session can manage links; agent tokens, the host token and device bearers are refused on every link route. Linking now uses a signed bundle with a single-use bootstrap token and generated bearer tokens, the device id is checked against its key, re-linking never replaces a stored key, peer addresses are limited to scheme, host and port (tailnet addresses for plain http), signed requests name their recipient, every wire route is authenticated by one router-level gate, refused wire requests are rate limited per client, inbound notification fields are bounded, and the link database is private to the service user.

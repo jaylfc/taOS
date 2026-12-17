@@ -5,8 +5,9 @@ import asyncio
 import sqlite3
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from tinyagentos.db_migrations import apply_wal_pragmas
 
@@ -25,10 +26,33 @@ CREATE TABLE IF NOT EXISTS user_personas (
 class UserPersonaStore:
     def __init__(self, db_path: Path):
         self._db = Path(db_path)
+        self._initialized = False
+
+    def init(self) -> None:
+        if self._initialized:
+            return
         self._db.parent.mkdir(parents=True, exist_ok=True)
-        with self._conn() as con:
+        with self._connect() as con:
             apply_wal_pragmas(con)
             con.executescript(_SCHEMA)
+        self._initialized = True
+
+    def _ensure_init(self) -> None:
+        if not self._initialized:
+            self.init()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        con = self._conn()
+        try:
+            yield con
+        except BaseException:
+            con.rollback()
+            raise
+        else:
+            con.commit()
+        finally:
+            con.close()
 
     def _conn(self) -> sqlite3.Connection:
         con = sqlite3.connect(self._db)
@@ -47,8 +71,9 @@ class UserPersonaStore:
         agent_md: str = "",
         description: str | None = None,
     ) -> str:
+        self._ensure_init()
         pid = uuid.uuid4().hex
-        with self._conn() as con:
+        with self._connect() as con:
             con.execute(
                 "INSERT INTO user_personas (id, name, description, soul_md, agent_md, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
@@ -57,7 +82,8 @@ class UserPersonaStore:
         return pid
 
     def _sync_get(self, pid: str) -> dict[str, Any] | None:
-        with self._conn() as con:
+        self._ensure_init()
+        with self._connect() as con:
             row = con.execute(
                 "SELECT id, name, description, soul_md, agent_md, created_at "
                 "FROM user_personas WHERE id = ?",
@@ -66,7 +92,8 @@ class UserPersonaStore:
         return dict(row) if row else None
 
     def _sync_list(self) -> list[dict[str, Any]]:
-        with self._conn() as con:
+        self._ensure_init()
+        with self._connect() as con:
             rows = con.execute(
                 "SELECT id, name, description, soul_md, agent_md, created_at "
                 "FROM user_personas ORDER BY created_at DESC, rowid DESC",
@@ -80,13 +107,15 @@ class UserPersonaStore:
             raise ValueError(f"unknown fields: {sorted(bad)}")
         if not fields:
             return
+        self._ensure_init()
         assignments = ", ".join(f"{k} = ?" for k in fields)
         values = list(fields.values()) + [pid]
-        with self._conn() as con:
+        with self._connect() as con:
             con.execute(f"UPDATE user_personas SET {assignments} WHERE id = ?", values)
 
     def _sync_delete(self, pid: str) -> None:
-        with self._conn() as con:
+        self._ensure_init()
+        with self._connect() as con:
             con.execute("DELETE FROM user_personas WHERE id = ?", (pid,))
 
     # ------------------------------------------------------------------

@@ -1,0 +1,26 @@
+[Unit]
+Description=taOS node sign-in (pair once, signed in everywhere)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Same controller url, worker name and state dir as the worker unit, from its env file:
+#   TAOS_WORKER_PYTHON (the worker venv's python), TAOS_CONTROLLER_URL, TAOS_WORKER_NAME, TAOS_WORKER_STATE_DIR
+EnvironmentFile=/etc/taos/node-signin.env
+ExecStart=/bin/sh -c 'exec "$TAOS_WORKER_PYTHON" -m tinyagentos.worker.node_signin "$TAOS_CONTROLLER_URL" --name "$TAOS_WORKER_NAME" --state-dir "$TAOS_WORKER_STATE_DIR"'
+Restart=on-failure
+RestartSec=5
+# /run/taos-sso is created root:root 0755 by systemd; only the socket inside is reachable by local accounts.
+# Never bind-mount it into app or agent containers.
+RuntimeDirectory=taos-sso
+RuntimeDirectoryMode=0755
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/run/taos-sso
+PrivateTmp=yes
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
