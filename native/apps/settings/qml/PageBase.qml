@@ -15,6 +15,8 @@ FocusScope {
     property string phase: "ready"
     property string message: ""
     property bool canRetry: true
+    readonly property int gutter: sv.availableWidth < 460 ? 16 : 24
+    readonly property int contentWidth: col.width
     default property alias content: col.data
     signal retry()
     signal leave()
@@ -52,10 +54,10 @@ FocusScope {
         clip: true
         Column {
             id: col
-            x: Math.max(24, (sv.availableWidth - width) / 2)
+            x: Math.max(page.gutter, (sv.availableWidth - width) / 2)
             y: 0
-            width: Math.min(sv.availableWidth - 48, 680)
-            topPadding: 24
+            width: Math.min(sv.availableWidth - page.gutter * 2, 680)
+            topPadding: sv.availableWidth < 460 ? 16 : 24
             bottomPadding: 32
             spacing: 24
             Txt {

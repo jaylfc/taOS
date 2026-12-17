@@ -90,5 +90,6 @@ QtObject {
     readonly property int fast: reduceMotion ? 0 : 120
     readonly property int base: reduceMotion ? 0 : 200
     readonly property int slow: reduceMotion ? 0 : 320
+    readonly property int pulse: reduceMotion ? 0 : 1100
     readonly property int ease: Easing.OutCubic
 }

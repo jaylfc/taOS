@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=taOS Setup
+Comment=Set up this machine: what it is, who owns it, where it connects
+Exec=taos-setup %U
+Icon=my.taos.setup
+Terminal=false
+Categories=Utility;
+StartupWMClass=my.taos.setup
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.setup

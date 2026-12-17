@@ -1,0 +1,11 @@
+{
+  "label": "One AMD card",
+  "devices": {"probe_available": true, "devices": [
+    {"uuid": "GPU-amd-5e6f7a8b-0001", "index": 0, "name": "AMD Radeon RX 7800 XT",
+     "total_mb": 16368, "used_mb": 640, "free_mb": 15728, "memory_known": true, "connected": true,
+     "reserved_mb": 0, "holder_job_id": null, "resident": []}
+  ]},
+  "placements": [
+    {"kind": "engine", "id": "image-maker", "gpus": ["GPU-amd-5e6f7a8b-0001"], "ram_limit_mib": null}
+  ]
+}

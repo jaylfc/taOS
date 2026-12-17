@@ -87,6 +87,33 @@ check "env file reaches the component" test "$(cat "$T/mark")" = from-env-file
 "$SESSION" stop 2>/dev/null
 check "stop clears gave-up marker and pidfiles" sh -c '! ls "$0"/stubc.* "$0"/supervisor-* >/dev/null 2>&1' "$STATE"
 
+# 1b. after giving up the supervisor tells the person and tries again later (it never stays dead for good)
+echo fail >"$T/mode"; reset; rm -f "$T/notified"
+cat >"$T/notify" <<'EON'
+#!/bin/sh
+printf '%s\n' "$*" >>"$TAOS_TEST_NOTIFIED"
+EON
+chmod +x "$T/notify"
+TAOS_TEST_NOTIFIED="$T/notified" TAOS_SHELL_NOTIFY_CMD="$T/notify" TAOS_SHELL_GIVEUP_RETRY=1 "$SESSION" start 2>"$T/err1b"
+check "gives up, then retries after the wait (runs again beyond 10)" wait_for 20 sh -c 'test "$(wc -l <"$0" | tr -d " ")" -gt 10' "$T/runs"
+check "the person is told it gave up" sh -c 'grep -q "stubc" "$0" && grep -qi "gave up\|stopped" "$0"' "$T/notified"
+check "the retry is logged" grep -q "retrying" "$T/err1b"
+check "a second give-up in the same outage does not notify again" sh -c 'n=$(wc -l <"$0" | tr -d " "); [ "$n" = 1 ]' "$T/notified" \
+    && check "(after a second cycle)" wait_for 25 sh -c 'test "$(wc -l <"$0" | tr -d " ")" -gt 20' "$T/runs" \
+    && check "still one notice after two cycles" sh -c 'test "$(wc -l <"$0" | tr -d " ")" = 1' "$T/notified"
+"$SESSION" stop 2>/dev/null
+
+# 1c. no second sign-in service beside the interim one
+mkdir -p "$T/bin2"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "--user is-active --quiet" ] && [ -e "%s/interim-active" ] && exit 0\nexit 3\n' "$T" >"$T/fakesystemctl"; chmod +x "$T/fakesystemctl"
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/taos-session"; chmod +x "$T/bin/taos-session"
+: >"$T/interim-active"
+TAOS_SHELL_COMPONENTS="stubc" TAOS_SHELL_SYSTEMCTL="$T/fakesystemctl" PATH="$T/bin:$PATH" "$SESSION" start 2>"$T/err1c"
+check "taos-session is not started beside the interim unit" grep -q "not starting a second one" "$T/err1c"
+check "no supervisor for taos-session exists" sh -c '! ls "$0"/supervisor-taos-session.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/interim-active"
+
 # 2. crash twice, then run: restarts counted, then stop by pidfile
 echo failtwice >"$T/mode"; reset
 "$SESSION" start 2>"$T/err2"
@@ -202,6 +229,51 @@ sleep 0.5
 check "TAOS_SHELL_NO_PLUGINS leaves it out" test ! -e "$T/plugins-args"
 "$SESSION" stop 2>/dev/null
 rm -f "$T/bin/taos-plugins"
+
+# 8. first-run autostart: taos-setup launches at the first graphical login while
+#    first-run is incomplete, and never after (fix round item 3, lead msg 10052).
+#    The gate is a marker file (TAOS_FIRST_RUN_MARKER, default
+#    /var/lib/taos/first-run-pending): present = first run incomplete = launch
+#    taos-setup; absent = setup done = never launch.
+cat >"$T/bin/taos-setup" <<EOS
+#!/bin/sh
+echo "\$*" >"$T/setup-args"
+trap 'kill \$p 2>/dev/null; exit 0' TERM
+sleep 1000 >/dev/null 2>&1 &
+p=\$!
+wait \$p
+EOS
+chmod +x "$T/bin/taos-setup"
+export TAOS_FIRST_RUN_MARKER="$T/first-run-pending"
+
+# 8a. first run incomplete (marker present): taos-setup is launched
+: >"$TAOS_FIRST_RUN_MARKER"
+echo run >"$T/mode"; reset; rm -f "$T/setup-args"
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8"
+check "taos-setup launches at first login (marker present)" wait_for 10 test -e "$T/setup-args"
+check "taos-setup is supervised (a supervisor pidfile exists)" wait_for 10 test -e "$STATE/supervisor-taos-setup.pid"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/setup-args"
+
+# 8b. setup complete (marker absent): taos-setup is NEVER launched
+rm -f "$TAOS_FIRST_RUN_MARKER"
+reset; rm -f "$T/setup-args"
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8b"
+check "stubc still runs after setup" wait_for 10 test -e "$STATE/stubc.pid"
+sleep 0.5
+check "taos-setup is NOT launched after setup (marker absent)" test ! -e "$T/setup-args"
+check "no taos-setup supervisor after setup" sh -c '! ls "$0"/supervisor-taos-setup.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+
+# 8c. the gate is found by name: an install without taos-setup is unchanged
+rm -f "$T/bin/taos-setup"
+: >"$TAOS_FIRST_RUN_MARKER"
+reset
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8c"
+check "stubc runs with no taos-setup installed" wait_for 10 test -e "$STATE/stubc.pid"
+check "no taos-setup supervisor without the app" sh -c '! ls "$0"/supervisor-taos-setup.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+rm -f "$TAOS_FIRST_RUN_MARKER"
 
 # 5. the script never signals by name
 check "no pkill or killall in the script" sh -c '! grep -E "(^|[^A-Za-z_-])(pkill|killall)([^A-Za-z_-]|$)" "$0"' "$SESSION"

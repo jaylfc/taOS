@@ -1690,3 +1690,32 @@ class TestGitInitAndCommitter:
             assert "committer_failed" in result["steps"]
             assert result["versioning"] is False
             assert result["versioning_error"] is not None
+
+
+class TestGuestTerminfo:
+    @pytest.mark.asyncio
+    async def test_base_deps_install_ncurses_term(self, tmp_path):
+        """Every agent container gets the full terminfo database so common
+        terminals (foot, kitty, alacritty, wezterm, xterm-256color, tmux) are
+        known inside the guest."""
+        req = _req(name="term", data_dir=tmp_path)
+        recorded = []
+
+        async def mock_exec_fn(name, cmd, **kwargs):
+            cmd_str = " ".join(cmd)
+            recorded.append(cmd_str)
+            if "hostname -I" in cmd_str:
+                return (0, "10.0.0.11")
+            return (0, "ok")
+
+        with patch("tinyagentos.deployer.create_container", new_callable=AsyncMock) as mock_create, \
+             patch("tinyagentos.deployer.exec_in_container", side_effect=mock_exec_fn), \
+             patch("tinyagentos.deployer.push_file", new_callable=AsyncMock, return_value=(0, "")), \
+             patch("tinyagentos.deployer.add_proxy_device", new_callable=AsyncMock, return_value={"success": True, "output": ""}):
+            mock_create.return_value = {"success": True, "name": "taos-agent-term"}
+            result = await deploy_agent(req)
+
+        assert result["success"] is True
+        apt_commands = [c for c in recorded if "apt-get install" in c]
+        assert apt_commands, "expected an apt-get install command"
+        assert any("ncurses-term" in c for c in apt_commands), apt_commands

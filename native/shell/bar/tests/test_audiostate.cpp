@@ -22,15 +22,63 @@ static AudioCard nvidia() {
 class TestAudioState : public QObject {
     Q_OBJECT
 private slots:
-    void unavailableHdmiOutputsAreHidden() {
+    void offCardIsHiddenEvenWhenProfileReportsAvailable() {
         AudioState s; s.connected = true;
         s.cards << nvidia();
+        QCOMPARE(AudioNames::choices(s, true).size(), 0);  // Off cards have no sink and stay hidden
+    }
+    void singleSinkWithUnpluggedSpdifAndOffCardsShowsOneOutput() {
+        AudioState s; s.connected = true;
+        s.defaultSink = "alsa_output.pci-0000_00_1f.3.hdmi-stereo";
+        AudioCard ga102 = nvidia();
+        ga102.index = 48; ga102.description = "GA102 High Definition Audio Controller";
+        for (AudioProfile &p : ga102.profiles) if (p.name != "off") p.available = false;
+        ga102.profiles << prof("pro-audio", "Pro Audio", 4, 0, 1, true);
+        AudioCard hda;
+        hda.index = 50; hda.name = "alsa_card.pci-0000_00_1f.3"; hda.description = "Built-in Audio";
+        hda.bus = "pci"; hda.formFactor = "internal";
+        hda.activeProfile = "output:hdmi-stereo+input:stereo-fallback";
+        hda.profiles << prof("off", "Off", 0, 0, 0, true)
+                     << prof("output:hdmi-stereo+input:stereo-fallback", "Digital Stereo (HDMI) Output + Stereo Input", 1, 1, 5951, true)
+                     << prof("output:hdmi-stereo", "Digital Stereo (HDMI) Output", 1, 0, 5900, true)
+                     << prof("output:iec958-stereo+input:stereo-fallback", "Digital Stereo (IEC958) Output + Stereo Input", 1, 1, 5551, true)
+                     << prof("output:iec958-stereo", "Digital Stereo (IEC958) Output", 1, 0, 5500, true)
+                     << prof("pro-audio", "Pro Audio", 6, 2, 1, true);
+        hda.ports << AudioCardPort{"hdmi-output-0", "HDMI / DisplayPort", Avail::Yes, true,
+                                   {"output:hdmi-stereo", "output:hdmi-stereo+input:stereo-fallback"}}
+                  << AudioCardPort{"iec958-stereo-output", "Digital Output (S/PDIF)", Avail::Unknown, true,
+                                   {"output:iec958-stereo", "output:iec958-stereo+input:stereo-fallback"}}
+                  << AudioCardPort{"analog-output-lineout", "Line Out", Avail::No, true,
+                                   {"output:analog-stereo", "output:analog-stereo+input:stereo-fallback"}};
+        s.cards << ga102 << hda;
+        AudioDevice hdmi = sink(86, "alsa_output.pci-0000_00_1f.3.hdmi-stereo", "Built-in Audio Digital Stereo (HDMI)", 50);
+        hdmi.bus = "pci"; hdmi.formFactor = "internal";
+        hdmi.ports << AudioPort{"hdmi-output-0", "HDMI / DisplayPort", "hdmi", 5900, Avail::Yes};
+        hdmi.activePort = "hdmi-output-0";
+        s.sinks << hdmi;
+
         const auto out = AudioNames::choices(s, true);
-        QCOMPARE(out.size(), 1);  // three of the four HDMI outputs have nothing plugged in
-        QCOMPARE(out.at(0).title, QStringLiteral("Monitor speakers (HDMI 2)"));
-        QCOMPARE(out.at(0).profileName, QStringLiteral("output:hdmi-stereo-extra1"));
-        QCOMPARE(out.at(0).icon, QStringLiteral("hdmi"));
-        QCOMPARE(out.at(0).subtitle, QStringLiteral("NVIDIA graphics card"));  // never "GA104 High Definition Audio Controller"
+        QCOMPARE(out.size(), 1);
+        QCOMPARE(out.at(0).title, QStringLiteral("Monitor speakers (HDMI)"));
+        QCOMPARE(out.at(0).subtitle, QStringLiteral("Built-in audio"));
+        QCOMPARE(out.at(0).deviceName, QStringLiteral("alsa_output.pci-0000_00_1f.3.hdmi-stereo"));
+        QVERIFY(out.at(0).active);
+        // Unplugged S/PDIF (Avail::Unknown) and +input duplex duplicate are filtered out: no mode picker clutter.
+        QVERIFY(AudioNames::profileChoices(s, true).isEmpty());
+    }
+    void singleSinkWithPluggedInPortHidesUnknownPhantomPort() {
+        AudioState s; s.connected = true; s.defaultSink = "hdmi";
+        AudioCard hda; hda.index = 50; hda.name = "alsa_card.hda"; hda.description = "Built-in Audio"; hda.bus = "pci";
+        hda.activeProfile = "output:hdmi-stereo";
+        s.cards << hda;
+        AudioDevice d = sink(86, "hdmi", "Built-in Audio Digital Stereo (HDMI)", 50);
+        d.ports << AudioPort{"hdmi-output-0", "HDMI / DisplayPort", "hdmi", 5900, Avail::Yes}
+                << AudioPort{"iec958-stereo-output", "Digital Output (S/PDIF)", "", 5500, Avail::Unknown};
+        d.activePort = "hdmi-output-0";
+        s.sinks << d;
+        const auto out = AudioNames::choices(s, true);
+        QCOMPARE(out.size(), 1);
+        QCOMPARE(out.at(0).portName, QStringLiteral("hdmi-output-0"));
     }
     void unavailablePortsOnALiveSinkAreHidden() {
         AudioState s; s.connected = true; s.defaultSink = "hda";
@@ -96,13 +144,11 @@ private slots:
         d.activePort = "analog-output-speaker";
         s.sinks << d;
         const auto out = AudioNames::choices(s, true);
-        QCOMPARE(out.size(), 2);  // speakers (current) and the HDMI profile, once
-        QCOMPARE(out.at(0).title, QStringLiteral("Monitor speakers (HDMI)"));
-        QCOMPARE(out.at(0).profileName.startsWith("output:hdmi-stereo"), true);
-        QCOMPARE(out.at(1).title, QStringLiteral("Speakers"));
-        QVERIFY(out.at(1).active);
+        QCOMPARE(out.size(), 1);  // one entry for the live sink; other card profiles live in profileChoices
+        QCOMPARE(out.at(0).title, QStringLiteral("Speakers"));
+        QVERIFY(out.at(0).active);
         const auto picker = AudioNames::profileChoices(s, true);
-        QVERIFY(picker.size() >= 2);
+        QCOMPARE(picker.size(), 2);  // analog and HDMI, deduplicated across +input variants
         bool anyActive = false;
         for (const auto &p : picker) anyActive |= p.active;
         QVERIFY(anyActive);

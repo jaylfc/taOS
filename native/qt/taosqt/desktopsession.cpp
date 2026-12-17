@@ -104,12 +104,27 @@ bool DesktopSessionTokenSource::accountUnlinked() const
 
 void DesktopSessionTokenSource::setAccountUnlinked(bool on)
 {
+    setMark(u"sso-unlinked"_s, on);
+}
+
+bool DesktopSessionTokenSource::signInPending() const
+{
+    return !m_path.isEmpty() && QFileInfo::exists(QFileInfo(m_path).absolutePath() + u"/sso-pending"_s);
+}
+
+void DesktopSessionTokenSource::setSignInPending(bool on)
+{
+    setMark(u"sso-pending"_s, on);
+}
+
+void DesktopSessionTokenSource::setMark(const QString &name, bool on)
+{
     if (m_path.isEmpty())
         return;
     const QString dir = QFileInfo(m_path).absolutePath();
     QDir().mkpath(dir);
     QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-    QFile f(dir + u"/sso-unlinked"_s);
+    QFile f(dir + u"/"_s + name);
     if (on) {
         if (f.open(QIODevice::WriteOnly))
             f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);

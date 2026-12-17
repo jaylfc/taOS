@@ -14,13 +14,14 @@ namespace TaosAppGroups {
 bool validMimeType(const QString &t);
 
 struct Step {
-    QString op;          // apt-source | apt-install | download-tar | download-deb | symlink | suid-helper
+    QString op;          // apt-source | apt-install | download-tar | download-deb | symlink | suid-helper | etc-default | remove-apt-source
     QJsonObject args;
 };
 
 struct Grants {
     bool network = false;
-    bool gpu = false;        // the Intel render node only
+    bool gpu = false;        // the render node of the display GPU (for drawing the window)
+    bool gpuCompute = false; // one CUDA card, chosen by PCI address (see placement.h); never the display render node
     bool audio = false;      // PulseAudio/PipeWire-pulse socket
     bool documents = false;  // "Documents for apps" folder
     bool downloads = false;  // "Downloads for apps" folder
@@ -37,6 +38,8 @@ struct Manifest {
     QString package;             // the apt package the recipe leaves installed (version lookup, update); optional
     QString updateFeedUrl;       // optional: the vendor's own JSON feed of current downloads (see update)
     QStringList data;            // the app's own state, relative to its home; empty means the whole home
+    QString limitsMemory;        // optional memory cap for the group ("12GiB"); empty means no cap
+    QString defaultGroup, defaultGroupDisplay;  // optional: the group the Store suggests for this app (created on first use)
     QString iconContainerPath;  // optional: the app's icon file inside the container (when no .desktop file names it)
     QString iconGlyph = QStringLiteral("app");  // code | browser | app (taOS generic glyphs)
     QStringList categories, arch, mimeTypes, launchArgv;
@@ -50,6 +53,8 @@ struct Manifest {
 
 // Hosts a recipe may talk to. Adding a vendor is a code change on purpose.
 QStringList allowedHosts();
+// Hosts shared by many publishers (a CDN) are allowed for one path prefix only; empty when the host has no restriction.
+QString allowedPathPrefix(const QString &host);
 // https, on the allowlist, no credentials. `why` says what is wrong when false.
 bool urlAllowed(const QString &url, QString *why);
 bool parseManifest(const QByteArray &json, Manifest *out, QString *error);

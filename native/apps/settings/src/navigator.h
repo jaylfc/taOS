@@ -32,7 +32,8 @@ public:
 
     // False (and no change) for an unknown section or setting. A setting alone implies its section.
     Q_INVOKABLE bool navigate(const QString &section, const QString &setting = QString());
-    // `--section <id>`, `--section=<id>`, `--setting <id>`, `--search <text>`. Returns true when it moved.
+    // `--section <id>`, `--section=<id>`, `--setting <id>`, `--search <text>`, `--subject <kind>:<id>` (opens one
+    // app, engine, model or app group on Graphics cards & memory). Returns true when it moved.
     bool applyArguments(const QStringList &args);
     Q_INVOKABLE void clearSetting();
 
@@ -41,6 +42,8 @@ signals:
     void queryChanged();
     // The app should come to the front and show `setting` (a deep link from outside).
     void revealRequested(const QString &setting);
+    // `--subject <kind>:<id>`: Graphics cards & memory should open that subject.
+    void subjectRequested(const QString &token);
 
 private:
     const Catalog *m_catalog;

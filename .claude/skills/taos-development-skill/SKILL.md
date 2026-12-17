@@ -52,7 +52,8 @@ Procedures and architecture for contributing to
   exists (`agent_debugger.html`); if you must touch it, match its existing Pico CSS + htmx style.
 - **Frontend** - React + TypeScript SPA in `desktop/`. Built with Vite: `npm run build` outputs
   to `static/desktop/` (gitignored). For development: `npm run dev` serves with hot reload on
-  port 5173. One concern per component; API calls in dedicated hooks or service files.
+  port 5173, localhost only (never add `--host` or a network `server.host`/`preview.host`;
+  `scripts/vite_dev_server_exposure_guard.py` fails CI if anything does). One concern per component; API calls in dedicated hooks or service files.
 - **Cluster** - worker registration, routing to remote nodes, model archive/promotion on capable
   hardware, GPU lease claim/release, hardware-tier compatibility.
 
@@ -284,6 +285,16 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   exist yet) — green CI that asserts nothing. The failure names the file and the guard.
   Landing tests ahead of code stays legal via an explicit waiver trailer in the PR body:
   `Tests-Skipped-Intentionally: <file>, <why>`. Files with SOME skips pass (v1 scope).
+- The native desktop CI (`.github/workflows/native.yml`, `native` branch) builds the Qt
+  shell/apps and packs the relocatable `/opt/taos` runtime. `native/set-runpath.cmake`
+  rewrites every installed ELF's RUNPATH to `$ORIGIN/...` paths; when the relative runpath
+  is LONGER than the entry the file was built with, it falls back to `patchelf --set-rpath`
+  (cmake's `file(RPATH_SET)` cannot grow an entry), so the `native-bundle`, `apps` and
+  `kwin-component` jobs install `patchelf`. A native change that touches the runpath rewrite
+  or those jobs must keep `patchelf` in their package list, or the bundle install fails loudly.
+  The `apps-musl-aarch64` job compiles the same app trees in `alpine:edge` on an arm64 runner,
+  because the phone runs postmarketOS (musl, aarch64): include what you use, since musl does not
+  pull in the headers glibc includes transitively (`timeval` needs `<sys/time.h>`).
 - **Gate integrity** (`.github/workflows/gate-integrity.yml`, implementation in
   `scripts/check_gate_integrity.py`): because each `pull_request` gate checks
   out the PR merge ref and runs its checker FROM that checkout, a PR can edit

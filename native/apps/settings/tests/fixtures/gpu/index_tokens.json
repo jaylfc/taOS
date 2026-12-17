@@ -1,0 +1,17 @@
+{
+  "label": "Two different cards, rows stored by card index (taosctl and older rows)",
+  "devices": {"probe_available": true, "devices": [
+    {"uuid": "GPU-intel-arc-0c0d", "index": 0, "name": "Intel Arc A770",
+     "total_mb": 16032, "used_mb": 2100, "free_mb": 13932, "memory_known": true, "connected": true,
+     "reserved_mb": 0, "holder_job_id": null,
+     "resident": [{"engine": "speech", "label": "Speech", "model": null, "vram_mb": null, "state": "ready", "exclusive": false}]},
+    {"uuid": "GPU-9f8e7d6c-0000-4000-8000-00000000b002", "index": 1, "name": "NVIDIA RTX A4000",
+     "total_mb": 16376, "used_mb": 11020, "free_mb": 5356, "memory_known": true, "connected": true,
+     "reserved_mb": 0, "holder_job_id": null,
+     "resident": [{"engine": "image-maker", "label": "Image maker", "model": null, "vram_mb": null, "state": "ready", "exclusive": true}]}
+  ]},
+  "placements": [
+    {"kind": "model", "id": "old-row", "gpus": ["1"], "ram_limit_mib": null},
+    {"kind": "model", "id": "gone-row", "gpus": ["7"], "ram_limit_mib": null}
+  ]
+}

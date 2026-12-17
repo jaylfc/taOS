@@ -59,7 +59,7 @@ void DockModel::rebuild() {
     QMap<QString, Group> groups;
     for (const WindowInfo &w : std::as_const(m_windows)) {
         const DesktopEntry *e = m_idx ? m_idx->matchWindowWithSandbox(w.appId, w.location) : nullptr;
-        const QString location = e ? e->location : w.location;
+        const QString location = e ? e->effectiveLocation() : w.location;
         // An unmatched window keeps its own location in the key, so two of them from different
         // locations do not fold together. An empty location keeps the plain "app:<id>" key.
         const QString key = e ? e->id
@@ -89,7 +89,7 @@ void DockModel::rebuild() {
         used.insert(e->id);
         DockItem it;
         it.key = it.desktopId = e->id;
-        it.location = e->location;
+        it.location = e->effectiveLocation();
         it.name = e->name;
         it.icon = e->icon;
         it.pinned = true;
@@ -104,7 +104,7 @@ void DockModel::rebuild() {
         it.key = g.key();
         if (g->e) {
             it.desktopId = g->e->id;
-            it.location = g->e->location;
+            it.location = g->e->effectiveLocation();
             it.name = g->e->name;
             it.icon = g->e->icon;
             it.canNewWindow = g->e->newWindowAction() || !g->e->singleMainWindow;
@@ -152,7 +152,7 @@ void DockModel::rebuild() {
         it.name = e ? e->name : w.appId;
         it.icon = e ? e->icon : w.appId;
         it.desktopId = e ? e->id : QString();
-        it.location = e ? e->location : QString();
+        it.location = e ? e->effectiveLocation() : w.location;
         it.windows << w.id;
         it.running = true;
         it.minimisedCount = 1;
@@ -203,12 +203,21 @@ int DockModel::rowForKey(const QString &key) const {
     return -1;
 }
 
+// The location's label ("This computer", the group, "Web", ...). Empty only when the location is unknown: a
+// window that matches no entry and for which the engine reports none. Unknown is never shown as the host.
+static QString locationLabel(const DockItem &it) {
+    return it.location.isEmpty() ? QString() : taos::locationFromRaw(it.location).label;
+}
+static QString withLabel(const QString &s, const QString &label, const QString &format) {
+    return label.isEmpty() ? s : s + format.arg(label);
+}
+
 QString DockModel::accessibleName(const DockItem &it) {
     if (it.kind == DockItem::Separator) return {};
+    const QString label = locationLabel(it);
     if (it.kind == DockItem::Minimised)
-        return QStringLiteral("%1, minimised window of %2").arg(it.title.isEmpty() ? it.name : it.title, it.name);
-    QString s = it.name;
-    if (!it.location.isEmpty()) s += QStringLiteral(" (%1)").arg(taos::locationFrom(it.location, QString(), QString(), QString()).label);
+        return QStringLiteral("%1, minimised window of %2").arg(it.title.isEmpty() ? it.name : it.title, withLabel(it.name, label, QStringLiteral(" (%1)")));
+    QString s = withLabel(it.name, label, QStringLiteral(" (%1)"));
     if (!it.running) {
         s += it.launching ? QStringLiteral(", opening") : QStringLiteral(", not running");
     } else {
@@ -235,12 +244,10 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     case WindowCountRole: return it.windows.size();
     case MinimisedCountRole: return it.minimisedCount;
     case AccessibleRole: return accessibleName(it);
-    case TooltipRole: {
-        if (it.kind == DockItem::Minimised) return it.title.isEmpty() ? it.name : it.title;
-        if (it.location.isEmpty()) return it.name;
-        const QString label = taos::locationFrom(it.location, QString(), QString(), QString()).label;
-        return it.name + QStringLiteral(" - ") + label;
-    }
+    // The tip is two lines: the name (a minimised cell keeps its title), then where the app runs below it,
+    // as the launcher pill names it. The location is empty only when unknown, and the tip is then one line.
+    case TooltipRole: return it.kind == DockItem::Minimised && !it.title.isEmpty() ? it.title : it.name;
+    case TooltipDetailRole: return locationLabel(it);
     case WindowIdRole: return it.windowId;
     case TitleRole: return it.title;
     case LocationRole: return it.location;
@@ -254,7 +261,7 @@ QHash<int, QByteArray> DockModel::roleNames() const {
             {RunningRole, "running"}, {FocusedRole, "focused"}, {LaunchingRole, "launching"},
             {WindowCountRole, "windowCount"}, {MinimisedCountRole, "minimisedCount"}, {AccessibleRole, "accessibleText"},
             {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}, {LocationRole, "location"},
-            {ShowLocationMarkRole, "showLocationMark"}};
+            {ShowLocationMarkRole, "showLocationMark"}, {TooltipDetailRole, "tooltipDetail"}};
 }
 
 DockAction DockModel::primaryAction(int row) const {

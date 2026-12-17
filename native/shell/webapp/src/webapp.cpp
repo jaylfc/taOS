@@ -141,6 +141,13 @@ LaunchSpec ChromiumBackend::launchSpec(const QString &program, const Instance &i
                                                         : u"--ozone-platform=wayland"_s)
       << u"--no-first-run"_s
       << u"--no-default-browser-check"_s;
+    // Pin a deterministic cookie keystore until the desktop provides an auto-unlocked Secret Service;
+    // TAOS_WEBAPP_PASSWORD_STORE overrides it ("auto" or "none" omits the switch).
+    const QString store = qEnvironmentVariable("TAOS_WEBAPP_PASSWORD_STORE").trimmed();
+    if (store.isEmpty())
+        a << u"--password-store=basic"_s;
+    else if (store != u"auto"_s && store != u"none"_s)
+        a << u"--password-store="_s + store;
     return {program, a};
 }
 
