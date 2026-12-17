@@ -55,7 +55,7 @@ class DockModel : public QAbstractListModel {
 public:
     enum Role { KindRole = Qt::UserRole + 1, KeyRole, NameRole, IconRole, PinnedRole, RunningRole, FocusedRole, LaunchingRole,
                 WindowCountRole, MinimisedCountRole, AccessibleRole, TooltipRole, WindowIdRole, TitleRole, LocationRole,
-                ShowLocationMarkRole };
+                ShowLocationMarkRole, TooltipDetailRole };   // TooltipDetailRole: the tip's second line, the location
     explicit DockModel(QObject *parent = nullptr);
 
     void setIndex(const DesktopIndex *idx);

@@ -132,6 +132,7 @@ Item {
                 running: false; focused: false; launching: false; pinned: false
                 accessibleText: qsTr("Apps: open the app menu")
                 tooltip: qsTr("Apps")
+                tooltipDetail: ""
                 minimisedCount: 0
                 location: ""
                 showLocationMark: false
