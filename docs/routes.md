@@ -63,7 +63,7 @@ Files routes key on the project SLUG. `GET .../files/{path}`, `POST .../files/up
 
 ### a2a bus surface
 
-`GET /api/a2a/bus/channels`, `GET /api/a2a/bus/messages`, `GET|POST /api/a2a/bus/stream`. `a2a_receive` cannot post; `a2a_send` isn't thereby a reader.
+`GET /api/a2a/bus/channels`, `GET /api/a2a/bus/messages`, `GET /api/a2a/bus/stream`. `a2a_receive` cannot post; `a2a_send` isn't thereby a reader.
 
 ### CONSENT KEY surface
 
