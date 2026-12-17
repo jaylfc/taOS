@@ -7,7 +7,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 from grok_fake_cli import ERROR_NOT_SIGNED_IN, ok_json, write_stub
-from test_taos_agent_chat import app, client, tmp_data_dir  # noqa: F401  (route fixtures)
+import test_taos_agent_chat as _chat
+
+# Reuse the chat route fixtures under their own names (set via globals() so
+# the test parameters do not read as redefinitions of an import).
+for _name in ("tmp_data_dir", "app", "client"):
+    globals()[_name] = getattr(_chat, _name)
 
 
 def _patch_common(monkeypatch, app, harness):
