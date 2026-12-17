@@ -44,10 +44,14 @@ Item {
             Row {
                 spacing: Math.round(14 * box.unit)
                 Image {
+                    // a picture is a cropped 4:3 print, as on its tile; an icon keeps its own shape
+                    readonly property bool photo: (card.info.thumbnail || "") !== ""
                     width: 56
-                    height: 56
-                    sourceSize: Qt.size(112, 112)
-                    fillMode: Image.PreserveAspectFit
+                    height: photo ? 42 : 56
+                    anchors.verticalCenter: parent.verticalCenter
+                    sourceSize: photo ? Qt.size(224, 0) : Qt.size(112, 112)
+                    fillMode: photo ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                    clip: photo
                     source: (card.info.thumbnail || "") !== "" ? card.info.thumbnail : (card.info.iconSource || "")
                 }
                 Column {

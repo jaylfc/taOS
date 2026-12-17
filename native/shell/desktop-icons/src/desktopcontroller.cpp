@@ -189,7 +189,7 @@ QVariantMap DesktopController::properties(const QString &key) const {
     QString size;
     if (it.kind == u"folder" || it.kind == u"home") size = tr("%n item(s)", nullptr, int(QDir(it.path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size()));
     else if (it.kind == u"trash") size = it.size < 0 ? tr("Unknown") : tr("%n item(s)", nullptr, int(it.size));
-    else size = loc.formattedDataSize(fi.size());
+    else size = loc.formattedDataSize(fi.size(), fi.size() < 1000 * 1000 ? 0 : 1, QLocale::DataSizeSIFormat);   // "348 kB", "2.4 MB"
     return QVariantMap{{QStringLiteral("name"), it.name}, {QStringLiteral("kind"), it.description},
                        {QStringLiteral("size"), size}, {QStringLiteral("where"), QDir::toNativeSeparators(fi.absolutePath())},
                        {QStringLiteral("modified"), fi.exists() ? whenText(fi.lastModified(), loc) : QString()},
