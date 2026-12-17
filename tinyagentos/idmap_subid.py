@@ -57,3 +57,56 @@ def _idmap_subid_range_ok(
         except FileNotFoundError:
             return False
     return True
+
+
+def _idmap_blocked_message(uid: int) -> str:
+    """The clear one-line fix the deployer returns when the subid range is missing."""
+    return (
+        f"Agent deploy blocked: incus maps container root to host UID "
+        f"{uid} (raw.idmap 'both {uid} 0') so the trace bind-mount is "
+        f"writable, but /etc/subuid and /etc/subgid do not grant root the "
+        f"range root:{uid}:1, so newuidmap refuses the mapping and the "
+        f"container never starts. Fix: add one line to each file -- "
+        f"root:{uid}:1 -- then 'sudo systemctl restart incus' and redeploy."
+    )
+
+
+def idmap_preflight_error(
+    remote: str | None,
+    uid: int,
+    range_ok,
+) -> str | None:
+    """Return the block message when a LOCAL non-root deploy lacks the subid
+    range, else ``None`` (proceed).
+
+    ``range_ok`` is the deployer's ``_idmap_subid_range_ok`` (a one-arg callable
+    taking the uid), so the deployer's existing patch point on
+    ``tinyagentos.deployer._idmap_subid_range_ok`` keeps working: the deployer
+    passes its own (possibly stubbed) function in. A root controller maps
+    uid 0 -> 0 and needs no subid range, and a remote deploy has no local
+    subid files to check, so both skip the guard.
+    """
+    if remote or uid == 0:
+        return None
+    if not range_ok(uid):
+        return _idmap_blocked_message(uid)
+    return None
+
+
+def hermes_pin_env(framework: str | None, hermes_tag: str | None, hermes_commit: str | None) -> dict[str, str]:
+    """The HERMES_TAG / HERMES_COMMIT env passthrough for a Hermes profile import.
+
+    When the agent config carries a framework version (a Hermes profile import
+    asking for the exact version the profile came from), install that exact
+    Hermes instead of the default pin. install_hermes.sh reads HERMES_TAG /
+    HERMES_COMMIT from the container env, falling back to its built-in default
+    pin when unset. Empty for any other framework or when no pin is set.
+    """
+    if framework != "hermes":
+        return {}
+    env: dict[str, str] = {}
+    if hermes_tag:
+        env["HERMES_TAG"] = hermes_tag
+    if hermes_commit:
+        env["HERMES_COMMIT"] = hermes_commit
+    return env

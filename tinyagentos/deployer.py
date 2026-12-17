@@ -25,11 +25,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tinyagentos.secrets import SecretsStore
 
-# The Incus subid preflight lives in tinyagentos.idmap_subid so its logic has a
-# home of its own; re-exported here so existing import/patch sites
-# (tinyagentos.deployer._idmap_subid_range_ok) keep resolving to the real
-# function.
-from tinyagentos.idmap_subid import _idmap_subid_range_ok  # noqa: F401
+from tinyagentos.idmap_subid import _idmap_subid_range_ok, hermes_pin_env, idmap_preflight_error  # noqa: F401
 
 # Per-framework AGENTS.md path inside the agent's container. Frameworks read
 # this file on every turn to pick up agent rules (per the taosmd contract —
@@ -190,11 +186,6 @@ class DeployRequest:
     # When non-empty, injected as TAOS_AGENT_TOKEN into the container env.
     # Additive: TAOS_LOCAL_TOKEN is unchanged.
     agent_token: str = ""
-    # Hermes pin passthrough: when the agent config carries a framework
-    # version (a Hermes profile import asking for the exact version the
-    # profile came from), pass HERMES_TAG / HERMES_COMMIT into the container
-    # so install_hermes.sh installs that version instead of the default pin.
-    # None = use install_hermes.sh's built-in default pin.
     hermes_tag: str | None = None
     hermes_commit: str | None = None
     # Non-reusable registry identity for this agent. When set, the minted
@@ -345,23 +336,10 @@ async def deploy_agent(req: DeployRequest) -> dict:
         logger.error("deploy %s: %s", req.name, msg)
         return {"success": False, "error": msg, "steps": steps}
 
-    # Preflight: incus maps container root -> host UID via raw.idmap, which
-    # newuidmap only allows when /etc/subuid + /etc/subgid grant root that
-    # range. Fail fast with a clear one-line fix instead of the opaque
-    # "Instance is not running" ~34s into the deploy. A root controller maps
-    # uid 0 -> 0 and needs no subid range, so skip it there.
-    if not req.remote and os.getuid() != 0 and not _idmap_subid_range_ok(os.getuid()):
-        uid = os.getuid()
-        msg = (
-            f"Agent deploy blocked: incus maps container root to host UID "
-            f"{uid} (raw.idmap 'both {uid} 0') so the trace bind-mount is "
-            f"writable, but /etc/subuid and /etc/subgid do not grant root the "
-            f"range root:{uid}:1, so newuidmap refuses the mapping and the "
-            f"container never starts. Fix: add one line to each file -- "
-            f"root:{uid}:1 -- then 'sudo systemctl restart incus' and redeploy."
-        )
-        logger.error("deploy %s: %s", req.name, msg)
-        return {"success": False, "error": msg, "steps": steps}
+    preflight_error = idmap_preflight_error(req.remote, os.getuid(), _idmap_subid_range_ok)
+    if preflight_error is not None:
+        logger.error("deploy %s: %s", req.name, preflight_error)
+        return {"success": False, "error": preflight_error, "steps": steps}
 
     # Trace directory on the host — the only host-side path this deployer
     # creates. Layout matches the target for Phase 2.C trace_store migration:
@@ -487,16 +465,7 @@ async def deploy_agent(req: DeployRequest) -> dict:
     if "LITELLM_API_KEY" not in env:
         env["LITELLM_API_KEY"] = ""
 
-    # Hermes pin passthrough: when the agent config carries a framework
-    # version (a Hermes profile import asking for the exact version the
-    # profile came from), install that exact Hermes instead of the default
-    # pin. install_hermes.sh reads HERMES_TAG / HERMES_COMMIT from the
-    # container env, falling back to its built-in default pin when unset.
-    if req.framework == "hermes":
-        if req.hermes_tag:
-            env["HERMES_TAG"] = req.hermes_tag
-        if req.hermes_commit:
-            env["HERMES_COMMIT"] = req.hermes_commit
+    env.update(hermes_pin_env(req.framework, req.hermes_tag, req.hermes_commit))
 
     # Agent-granted secrets — injected as env vars so frameworks pick them up
     # at startup (e.g. OPENROUTER_API_KEY for Hermes). Each secret name is
