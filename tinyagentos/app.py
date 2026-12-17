@@ -697,21 +697,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.agent_grants = agent_grants_store
         app.state.x_watch_store = x_watch_store
 
-        # Persistent port registry: tracks app/service ID -> port, owner, purpose, created.
-        # Migration is idempotent (baseline-at-latest), so existing databases are
-        # stamped at the latest version without re-running SQL.
-        from tinyagentos.db_migrations import run_migrations_async, PORT_REGISTRY_SCHEMA
-        import aiosqlite
+        # Persistent port registry: tracks app/service ID -> port, owner, purpose,
+        # created. The idempotent migration lives in port_allocator (file-size ratchet).
+        from tinyagentos.installers.port_allocator import init_port_registry
 
-        port_registry_path = Path(data_dir) / "port_registry.db"
-        port_registry_path.parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(str(port_registry_path), isolation_level=None) as _conn:
-            await run_migrations_async(
-                _conn,
-                [(2, PORT_REGISTRY_SCHEMA)],
-                namespace="port_registry",
-            )
-        app.state.port_registry_db = str(port_registry_path)
+        app.state.port_registry_db = await init_port_registry(data_dir)
         # user_personas is NOT a BaseStore (plain class, own sync init()); keep
         # its init explicit and AFTER the registry block, the device_link_store
         # convention from #4688: a bad user-persona db degrades this store's

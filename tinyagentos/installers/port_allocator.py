@@ -196,3 +196,28 @@ def allocate_host_port(app_id: str, *, exclude: set[int] | frozenset[int] = froz
         f"Port allocator exhausted the full pool {_POOL_START}-{_POOL_END} "
         f"for app '{app_id}' — no free non-reserved port found."
     )
+
+
+async def init_port_registry(data_dir) -> str:
+    """Create/upgrade the persistent port-registry database; return its path.
+
+    Tracks app/service ID -> port, owner, purpose, created. The migration is
+    idempotent (baseline-at-latest), so existing databases are stamped at the
+    latest version without re-running SQL. Extracted from app startup so the
+    route wiring stays a one-line call (file-size ratchet).
+    """
+    from pathlib import Path
+
+    from tinyagentos.db_migrations import run_migrations_async, PORT_REGISTRY_SCHEMA
+
+    import aiosqlite
+
+    port_registry_path = Path(data_dir) / "port_registry.db"
+    port_registry_path.parent.mkdir(parents=True, exist_ok=True)
+    async with aiosqlite.connect(str(port_registry_path), isolation_level=None) as _conn:
+        await run_migrations_async(
+            _conn,
+            [(2, PORT_REGISTRY_SCHEMA)],
+            namespace="port_registry",
+        )
+    return str(port_registry_path)
