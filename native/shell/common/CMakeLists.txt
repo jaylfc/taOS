@@ -5,6 +5,7 @@ add_library(taos_common STATIC
     theme.cpp theme.h glass.cpp glass.h contrast.cpp contrast.h
     themedef.cpp themedef.h themecatalog.cpp themecatalog.h
     appearance.cpp appearance.h thememanager.cpp thememanager.h
+    desktopview.cpp desktopview.h
     cli/themecli.cpp cli/themecli.h)
 target_include_directories(taos_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/cli)
 target_link_libraries(taos_common PUBLIC Qt6::Core Qt6::Gui)
@@ -41,4 +42,5 @@ if(TARGET Qt6::Test AND TARGET Qt6::Quick AND TARGET Qt6::Qml)
     taos_common_test(test_themecli)
     taos_common_test(test_skinlayout)
     taos_common_test(test_applaunch)
+    taos_common_test(test_desktopview)
 endif()
