@@ -122,6 +122,7 @@ signals:
 
 private:
     void rebuild();
+    QVector<DockItem> byZone(QVector<DockItem> pinned, QVector<DockItem> open, QVector<DockItem> mins) const;
     QVector<int> mruOf(const DockItem &it) const;
     QStringList m_pinned;
     const DesktopIndex *m_idx = nullptr;

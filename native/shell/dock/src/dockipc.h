@@ -4,7 +4,7 @@
 #include <QObject>
 
 // The running dock listens on $XDG_RUNTIME_DIR/taos-shell/dock.sock (the shell's folder). `taos-dock
-// reveal|hide|toggle|focus` writes one word to it; sway binds Super+D to `taos-dock focus`.
+// reveal|hide|toggle|focus|menu` writes one word to it, `taos-dock activate <key>` one line; Super+D runs `taos-dock focus`.
 class DockIpc : public QObject {
     Q_OBJECT
 public:

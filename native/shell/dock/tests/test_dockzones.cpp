@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QSignalSpy>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -15,6 +16,7 @@
 #include "dockstripmenu.h"
 #include "dockzones.h"
 #include "layout.h"
+#include "livesources.h"
 
 static DesktopEntry entry(const char *id, const char *name) {
     DesktopEntry e;
@@ -282,6 +284,29 @@ private slots:
         QVERIFY(DockStripMenu::apply(QStringLiteral("dock-set:magnify:true"), &e));
         QVERIFY(e.magnify);
         QVERIFY(!DockStripMenu::apply(QStringLiteral("dock-set:size:huge"), &e));
+    }
+
+    // ---------------------------------------------------------------- live readouts
+    void downloadsWatchCountsAndNamesTheNewest() {
+        QTemporaryDir d;
+        DownloadsWatch missing(d.path() + QStringLiteral("/nope"));
+        QCOMPARE(missing.count(), -1);                       // no folder: unknown, not empty
+        DownloadsWatch w(d.path());
+        QCOMPARE(w.count(), 0);
+        QSignalSpy spy(&w, &DownloadsWatch::changed);
+        writeFile(d.path() + QStringLiteral("/old.txt"), "a");
+        QTest::qWait(20);
+        QFile n(d.path() + QStringLiteral("/report.pdf"));
+        QVERIFY(n.open(QIODevice::WriteOnly)); n.write("b"); n.close();
+        QVERIFY(n.open(QIODevice::ReadWrite)); n.setFileTime(QDateTime::currentDateTime().addSecs(60), QFileDevice::FileModificationTime); n.close();
+        QTRY_COMPARE(w.count(), 2);
+        QCOMPARE(w.newest(), QStringLiteral("report.pdf"));
+        QVERIFY(spy.count() >= 1);
+    }
+    void notificationCountReadsTheRouteAnswerOnly() {
+        QCOMPARE(NotifyCountSource::parse("<span class='notif-badge' data-count='4'>4</span>"), 4);
+        QCOMPARE(NotifyCountSource::parse("<span class='notif-badge' data-count='0'></span>"), 0);
+        QCOMPARE(NotifyCountSource::parse("<html>captive portal</html>"), -1);   // not the route's answer: unknown
     }
 
     // ---------------------------------------------------------------- geometry

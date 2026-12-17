@@ -55,7 +55,7 @@ DockController::DockController(const Options &o, QObject *parent)
     connect(&m_shrinkTimer, &QTimer::timeout, this, [this] {
         if (!m_revealed && !m_shrunk) { m_shrunk = true; emit shrunkChanged(); }
     });
-    connect(&m_settings, &DockSettings::changed, this, &DockController::relayout);
+    connect(&m_settings, &DockSettings::changed, this, [this] { m_model.setZones(m_settings.config().zones); relayout(); });
     connect(&m_modes, &DesktopModeWatcher::changed, this, &DockController::relayout);
     connect(m_engine, &WindowEngine::focusedWorkspaceChanged, this, &DockController::relayout);
     connect(&m_settings, &DockSettings::pinnedChanged, this, &DockController::refreshModel);
@@ -118,6 +118,7 @@ void DockController::start() { m_engine->start(); }
 
 void DockController::refreshModel() {
     const DockConfig &c = m_settings.config();
+    m_model.setZones(c.zones);
     m_model.setPinned(c.pinnedSet ? c.pinned : defaultPinned(m_index));
 }
 
@@ -144,9 +145,8 @@ void DockController::relayout() {
     in.autohide = effectiveAutohide();
     in.magnify = m_settings.magnify();
     in.gap = DockLayout::resolveGap(m_settings.gap());
-    in.items = 1;   // the apps cell
-    in.items += m_model.rowCount();
     in.output = m_output;
+    zoneInput(&in);
     m_layout = DockLayout::compute(in);
     emit layoutChanged();
     updateReveal();
@@ -194,6 +194,8 @@ void DockController::handleCommand(const QString &w) {
     else if (w == QLatin1String("hide")) { releaseKeyboard(); hideNow(); }
     else if (w == QLatin1String("toggle")) { if (m_revealed && effectiveAutohide()) { releaseKeyboard(); hideNow(); } else reveal(); }
     else if (w == QLatin1String("focus")) { if (m_kbd) releaseKeyboard(); else grabKeyboard(); }
+    else if (w == QLatin1String("menu")) { reveal(); const QRect r = m_layout.strip; openStripMenu(r.center().x(), r.center().y()); }
+    else if (w.startsWith(QLatin1String("activate "))) activateKey(w.mid(9).trimmed());
 }
 
 void DockController::reveal() { m_inside = true; updateReveal(); m_hideTimer.stop(); }
@@ -227,6 +229,7 @@ void DockController::perform(const DockAction &a) {
     case DockAction::Restore: m_engine->restore(a.windowId); break;
     case DockAction::Minimise: m_engine->minimise(a.windowId); break;
     case DockAction::CloseWindow: m_engine->close(a.windowId); break;
+    case DockAction::System: runSystemItem(a.item); break;
     case DockAction::CloseAll: {
         const int r = m_model.rowForKey(a.key);
         if (r >= 0) for (int id : m_model.items()[r].windows) m_engine->close(id);
@@ -275,6 +278,7 @@ QVariantList DockController::toVariant(const QVector<DockMenuRow> &rows) {
         m[QStringLiteral("danger")] = r.danger;
         m[QStringLiteral("minimised")] = r.minimised;
         m[QStringLiteral("current")] = r.current;
+        m[QStringLiteral("checkable")] = r.checkable;
         m[QStringLiteral("accessible")] = r.accessible.isEmpty() ? r.text : r.accessible;
         m[QStringLiteral("children")] = toVariant(r.children);
         // Enter or a click on this row opens its submenu (the window rows of an app with several windows run: they focus it)
@@ -354,6 +358,7 @@ void DockController::invokeRow(const DockMenuRow &r, int row) {
         m_settings.setPinned(m_model.pinnedWith(it->desktopId));
     } else if (r.id == QLatin1String("unpin") && it) {
         m_settings.setPinned(m_model.pinnedWithout(it->desktopId));
+    } else if (invokeZoneRow(r, row)) {
     } else if (r.id.startsWith(QLatin1String("window-"))) {
         windowAction(r.id);
     } else if (r.id == QLatin1String("minimise-all") && it) {

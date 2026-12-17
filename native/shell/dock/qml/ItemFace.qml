@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import QtQuick
+import QtQuick.Effects
+import QtQuick.Shapes
+import Taos.Dock
+
+// What one dock item looks like inside its icon box: an app's icon (or its fallback letter), the apps item's nine dots,
+// a system or widget glyph, and the small marks (minimised, location, a count badge). The hover and focus plate and
+// the cells' shape sit behind it. Behaviour lives in DockItem.
+Item {
+    id: face
+    property Item slot
+    readonly property bool cells: slot.cells
+    readonly property bool glyph: slot.kind === "system" || (slot.kind === "widget" && slot.itemId !== "clock")
+
+    // the cell: a hexagon (pointy top) or a square, the accent at 16 percent, 34 percent on hover, solid for the focused app
+    Shape {
+        id: hexShape
+        visible: face.cells && !slot.isClock
+        width: slot.cellW
+        height: slot.cellH
+        x: (parent.width - width) / 2
+        y: (parent.height - height) / 2
+        z: -1
+        antialiasing: true
+        preferredRendererType: Shape.CurveRenderer
+        property color fill: slot.focused && !slot.isMin ? Theme.accent
+            : Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, slot.hovered || slot.pressed ? 0.34 : 0.16)
+        Behavior on fill { enabled: !Theme.reduceMotion; ColorAnimation { duration: 150 } }
+        ShapePath {
+            fillColor: hexShape.fill
+            strokeColor: slot.kbd ? Theme.attention : "transparent"
+            strokeWidth: slot.kbd ? 2 : 0
+            joinStyle: ShapePath.MiterJoin
+            PathPolyline {
+                path: slot.hexCells
+                    ? [Qt.point(23, 0), Qt.point(46, 13), Qt.point(46, 39), Qt.point(23, 52), Qt.point(0, 39), Qt.point(0, 13), Qt.point(23, 0)]
+                    : [Qt.point(0, 0), Qt.point(46, 0), Qt.point(46, 52), Qt.point(0, 52), Qt.point(0, 0)]
+            }
+        }
+    }
+    Rectangle {   // hover and focus plate
+        visible: !face.cells
+        anchors.fill: parent
+        anchors.margins: -4
+        radius: Math.round(10 * Theme.radiusScale)
+        color: slot.pressed ? Theme.pressed : slot.hovered ? Theme.hover : "transparent"
+        border.width: slot.kbd ? 2 : 0
+        border.color: Theme.focusRing
+        Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 120 } }
+    }
+    Image {
+        id: img
+        anchors.fill: parent
+        visible: ok
+        source: slot.icon !== "" && (slot.kind === "app" || slot.kind === "minimised") ? "image://dockicon/" + slot.icon : ""
+        sourceSize.width: Dock.iconSize * 2
+        sourceSize.height: Dock.iconSize * 2
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        asynchronous: false
+        cache: true
+        readonly property bool ok: status === Image.Ready && implicitWidth > 1
+        // cells: the icon in greys, darker on the focused app's solid cell
+        layer.enabled: face.cells
+        layer.effect: MultiEffect {
+            saturation: -1.0                                      // one ink, not the app's colours
+            brightness: slot.focused && !slot.isMin ? -0.55 : 0.25
+            contrast: 0.3
+        }
+    }
+    // the apps item: nine dots, the way into every app (the launcher's menu)
+    Grid {
+        visible: slot.kind === "apps"
+        anchors.centerIn: parent
+        columns: 3
+        spacing: Math.max(2, Math.round(parent.width * 0.1))
+        Repeater {
+            model: 9
+            Rectangle {
+                required property int index
+                width: Math.max(4, Math.round(face.width * 0.16)); height: width
+                radius: Math.round(width * 0.3 * Theme.radiusScale)
+                color: face.cells ? (slot.hovered ? Theme.text : Theme.accent) : (index === 4 ? Theme.accent : Theme.text)
+            }
+        }
+    }
+    ZoneGlyph {
+        visible: face.glyph
+        kind: slot.itemId
+        anchors.centerIn: parent
+        width: Math.round(parent.width * 0.78)
+        height: width
+        color: face.cells ? Theme.accent : Theme.text
+    }
+    Rectangle {   // bundled fallback glyph: an app with no icon
+        visible: !img.ok && (slot.kind === "app" || slot.kind === "minimised")
+        anchors.fill: parent
+        anchors.margins: 3
+        radius: Dock.iconSize / 4
+        color: Theme.raised
+        border.width: 1
+        border.color: Theme.hairline
+        Text {
+            anchors.centerIn: parent
+            text: slot.name.length > 0 ? slot.name.charAt(0).toUpperCase() : "?"
+            color: Theme.textSecondary
+            font.family: Theme.fontStack
+            font.pixelSize: Dock.iconSize * 0.42
+            font.weight: Font.DemiBold
+        }
+    }
+    Rectangle {   // minimised badge: a small bar, bottom corner
+        visible: slot.isMin
+        width: 16; height: 16; radius: 8
+        x: parent.width - 12; y: parent.height - 12
+        color: Theme.raised
+        border.width: 1
+        border.color: Theme.hairline
+        Rectangle { anchors.centerIn: parent; width: 8; height: 2; radius: 1; color: Theme.text }
+    }
+    Rectangle {   // location corner mark: a small letter badge, bottom corner, when the app runs somewhere
+        visible: slot.showLocation
+        width: 16; height: 16; radius: 8
+        x: parent.width - 12; y: parent.height - 12
+        color: slot.locationLetter === "H" ? Theme.accentDim : Theme.accent
+        border.width: 1
+        border.color: Theme.ground
+        Text {
+            anchors.centerIn: parent
+            text: slot.locationLetter
+            color: slot.locationLetter === "H" ? Theme.text : Theme.accentText
+            font.family: Theme.fontStack
+            font.pixelSize: 9
+            font.weight: Font.DemiBold
+        }
+    }
+    Rectangle {   // count badge (notifications): top corner, only for a known count above zero
+        visible: slot.itemId === "notifications" && slot.badge > 0
+        height: 16
+        width: Math.max(16, badgeText.implicitWidth + 8)
+        radius: 8
+        x: parent.width - width / 2 - 2
+        y: -4
+        color: Theme.accent
+        border.width: 1
+        border.color: Theme.ground
+        Text {
+            id: badgeText
+            anchors.centerIn: parent
+            text: slot.badge > 99 ? "99+" : String(slot.badge)
+            color: Theme.accentText
+            font.family: Theme.fontDataStack
+            font.pixelSize: 10
+            font.weight: Font.DemiBold
+        }
+    }
+}

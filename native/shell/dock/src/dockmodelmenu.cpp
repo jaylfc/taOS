@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The dock model's menus: the window controls, the window list and the right-click menu of an item.
 #include "dockmodel.h"
+#include "dockzoneitems.h"
 
 static DockMenuRow sep() { DockMenuRow r; r.kind = DockMenuRow::Separator; return r; }
 static DockMenuRow entry(const QString &id, const QString &text, bool enabled = true, bool danger = false) {
@@ -77,12 +78,15 @@ QVector<DockMenuRow> DockModel::windowListFor(int row) const {
     return rows;
 }
 
+// An item's own menu. It never carries the dock's options (those live on the empty-dock menu, DockStripMenu, and in
+// Settings): an app icon's menu is about the app.
 QVector<DockMenuRow> DockModel::menuFor(int row) const {
     QVector<DockMenuRow> rows;
-    const bool onItem = row >= 0 && row < m_items.size();
-    if (onItem) {
+    if (row >= 0 && row < m_items.size()) {
         const DockItem &it = m_items[row];
-        if (it.kind == DockItem::Minimised) {
+        if (it.kind == DockItem::Apps || it.kind == DockItem::System || it.kind == DockItem::Widget) {
+            return DockZoneItems::menu(it);
+        } else if (it.kind == DockItem::Minimised) {
             rows << entry(QStringLiteral("restore"), QStringLiteral("Restore"));
             rows.last().windowId = it.windowId;
             rows.last().accessible = QStringLiteral("Restore ") + it.name;
@@ -111,8 +115,6 @@ QVector<DockMenuRow> DockModel::menuFor(int row) const {
                 rows.last().accessible = QStringLiteral("Close all windows of ") + it.name;
             }
         }
-        rows << sep();
     }
-    rows << entry(QStringLiteral("settings"), QStringLiteral("Dock settings"));
     return rows;
 }

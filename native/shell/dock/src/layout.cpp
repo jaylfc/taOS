@@ -21,6 +21,36 @@ int resolveGap(int configured) {
     return ok && env >= 0 && env <= 24 ? env : 8;
 }
 
+// Lays the zones along the strip. Pills: each zone its own segment (padding inside, a gap between). Dividers and gaps:
+// one strip with the strip's padding at the ends and a slot between zones (a hairline in the middle for dividers).
+// Cells: like gaps, with the cells' own slot size and a narrower gap.
+static int layoutZones(const LayoutInput &in, Layout &l) {
+    const bool pills = in.zoneStyle == QLatin1String("pills");
+    const bool cells = in.zoneStyle == QLatin1String("cells");
+    const int unit = cells ? Layout::cellsSlot : l.cell;
+    const int between = pills ? Layout::pillGap : cells ? Layout::cellsZoneGap : Layout::zoneSlot;
+    const int inner = pills ? Layout::pillPadding : 0;
+    int pos = pills ? 0 : l.padding;
+    for (int z = 0; z < in.zones.size(); ++z) {
+        if (z > 0) {
+            if (in.zoneStyle == QLatin1String("dividers")) l.dividers << pos + between / 2;
+            pos += between;
+        }
+        const int start = pos;
+        pos += inner;
+        for (int half : in.zones[z]) {
+            // a wide item (half > 2) only along a horizontal strip; on a side dock every item is one cell tall
+            const int len = l.vertical ? unit : half * unit / 2;
+            l.itemSlots << QPoint(pos, len);
+            pos += len;
+        }
+        pos += inner;
+        l.zoneRects << (l.vertical ? QRect(0, start, l.stripCross, pos - start) : QRect(start, 0, pos - start, l.stripCross));
+    }
+    if (!pills) pos += l.padding;
+    return pos;
+}
+
 Layout compute(const LayoutInput &in) {
     Layout l;
     l.iconSize = iconFor(in.size);
@@ -34,7 +64,7 @@ Layout compute(const LayoutInput &in) {
     l.band = l.headroom;
     l.margin = l.gap;
     const int mainAvail = (l.vertical ? in.output.height() : in.output.width()) - 16;
-    l.stripMain = 2 * l.padding + in.items * l.cell + in.separators * l.separatorWidth;
+    l.stripMain = in.zones.isEmpty() ? 2 * l.padding + in.items * l.cell + in.separators * l.separatorWidth : layoutZones(in, l);
     l.stripMain = std::min(l.stripMain, std::max(l.cell + 2 * l.padding, mainAvail - 2 * l.edge));
     const int surfMain = l.stripMain + 2 * l.edge;
     const int surfCross = l.band + l.stripCross;

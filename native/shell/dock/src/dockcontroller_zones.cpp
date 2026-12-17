@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The zones part of the dock controller: the zone geometry the view draws from, the System and Custom items' actions,
+// and the dock's own menu (the only menu with the dock's options).
+#include "dockcontroller.h"
+
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QStandardPaths>
+#include <QVariantMap>
+#include <cstdio>
+
+#include "dockstripmenu.h"
+
+void DockController::setThemeStyle(const QString &dockZones, bool cells) {
+    if (dockZones == m_themeZones && cells == m_cells) return;
+    m_themeZones = dockZones;
+    m_cells = cells;
+    relayout();
+}
+
+// The rows' lengths, zone by zone, in half cells: a clock is a cell and a half wide on a horizontal strip.
+void DockController::zoneInput(LayoutInput *in) {
+    const QString style = DockZones::effectiveStyle(m_settings.zoneStyle(), m_themeZones, m_cells);
+    m_zoneStyle = style;
+    in->zoneStyle = m_cells ? QStringLiteral("cells") : style;
+    const auto &items = m_model.items();
+    for (const DockModel::ZoneRun &run : m_model.zoneRuns()) {
+        QVector<int> lengths;
+        for (int i = run.first; i < run.first + run.count; ++i)
+            lengths << (items[i].itemId == QLatin1String("clock") ? 3 : 2);
+        in->zones << lengths;
+    }
+    if (in->zones.isEmpty()) in->zones << QVector<int>{};   // every zone hidden: an empty strip, still a place to right click
+}
+
+QVariantList DockController::zoneRects() const {
+    QVariantList l;
+    const QVector<DockModel::ZoneRun> runs = m_model.zoneRuns();
+    for (int i = 0; i < m_layout.zoneRects.size() && i < runs.size(); ++i) {
+        const QRect &r = m_layout.zoneRects[i];
+        l << QVariantMap{{QStringLiteral("zone"), runs[i].zone}, {QStringLiteral("label"), DockZones::label(runs[i].zone)},
+                         {QStringLiteral("x"), r.x()}, {QStringLiteral("y"), r.y()}, {QStringLiteral("width"), r.width()},
+                         {QStringLiteral("height"), r.height()}, {QStringLiteral("first"), runs[i].first}, {QStringLiteral("count"), runs[i].count}};
+    }
+    return l;
+}
+
+QVariantList DockController::itemSlots() const {
+    QVariantList l;
+    for (const QPoint &p : m_layout.itemSlots) l << QVariantMap{{QStringLiteral("main"), p.x()}, {QStringLiteral("length"), p.y()}};
+    return l;
+}
+
+QVariantList DockController::dividers() const {
+    QVariantList l;
+    for (int d : m_layout.dividers) l << d;
+    return l;
+}
+
+// Overview: $TAOS_DOCK_OVERVIEW_CMD when set (argv split on spaces, no shell); in a KWin session KWin's own Overview
+// through its global shortcut; else the sway session's taos-overview.
+static void showOverview(const std::function<void(const QString &, const QStringList &)> &spawn) {
+    const QString custom = qEnvironmentVariable("TAOS_DOCK_OVERVIEW_CMD");
+    if (!custom.isEmpty()) {
+        QStringList argv = custom.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        const QString prog = argv.takeFirst();
+        spawn(prog, argv);
+        return;
+    }
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (bus.isConnected() && bus.interface() && bus.interface()->isServiceRegistered(QStringLiteral("org.kde.kglobalaccel"))
+        && bus.interface()->isServiceRegistered(QStringLiteral("org.kde.KWin"))) {
+        QDBusMessage m = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"), QStringLiteral("/component/kwin"),
+                                                        QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
+        m << QStringLiteral("Overview");
+        bus.asyncCall(m);
+        return;
+    }
+    spawn(QStringLiteral("taos-overview"), {QStringLiteral("overview")});
+}
+
+void DockController::runSystemItem(const QString &id) {
+    const QString launcher = qEnvironmentVariable("TAOS_LAUNCHER_CMD", QStringLiteral("taos-launcher"));
+    if (id == QLatin1String("apps")) {
+        m_spawn(launcher, {QStringLiteral("toggle")});
+    } else if (id == QLatin1String("search")) {
+        m_spawn(launcher, {QStringLiteral("show")});   // the launcher opens with its search field focused
+    } else if (id == QLatin1String("overview")) {
+        showOverview(m_spawn);
+    } else if (id == QLatin1String("notifications")) {
+        // The Notifications app: its window when it is open, else start it.
+        const int r = m_model.rowForKey(QStringLiteral("my.taos.notifications"));
+        if (r >= 0) perform(m_model.primaryAction(r));
+        else launch(QStringLiteral("my.taos.notifications"), false);
+    } else if (id == QLatin1String("downloads")) {
+        m_spawn(QStringLiteral("xdg-open"), {QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)});
+    }
+}
+
+bool DockController::activateKey(const QString &key) {
+    const int r = m_model.rowForKey(key);
+    if (r < 0) return false;
+    activate(r);
+    return true;
+}
+
+void DockController::openStripMenu(qreal x, qreal y) {
+    showMenu([this] { return DockStripMenu::rows(m_settings.config(), DockZones::effectiveStyle(QStringLiteral("theme"), m_themeZones, m_cells)); },
+             x, y, -1);
+}
+
+bool DockController::invokeZoneRow(const DockMenuRow &r, int row) {
+    if (r.id.startsWith(QLatin1String("zone-toggle:")) || r.id.startsWith(QLatin1String("dock-set:"))) {
+        DockConfig c = m_settings.config();
+        QString e;
+        if (DockStripMenu::apply(r.id, &c, &e)) m_settings.replace(c);
+        else fprintf(stderr, "taos-dock: %s\n", qPrintable(e));
+        return true;
+    }
+    const DockItem *it = row >= 0 && row < m_model.items().size() ? &m_model.items()[row] : nullptr;
+    if (r.id == QLatin1String("item-open") && it) {
+        perform(m_model.primaryAction(row));
+        return true;
+    }
+    if (r.id == QLatin1String("zone-remove") && it) {
+        DockConfig c = m_settings.config();
+        QString e;
+        if (DockZones::removeItem(&c.zones, it->zone, it->itemId, &e)) { c.zonesSet = true; m_settings.replace(c); }
+        else fprintf(stderr, "taos-dock: %s\n", qPrintable(e));
+        return true;
+    }
+    return false;
+}

@@ -43,7 +43,13 @@ bool DockManager::wanted(QScreen *s) const {
 }
 
 void DockManager::start() {
-    if (m_theme) connect(m_theme, &Theme::layoutChanged, this, &DockManager::rebuild);
+    if (m_theme) {
+        // the theme's zone look (and its cells mode) first, so the surfaces are made at the new size
+        auto sync = [this] { m_c->setThemeStyle(m_theme->dockZones(), m_theme->dockMode() == QLatin1String("cells")); };
+        sync();
+        connect(m_theme, &Theme::layoutChanged, this, sync);
+        connect(m_theme, &Theme::layoutChanged, this, &DockManager::rebuild);
+    }
     connect(m_c, &DockController::layoutChanged, this, &DockManager::apply);
     connect(m_c, &DockController::revealedChanged, this, &DockManager::apply);
     connect(m_c, &DockController::menuRequested, this, &DockManager::openMenu);
