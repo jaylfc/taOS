@@ -121,22 +121,21 @@ private slots:
         QCOMPARE(b.st.defaultSink, QStringLiteral("b"));
         QVERIFY(ann.count() >= 1);
     }
-    void choosingAnOutputOnAnotherProfileSwitchesProfileThenDefault() {
+    void choosingAProfileSwitchesProfileThenDefault() {
         FakeAudioBackend b; basic(b);
         AudioCard c; c.index = 3; c.name = "alsa_card.hda"; c.description = "Built-in Audio"; c.bus = "pci"; c.activeProfile = "output:analog-stereo";
         c.profiles << prof("off", "Off", 0, 0, 0) << prof("output:analog-stereo", "Analog Stereo Output", 1, 0, 10)
                    << prof("output:hdmi-stereo", "Digital Stereo (HDMI) Output", 1, 0, 5, true);
         b.st.cards << c;
+        b.st.sinks[0].card = 3;
         Audio a(&b);
-        QString id;
-        for (const auto &ch : a.outputs()->rows()) if (!ch.profileName.isEmpty()) id = ch.id;
-        QVERIFY(!id.isEmpty());
-        a.selectOutput(id);
+        QCOMPARE(a.outputProfiles()->rowCount(), 2);
+        a.selectProfile(3, "output:hdmi-stereo", true);
         QCOMPARE(b.calls.last(), QStringLiteral("profile 3 output:hdmi-stereo"));
         QCOMPARE(b.st.defaultSink, QStringLiteral("a"));  // nothing yet: the new device does not exist
-        // The server switched the profile and the new sink appeared.
+        // The server switched the profile: the old analog sink goes away and the new HDMI sink appears.
         b.st.cards[0].activeProfile = "output:hdmi-stereo";
-        b.st.sinks << sink(9, "hdmi_sink", "Built-in Audio Digital Stereo (HDMI)", 3);
+        b.st.sinks[0] = sink(9, "hdmi_sink", "Built-in Audio Digital Stereo (HDMI)", 3);
         emit b.stateChanged();
         QCOMPARE(b.st.defaultSink, QStringLiteral("hdmi_sink"));  // and now it is the default (which moves playing streams)
         QVERIFY(b.calls.join('|').contains("default sink hdmi_sink"));

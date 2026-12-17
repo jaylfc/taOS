@@ -1,0 +1,2 @@
+### Fixed
+- native/shell/bar: the sound output picker now lists live sinks only (using the plugged-in route/port for its label) and hides Off cards, unavailable ports, and phantom Unknown-availability ports when a plugged-in port exists. PulseBackend now records card port availability so profileChoices hides unplugged S/PDIF profiles and deduplicates duplex vs output-only ALSA profile permutations, eliminating duplicate output rows and redundant Digital Stereo mode entries for single-sink outputs (tsk-qe7vey).

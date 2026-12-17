@@ -96,6 +96,9 @@ class TAOSQT_EXPORT Client : public QObject
     Q_OBJECT
     Q_PROPERTY(ConnectionState connectionState READ connectionState NOTIFY connectionStateChanged)
     Q_PROPERTY(bool hasCredentials READ hasCredentials NOTIFY credentialsChanged)
+    /// The controller every request goes to (no trailing slash). Changes with
+    /// setBaseUrl() (the Switch controller flow).
+    Q_PROPERTY(QString baseUrl READ baseUrl NOTIFY baseUrlChanged)
 public:
     enum ConnectionState {
         Unknown,      ///< nothing has been tried yet
@@ -111,6 +114,18 @@ public:
     ClientOptions options() const { return m_options; }
     ConnectionState connectionState() const { return m_state; }
     bool hasCredentials() const;
+    /// The controller every request goes to, read from the transport (the
+    /// single source of truth: a restored session may carry a different base
+    /// than the one this Client was constructed with). No trailing slash.
+    QString baseUrl() const;
+
+    /// Re-point every request at another controller (the Switch controller
+    /// flow). The session cookie, bearer token and User-Agent travel with the
+    /// client, so a sign-in survives the switch. Pending requests are
+    /// cancelled and open streams re-opened on the new controller. An invalid
+    /// URL is refused (returns false, `errorText` set) and leaves the client
+    /// on the old controller.
+    bool setBaseUrl(const QString &url, QString *errorText = nullptr);
 
     /// Run a named operation (see taos_client.h for the list), for example
     /// `call("notifications.archive", {{"id", 12}})`. Typed domain wrappers are in
@@ -161,6 +176,9 @@ Q_SIGNALS:
     void connectionStateChanged(Taos::Client::ConnectionState state);
     /// A sign-in, token change, restore or forget happened.
     void credentialsChanged();
+    /// The controller every request goes to changed (setBaseUrl, the Switch
+    /// controller flow).
+    void baseUrlChanged();
 
 private:
     friend class Reply;

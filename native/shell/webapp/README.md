@@ -39,8 +39,8 @@ dock, launcher and Settings see it like any app and can offer the two actions.
 
 One backend today: a Chromium-family browser on `PATH` (`chromium`, `chromium-browser`, `google-chrome`,
 `google-chrome-stable`, `brave-browser`, `brave`), launched with `--app=URL --user-data-dir=PROFILE --profile-directory=ID --class=APPID
---name=APPID --ozone-platform=wayland --no-first-run --no-default-browser-check`. `TAOS_WEBAPP_BROWSER` pins one binary,
-`TAOS_WEBAPP_OZONE` replaces the platform flag, `TAOS_WEBAPP_NO_NETWORK` skips icon fetching (a monogram is made).
+--name=APPID --ozone-platform=wayland --password-store=basic --no-first-run --no-default-browser-check`. `TAOS_WEBAPP_BROWSER` pins one binary,
+`TAOS_WEBAPP_OZONE` replaces the platform flag, `TAOS_WEBAPP_PASSWORD_STORE` overrides the password-store flag (`auto` or `none` omits it), `TAOS_WEBAPP_NO_NETWORK` skips icon fetching (a monogram is made).
 With none installed, `doctor` and `launch` say "No browser engine installed" and name the package (`chromium`).
 `BrowserBackend` is the interface for a later native Qt WebEngine window.
 

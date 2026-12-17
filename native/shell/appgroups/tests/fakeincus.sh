@@ -30,6 +30,8 @@ case "$1" in
   exec)
     ct="$2"
     case "$*" in
+      # FAKE_NO_BOOTSTRAP_MARKER: the guest has no boot marker, so bootstrap runs and its package list is logged.
+      *"test -f /var/lib/taos/bootstrapped-1"*) [ -n "$FAKE_NO_BOOTSTRAP_MARKER" ] && exit 1 ;;
       *content-sum*) h=aaaa; [ -n "$FAKE_CONTENT_MISMATCH" ] && [ "$ct" != "user-apps" ] && h=bbbb
                      if [ -n "$FAKE_COUNT_MISMATCH" ] && [ "$ct" != "user-apps" ]; then echo "2 50 $h"; else echo "3 100 $h"; fi ;;
       *sha256sum*) echo "$FAKE_SHA  /var/tmp/x" ;;

@@ -299,7 +299,7 @@ private Q_SLOTS:
         const QStringList only{u"BoardTile"_s, u"Board"_s, u"Lanes"_s, u"Sidebar"_s, u"Toolbar"_s, u"FilterPanel"_s, u"AttentionStrip"_s,
                                u"StateCard"_s, u"CardInspector"_s, u"NewCard"_s, u"JumpPalette"_s, u"TrayPanel"_s, u"DesktopLayout"_s,
                                u"PhoneLayout"_s, u"Main"_s, u"Avatar"_s, u"StatusBanner"_s, u"CardTile"_s, u"BoardColumn"_s, u"MoveMenu"_s,
-                               u"Inspector"_s};
+                               u"Inspector"_s, u"MembersPanel"_s, u"MembersList"_s, u"InviteForm"_s, u"InviteResult"_s, u"CopyField"_s};
         const QRegularExpression hex(u"[\"']#[0-9a-fA-F]{3,8}[\"']"_s);
         const QRegularExpression named(u"(color|border\\.color)\\s*:\\s*\"(white|black|red|green|blue|gray|grey|yellow|orange)\""_s);
         int files = 0;
@@ -314,7 +314,7 @@ private Q_SLOTS:
                 QVERIFY2(!named.match(src).hasMatch(), qPrintable(f + u" has a named colour"_s));
                 ++files;
             }
-        QVERIFY(files >= 20);
+        QVERIFY(files >= 25);
     }
 };
 

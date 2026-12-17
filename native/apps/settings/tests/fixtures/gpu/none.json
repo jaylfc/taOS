@@ -1,0 +1,5 @@
+{
+  "label": "No graphics card (processor only)",
+  "devices": {"devices": [], "probe_available": true},
+  "placements": []
+}

@@ -1,0 +1,192 @@
+{
+  "scenario": "mixed",
+  "label": "Two mixed cards",
+  "devices": [
+    {
+      "uuid": "GPU-AMD-7800XT-01",
+      "index": 0,
+      "name": "AMD Radeon RX 7800 XT",
+      "total_mb": 16384,
+      "used_mb": 11200,
+      "free_mb": 5184,
+      "temperature_c": 66,
+      "power_w": 190,
+      "power_limit_w": 263,
+      "resident": [
+        {
+          "engine": "vision-engine",
+          "label": "Vision Engine",
+          "model": "OpenCLIP Large",
+          "vram_mb": 6400,
+          "state": "ready",
+          "exclusive": false
+        }
+      ]
+    },
+    {
+      "uuid": "GPU-INTEL-A770-02",
+      "index": 1,
+      "name": "Intel Arc A770",
+      "total_mb": 16384,
+      "used_mb": 9216,
+      "free_mb": 7168,
+      "temperature_c": 54,
+      "power_w": 110,
+      "power_limit_w": 225,
+      "resident": [
+        {
+          "engine": "speech-engine",
+          "label": "Voice Model",
+          "model": "Whisper Large v3",
+          "vram_mb": 9216,
+          "state": "ready",
+          "exclusive": false
+        }
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "job_mix_001",
+      "kind": "image",
+      "status": "queued",
+      "title": "lighthouse in evening fog",
+      "prompt": "coastal lighthouse in evening fog, painted illustration",
+      "size": "1024x1024",
+      "band": 0,
+      "priority": 0,
+      "position": 1,
+      "device": "GPU-AMD-7800XT-01",
+      "engine": "image-gen",
+      "model": "sdxl-turbo",
+      "requester": { "kind": "person", "id": "user_1", "name": "You" },
+      "mine": true,
+      "created_at": 1765836000.0,
+      "updated_at": 1765836000.0
+    },
+    {
+      "id": "job_mix_002",
+      "kind": "image",
+      "status": "queued",
+      "title": "minimalist book cover layout",
+      "prompt": "minimalist book cover layout with geometric lines",
+      "size": "1024x1024",
+      "band": 2,
+      "priority": 0,
+      "position": 2,
+      "device": "GPU-AMD-7800XT-01",
+      "engine": "image-gen",
+      "model": "sdxl-turbo",
+      "requester": { "kind": "app", "id": "notes", "name": "Notes" },
+      "mine": true,
+      "created_at": 1765836004.0,
+      "updated_at": 1765836004.0
+    },
+    {
+      "id": "job_mix_003",
+      "kind": "image",
+      "status": "queued",
+      "title": "night market street scene",
+      "prompt": "night market street scene with paper lanterns",
+      "size": "1024x1024",
+      "band": 3,
+      "priority": 0,
+      "device": "",
+      "engine": "image-gen",
+      "model": "sdxl-turbo",
+      "requester": { "kind": "agent", "id": "planner", "name": "Planner" },
+      "mine": true,
+      "created_at": 1765836009.0,
+      "updated_at": 1765836009.0
+    }
+  ],
+  "placements": [
+    { "kind": "engine", "id": "vision-engine", "name": "Vision Engine", "gpus": ["GPU-AMD-7800XT-01"], "ram_limit_mib": null },
+    { "kind": "engine", "id": "speech-engine", "name": "Voice Model", "gpus": ["GPU-INTEL-A770-02"], "ram_limit_mib": null },
+    { "kind": "engine", "id": "image-gen", "name": "Image Studio", "gpus": "any", "ram_limit_mib": null }
+  ],
+  "config": {
+    "aging_after_s": 120,
+    "aging_after_maintenance_s": 600,
+    "max_wait_s": 900,
+    "bundle_max_jobs": 5,
+    "bundle_max_s": 60,
+    "baseline_margin_mb": 512,
+    "gpu_image_engine": "image-gen",
+    "image_engines": ["image-gen", "alt-image"]
+  },
+  "events": [
+    {
+      "id": 8001,
+      "offset_s": 0.0,
+      "ts": 1765836000.0,
+      "job_id": "job_mix_001",
+      "state": "queued",
+      "detail": { "device": "GPU-AMD-7800XT-01" },
+      "vram": [
+        { "uuid": "GPU-AMD-7800XT-01", "index": 0, "total_mb": 16384, "used_mb": 6400, "free_mb": 9984 },
+        { "uuid": "GPU-INTEL-A770-02", "index": 1, "total_mb": 16384, "used_mb": 9216, "free_mb": 7168 }
+      ]
+    },
+    {
+      "id": 8002,
+      "offset_s": 1.0,
+      "ts": 1765836001.0,
+      "job_id": "job_mix_001",
+      "state": "comfy_starting",
+      "detail": { "engine": "image-gen", "device": "GPU-AMD-7800XT-01" },
+      "vram": [
+        { "uuid": "GPU-AMD-7800XT-01", "index": 0, "total_mb": 16384, "used_mb": 9400, "free_mb": 6984 },
+        { "uuid": "GPU-INTEL-A770-02", "index": 1, "total_mb": 16384, "used_mb": 9216, "free_mb": 7168 }
+      ]
+    },
+    {
+      "id": 8003,
+      "offset_s": 6.0,
+      "ts": 1765836006.0,
+      "job_id": "job_mix_001",
+      "state": "running",
+      "detail": { "engine": "image-gen", "device": "GPU-AMD-7800XT-01" },
+      "vram": [
+        { "uuid": "GPU-AMD-7800XT-01", "index": 0, "total_mb": 16384, "used_mb": 11200, "free_mb": 5184 },
+        { "uuid": "GPU-INTEL-A770-02", "index": 1, "total_mb": 16384, "used_mb": 9216, "free_mb": 7168 }
+      ]
+    },
+    {
+      "id": 8004,
+      "offset_s": 14.0,
+      "ts": 1765836014.0,
+      "job_id": "job_mix_001",
+      "state": "freeing",
+      "detail": { "engine": "image-gen", "device": "GPU-AMD-7800XT-01" },
+      "vram": [
+        { "uuid": "GPU-AMD-7800XT-01", "index": 0, "total_mb": 16384, "used_mb": 8200, "free_mb": 8184 },
+        { "uuid": "GPU-INTEL-A770-02", "index": 1, "total_mb": 16384, "used_mb": 9216, "free_mb": 7168 }
+      ]
+    },
+    {
+      "id": 8005,
+      "offset_s": 16.0,
+      "ts": 1765836016.0,
+      "job_id": "job_mix_001",
+      "state": "vram_returned",
+      "detail": { "device": "GPU-AMD-7800XT-01" },
+      "vram": [
+        { "uuid": "GPU-AMD-7800XT-01", "index": 0, "total_mb": 16384, "used_mb": 6400, "free_mb": 9984 },
+        { "uuid": "GPU-INTEL-A770-02", "index": 1, "total_mb": 16384, "used_mb": 9216, "free_mb": 7168 }
+      ]
+    },
+    {
+      "id": 8006,
+      "offset_s": 17.0,
+      "ts": 1765836017.0,
+      "job_id": "job_mix_001",
+      "state": "done",
+      "detail": { "device": "GPU-AMD-7800XT-01" },
+      "vram": [
+        { "uuid": "GPU-AMD-7800XT-01", "index": 0, "total_mb": 16384, "used_mb": 6400, "free_mb": 9984 },
+        { "uuid": "GPU-INTEL-A770-02", "index": 1, "total_mb": 16384, "used_mb": 9216, "free_mb": 7168 }
+      ]
+    }
+  ]
+}

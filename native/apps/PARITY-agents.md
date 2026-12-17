@@ -88,7 +88,7 @@ route, so the native app shows "not reported" and never computes one.
 | Registry list, detail, edit, suspend, reactivate, remove, rotate tokens | `R:613-827` | list: admin all, member own; writes see route | later | `RegistryPanel.tsx` |
 | Grants per agent, assign to project, revoke | `GET /api/agents/registry/grants` `R:566`, `POST /api/projects/{id}/members/assign-agent` `Q:2145`, `revoke-agent` `Q:2210` | grants read: admin | later | `AgentGrantsPanel.tsx`, `AssignAgentToProjectDialog.tsx` |
 | Org (reports to) | `GET /api/agents/org` `R:972`, `PUT /api/agents/{id}/org` `R:986` | see route | later | |
-| Invites | `POST /api/agents/invites` (`RegistryPanel.tsx:952`) | see route | later | |
+| Invites | `POST /api/agents/invites` (`RegistryPanel.tsx:952`) | see route | later | project invites (`POST /api/projects/{id}/invites`) are in the native Projects app, Members panel; the OS-level invite is still later |
 | Base images panel | `BaseImagesPanel.tsx` | admin | later | |
 
 ## Create, import, deploy

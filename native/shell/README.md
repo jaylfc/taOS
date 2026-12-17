@@ -15,6 +15,7 @@ untouched by this directory.
 | `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
+| `appgroups/` : `taos-appgroups`, app groups over Incus containers | version 0 (section below); the session-start health check never creates the host session directory |
 
 ## The bar (`taos-bar`)
 
@@ -29,6 +30,9 @@ fixed-width slot reserved for the focused window's app name and group chip
 (`focusedAppName` / `focusedGroup` in `bar/qml/Bar.qml`; nothing is drawn
 while empty, so the layout does not move when it fills); then on the right
 network state, volume, battery (only when one exists), date and clock.
+The volume item takes the scroll wheel to change the output volume; that
+handler is a plain WheelHandler (no hover state of its own), and the item's
+hover feedback comes from the BarItem MouseArea.
 
 Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 
@@ -36,7 +40,7 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 |---|---|---|
 | `Clock` | system time, locale aware, `HH:mm` and `ddd d MMM` | on the minute boundary (per second with `--seconds`) |
 | `Network` | `/sys/class/net` operstate, `wireless` dir or `/proc/net/wireless`; virtual links ignored; wired wins over Wi-Fi | every 5 s |
-| `Audio` | PipeWire through libpulse (`pipewire-pulse`), subscribed to server events | on events only, never on a timer |
+| `Audio` | PipeWire through libpulse (`pipewire-pulse`), subscribed to server events; output picker lists live sinks and filters unplugged card ports/profiles | on events only, never on a timer |
 | `Battery` | `/sys/class/power_supply/BAT*`; hidden when none | every 30 s |
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
 | `Launcher` | the command of the taOS button | on click |
@@ -333,7 +337,11 @@ RUN_TESTS=1 native/shell/dev-build.sh ...      # also runs ctest
 `TAOS_EXTRA_CXX_FLAGS` passes compiler flags; on a Debian 13 host with Qt 6.12
 (its private headers mention `struct wl_fixes`, a libwayland 1.24 type, while
 Debian ships 1.23) use `-include shim.h` where `shim.h` holds `struct wl_fixes;`.
-Needs Qt >= 6.8 (Core, Gui, Network, DBus, Qml, Quick, Test) and LayerShellQt. Running needs
+Needs Qt >= 6.8 (Core, Gui, Network, DBus, Qml, Quick, Test) and LayerShellQt. LayerShellQt 6.6
+added `Window::setScreen()` and `Window::setDesiredSize()`; a CMake compile probe detects which
+API the found library has, so the shell builds against both the 6.6 the CI pins and the older
+6.3.x the distribution ships (on 6.3.x those two calls are skipped and the surfaces fall back to
+`QQuickView::setScreen()` + `resize()` before `create()`, which 6.3.x honours). Running needs
 the Qt libraries and plugins on the library path: see `tests/dev-env.sh.example`.
 
 Tests: `ctest` runs the Qt Test unit tests (clock formatting, network and
@@ -441,6 +449,11 @@ screen. Steps are 5 points and never go above 100%. Bind the keys with
 `sway/50-taos-audio-keys.conf`. `TAOS_BAR_PULSE_SERVER` points the bar at
 another sound server (tests, demos). `TAOS_BAR_OPEN_MENU=network|audio` opens
 that menu two seconds after start (screenshots).
+
+Scrolling the wheel over the volume icon changes the output volume directly
+(vertical wheel only; horizontal wheel events are ignored). The icon's own
+`BarItem` MouseArea carries the hover feedback; the `WheelHandler` is a plain
+wheel listener and declares no hover property of its own.
 
 Tests: `test_audiostate` (naming, filtering, profile choices, from written-out
 data), `test_audio` (the controller against a recording fake), `test_baripc`,
@@ -587,13 +600,37 @@ keyboard path in the real layer surface, and that 120 Hz over the owner's cable
 really lights up (the Keep question is the safety net). No arrangement editor;
 monitors with the same make, model and serial share one setting.
 
+## App groups (`taos-appgroups`)
+
+App groups run a set of apps in one Incus container with one set of session sockets: a `wl-<id>` Wayland
+device and a `pa-<id>` audio device per session, both listening under the host session directory
+(`/var/lib/taos/session`), never under the container's `/run` (a proxy listening under `/run` dies with the
+container's tmpfs, which is how a reboot once took a group's Wayland socket). The creating session and its
+runtime dir are recorded per container under `sessions/`; a launch removes a device only if its own session
+made it and the socket is verifiably missing. `taos-appgroups health` is the session-start check: it re-applies
+the devices a reboot took, the Wayland one always and the audio one when the group holds the audio grant. The desktop session
+runs it at start (`taos-kwin-session`), so a reboot heals the groups without a person doing anything. See
+[`appgroups/README.md`](appgroups/README.md).
+
 ## Dock (`taos-dock`)
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
 small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
-belongs to an app by its app_id (file id or StartupWMClass). Minimised state lives in the compositor (the sway
+belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
+four X-taOS keys exactly as the launcher does (`taos::locationRawFrom` in `common/location.h`: X-taOS-Location, else
+X-taOS-AppGroup, X-taOS-ContainerApp, X-taOS-WebApp, else the host). The tooltip and the accessible name always name it.
+The tooltip is two lines: the app's name, with the location below it, smaller and in the theme's secondary text colour
+("Chromium" over "internet-apps", "Files" over "This computer", "Mail" over "Web"; a minimised cell is its title over the
+location; the taskbar button its "Name: Title" over the location). The models carry the two lines as the `tooltip` and
+`tooltipDetail` roles; a tip with no location (unknown, or the Apps cell) stays one line. The accessible name keeps one
+string ("Chromium (internet-apps), not running"), and a non-host item, or one whose name another item shares, carries a corner letter
+(G group, C container, V vm, R remote, W web, H host). A window that matches no entry and whose engine reports no
+location shows its bare name: the location is unknown, never assumed to be the host. The KWin bridge reports no
+location per window today, so a running app-group window pairs with its entry through StartupWMClass and
+`X-taOS-AppId` (`DesktopIndex::matchWindow`). `dockshot --scene tip --app <key> [--apps dir]` renders a hovered tip.
+Minimised state lives in the compositor (the sway
 mark `taos_min_<conid>`); the dock keeps none, so a restarted dock rebuilds from the window list. The window
 engine behind it is `SwayEngine` (a fallback to be replaced by `taos_window_core`) or, with
 `TAOS_DOCK_ENGINE=cli`, the `taos-window` tool. Include `sway/47-taos-dock.conf`. The six native apps (Activity, Notifications, Decisions, Settings, Agents, Messages) are

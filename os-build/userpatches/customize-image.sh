@@ -64,7 +64,7 @@ echo ">>> TinyAgentOS: Installing system dependencies"
 apt-get update -qq
 apt-get install -y -qq \
     python3 python3-pip python3-venv \
-    git curl wget gnupg \
+    git curl wget gnupg ncurses-term \
     incus-client \
     docker.io docker-compose \
     avahi-daemon
