@@ -52,7 +52,8 @@ Procedures and architecture for contributing to
   exists (`agent_debugger.html`); if you must touch it, match its existing Pico CSS + htmx style.
 - **Frontend** - React + TypeScript SPA in `desktop/`. Built with Vite: `npm run build` outputs
   to `static/desktop/` (gitignored). For development: `npm run dev` serves with hot reload on
-  port 5173. One concern per component; API calls in dedicated hooks or service files.
+  port 5173, localhost only (never add `--host` or a network `server.host`/`preview.host`;
+  `scripts/vite_dev_server_exposure_guard.py` fails CI if anything does). One concern per component; API calls in dedicated hooks or service files.
 - **Cluster** - worker registration, routing to remote nodes, model archive/promotion on capable
   hardware, GPU lease claim/release, hardware-tier compatibility.
 
@@ -313,6 +314,15 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   `edited` activity type (which is what a base change fires) so the new diff is
   actually inspected. If you change a PR's base and this gate goes red, that is
   the new diff being judged, not a flake -- re-read what the failure names.
+- **Install E2E** (`.github/workflows/install-e2e.yml`): runs the real
+  `scripts/install-server.sh` from the checkout on Debian 13, Debian 12 and
+  Ubuntu 24.04, on both amd64 and arm64 runners, and asserts
+  `tinyagentos.service` is active, `/api/health` returns 200 and
+  `docker compose` works. It is the end-to-end guard for the installer's
+  distro/package fallbacks (the Docker official-repo path and its rollback),
+  so a change to `scripts/install-server.sh` that only unit-tests clean is
+  still exercised here against the real apt. Its self-test lives in
+  `tests/test_install_e2e_workflow.py`.
 
 ## PR / CI flow (fork specifics)
 

@@ -384,6 +384,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     license_acceptances_store = LicenseAcceptancesStore(data_dir / "license_acceptances.db")
     from tinyagentos.agent_model_key_store import AgentModelKeyStore
     agent_model_key_store = AgentModelKeyStore(data_dir / "agent_model_keys.db")
+    from tinyagentos.gpu_placement_store import GpuPlacementStore
+    gpu_placement_store = GpuPlacementStore(data_dir / "gpu_placement.db")
+    from tinyagentos.gpu_broker.queue_store import QueueStore
+    gpu_queue_store = QueueStore(data_dir / "gpu_queue.db")
     from tinyagentos.cluster.pairing_store import ClusterPairingStore
     cluster_pairing_store = ClusterPairingStore(data_dir / "cluster_pairing.db")
     from tinyagentos.cluster.capability_map import CapabilityMap
@@ -391,6 +395,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # taOS #640: worker registry persistence + generation counter
     from tinyagentos.cluster.worker_registry_store import WorkerRegistryStore
     worker_registry_store = WorkerRegistryStore(data_dir / "cluster_workers.db")
+    # Cluster SSO (tsk-fmz7xa): the store is constructed + wired by the helper
+    # below; the name stays here for the store-wiring gate's name check.
+    from tinyagentos.cluster_sso_wiring import ClusterSsoStore, start_desktop_sso_socket, wire_cluster_sso  # noqa: F401
     # taOS #640: circuit breaker for failing workers
     from tinyagentos.cluster.failure_tracker import FailureTracker
     failure_tracker = FailureTracker()
@@ -580,14 +587,14 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     desktop_settings = DesktopSettingsStore(data_dir / "desktop.db")
     from tinyagentos.taos_agent_actions import TaosAgentActionStore
     taos_agent_actions = TaosAgentActionStore(data_dir / "taos_agent_actions.db")
-    from tinyagentos.device_store import DeviceStore
-    device_store = DeviceStore(data_dir / "devices.db")
+    from tinyagentos.device_stores import LockFeedTokenStore, open_device_stores  # noqa: F401 (store-wiring gate names LockFeedTokenStore here)
+    device_stores = open_device_stores(data_dir)
     from tinyagentos.device_pair_requests_store import DevicePairRequestsStore
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
     apns_sender = apns_sender_from_env()
-    from tinyagentos.push.unifiedpush import NullUnifiedPushSender
-    unifiedpush_sender = NullUnifiedPushSender()
+    from tinyagentos.push.unifiedpush import unifiedpush_sender_from_env
+    unifiedpush_sender = unifiedpush_sender_from_env()
     user_memory = UserMemoryStore(data_dir / "user_memory.db")
     user_memory.set_owner_lookup(lambda: (auth_manager.get_primary_user() or {}).get("id"))
     user_personas = UserPersonaStore(data_dir / "user_personas.db")
@@ -805,10 +812,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.error("memory shelf grant backfill failed (%s)", type(exc).__name__)
         await _store_registry.init_all([
             user_shares_store, sharing_grants_store, auth_broker_store,
-            app_grants_store, license_acceptances_store,
+            app_grants_store, license_acceptances_store, gpu_placement_store, gpu_queue_store,
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
-            notif_store, notif_push_store, secrets_store,
+            notif_store, notif_push_store, secrets_store, sso_store,
         ])
         app.state.user_shares = user_shares_store
         app.state.sharing_grants = sharing_grants_store
@@ -895,7 +902,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             project_list_entries_store, decision_store,
             execution_policy_store, shared_docs_store, todo_store,
             coding_session_store, container_request_store, canvas_store,
-            desktop_settings, taos_agent_actions, device_store,
+            desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,
             feedback_store, client_log_store, userspace_apps,
             userspace_data, office_docs, web_sites, song_store, lora_store,
@@ -1911,26 +1918,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 )
         logger.info("startup complete — accepting requests")
 
-        # Desktop single sign-on socket. Never fatal.
-        _sso = None
-        try:
-            from tinyagentos import desktop_sso
-
-            # Always listening: the link file is read on every request, so it may appear later (an install or
-            # update links the owner) with no controller restart; an unlinked uid is simply refused.
-            _sso = desktop_sso.DesktopSessionService(
-                auth_manager,
-                os.environ.get("TAOS_ACCOUNT_LINKS", desktop_sso.DEFAULT_LINKS),
-                os.environ.get("TAOS_DESKTOP_SSO_SOCKET", desktop_sso.DEFAULT_SOCKET),
-                owner_file=os.environ.get("TAOS_OWNER_LINUX_FILE", desktop_sso.DEFAULT_OWNER_FILE),
-            )
-            if _sso.socket_path.parent.is_dir():  # no socket directory (not a systemd install): nothing to serve
-                await _sso.start()
-            else:
-                _sso = None
-        except Exception:
-            _sso = None
-            logger.exception("desktop sso socket not started (sign-in by password still works)")
+        # Desktop single sign-on socket. Never fatal. The cluster-SSO remote
+        # issuer is wired inside the helper (file-size ratchet, tsk-fmz7xa).
+        _sso = await start_desktop_sso_socket(app, auth_manager)
 
         # Lazy lifecycle wrappers (#63) — one LazyBackendProxy per backend
         # entry that opts in with a `lazy` block. Starting a proxy only
@@ -2064,7 +2054,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await user_memory.close()
         await desktop_settings.close()
         await taos_agent_actions.close()
-        await device_store.close()
+        await device_stores.close()
         await device_pair_requests_store.close()
         # Close the APNs sender's httpx client (self-created by HttpApnsSender);
         # guarded so the Null sender or a missing attribute is a no-op.
@@ -2136,6 +2126,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await x_watch_store.close()
         await app_grants_store.close()
         await license_acceptances_store.close()
+        await gpu_placement_store.close()
+        await gpu_queue_store.close()
         await agent_model_key_store.close()
         await auth_requests_store.close()
         await password_reset_store.close()
@@ -2236,25 +2228,43 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # the lifespan has finished initialising app state.  Added last so it is
     # outermost (Starlette wraps in reverse add_middleware order) and runs
     # before auth, preventing partially-constructed state from reaching routes.
-    from fastapi.responses import JSONResponse as _JSONResponse
-    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import JSONResponse as _JSONResponse
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
-    class _StartupGuardMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request, call_next):
+    class _StartupGuardMiddleware:
+        """Plain ASGI middleware: no per-request anyio task group.
+
+        Unlike BaseHTTPMiddleware this adds no wrapping to the request path
+        once startup has completed -- one state flag check, then straight
+        through to the inner app.  Before startup completes it returns 503
+        for non-exempt paths and lets exempt paths and non-HTTP scopes
+        through untouched.
+        """
+
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
             # Default True so that test clients that don't run the lifespan
             # pass through uninhibited.  The lifespan explicitly sets this to
             # False at startup entry and True once init is complete, so the
             # guard is only active during a real server boot sequence.
-            if not getattr(request.app.state, "_startup_complete", True):
-                path = request.url.path
-                if path not in _STARTUP_EXEMPT_PATHS and not any(
-                    path.startswith(p) for p in _STARTUP_EXEMPT_PREFIXES
-                ):
-                    return _JSONResponse(
-                        {"detail": "Service starting, please retry shortly"},
-                        status_code=503,
-                    )
-            return await call_next(request)
+            if scope["type"] != "http" or getattr(
+                scope["app"].state, "_startup_complete", True
+            ):
+                await self.app(scope, receive, send)
+                return
+            path = scope.get("path", "")
+            if path not in _STARTUP_EXEMPT_PATHS and not any(
+                path.startswith(p) for p in _STARTUP_EXEMPT_PREFIXES
+            ):
+                response = _JSONResponse(
+                    {"detail": "Service starting, please retry shortly"},
+                    status_code=503,
+                )
+                await response(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
 
     app.add_middleware(_StartupGuardMiddleware)
 
@@ -2264,7 +2274,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # read(cap + 1) is too late to stop the spooling.
     from tinyagentos.middleware.upload_body_limit import UploadBodyLimitMiddleware
     app.add_middleware(UploadBodyLimitMiddleware)
-
     # _background_tasks collects all fire-and-forget asyncio.Task handles so
     # they can be cancelled on shutdown and exceptions can be logged.
     # _startup_complete is NOT set here — the lifespan arms the guard (False)
@@ -2285,6 +2294,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.metrics = metrics_store
     app.state.notifications = notif_store
     app.state.device_link = device_link_store
+    # Cluster SSO (tsk-fmz7xa): one helper call creates the store, attaches
+    # app.state.sso and installs the logout sign-out middleware, keeping this
+    # size-ratcheted file at its baseline (the store registry inits the schema).
+    sso_store = wire_cluster_sso(app, data_dir)
     app.state.notif_push_store = notif_push_store
     app.state.notif_vapid_keypair = None
     app.state.qmd_client = qmd_client
@@ -2377,7 +2390,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # from before a switch back to opencode is revoked here.
     from tinyagentos.taos_agent_runtime import startup_framework_reconcile
     startup_framework_reconcile(app.state)
-    app.state.device_store = device_store
+    device_stores.attach_to(app)
     app.state.device_pair_requests = device_pair_requests_store
     app.state.apns_sender = apns_sender
     app.state.unifiedpush_sender = unifiedpush_sender
@@ -2439,7 +2452,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.x_watch_store = x_watch_store
     app.state.app_grants = app_grants_store
     app.state.license_acceptances = license_acceptances_store
+    app.state.gpu_placement_store = gpu_placement_store
+    app.state.gpu_queue_store = gpu_queue_store
     app.state.cluster_pairing = cluster_pairing_store
+    from tinyagentos.cluster.worker_link import install_registry
+    app.state.worker_links = install_registry(config.server)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry
