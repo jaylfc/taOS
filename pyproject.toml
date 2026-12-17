@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tinyagentos"
-version = "1.0.0-beta.58"
+version = "1.0.0-beta.59"
 description = "Self-hosted AI agent memory system for low-power hardware"
 license = { file = "LICENSE" }
 # Upper-capped at <3.15 because the proxy extra's litellm (pinned
@@ -39,7 +39,7 @@ dependencies = [
     "lxml>=5.0.0",
     "readability-lxml>=0.8.1",
     # Memory system — published to PyPI
-    "taosmd==0.4.0",
+    "taosmd[onnx]==0.5.24",
     # WebSocket client for dashboard proxy (shortcut_proxy.py)
     "websockets>=12.0",
     # Web Push VAPID signing — pulls in cryptography, http-ece, py-vapid
@@ -130,6 +130,9 @@ dev = [
     # and a hosted runner has 2 vCPU, so -n auto caps at 2 workers no matter how
     # many tests there are; the only remaining lever is more jobs (#2135).
     "pytest-split>=0.9.0",
+    # Diff-ratchet lint gate for the CI lint job (#739): ruff (F, E9) on the
+    # Python files a PR changed, whole tree on push. Config in [tool.ruff].
+    "ruff>=0.17",
     "httpx",
     "respx>=0.21.0",
     "websockets>=12.0",
@@ -149,6 +152,18 @@ taos = "tinyagentos.app:main"
 taos-gui = "tinyagentos.app:gui"
 taos-worker-ctl = "tinyagentos.cli.worker:main"
 taosctl = "tinyagentos.cli.taosctl.__main__:main"
+
+[tool.ruff]
+# Ruff enforcement starts with #739: the CI lint job runs ruff (F, E9) on
+# PR-changed Python files, and on the whole tree for push events.
+target-version = "py311"
+# The tree was hand-wrapped well past the 88-char default long before
+# lint existed; 120 matches the bulk of it (only ~7% of lines in
+# tinyagentos/ exceed 120) without demanding a formatting rewrite.
+line-length = 120
+
+[tool.ruff.lint]
+select = ["F", "E9"]
 
 [tool.pytest.ini_options]
 # Per-test timeout: a single hung test fails fast and named instead of

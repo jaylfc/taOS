@@ -237,7 +237,10 @@ class TestSetupStatus:
 
     async def test_npu_present_and_backend_state(self, client, app, monkeypatch):
         """A Rockchip profile surfaces the step; completion mirrors a live
-        rkllama probe (#1535)."""
+        rkllama probe (#1535). Since #328 rk-llama.cpp is the default
+        backend for new installs, but a live rkllama on an existing
+        install still completes the step (jaylfc's #4503 review: existing
+        installs stay as they are)."""
         from types import SimpleNamespace
 
         app.state.hardware_profile = SimpleNamespace(
@@ -254,6 +257,8 @@ class TestSetupStatus:
         resp = await client.get("/api/setup/status")
         data = resp.json()
         assert data["npu_present"] is True
+        # A live rkllama satisfies the step on its own — existing installs
+        # are not re-prompted for the new default backend (#4503).
         assert data["npu_backend_running"] is True
 
     async def test_npu_present_backend_not_running(self, client, app, monkeypatch):
@@ -275,8 +280,9 @@ class TestSetupStatus:
         assert data["npu_backend_running"] is False
 
     async def test_npu_backend_running_true_via_rkllamacpp_alone(self, client, app, monkeypatch):
-        """Either NPU backend running satisfies the step — they're
-        alternatives, not a matched pair."""
+        """rk-llama.cpp running satisfies the step on its own — since
+        #328 it is the default NPU backend for new installs; the step
+        keys on either backend being live."""
         from types import SimpleNamespace
 
         app.state.hardware_profile = SimpleNamespace(
@@ -376,12 +382,97 @@ class TestAccelDetection:
             cpu=SimpleNamespace(arch="arm64"),
         )
         import tinyagentos.installers.llamacpp_installer as llamacpp
+        import tinyagentos.installers.mlx_installer as mlx
         import tinyagentos.routes.setup as setup_routes
 
         monkeypatch.setattr(llamacpp, "llamacpp_is_running", lambda: False)
         monkeypatch.setattr(setup_routes, "_llamacpp_probe_cache", (0.0, False))
+        monkeypatch.setattr(mlx, "mlx_server_is_running", lambda *a, **k: False)
+        monkeypatch.setattr(setup_routes, "_mlx_probe_cache", (0.0, False))
         resp = await client.get("/api/setup/status")
-        assert resp.json()["accel"] == "metal"
+        data = resp.json()
+        assert data["accel"] == "metal"
+        assert data["default_backend_running"] is False
+
+    async def test_accel_metal_fails_closed_when_a_probe_raises(
+        self, client, app, monkeypatch
+    ):
+        """A probe that raises must leave the step unsatisfied, not 500 the
+        checklist route (Kilo on #3351)."""
+        from types import SimpleNamespace
+
+        app.state.hardware_profile = SimpleNamespace(
+            npu=SimpleNamespace(type="none"),
+            gpu=SimpleNamespace(type="apple", cuda=False, rocm=False),
+            cpu=SimpleNamespace(arch="arm64"),
+        )
+        import tinyagentos.installers.llamacpp_installer as llamacpp
+        import tinyagentos.installers.mlx_installer as mlx
+        import tinyagentos.routes.setup as setup_routes
+
+        monkeypatch.setattr(llamacpp, "llamacpp_is_running", lambda: False)
+        monkeypatch.setattr(setup_routes, "_llamacpp_probe_cache", (0.0, False))
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("mlx runtime exploded")
+
+        monkeypatch.setattr(mlx, "mlx_server_is_running", _boom)
+        monkeypatch.setattr(setup_routes, "_mlx_probe_cache", (0.0, False))
+
+        resp = await client.get("/api/setup/status")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["accel"] == "metal"
+        assert data["default_backend_running"] is False
+
+    async def test_accel_metal_is_satisfied_by_the_mlx_backend_alone(
+        self, client, app, monkeypatch
+    ):
+        """Apple Silicon runs llama.cpp (Metal) or MLX: with only the MLX server
+        up the step is done (taOS #329), not "backend missing"."""
+        from types import SimpleNamespace
+
+        app.state.hardware_profile = SimpleNamespace(
+            npu=SimpleNamespace(type="none"),
+            gpu=SimpleNamespace(type="apple", cuda=False, rocm=False),
+            cpu=SimpleNamespace(arch="arm64"),
+        )
+        import tinyagentos.installers.llamacpp_installer as llamacpp
+        import tinyagentos.installers.mlx_installer as mlx
+        import tinyagentos.routes.setup as setup_routes
+
+        monkeypatch.setattr(llamacpp, "llamacpp_is_running", lambda: False)
+        monkeypatch.setattr(setup_routes, "_llamacpp_probe_cache", (0.0, False))
+        monkeypatch.setattr(mlx, "mlx_server_is_running", lambda *a, **k: True)
+        monkeypatch.setattr(setup_routes, "_mlx_probe_cache", (0.0, False))
+        resp = await client.get("/api/setup/status")
+        data = resp.json()
+        assert data["accel"] == "metal"
+        assert data["default_backend_running"] is True
+
+    async def test_accel_cuda_never_consults_the_mlx_probe(
+        self, client, app, monkeypatch
+    ):
+        """The MLX short-circuit belongs to the metal branch only."""
+        from types import SimpleNamespace
+
+        app.state.hardware_profile = SimpleNamespace(
+            npu=SimpleNamespace(type="none"),
+            gpu=SimpleNamespace(type="nvidia", cuda=True, rocm=False),
+            cpu=SimpleNamespace(arch="x86_64"),
+        )
+        import tinyagentos.installers.llamacpp_installer as llamacpp
+        import tinyagentos.installers.mlx_installer as mlx
+        import tinyagentos.routes.setup as setup_routes
+
+        monkeypatch.setattr(llamacpp, "llamacpp_is_running", lambda: False)
+        monkeypatch.setattr(setup_routes, "_llamacpp_probe_cache", (0.0, False))
+        monkeypatch.setattr(mlx, "mlx_server_is_running", lambda *a, **k: True)
+        monkeypatch.setattr(setup_routes, "_mlx_probe_cache", (0.0, False))
+        resp = await client.get("/api/setup/status")
+        data = resp.json()
+        assert data["accel"] == "cuda"
+        assert data["default_backend_running"] is False
 
     async def test_accel_cpu_on_x86_with_no_gpu(self, client, app, monkeypatch):
         from types import SimpleNamespace
@@ -460,9 +551,10 @@ class TestSetupDismiss:
 
 @pytest.mark.asyncio
 class TestInstallNpuBackend:
-    """Gated on npu_present; triggers the rkllama + rk-llama.cpp backend
-    SERVER installs (not model pulls) via the same script path the Store
-    uses."""
+    """Gated on npu_present; triggers the rk-llama.cpp backend SERVER
+    install (not model pulls) via the same script path the Store uses.
+    rkllama is NOT installed here since #328 — it is lazy and chains in
+    via the Store resolver when an .rkllm model is picked."""
 
     async def test_404_or_400_when_no_hardware_profile(self, client, app):
         app.state.hardware_profile = None
@@ -477,12 +569,13 @@ class TestInstallNpuBackend:
         resp = await client.post("/api/setup/install-npu-backend")
         assert resp.status_code == 400
 
-    async def test_triggers_both_backend_installs_when_npu_present(
+    async def test_triggers_only_rkllamacpp_install_when_npu_present(
         self, client, app, monkeypatch,
     ):
-        """Both rkllama and rk-llama-cpp get dispatched through
-        _legacy_install — the exact same script path Store installs use —
-        and never touch the model-pull or image-gen paths."""
+        """Only rk-llama-cpp gets dispatched through _legacy_install —
+        the exact same script path Store installs use — and the endpoint
+        never touches rkllama (lazy since #328), model pulls, or the
+        image-gen paths."""
         from types import SimpleNamespace
 
         from fastapi.responses import JSONResponse
@@ -506,17 +599,16 @@ class TestInstallNpuBackend:
         data = resp.json()
         assert data["ok"] is True
         assert data["npu_present"] is True
-        assert set(data["backends"].keys()) == {"rkllama", "rk-llama-cpp"}
-        assert data["backends"]["rkllama"]["started"] is True
+        assert set(data["backends"].keys()) == {"rk-llama-cpp"}
         assert data["backends"]["rk-llama-cpp"]["started"] is True
-        assert "install_id" in data["backends"]["rkllama"]
+        assert "install_id" in data["backends"]["rk-llama-cpp"]
 
-        # The two installs run as background tasks; let the loop drain them.
+        # The install runs as a background task; let the loop drain it.
         for _ in range(50):
-            if len(calls) == 2:
+            if len(calls) == 1:
                 break
             await asyncio.sleep(0.01)
-        assert set(calls) == {"rkllama", "rk-llama-cpp"}
+        assert calls == ["rk-llama-cpp"]
 
     async def test_reruns_safely_when_already_running(self, client, app, monkeypatch):
         """Re-running (e.g. a half-installed box) is a no-op-safe retry —
@@ -571,7 +663,7 @@ class TestInstallBackend:
 
     async def test_rknpu_delegates_to_install_npu_backend(self, client, app, monkeypatch):
         """On a Rockchip board, install-backend does exactly what
-        install-npu-backend does (both rkllama + rk-llama-cpp)."""
+        install-npu-backend does (rk-llama.cpp only since #328)."""
         from types import SimpleNamespace
 
         from fastapi.responses import JSONResponse
@@ -594,13 +686,13 @@ class TestInstallBackend:
         assert resp.status_code == 200
         data = resp.json()
         assert data["npu_present"] is True
-        assert set(data["backends"].keys()) == {"rkllama", "rk-llama-cpp"}
+        assert set(data["backends"].keys()) == {"rk-llama-cpp"}
 
         for _ in range(50):
-            if len(calls) == 2:
+            if len(calls) == 1:
                 break
             await asyncio.sleep(0.01)
-        assert set(calls) == {"rkllama", "rk-llama-cpp"}
+        assert calls == ["rk-llama-cpp"]
 
     async def test_cuda_dispatches_llama_cpp_install(self, client, app, monkeypatch):
         from types import SimpleNamespace

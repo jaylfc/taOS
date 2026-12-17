@@ -1514,6 +1514,16 @@ class TestLibraryStoreRules:
 # P3: HeavyDownloadProcessor
 # ---------------------------------------------------------------------------
 
+    @pytest.mark.asyncio
+    async def test_create_rule_duplicate_pattern_rejected(self, lib_store):
+        """Rule patterns are unique case-insensitively, enforced by the
+        store insert itself, not just a route pre-check."""
+        await lib_store.create_rule(source_pattern="*youtube.com/*")
+        with pytest.raises(ValueError):
+            await lib_store.create_rule(source_pattern="*YouTube.com/*")
+        rules = await lib_store.list_rules()
+        assert len(rules) == 1
+
 
 class TestHeavyDownloadProcessor:
     @pytest.mark.asyncio
@@ -1704,6 +1714,42 @@ class TestRunHeavyPipeline:
         jobs = await lib_store.get_item_jobs(item_id)
         heavy_jobs = [j for j in jobs if j["stage"] == "heavy_download"]
         assert len(heavy_jobs) >= 1
+
+    @pytest.mark.asyncio
+    async def test_run_heavy_pipeline_updates_own_job(self, lib_store, storage_dir):
+        """The pipeline completes the job IT created, even when a newer
+        job for the same item appears while the download runs."""
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=own-job",
+        )
+        storage_dir.joinpath("downloads").mkdir(parents=True, exist_ok=True)
+        mock_path = str(storage_dir / "downloads" / "test.mp4")
+        storage_dir.joinpath("downloads", "test.mp4").write_text("fake data")
+
+        async def _download_with_interloper(*args, **kwargs):
+            # A second trigger lands while this download is running.
+            await lib_store.create_job(item_id, "heavy_download")
+            return mock_path
+
+        from unittest.mock import patch
+
+        from tinyagentos.library_pipeline import run_heavy_pipeline
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.download_video",
+            _download_with_interloper,
+        ):
+            result = await run_heavy_pipeline(
+                lib_store, item_id, storage_dir, quality="720",
+            )
+
+        assert result is not None
+        jobs = await lib_store.get_item_jobs(item_id)
+        heavy = [j for j in jobs if j["stage"] == "heavy_download"]
+        assert len(heavy) == 2
+        assert heavy[0]["state"] == "done"    # the pipeline's own job
+        assert heavy[1]["state"] == "queued"  # the interloper, untouched
 
 
 # ---------------------------------------------------------------------------
@@ -2662,3 +2708,800 @@ class TestOfficeHardening:
         artifacts = await PptxProcessor(lib_store, storage_dir).process(item)
         assert len(artifacts) == 1
         assert "Grouped shape text" in Path(artifacts[0]["path"]).read_text()
+
+
+# ---------------------------------------------------------------------------
+# Library P2 (#2059): YouTube all-language transcripts, description artifact,
+# and failure states on the item card data
+# ---------------------------------------------------------------------------
+
+
+def _async_raise(exc):
+    """Return an async callable that raises ``exc`` (for mocking fetch)."""
+    async def _inner(*args, **kwargs):
+        raise exc
+    return _inner
+
+
+class TestYouTubeProcessorP2:
+    @pytest.mark.asyncio
+    async def test_description_and_all_language_transcripts(self, lib_store, storage_dir):
+        """Description becomes an indexable artifact; every transcript
+        language gets its own transcript artifact with the right language."""
+        from unittest.mock import patch
+
+        from tinyagentos.library_collections import _TEXT_ARTIFACT_KINDS
+
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=multi123",
+        )
+        item = await lib_store.get_item(item_id)
+
+        mock_result = {
+            "title": "Multi Video",
+            "author": "Chan",
+            "content": "English transcript.",
+            "description": "A full description of the video.",
+            "thumbnail": None,
+            "transcripts": [
+                {"language": "en", "content": "English transcript."},
+                {"language": "es", "content": "Transcripción en español."},
+            ],
+            "metadata": {
+                "video_id": "multi123",
+                "channel": "Chan",
+                "duration": 60,
+                "upload_date": "20260101",
+                "chapters": [],
+            },
+        }
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_return(mock_result),
+        ):
+            proc = YouTubeProcessor(lib_store, storage_dir)
+            artifacts = await proc.process(item)
+
+        kinds = {a["kind"] for a in artifacts}
+        assert "description" in kinds
+        # The collections handoff only indexes known text kinds; the
+        # description artifact must be one of them or it never reaches agents.
+        assert "description" in _TEXT_ARTIFACT_KINDS
+
+        desc = [a for a in artifacts if a["kind"] == "description"][0]
+        assert Path(desc["path"]).read_text(encoding="utf-8") == (
+            "A full description of the video."
+        )
+
+        transcripts = [a for a in artifacts if a["kind"] == "transcript"]
+        assert len(transcripts) == 2
+        assert {a["meta"]["language"] for a in transcripts} == {"en", "es"}
+
+        updated = await lib_store.get_item(item_id)
+        meta = json.loads(updated["meta_json"])
+        assert meta["transcript_status"] == "available"
+        assert set(meta["transcript_languages"]) == {"en", "es"}
+
+    @pytest.mark.asyncio
+    async def test_no_transcript_records_card_state(self, lib_store, storage_dir):
+        """A video with no captions must say so on the item card data —
+        not silently land with metadata only (issue #2059, pitfall 8)."""
+        from unittest.mock import patch
+
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=nocaps123",
+        )
+
+        mock_result = {
+            "title": "No Captions",
+            "author": "Chan",
+            "content": "",
+            "description": "Has a description but no captions.",
+            "thumbnail": None,
+            "transcripts": [],
+            "metadata": {
+                "video_id": "nocaps123",
+                "channel": "Chan",
+                "chapters": [],
+            },
+        }
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_return(mock_result),
+        ):
+            await run_pipeline(lib_store, item_id, storage_dir)
+
+        item = await lib_store.get_item(item_id)
+        # The cheap artifacts that DO exist still land, so the item is ready…
+        assert item["status"] == "ready"
+        artifacts = await lib_store.get_artifacts(item_id)
+        kinds = {a["kind"] for a in artifacts}
+        assert "description" in kinds
+        assert "transcript" not in kinds
+        # …but the missing transcript is explicit on the card data.
+        meta = json.loads(item["meta_json"])
+        assert meta["transcript_status"] == "unavailable"
+
+    @pytest.mark.asyncio
+    async def test_unavailable_video_records_failure_state(self, lib_store, storage_dir):
+        """An unavailable video ends in error with the specific reason on
+        the card, not the pipeline's generic failure message."""
+        from unittest.mock import patch
+
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=gone123",
+        )
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_raise(RuntimeError(
+                "yt-dlp metadata fetch failed for "
+                "'https://youtube.com/watch?v=gone123': ERROR: Video unavailable"
+            )),
+        ):
+            await run_pipeline(lib_store, item_id, storage_dir)
+
+        item = await lib_store.get_item(item_id)
+        assert item["status"] == "error"
+        meta = json.loads(item["meta_json"])
+        assert meta["youtube_fetch_state"] == "unavailable"
+        assert "unavailable" in meta["error"].lower()
+        assert meta["error"] != "Pipeline failed for kind=url:youtube"
+
+    @pytest.mark.asyncio
+    async def test_geo_blocked_video_records_failure_state(self, lib_store, storage_dir):
+        """A geo-blocked video is classified as such on the item card."""
+        from unittest.mock import patch
+
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=geo123",
+        )
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_raise(RuntimeError(
+                "yt-dlp metadata fetch failed for "
+                "'https://youtube.com/watch?v=geo123': ERROR: The uploader "
+                "has not made this video available in your country"
+            )),
+        ):
+            await run_pipeline(lib_store, item_id, storage_dir)
+
+        item = await lib_store.get_item(item_id)
+        assert item["status"] == "error"
+        meta = json.loads(item["meta_json"])
+        assert meta["youtube_fetch_state"] == "geo_blocked"
+        assert "geo" in meta["error"].lower()
+
+
+class TestWebProcessorP2:
+    @pytest.mark.asyncio
+    async def test_page_with_no_extractable_text_records_state(self, lib_store, storage_dir):
+        """A fetched page with no readable text records that state on the
+        item instead of silently producing a metadata-only success."""
+        from unittest.mock import patch
+
+        html = (
+            "<html><body><script>var tracker = 1;</script>"
+            "<img src=\"/pixel.png\"></body></html>"
+        )
+
+        item_id = await lib_store.create_item(
+            kind="url:web",
+            source_url="https://example.com/empty-article",
+            title="",
+        )
+        item = await lib_store.get_item(item_id)
+
+        proc = WebProcessor(lib_store, storage_dir)
+        mock_resp = _mock_httpx_response(html, 200)
+        with (
+            patch("httpx.AsyncClient") as mock_client_cls,
+            patch(
+                "tinyagentos.routes.desktop_browser.ssrf.validate_url_or_raise",
+            ),
+        ):
+            mock_client_cls.return_value.__aenter__.return_value.stream = (
+                _mock_stream_callable(mock_resp)
+            )
+            artifacts = await proc.process(item)
+
+        kinds = {a["kind"] for a in artifacts}
+        assert "text" not in kinds
+
+        updated = await lib_store.get_item(item_id)
+        meta = json.loads(updated["meta_json"])
+        assert meta["text_status"] == "no_text_extracted"
+
+class TestYouTubeProcessorP2Regressions:
+    @pytest.mark.asyncio
+    async def test_private_video_with_geo_in_id_is_not_geo_blocked(self, lib_store, storage_dir):
+        """A private-video failure whose URL contains "geo" (in the video
+        ID) must classify as private, not geo_blocked."""
+        from unittest.mock import patch
+
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=geoABCDEFGH",
+        )
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_raise(RuntimeError(
+                "yt-dlp metadata fetch failed for "
+                "'https://youtube.com/watch?v=geoABCDEFGH': "
+                "ERROR: This video is private"
+            )),
+        ):
+            await run_pipeline(lib_store, item_id, storage_dir)
+
+        item = await lib_store.get_item(item_id)
+        assert item["status"] == "error"
+        meta = json.loads(item["meta_json"])
+        assert meta["youtube_fetch_state"] == "private"
+
+    @pytest.mark.asyncio
+    async def test_preview_prefers_primary_transcript(self, lib_store, storage_dir):
+        """The card preview uses the primary transcript (fetch's content),
+        not whichever language sorts first in the transcripts list."""
+        from unittest.mock import patch
+
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=preview123",
+        )
+        item = await lib_store.get_item(item_id)
+
+        mock_result = {
+            "title": "Preview Video",
+            "author": "Chan",
+            "content": "Primary English transcript text.",
+            "description": "",
+            "thumbnail": None,
+            "transcripts": [
+                {"language": "ar", "content": "Arabic transcript text here."},
+                {"language": "en", "content": "Primary English transcript text."},
+            ],
+            "metadata": {"video_id": "preview123", "channel": "Chan", "chapters": []},
+        }
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_return(mock_result),
+        ):
+            proc = YouTubeProcessor(lib_store, storage_dir)
+            await proc.process(item)
+
+        updated = await lib_store.get_item(item_id)
+        meta = json.loads(updated["meta_json"])
+        assert meta["preview"] == "Primary English transcript text."
+
+
+    @pytest.mark.asyncio
+    async def test_failure_classification_ignores_keywords_in_url(self, lib_store, storage_dir):
+        """A generic fetch failure for a URL that happens to contain
+        "private", "unavailable" and "timeout" must classify as
+        fetch_failed: classification matches on the error text with the
+        source URL stripped, never on the URL itself."""
+        from unittest.mock import patch
+
+        url = "https://youtube.com/watch?v=private-unavailable-timeout"
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url=url,
+        )
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_raise(RuntimeError(
+                f"yt-dlp metadata fetch failed for {url!r}: "
+                "ERROR: something unexpected happened"
+            )),
+        ):
+            await run_pipeline(lib_store, item_id, storage_dir)
+
+        item = await lib_store.get_item(item_id)
+        assert item["status"] == "error"
+        meta = json.loads(item["meta_json"])
+        assert meta["youtube_fetch_state"] == "fetch_failed"
+
+
+class TestYouTubeProcessorP2Reprocess:
+    @pytest.mark.asyncio
+    async def test_successful_reprocess_clears_stale_failure_state(self, lib_store, storage_dir):
+        """Reprocessing after a failed, uncaptioned attempt must not keep
+        the old youtube_fetch_state or transcript_note once the retry
+        lands with captions."""
+        from unittest.mock import patch
+
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=retry123",
+        )
+        await lib_store.update_item(item_id, meta_json={
+            "youtube_fetch_state": "unavailable",
+            "transcript_status": "unavailable",
+            "transcript_note": (
+                "No subtitles or captions were available for this video."
+            ),
+        })
+        item = await lib_store.get_item(item_id)
+
+        mock_result = {
+            "title": "Retry Video",
+            "author": "Chan",
+            "content": "English transcript.",
+            "description": "",
+            "thumbnail": None,
+            "transcripts": [
+                {"language": "en", "content": "English transcript."},
+            ],
+            "metadata": {
+                "video_id": "retry123",
+                "channel": "Chan",
+                "chapters": [],
+            },
+        }
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_return(mock_result),
+        ):
+            proc = YouTubeProcessor(lib_store, storage_dir)
+            await proc.process(item)
+
+        updated = await lib_store.get_item(item_id)
+        meta = json.loads(updated["meta_json"])
+        assert "youtube_fetch_state" not in meta
+        assert meta["transcript_status"] == "available"
+        assert meta["transcript_languages"] == ["en"]
+        assert "transcript_note" not in meta
+
+    @pytest.mark.asyncio
+    async def test_uncaptioned_reprocess_clears_stale_languages(self, lib_store, storage_dir):
+        """A reprocess that finds no captions must drop the previous
+        attempt's transcript_languages."""
+        from unittest.mock import patch
+
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=retry456",
+        )
+        await lib_store.update_item(item_id, meta_json={
+            "transcript_status": "available",
+            "transcript_languages": ["en", "es"],
+        })
+        item = await lib_store.get_item(item_id)
+
+        mock_result = {
+            "title": "Retry Video",
+            "author": "Chan",
+            "content": "",
+            "description": "",
+            "thumbnail": None,
+            "transcripts": [],
+            "metadata": {
+                "video_id": "retry456",
+                "channel": "Chan",
+                "chapters": [],
+            },
+        }
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.fetch",
+            _async_return(mock_result),
+        ):
+            proc = YouTubeProcessor(lib_store, storage_dir)
+            await proc.process(item)
+
+        updated = await lib_store.get_item(item_id)
+        meta = json.loads(updated["meta_json"])
+        assert meta["transcript_status"] == "unavailable"
+        assert "transcript_languages" not in meta
+        assert meta["transcript_note"]
+
+
+# ---------------------------------------------------------------------------
+# P3 settings: persisted library settings + storage-cap enforcement (#2060)
+# ---------------------------------------------------------------------------
+
+
+class TestLibrarySettingsStore:
+    @pytest.mark.asyncio
+    async def test_settings_defaults(self, lib_store):
+        """Unset settings return the documented defaults."""
+        settings = await lib_store.get_settings()
+        assert settings["preferred_quality"] == "720"
+        assert settings["storage_cap_bytes"] == 50 * 1024 * 1024 * 1024
+
+    @pytest.mark.asyncio
+    async def test_settings_round_trip(self, lib_store):
+        await lib_store.update_settings(
+            preferred_quality="1080", storage_cap_bytes=12345,
+        )
+        settings = await lib_store.get_settings()
+        assert settings["preferred_quality"] == "1080"
+        assert settings["storage_cap_bytes"] == 12345
+
+    @pytest.mark.asyncio
+    async def test_settings_partial_update_keeps_other_fields(self, lib_store):
+        await lib_store.update_settings(preferred_quality="480")
+        await lib_store.update_settings(storage_cap_bytes=999)
+        settings = await lib_store.get_settings()
+        assert settings["preferred_quality"] == "480"
+        assert settings["storage_cap_bytes"] == 999
+
+    @pytest.mark.asyncio
+    async def test_settings_invalid_quality_rejected(self, lib_store):
+        """Qualities are stored in the backend vocabulary only — the old
+        pane labels (low/medium/high) are not valid stored values."""
+        with pytest.raises(ValueError):
+            await lib_store.update_settings(preferred_quality="high")
+
+    @pytest.mark.asyncio
+    async def test_settings_negative_cap_rejected(self, lib_store):
+        with pytest.raises(ValueError):
+            await lib_store.update_settings(storage_cap_bytes=-1)
+
+    @pytest.mark.asyncio
+    async def test_settings_persist_in_db(self, lib_store):
+        """Settings live in the library DB, not in process memory."""
+        await lib_store.update_settings(preferred_quality="360")
+        other = LibraryStore(lib_store.db_path)
+        await other.init()
+        try:
+            settings = await other.get_settings()
+            assert settings["preferred_quality"] == "360"
+        finally:
+            await other.close()
+
+    @pytest.mark.asyncio
+    async def test_storage_cap_status(self, lib_store):
+        await lib_store.create_item(kind="file", title="a", size_bytes=300)
+        await lib_store.update_settings(storage_cap_bytes=200)
+        status = await lib_store.storage_cap_status()
+        assert status["cap_bytes"] == 200
+        assert status["total_bytes"] == 300
+        assert status["paused_at_cap"] is True
+
+    @pytest.mark.asyncio
+    async def test_storage_cap_status_zero_cap_never_pauses(self, lib_store):
+        """A cap of 0 disables the cap entirely."""
+        await lib_store.create_item(kind="file", title="a", size_bytes=300)
+        await lib_store.update_settings(storage_cap_bytes=0)
+        status = await lib_store.storage_cap_status()
+        assert status["paused_at_cap"] is False
+
+    @pytest.mark.asyncio
+    async def test_update_settings_rejected_update_writes_nothing(self, lib_store):
+        """Validation runs before any write: a combined update with a
+        valid quality and an invalid cap persists neither field."""
+        with pytest.raises(ValueError):
+            await lib_store.update_settings(
+                preferred_quality="1080", storage_cap_bytes=-1
+            )
+        settings = await lib_store.get_settings()
+        assert settings["preferred_quality"] == "720"
+
+
+class TestHeavyDownloadStorageCap:
+    @pytest.mark.asyncio
+    async def test_download_paused_at_cap(self, lib_store, storage_dir):
+        """At cap: a paused job is recorded and yt-dlp is never invoked."""
+        await lib_store.update_settings(storage_cap_bytes=100)
+        await lib_store.create_item(kind="file", title="big", size_bytes=200)
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=cap-test",
+        )
+
+        calls: list = []
+
+        async def _spy(*args, **kwargs):
+            calls.append((args, kwargs))
+            return None
+
+        from unittest.mock import patch
+
+        from tinyagentos.library_pipeline import run_heavy_pipeline
+
+        with patch("tinyagentos.knowledge_fetchers.youtube.download_video", _spy):
+            result = await run_heavy_pipeline(
+                lib_store, item_id, storage_dir, quality="720",
+            )
+
+        assert calls == []
+        assert result is not None
+        assert result.get("status") == "paused"
+        assert result.get("reason") == "storage_cap"
+        jobs = await lib_store.get_item_jobs(item_id)
+        heavy = [j for j in jobs if j["stage"] == "heavy_download"]
+        assert heavy and heavy[-1]["state"] == "paused"
+        assert "cap" in heavy[-1]["error"].lower()
+
+    @pytest.mark.asyncio
+    async def test_download_proceeds_below_cap(self, lib_store, storage_dir):
+        await lib_store.update_settings(storage_cap_bytes=10_000)
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=below-cap",
+        )
+        storage_dir.joinpath("downloads").mkdir(parents=True, exist_ok=True)
+        mock_path = str(storage_dir / "downloads" / "test.mp4")
+        storage_dir.joinpath("downloads", "test.mp4").write_text("fake data")
+
+        from unittest.mock import patch
+
+        from tinyagentos.library_pipeline import run_heavy_pipeline
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.download_video",
+            _async_return(mock_path),
+        ):
+            result = await run_heavy_pipeline(
+                lib_store, item_id, storage_dir, quality="720",
+            )
+        assert result is not None
+        assert result.get("quality") == "720"
+
+    @pytest.mark.asyncio
+    async def test_preferred_quality_is_default(self, lib_store, storage_dir):
+        """With no explicit/rule/item quality, the settings preference wins
+        over the hard-coded 720 fallback."""
+        await lib_store.update_settings(preferred_quality="480")
+        item_id = await lib_store.create_item(
+            kind="url:youtube",
+            source_url="https://youtube.com/watch?v=pref-test",
+        )
+        storage_dir.joinpath("downloads").mkdir(parents=True, exist_ok=True)
+        mock_path = str(storage_dir / "downloads" / "test.mp4")
+        storage_dir.joinpath("downloads", "test.mp4").write_text("fake data")
+
+        from unittest.mock import patch
+
+        from tinyagentos.library_pipeline import run_heavy_pipeline
+
+        with patch(
+            "tinyagentos.knowledge_fetchers.youtube.download_video",
+            _async_return(mock_path),
+        ):
+            result = await run_heavy_pipeline(lib_store, item_id, storage_dir)
+        assert result is not None
+        assert result["quality"] == "480"
+
+
+class TestLibrarySettingsRoutes:
+    @pytest.mark.asyncio
+    async def test_get_settings_defaults(self, client):
+        resp = await client.get("/api/library/settings")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["preferred_quality"] == "720"
+        assert data["storage_cap_bytes"] == 50 * 1024 * 1024 * 1024
+
+    @pytest.mark.asyncio
+    async def test_put_settings_round_trip(self, client):
+        resp = await client.put(
+            "/api/library/settings",
+            json={"preferred_quality": "1080", "storage_cap_bytes": 4096},
+        )
+        assert resp.status_code == 200
+        resp = await client.get("/api/library/settings")
+        data = resp.json()
+        assert data["preferred_quality"] == "1080"
+        assert data["storage_cap_bytes"] == 4096
+
+    @pytest.mark.asyncio
+    async def test_put_settings_partial(self, client):
+        resp = await client.put(
+            "/api/library/settings", json={"storage_cap_bytes": 777},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["storage_cap_bytes"] == 777
+        assert data["preferred_quality"] == "720"
+
+    @pytest.mark.asyncio
+    async def test_put_settings_invalid_quality(self, client):
+        resp = await client.put(
+            "/api/library/settings", json={"preferred_quality": "high"},
+        )
+        assert resp.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_put_settings_negative_cap(self, client):
+        resp = await client.put(
+            "/api/library/settings", json={"storage_cap_bytes": -5},
+        )
+        assert resp.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_put_settings_empty_body(self, client):
+        resp = await client.put("/api/library/settings", json={})
+        assert resp.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_trigger_download_paused_at_cap(self, client, tmp_path):
+        """Route-level: at cap the trigger surfaces a paused state (202)
+        and records a paused heavy_download job instead of downloading."""
+        resp = await client.put(
+            "/api/library/settings", json={"storage_cap_bytes": 100},
+        )
+        assert resp.status_code == 200
+
+        big = tmp_path / "big.txt"
+        big.write_bytes(b"x" * 200)
+        with open(big, "rb") as f:
+            resp = await client.post(
+                "/api/library/ingest",
+                files={"file": ("big.txt", f, "text/plain")},
+            )
+        assert resp.status_code == 202
+
+        resp = await client.post(
+            "/api/library/ingest",
+            data={"url": "https://youtube.com/watch?v=route-cap"},
+        )
+        assert resp.status_code == 202
+        item_id = resp.json()["item_id"]
+
+        resp = await client.post(f"/api/library/items/{item_id}/download")
+        assert resp.status_code == 202
+        data = resp.json()
+        assert data["status"] == "paused"
+        assert data["reason"] == "storage_cap"
+
+        resp = await client.get(f"/api/library/items/{item_id}/download/status")
+        assert resp.status_code == 200
+        jobs = resp.json()["jobs"]
+        assert jobs and jobs[-1]["state"] == "paused"
+
+    @pytest.mark.asyncio
+    async def test_usage_includes_cap_and_source_breakdown(self, client, tmp_path):
+        resp = await client.put(
+            "/api/library/settings", json={"storage_cap_bytes": 1000},
+        )
+        assert resp.status_code == 200
+
+        small = tmp_path / "small.txt"
+        small.write_bytes(b"y" * 50)
+        with open(small, "rb") as f:
+            resp = await client.post(
+                "/api/library/ingest",
+                files={"file": ("small.txt", f, "text/plain")},
+            )
+        assert resp.status_code == 202
+
+        resp = await client.get("/api/library/usage")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["cap_bytes"] == 1000
+        assert data["paused_at_cap"] is False
+        assert data["total_bytes"] >= 50
+        assert "by_source" in data
+        assert isinstance(data["sources"], list)
+        assert isinstance(data["items"], list)
+
+    @pytest.mark.asyncio
+    async def test_create_duplicate_rule_conflict(self, client):
+        resp = await client.post(
+            "/api/library/rules", data={"source_pattern": "*.dup.com/*"},
+        )
+        assert resp.status_code == 201
+        resp = await client.post(
+            "/api/library/rules", data={"source_pattern": "*.dup.com/*"},
+        )
+        assert resp.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_trigger_download_rule_quality_beats_settings(self, client):
+        """Manual-trigger quality precedence: a matching rule beats the
+        settings preferred quality; the setting is only the fallback
+        the pipeline applies last."""
+        resp = await client.put(
+            "/api/library/settings", json={"preferred_quality": "1080"}
+        )
+        assert resp.status_code == 200
+        resp = await client.post(
+            "/api/library/rules",
+            data={"source_pattern": "*youtube.com/*", "quality": "480"},
+        )
+        assert resp.status_code == 201
+
+        resp = await client.post(
+            "/api/library/ingest",
+            data={"url": "https://youtube.com/watch?v=rule-prec"},
+        )
+        assert resp.status_code == 202
+        item_id = resp.json()["item_id"]
+
+        import asyncio as _asyncio
+        await _asyncio.sleep(0.5)
+
+        resp = await client.post(f"/api/library/items/{item_id}/download")
+        assert resp.status_code == 202
+        assert resp.json()["quality"] == "480"
+
+
+async def _library_member_client(app) -> AsyncClient:
+    """Cookie'd client for a non-admin member session on *app*.
+
+    Mirrors tests/test_settings_authz.py::_member_client: the ``client``
+    fixture's admin invites a plain member, who gets a session cookie.
+    Callers must depend on ``client`` (or otherwise set up the admin)
+    before calling this.
+    """
+    from taos_test_csrf import csrf_event_hooks
+
+    auth_mgr = app.state.auth
+    invite_code = auth_mgr.add_user_invite("member", "admin")
+    auth_mgr.complete_invite(
+        "member", invite_code, "Test Member", "", "memberlibrarypass123"
+    )
+    member = auth_mgr.find_user("member")
+    token = auth_mgr.create_session(member["username"])
+    return AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        cookies={"taos_session": token},
+        # Behave like the SPA for CSRF (echo the bound token into the
+        # header); without this every mutating request 403s on CSRF
+        # before the route's own authorization ever runs.
+        event_hooks=csrf_event_hooks(),
+    )
+
+
+class TestLibrarySettingsAdminOnly:
+    """#2060 review (jaylfc): the library settings are library-wide, so a
+    plain member must not be able to change them for everyone. Writes are
+    admin-only (tinyagentos.auth_context.require_admin); reads stay open
+    to any signed-in user, matching the mixed-router pattern and the
+    desktop pane, which loads the settings for every user."""
+
+    @pytest.mark.asyncio
+    async def test_member_put_settings_refused_and_unchanged(self, client, app):
+        member_client = await _library_member_client(app)
+        try:
+            resp = await member_client.put(
+                "/api/library/settings",
+                json={"preferred_quality": "1080", "storage_cap_bytes": 1},
+            )
+        finally:
+            await member_client.aclose()
+        assert resp.status_code == 403
+        # The refusal happens before any state changes: the admin's view
+        # still shows the untouched defaults.
+        resp = await client.get("/api/library/settings")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["preferred_quality"] == "720"
+        assert data["storage_cap_bytes"] == 50 * 1024 * 1024 * 1024
+
+    @pytest.mark.asyncio
+    async def test_member_get_settings_allowed(self, client, app):
+        member_client = await _library_member_client(app)
+        try:
+            resp = await member_client.get("/api/library/settings")
+        finally:
+            await member_client.aclose()
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["preferred_quality"] == "720"
+        assert data["storage_cap_bytes"] == 50 * 1024 * 1024 * 1024
+
+    @pytest.mark.asyncio
+    async def test_admin_put_settings_still_works(self, client):
+        resp = await client.put(
+            "/api/library/settings",
+            json={"preferred_quality": "1080", "storage_cap_bytes": 4096},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["preferred_quality"] == "1080"
+        assert data["storage_cap_bytes"] == 4096

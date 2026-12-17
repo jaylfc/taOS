@@ -87,7 +87,7 @@ def test_convert_flat_to_lxc(ubuntu_vm):
 
     # --- Step 1: Install the legacy flat-mode worker ---
     legacy_install_cmd = (
-        f"curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/"
+        f"curl -sL https://raw.githubusercontent.com/jaylfc/taOS/"
         f"{LEGACY_COMMIT}/scripts/install-worker.sh | "
         f"sudo bash -s -- http://{controller_ip}:6969"
     )

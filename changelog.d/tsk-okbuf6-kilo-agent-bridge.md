@@ -1,0 +1,4 @@
+### Added
+- Added the `taos-kilo-bridge` package (`tinyagentos/scripts/kilo_bridge/`): small modules that turn taOS SSE user messages into kilo serve turns (one kilo session per taOS conversation, reused) and stream delta/final/tool_call/tool_result/reasoning replies back; a kilo serve failure degrades to a clear error reply, and each turn is bounded by a 1800 s timeout.
+- The deployer now pushes `tinyagentos/scripts/<framework>_bridge/*.py` into `/tmp/<framework>_bridge/` before running a framework install script, and `install_kilo.sh` copies them to `/opt/taos/kilo_bridge` and enables `taos-kilo-bridge.service`.
+- Added `tests/test_kilo_bridge_events.py`, `tests/test_kilo_bridge_client.py`, `tests/test_deployer_bridge_dir.py`, and the `tests/fixtures/kilo_events_sample.jsonl` frame fixture, including a drift guard against the upstream server-API adapter mapper.

@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 import json
 import time
+
 from tinyagentos.base_store import BaseStore
 
 
@@ -198,7 +200,7 @@ class SkillStore(BaseStore):
                 "description": "Generate images via Stable Diffusion",
                 "tool_schema": {
                     "name": "generate_image",
-                    "description": "Generate an image from a text prompt",
+                    "description": "Generate an image from a text prompt. With the GPU queue on it returns a job id and the image is posted to the chat later; pass chat_ref (the channel id) so it knows where",
                     "input_schema": {
                         "type": "object",
                         "properties": {

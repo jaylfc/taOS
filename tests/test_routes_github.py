@@ -36,10 +36,26 @@ def _make_http_client(*side_effects):
     return client
 
 
+def _as_admin(app: FastAPI) -> None:
+    """Stamp an admin caller, as AuthMiddleware does for an admin session.
+
+    These routes act with the install's own GitHub credentials, which only an
+    admin may use (tests/test_github_routes_host_credentials.py covers the
+    member side through the real middleware).
+    """
+
+    @app.middleware("http")
+    async def _admin(request, call_next):
+        request.state.is_admin = True
+        request.state.via = "session"
+        return await call_next(request)
+
+
 def _build_app(token: str | None = "test-token", http_client=None):
     """Build a minimal FastAPI app with the GitHub router and mock state."""
     app = FastAPI()
     app.include_router(github_router)
+    _as_admin(app)
 
     mock_secrets = MagicMock()
     if token:
@@ -340,6 +356,7 @@ def _build_app_with_app_config(
     """
     app = FastAPI()
     app.include_router(github_router)
+    _as_admin(app)
 
     # SecretsStore: PAT under ``github_token``, App key under
     # ``github-app-private-key`` (moved out of config by #2009).

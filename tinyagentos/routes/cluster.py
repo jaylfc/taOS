@@ -14,16 +14,15 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from pydantic.types import StrictInt
 
-from tinyagentos.cluster.capabilities import hardware_to_targets, potential_capabilities as _potential_capabilities
+from tinyagentos.auth_context import require_admin
+from tinyagentos.cluster.capabilities import hardware_to_targets
+from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
 from tinyagentos.cluster.optimiser import ClusterOptimiser
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
-from tinyagentos.cluster.worker_protocol import (
-    WorkerInfo,
-    invalid_resource_classes,
-)
-from tinyagentos.auth_context import require_admin
+from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.rate_limit import MovingWindowLimiter, rate_limited_response
 from tinyagentos.routes.auth import _require_admin
+from tinyagentos.routes.cluster_body_checks import _bad_hardware, _bad_resources
 from tinyagentos.task_utils import _create_supervised_task
 from tinyagentos.trace_store import TraceWriteError
 
@@ -86,6 +85,10 @@ class PairingConfirm(BaseModel):
 class PairingClaim(BaseModel):
     name: str
     code: str
+
+
+class PairingIdentityProof(BaseModel):
+    nonce: str
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +171,33 @@ async def pairing_claim(request: Request, body: PairingClaim):
             return JSONResponse({"error": "Unknown or invalidated worker"}, status_code=404)
         return JSONResponse({"error": "Incorrect pairing code"}, status_code=403)
     return {"signing_key": key.hex()}
+
+
+_NONCE_RE = re.compile(r"^[0-9a-f]{32,128}$")
+
+
+@router.post("/api/cluster/pairing/identity-proof")
+async def pairing_identity_proof(request: Request, body: PairingIdentityProof):
+    """Unauthenticated -- prove this controller holds its hub key.
+
+    A worker that found this controller through the mDNS discovery
+    service (#119) challenges it with a random nonce before pairing:
+    the reply carries the hub signing public key and a signature over
+    the nonce, so the worker can check the key's fingerprint against
+    the one the TXT record advertised and verify the signature. An
+    impostor advertising someone else's fingerprint cannot produce
+    this proof, and the worker refuses it before any pairing state is
+    created. Only public material (already broadcast via mDNS) and a
+    signature over a domain-separated message leave the node.
+    """
+    if not _NONCE_RE.match(body.nonce):
+        return JSONResponse(
+            {"error": "nonce must be 32-128 lowercase hex characters"},
+            status_code=400,
+        )
+    from tinyagentos.hub.identity import build_pairing_proof
+
+    return build_pairing_proof(body.nonce)
 
 
 class ManualPairAuthorize(BaseModel):
@@ -289,6 +319,12 @@ class HeartbeatBody(BaseModel):
     # receipt-time behavior (old workers, backward compatibility). Must be
     # non-negative; negative values are rejected with a 422.
     vram_sampled_age_ms: int | None = Field(default=None, ge=0)
+    # One row per card with its own VRAM (tsk-3whzhd) and the age of that
+    # sample; absent from older workers. Rows are checked one by one at intake
+    # (cluster/gpu_devices.py clean_device_rows): a bad row is dropped, never
+    # a reason to refuse the whole heartbeat and take the worker offline.
+    gpu_devices: list[dict] | None = None
+    gpu_devices_age_ms: int | None = Field(default=None, ge=0)
     # Registration-drift refresh (taOS #1538): workers report their live
     # host_lan_ip, url, and hardware on every heartbeat so the cluster
     # manager stays in sync with container reality. Optional so legacy
@@ -349,6 +385,7 @@ async def list_workers(request: Request):
     cluster = request.app.state.cluster_manager
     pairing = getattr(request.app.state, "cluster_pairing", None)
     registry = getattr(request.app.state, "registry", None)
+    links = getattr(request.app.state, "worker_links", None)
     workers = cluster.get_workers()
     result = []
     for w in workers:
@@ -410,6 +447,8 @@ async def list_workers(request: Request):
             d["revoked"] = False
             d["blocked"] = False
             d["live_token"] = True
+        if links is not None:
+            d["link"] = {k: v for k, v in links.state(w.name).items() if k != "conn_id"}
         if registry is not None:
             tier_id, pot_caps = _potential_capabilities(w.hardware, registry)
             d["tier_id"] = tier_id
@@ -513,7 +552,8 @@ async def register_worker(request: Request, body: WorkerRegister):
     if body.pending_storage_backup:
         await _surface_storage_backup(request.app, body.name, body.pending_storage_backup)
     cluster = request.app.state.cluster_manager
-    return {"status": "registered", "name": body.name, "generation": cluster.generation}
+    # worker_link: this controller serves the worker link route (routes/cluster_link.py).
+    return {"status": "registered", "name": body.name, "generation": cluster.generation, "worker_link": True}
 
 
 async def _record_worker_capability(app, name: str, host_lan_ip: str, hardware: dict) -> None:
@@ -631,41 +671,6 @@ async def _surface_storage_backup(app, worker_name: str, marker: dict) -> None:
         logger.warning("storage-backup notify: failed to write workspace inbox file")
 
 
-def _bad_hardware(hw: dict | None) -> str | None:
-    """Return an error string if hardware carries non-int ram_mb/vram_mb, else None."""
-    if not hw:
-        return None
-    ram = hw.get("ram_mb")
-    if ram is not None and not isinstance(ram, int):
-        return "hardware.ram_mb must be an integer"
-    gpu = hw.get("gpu")
-    if isinstance(gpu, dict):
-        vram = gpu.get("vram_mb")
-        if vram is not None and not isinstance(vram, int):
-            return "hardware.gpu.vram_mb must be an integer"
-    return None
-
-
-def _bad_resources(resources: list[str] | None) -> str | None:
-    """Return an error string if the resource inventory breaks the class grammar.
-
-    The advertised inventory is what the controller authorises lease claims
-    against and shows in the cluster UI. install-worker.sh exports
-    TAOS_WORKER_RESOURCES, so this list is partly operator-supplied; storing an
-    unchecked string here would let a typo (or a bad override) reach the
-    scheduler. The class grammar is the one in
-    docs/design/resource-scheduler.md, shared with ClusterManager via
-    worker_protocol.RESOURCE_CLASS_RE.
-    """
-    invalid = invalid_resource_classes(resources)
-    if invalid:
-        return (
-            "resources must be scheduler resource classes "
-            f"(docs/design/resource-scheduler.md); got: {', '.join(invalid)}"
-        )
-    return None
-
-
 @router.post("/api/cluster/heartbeat")
 async def worker_heartbeat(request: Request, body: HeartbeatBody):
     # HMAC gate — only paired, registered workers may heartbeat.
@@ -700,6 +705,8 @@ async def worker_heartbeat(request: Request, body: HeartbeatBody):
         free_vram_mb=body.free_vram_mb,
         used_vram_mb=body.used_vram_mb,
         vram_sampled_age_ms=body.vram_sampled_age_ms,
+        gpu_devices=body.gpu_devices,
+        gpu_devices_age_ms=body.gpu_devices_age_ms,
         # LXC storage counters (forwarded from worker heartbeat)
         storage_cap_bytes=body.storage_cap_bytes,
         storage_used_bytes=body.storage_used_bytes,
@@ -731,7 +738,36 @@ async def worker_heartbeat(request: Request, body: HeartbeatBody):
         ]
         drain_complete = len(active) == 0
 
-    return {"status": "ok", "generation": cluster.generation, "drain_complete": drain_complete}
+    # HMAC-verified identity: the guard above rejects a heartbeat whose body
+    # name does not match the signed worker name, so a worker can only ever
+    # read its own queue entry.
+    return {
+        "status": "ok",
+        "generation": cluster.generation,
+        "drain_complete": drain_complete,
+        # Queued manual benchmark run, if any. The worker agent is a poller,
+        # so the heartbeat response is the only channel the controller has to
+        # hand a "re-run the benchmark" click to a worker: the worker starts
+        # the suite and posts results back, which clears the queue entry.
+        "benchmark_request": await _pending_benchmark_request(request, body.name),
+    }
+
+
+async def _pending_benchmark_request(request: Request, name: str) -> dict | None:
+    """The queued benchmark run for a worker, or None.
+
+    Never raises: a heartbeat must not fail because the benchmark store is
+    uninitialised (tests, early boot) or briefly unavailable -- worst case
+    the worker keeps serving and picks the request up next time.
+    """
+    store = getattr(request.app.state, "benchmark_store", None)
+    if store is None:
+        return None
+    try:
+        return await store.get_pending_request(name)
+    except Exception:  # noqa: BLE001 -- see docstring
+        logger.exception("heartbeat: pending benchmark lookup failed for %s", name)
+        return None
 
 
 @router.delete("/api/cluster/workers/{name}")
@@ -796,6 +832,13 @@ def _revoke_node_model_keys(request: Request, name: str) -> None:
     revoke_for_node(name, data_dir=request.app.state.data_dir)
 
 
+async def _drop_worker_link(request: Request, name: str) -> None:
+    """A revoked or blocked worker loses its live link at once, not at reconnect."""
+    links = getattr(request.app.state, "worker_links", None)
+    if links is not None:
+        await links.drop(name)
+
+
 @router.post("/api/cluster/workers/{name}/revoke")
 async def revoke_node(request: Request, name: str):
     """Admin -- revoke a node's signing key.
@@ -816,6 +859,7 @@ async def revoke_node(request: Request, name: str):
         return JSONResponse({"error": f"Worker '{name}' not found"}, status_code=404)
     changed = await pairing.revoke(name)
     _revoke_node_model_keys(request, name)
+    await _drop_worker_link(request, name)
     # Flag the in-memory worker as offline so the scheduler stops routing tasks
     # to it immediately (rather than waiting for the heartbeat timeout). The
     # worker itself stays in the registry so it remains visible in /api/cluster
@@ -847,6 +891,7 @@ async def block_node(request: Request, name: str):
         return JSONResponse({"error": f"Worker '{name}' not found"}, status_code=404)
     changed = await pairing.block(name)
     _revoke_node_model_keys(request, name)
+    await _drop_worker_link(request, name)
     # Same as revoke: mark in-memory worker offline so no new tasks are routed,
     # but keep it registered so it shows in the UI and can be unblocked.
     cluster = request.app.state.cluster_manager
@@ -1131,6 +1176,7 @@ async def incus_enroll(request: Request, name: str, body: IncusEnrollRequest):
         )
 
     from urllib.parse import urlparse
+
     import tinyagentos.containers as containers
 
     cluster = request.app.state.cluster_manager
@@ -1240,6 +1286,7 @@ REMOTE_EXEC_ALLOWLIST = [
 # Per-worker deploy locks -- prevents concurrent install/restart on the
 # same worker (CodeRabbit finding on PR #1910).
 import collections
+
 _worker_deploy_locks: dict[str, asyncio.Lock] = collections.defaultdict(asyncio.Lock)
 
 
@@ -1428,7 +1475,11 @@ async def _identify_principal(request: Request) -> str | None:
         if auth_header.lower().startswith("bearer "):
             presented = auth_header[7:].strip()
             if presented and request.app.state.auth.validate_local_token(presented):
-                result = "local"
+                # Only the HOST local token is a trusted principal. A per-agent
+                # token is excluded: it would otherwise list, claim and release
+                # other agents' leases and report tasks.
+                if not request.app.state.auth.get_local_token_agent(presented):
+                    result = "local"
         if result is None:
             try:
                 await require_worker_hmac(request)
@@ -1468,16 +1519,41 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
     denied = await _require_lease_access(request)
     if denied is not None:
         return denied
+    
+    principal = await _identify_principal(request)
+    if principal is None:
+        return JSONResponse({"error": "unidentified caller"}, status_code=403)
+    
+    # For worker HMAC callers, the lease owner must be the authenticated worker name
+    if principal == "worker":
+        authenticated_worker = getattr(request.state, "hmac_worker_name", None)
+        if authenticated_worker is None:
+            return JSONResponse({"error": "worker not authenticated"}, status_code=403)
+        
+        # The lease owner is the authenticated worker, not body.caller
+        # If body.caller differs from authenticated worker, reject with 403
+        if body.caller != authenticated_worker:
+            return JSONResponse({"error": "caller does not match authenticated worker"}, status_code=403)
+        
+        caller = authenticated_worker
+    else:
+        # For admin and local token principals, use body.caller as before
+        caller = body.caller
+    
     cluster = request.app.state.cluster_manager
     lease = await cluster.claim_lease(
         resource_id=body.resource_id,
-        caller=body.caller,
+        caller=caller,
         ttl_seconds=body.ttl_seconds,
         required_vram_mb=body.required_vram_mb,
     )
     if lease is None:
-        # Check why it failed — already leased or insufficient VRAM?
-        existing = cluster.find_existing_lease(body.resource_id)
+        # Check why it failed: already leased or insufficient VRAM? A uuid names
+        # one card, so name it; "any" is not re-picked here (outside the lease
+        # lock it could name a card the claim never tried).
+        any_card = body.resource_id.partition(":")[2].strip().casefold() == "any"
+        resolved = body.resource_id if any_card else cluster.resolve_resource_id(body.resource_id)
+        existing = cluster.find_existing_lease(resolved)
         if existing is not None:
             return JSONResponse({
                 "error": "resource already leased",
@@ -1486,7 +1562,8 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
                 "expires_at": existing.expires_at,
             }, status_code=409)
         return JSONResponse({
-            "error": "resource unavailable — check worker status and VRAM",
+            "error": f"{resolved} unavailable: check worker status and VRAM",
+            "resource_id": resolved, "device": cluster.gpu_device(resolved),
         }, status_code=409)
 
     return {
@@ -1497,6 +1574,7 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
         "expires_at": lease.expires_at,
         "ttl_seconds": int(body.ttl_seconds),
         "required_vram_mb": lease.required_vram_mb,
+        "device": lease.device,  # the card admitted against (None: no per-card report)
     }
 
 
@@ -1506,7 +1584,26 @@ async def release_lease(request: Request, body: LeaseReleaseRequest):
     denied = await _require_lease_access(request)
     if denied is not None:
         return denied
+    
+    principal = await _identify_principal(request)
+    if principal is None:
+        return JSONResponse({"error": "unidentified caller"}, status_code=403)
+    
     cluster = request.app.state.cluster_manager
+    
+    # Get the lease to check ownership
+    lease = cluster._leases.get(body.lease_id)
+    if lease is not None:
+        # For worker HMAC callers, only allow release if lease owner matches authenticated worker
+        if principal == "worker":
+            authenticated_worker = getattr(request.state, "hmac_worker_name", None)
+            if authenticated_worker is None:
+                return JSONResponse({"error": "worker not authenticated"}, status_code=403)
+            
+            if lease.caller != authenticated_worker:
+                return JSONResponse({"error": "lease owner does not match authenticated worker"}, status_code=403)
+        # For admin and local token principals, allow release of any lease
+    
     released, epoch = await cluster.release_lease_result(body.lease_id, epoch=body.epoch)
     if not released:
         return JSONResponse({
@@ -1526,7 +1623,26 @@ async def renew_lease(request: Request, body: LeaseRenewRequest):
     denied = await _require_lease_access(request)
     if denied is not None:
         return denied
+    
+    principal = await _identify_principal(request)
+    if principal is None:
+        return JSONResponse({"error": "unidentified caller"}, status_code=403)
+    
     cluster = request.app.state.cluster_manager
+    
+    # Get the lease to check ownership
+    lease = cluster._leases.get(body.lease_id)
+    if lease is not None:
+        # For worker HMAC callers, only allow renew if lease owner matches authenticated worker
+        if principal == "worker":
+            authenticated_worker = getattr(request.state, "hmac_worker_name", None)
+            if authenticated_worker is None:
+                return JSONResponse({"error": "worker not authenticated"}, status_code=403)
+            
+            if lease.caller != authenticated_worker:
+                return JSONResponse({"error": "lease owner does not match authenticated worker"}, status_code=403)
+        # For admin and local token principals, allow renew of any lease
+    
     lease = await cluster.renew_lease(body.lease_id, ttl_seconds=body.ttl_seconds, epoch=body.epoch)
     if lease is None:
         return JSONResponse({
@@ -1547,8 +1663,26 @@ async def list_leases(request: Request):
     denied = await _require_lease_access(request)
     if denied is not None:
         return denied
+    
+    principal = await _identify_principal(request)
+    if principal is None:
+        return JSONResponse({"error": "unidentified caller"}, status_code=403)
+    
     cluster = request.app.state.cluster_manager
-    leases = cluster.get_leases()
+    
+    # Get all leases and filter by owner for worker HMAC callers
+    all_leases = cluster.get_leases()
+    
+    if principal == "worker":
+        authenticated_worker = getattr(request.state, "hmac_worker_name", None)
+        if authenticated_worker is None:
+            return JSONResponse({"error": "worker not authenticated"}, status_code=403)
+        
+        # Only return leases owned by the authenticated worker
+        leases = [lease for lease in all_leases if lease.caller == authenticated_worker]
+    else:
+        # For admin and local token principals, return all leases as before
+        leases = all_leases
     return {
         "leases": [
             {

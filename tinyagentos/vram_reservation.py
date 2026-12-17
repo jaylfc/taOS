@@ -7,6 +7,11 @@ atomic check-and-reserve semantics: check available VRAM, reserve what
 you need, then load the model.  Concurrent callers see the reserved
 capacity and back off.
 
+The ledger reserves PER DEVICE: every reservation carries the UUID of the
+card it was admitted on, and one card's reservations never reduce another
+card's free memory. ``reserve()`` without a device picks the first card (by
+index) with enough effective free memory.
+
 Pattern:
 
     mgr = VramReservationManager()
@@ -38,7 +43,17 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
+from tinyagentos.gpu_probe import (
+    GpuDevice,
+    aggregate_free_total,
+    probe_gpus,
+    synthetic_device,
+)
+
+if TYPE_CHECKING:
+    from typing import Callable
 logger = logging.getLogger(__name__)
 
 # Default TTL for a reservation held by a hung installer. Model pulls can
@@ -55,6 +70,9 @@ class VramReservation:
     vram_mb: int
     caller: str
     created_at: float
+    # UUID of the card holding the reservation; None when the host has no
+    # probe (bookkeeping only).
+    device_id: str | None = None
 
 
 class VramReservationManager:
@@ -88,6 +106,9 @@ class VramReservationManager:
         # iteration and lost updates cannot corrupt state.
         self._thread_lock = threading.Lock()
         self._reserved_vram_mb: int = 0
+        # Reserved MiB per device UUID (reservations with no device are only
+        # counted in the total).
+        self._reserved_by_device: dict[str, int] = {}
         self._pending: dict[str, VramReservation] = {}
         self._ttl_seconds = float(ttl_seconds)
         # An injectable probe overrides nvidia-smi (used by the GPU arbiter to
@@ -101,8 +122,12 @@ class VramReservationManager:
         self,
         vram_mb: int,
         caller: str = "",
+        device_id: str | None = None,
     ) -> VramReservation | None:
         """Atomically check available VRAM and reserve *vram_mb* MiB.
+
+        With *device_id* (a GPU UUID) only that card is considered; an unknown
+        UUID is refused. Without it the first card with room is used.
 
         Returns a ``VramReservation`` if admitted, ``None`` if
         insufficient VRAM.  Caller **must** call :meth:`release` when
@@ -131,28 +156,26 @@ class VramReservationManager:
 
             # Probe in a thread: nvidia-smi is a blocking subprocess and this
             # runs on a request hot path while holding the lock.
-            probe = await asyncio.to_thread(self._probe_vram)
-            if probe is None:
+            devices = await asyncio.to_thread(self._probe_devices)
+            chosen: str | None = None
+            if devices is None:
                 # No VRAM probe on this hardware (AMD/Apple/Rockchip or a
                 # failed nvidia-smi). Fail OPEN, matching the cluster lease
                 # ledger's convention (manager.claim_lease): we cannot prove
                 # insufficiency, so admit and keep bookkeeping only. A closed
                 # fail here would 503 every model pull on non-NVIDIA hosts.
-                free_mb, total_mb = 0, 0
                 effective_free = vram_mb  # unknown; grant-log then shows 0
                 logger.info(
                     "vram-reservation: no VRAM probe available; admitting %d "
                     "MiB for %r unenforced (bookkeeping only)", vram_mb, caller,
                 )
             else:
-                free_mb, total_mb = probe
-                effective_free = max(0, free_mb - self._reserved_vram_mb)
-
-                if effective_free < vram_mb:
+                chosen, effective_free = self._pick_device(devices, vram_mb, device_id)
+                if chosen is None:
                     logger.debug(
-                        "vram-reservation: denied — need %d MiB, have %d MiB "
-                        "(%d free − %d reserved)",
-                        vram_mb, effective_free, free_mb, self._reserved_vram_mb,
+                        "vram-reservation: denied, need %d MiB on %s, best "
+                        "effective free %d MiB",
+                        vram_mb, device_id or "any card", effective_free,
                     )
                     return None
 
@@ -162,12 +185,14 @@ class VramReservationManager:
                 vram_mb=vram_mb,
                 caller=caller,
                 created_at=time.time(),
+                device_id=chosen,
             )
             # Guard the commit against the sweep (M3): a sweep running in a
             # to_thread worker iterates _pending, so this write must take the
             # same thread-lock release()/sweep use or it can race them.
             with self._thread_lock:
                 self._reserved_vram_mb += vram_mb
+                self._add_device_reserved(chosen, vram_mb)
                 self._pending[reservation_id] = reservation
 
             logger.info(
@@ -188,6 +213,7 @@ class VramReservationManager:
             reservation = self._pending.pop(reservation_id, None)
             if reservation is not None:
                 self._reserved_vram_mb -= reservation.vram_mb
+                self._add_device_reserved(reservation.device_id, -reservation.vram_mb)
                 logger.debug(
                     "vram-reservation: released %d MiB for %r (id=%s, "
                     "total reserved=%d MiB)",
@@ -224,34 +250,62 @@ class VramReservationManager:
         return self._ttl_seconds
 
     def available_vram(self) -> tuple[int, int]:
-        """Return ``(effective_free_mb, total_mb)`` after subtracting
-        in-flight reservations from the hardware probe.
+        """Return ``(effective_free_mb, total_mb)`` of the card with the most
+        room, after subtracting in-flight reservations on that card.
+
+        This is the largest block a single allocation can get. Use
+        :meth:`available_by_device` for every card.
 
         When no probe is available, returns ``(0, 0)``; callers on that
         path should already have been admitted fail-open by :meth:`reserve`
         (a deny message never reports these zeros as real capacity).
         """
-        self._sweep_stale_locked()
-        probe = self._probe_vram()
-        if probe is None:
+        by_device = self.available_by_device()
+        if not by_device:
             return 0, 0
-        free_mb, total_mb = probe
-        effective_free = max(0, free_mb - self._reserved_vram_mb)
-        return effective_free, total_mb
+        return max(by_device.values(), key=lambda pair: pair[0])
+
+    def available_by_device(self) -> dict[str, tuple[int, int]]:
+        """Return ``{gpu_uuid: (effective_free_mb, total_mb)}`` for every card.
+
+        Empty when no probe is available.
+        """
+        self._sweep_stale_locked()
+        devices = self._probe_devices()
+        if devices is None:
+            return {}
+        return {d.uuid: (self._effective_free(d), d.total_mb) for d in devices}
 
     def stats(self) -> dict:
-        """Return a snapshot for monitoring / debug endpoints."""
+        """Return a snapshot for monitoring / debug endpoints.
+
+        The top-level figures are summed over all cards (identical to the old
+        values on a one-card host); ``devices`` carries the per-card rows.
+        """
         self._sweep_stale_locked()
-        probe = self._probe_vram()
-        free_mb, total_mb = probe if probe is not None else (0, 0)
+        devices = self._probe_devices()
+        free_mb, total_mb = aggregate_free_total(devices) if devices else (0, 0)
+        rows = [
+            {
+                "uuid": d.uuid,
+                "index": d.index,
+                "name": d.name,
+                "free_vram_mb": d.free_mb,
+                "total_vram_mb": d.total_mb,
+                "reserved_vram_mb": self._reserved_by_device.get(d.uuid, 0),
+                "effective_free_mb": self._effective_free(d),
+            }
+            for d in (devices or [])
+        ]
         return {
-            "probe_available": probe is not None,
+            "probe_available": bool(devices),
             "free_vram_mb": free_mb,
             "total_vram_mb": total_mb,
             "reserved_vram_mb": self._reserved_vram_mb,
             "effective_free_mb": max(0, free_mb - self._reserved_vram_mb),
             "pending_reservations": self.pending_count,
             "ttl_seconds": self._ttl_seconds,
+            "devices": rows,
         }
 
     # ── internal ────────────────────────────────────────────────────
@@ -281,6 +335,7 @@ class VramReservationManager:
                 if res is None:
                     continue
                 self._reserved_vram_mb -= res.vram_mb
+                self._add_device_reserved(res.device_id, -res.vram_mb)
                 logger.info(
                     "vram-reservation: reclaimed stale %d MiB for %r (id=%s, "
                     "age=%.0fs > ttl=%.0fs)",
@@ -290,26 +345,57 @@ class VramReservationManager:
             if stale_ids and self._reserved_vram_mb < 0:
                 # Defensive: never let accounting go negative after reclaim.
                 self._reserved_vram_mb = 0
+                self._reserved_by_device.clear()
             return len(stale_ids)
 
-    def _probe_vram(self) -> tuple[int, int] | None:
-        """Probe real-time free/total VRAM via nvidia-smi (or an injected probe).
+    def _effective_free(self, device: GpuDevice) -> int:
+        """Free MiB on *device* after this ledger's reservations on it."""
+        return max(0, device.free_mb - self._reserved_by_device.get(device.uuid, 0))
 
-        Returns ``(free_mb, total_mb)``, or ``None`` when no nvidia-smi
-        is available or the probe fails. ``None`` (cannot know) is
-        deliberately distinct from ``(0, 0)`` (known-full): admission
-        fails open on ``None``, matching cluster claim_lease semantics.
+    def _pick_device(
+        self, devices: list[GpuDevice], vram_mb: int, device_id: str | None,
+    ) -> tuple[str | None, int]:
+        """Choose the card for a reservation: ``(uuid | None, effective_free)``.
+
+        With *device_id* only that card is a candidate (unknown UUID: refused).
+        Otherwise the first card, by index, with room. When nothing fits the
+        uuid is None and the free figure is the best card's, for the log.
+        """
+        candidates = [d for d in devices if device_id in (None, d.uuid)]
+        best_free = 0
+        for device in candidates:
+            free = self._effective_free(device)
+            best_free = max(best_free, free)
+            if free >= vram_mb:
+                return device.uuid, free
+        return None, best_free
+
+    def _add_device_reserved(self, device_id: str | None, delta_mb: int) -> None:
+        """Adjust the per-card reserved total. Caller holds ``_thread_lock``."""
+        if device_id is None:
+            return
+        left = self._reserved_by_device.get(device_id, 0) + delta_mb
+        if left > 0:
+            self._reserved_by_device[device_id] = left
+        else:
+            self._reserved_by_device.pop(device_id, None)
+
+    def _probe_devices(self) -> list[GpuDevice] | None:
+        """Probe every card: one :class:`GpuDevice` per GPU, or ``None``.
+
+        An injected ``(free, total)`` probe is a single stand-in card.
+        ``None`` (cannot know) is deliberately distinct from a card with
+        nothing free: admission fails open on ``None``, matching cluster
+        claim_lease semantics.
         """
         if self._probe_override is not None:
-            return self._probe_override()
+            pair = self._probe_override()
+            if pair is None:
+                return None
+            free_mb, total_mb = pair
+            return [synthetic_device(free_mb, total_mb)]
         try:
-            from tinyagentos.system_stats import read_nvidia_vram
-
-            pair = read_nvidia_vram()
-            if pair is not None:
-                used_mb, total_mb = pair
-                free_mb = max(0, total_mb - used_mb)
-                return free_mb, total_mb
+            return probe_gpus()
         except Exception:
             logger.debug("vram-reservation: probe failed", exc_info=True)
         return None

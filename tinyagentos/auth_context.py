@@ -39,9 +39,10 @@ def require_admin(request: Request) -> None:
     accepted signals on ``request.state``:
 
     - ``is_admin`` -- True for an admin session AND for the host local token
-      when it maps to the primary user (deployed agents and ``taosctl`` present
-      that token, so they keep working unchanged);
-    - ``via == "local_token"`` -- set for a valid local token even in the
+      when it maps to the primary user (``taosctl`` and scripts present it). A
+      per-agent token (``via == "agent_token"``) is NEVER admin and is refused
+      here: agents get explicit per-agent checks on the routes they need;
+    - ``via == "local_token"`` -- set for a valid HOST local token even in the
       pre-onboarding edge case where there is no primary user yet, so
       ``is_admin`` is False there. Checking both keeps agent tool-calls
       working in every state the middleware allows without ever accepting a
@@ -59,6 +60,75 @@ def require_admin(request: Request) -> None:
     if getattr(request.state, "via", None) == "local_token":
         return
     raise HTTPException(status_code=403, detail="forbidden")
+
+
+def trusted_forwarded_hosts(request: Request) -> frozenset[str]:
+    """Public host names the owner has declared for a front proxy.
+
+    Empty unless configured (``server.trusted_forwarded_hosts`` in
+    config.yaml, or ``TAOS_TRUSTED_FORWARDED_HOSTS``, comma separated), so
+    ``X-Forwarded-Host`` is never trusted by default.
+    """
+    import os
+
+    names: list[str] = []
+    config = getattr(request.app.state, "config", None)
+    server = getattr(config, "server", None) or {}
+    configured = server.get("trusted_forwarded_hosts") if isinstance(server, dict) else None
+    if isinstance(configured, str):
+        names.extend(configured.split(","))
+    elif isinstance(configured, (list, tuple)):
+        names.extend(str(n) for n in configured)
+    names.extend(os.environ.get("TAOS_TRUSTED_FORWARDED_HOSTS", "").split(","))
+    return frozenset(n.strip().lower() for n in names if n.strip())
+
+
+def is_cross_site_post(request: Request) -> bool:
+    """True when a browser says this request came from another site.
+
+    Looks at ``Sec-Fetch-Site: cross-site`` and at an ``Origin`` whose host is
+    not the host the request was sent to. Requests with neither header (curl,
+    scripts, the kiosk) are not judged here.
+
+    Behind a front proxy that rewrites ``Host``, the browser's Origin names the
+    public host, which the proxy passes in ``X-Forwarded-Host``. That header is
+    honoured only when its value is one of :func:`trusted_forwarded_hosts`.
+    """
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        return True
+    origin = request.headers.get("origin")
+    if origin:
+        from urllib.parse import urlparse
+
+        if origin == "null":
+            return True
+        origin_host = urlparse(origin).netloc.lower()
+        if origin_host == request.headers.get("host", "").lower():
+            return False
+        forwarded = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
+        if forwarded and origin_host == forwarded and forwarded in trusted_forwarded_hosts(request):
+            return False
+        return True
+    return False
+
+
+def is_agent_token(request: Request) -> bool:
+    """True for a per-agent local token (``via == "agent_token"``).
+
+    AuthMiddleware authenticates such a token AS THE AGENT, acting for the
+    agent's registry owner, never admin: ``require_admin`` refuses it because
+    ``is_admin`` is False and ``via`` is not ``"local_token"``.
+    """
+    return getattr(request.state, "via", None) == "agent_token"
+
+
+def is_local_token_caller(request: Request) -> bool:
+    """True for either local-token credential: the host token or an agent token.
+
+    For the routes that serve agents (memory, broker, photos): they branch on
+    ``agent_name`` to fence an agent to its own resources.
+    """
+    return getattr(request.state, "via", None) in ("local_token", "agent_token")
 
 
 async def resolve_agent_owner(request: Request, agent_id: str, *, exact: bool = False) -> str | None:
@@ -141,3 +211,84 @@ async def require_agent_owner_or_admin(
     if owner is None:
         raise HTTPException(status_code=403, detail="forbidden")
     require_owner_or_admin(user, owner)
+
+
+def agent_bound_name(request: Request) -> str | None:
+    """The agent a per-agent local token is bound to, or None."""
+    return getattr(request.state, "agent_name", None) or None
+
+
+def is_host_caller(request: Request) -> bool:
+    """True for the unbound host local token (no agent binding)."""
+    return (
+        getattr(request.state, "via", None) == "local_token"
+        and not agent_bound_name(request)
+    )
+
+
+def is_legacy_owner(request: Request) -> bool:
+    """True for a session on a legacy single-password install.
+
+    Such an install has no user records, so its session carries an empty
+    ``user_id`` and ``is_admin`` False; the one person who knows the password is
+    the install owner. Only honoured while the store really has no users, so a
+    stale empty-id session can never act as an owner once accounts exist.
+    """
+    if getattr(request.state, "via", None) != "session":
+        return False
+    if getattr(request.state, "user_id", None) != "":
+        return False
+    auth = getattr(request.app.state, "auth", None)
+    try:
+        return auth is not None and auth.is_legacy_single_password() is True
+    except Exception:
+        return False
+
+
+def is_human_admin(request: Request) -> bool:
+    """True for an admin session or the unbound host token, never an agent token.
+
+    A per-agent local token maps to the admin user, so ``is_admin`` alone cannot
+    tell a person from an agent holding its own credential.
+    """
+    if agent_bound_name(request):
+        return False
+    return (
+        bool(getattr(request.state, "is_admin", False))
+        or is_host_caller(request)
+        or is_legacy_owner(request)
+    )
+
+
+async def require_agent_access(
+    request: Request, agent_id: str | None, *, allow_bound: bool = True, exact: bool = False
+) -> None:
+    """403 unless the caller may act on *agent_id*.
+
+    - agent-bound local token: only its own agent (and only when *allow_bound*);
+      it maps to the admin user, so an owner check alone would let agent A touch
+      agent B;
+    - the unbound host token: allowed;
+    - a session: the agent's registry owner or an admin, via
+      ``require_agent_owner_or_admin`` on the stripped identifier.
+
+    Call it BEFORE any lookup, write or directory creation for the agent.
+    """
+    name = (agent_id or "").strip()
+    bound = agent_bound_name(request)
+    if bound:
+        if not allow_bound or name != bound:
+            raise HTTPException(status_code=403, detail="forbidden")
+        return
+    if is_host_caller(request) or is_legacy_owner(request):
+        return
+    await require_agent_owner_or_admin(request, current_user(request), name, exact=exact)
+
+
+async def can_access_agent(request: Request, agent_id: str | None) -> bool:
+    """Boolean form of :func:`require_agent_access`, for filtering lists."""
+    try:
+        await require_agent_access(request, agent_id)
+    except HTTPException:
+        return False
+    return True

@@ -19,7 +19,7 @@ Procedures and architecture for contributing to
   tinyagentos/                 ← server package
     app.py                     ← FastAPI app factory: lifespan, route registration
     config.py                  ← Platform config, hardware detection
-    routes/                    ← one APIRouter module per feature area (~127 modules)
+    routes/                    ← one APIRouter module per feature area (~170 modules)
     templates/                 ← minimal: agent_debugger.html only (frontend is React SPA)
     channel_hub/               ← framework-agnostic messaging: connectors + MessageRouter
     adapters/                  ← per-framework agent adapters (generic ~20 lines, acp ~500); each declares verification_status
@@ -156,6 +156,14 @@ If it fires: a resolvable fix means take the upgrade and drop the entry; a
 new advisory means triage it, never blanket-add it. Entries for tool-level
 deps the project does not pin set `check_upgrade = false`.
 
+The desktop's npm dependencies are gated by the `npm-audit` job in the same
+workflow: `npm audit --audit-level=high` against `desktop/package-lock.json`
+(the audit reads the lockfile; no install step). High and critical
+advisories fail the job, dev dependencies included; lower severities print
+in the step output for triage but do not gate. If it fires on an advisory
+with no released fix, prefer a lockfile-level override or a tracked
+follow-up over lowering the threshold.
+
 ### Test conventions
 
 - `conftest.py`: `tmp_data_dir` fixture creates temp config + SQLite
@@ -267,7 +275,10 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   component test fails CI), `desktop-e2e` (the Playwright suite under `desktop/tests`, run on
   webkit - see "Desktop SPA build + test" below), a "Verify app starts" `create_app` import
   smoke, `lint`
-  (`compileall`), and `docs-build`. `docs-build` is the only job with the mkdocs
+  (`compileall` plus `ruff check tinyagentos/` - the E/F/I rules configured in
+  `[tool.ruff]` in `pyproject.toml`, so unused imports, undefined names and
+  import-order regressions fail CI; run the same command locally before pushing),
+  and `docs-build`. `docs-build` is the only job with the mkdocs
   toolchain installed (mkdocs is NOT a project dependency, so `uv sync` does not provide
   it): it runs `tests/test_mkdocs_exclude.py` with `TAOS_DOCS_BUILD_TESTS=1`, which turns
   off the `importorskip` the ordinary shards rely on — put any test that has to build the
@@ -302,6 +313,15 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   `edited` activity type (which is what a base change fires) so the new diff is
   actually inspected. If you change a PR's base and this gate goes red, that is
   the new diff being judged, not a flake -- re-read what the failure names.
+- **Install E2E** (`.github/workflows/install-e2e.yml`): runs the real
+  `scripts/install-server.sh` from the checkout on Debian 13, Debian 12 and
+  Ubuntu 24.04, on both amd64 and arm64 runners, and asserts
+  `tinyagentos.service` is active, `/api/health` returns 200 and
+  `docker compose` works. It is the end-to-end guard for the installer's
+  distro/package fallbacks (the Docker official-repo path and its rollback),
+  so a change to `scripts/install-server.sh` that only unit-tests clean is
+  still exercised here against the real apt. Its self-test lives in
+  `tests/test_install_e2e_workflow.py`.
 
 ## PR / CI flow (fork specifics)
 
@@ -722,7 +742,7 @@ still fails. Local actions (`./...`) pass; `docker://` refs need an `@sha256:` d
 - Python 3.11+ floor (pyproject.toml: `>=3.11,<3.15`). `match`/`case` and `X | None` union syntax
   are available. Most modules use `from __future__ import annotations`.
 - Code style: match surrounding code, one concern per module
-- Use `uv` for dependency management and test running: `uv sync --extra dev`, `uv run pytest`
+- Use `uv` for dependency management and test running: `uv sync --group dev`, `uv run pytest`
 - **Read `CONTRIBUTING.md` sections "Verifying your work" and "Avoiding collisions with
   other contributors".** They are the canonical statement of both; this file does not
   restate them so the two cannot drift. What follows is only the part specific to
@@ -848,8 +868,7 @@ controls which hardware profiles see the app as recommended.
 - **Secrets have a dedicated store.** `tinyagentos/secrets.py` (routes in
   `tinyagentos/routes/secrets.py`, attached as `app.state.secrets`) is the credential store. Store
   credentials there - never in config or in code.
-- **CONTRIBUTING.md** says Python 3.10+, but `pyproject.toml` requires `>=3.11,<3.15`.
-  Python 3.11 is the effective floor.
+- **Python floor** is 3.11 (`pyproject.toml` requires `>=3.11,<3.15`); CONTRIBUTING.md states the same.
 - **Routes do not import stores directly.** They access them via `request.app.state`.
   This is a common mistake - check existing routes for the pattern.
 - **`static/desktop/` is gitignored.** The SPA build output is a generated artifact.
@@ -892,7 +911,7 @@ taOS-specific rules only: verify the issue is still open and **unassigned**, com
 ```bash
 git clone https://github.com/jaylfc/taOS.git
 cd taOS
-uv sync --extra dev
+uv sync --group dev
 cd desktop && npm install && npm run build && cd ..
 uv run pytest tests/ --ignore=tests/e2e -n auto
 ```

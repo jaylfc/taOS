@@ -8,14 +8,18 @@ All routes live under /api/github/. The router reads state from
 
 Token resolution order:
 1. SecretsStore key "github_token"
-2. ``gh auth token`` subprocess fallback
+2. GitHub App installation token
+3. ``gh auth token`` subprocess fallback
+
+All three are this install's own credentials, not the caller's, so only an
+admin session or the host local token may use them; anyone else gets 403.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from tinyagentos.knowledge_fetchers.github import (
@@ -35,6 +39,27 @@ router = APIRouter()
 # Token resolution helper
 # ---------------------------------------------------------------------------
 
+_ADMIN_ONLY_DETAIL = (
+    "GitHub here uses this install's own GitHub account, which only an admin "
+    "can use. Ask an admin to look this up."
+)
+
+
+def _require_install_credential_caller(request: Request) -> None:
+    """403 unless the caller is an admin or holds the host local token.
+
+    Every token ``_get_token`` can return belongs to the install (the stored
+    token, the GitHub App, the host user's ``gh`` login); there is no
+    per-member GitHub account, so a member must never act with them.
+    Same rule as ``auth_context.require_admin``.
+    """
+    if getattr(request.state, "is_admin", False):
+        return
+    if getattr(request.state, "via", None) == "local_token":
+        return
+    raise HTTPException(status_code=403, detail=_ADMIN_ONLY_DETAIL)
+
+
 async def _get_token(
     request: Request,
     user_scoped: bool = False,
@@ -50,6 +75,8 @@ async def _get_token(
        serve user-scoped endpoints (``/user/starred``, ``/notifications``, etc.).
     3. ``gh auth token`` subprocess fallback
     """
+    _require_install_credential_caller(request)
+
     # 1. Try SecretsStore PAT (user's own GitHub identity)
     secrets_store = getattr(request.app.state, "secrets", None)
     if secrets_store is not None:

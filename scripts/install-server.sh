@@ -23,7 +23,7 @@
 #     TAOS_BUS_PORT             taosmd A2A bus port (default: 7900); used only to open the firewall rule
 #     TAOS_SERVICE              install as system service: auto (default), system, user, skip
 #     TAOS_SKIP_QMD             if set, skip qmd.service install (useful for boxes without a model backend)
-#     TAOS_RKNPU_SETUP          if set to 1, auto-run install-rknpu.sh when RKNPU is detected but rkllama is missing
+#     TAOS_RKNPU_SETUP          if set to 1, auto-run the NPU setup when RKNPU is detected but rk-llama.cpp is missing
 #     TAOS_HAILO_SETUP          set to 1/true to auto-run install-hailo.sh when a Hailo-10H is detected
 #     TAOS_FORCE_HAILO          set to 1/true to force the Hailo-10H branch on bench boxes without /dev/hailo0
 #     TAOS_NO_HAILO             if set to 1/true, skip the hailo-ollama auto-install on Hailo-10H hosts
@@ -290,7 +290,7 @@ resolve_desktop_mode
 
 ensure_linux_deps() {
     if command -v apt-get >/dev/null 2>&1; then
-        log "installing apt deps (python3, venv, git, curl, libtorrent, sqlite3, sqlcipher)"
+        log "installing apt deps (python3, venv, git, curl, libtorrent, sqlite3, sqlcipher, gnupg)"
         # nodejs/npm are intentionally excluded here: ensure_node22() installs
         # Node 22 via NodeSource immediately after. Including apt's nodejs/npm
         # causes "held broken packages" when NodeSource's nodejs is already
@@ -302,9 +302,9 @@ ensure_linux_deps() {
         sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq \
             python3 python3-venv python3-pip git curl ca-certificates \
             libtorrent-rasterbar-dev libboost-python-dev sqlite3 libsqlcipher-dev \
-            vulkan-tools
+            vulkan-tools gnupg
     elif command -v dnf >/dev/null 2>&1; then
-        log "installing dnf deps (python3, git, curl, libtorrent, nodejs, sqlcipher, vulkan-tools)"
+        log "installing dnf deps (python3, git, curl, libtorrent, nodejs, sqlcipher, vulkan-tools, gnupg)"
         # rb_libtorrent: Fedora's libtorrent-rasterbar is split into the C++
         # library (rb_libtorrent), its devel headers (rb_libtorrent-devel), and
         # the Python bindings (rb_libtorrent-python3). The bindings are NOT on
@@ -315,14 +315,14 @@ ensure_linux_deps() {
         # across recent Fedora releases.
         sudo dnf install -y -q python3 python3-pip git curl \
             rb_libtorrent-devel rb_libtorrent-python3 boost-python3 \
-            sqlite nodejs npm sqlcipher-devel vulkan-tools
+            sqlite nodejs npm sqlcipher-devel vulkan-tools gnupg2
     elif command -v pacman >/dev/null 2>&1; then
         log "installing pacman deps"
         sudo pacman -Sy --noconfirm --needed python python-pip git curl \
-            libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools
+            libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools gnupg
     elif command -v apk >/dev/null 2>&1; then
         log "installing apk deps"
-        sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools py3-onnxruntime
+        sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools py3-onnxruntime gnupg
     else
         warn "unrecognised package manager — assuming python3/git/curl/libtorrent/nodejs already present"
     fi
@@ -378,6 +378,10 @@ ensure_node22() {
     log "node ${node_major:-not found} is too old (need >=22) — upgrading to Node 22 LTS via NodeSource"
 
     if command -v apt-get >/dev/null 2>&1; then
+        # Ensure gpg is available for key verification (installed by ensure_linux_deps)
+        if ! command -v gpg >/dev/null 2>&1; then
+            die "gpg (gnupg) is required for NodeSource key verification but not found — ensure_linux_deps should have installed it; install gnupg manually and re-run"
+        fi
         # Install Node 22 via NodeSource's GPG-signed apt repository.
         # This mirrors how Zabbly/Caddy keys are handled in this file: download
         # the key, verify its fingerprint against a known-good value, import to a
@@ -418,6 +422,10 @@ ensure_node22() {
         sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y nodejs \
             || die "apt-get install nodejs (22) failed"
     elif command -v dnf >/dev/null 2>&1; then
+        # Ensure gpg is available for key verification (installed by ensure_linux_deps)
+        if ! command -v gpg >/dev/null 2>&1; then
+            die "gpg (gnupg) is required for NodeSource RPM key verification but not found — ensure_linux_deps should have installed it; install gnupg2 manually and re-run"
+        fi
         # Install Node 22 via NodeSource's GPG-signed dnf repository.
         # Key fingerprint verified 2026-06-08 against
         # https://rpm.nodesource.com/gpgkey/ns-operations-public.key
@@ -661,35 +669,36 @@ detect_and_advise_accelerators() {
     fi
     if (( rknpu_present )); then
         found_any=1
-        # rkllama might be installed as a top-level command, or as a
-        # venv-local entrypoint under ~/rkllama/rkllama-env/bin. Check
-        # both — the install-rknpu.sh layout uses the venv path.
-        local rkllama_found=0
-        if command -v rkllama >/dev/null 2>&1; then
-            rkllama_found=1
-        elif [[ -x "$HOME/rkllama/rkllama-env/bin/rkllama_server" ]]; then
-            rkllama_found=1
+        # Since #328 (PR-B) rk-llama.cpp is the default NPU backend: its
+        # install layout puts llama-server under ~/rk-llama.cpp/bin
+        # (TAOS_RKLLAMACPP_DIR overrides the dir). rkllama is lazy now —
+        # no longer installed by default; the Store resolver chains its
+        # install when the user picks an .rkllm model.
+        local rkllamacpp_dir="${TAOS_RKLLAMACPP_DIR:-$HOME/rk-llama.cpp}"
+        local rkllamacpp_found=0
+        if [[ -x "$rkllamacpp_dir/bin/llama-server" ]]; then
+            rkllamacpp_found=1
         fi
-        if (( rkllama_found )); then
-            log "rknpu: device present + rkllama backend installed"
+        if (( rkllamacpp_found )); then
+            log "rknpu: device present + rk-llama.cpp backend installed"
         else
-            log "Rockchip NPU detected — auto-installing the jaylfc/rkllama backend"
-            log "  (set TAOS_NO_RKNPU=1 to skip, or run install-rknpu.sh manually later)"
-            log "  fork: https://github.com/jaylfc/rkllama"
+            log "Rockchip NPU detected — auto-installing the rk-llama.cpp backend"
+            log "  (set TAOS_NO_RKNPU=1 to skip, or run install-rk-llama-cpp.sh manually later)"
+            log "  upstream: https://github.com/invisiofficial/rk-llama.cpp"
             # Chained auto-install on by default for RK3588 hosts: if the
-            # NPU is present and rkllama isn't installed yet, set up our
-            # fork now so rkllama is already serving (port 7833) before the
-            # controller systemd unit lands. Opt-out via TAOS_NO_RKNPU=1.
+            # NPU is present and rk-llama.cpp isn't installed yet, set it
+            # up now so the default backend is ready before the controller
+            # systemd unit lands. Opt-out via TAOS_NO_RKNPU=1.
             if [[ "${TAOS_NO_RKNPU:-}" == "1" || "${TAOS_NO_RKNPU:-}" == "true" ]]; then
-                warn "TAOS_NO_RKNPU=1 — skipping rkllama install; controller will run CPU-only on this NPU box"
-                warn "  to set up later: sudo bash scripts/install-rknpu.sh"
+                warn "TAOS_NO_RKNPU=1 — skipping rk-llama.cpp install; controller will run CPU-only on this NPU box"
+                warn "  to set up later: sudo bash scripts/install-rknpu.sh --yes --runtime-only && sudo bash scripts/install-rk-llama-cpp.sh"
             else
                 # Defer the actual install to after the repo clone — the
-                # script we need lives at $INSTALL_DIR/scripts/install-rknpu.sh
-                # and that path doesn't exist on this very first detection
-                # pass. install_rknpu_if_pending below picks this up.
+                # scripts we need live at $INSTALL_DIR/scripts/ and that
+                # path doesn't exist on this very first detection pass.
+                # install_rknpu_if_pending below picks this up.
                 RKNPU_PENDING_INSTALL=1
-                log "rkllama install deferred until after repo clone"
+                log "rk-llama.cpp install deferred until after repo clone"
             fi
         fi
     fi
@@ -760,21 +769,43 @@ detect_and_advise_accelerators() {
 # Run the deferred rknpu auto-install once the repo is on disk. Called
 # after `git clone $INSTALL_DIR`. Skips if no NPU was detected up front
 # or if the user opted out via TAOS_NO_RKNPU=1.
+#
+# Since #328 (PR-B) the default NPU backend is rk-llama.cpp, so the
+# chain is: (1) pin the librknnrt runtime via install-rknpu.sh
+# --runtime-only (rk-llama.cpp's installer refuses to run without
+# /usr/lib/librknnrt.so, and the pin is the one piece of the old stack
+# the new default still needs; the same step also pulls the three
+# shared memory preload models, which nothing else pulls or serves —
+# #4503 Q1), then (2) install rk-llama.cpp itself.
+# rkllama is NOT installed here anymore — it is lazy and chains in via
+# the Store resolver when an .rkllm model is picked.
 install_rknpu_if_pending() {
     if [[ "${RKNPU_PENDING_INSTALL:-0}" != "1" ]]; then
         return 0
     fi
     local rknpu_script="$INSTALL_DIR/scripts/install-rknpu.sh"
-    # We invoke via `bash "$rknpu_script"`, so executable bit isn't
+    local rkllamacpp_script="$INSTALL_DIR/scripts/install-rk-llama-cpp.sh"
+    # We invoke via `bash "<script>"`, so executable bit isn't
     # required — only readable. Per CodeRabbit nit on #405.
     if [[ ! -f "$rknpu_script" || ! -r "$rknpu_script" ]]; then
-        warn "install-rknpu.sh missing or unreadable at $rknpu_script — skipping rkllama auto-install"
-        warn "  to set up rkllama later: sudo bash $INSTALL_DIR/scripts/install-rknpu.sh"
+        warn "install-rknpu.sh missing or unreadable at $rknpu_script — skipping NPU runtime pin"
+        warn "  to set up the NPU runtime later: sudo bash $INSTALL_DIR/scripts/install-rknpu.sh --runtime-only"
         return 0
     fi
-    log "chaining into $rknpu_script (rkllama auto-install)"
-    sudo -E bash "$rknpu_script" --yes \
-        || warn "install-rknpu.sh failed — continuing controller install anyway"
+    log "chaining into $rknpu_script --runtime-only (librknnrt pin + memory preloads for rk-llama.cpp)"
+    if ! sudo -E bash "$rknpu_script" --yes --runtime-only; then
+        warn "install-rknpu.sh --runtime-only failed — skipping rk-llama.cpp install (it needs the pinned librknnrt)"
+        warn "  to retry: sudo bash $rknpu_script --yes --runtime-only && sudo bash $rkllamacpp_script"
+        return 0
+    fi
+    if [[ ! -f "$rkllamacpp_script" || ! -r "$rkllamacpp_script" ]]; then
+        warn "install-rk-llama-cpp.sh missing or unreadable at $rkllamacpp_script — skipping rk-llama.cpp auto-install"
+        warn "  to set up rk-llama.cpp later: sudo bash $INSTALL_DIR/scripts/install-rk-llama-cpp.sh"
+        return 0
+    fi
+    log "chaining into $rkllamacpp_script (rk-llama.cpp auto-install)"
+    sudo -E bash "$rkllamacpp_script" \
+        || warn "install-rk-llama-cpp.sh failed — continuing controller install anyway"
 }
 
 # Run the deferred hailo auto-install once the repo is on disk. Called
@@ -838,8 +869,49 @@ install_rk3588_perf_if_needed() {
         fi
         local_sudo="sudo"
     fi
+    # Fresh install = the unit file is not on the box yet. The
+    # toggle's persisted flag is seeded only then: once the unit
+    # exists, an absent flag is the user's off choice, and a
+    # reinstall must not resurrect performance mode over it.
+    local perf_fresh_install=1
+    if [[ -e /etc/systemd/system/taos-rk3588-perf.service ]]; then
+        perf_fresh_install=0
+    fi
     log "installing /etc/systemd/system/taos-rk3588-perf.service"
     $local_sudo install -m 0644 "$INSTALL_DIR/$perf_unit" /etc/systemd/system/taos-rk3588-perf.service
+    # The unit's ExecStart/ExecStop delegate to this helper: it owns the
+    # devfreq (`governor`) vs cpufreq (`scaling_governor`) split and the
+    # record-at-start / restore-at-stop state. Without it the unit can
+    # only fail, so install it in the same step.
+    local perf_script="scripts/taos-rk3588-perf.sh"
+    if [[ -f "$INSTALL_DIR/$perf_script" ]]; then
+        log "installing /usr/local/bin/taos-rk3588-perf"
+        $local_sudo install -m 0755 "$INSTALL_DIR/$perf_script" /usr/local/bin/taos-rk3588-perf
+    else
+        warn "taos-rk3588-perf.sh not found in repo - perf unit installed but its governor helper is missing"
+    fi
+    # The Settings toggle flips this unit as the unprivileged controller
+    # user (`taos`); under default polkit that is an interactive admin
+    # auth, so ship the unit-scoped rule that lets exactly that user
+    # manage exactly this unit (see the rule file for the scope).
+    local perf_polkit="scripts/systemd/50-taos-rk3588-perf.rules"
+    if [[ -f "$INSTALL_DIR/$perf_polkit" ]]; then
+        log "installing /etc/polkit-1/rules.d/50-taos-rk3588-perf.rules"
+        $local_sudo install -D -m 0644 "$INSTALL_DIR/$perf_polkit" /etc/polkit-1/rules.d/50-taos-rk3588-perf.rules
+    else
+        warn "50-taos-rk3588-perf.rules not found in repo - Settings will show perf state but cannot toggle it"
+    fi
+    # The unit stays enabled once installed; the Settings toggle's
+    # persisted on/off state is this flag file (the unit's boot start
+    # gates on it via ConditionPathExists), in a directory owned by
+    # the controller user so the toggle can flip it. Seed the flag on
+    # a fresh install only, so performance mode starts ON, as it did
+    # when the toggle owned the unit's enablement; on a reinstall an
+    # absent flag is an off choice and stays off.
+    $local_sudo install -d -m 0755 -o taos -g taos /var/lib/taos-rk3588-perf
+    if [[ $perf_fresh_install -eq 1 && ! -e /var/lib/taos-rk3588-perf/enabled ]]; then
+        $local_sudo install -m 0644 -o taos -g taos /dev/null /var/lib/taos-rk3588-perf/enabled
+    fi
     $local_sudo systemctl daemon-reload
     $local_sudo systemctl enable taos-rk3588-perf.service
     log "taos-rk3588-perf.service installed — NPU governors will be set on boot"
@@ -1160,6 +1232,10 @@ ensure_container_runtime() {
                 warn "  otherwise: https://github.com/zabbly/incus"
             else
                 log "incus not in default repos — using Zabbly for codename '$codename'"
+                # Ensure gpg is available for key verification (installed by ensure_linux_deps)
+                if ! command -v gpg >/dev/null 2>&1; then
+                    die "gpg (gnupg) is required for Zabbly key verification but not found — ensure_linux_deps should have installed it; install gnupg manually and re-run"
+                fi
                 sudo install -d -m 0755 /etc/apt/keyrings
 
                 # Fetch and verify Zabbly GPG key before importing.
@@ -1444,8 +1520,34 @@ _docker_apt_restore() {
 # held deps) leaves the host worse off than before the installer ran.
 _docker_restore_distro_pkgs() {
     local pkgs="$1"
+    local repo_pkgs_before="${2:-}"
     [[ -n "$pkgs" ]] || return 0
     log "restoring the distro Docker packages: $pkgs"
+    # A docker-ce install that failed AFTER unpacking a Docker-repo package
+    # can leave that package installed (e.g. docker-buildx-plugin). It owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the same file Debian's
+    # docker-buildx owns -- so reinstalling the distro packages on top of it
+    # hits the file conflict and fails. Purge any leftover Docker-repo package
+    # first so the restore below lands cleanly (CodeRabbit Major on #4814/#4815).
+    # A Docker-repo package that was ALREADY installed before the fallback ran
+    # (e.g. a host carrying docker-ce + Debian docker-buildx) must NOT be
+    # purged -- that would remove a working engine -- so the purge list is the
+    # leftover packages minus the pre-fallback snapshot (round-2 CodeRabbit
+    # Major on #4814/#4815).
+    local _docker_leftover _docker_purge
+    _docker_leftover="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' || true)"
+    _docker_purge="$(comm -23 \
+        <(printf '%s\n' "$_docker_leftover" | sort -u) \
+        <(printf '%s\n' "$repo_pkgs_before" | tr ' ' '\n' | sort -u) \
+        | tr '\n' ' ')"
+    if [[ -n "$_docker_purge" ]]; then
+        log "purging leftover Docker-repo packages before restoring distro ones: $_docker_purge"
+        # shellcheck disable=SC2086
+        sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" purge -y -qq $_docker_purge \
+            || warn "could not purge $_docker_purge -- the distro reinstall below may still conflict"
+    fi
     # shellcheck disable=SC2086
     if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq $pkgs; then
         return 0
@@ -1508,6 +1610,10 @@ _apt_install_docker_official_repo() {
         fi
     fi
 
+    # Ensure gpg is available for key verification (installed by ensure_linux_deps)
+    if ! command -v gpg >/dev/null 2>&1; then
+        die "gpg (gnupg) is required for Docker key verification but not found — ensure_linux_deps should have installed it; install gnupg manually and re-run"
+    fi
     sudo install -d -m 0755 /etc/apt/keyrings
 
     local _docker_key_tmp _docker_bak_dir
@@ -1561,6 +1667,13 @@ _apt_install_docker_official_repo() {
     local _docker_created_keyring=0
     local _docker_created_list=0
     local _docker_removed_pkgs=""
+    # Snapshot the Docker-repo packages installed BEFORE this fallback mutates
+    # anything, so the rollback purges only packages THIS run left behind and
+    # never a pre-existing engine (round-2 CodeRabbit Major on #4814/#4815).
+    local _docker_repo_pkgs_before=""
+    _docker_repo_pkgs_before="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' | tr '\n' ' ' || true)"
     if [[ -e "$_docker_keyring" ]]; then
         _docker_keyring_backup="$_docker_bak_dir/docker.asc"
         if ! sudo cp -a "$_docker_keyring" "$_docker_keyring_backup"; then
@@ -1600,15 +1713,22 @@ _apt_install_docker_official_repo() {
     # containerd} and /usr/sbin/containerd, so installing them together
     # leaves dpkg half-configured. Match Docker's official upgrade
     # guide: remove the distro packages before installing docker-ce.
-    # Record WHICH of the trio are actually installed before removing them, so
+    # Debian's docker-buildx is in the list too: on trixie docker.io ->
+    # docker-cli Recommends docker-buildx, and Debian's docker-buildx owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the SAME path Docker's
+    # docker-buildx-plugin installs. Leaving it in place made apt hit "trying
+    # to overwrite ... which is also in package docker-buildx", roll back, and
+    # end with "Docker Compose v2 is unavailable" + an unreachable daemon
+    # (VM run 4, lead msg 10096 item 2).
+    # Record WHICH of these are actually installed before removing them, so
     # the failure paths below can put them back. The caller installs docker.io
     # moments before entering this fallback (trixie ships docker.io -- only the
     # compose plugin is missing, which is why we are here at all), so removing
     # them and then failing left the host with NO Docker at all: strictly worse
     # than before the installer ran.
-    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc 2>/dev/null \
+    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc docker-buildx 2>/dev/null \
         | awk '/^ii/{print $2}' \
-        | grep -E '^(docker\.io|containerd|runc)$' | tr '\n' ' ' || true)"
+        | grep -E '^(docker\.io|containerd|runc|docker-buildx)$' | tr '\n' ' ' || true)"
     if [[ -n "$_docker_removed_pkgs" ]]; then
         log "removing distro packages before installing docker-ce: $_docker_removed_pkgs"
         # shellcheck disable=SC2086
@@ -1620,7 +1740,7 @@ _apt_install_docker_official_repo() {
         warn "apt-get update failed after adding Docker's repo -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq \
@@ -1628,7 +1748,7 @@ _apt_install_docker_official_repo() {
         warn "apt install from Docker's repo failed -- see /var/log/apt/term.log -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     log "Docker Engine + Compose v2 plugin installed via Docker's official repo"
@@ -2255,6 +2375,7 @@ if [[ -z "${TAOS_SKIP_QMD:-}" ]]; then
                     -e "s|__TAOS_USER__|${taos_user}|g" \
                     -e "s|__TAOS_GROUP__|${taos_group}|g" \
                     -e "s|__TAOS_QMD_BIN__|${taos_qmd_bin}|g" \
+                    -e "s|__TAOS_DATA_DIR__|${INSTALL_DIR}/data|g" \
                     scripts/systemd/qmd.service > /tmp/qmd.service.rendered
                 $local_sudo install -m 0644 /tmp/qmd.service.rendered /etc/systemd/system/qmd.service
                 $local_sudo rm -f /tmp/qmd.service.rendered
@@ -2417,7 +2538,14 @@ set_data_dir_ownership() {
     # Tighten the data directory and sensitive credential files on top of the
     # broad chown above — done AFTER so the restrictive perms win.
     log "tightening $INSTALL_DIR/data/ → mode 0700 and secret files → 0600"
-    $sudo_cmd chmod 0700 "$INSTALL_DIR/data"
+    # 0710 (group may traverse, nothing more) when the qmd maintenance step has let a
+    # qmd running as another user join taos's group; otherwise a re-run would cut
+    # qmd off from its index files.
+    if [[ -f /etc/systemd/system/qmd.service.d/50-taos-data.conf ]]; then
+        $sudo_cmd chmod 0710 "$INSTALL_DIR/data"
+    else
+        $sudo_cmd chmod 0700 "$INSTALL_DIR/data"
+    fi
     for f in \
         "$INSTALL_DIR/data/.auth_password" \
         "$INSTALL_DIR/data/.auth_user.json" \
@@ -2444,6 +2572,16 @@ install_linux_systemd_system() {
 
     # Create the dedicated service user and assign group memberships.
     ensure_taos_user
+
+    # Root maintenance runner: lets later updates apply signed, fixed maintenance
+    # steps (e.g. the qmd upgrade) without the owner typing a command. Installed
+    # BEFORE the tree is handed to 'taos', from the tree as the installer left it.
+    # A build without a release key refuses here; that must not fail the install.
+    if [[ -f "$INSTALL_DIR/scripts/install-maint.sh" ]]; then
+        $sudo_cmd bash "$INSTALL_DIR/scripts/install-maint.sh" \
+            --tree "$INSTALL_DIR" --data "$INSTALL_DIR/data" --user taos --no-run \
+            || warn "automatic maintenance steps are not set up (see the message above); updates will ask the owner to run them"
+    fi
 
     # Install graceful-stop script
     $sudo_cmd install -m 0755 "$INSTALL_DIR/scripts/taos-graceful-stop.sh" /usr/local/bin/taos-graceful-stop

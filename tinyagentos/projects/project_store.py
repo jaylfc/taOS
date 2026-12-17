@@ -5,7 +5,7 @@ import logging
 import sqlite3
 import time
 
-from tinyagentos.projects.ids import friendly_project_id, new_id
+from tinyagentos.projects.ids import friendly_project_id, project_id_retry_fn
 from tinyagentos.projects.tx import ProjectsDBStore
 
 logger = logging.getLogger(__name__)
@@ -236,9 +236,9 @@ class ProjectStore(ProjectsDBStore):
                     """INSERT INTO projects
                        (id, name, slug, description, status, created_by, user_id, created_at, updated_at, settings)
                        VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)""",
-                    (friendly_project_id(slug), name, slug, description, created_by, user_id, now, now, json.dumps(settings or {})),
+                    (friendly_project_id(slug, now), name, slug, description, created_by, user_id, now, now, json.dumps(settings or {})),
                     id_index=0,
-                    new_id_fn=lambda: new_id("prj"),
+                    new_id_fn=project_id_retry_fn(slug, now),  # same-day clash: -2, -3, ... then random
                 )
         except sqlite3.IntegrityError as exc:
             # UNIQUE(slug) is the only schema-level uniqueness a caller can
@@ -341,14 +341,18 @@ class ProjectStore(ProjectsDBStore):
         sets: list[str] = []
         params: list = []
         if name is not None:
-            sets.append("name = ?"); params.append(name)
+            sets.append("name = ?")
+            params.append(name)
         if description is not None:
-            sets.append("description = ?"); params.append(description)
+            sets.append("description = ?")
+            params.append(description)
         if settings is not None:
-            sets.append("settings = ?"); params.append(json.dumps(settings))
+            sets.append("settings = ?")
+            params.append(json.dumps(settings))
         if not sets:
             return
-        sets.append("updated_at = ?"); params.append(time.time())
+        sets.append("updated_at = ?")
+        params.append(time.time())
         params.append(project_id)
         async with self._tx():
             # The same case-insensitive name check create_project runs, for the

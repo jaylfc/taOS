@@ -4,6 +4,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolate_graceful_stop_install(tmp_path, monkeypatch):
+    """The update path refreshes the installed graceful-stop script and
+    systemd drop-in: point it at an empty temp tree so a test never reads or
+    writes the machine's real /etc, /usr/local/bin or home."""
+    import tinyagentos.routes.settings as settings_mod
+
+    root = tmp_path / "isolated-install"
+    monkeypatch.setattr(settings_mod, "_SYSTEM_UNIT", root / "etc" / "systemd" / "system" / "tinyagentos.service")
+    monkeypatch.setattr(settings_mod, "_SYSTEM_STOP_SCRIPT", root / "usr" / "local" / "bin" / "taos-graceful-stop")
+    monkeypatch.setattr(settings_mod, "_user_unit", lambda: root / "home" / ".config" / "systemd" / "user" / "tinyagentos.service")
+    monkeypatch.setattr(settings_mod, "_user_stop_script", lambda: root / "home" / ".local" / "bin" / "taos-graceful-stop")
+
+
 class TestUpdateAlwaysRestarts:
     """Contract: /api/settings/update ALWAYS triggers a restart on success.
 
@@ -172,6 +186,43 @@ class TestSettingsRoutes:
         prefs = resp.json()["prefs"]
         worker_join = [p for p in prefs if p["event_type"] == "worker.join"]
         assert worker_join[0]["muted"] is True
+
+    @pytest.mark.asyncio
+    async def test_notification_pref_write_rejected_before_onboarding(
+        self, app, tmp_path
+    ):
+        """Pre-onboarding the host local token authenticates with NO
+        user_id (there is no primary user yet). A notification-pref write
+        in that state must be refused -- not silently filed under the
+        legacy ownerless key, where it would apply to nobody while the
+        caller sees success (CodeRabbit, PR #4507)."""
+        from httpx import ASGITransport, AsyncClient
+
+        store = app.state.notifications
+        if store._db is not None:
+            await store.close()
+        store.db_path = tmp_path / "notifications.db"
+        await store.init()
+        app.state._startup_complete = True
+        token = app.state.auth.get_local_token()
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url="http://test",
+                headers={"Authorization": f"Bearer {token}"},
+            ) as bare:
+                resp = await bare.post(
+                    "/api/settings/notification-prefs/worker.join",
+                    json={"muted": True},
+                )
+                assert resp.status_code == 401, resp.text
+                resp = await bare.get("/api/settings/notification-prefs")
+                assert resp.status_code == 401, resp.text
+            # Nothing was written under the legacy '' owner.
+            prefs = await store.get_event_prefs("")
+            assert all(p["muted"] is False for p in prefs)
+        finally:
+            await store.close()
 
     @pytest.mark.asyncio
     async def test_get_backup_schedule_default_off(self, client):
@@ -546,6 +597,212 @@ class TestMemoryUrlSettings:
             headers={"Content-Type": "application/json"},
         )
         assert resp.status_code == 422
+
+
+class TestApplyUpdateRollback:
+    """In-app Install update must record a rollback target before mutating the tree."""
+
+    @staticmethod
+    def _git(repo, *args):
+        import subprocess
+
+        return subprocess.check_output(
+            ["git", "-C", str(repo), *args], text=True
+        ).strip()
+
+    @classmethod
+    def _make_repo_with_origin(cls, tmp_path, *, detached=False):
+        import subprocess
+
+        origin = tmp_path / "origin.git"
+        subprocess.check_call(
+            ["git", "init", "--bare", "-q", "-b", "main", str(origin)]
+        )
+
+        work = tmp_path / "work"
+        subprocess.check_call(["git", "init", "-q", "-b", "main", str(work)])
+        cls._git(work, "config", "user.name", "taos test")
+        cls._git(work, "config", "user.email", "test@example.invalid")
+        (work / "VERSION").write_text("old\n")
+        cls._git(work, "add", "VERSION")
+        cls._git(work, "commit", "-qm", "old version")
+        cls._git(work, "remote", "add", "origin", str(origin))
+        cls._git(work, "push", "-q", "-u", "origin", "main")
+
+        (work / "VERSION").write_text("new\n")
+        cls._git(work, "commit", "-qam", "new version")
+        cls._git(work, "push", "-q", "origin", "main")
+
+        cls._git(work, "reset", "--hard", "HEAD~1")
+        cls._git(work, "branch", "--set-upstream-to=origin/main", "main")
+        old_sha = cls._git(work, "rev-parse", "HEAD")
+        if detached:
+            cls._git(work, "checkout", "--detach", old_sha)
+        return work, old_sha
+
+    @pytest.mark.asyncio
+    async def test_apply_update_records_rollback_target(self, client, tmp_path, monkeypatch):
+        import tinyagentos.routes.settings as settings_mod
+        from tinyagentos.rollback import read_rollback_target
+
+        repo, old_sha = self._make_repo_with_origin(tmp_path)
+        fake_settings = repo / "tinyagentos" / "routes" / "settings.py"
+        fake_settings.parent.mkdir(parents=True, exist_ok=True)
+        fake_settings.write_text("# test shim\n")
+        monkeypatch.setattr(settings_mod, "__file__", str(fake_settings))
+
+        async def fake_restart(_app_state):
+            return None
+
+        with (
+            patch("tinyagentos.update_preflight.check_preflight", return_value=[]),
+            patch("tinyagentos.routes.settings.resolve_tracked_branch", new=AsyncMock(return_value="main")),
+            patch("tinyagentos.routes.settings._run_capture", new=AsyncMock(return_value=(0, "ok"))),
+            patch("tinyagentos.routes.settings._stash_local_source_changes", new=AsyncMock(return_value=False)),
+            patch("tinyagentos.routes.settings._update_local_taosmd", new=AsyncMock(return_value={"skipped": "test"})),
+            patch("tinyagentos.routes.settings._pip_rebuild_restart", new=AsyncMock(return_value=(0, "ok", None))),
+            patch("tinyagentos.routes.system._do_restart", new=fake_restart),
+            patch("tinyagentos.routes.settings.write_pending_restart"),
+        ):
+            resp = await client.post("/api/settings/update")
+
+        assert resp.status_code == 200, resp.text
+        target = read_rollback_target(repo)
+        assert target is not None
+        assert target["sha"] == old_sha
+        assert target["branch"] == "main"
+
+    @pytest.mark.asyncio
+    async def test_preflight_refused_update_leaves_existing_record(self, client, tmp_path, monkeypatch):
+        import tinyagentos.routes.settings as settings_mod
+        from tinyagentos.rollback import read_rollback_target, record_pre_update
+
+        repo, _old_sha = self._make_repo_with_origin(tmp_path)
+        fake_settings = repo / "tinyagentos" / "routes" / "settings.py"
+        fake_settings.parent.mkdir(parents=True, exist_ok=True)
+        fake_settings.write_text("# test shim\n")
+        monkeypatch.setattr(settings_mod, "__file__", str(fake_settings))
+
+        sentinel_sha = "0" * 40
+        record_pre_update(repo, branch="keep-me", sha=sentinel_sha, ts=123)
+
+        with patch("tinyagentos.update_preflight.check_preflight", return_value=["dirty tree"]):
+            resp = await client.post("/api/settings/update")
+
+        assert resp.status_code == 409, resp.text
+        assert read_rollback_target(repo) == {"branch": "keep-me", "sha": sentinel_sha, "ts": "123"}
+
+    @pytest.mark.asyncio
+    async def test_apply_update_records_detached_head_as_head(self, client, tmp_path, monkeypatch):
+        import tinyagentos.routes.settings as settings_mod
+        from tinyagentos.rollback import read_rollback_target
+
+        repo, old_sha = self._make_repo_with_origin(tmp_path, detached=True)
+        fake_settings = repo / "tinyagentos" / "routes" / "settings.py"
+        fake_settings.parent.mkdir(parents=True, exist_ok=True)
+        fake_settings.write_text("# test shim\n")
+        monkeypatch.setattr(settings_mod, "__file__", str(fake_settings))
+
+        async def fake_restart(_app_state):
+            return None
+
+        with (
+            patch("tinyagentos.update_preflight.check_preflight", return_value=[]),
+            patch("tinyagentos.routes.settings.resolve_tracked_branch", new=AsyncMock(return_value="main")),
+            patch("tinyagentos.routes.settings._run_capture", new=AsyncMock(return_value=(0, "ok"))),
+            patch("tinyagentos.routes.settings._stash_local_source_changes", new=AsyncMock(return_value=False)),
+            patch("tinyagentos.routes.settings._update_local_taosmd", new=AsyncMock(return_value={"skipped": "test"})),
+            patch("tinyagentos.routes.settings._pip_rebuild_restart", new=AsyncMock(return_value=(0, "ok", None))),
+            patch("tinyagentos.routes.system._do_restart", new=fake_restart),
+            patch("tinyagentos.routes.settings.write_pending_restart"),
+        ):
+            resp = await client.post("/api/settings/update")
+
+        assert resp.status_code == 200, resp.text
+        target = read_rollback_target(repo)
+        assert target is not None
+        assert target["sha"] == old_sha
+        assert target["branch"] == "HEAD"
+
+    @pytest.mark.asyncio
+    async def test_apply_update_continues_when_rollback_record_write_fails(
+        self, client, tmp_path, monkeypatch
+    ):
+        import tinyagentos.routes.settings as settings_mod
+        from tinyagentos.rollback import read_rollback_target
+
+        repo, _old_sha = self._make_repo_with_origin(tmp_path)
+        fake_settings = repo / "tinyagentos" / "routes" / "settings.py"
+        fake_settings.parent.mkdir(parents=True, exist_ok=True)
+        fake_settings.write_text("# test shim\n")
+        monkeypatch.setattr(settings_mod, "__file__", str(fake_settings))
+
+        async def fake_restart(_app_state):
+            return None
+
+        def boom(*args, **kwargs):
+            raise OSError("disk full")
+
+        with (
+            patch("tinyagentos.update_preflight.check_preflight", return_value=[]),
+            patch("tinyagentos.rollback.record_pre_update", side_effect=boom),
+            patch("tinyagentos.routes.settings.resolve_tracked_branch", new=AsyncMock(return_value="main")),
+            patch("tinyagentos.routes.settings._run_capture", new=AsyncMock(return_value=(0, "ok"))),
+            patch("tinyagentos.routes.settings._stash_local_source_changes", new=AsyncMock(return_value=False)),
+            patch("tinyagentos.routes.settings._update_local_taosmd", new=AsyncMock(return_value={"skipped": "test"})),
+            patch("tinyagentos.routes.settings._pip_rebuild_restart", new=AsyncMock(return_value=(0, "ok", None))),
+            patch("tinyagentos.routes.system._do_restart", new=fake_restart),
+            patch("tinyagentos.routes.settings.write_pending_restart"),
+        ):
+            resp = await client.post("/api/settings/update")
+
+        assert resp.status_code == 200, resp.text
+        assert read_rollback_target(repo) is None
+
+    @pytest.mark.asyncio
+    async def test_rollback_retry_preserves_original_target(
+        self, client, tmp_path, monkeypatch
+    ):
+        import tinyagentos.routes.settings as settings_mod
+        from tinyagentos.rollback import record_pre_update, read_rollback_target
+
+        repo, old_sha = self._make_repo_with_origin(tmp_path)
+        fake_settings = repo / "tinyagentos" / "routes" / "settings.py"
+        fake_settings.parent.mkdir(parents=True, exist_ok=True)
+        fake_settings.write_text("# test shim\n")
+        monkeypatch.setattr(settings_mod, "__file__", str(fake_settings))
+
+        # Seed the pre-update record for A exactly as the first update wrote it.
+        record_pre_update(repo, branch="main", sha=old_sha, ts=1)
+
+        # Move HEAD to B as if the merge had already happened (a failed update
+        # left the tree at the new tip).
+        self._git(repo, "merge", "--ff-only", "origin/main")
+
+        async def fake_restart(_app_state):
+            return None
+
+        with (
+            patch("tinyagentos.update_preflight.check_preflight", return_value=[]),
+            patch(
+                "tinyagentos.routes.settings.resolve_tracked_branch",
+                new=AsyncMock(return_value="main"),
+            ),
+            patch("tinyagentos.routes.settings._run_capture", new=AsyncMock(return_value=(0, "ok"))),
+            patch("tinyagentos.routes.settings._stash_local_source_changes", new=AsyncMock(return_value=False)),
+            patch("tinyagentos.routes.settings._update_local_taosmd", new=AsyncMock(return_value={"skipped": "test"})),
+            patch("tinyagentos.routes.settings._pip_rebuild_restart", new=AsyncMock(return_value=(0, "ok", None))),
+            patch("tinyagentos.routes.system._do_restart", new=fake_restart),
+            patch("tinyagentos.routes.settings.write_pending_restart"),
+        ):
+            resp = await client.post("/api/settings/update")
+
+        assert resp.status_code == 200, resp.text
+        target = read_rollback_target(repo)
+        assert target is not None
+        # The retry must not overwrite the original pre-update target A.
+        assert target["sha"] == old_sha
+        assert target["branch"] == "main"
 
 
 class TestLaunchdMigrationWarning:

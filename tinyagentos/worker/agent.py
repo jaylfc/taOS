@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import asyncio
 import ipaddress
 import json
@@ -8,9 +9,20 @@ import platform
 import socket
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse, urlsplit
+
 import httpx
 import psutil
+
+from tinyagentos.cluster.gpu_device_probe import (
+    enumerated_gpu_resources as _enumerated_gpu_resources,
+)
+from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
+from tinyagentos.hardware import METAL_RESOURCE_NAME
+
+if TYPE_CHECKING:
+    from tinyagentos.worker.update_check import WorkerUpdateService
 
 logger = logging.getLogger(__name__)
 
@@ -119,8 +131,9 @@ def _collect_resources(
     """Return the resource classes this worker advertises.
 
     Mirrors the resource table in docs/design/resource-scheduler.md.
-    ``gpu-metal`` is the Apple Silicon class (MLX / llama.cpp Metal / Core ML
-    on unified memory); CUDA-class accelerators report ``gpu-cuda-0``.
+    ``METAL_RESOURCE_NAME`` (``gpu-metal``, hardware.py) is the Apple Silicon
+    class (MLX / llama.cpp Metal / Core ML on unified memory); CUDA-class
+    accelerators report ``gpu-cuda-0``.
 
     Args:
         backends: live backend probe results, each carrying a ``type``.
@@ -150,6 +163,16 @@ def _collect_resources(
     with no loaded driver (or an AMD card without ROCm) is not CUDA-class
     evidence, so it falls back to ``cpu-inference``. Apple Silicon needs no
     flag -- unified memory is always present.
+
+    Multi-GPU hosts advertise one resource per detected GPU
+    (``gpu-cuda-0``, ``gpu-cuda-1``, ...), enumerated from the profile's
+    ``gpus`` list (#3228 follow-up; the design doc's table always
+    specified 1 per GPU). Lease claims are per-resource, so each card is
+    leasable independently.
+
+    The heartbeat's ``gpu_devices`` rows carry each card's own VRAM under
+    the same resource names (tsk-3whzhd), so a claim is admitted against
+    the card it names (``tinyagentos/cluster/gpu_device_probe.py``).
     """
     gpu_type = _gpu_type(hardware) if hardware else None
     gpu_flags = hardware.get("gpu") if isinstance(hardware, dict) else None
@@ -162,16 +185,22 @@ def _collect_resources(
     resources = ["cpu-inference"]
     if any(b.get("type") == "rkllama" for b in live):
         resources.append("npu-rk3588")
+    # Hardware-class based (dev's refactor); the PR's METAL_RESOURCE_NAME
+    # constant is kept instead of the hardcoded "gpu-metal".
     if gpu_type == "apple":
-        resources.append("gpu-metal")
+        resources.append(METAL_RESOURCE_NAME)
     elif platform_name == "darwin":
         # Intel Mac: macOS has no CUDA/ROCm class at all. The backend
         # still serves, as cpu-inference.
         pass
-    elif gpu_type in ("nvidia", "cuda") and cuda_usable:
-        resources.append("gpu-cuda-0")
-    elif gpu_type in ("amd", "rocm") and rocm_usable:
-        resources.append("gpu-rocm-0")
+    else:
+        enumerated = _enumerated_gpu_resources(hardware)
+        if enumerated:
+            resources.extend(enumerated)
+        elif gpu_type in ("nvidia", "cuda") and cuda_usable:
+            resources.append("gpu-cuda-0")
+        elif gpu_type in ("amd", "rocm") and rocm_usable:
+            resources.append("gpu-rocm-0")
     for name in os.environ.get("TAOS_WORKER_RESOURCES", "").split(","):
         name = name.strip()
         if name and name not in resources:
@@ -197,6 +226,7 @@ _DEFAULT_PROBE_CANDIDATES: tuple[tuple[str, str], ...] = (
     ("vllm", "http://localhost:18000"),           # TAOS-bundled vLLM (future)
     ("sd-cpp", "http://localhost:7864"),
     ("exo", "http://localhost:52415"),           # exo distributed inference (default port)
+    ("lmstudio", "http://localhost:1234"),       # LM Studio local server (default port)
     ("kokoro", "http://localhost:8880"),         # kokoro-fastapi TTS server
 )
 # moss (:30000) and whisper (:9000) deliberately have no default candidate.
@@ -215,10 +245,10 @@ _DEFAULT_PROBE_CANDIDATES: tuple[tuple[str, str], ...] = (
 # probed when the manifest or TAOS_EXTRA_BACKENDS configures them.
 _PROBEABLE_TYPES = frozenset({
     "rkllama", "ollama", "hailo-ollama", "llama-cpp", "llama-swap", "vllm", "exo", "mlx",
-    "sd-cpp", "whisper", "kokoro", "moss",
+    "sd-cpp", "lmstudio", "whisper", "kokoro", "moss",
 })
 # Types detected by /v1/models alone, which a llama-swap server also answers.
-_OPENAI_MODELS_TYPES = frozenset({"llama-cpp", "vllm", "exo", "mlx", "whisper", "kokoro", "moss"})
+_OPENAI_MODELS_TYPES = frozenset({"llama-cpp", "vllm", "exo", "mlx", "lmstudio", "whisper", "kokoro", "moss"})
 _MAX_EXTRA_BACKENDS = 16
 # Total time one candidate may take. httpx timeouts are per read, so a server
 # trickling bytes could otherwise hold the probe (and the heartbeat, which the
@@ -480,6 +510,20 @@ class WorkerAgent:
         # Worker update-check service (background version polling).
         # Created eagerly so callers can inspect state; started in run().
         self._update_service: "WorkerUpdateService | None" = None
+
+        # Queued manual benchmark runs. The controller queues the request and
+        # hands it over in the heartbeat response (the agent is a poller with
+        # no inbound HTTP surface); see worker/benchmark_pull.py.
+        from tinyagentos.worker.benchmark_pull import BenchmarkRequestRunner
+        self._benchmark_pull = BenchmarkRequestRunner(
+            controller_url=self.controller_url,
+            worker_name=self.name,
+        )
+        self._last_heartbeat_request: dict | None = None
+        # The worker link (worker/link.py): one signed websocket the controller
+        # reaches this worker's services through. Started after registration.
+        self._link_task: asyncio.Task | None = None
+        self._link_offered = False
 
     async def detect_backends(self) -> list[dict]:
         """Discover locally running inference backends via live probing.
@@ -928,9 +972,10 @@ class WorkerAgent:
                        caller should enter the needs-re-pair state instead
                        of retrying register every 5s.
         """
-        from tinyagentos.hardware import detect_hardware
-        from dataclasses import asdict
         import json as _json
+        from dataclasses import asdict
+
+        from tinyagentos.hardware import detect_hardware
 
         # Re-read the key from disk on every attempt so that running the pair
         # CLI (which persists a new key) recovers the agent without a restart.
@@ -1025,6 +1070,8 @@ class WorkerAgent:
                 self._registered = True
                 # Capture the controller's current generation from the response
                 try:
+                    # A controller that serves the worker link says so; older ones never see a dial.
+                    self._link_offered = resp.json().get("worker_link") is True
                     resp_gen = resp.json().get("generation")
                     if resp_gen is not None:
                         self._generation = resp_gen
@@ -1106,8 +1153,10 @@ class WorkerAgent:
         matches (migration case); the run loop enters the needs-re-pair
         state on this code.
         """
-        from tinyagentos.cluster.worker_capacity import capacity_snapshot, gpu_vram_snapshot
         import json as _json
+
+        from tinyagentos.cluster.worker_capacity import capacity_snapshot
+        from tinyagentos.worker.heartbeat_gpu import gpu_heartbeat_fields
 
         # Re-read the key from disk on every attempt so that running the pair
         # CLI (which persists a new key) recovers the agent without a restart.
@@ -1126,8 +1175,9 @@ class WorkerAgent:
             )
             return 0
 
-        from tinyagentos.hardware import detect_hardware
         from dataclasses import asdict
+
+        from tinyagentos.hardware import detect_hardware
 
         try:
             from tinyagentos.worker.pairing import sign_request_headers
@@ -1146,19 +1196,7 @@ class WorkerAgent:
                 backends, live_hardware, platform.system().lower()
             )
             snap = capacity_snapshot()
-            vram_sample = gpu_vram_snapshot()
-            vram_sampled_age_ms = None
-            if vram_sample:
-                vram = vram_sample
-                # vram_sampled_age_ms = age since the sample was taken (for transit bug fix)
-                # If sample was taken at t0 and arrives at t2, age = (t2 - t0) * 1000
-                vram_sampled_age_ms = int((time.time() - vram_sample.get('sampled_at', time.time())) * 1000)
-                # Clamp negative ages to 0
-                if vram_sampled_age_ms < 0:
-                    vram_sampled_age_ms = 0
-            else:
-                vram = None
-                vram_sampled_age_ms = None
+            gpu_fields = await asyncio.to_thread(gpu_heartbeat_fields, live_hardware)
             adv_ip = os.environ.get("TAOS_ADVERTISE_IP", "").strip()
             live_url = self._advertised_url(backends)
             live_host_lan_ip = adv_ip or _detect_lan_ip(self.controller_url)
@@ -1176,11 +1214,8 @@ class WorkerAgent:
                 "storage_cap_bytes": snap["storage_cap_bytes"],
                 "storage_used_bytes": snap["storage_used_bytes"],
                 "bytes_deduped_total": snap["bytes_deduped_total"],
-                # None (not 0) when no VRAM probe is available so the
-                # controller can tell "unknown" apart from "no VRAM free".
-                "free_vram_mb": vram["free_vram_mb"] if vram else None,
-                "used_vram_mb": vram["used_vram_mb"] if vram else None,
-                "vram_sampled_age_ms": vram_sampled_age_ms,
+                # VRAM: legacy single figure + per-card rows (heartbeat_gpu.py).
+                **gpu_fields,
                 # Registration-drift refresh (taOS #1538): send live
                 # host_lan_ip, url, and hardware on every heartbeat
                 # so IP/subnet moves are reflected immediately.
@@ -1199,6 +1234,9 @@ class WorkerAgent:
             body = _json.dumps(payload).encode()
             auth_headers = sign_request_headers(self._signing_key, self.name, "POST", path, body)
             auth_headers["content-type"] = "application/json"
+            # Only a response we actually parsed counts as the current queue
+            # state: drop the previous delivery before asking again.
+            self._last_heartbeat_request = None
             async with httpx.AsyncClient(timeout=5) as client:
                 resp = await client.post(
                     f"{self.controller_url}{path}",
@@ -1218,6 +1256,8 @@ class WorkerAgent:
                                 "heartbeat response stopped echoing generation - "
                                 "split-brain layer-2 protection may be degraded"
                             )
+                        request = resp_json.get("benchmark_request")
+                        self._last_heartbeat_request = request if isinstance(request, dict) else None
                     except Exception as exc:  # noqa: BLE001
                         logger.warning(f"could not read generation from heartbeat response: {exc}")
                 if resp.status_code == 200:
@@ -1231,6 +1271,16 @@ class WorkerAgent:
             return 0
 
     # ── Worker-initiated drain (taOS #890 C2) ──────────────────────────
+
+    async def _maybe_start_requested_benchmark(self) -> bool:
+        """Start a controller-queued manual benchmark run, if one is waiting.
+
+        The controller re-delivers the queued run on every heartbeat until
+        results arrive; BenchmarkRequestRunner owns the "one run at a time,
+        bounded attempts" decision, and the run itself is the same
+        ``python -m tinyagentos.benchmark.runner`` the first-attach hook uses.
+        """
+        return await self._benchmark_pull.handle(self._last_heartbeat_request)
 
     async def report_update_available(self, reason: str = "update") -> int:
         """Report that an update is available but the worker is still serving.
@@ -1476,6 +1526,7 @@ class WorkerAgent:
                         # block the loop long enough for the controller to
                         # mark the worker offline (CodeRabbit, Jul 31).
                         self._schedule_post_update_hook()
+                        self._ensure_link()
                         continue
                     if result == _NEEDS_REPAIR:
                         # Controller rejected our key -- enter needs-re-pair state.
@@ -1527,11 +1578,30 @@ class WorkerAgent:
                 # file is claimed atomically before the update runs.
                 await self._check_update_trigger()
 
-                await asyncio.sleep(5)
+                # A queued manual benchmark run is delivered in the heartbeat
+                # response (see worker/benchmark_pull.py); only a live
+                # heartbeat can carry one.
+                if status == 200:
+                    await self._maybe_start_requested_benchmark()
+
+                await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_S)
         finally:
             await self._cancel_post_update_hook()
+            if self._link_task is not None:
+                self._link_task.cancel()
             if self._update_service is not None:
                 await self._update_service.stop()
+
+    def _ensure_link(self) -> None:
+        """Start the worker link once; it reconnects on its own backoff and the
+        heartbeat loop never waits on it. The key is re-read per connection so
+        a re-pair recovers without a restart."""
+        if self._link_task is not None or not self._link_offered:
+            return
+        from tinyagentos.worker.link import WorkerLink
+        from tinyagentos.worker.pairing import load_signing_key
+        link = WorkerLink(self.controller_url, self.name, lambda: load_signing_key(self._state_dir), self._state_dir)
+        self._link_task = asyncio.create_task(link.run())
 
     def stop(self):
         self._running = False

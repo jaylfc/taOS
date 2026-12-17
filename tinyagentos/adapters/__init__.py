@@ -53,7 +53,7 @@ _REGISTRY: list[dict] = [
         "verification_status": "experimental",
     },
     {
-        "id": "agent_zero",
+        "id": "agent-zero",
         "name": "Agent Zero",
         "description": "Proxies messages to the Agent Zero HTTP API",
         "verification_status": "experimental",
@@ -69,6 +69,12 @@ _REGISTRY: list[dict] = [
         "name": "OpenCrabs",
         "description": "Autonomous single-binary Rust agent (OpenClaw-inspired) driven via `opencrabs run`",
         "verification_status": "beta",
+    },
+    {
+        "id": "kilo",
+        "name": "Kilo",
+        "description": "Kilo CLI agent (Kilo-Org/kilocode) driven via the taOS SSE bridge (kilo_bridge)",
+        "verification_status": "experimental",
     },
     {
         "id": "deer-flow",

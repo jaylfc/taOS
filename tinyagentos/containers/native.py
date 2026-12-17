@@ -22,7 +22,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from .backend import ContainerBackend, ContainerInfo, PtyHandle, _parse_memory
+from .backend import ContainerBackend, ContainerInfo, PtyHandle
 
 logger = logging.getLogger(__name__)
 
@@ -309,6 +309,7 @@ class NativeBackend(ContainerBackend):
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
+        devices: list[dict] | None = None,
     ) -> dict:
         """Create a systemd service unit for the agent.
 

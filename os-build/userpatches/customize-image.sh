@@ -25,7 +25,7 @@ set -euo pipefail
 #   Update if NodeSource rotates their signing key.
 # ---------------------------------------------------------------------------
 
-TAOS_REPO="${TAOS_REPO:-https://github.com/jaylfc/tinyagentos.git}"
+TAOS_REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS.git}"
 # Pin to the commit that triggered this image build; update on each release.
 # To get the current HEAD: git -C <taos-repo> rev-parse HEAD
 TAOS_COMMIT="${TAOS_COMMIT:-7c595306cacce5b0a13670544e66deb44e3c9c74}"

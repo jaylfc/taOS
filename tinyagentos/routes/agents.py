@@ -9,30 +9,15 @@ import time
 import uuid
 from collections import OrderedDict
 
+import taosmd.agents as tm_agents
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-import taosmd.agents as tm_agents
-
-from tinyagentos.agent_db import find_agent, get_agent_summaries
 from tinyagentos.agent_controller_listener import agent_controller_live_port
-from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
+from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.agent_token_auth import _get_grants_store, _get_keypair
-from tinyagentos.config import (
-    _reserved_agent_slugs,
-    _reserved_slugs_lock,
-    release_agent_slug,
-    reserve_agent_slug,
-    save_config_locked,
-    slugify_agent_name,
-    unique_agent_slug,
-    validate_agent_name,
-)
-from tinyagentos.routes import agent_archive
-from tinyagentos.routes import agent_deploy
-from tinyagentos.routes import agent_import
 from tinyagentos.auth_context import (
     CurrentUser,
     current_user,
@@ -40,6 +25,18 @@ from tinyagentos.auth_context import (
     require_agent_owner_or_admin,
     resolve_agent_owner,
 )
+from tinyagentos.config import (
+    _reserved_agent_slugs,
+    _reserved_slugs_lock,
+    release_agent_slug,
+    reserve_agent_slug,
+    save_config_locked,
+    slugify_agent_name,
+    validate_agent_name,
+)
+from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
+from tinyagentos.routes import agent_archive, agent_deploy, agent_import
+
 logger = logging.getLogger(__name__)
 
 EXPORT_VERSION = 1
@@ -577,6 +574,54 @@ async def update_agent_permissions(request: Request, name: str, body: AgentPermi
     }
 
 
+async def _memory_read_target(request: Request, user: CurrentUser, name: str):
+    """The (agent record, shelf) a person may opt in to reading.
+
+    Only the agent's OWNER may do this, not any admin: the grant lets that
+    person's own token read the agent's shelf, so it is theirs to give or
+    withdraw about their own agent.
+    """
+    # An agent's own credential (its bound local token or a registry token)
+    # acts for its owner elsewhere; here it must never, or an agent could open
+    # its own memory to read.
+    if getattr(request.state, "via", None) == "agent_token" or getattr(request.state, "agent_name", None):
+        raise HTTPException(status_code=403, detail="forbidden")
+    config = request.app.state.config
+    agent = find_agent(config, name)
+    if not agent:
+        raise HTTPException(status_code=404, detail=f"Agent '{name}' not found")
+    owner = await resolve_agent_owner(request, agent.get("name") or name)
+    if owner is None or not user.user_id or owner != user.user_id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    return agent
+
+
+@router.put("/api/agents/{name}/memory-read")
+async def opt_in_memory_read(request: Request, name: str, user: CurrentUser = Depends(current_user)):
+    """The owner explicitly lets THEMSELVES read this agent's memory shelf
+    (a ``memory:read`` grant: read only, person tokens only)."""
+    await require_agent_owner_or_admin(request, user, name)
+    agent = await _memory_read_target(request, user, name)
+    from tinyagentos.shelf_grants import grant_person_read
+
+    try:
+        await grant_person_read(_get_grants_store(request), user.user_id, agent["name"])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="agent has no valid memory shelf name")
+    return {"agent": agent["name"], "shelf": agent["name"], "memory_read": True}
+
+
+@router.delete("/api/agents/{name}/memory-read")
+async def opt_out_memory_read(request: Request, name: str, user: CurrentUser = Depends(current_user)):
+    """Withdraw the owner's ``memory:read`` grant on this agent's shelf."""
+    await require_agent_owner_or_admin(request, user, name)
+    agent = await _memory_read_target(request, user, name)
+    from tinyagentos.shelf_grants import revoke_person_read
+
+    await revoke_person_read(_get_grants_store(request), user.user_id, agent["name"])
+    return {"agent": agent["name"], "shelf": agent["name"], "memory_read": False}
+
+
 @router.delete("/api/agents/{name}")
 async def delete_agent(request: Request, name: str, user: CurrentUser = Depends(current_user)):
     """Archive an agent instead of hard-deleting it. The agent's
@@ -908,6 +953,12 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                     try:
                         grants_store_for_deploy = _get_grants_store(request)
                         await grants_store_for_deploy.add_grant(canonical_id, "memory_read")
+                        # The agent's own taOSmd shelf: the name it is registered
+                        # with the memory service under, not its canonical_id.
+                        if body.memory_mode != "framework":
+                            await grants_store_for_deploy.add_shelf_grant(
+                                canonical_id, "memory:shelf", unique_slug
+                            )
                         grant_succeeded = True
                     except Exception as e:
                         logger.warning("Failed to add memory_read grant for %s: %s", canonical_id, e)
@@ -997,7 +1048,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
         deploy_tasks = request.app.state.deploy_tasks
         deploy_tasks[body.name] = {"status": "deploying", "name": body.name}
 
-        from tinyagentos.deployer import deploy_agent, DeployRequest
+        from tinyagentos.deployer import DeployRequest, deploy_agent
         llm_proxy = getattr(request.app.state, "llm_proxy", None)
         secrets_store = getattr(request.app.state, "secrets", None)
         grants_store_for_revoke = grants_store_for_deploy
@@ -1105,6 +1156,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                     taos_host=deploy_taos_host,
                     memory_mode=body.memory_mode,
                     agent_token=agent_jwt,
+                    registry_canonical_id=canonical_id,
                 ))
                 agent = find_agent(config, body.name)
                 if result.get("success"):
@@ -1158,23 +1210,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                         # agent record because the route creates the agent
                         # with status='deploying'.
                         if not agent.get("chat_channel_id"):
-                            try:
-                                ch_store = request.app.state.chat_channels
-                                channel = await ch_store.create_channel(
-                                    name=display_name,
-                                    type="dm",
-                                    created_by="user",
-                                    members=["user", body.name],
-                                    description=f"Direct messages with {display_name}",
-                                )
-                                if channel and channel.get("id"):
-                                    agent["chat_channel_id"] = channel["id"]
-                            except Exception as exc:  # noqa: BLE001
-                                # DM channel creation failing shouldn't fail
-                                # the whole deploy — the user can still see
-                                # the agent in the Agents app and retry from
-                                # there. Log and move on.
-                                logger.warning("DM channel create failed for %s: %s", body.name, exc)
+                            await agent_import._ensure_dm_channel(request, body.name, agent)
                     deploy_tasks[body.name] = {"status": "success", "name": body.name, "result": result}
                 else:
                     if agent is not None:
@@ -1281,7 +1317,7 @@ async def bulk_stop_agents(request: Request):
     In-flight agent framework work is cancelled by the prepare step;
     LLM calls and tool invocations are terminated when the container dies.
     """
-    from tinyagentos.containers import stop_container, list_containers
+    from tinyagentos.containers import list_containers, stop_container
 
     config = request.app.state.config
     orchestrator = getattr(request.app.state, "orchestrator", None)
@@ -1466,7 +1502,7 @@ async def stop_agent(request: Request, name: str, user: CurrentUser = Depends(cu
     is still running, sends SIGKILL (incus stop --force) to guarantee termination.
     """
     await require_agent_owner_or_admin(request, user, name)
-    from tinyagentos.containers import stop_container, list_containers
+    from tinyagentos.containers import list_containers, stop_container
 
     config = request.app.state.config
     agent = find_agent(config, name)
@@ -1635,6 +1671,7 @@ async def import_agent(request: Request):
     ):
         form = await request.form()
         bundle = form.get("bundle")
+        pause_jobs = form.get("pause_jobs", "false").lower() == "true"
         return await agent_import.import_hermes_agent(
             request,
             framework=str(form.get("framework", "")),
@@ -1642,6 +1679,8 @@ async def import_agent(request: Request):
             name=str(form.get("name", "")),
             model=(str(form["model"]) if form.get("model") else None),
             secrets=(str(form["secrets"]) if form.get("secrets") else None),
+            pause_jobs=pause_jobs,
+            source_host=(str(form["source_host"]) if form.get("source_host") else None),
         )
 
     # JSON config import.
@@ -2175,6 +2214,7 @@ async def get_agent_wake_budget(request: Request, name: str):
     no current task.
     """
     from pathlib import Path
+
     from tinyagentos.wake_budget import get_agent_consumption, get_next_scheduled_wake, resolve_budget
     config = request.app.state.config
     agent = find_agent(config, name)

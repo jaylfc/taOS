@@ -28,7 +28,7 @@ lifecycle:
   backend_type: openai-compatible
   default_url: http://localhost:7835
   auto_manage: false
-  keep_alive_minutes: 0  # always-on — router mode itself manages per-model load/unload
+  keep_alive_minutes: 0  # always-on by design (router mode)
   startup_timeout_seconds: 60
 
 # Ladder-matched by tinyagentos.cluster.capabilities.tier_compatible (used

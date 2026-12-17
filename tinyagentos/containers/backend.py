@@ -85,6 +85,7 @@ class ContainerBackend(ABC):
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
+        devices: list[dict] | None = None,
     ) -> dict:
         """Create and start a new container.
 
@@ -102,6 +103,11 @@ class ContainerBackend(ABC):
         ``set_root_quota`` after the container is created. On btrfs/ZFS
         pools this is enforced at the kernel level; on dir-backed pools
         and Docker overlay2 without pquota it is accounting-only.
+
+        ``devices``: list of device configurations to attach to the container.
+        Each device is a dict with keys like ``type``, ``pci``, ``gputype``,
+        ``nvidia.runtime``, etc. GPU devices with ``type: "gpu"`` are added
+        via the backend's device management.
         """
         ...
 
@@ -298,8 +304,8 @@ def configure_container_runtime(config: object = None) -> str | None:
     ``"podman"``, ``"native"``), or ``None`` (after logging a warning) if no
     runtime is available.
     """
-    from tinyagentos.containers.lxc import LXCBackend
     from tinyagentos.containers.docker import DockerBackend
+    from tinyagentos.containers.lxc import LXCBackend
 
     runtime = getattr(config, "container_runtime", "auto")
     if runtime == "auto":

@@ -5,7 +5,8 @@ import asyncio
 import json
 import logging
 
-from .backend import ContainerBackend, ContainerInfo, _parse_memory
+from .backend import ContainerBackend, ContainerInfo
+from .gpu_request import docker_gpus_arg, resolve_gpu_device
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,7 @@ class DockerBackend(ContainerBackend):
         host_uid: int | None = None,
         root_size_gib: int | None = None,
         ports: list[tuple[int, int]] | None = None,
+        devices: list[dict] | None = None,
     ) -> dict:
         """Create and start a new container.
 
@@ -148,6 +150,10 @@ class DockerBackend(ContainerBackend):
         bound to 127.0.0.1 ONLY -- never 0.0.0.0 -- so a published port is
         reachable from this host alone (the controller proxies to it); it
         must never be reachable off-host.
+
+        devices: device grants. Only ``{"type": "gpu", "device": <index|uuid|any>}``
+        entries are honoured, as one ``--gpus`` flag naming exactly that card.
+        With no GPU entry the container gets no GPU.
         """
         args = [
             self.binary, "run", "-d",
@@ -157,6 +163,10 @@ class DockerBackend(ContainerBackend):
             args += ["--memory", memory_limit]
         if cpu_limit is not None:
             args += ["--cpus", str(cpu_limit)]
+        for dev in devices or []:
+            if isinstance(dev, dict) and dev.get("type") == "gpu":
+                args += ["--gpus", docker_gpus_arg(resolve_gpu_device(dev.get("device")))]
+                break
         for host_path, container_path in mounts or []:
             args += ["-v", f"{host_path}:{container_path}"]
         for key, value in (env or {}).items():

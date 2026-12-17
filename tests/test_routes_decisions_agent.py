@@ -157,7 +157,8 @@ async def test_agent_answers_own_decision(client):
     ans = d["answer"]
     assert ans["value"] == "approve"
     assert ans["source"] == "mirrored_from_chat"
-    assert ans["answered_by"] == cid  # canonical agent id, not "user"
+    assert ans["reported_by"] == cid  # the asking agent reports it
+    assert ans["answered_by"] != cid  # the decider (the owner) is the answerer
 
 
 @pytest.mark.asyncio
@@ -205,7 +206,7 @@ async def test_agent_global_grant_answers_os_level(client):
         )
     assert resp.status_code == 200, resp.text
     assert resp.json()["answer"]["source"] == "mirrored_from_chat"
-    assert resp.json()["answer"]["answered_by"] == cid
+    assert resp.json()["answer"]["reported_by"] == cid
 
 
 # ── Agent read-own tests ─────────────────────────────────────────

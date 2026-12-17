@@ -8,6 +8,7 @@ import {
 import { Card, CardContent, Button } from "@/components/ui";
 import { AiStackRecovery } from "./ActivityApp.aiStack";
 import { ModelActivityPanel } from "./ActivityApp.modelActivity";
+import { SystemHealthCard } from "./ActivityApp.systemHealth";
 import type { ClusterWorker } from "@/lib/cluster";
 import { workerStatus, workerHardwareSummary, workerShortIp, normalizeBackendName, STATUS_PILL_CLASS, STATUS_LABEL } from "@/lib/cluster";
 
@@ -42,7 +43,7 @@ interface ActivityData {
     tops?: number;
   };
   gpu: {
-    load: { load_percent: number; freq_hz: number | null } | null;
+    load: { load_percent: number | null; freq_hz: number | null } | null;
     vram_percent: number | null;
     vram_used_mb: number | null;
     vram_total_mb: number | null;
@@ -51,10 +52,11 @@ interface ActivityData {
   gpus: Array<{
     type?: string;
     model?: string;
-    load: { load_percent: number; freq_hz: number | null } | null;
+    load: { load_percent: number | null; freq_hz: number | null; freq_max_hz?: number | null } | null;
     vram_percent: number | null;
     vram_used_mb: number | null;
     vram_total_mb: number | null;
+    shared_memory?: boolean;
   }>;
   thermal: Array<{ name: string; temp_c: number }>;
   zram: Array<{ device: string; orig_mb: number; compr_mb: number; ratio: number }>;
@@ -191,7 +193,10 @@ function colourForLoad(pct: number): string {
   return "var(--color-traffic-close)";
 }
 
-function LoadBar({ value, label, unit = "%" }: { value: number; label?: string; unit?: string }) {
+function LoadBar({ value, label, unit = "%" }: { value: number | null; label?: string; unit?: string }) {
+  if (value === null) {
+    return null;
+  }
   return (
     <div className="flex items-center gap-2">
       {label && <span className="text-[10px] text-shell-text-tertiary w-12 shrink-0">{label}</span>}
@@ -324,18 +329,31 @@ export function ActivityApp({ windowId: _windowId }: { windowId: string }) {
 
   if (loading && !data) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 size={24} className="animate-spin text-shell-text-tertiary" />
+      <div className="flex flex-col h-full bg-shell-bg-deep overflow-y-auto">
+        {/* The health glance (#621) mounts in every state — it is the
+            diagnostic surface for exactly the case where the activity
+            telemetry below is not answering. */}
+        <div className="shrink-0 p-4 pb-0">
+          <SystemHealthCard />
+        </div>
+        <div className="flex flex-1 items-center justify-center">
+          <Loader2 size={24} className="animate-spin text-shell-text-tertiary" />
+        </div>
       </div>
     );
   }
 
   if (!data) {
     return (
-      <div className="flex flex-col items-center justify-center h-full gap-2 text-shell-text-tertiary">
-        <Activity size={32} />
-        <p className="text-sm">Activity data unavailable</p>
-        {error && <p className="text-xs">{error}</p>}
+      <div className="flex flex-col h-full bg-shell-bg-deep overflow-y-auto">
+        <div className="shrink-0 p-4 pb-0">
+          <SystemHealthCard />
+        </div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-shell-text-tertiary">
+          <Activity size={32} />
+          <p className="text-sm">Activity data unavailable</p>
+          {error && <p className="text-xs">{error}</p>}
+        </div>
       </div>
     );
   }
@@ -347,10 +365,11 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
   type GpuDisplay = {
     type?: string;
     model?: string;
-    load: { load_percent: number; freq_hz: number | null } | null;
+    load: { load_percent: number | null; freq_hz: number | null; freq_max_hz?: number | null } | null;
     vram_percent: number | null;
     vram_used_mb: number | null;
     vram_total_mb: number | null;
+    shared_memory?: boolean;
   };
   const gpuList: GpuDisplay[] = (gpus && gpus.length > 0)
     ? gpus
@@ -381,6 +400,9 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
 
       {/* Grid */}
       <div className="flex-1 overflow-y-auto p-4 grid grid-cols-12 gap-3 auto-rows-min">
+        {/* System health glance (#621) */}
+        <SystemHealthCard />
+
         {/* CPU */}
         <Card className="col-span-12 md:col-span-6 p-4">
           <CardContent className="p-0">
@@ -494,7 +516,15 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                 </span>
               </div>
               {gpuItem.load && (
-                <LoadBar label="Load" value={gpuItem.load.load_percent} />
+                <>
+                  <LoadBar label="Load" value={gpuItem.load.load_percent} />
+                  {gpuItem.load.freq_hz && (
+                    <p className="text-[10px] text-shell-text-tertiary mt-1">
+                      {`${(gpuItem.load.freq_hz / 1e6).toFixed(0)} MHz`}
+                      {gpuItem.load.freq_max_hz != null && ` · max ${(gpuItem.load.freq_max_hz / 1e6).toFixed(0)} MHz`}
+                    </p>
+                  )}
+                </>
               )}
               {gpuItem.vram_percent !== null && (
                 <div className="mt-2">
@@ -504,7 +534,10 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                   </p>
                 </div>
               )}
-              {!gpuItem.load && gpuItem.vram_percent === null && (
+              {gpuItem.shared_memory && (
+                <p className="text-xs text-shell-text-tertiary">Shares system memory</p>
+              )}
+              {!gpuItem.load && gpuItem.vram_percent === null && !gpuItem.shared_memory && (
                 <p className="text-xs text-shell-text-tertiary">Stats unavailable</p>
               )}
             </CardContent>
@@ -600,7 +633,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                   No workers registered yet.
                 </p>
                 <a
-                  href="https://github.com/jaylfc/tinyagentos#distributed-compute-cluster"
+                  href="https://github.com/jaylfc/taOS#distributed-compute-cluster"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-[11px] px-3 py-1.5 rounded-md bg-white/5 border border-white/10 text-shell-text-secondary hover:bg-white/10 transition-colors"

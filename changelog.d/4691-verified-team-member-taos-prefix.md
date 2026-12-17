@@ -1,0 +1,1 @@
+- feat(agent-auth): allow admin-only `verified_team_member` exception for the reserved `taos-` agent prefix (e.g. `taOS-quickfix`) and return clean HTTP 422 instead of 500 on reserved-prefix refusals

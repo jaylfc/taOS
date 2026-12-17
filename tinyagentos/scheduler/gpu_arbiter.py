@@ -10,14 +10,13 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable
 
 from tinyagentos.scheduler.types import (
-    Capability,
     NoResourceAvailableError,
-    Priority,
     Task,
 )
+from tinyagentos.gpu_probe import aggregate_free_total, probe_gpus
 from tinyagentos.vram_reservation import VramReservationManager
 
 logger = logging.getLogger(__name__)
@@ -29,18 +28,16 @@ def _default_vram_probe() -> tuple[int, int]:
 
 
 def _probe_nvidia_vram() -> tuple[int, int]:
-    """Probe free/total VRAM from nvidia-smi. Returns (free_mb, total_mb)."""
+    """Probe free/total VRAM summed over every NVIDIA GPU: ``(free_mb, total_mb)``.
+
+    Aggregate helper for capacity registration. Admission is per device and
+    goes through the shared ``VramReservationManager``.
+    """
     try:
-        import subprocess
-        free_raw = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5,
-        )
-        total_raw = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5,
-        )
-        return int(free_raw.stdout.strip().split("\n")[0]), int(total_raw.stdout.strip().split("\n")[0])
+        devices = probe_gpus(timeout=5)
+        if not devices:
+            return 0, 0
+        return aggregate_free_total(devices)
     except Exception:
         return 0, 0
 
@@ -304,7 +301,7 @@ class GpuArbiter:
             self._pending_reservations[task_id] = reservation.reservation_id
         return GpuAdmission(admitted=True, required_vram_mb=required_vram_mb)
 
-    async def reserve_vram(self, vram_mb: int, caller: str = ""):
+    async def reserve_vram(self, vram_mb: int, caller: str = "", device_id: str | None = None):
         """Front-door VRAM reservation for non-task callers (e.g. model loads).
 
         Reserves against the arbiter's single shared ledger so model loads and
@@ -312,7 +309,7 @@ class GpuArbiter:
         (taOS #185). Returns a ``VramReservation`` or ``None`` when there is
         not enough VRAM; the caller MUST call :meth:`release_vram` when done.
         """
-        return await self._vram.reserve(vram_mb, caller=caller)
+        return await self._vram.reserve(vram_mb, caller=caller, device_id=device_id)
 
     def release_vram(self, reservation_id: str) -> bool:
         """Release a reservation taken via :meth:`reserve_vram`. Idempotent."""
@@ -416,8 +413,8 @@ class GpuArbiter:
             if worker.free_vram_mb is None:
                 continue  # non-NVIDIA worker — no VRAM probe
             worker_leases = sum(
-                l.required_vram_mb for l in leases
-                if self._resource_on_worker(l.resource_id, worker.name) and l.required_vram_mb > 0
+                lease.required_vram_mb for lease in leases
+                if self._resource_on_worker(lease.resource_id, worker.name) and lease.required_vram_mb > 0
             )
             available = worker.free_vram_mb - worker_leases - reserved
             if available >= required_vram_mb:

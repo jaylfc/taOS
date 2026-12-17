@@ -347,7 +347,7 @@ The system messages it posts are short (10–15 lines max) and include the GitHu
 
 ### "?" icon
 
-Small help icon in the chat header (between channel name and the Phase 2a settings ⓘ icon). `target="_blank"` link to `https://github.com/jaylfc/tinyagentos/blob/master/docs/chat-guide.md`. Phase 2b-2 replaces this with an in-app help panel.
+Small help icon in the chat header (between channel name and the Phase 2a settings ⓘ icon). `target="_blank"` link to `https://github.com/jaylfc/taOS/blob/master/docs/chat-guide.md`. Phase 2b-2 replaces this with an in-app help panel.
 
 ### Going-forward rule
 

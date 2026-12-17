@@ -27,11 +27,11 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Coroutine, Optional
 
+from aiosqlite import IntegrityError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictInt
 
-from aiosqlite import IntegrityError
 from tinyagentos.agent_registry_store import (
     TOKEN_STORAGE_GUIDANCE,
     agent_slug_or_fallback,
@@ -127,6 +127,10 @@ VALID_SCOPES = frozenset({
     # (revoked/blocked/live_token), host_lan_ip or hardware. A global scope:
     # deliberately not project-bound, so it is not in _PROJECT_SCOPES.
     "cluster_read",
+    # Memory service record authorship: the memory service enforces it from the
+    # registry grants feed. The controller's service principal holds this one
+    # only. records:read and a2a_read are reserved and deliberately absent.
+    "records:write",
 })
 
 
@@ -170,6 +174,10 @@ class ApproveBody(BaseModel):
     # projects.lead_member_id pointer). Needs an explicit project_id and a
     # membership-creating grant; refused otherwise rather than silently ignored.
     is_lead: bool = False
+    # Admin-verified team member agent exception: permits the reserved 'taos-'
+    # prefix (e.g. 'taOS-quickfix') while keeping bare 'taos' and 'user-' /
+    # 'human-' / 'admin-' strictly reserved.
+    verified_team_member: bool = False
 
 
 class AssignAgentBody(BaseModel):
@@ -752,7 +760,9 @@ async def get_auth_request_status(request: Request, request_id: str):
 
     No authentication required — the opaque request_id acts as a capability.
     Returns {status} on pending/refused, and additionally {canonical_id, token}
-    once the request is accepted.
+    once the request is accepted. The token is handed over on the FIRST
+    successful poll only: it is cleared from the store as it is returned, so
+    every later poll gets status + canonical_id and no token.
     """
     store = _get_auth_requests_store(request)
     record = await store.get(request_id)
@@ -765,11 +775,13 @@ async def get_auth_request_status(request: Request, request_id: str):
     result["human_duration"] = _human_duration(record.get("duration_secs"))
     if record["status"] == "accepted":
         result["canonical_id"] = record["canonical_id"]
-        result["token"] = record["token"]
-        # The token is handed over here, so the storage rule travels with it --
-        # this is the last moment the holder can be told, and the token is not
-        # retrievable afterwards.
-        result["storage_guidance"] = TOKEN_STORAGE_GUIDANCE
+        token = await store.claim_token(request_id)
+        if token is not None:
+            result["token"] = token
+            # The token is handed over here, so the storage rule travels with
+            # it -- this is the last moment the holder can be told, and the
+            # token is not retrievable afterwards.
+            result["storage_guidance"] = TOKEN_STORAGE_GUIDANCE
     return result
 
 
@@ -884,6 +896,7 @@ async def approve_request_record(
     sponsor_contact_id: str | None = None,
     renew: bool = False,
     is_lead: bool = False,
+    allow_taos_team_prefix: bool = False,
 ) -> dict:
     """Register an agent, mint its token, write grants + relationships +
     membership + a2a sync, and record the decision.
@@ -1005,12 +1018,10 @@ async def approve_request_record(
     # spelling lands on the same key -- and the exact lookup still runs first as
     # the indexed common case (see get_by_handle_normalised).
     existing_active = await registry.get_by_handle(handle, status="active")
-    collision_via_normalised = False
     if existing_active is None:
         existing_active = await registry.get_by_handle_normalised(
             handle, status="active"
         )
-        collision_via_normalised = existing_active is not None
     # taOS #2114: if no ACTIVE agent owns the handle, check for an existing
     # agent in ANY status. Reusing the canonical identity (instead of minting
     # a fresh one) keeps the documented model where an agent's canonical id
@@ -1305,6 +1316,7 @@ async def approve_request_record(
                 # auth-request record / invite, not the registry origin column.
                 origin="external-selfjoin",
                 handle=handle,
+                allow_taos_team_prefix=allow_taos_team_prefix,
             )
             canonical_id = reg_record["canonical_id"]
             created_here = True
@@ -1349,7 +1361,10 @@ async def approve_request_record(
         # other ValueError (register() rejecting a reserved name, say) is a
         # real error in its own right: re-raise it rather than misreporting
         # it as a concurrent decision.
-        if "invalid lifecycle transition" not in str(exc) and "unknown status" not in str(exc):
+        msg = str(exc)
+        if "reserved prefix" in msg or "reserved for the OS" in msg:
+            raise HTTPException(status_code=422, detail=msg)
+        if "invalid lifecycle transition" not in msg and "unknown status" not in msg:
             raise
         raise HTTPException(
             status_code=409,
@@ -2418,6 +2433,7 @@ async def _do_approve(request: Request, request_id: str, body: ApproveBody, user
         defer_binding=body.defer_binding,
         renew=body.renew,
         is_lead=body.is_lead,
+        allow_taos_team_prefix=body.verified_team_member,
     )
     # Report whether the lead pointer actually landed rather than trusting the
     # best-effort write, so the approver is told when it did not.

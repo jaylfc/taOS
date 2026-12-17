@@ -497,7 +497,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
             )}
             <a
               aria-label="Open chat guide"
-              href="https://github.com/jaylfc/tinyagentos/blob/master/docs/chat-guide.md"
+              href="https://github.com/jaylfc/taOS/blob/master/docs/chat-guide.md"
               target="_blank"
               rel="noreferrer"
               className="ml-1 opacity-60 hover:opacity-100 text-[12px]"

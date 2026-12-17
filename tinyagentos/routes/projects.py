@@ -1,23 +1,22 @@
 from __future__ import annotations
 
+import asyncio as _asyncio
+import json as _json
 import logging
 import time as _time
 import uuid
-
-import asyncio as _asyncio
-import json as _json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from typing import Literal
 
 from tinyagentos.agent_token_auth import (
     PROJECT_SCOPE_MISMATCH_DETAIL,
     check_agent_project_grants,
     check_agent_scope_for_project,
 )
-from tinyagentos.auth_context import CurrentUser, current_user
+from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
 from tinyagentos.notification_labels import (
     actor_label,
     project_audience,
@@ -628,7 +627,7 @@ class CreateTaskIn(_TaskRequestModelMixin, BaseModel):
     @model_validator(mode="after")
     def _assert_body_for_claimable(self) -> CreateTaskIn:
         labels = self.labels
-        has_claimable = any(l.strip().lower() == "claimable" for l in labels)
+        has_claimable = any(label.strip().lower() == "claimable" for label in labels)
         if has_claimable and not self.body.strip():
             raise ValueError(
                 "Claimable cards must have a non-empty body"
@@ -859,6 +858,28 @@ async def _authorize_project_lead(
     return (caller, True, project)
 
 
+async def _authorize_session_only(
+    request: Request, pstore, project_id: str
+) -> "tuple[str, bool, dict] | JSONResponse":
+    """Authorize a route that ONLY accepts session owner/admin (no registry JWT).
+
+    This is for routes that must refuse agent tokens until a future milestone
+    explicitly enables them. Returns (user_id, False, project) on success,
+    or a JSONResponse to return directly (401 for no session, 404 for
+    non-owner/non-existent).
+    """
+    uid = getattr(request.state, "user_id", None)
+    if uid is None:
+        return JSONResponse({"error": "not authenticated"}, status_code=401)
+    user = CurrentUser(
+        user_id=uid, is_admin=bool(getattr(request.state, "is_admin", False))
+    )
+    project_or_err = await _get_owned_project(pstore, project_id, user)
+    if isinstance(project_or_err, JSONResponse):
+        return project_or_err
+    return (user.user_id, False, project_or_err)
+
+
 async def _task_event_message(
     request: Request, task: dict, task_id: str, verb: str, actor_id: "str | None"
 ) -> str:
@@ -995,13 +1016,41 @@ async def list_tasks(
     request: Request,
     status: TaskStatus | None = None,
     element_id: str | None = None,
+    limit: int | None = None,
+    before: str | None = None,
+    updated_since: float | None = None,
 ):
     pstore = request.app.state.project_store
     auth = await _authorize_task_actor(request, pstore, project_id)
     if isinstance(auth, JSONResponse):
         return auth
     store = request.app.state.project_task_store
-    return {"items": await store.list_tasks(project_id=project_id, status=status, element_id=element_id)}
+    try:
+        items = await store.list_tasks(
+            project_id=project_id,
+            status=status,
+            element_id=element_id,
+            limit=limit,
+            before=before,
+            updated_since=updated_since,
+        )
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return {"items": items}
+
+
+@router.get("/api/projects/{project_id}/tasks/counts")
+async def task_counts(
+    project_id: str,
+    request: Request,
+    status: TaskStatus | None = None,
+):
+    pstore = request.app.state.project_store
+    auth = await _authorize_session_only(request, pstore, project_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    store = request.app.state.project_task_store
+    return await store.count_tasks(project_id=project_id, status=status)
 
 
 async def _caller_project_candidates(

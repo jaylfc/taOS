@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 
@@ -33,6 +34,7 @@ class GpuInfo:
     vulkan: bool = False
     cuda: bool = False
     rocm: bool = False
+    pci_address: str = ""
 
 
 @dataclass
@@ -142,6 +144,77 @@ def _run(cmd: list[str]) -> str:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
     except (subprocess.SubprocessError, FileNotFoundError):
         return ""
+
+
+# Scheduler resource class for the Apple Silicon GPU. Apple Silicon has exactly
+# one GPU (unified memory), so the name is unindexed -- matching the resource
+# table in docs/design/resource-scheduler.md -- while CUDA/ROCm hosts keep
+# gpu-cuda-N. It lives here, next to the device probe, because the resource id
+# and "is there a Metal device" are the same fact: the controller's discovery,
+# the worker's advertised inventory (cluster/worker_protocol.py's
+# RESOURCE_CLASS_RE) and the A2A lease default must all agree on it.
+METAL_RESOURCE_NAME = "gpu-metal"
+
+#: Memoised `_probe_metal_support()` answer; None until probed.
+_metal_support: bool | None = None
+
+
+def is_apple_silicon() -> bool:
+    """True on Darwin/arm64 -- the only hardware MLX runs on.
+
+    The machine check matters as much as the OS check: an x86_64 Python under
+    Rosetta reports ``darwin``/``x86_64`` and cannot load MLX at all, so this is
+    the honest gate rather than "is this macOS".
+    """
+    return platform.system() == "Darwin" and platform.machine() == "arm64"
+
+
+def _probe_metal_support() -> bool | None:
+    """Read the ``Metal Support`` line out of ``system_profiler``.
+
+    True when macOS reports a Metal device and False when it explicitly reports
+    the display subsystem *without* one ("Metal Support: Unsupported"). None --
+    "unknown, fail open" -- when the probe could not run (not macOS, no
+    ``system_profiler``, no output) *or* ran but produced no ``Metal Support``
+    line: an unrecognised output shape (a new macOS, a localised system_profiler)
+    is not the same fact as "this Mac has no GPU", and hiding a real GPU over a
+    parsing miss is the worse error.
+    """
+    if platform.system() != "Darwin":
+        return None
+    if shutil.which("system_profiler") is None:
+        return None
+    out = _run(["/usr/sbin/system_profiler", "SPDisplaysDataType"])
+    if not out:
+        return None
+    for line in out.splitlines():
+        key, _, value = line.partition(":")
+        if key.strip().lower() == "metal support":
+            return value.strip().lower().startswith("metal")
+    return None
+
+
+def metal_available() -> bool:
+    """True when this host has a Metal GPU taOS can schedule onto.
+
+    ``is_apple_silicon()`` is the platform floor, not the device question: an
+    arm64 macOS VM (or a machine whose graphics stack never came up) is Apple
+    Silicon yet exposes no Metal device, and registering `gpu-metal` for it
+    would advertise a GPU that cannot serve a task (taOS #329 review).
+
+    Memoised for the process lifetime, because the probe shells out to
+    ``system_profiler``, which takes seconds; a Mac that gains a device is
+    therefore picked up on the next taOS start. A probe that cannot run fails
+    open to the platform answer, mirroring ``normalise_vram_probe``'s "unknown
+    is not the same as zero" convention in scheduler/discovery.py.
+    """
+    global _metal_support
+    if not is_apple_silicon():
+        return False
+    if _metal_support is None:
+        probed = _probe_metal_support()
+        _metal_support = True if probed is None else probed
+    return _metal_support
 
 
 def _soc_from_devicetree(text: str) -> str:
@@ -581,9 +654,6 @@ def _parse_nvidia_smi_gpus(output: str) -> list[tuple[GpuInfo, str]]:
         try:
             idx = int(parts[0])
             model = parts[1]
-            util = int(parts[2]) if parts[2] else 0
-            freq_mhz = int(parts[3]) if parts[3] else 0
-            mem_used = int(parts[4]) if parts[4] else 0
             mem_total = int(parts[5]) if parts[5] else 0
             pci_addr = _normalize_pci_addr(parts[6]) if len(parts) == 7 else f"nvidia-index-{idx:02d}"
         except ValueError:
@@ -604,7 +674,9 @@ def _detect_intel_gpus() -> list[tuple[GpuInfo, str]]:
     """Detect Intel integrated/discrete GPUs via DRM sysfs.
 
     Returns a list of (GpuInfo, pci_address) tuples for each Intel GPU found (i915/xe drivers).
-    Stats are not available without perf access; return devices with null stats.
+    Runtime stats (RC6 residency load, gt frequency) are collected by system_stats on each
+    /api/activity sample; detection here resolves the card's marketing name via pci.ids.
+    Integrated GPUs share system memory (no dedicated VRAM).
     """
     gpus: list[tuple[GpuInfo, str]] = []
     drm_path = Path("/sys/class/drm")
@@ -630,41 +702,96 @@ def _detect_intel_gpus() -> list[tuple[GpuInfo, str]]:
             try:
                 real_device = device_path.resolve()
                 # Path looks like /sys/devices/pci0000:00/0000:00:02.0/drm/card0/device
-                # Extract PCI address (0000:00:02.0)
+                # Extract the LAST PCI address component (0000:00:02.0) for devices behind bridges
                 parts = real_device.parts
-                for part in parts:
+                for part in reversed(parts):
                     if part.startswith("0000:") and part.count(":") >= 2:
                         pci_addr = part
                         break
             except (OSError, RuntimeError):
                 pass
+            # Resolve the marketing name from pci.ids (vendor:device). Never expose raw
+            # PCI ids like "[0x4c8a 0x8694]"; fall back to a generic name when unknown.
+            device_id = ""
+            device_file = device_path / "device"
+            if _path_exists_safe(device_file):
+                try:
+                    device_id = device_file.read_text().strip()
+                except OSError:
+                    pass
+            model = _pci_model_name(vendor_id, device_id) or "Intel integrated graphics"
             # This is an Intel GPU
             gpu = GpuInfo()
             gpu.type = "intel"
-            # Try to get model name from device/subsystem
-            device_file = device_path / "device"
-            subsystem_file = device_path / "subsystem_device"
-            model_parts = []
-            if _path_exists_safe(device_file):
-                try:
-                    model_parts.append(device_file.read_text().strip())
-                except OSError:
-                    pass
-            if _path_exists_safe(subsystem_file):
-                try:
-                    model_parts.append(subsystem_file.read_text().strip())
-                except OSError:
-                    pass
-            if model_parts:
-                gpu.model = f"Intel GPU [{' '.join(model_parts)}]"
-            else:
-                gpu.model = "Intel GPU (integrated)"
+            gpu.model = model
             gpu.vram_mb = 0  # Shared memory, no dedicated VRAM
             gpu.vulkan = shutil.which("vulkaninfo") is not None
             gpus.append((gpu, pci_addr))
     except OSError:
         pass
     return gpus
+
+
+# PCI id -> marketing name resolution ---------------------------------------
+
+_PCI_IDS_PATHS: tuple[Path, ...] = (
+    Path("/usr/share/hwdata/pci.ids"),
+    Path("/usr/share/misc/pci.ids"),
+)
+
+_PCI_VENDOR_RE = re.compile(r"^([0-9a-fA-F]{4})\s+(.+)")
+_PCI_DEVICE_RE = re.compile(r"^\t([0-9a-fA-F]{4})\s+(.+)")
+
+
+def _pci_ids_db() -> dict[tuple[str, str], str]:
+    """Parse (vendor, device) -> model name from the first available pci.ids file.
+
+    pci.ids lists vendor blocks ("8086  Intel Corporation") followed by
+    tab-indented device lines ("\t4c8a  RocketLake-S GT1 [UHD Graphics 750]").
+    Subsystem lines have two tabs and are ignored. Comments start with #.
+    Returns an empty dict when no pci.ids file is readable.
+    """
+    for path in _PCI_IDS_PATHS:
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        entries: dict[tuple[str, str], str] = {}
+        current_vendor = ""
+        for line in text.splitlines():
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("\t\t"):
+                # Subsystem line (two tabs) - ignore
+                continue
+            if line.startswith("\t"):
+                # Device line (one tab)
+                match = _PCI_DEVICE_RE.match(line)
+                if match and current_vendor:
+                    entries.setdefault((current_vendor, match.group(1)), match.group(2).strip())
+            else:
+                # Vendor line (no leading whitespace)
+                match = _PCI_VENDOR_RE.match(line)
+                if match:
+                    current_vendor = match.group(1)
+        return entries
+    return {}
+
+
+def _pci_model_name(vendor_id: str, device_id: str) -> str:
+    """Resolve a PCI vendor:device pair to a short model name, or "".
+
+    pci.ids names look like "RocketLake-S GT1 [UHD Graphics 750]"; we strip the
+    bracket and prefix the vendor, yielding "Intel UHD Graphics 750".
+    """
+    entries = _pci_ids_db()
+    name = entries.get(
+        (vendor_id.lower().removeprefix("0x"), device_id.lower().removeprefix("0x"))
+    )
+    if not name:
+        return ""
+    match = re.search(r"\[([^\]]+)\]", name)
+    return f"Intel {match.group(1)}" if match else name
 
 
 def _detect_amd_gpus() -> list[tuple[GpuInfo, str]]:
@@ -696,7 +823,7 @@ def _detect_amd_gpus() -> list[tuple[GpuInfo, str]]:
             try:
                 real_device = device_path.resolve()
                 parts = real_device.parts
-                for part in parts:
+                for part in reversed(parts):
                     if part.startswith("0000:") and part.count(":") >= 2:
                         pci_addr = part
                         break
@@ -766,7 +893,7 @@ def _detect_mali_gpus() -> list[tuple[GpuInfo, str]]:
                 device_path = driver_link.parent
                 real_device = device_path.resolve()
                 parts = real_device.parts
-                for part in parts:
+                for part in reversed(parts):
                     if part.startswith("0000:") and part.count(":") >= 2:
                         pci_addr = part
                         break
@@ -833,7 +960,7 @@ def _detect_gpus() -> list[GpuInfo]:
         gpu.cuda = True
         gpu.vulkan = True
         gpu.vram_mb = _nvidia_vram_for_model(gpu.model)
-        all_gpus.append((gpu, ""))  # No PCI address from /proc
+        all_gpus.append((gpu, ""))
 
     # 2. NVIDIA via nvidia-smi (preferred - gives all GPUs with stats and PCI addresses)
     if shutil.which("nvidia-smi"):
@@ -846,6 +973,8 @@ def _detect_gpus() -> list[GpuInfo]:
             nvidia_gpus = _parse_nvidia_smi_gpus(nvidia_smi_out)
             # Replace any existing NVIDIA GPUs from /proc with the full list from nvidia-smi
             all_gpus = [(g, addr) for g, addr in all_gpus if g.type != "nvidia"]
+            for gpu, addr in nvidia_gpus:
+                gpu.pci_address = addr
             all_gpus.extend(nvidia_gpus)
 
     # 3. AMD via lspci (fallback if nvidia-smi/rocminfo not available)
@@ -864,6 +993,7 @@ def _detect_gpus() -> list[GpuInfo]:
                 pci_addr = line.split()[0] if line.split() else ""
                 if pci_addr and not pci_addr.startswith("0000:"):
                     pci_addr = "0000:" + pci_addr
+                gpu.pci_address = pci_addr
                 all_gpus.append((gpu, pci_addr))
 
     # 4. WSL2 AMD via /dev/dxg + rocminfo
@@ -880,27 +1010,33 @@ def _detect_gpus() -> list[GpuInfo]:
     # 5. AMD via DRM sysfs (amdgpu) - catches any missed
     amd_gpus = _detect_amd_gpus()
     for agpu, addr in amd_gpus:
-        # Avoid duplicates by checking if we already have this model
-        if not any(g.model == agpu.model for g, _ in all_gpus):
-            all_gpus.append((agpu, addr))
+        # Avoid duplicates by PCI address
+        if addr and any(a == addr for _, a in all_gpus):
+            continue
+        agpu.pci_address = addr
+        all_gpus.append((agpu, addr))
 
     # 6. Intel via DRM sysfs (i915/xe)
     intel_gpus = _detect_intel_gpus()
     for igpu, addr in intel_gpus:
-        if not any(g.model == igpu.model for g, _ in all_gpus):
-            all_gpus.append((igpu, addr))
+        if addr and any(a == addr for _, a in all_gpus):
+            continue
+        igpu.pci_address = addr
+        all_gpus.append((igpu, addr))
 
     # 7. Mali/ARM via DRM sysfs
     mali_gpus = _detect_mali_gpus()
     for mgpu, addr in mali_gpus:
-        if not any(g.model == mgpu.model for g, _ in all_gpus):
-            all_gpus.append((mgpu, addr))
+        if addr and any(a == addr for _, a in all_gpus):
+            continue
+        mgpu.pci_address = addr
+        all_gpus.append((mgpu, addr))
 
     # Sort all GPUs by PCI address for stable cross-vendor ordering
     # Empty PCI addresses sort to the end
     all_gpus.sort(key=lambda t: t[1] or "zzzz")
 
-    # Extract just the GpuInfo objects
+    # Extract just the GpuInfo objects (with pci_address set)
     result = [g for g, _ in all_gpus]
 
     # If still no GPUs found, return a single "none" GPU for compatibility

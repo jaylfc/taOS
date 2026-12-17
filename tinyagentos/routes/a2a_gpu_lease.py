@@ -67,6 +67,10 @@ from tinyagentos.gpu_lease import (
     render_request,
 )
 from tinyagentos.routes.a2a_bus import _bus_url, _credential_may_cross
+from tinyagentos.routes.a2a_gpu_vram import local_vram as _local_vram  # noqa: F401
+from tinyagentos.routes.a2a_gpu_vram import resolve_named_resource
+from tinyagentos.routes.a2a_gpu_vram import vram_for_node as _vram_for_node
+from tinyagentos.routes.a2a_gpu_vram import worker_capacity_mb as _worker_capacity_mb  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +79,44 @@ router = APIRouter()
 # Coordination channel. The issue does not name one; "gpu" is the default and an
 # operator can point every agent at the same thread with TAOS_A2A_GPU_CHANNEL.
 _DEFAULT_CHANNEL = "gpu"
-_DEFAULT_RESOURCE = "gpu-cuda-0"
+
+# Resource a lease names when the caller supplies none. It has to match what
+# the target worker advertises: Apple Silicon has no CUDA device and registers
+# `gpu-metal` (tinyagentos/hardware.py, scheduler/discovery.py), so a hardcoded
+# CUDA-indexed default would name a resource no Mac worker has.
+_DEFAULT_CUDA_RESOURCE = "gpu-cuda-0"
+
+
+def _default_resource() -> str:
+    """Default GPU resource for a lease with no explicit one, from THIS host.
+
+    Only right when the target is this controller (a controller-local install)
+    or a node the cluster does not know; a remote worker's GPU class is its own,
+    so callers that know the node use :func:`_default_resource_for`.
+    """
+    from tinyagentos.hardware import (
+        METAL_RESOURCE_NAME,
+        metal_available,
+    )
+
+    return METAL_RESOURCE_NAME if metal_available() else _DEFAULT_CUDA_RESOURCE
+
+
+def _default_resource_for(cluster, node: str) -> str:
+    """Default GPU resource for a lease on *node*.
+
+    The id has to name a resource the TARGET worker advertises:
+    ``ClusterManager._worker_for_resource`` rejects a lease whose resource is
+    not in that worker's inventory, and the GPU class differs per host (a Mac
+    advertises ``gpu-metal``, a CUDA box ``gpu-cuda-N``). The worker's own
+    inventory is therefore the source of truth, and this host's probe is only
+    the fallback for a node the cluster does not know.
+    """
+    worker = _match_worker(cluster, node)
+    for name in sorted(getattr(worker, "resources", None) or []):
+        if str(name).startswith("gpu-"):
+            return str(name)
+    return _default_resource()
 
 # The channel is folded on every CHECK/CLAIM, so the read window has to be deep
 # enough to contain the CLAIM that is still open. 500 is the largest page the
@@ -297,68 +338,6 @@ def _match_worker(cluster, node: str):
     return None
 
 
-def _worker_capacity_mb(worker) -> int | None:
-    hw = getattr(worker, "hardware", None)
-    if not isinstance(hw, dict):
-        return None
-    gpu = hw.get("gpu")
-    if not isinstance(gpu, dict):
-        return None
-    vram = gpu.get("vram_mb")
-    try:
-        vram = int(vram)
-    except (TypeError, ValueError):
-        return None
-    return vram if vram > 0 else None
-
-
-async def _vram_for_node(request: Request, node: str) -> tuple[int | None, int | None]:
-    """Return ``(free_mb, capacity_mb)`` for *node*; either may be None.
-
-    A cluster worker's last-heartbeat figures win. The local controller uses
-    the shared VRAM ledger (which nets out in-flight reservations, taOS #185)
-    when it is available, falling back to a live nvidia-smi probe.
-    """
-    cluster = getattr(request.app.state, "cluster_manager", None)
-    worker = _match_worker(cluster, node)
-    if worker is not None:
-        free = getattr(worker, "free_vram_mb", None)
-        capacity = _worker_capacity_mb(worker)
-        if getattr(worker, "name", "") == "local":
-            local_free, local_total = await _local_vram(request)
-            return (local_free if local_free is not None else free, capacity or local_total)
-        return free, capacity
-
-    if (node or "").strip().casefold() in (
-        "local",
-        "localhost",
-        socket.gethostname().casefold(),
-    ):
-        return await _local_vram(request)
-    return None, None
-
-
-async def _local_vram(request: Request) -> tuple[int | None, int | None]:
-    """Probe this host's VRAM: (free_mb, total_mb), either possibly None."""
-    ledger = getattr(request.app.state, "vram_reservation", None)
-    if ledger is not None:
-        try:
-            free, total = await asyncio.to_thread(ledger.available_vram)
-            return (free if total and total > 0 else None, total if total and total > 0 else None)
-        except Exception:  # noqa: BLE001 (fall through to a raw probe)
-            logger.debug("gpu-lease: ledger probe failed", exc_info=True)
-    try:
-        from tinyagentos.system_stats import read_nvidia_vram
-
-        pair = await asyncio.to_thread(read_nvidia_vram)
-        if pair is not None:
-            used, total = pair
-            return max(0, total - used), total
-    except Exception:  # noqa: BLE001
-        logger.debug("gpu-lease: nvidia-smi probe failed", exc_info=True)
-    return None, None
-
-
 def _resolve_vram_mb(vram_mb: int | None, vram: str | None) -> int | None:
     """Resolve an explicit MiB figure or a protocol-style ``vram`` string."""
     if vram_mb is not None:
@@ -418,12 +397,20 @@ async def _check_node(
     required_mb: int,
     actor: _Actor,
     channel: str,
-    resource: str = _DEFAULT_RESOURCE,
+    resource: str | None = None,
     replace_own: bool = False,
 ) -> tuple[dict, list[GpuLeaseMessage]]:
     """Run the full CHECK for a node; returns (admission dict, node claims)."""
-    folded = await _folded_claims(request, channel, actor)
     cluster = getattr(request.app.state, "cluster_manager", None)
+    worker = _match_worker(cluster, node)
+    # A card named by uuid or "any" resolves to its id (tsk-3whzhd). An unnamed
+    # resource defaults to one the TARGET worker advertises, not to this
+    # controller's own GPU class.
+    own = _lease_for_actor_on_node(cluster, _canonical_node(cluster, node), actor) if worker else None
+    resource = resolve_named_resource(cluster, worker, resource, required_mb,
+                                      own_resource=own.resource_id.partition(":")[2] if own else None)
+    resource = (resource or "").strip() or _default_resource_for(cluster, node)
+    folded = await _folded_claims(request, channel, actor)
     bus_claims = claims_for_node(folded, node)
     # An A2A claim and the cluster lease it created are the same reservation;
     # charge it once (the bus line is the holder's own declared figure).
@@ -436,7 +423,7 @@ async def _check_node(
         for c in _cluster_lease_claims(cluster, node, resource)
         if c.holder.casefold() not in on_bus
     ]
-    free_mb, capacity_mb = await _vram_for_node(request, node)
+    free_mb, capacity_mb, device = await _vram_for_node(request, node, worker, resource)
     admission = evaluate_admission(
         node=node,
         required_mb=required_mb,
@@ -447,8 +434,11 @@ async def _check_node(
         replace_own=replace_own,
     )
     body = admission.as_dict()
+    if worker is not None and resource.casefold() == "any":  # "any" found no free card with room
+        body.update(admitted=False, reason=f"no free card on {node} has {required_mb} MiB available")
     body["claims"] = [c.as_dict() for c in node_claims]
     body["channel"] = channel
+    body["resource"], body["device"] = resource, device  # the card measured
     return body, node_claims
 
 
@@ -458,7 +448,10 @@ async def _check_node(
 class _LeaseBody(BaseModel):
     node: str
     channel: str | None = None
-    resource: str = _DEFAULT_RESOURCE
+    # Empty means "the caller named no resource": the default is resolved once
+    # the target node is known, from that worker's inventory (see
+    # _default_resource_for), never from this controller's own hardware.
+    resource: str = ""
 
 
 class ClaimBody(_LeaseBody):
@@ -493,8 +486,8 @@ class RenewBody(BaseModel):
     )
 
 
-def _resource_id(node: str, resource: str) -> str:
-    res = (resource or _DEFAULT_RESOURCE).strip() or _DEFAULT_RESOURCE
+def _resource_id(node: str, resource: str, cluster=None) -> str:
+    res = (resource or "").strip() or _default_resource_for(cluster, node)
     return f"{node}:{res}"
 
 
@@ -517,6 +510,25 @@ def _lease_for_actor(cluster, resource_id: str, actor: _Actor):
     if _lease_owned_by(existing, actor):
         return existing
     return None
+
+
+def _lease_for_actor_on_node(cluster, node: str, actor: _Actor):
+    """The actor's single active lease on *node*, or None when ambiguous.
+
+    A release that omits ``resource`` cannot safely guess the resource id: a
+    worker's advertised inventory can change between the claim and the release
+    (a heartbeat rewrites it, ``/api/cluster/workers`` updates it), and with
+    several GPU resources on one worker picking one would free the wrong
+    reservation or leak the other. One match releases; zero or several leave
+    the caller to name ``resource`` or ``lease_id``.
+    """
+    matches = [
+        lease
+        for lease in cluster.get_leases()
+        if (lease.resource_id or "").partition(":")[0] == node
+        and _lease_owned_by(lease, actor)
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _lease_owned_by(lease, actor: _Actor) -> bool:
@@ -625,14 +637,15 @@ async def gpu_check(request: Request):
             status_code=400,
         )
     channel = (request.query_params.get("channel") or "").strip() or _channel()
-    resource = (request.query_params.get("resource") or _DEFAULT_RESOURCE).strip()
+    # An unnamed resource is resolved inside _check_node, from the target
+    # worker's inventory.
     body, _claims = await _check_node(
         request,
         node=node,
         required_mb=required_mb or 0,
         actor=actor,
         channel=channel,
-        resource=resource or _DEFAULT_RESOURCE,
+        resource=request.query_params.get("resource") or "",
     )
     body["holder"] = actor.holder
     return body
@@ -667,8 +680,14 @@ async def gpu_claim(request: Request, body: ClaimBody):
     cluster = getattr(request.app.state, "cluster_manager", None)
     lease_node = cluster is not None and _match_worker(cluster, node) is not None
     caller = f"a2a:{actor.identity}"
+    if lease_node:  # a uuid or "any" names one card; "any" keeps our own (tsk-3whzhd)
+        own = _lease_for_actor_on_node(cluster, _canonical_node(cluster, node), actor)
+        body.resource = resolve_named_resource(
+            cluster, _match_worker(cluster, node), body.resource, vram_mb,
+            own_resource=own.resource_id.partition(":")[2] if own is not None else None,
+        )
     resource_id = (
-        _resource_id(_canonical_node(cluster, node), body.resource)
+        _resource_id(_canonical_node(cluster, node), body.resource, cluster)
         if lease_node and cluster is not None
         else None
     )
@@ -835,6 +854,7 @@ async def gpu_claim(request: Request, body: ClaimBody):
             "channel": channel,
             "message": posted,
             "admission": admission,
+            "device": admission.get("device"),
         }
 
 
@@ -852,6 +872,8 @@ async def gpu_release(request: Request, body: ReleaseBody):
     channel = (body.channel or "").strip() or _channel()
 
     cluster = getattr(request.app.state, "cluster_manager", None)
+    body.resource = resolve_named_resource(  # a card named by uuid -> its id
+        cluster, _match_worker(cluster, node), body.resource, 0, allow_any=False)
     # Serialize with the claims this line closes, on the same resource: the lease
     # the id names (if any) owns the resource and was taken under a bus identity
     # (an operator's release by id queues behind THAT identity's re-claim); a
@@ -887,11 +909,19 @@ async def gpu_release(request: Request, body: ReleaseBody):
                         )
 
             else:
-                lease = _lease_for_actor(
-                    cluster,
-                    _resource_id(_canonical_node(cluster, node), body.resource),
-                    actor,
-                )
+                if body.resource:
+                    lease = _lease_for_actor(
+                        cluster,
+                        _resource_id(_canonical_node(cluster, node), body.resource),
+                        actor,
+                    )
+                else:
+                    # No resource named: use the node-scoped lookup, which
+                    # returns None when the actor holds several leases on
+                    # this node rather than guessing one (taOS #3228).
+                    lease = _lease_for_actor_on_node(
+                        cluster, _canonical_node(cluster, node), actor
+                    )
                 released_id = lease.lease_id if lease is not None else None
 
         # A lease found by id OWNS the release's node and channel: the request's

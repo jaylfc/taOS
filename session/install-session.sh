@@ -88,6 +88,9 @@ echo "PASS: swaybg reachable at $SWAYBG"
 #    waits.
 install -m 755 "$HERE/bin/taos-kiosk-launch" /usr/local/bin/taos-kiosk-launch
 echo "installed /usr/local/bin/taos-kiosk-launch"
+install -m 755 "$HERE/bin/taos-console-url" /usr/local/bin/taos-console-url
+echo "installed /usr/local/bin/taos-console-url"
+sh -n /usr/local/bin/taos-console-url || { echo "FAIL: installed taos-console-url is not valid sh"; exit 1; }
 sh -n /usr/local/bin/taos-kiosk-launch || { echo "FAIL: installed launcher is not valid sh"; exit 1; }
 grep -q 'taos-kiosk-app.sh' /usr/local/bin/taos-kiosk-launch || {
     echo "FAIL: installed launcher has no runtime app script - wrong version"; exit 1; }
@@ -139,6 +142,20 @@ if [ -z "$DESTDIR" ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload
 fi
 # 3b-end.
+
+# Display timeout config (shared by the phone layer). Install only when missing
+# so a chosen value survives updates.
+install_display_conf() {
+    install -d -m 755 "$DESTDIR/etc/taos"
+    if [ ! -f "$DESTDIR/etc/taos/display.conf" ]; then
+        install -m 644 "$HERE/etc/display.conf" "$DESTDIR/etc/taos/display.conf"
+        echo "installed $DESTDIR/etc/taos/display.conf"
+    else
+        echo "$DESTDIR/etc/taos/display.conf already exists, keeping current value"
+    fi
+}
+
+install_display_conf
 
 # 3b2. Session settings: the theme/keyboard command, theme packages and the
 #      theme packages. Inert until a device opts in to the keyboard.

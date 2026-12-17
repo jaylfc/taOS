@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch, call
 from tinyagentos.containers import (
     list_containers, create_container, set_root_quota, set_env,
     start_container, stop_container, destroy_container,
-    container_exists,
+    container_exists, exec_in_container,
     _parse_memory, ContainerInfo,
 )
 
@@ -622,3 +622,96 @@ class TestGetContainerIpUsesProject:
         assert ip == "10.42.246.174"
         project_cmds = [cmd for cmd in run_calls if "--project" in cmd]
         assert any("user-999" in str(cmd) for cmd in project_cmds)
+
+
+class TestExecInContainer:
+    @pytest.mark.asyncio
+    async def test_exec_targets_the_containers_project(self):
+        """exec must carry --project for a container in a non-default project
+        (mirroring start/stop/destroy in the same module); without it incus
+        searches the ambient project and misses per-user-project agents."""
+        calls = []
+
+        async def mock_run(cmd, timeout=120):
+            calls.append(cmd)
+            if cmd[:2] == ["incus", "list"]:
+                return (0, json.dumps([
+                    {"name": "taos-agent-a1", "project": "user-999",
+                     "status": "Running"}
+                ]))
+            return (0, "done")
+
+        with patch("tinyagentos.containers._run", side_effect=mock_run):
+            code, out = await exec_in_container(
+                "taos-agent-a1", ["tmux", "list-sessions"]
+            )
+        assert (code, out) == (0, "done")
+        exec_calls = [c for c in calls if c[:2] == ["incus", "exec"]]
+        assert exec_calls == [
+            ["incus", "exec", "--project", "user-999", "taos-agent-a1",
+             "--", "tmux", "list-sessions"]
+        ]
+
+    @pytest.mark.asyncio
+    async def test_exec_ambient_project_when_unresolvable(self):
+        """An unresolvable container keeps the previous ambient-project argv."""
+        calls = []
+
+        async def mock_run(cmd, timeout=120):
+            calls.append(cmd)
+            if cmd[:2] == ["incus", "list"]:
+                return (0, "[]")
+            return (0, "done")
+
+        with patch("tinyagentos.containers._run", side_effect=mock_run):
+            code, _out = await exec_in_container("taos-agent-ghost", ["true"])
+        assert code == 0
+        exec_calls = [c for c in calls if c[:2] == ["incus", "exec"]]
+        assert exec_calls == [["incus", "exec", "taos-agent-ghost", "--", "true"]]
+
+
+class TestExecInContainerTimeoutBudget:
+    @pytest.mark.asyncio
+    async def test_caller_timeout_covers_project_resolution(self):
+        """One deadline for the whole call (CodeRabbit Minor on #4571):
+        with timeout=5 the project lookup must not run on _run's 120s
+        default ahead of the exec — every subprocess gets <= the budget."""
+        timeouts = []
+
+        async def mock_run(cmd, timeout=120):
+            timeouts.append(timeout)
+            if cmd[:2] == ["incus", "list"]:
+                return (0, json.dumps([
+                    {"name": "taos-agent-a1", "project": "user-999",
+                     "status": "Running"}
+                ]))
+            return (0, "done")
+
+        with patch("tinyagentos.containers._run", side_effect=mock_run):
+            code, _out = await exec_in_container(
+                "taos-agent-a1", ["true"], timeout=5
+            )
+        assert code == 0
+        assert len(timeouts) == 2  # project lookup + exec
+        assert all(t <= 5 for t in timeouts), timeouts
+
+    @pytest.mark.asyncio
+    async def test_expired_budget_raises_before_exec(self):
+        """A budget already exhausted must not start the exec with a fresh
+        rounded-up second (CodeRabbit Minor on #4575): TimeoutError, and
+        the exec argv never runs."""
+        calls = []
+
+        async def mock_run(cmd, timeout=120):
+            calls.append(cmd)
+            if cmd[:2] == ["incus", "list"]:
+                return (0, json.dumps([
+                    {"name": "taos-agent-a1", "project": "user-999",
+                     "status": "Running"}
+                ]))
+            return (0, "done")
+
+        with patch("tinyagentos.containers._run", side_effect=mock_run):
+            with pytest.raises(TimeoutError):
+                await exec_in_container("taos-agent-a1", ["true"], timeout=0)
+        assert [c for c in calls if c[:2] == ["incus", "exec"]] == []

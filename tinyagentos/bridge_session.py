@@ -28,7 +28,10 @@ from collections import OrderedDict
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
 
+from tinyagentos.decision_id import extract_decision_id
 from tinyagentos.prompt_assembly import assemble_system_prompt
+from tinyagentos.session_turns import stamp_event, stamp_turn
+from tinyagentos.turn_ingest import enqueue_turn
 
 logger = logging.getLogger(__name__)
 
@@ -65,25 +68,6 @@ def _now_iso() -> str:
 
 def _new_id() -> str:
     return uuid.uuid4().hex
-
-
-def _extract_decision_id(result: Any) -> str | None:
-    """Extract decision_id from a request_decision tool_result.
-
-    The result may arrive as a dict (``{"ok": True, "decision_id": "...", ...}``)
-    or as a JSON string (openclaw serialises non-trivial payloads).  Any other
-    shape or a missing key returns None.
-    """
-    if isinstance(result, str):
-        try:
-            result = json.loads(result)
-        except (json.JSONDecodeError, TypeError):
-            return None
-    if isinstance(result, dict):
-        did = result.get("decision_id")
-        if isinstance(did, str) and did:
-            return did
-    return None
 
 
 class _AgentSession:
@@ -161,7 +145,11 @@ class BridgeSessionRegistry:
         chat_channels=None,
         chat_hub=None,
         archive=None,
+        session_turns=None,
+        turn_ingest=None,
     ) -> None:
+        self._session_turns = session_turns
+        self._turn_ingest = turn_ingest
         self._trace_registry = trace_registry
         self._chat_messages = chat_messages
         self._chat_channels = chat_channels
@@ -174,6 +162,9 @@ class BridgeSessionRegistry:
         # _is_guest(slug) is True when no config agent has that name.
         self._guest_outbox = None
         self._is_guest = None
+        # Which channel each agent is answering, for tools that run mid-turn.
+        from tinyagentos.agent_turns import AgentTurnTracker
+        self.turns = AgentTurnTracker()
 
     def _get_or_create(self, slug: str) -> _AgentSession:
         if slug not in self._sessions:
@@ -198,6 +189,7 @@ class BridgeSessionRegistry:
         trace_id = msg.get("trace_id") or msg.get("id")
         if trace_id is not None:
             session.pending_hops[trace_id] = int(msg.get("hops_since_user") or 0)
+        self.turns.begin(slug, trace_id, msg.get("channel_id"))
         # Store data as JSON string so subscribe can read id without re-encoding
         event: dict = {"event": "user_message", "data": json.dumps(msg)}
         outbox = self._guest_outbox
@@ -451,6 +443,7 @@ class BridgeSessionRegistry:
             # is_final_id_seen / mark_final_id_seen mechanism (via _seen_final_ids)
             # still runs at the end of this function for chat persistence tracking,
             # but we do not short-circuit before the archive dedup below.
+            self.turns.end(slug, trace_id)
             accumulated = session.flush_delta(trace_id)
             final_content = content or accumulated
             pending_msg_id = session.pop_pending_msg(trace_id)
@@ -489,7 +482,7 @@ class BridgeSessionRegistry:
                     )
             # --- End: content_blocks handling ---
 
-            if self._archive is not None:
+            if self._archive is not None or self._turn_ingest is not None:
                 # Skip archive write if reply_id already archived (idempotency dedup).
                 # Replies without an id are not deduplicated.
                 if reply_id is not None and session.is_archive_id_seen(reply_id):
@@ -498,24 +491,47 @@ class BridgeSessionRegistry:
                         reply_id, slug,
                     )
                 else:
-                    try:
-                        await self._archive.record(
-                            event_type="final",
-                            data={
-                                "content": final_content,
-                                "trace_id": trace_id,
-                                "reply_id": reply_id,
-                                "channel_id": channel_id,
-                            },
-                            agent_name=slug,
-                            summary=final_content[:120] if final_content else "",
-                        )
-                        # Mark as archived only after successful write (not on failure),
-                        # so a failed archive write is retried.
-                        if reply_id is not None:
-                            session.mark_archive_id_seen(reply_id)
-                    except Exception:
-                        logger.exception("archive dual-write failed (final)")
+                    # Allocate the turn before the write, outside the
+                    # try below: a counter failure is logged and written as
+                    # unknown by stamp_turn, never swallowed.
+                    _fields = await stamp_turn(
+                        self._session_turns, channel_id, owner=slug,
+                        seed=self._chat_seed(channel_id),
+                    )
+                    # The reply is a turn of the agent's own shelf: queued for
+                    # taOSmd's ingest, off this path, keyed by the reply id.
+                    await enqueue_turn(
+                        self._turn_ingest,
+                        turn_id=(f"bridge:{slug}:{reply_id}" if reply_id else
+                                 f"bridge:{slug}:{_fields['session_id']}#{_fields['turn_index']}"
+                                 if isinstance(_fields["turn_index"], int) else None),
+                        shelves=[slug], role="assistant",
+                        text=final_content or "", fields=_fields,
+                    )
+                    if self._archive is not None:
+                        try:
+                            await self._archive.record(
+                                event_type="final",
+                                data={
+                                    "content": final_content,
+                                    "trace_id": trace_id,
+                                    "reply_id": reply_id,
+                                    "channel_id": channel_id,
+                                    **_fields,
+                                },
+                                agent_name=slug,
+                                summary=final_content[:120] if final_content else "",
+                            )
+                            # Mark as archived only after successful write (not on failure),
+                            # so a failed archive write is retried.
+                            if reply_id is not None:
+                                session.mark_archive_id_seen(reply_id)
+                        except Exception:
+                            logger.exception("archive dual-write failed (final)")
+                    elif reply_id is not None:
+                        # No archive: the queued turn is the write, so a repeat
+                        # of this reply id must not allocate another turn.
+                        session.mark_archive_id_seen(reply_id)
 
             # Chat persistence guard: if this reply_id was already seen, skip chat
             # write entirely (but archive write above still ran / was attempted).
@@ -614,6 +630,9 @@ class BridgeSessionRegistry:
                     },
                 )
             if self._archive is not None:
+                _fields = await stamp_event(
+                    self._session_turns, channel_id, owner=slug,
+                )
                 try:
                     await self._archive.record(
                         event_type="tool_call",
@@ -621,6 +640,7 @@ class BridgeSessionRegistry:
                             "tool": tool_name,
                             "args": body.get("args") or {},
                             "trace_id": trace_id,
+                            **_fields,
                         },
                         agent_name=slug,
                         summary=tool_name,
@@ -644,6 +664,9 @@ class BridgeSessionRegistry:
                     },
                 )
             if self._archive is not None:
+                _fields = await stamp_event(
+                    self._session_turns, channel_id, owner=slug,
+                )
                 try:
                     await self._archive.record(
                         event_type="tool_result",
@@ -652,6 +675,7 @@ class BridgeSessionRegistry:
                             "result": body.get("result"),
                             "success": body.get("success", True),
                             "trace_id": trace_id,
+                            **_fields,
                         },
                         agent_name=slug,
                         summary=tool_name,
@@ -664,7 +688,7 @@ class BridgeSessionRegistry:
             # tool. The block references only the decision id so the frontend
             # can fetch the full decision and render it inline (read-only).
             if tool_name == "request_decision":
-                decision_id = _extract_decision_id(body.get("result"))
+                decision_id = extract_decision_id(body.get("result"))
                 if decision_id and self._chat_messages and self._chat_hub:
                     msg_id = session._pending_msg_ids.get(trace_id)
                     if msg_id:
@@ -699,12 +723,16 @@ class BridgeSessionRegistry:
                     payload={"stage": "openclaw", "message": error_text},
                 )
             if self._archive is not None:
+                _fields = await stamp_event(
+                    self._session_turns, channel_id, owner=slug,
+                )
                 try:
                     await self._archive.record(
                         event_type="error",
                         data={
                             "error": error_text,
                             "trace_id": trace_id,
+                            **_fields,
                         },
                         agent_name=slug,
                         summary=error_text,
@@ -734,12 +762,16 @@ class BridgeSessionRegistry:
                     payload={"text": content},
                 )
             if self._archive is not None:
+                _fields = await stamp_event(
+                    self._session_turns, channel_id, owner=slug,
+                )
                 try:
                     await self._archive.record(
                         event_type="reasoning",
                         data={
                             "text": content,
                             "trace_id": trace_id,
+                            **_fields,
                         },
                         agent_name=slug,
                         summary=content[:120] if content else "",
@@ -747,6 +779,15 @@ class BridgeSessionRegistry:
                 except Exception:
                     logger.exception("archive dual-write failed (reasoning)")
         # "delta" without a matching kind is silently ignored.
+
+    def _chat_seed(self, channel_id):
+        """Seed for a channel's turn counter: messages already stored."""
+        if not channel_id or self._chat_messages is None:
+            return None
+        count = getattr(self._chat_messages, "count_messages", None)
+        if count is None:
+            return None
+        return lambda: count(channel_id)
 
     async def _resolve_channel(self, slug: str) -> str | None:
         """Return the DM channel id for the agent, or None if unavailable."""

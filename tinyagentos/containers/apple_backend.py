@@ -100,6 +100,7 @@ class AppleContainerBackend(ContainerBackend):
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
+        devices: list[dict] | None = None,
     ) -> dict:
         # Apple's container CLI does not currently expose host UID mapping for
         # bind mounts. Reject the request explicitly so callers don't silently
