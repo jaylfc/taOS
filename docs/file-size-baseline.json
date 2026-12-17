@@ -388,7 +388,7 @@
   "tinyagentos/routes/project_invites.py": 1740,
   "tinyagentos/routes/projects.py": 2123,
   "tinyagentos/routes/providers.py": 866,
-  "tinyagentos/routes/settings.py": 2182,
+  "tinyagentos/routes/settings.py": 2193,
   "tinyagentos/routes/shortcut_proxy.py": 744,
   "tinyagentos/routes/skill_exec.py": 833,
   "tinyagentos/routes/store.py": 646,
