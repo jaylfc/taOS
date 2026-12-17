@@ -384,6 +384,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     license_acceptances_store = LicenseAcceptancesStore(data_dir / "license_acceptances.db")
     from tinyagentos.agent_model_key_store import AgentModelKeyStore
     agent_model_key_store = AgentModelKeyStore(data_dir / "agent_model_keys.db")
+    from tinyagentos.gpu_placement_store import GpuPlacementStore
+    gpu_placement_store = GpuPlacementStore(data_dir / "gpu_placement.db")
+    from tinyagentos.gpu_broker.queue_store import QueueStore
+    gpu_queue_store = QueueStore(data_dir / "gpu_queue.db")
     from tinyagentos.cluster.pairing_store import ClusterPairingStore
     cluster_pairing_store = ClusterPairingStore(data_dir / "cluster_pairing.db")
     from tinyagentos.cluster.capability_map import CapabilityMap
@@ -583,8 +587,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     desktop_settings = DesktopSettingsStore(data_dir / "desktop.db")
     from tinyagentos.taos_agent_actions import TaosAgentActionStore
     taos_agent_actions = TaosAgentActionStore(data_dir / "taos_agent_actions.db")
-    from tinyagentos.device_store import DeviceStore
-    device_store = DeviceStore(data_dir / "devices.db")
+    from tinyagentos.device_stores import LockFeedTokenStore, open_device_stores  # noqa: F401 (store-wiring gate names LockFeedTokenStore here)
+    device_stores = open_device_stores(data_dir)
     from tinyagentos.device_pair_requests_store import DevicePairRequestsStore
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
@@ -808,7 +812,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.error("memory shelf grant backfill failed (%s)", type(exc).__name__)
         await _store_registry.init_all([
             user_shares_store, sharing_grants_store, auth_broker_store,
-            app_grants_store, license_acceptances_store,
+            app_grants_store, license_acceptances_store, gpu_placement_store, gpu_queue_store,
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
             notif_store, notif_push_store, secrets_store, sso_store,
@@ -898,7 +902,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             project_list_entries_store, decision_store,
             execution_policy_store, shared_docs_store, todo_store,
             coding_session_store, container_request_store, canvas_store,
-            desktop_settings, taos_agent_actions, device_store,
+            desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,
             feedback_store, client_log_store, userspace_apps,
             userspace_data, office_docs, web_sites, song_store, lora_store,
@@ -2050,7 +2054,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await user_memory.close()
         await desktop_settings.close()
         await taos_agent_actions.close()
-        await device_store.close()
+        await device_stores.close()
         await device_pair_requests_store.close()
         # Close the APNs sender's httpx client (self-created by HttpApnsSender);
         # guarded so the Null sender or a missing attribute is a no-op.
@@ -2122,6 +2126,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await x_watch_store.close()
         await app_grants_store.close()
         await license_acceptances_store.close()
+        await gpu_placement_store.close()
+        await gpu_queue_store.close()
         await agent_model_key_store.close()
         await auth_requests_store.close()
         await password_reset_store.close()
@@ -2268,7 +2274,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # read(cap + 1) is too late to stop the spooling.
     from tinyagentos.middleware.upload_body_limit import UploadBodyLimitMiddleware
     app.add_middleware(UploadBodyLimitMiddleware)
-    from tinyagentos.middleware.drain import wire_drain; wire_drain(app)
     # _background_tasks collects all fire-and-forget asyncio.Task handles so
     # they can be cancelled on shutdown and exceptions can be logged.
     # _startup_complete is NOT set here — the lifespan arms the guard (False)
@@ -2385,7 +2390,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # from before a switch back to opencode is revoked here.
     from tinyagentos.taos_agent_runtime import startup_framework_reconcile
     startup_framework_reconcile(app.state)
-    app.state.device_store = device_store
+    device_stores.attach_to(app)
     app.state.device_pair_requests = device_pair_requests_store
     app.state.apns_sender = apns_sender
     app.state.unifiedpush_sender = unifiedpush_sender
@@ -2447,7 +2452,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.x_watch_store = x_watch_store
     app.state.app_grants = app_grants_store
     app.state.license_acceptances = license_acceptances_store
+    app.state.gpu_placement_store = gpu_placement_store
+    app.state.gpu_queue_store = gpu_queue_store
     app.state.cluster_pairing = cluster_pairing_store
+    from tinyagentos.cluster.worker_link import install_registry
+    app.state.worker_links = install_registry(config.server)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry

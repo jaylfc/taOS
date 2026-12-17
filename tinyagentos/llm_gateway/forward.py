@@ -35,8 +35,11 @@ from typing import Any, Awaitable
 
 import httpx
 
+from tinyagentos.cluster.worker_link_transport import make_http_client
+from tinyagentos.llm_gateway import engine_hold
 from tinyagentos.llm_gateway.errors import GatewayError, model_not_found, upstream_error
 from tinyagentos.llm_gateway.resolve import Route
+from tinyagentos.llm_gateway.reasoning_mirror import mirror_choices as _mirror_choices
 from tinyagentos.llm_usage.pricing import Cost, cost_of, find_price, price_usage
 from tinyagentos.llm_usage.usage import UNKNOWN, OpenAIStreamUsage, Usage, ensure_stream_usage, from_openai
 from tinyagentos.model_activity import MODEL_ROUTE, REQUEST_FINISH, REQUEST_START
@@ -491,35 +494,6 @@ async def _record_trace(
         logger.warning("llm_gateway: trace record failed", exc_info=True)
 
 
-def _mirror_reasoning(target) -> bool:  # noqa: ANN001
-    """Add ``reasoning_content`` (same text) beside upstream ``reasoning``.
-
-    LiteLLM answered with ``reasoning_content``; OpenRouter-style upstreams
-    send ``reasoning`` (+ ``reasoning_details``). Clients that read either
-    (hermes, openclaw) are unaffected by the copy; a client that reads only
-    ``reasoning_content`` keeps working after LiteLLM is gone. Upstream's own
-    fields are left as they are and an upstream ``reasoning_content`` is never
-    overwritten. Returns True when ``target`` was changed.
-    """
-    if not isinstance(target, dict) or "reasoning_content" in target:
-        return False
-    reasoning = target.get("reasoning")
-    if not isinstance(reasoning, str) or not reasoning:
-        return False
-    target["reasoning_content"] = reasoning
-    return True
-
-
-def _mirror_choices(body, field: str) -> bool:  # noqa: ANN001
-    """``_mirror_reasoning`` on ``choices[*][field]``; True if any changed."""
-    changed = False
-    if isinstance(body, dict):
-        for choice in body.get("choices") or []:
-            if isinstance(choice, dict) and _mirror_reasoning(choice.get(field)):
-                changed = True
-    return changed
-
-
 def _status_error(resp: httpx.Response, route: Route, api_key: str | None) -> GatewayError | None:
     """The error for a non-2xx upstream answer, or None for a 2xx.
 
@@ -528,6 +502,9 @@ def _status_error(resp: httpx.Response, route: Route, api_key: str | None) -> Ga
     relayed as-is: only a caller-4xx message survives, with the key redacted.
     """
     status = resp.status_code
+    held = engine_hold.engine_held_error(resp)
+    if held is not None:
+        return held
     if status in _CALLER_4XX:
         return _caller_error(resp, route, api_key)
     if status == 404 and route.provider in OLLAMA_PROVIDERS:
@@ -574,7 +551,7 @@ async def _chat_completion_one(
 
         try:
             try:
-                async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
+                async with make_http_client(timeout=TIMEOUT, follow_redirects=False) as client:
                     resp = await client.post(url, json=payload, headers=headers)
             except httpx.TimeoutException:
                 _finish(reason="timeout")
@@ -674,7 +651,7 @@ def _event_stream_for_route(
             usage_tracker = OpenAIStreamUsage()
             completion_text: list[str] = []
             _buf = b""
-            async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
+            async with make_http_client(timeout=TIMEOUT, follow_redirects=False) as client:
                 try:
                     req = client.build_request("POST", url, json=payload, headers=headers)
                     upstream_resp = await client.send(req, stream=True)
@@ -695,7 +672,9 @@ def _event_stream_for_route(
                         await upstream_resp.aclose()
                     _finish(reason=f"http_{upstream_resp.status_code}")
                     err = _status_error(
-                        httpx.Response(upstream_resp.status_code, content=err_body), route, api_key,
+                        httpx.Response(upstream_resp.status_code, content=err_body,
+                                       headers={"retry-after": upstream_resp.headers.get("retry-after", "")}),
+                        route, api_key,
                     )
                     raise err if err is not None else upstream_error("the backend failed")
                 try:
@@ -898,7 +877,7 @@ async def _call_with_retry(
         if attempt > 0:
             _record_route_change(state, route, ordered[attempt - 1], attempt, principal)
         try:
-            return await call_one(route)
+            return await engine_hold.call_when_released(lambda: call_one(route))
         except GatewayError as exc:
             if exc.status >= 500:
                 logger.warning("llm_gateway: backend %r failed (%s) for model %r, trying next",
@@ -938,7 +917,7 @@ async def _stream_with_retry(
 
         first_byte_sent = False
         try:
-            gen = stream_one(route)
+            gen = engine_hold.stream_when_released(lambda: stream_one(route))
             try:
                 async for chunk in gen:
                     first_byte_sent = True

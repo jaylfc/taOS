@@ -74,6 +74,21 @@ engine advertisement still work.
 
 Design note: `docs/design/join-in-place-worker-mode.md`.
 
+### GPU memory in the heartbeat
+
+Every heartbeat (every `WORKER_HEARTBEAT_INTERVAL_S`, 5 s) carries two GPU
+views, built in `heartbeat_gpu.py`:
+
+- `free_vram_mb` / `used_vram_mb`: one figure for the machine, kept for older
+  controllers.
+- `gpu_devices`: one row per card the worker can probe, any vendor (NVIDIA
+  through nvidia-smi, AMD through rocm-smi, Intel through sysfs), with `id`
+  (the lease resource the card backs, such as `gpu-cuda-1`), `uuid`, `vendor`,
+  `index`, `name`, `total_mb`, `used_mb`, `free_mb` and `measured`, plus
+  `gpu_devices_age_ms`. The controller admits a GPU lease against the named
+  card's own free memory. A card whose memory cannot be read is sent with
+  `measured: false` and null figures, never as 0.
+
 ### Finding the controller (mDNS discovery)
 
 The controller advertises itself on the LAN as `_tinyagentos._tcp.local.`
@@ -125,6 +140,30 @@ out. The URL and fingerprint records are always advertised.
 When nothing is discovered the pair CLI falls back to asking for the URL
 by hand. Discovery is LAN-only; remote attach still uses pairing codes.
 
+### Sign-in on this machine (pair once, signed in everywhere)
+
+On a desktop or phone that runs only the worker (no local controller), the
+node sign-in service signs the person logged in here in to the hub with no
+username or password. It serves the desktop sign-in socket
+(`/run/taos-sso/desktop-sso.sock`) that the native apps already ask, reads the
+caller's uid from the kernel, and signs the request with this worker's
+pairing key:
+
+```bash
+python -m tinyagentos.worker.node_signin http://<hub>:6969 --name <worker name> --state-dir <worker state dir>
+```
+
+As a system service: `systemd/taos-node-signin.service`, configured by
+`/etc/taos/node-signin.env` (`TAOS_WORKER_PYTHON`, `TAOS_CONTROLLER_URL`,
+`TAOS_WORKER_NAME`, `TAOS_WORKER_STATE_DIR`). It refuses to start over a
+socket another process (a local controller) is serving.
+
+The first time a person signs in to this machine, the hub owner gets one
+Decision ("Sign in <account> on <worker> as you?"). Approving it links the
+account and turns on sign-in from this machine for the owner; revoking the
+worker on the hub ends its sessions. Only accounts with uid 1000 to 59999 and a
+login shell are ever forwarded.
+
 ## What it does
 
 1. **Detects hardware** — CPU, GPU, NPU, RAM via `tinyagentos.hardware`
@@ -138,6 +177,41 @@ by hand. Discovery is LAN-only; remote attach still uses pairing codes.
    `python -m tinyagentos.benchmark.runner` as a subprocess (one run at a time,
    at most three attempts per request), and posting the results clears the
    queue entry. See `tinyagentos/worker/benchmark_pull.py`.
+7. **Keeps the worker link open** when the controller offers it (its register
+   reply carries `"worker_link": true`): one outbound websocket to
+   `/api/cluster/workers/<name>/link`, through which the controller reaches
+   this worker's engines and services as `taos-worker://<name>/<service-id>/...`.
+   Nothing listens on this device for it, so it works behind NAT and with or
+   without a tailnet. See "Worker link" below.
+
+## Worker link
+
+`tinyagentos/worker/link.py` (session and reconnect), `link_streams.py`
+(request streams), `link_pin.py` (controller pin), `link_ws.py` (the socket).
+
+- The upgrade is signed with the pairing key (`GET` over the link path and a
+  one-time `X-TAOS-Nonce`); the controller refuses a replayed nonce, a name
+  that differs from the path, or a bad signature with 401.
+- Inside the socket the worker sends `hello{nonce}` and the controller must
+  answer with its hub identity proof over a nonce derived from the pairing key
+  and both nonces of this link, so a server without the pairing key cannot
+  borrow a proof from the real controller's public identity-proof endpoint. The proof's key must
+  match the fingerprint pinned in `<state dir>/controller_fingerprint` (0600),
+  written at pairing. A worker paired before the link existed pins on its
+  first verified link once and logs `pinned controller fingerprint ...`;
+  afterwards a different controller is refused, with both fingerprints in the
+  log. Re-pair the worker to trust a different controller. The worker then
+  answers the controller's fresh challenge with a pairing-key MAC in
+  `ready`, so a replayed upgrade never gets a link. Nothing is served before
+  both checks pass.
+- Reconnects use backoff 1, 2, 4 ... 30 s plus up to 1 s of jitter; pings
+  every 10 s keep NAT mappings open. The backoff resets only after a link has
+  stayed up for 30 s, so a controller that accepts and then drops the link is
+  not redialled every second. A pin file that does not hold a fingerprint
+  refuses every controller (logged) until it is fixed or the worker re-pairs.
+  The heartbeat loop never waits on the link.
+- Requests are answered by a pluggable handler. Until the service gate lands
+  every service answers 404.
 
 ## Self-update (taOS #890 C3)
 

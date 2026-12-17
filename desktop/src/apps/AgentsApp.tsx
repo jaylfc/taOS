@@ -8,6 +8,7 @@ import { launchAgentShortcut } from "./agent-actions";
 import { Button } from "@/components/ui";
 import { type Agent, type DiskState, type ArchivedAgent } from "./agents/types";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
+import { useOsEvents } from "@/hooks/use-os-events";
 import { AgentRow } from "./agents/AgentRow";
 import { AgentDetailPanel, type DetailTab } from "./agents/AgentDetailPanel";
 import { TaosAgentDetailPanel } from "./agents/TaosAgentDetailPanel";
@@ -22,6 +23,20 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 /** Lifecycle actions, each a POST /api/agents/{name}/{action}. */
 type LifecycleAction = "start" | "stop" | "restart" | "pause" | "resume";
+
+/**
+ * OS-event kinds that mean "an agent's status or membership changed". The app
+ * subscribes to exactly these (tsk-g4ad2b / jaylfc/taOS#2094) so the shared
+ * useOsEvents stream is filtered server-side to just what this view renders.
+ * Kept as a module constant so the kinds list has one source of truth.
+ */
+const AGENT_EVENT_KINDS = [
+  "agent.status_changed",
+  "agent.created",
+  "agent.deleted",
+  "agent.archived",
+  "agent.restored",
+];
 
 const LIFECYCLE_LABEL: Record<LifecycleAction, string> = {
   start: "Start",
@@ -328,6 +343,18 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
     fetchAuthStatus();
     fetchRegistry();
   }, [fetchAgents, fetchArchived, fetchAuthStatus, fetchRegistry]);
+
+  // tsk-g4ad2b (#2094): reflect agent status/membership changes live via the OS
+  // event stream. The SSE frame carries only {kind, id, ts}, so on any agent
+  // event we re-fetch the agent list and update state in place -- the same
+  // consumer pattern NotificationsApp and DecisionsApp use, and the reason a
+  // change appears without a remount. `stale` is intentionally ignored here:
+  // useRefreshOnFocus below already re-fetches when the stream is back, so a
+  // dropped socket is recovered rather than surfaced.
+  useOsEvents(AGENT_EVENT_KINDS, () => {
+    void fetchAgents();
+    void fetchArchived();
+  });
 
   useEffect(() => {
     const handler = (e: Event) => {
