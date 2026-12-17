@@ -1,0 +1,23 @@
+{"blockdevices": [
+ {"name":"nvme0n1","path":"/dev/nvme0n1","size":1000204886016,"fstype":null,"label":null,"uuid":null,"model":"Example NVMe 1TB","serial":"NVME-SER-1","tran":"nvme","rota":false,"rm":false,"ro":false,"mountpoints":[null],"type":"disk","children":[
+  {"name":"nvme0n1p1","path":"/dev/nvme0n1p1","size":536870912,"fstype":"vfat","label":null,"uuid":"AAAA-1111","model":null,"serial":null,"tran":null,"rota":false,"rm":false,"ro":false,"mountpoints":["/boot/efi"],"type":"part"},
+  {"name":"nvme0n1p2","path":"/dev/nvme0n1p2","size":900000000000,"fstype":"ext4","label":"root","uuid":"11111111-aaaa-4aaa-8aaa-111111111111","model":null,"serial":null,"tran":null,"rota":false,"rm":false,"ro":false,"mountpoints":["/"],"type":"part"},
+  {"name":"nvme0n1p3","path":"/dev/nvme0n1p3","size":8589934592,"fstype":"swap","label":null,"uuid":"22222222-bbbb-4bbb-8bbb-222222222222","model":null,"serial":null,"tran":null,"rota":false,"rm":false,"ro":false,"mountpoints":["[SWAP]"],"type":"part"},
+  {"name":"nvme0n1p4","path":"/dev/nvme0n1p4","size":90000000000,"fstype":"ext4","label":"spare","uuid":"33333333-cccc-4ccc-8ccc-333333333333","model":null,"serial":null,"tran":null,"rota":false,"rm":false,"ro":false,"mountpoints":[null],"type":"part"}
+ ]},
+ {"name":"sda","path":"/dev/sda","size":4000787030016,"fstype":null,"label":null,"uuid":null,"model":"Example HDD 4TB","serial":"HDD-SER-2","tran":"sata","rota":true,"rm":false,"ro":false,"mountpoints":[null],"type":"disk","children":[
+  {"name":"sda1","path":"/dev/sda1","size":4000785104896,"fstype":"crypto_LUKS","label":null,"uuid":"44444444-dddd-4ddd-8ddd-444444444444","model":null,"serial":null,"tran":null,"rota":true,"rm":false,"ro":false,"mountpoints":[null],"type":"part","children":[
+   {"name":"shared","path":"/dev/mapper/shared","size":4000768327680,"fstype":"ntfs","label":"SharedWin","uuid":"5555555555555555","model":null,"serial":null,"tran":null,"rota":true,"rm":false,"ro":false,"mountpoints":["/mnt/shared"],"type":"crypt"}
+  ]}
+ ]},
+ {"name":"sdb","path":"/dev/sdb","size":512110190592,"fstype":null,"label":null,"uuid":null,"model":"Example USB SSD","serial":"USB-SER-3","tran":"usb","rota":false,"rm":true,"ro":false,"mountpoints":[null],"type":"disk","children":[
+  {"name":"sdb1","path":"/dev/sdb1","size":512108093440,"fstype":"exfat","label":"Travel","uuid":"6666-7777","model":null,"serial":null,"tran":null,"rota":false,"rm":true,"ro":false,"mountpoints":["/run/media/user/Travel"],"type":"part"}
+ ]},
+ {"name":"sdc","path":"/dev/sdc","size":16008609792,"fstype":null,"label":null,"uuid":null,"model":"Example Stick","serial":"STICK-4","tran":"usb","rota":false,"rm":true,"ro":false,"mountpoints":[null],"type":"disk","children":[
+  {"name":"sdc1","path":"/dev/sdc1","size":16000000000,"fstype":"vfat","label":"STICK","uuid":"8888-9999","model":null,"serial":null,"tran":null,"rota":false,"rm":true,"ro":false,"mountpoints":["/mnt/stick"],"type":"part"}
+ ]},
+ {"name":"sdd","path":"/dev/sdd","size":2000398934016,"fstype":null,"label":null,"uuid":null,"model":"Example HDD 2TB","serial":"HDD-SER-5","tran":"sata","rota":true,"rm":false,"ro":true,"mountpoints":[null],"type":"disk","children":[
+  {"name":"sdd1","path":"/dev/sdd1","size":2000396746752,"fstype":"ext4","label":"archive-ro","uuid":"99999999-eeee-4eee-8eee-999999999999","model":null,"serial":null,"tran":null,"rota":true,"rm":false,"ro":true,"mountpoints":["/mnt/ro"],"type":"part"}
+ ]},
+ {"name":"loop0","path":"/dev/loop0","size":65011712,"fstype":"squashfs","label":null,"uuid":null,"model":null,"serial":null,"tran":null,"rota":false,"rm":false,"ro":true,"mountpoints":["/snap/core/1"],"type":"loop"}
+]}

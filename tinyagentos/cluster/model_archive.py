@@ -27,9 +27,17 @@ logger = logging.getLogger(__name__)
 
 
 def _archive_root() -> Path:
-    """Root directory for archived models. Override with TAOS_ARCHIVE_ROOT env."""
+    """Root directory for archived models.
+
+    ``TAOS_ARCHIVE_ROOT`` wins, then the home stored through the storage API
+    (read live), then ``~/taos/archive/models``.
+    """
     override = os.environ.get("TAOS_ARCHIVE_ROOT")
-    return Path(override) if override else Path.home() / "taos" / "archive" / "models"
+    if override:
+        return Path(override)
+    from tinyagentos.storage import homes
+
+    return homes.home_for("model-archive") or Path.home() / "taos" / "archive" / "models"
 
 
 def _active_models_root() -> Path:

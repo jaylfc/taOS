@@ -1,0 +1,6 @@
+24 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw,errors=remount-ro
+30 24 259:1 / /boot/efi rw,relatime shared:2 - vfat /dev/nvme0n1p1 rw,fmask=0077
+41 24 254:0 / /mnt/shared rw,relatime shared:3 - ntfs3 /dev/mapper/shared rw,uid=1000
+42 24 8:17 / /run/media/user/Travel rw,nosuid,nodev,relatime shared:4 - exfat /dev/sdb1 rw,uid=1000
+43 24 8:33 / /mnt/stick rw,relatime shared:5 - vfat /dev/sdc1 rw,fmask=0022
+44 24 8:49 / /mnt/ro ro,relatime shared:6 - ext4 /dev/sdd1 ro

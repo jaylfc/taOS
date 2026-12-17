@@ -1,0 +1,89 @@
+"""Stored, hot-reloaded homes for content kinds.
+
+One small JSON file (``<data dir>/storage-homes.json``) records, per content
+kind, where NEW data lands (``home``) and every root that may hold existing
+data (``roots``, home first).  It is re-read whenever the file changes, so a
+change made through the API is seen by every reader in the same process with
+no restart.  Writes are atomic.  A corrupt file raises ``HomesFileError``
+rather than silently sending data to the default location.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from pathlib import Path
+
+from tinyagentos.atomic_io import atomic_write_text
+
+HOMES_FILE_ENV = "TAOS_STORAGE_HOMES_FILE"
+_PROJECT_DIR = Path(__file__).resolve().parents[2]
+_lock = threading.Lock()
+_cache: dict = {"key": None, "data": {"content": {}}}
+
+
+class HomesFileError(RuntimeError):
+    """The stored homes file exists but cannot be read."""
+
+
+def homes_path() -> Path:
+    override = os.environ.get(HOMES_FILE_ENV)
+    if override:
+        return Path(override)
+    data_dir = os.environ.get("TAOS_DATA_DIR")
+    return (Path(data_dir) if data_dir else _PROJECT_DIR / "data") / "storage-homes.json"
+
+
+def _load() -> dict:
+    path = homes_path()
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return {"content": {}}
+    key = (str(path), st.st_mtime_ns, st.st_size, st.st_ino)
+    with _lock:
+        if _cache["key"] == key:
+            return _cache["data"]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        content = data["content"]
+        if not isinstance(content, dict):
+            raise TypeError("content is not an object")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise HomesFileError(f"cannot read storage homes file {path}: {exc}") from exc
+    with _lock:
+        _cache["key"], _cache["data"] = key, data
+    return data
+
+
+def entry(kind: str) -> dict | None:
+    return _load()["content"].get(kind)
+
+
+def home_for(kind: str) -> Path | None:
+    e = entry(kind)
+    return Path(e["home"]) if e and e.get("home") else None
+
+
+def roots_for(kind: str) -> list[Path]:
+    e = entry(kind)
+    return [Path(r) for r in (e or {}).get("roots", [])]
+
+
+def all_entries() -> dict:
+    return dict(_load()["content"])
+
+
+def set_home(kind: str, home: Path, *, area_id: str, mount_point: str,
+             seed_roots: list[Path] | None = None) -> dict:
+    """Make ``home`` the home for ``kind``; every earlier root stays readable."""
+    data = {"content": all_entries()}
+    prior = [str(r) for r in roots_for(kind)] or [str(r) for r in (seed_roots or [])]
+    roots = [str(home)] + [r for r in prior if r != str(home)]
+    data["content"][kind] = {
+        "home": str(home), "roots": roots, "area_id": area_id, "mount_point": mount_point,
+    }
+    path = homes_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+    return data["content"][kind]

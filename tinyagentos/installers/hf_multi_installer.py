@@ -42,7 +42,7 @@ from tinyagentos.installers.download_installer import download_file
 from tinyagentos.installers.model_paths import (
     backend_model_dir,
     family_from_manifest,
-    models_root,
+    model_roots,
 )
 
 logger = logging.getLogger(__name__)
@@ -404,13 +404,14 @@ class HFMultiInstaller(AppInstaller):
         # registry inconsistent. Surface failures in the result so the
         # caller can decide whether to retry or escalate.
         family = family_from_manifest(app_id)
-        root = self._root_override if self._root_override is not None else models_root()
-        if not root.exists():
+        roots = [self._root_override] if self._root_override is not None else model_roots()
+        backend_dirs = [d for r in roots if r.exists() for d in sorted(r.iterdir())]
+        if not backend_dirs:
             return {"success": True, "deleted": [], "failed": []}
 
         deleted: list[str] = []
         failed: list[dict] = []
-        for backend_dir in sorted(root.iterdir()):
+        for backend_dir in backend_dirs:
             if not backend_dir.is_dir():
                 continue
             manifest_dir = backend_dir / family / app_id

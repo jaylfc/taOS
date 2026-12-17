@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from tinyagentos import license_gate
 from tinyagentos.auth_context import require_admin
-from tinyagentos.installers.model_paths import models_root
+from tinyagentos.installers.model_paths import models_root, scan_roots
 from tinyagentos.model_sources import (
     estimate_ram_mb,
     get_compatibility,
@@ -103,10 +103,9 @@ def _scan_roots(request: Request) -> list[Path]:
     without needing to regenerate that service (#1548).
     """
     primary = _models_dir(request)
-    extra = getattr(request.app.state, "models_root", None)
-    roots = [primary]
-    if extra is not None and Path(extra) != primary:
-        roots.append(Path(extra))
+    # Includes every stored models root, read live, so models installed before
+    # the home moved are still listed.
+    roots = scan_roots(primary, getattr(request.app.state, "models_root", None))
     from tinyagentos.installers.rkllama_installer import rkllama_service_models_dir
     rkllama_dir = rkllama_service_models_dir()
     if rkllama_dir is not None and rkllama_dir not in roots:

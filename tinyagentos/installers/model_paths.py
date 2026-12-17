@@ -27,11 +27,19 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
-def models_root() -> Path:
-    """Single root for the layout. Override with TAOS_MODELS_ROOT for tests
-    or alternate filesystems (network share, dedicated SSD, etc.).
+def _default_models_root() -> Path:
+    # tinyagentos/installers/model_paths.py -> parents[2] is the install root
+    return Path(__file__).parents[2] / "models"
 
-    The fallback is derived from where this file is installed (not
+
+def models_root() -> Path:
+    """The home root: where NEW model downloads land.
+
+    Precedence: ``TAOS_MODELS_ROOT`` (tests, alternate filesystems), then the
+    stored home set through the storage API (re-read live, no restart), then
+    the install-relative default.
+
+    The default is derived from where this file is installed (not
     $HOME) so it works regardless of install location — /opt/tinyagentos,
     /opt/taos, or anywhere else — and doesn't break if the service
     account's HOME points somewhere unexpected.
@@ -39,8 +47,23 @@ def models_root() -> Path:
     override = os.environ.get("TAOS_MODELS_ROOT")
     if override:
         return Path(override)
-    # tinyagentos/installers/model_paths.py -> parents[2] is the install root
-    return Path(__file__).parents[2] / "models"
+    from tinyagentos.storage import homes
+
+    return homes.home_for("models") or _default_models_root()
+
+
+def model_roots() -> list[Path]:
+    """Every root that may hold installed models, home first.
+
+    READ sites use this (or ``resolve_backend_model_dir``) so models installed
+    before the home moved still resolve; WRITE sites keep using
+    ``models_root()`` / ``backend_model_dir()``.
+    """
+    from tinyagentos.storage import homes
+
+    roots = [models_root(), *homes.roots_for("models")]
+    seen: set[str] = set()
+    return [r for r in roots if not (str(r) in seen or seen.add(str(r)))]
 
 
 _FAMILY_FALLBACK = "uncategorised"
@@ -82,6 +105,25 @@ def family_from_manifest(manifest_or_id: object) -> str:
     return first_token or _FAMILY_FALLBACK
 
 
+def existing_subdir(name: str) -> Path:
+    """``<root>/<name>`` for the first models root that already has that folder,
+    else under the home. Keeps a folder with its data after the home moves."""
+    for root in model_roots():
+        if (root / name).is_dir():
+            return root / name
+    return models_root() / name
+
+
+def scan_roots(primary: Path, snapshot: object | None = None) -> list[Path]:
+    """Roots a listing walks: the legacy ``primary`` dir, the startup snapshot
+    of the layout root if it differs, then every live models root (deduped)."""
+    roots = [primary]
+    for extra in (snapshot, *model_roots()):
+        if extra is not None and Path(extra) not in roots:
+            roots.append(Path(extra))
+    return roots
+
+
 def backend_model_dir(backend_id: str, manifest_or_id: object) -> Path:
     """Resolved directory for a specific (backend, manifest) install.
 
@@ -101,6 +143,17 @@ def backend_model_dir(backend_id: str, manifest_or_id: object) -> Path:
     if not manifest_id:
         raise ValueError("backend_model_dir: manifest_or_id has no id")
     return models_root() / backend_id / family / manifest_id
+
+
+def resolve_backend_model_dir(backend_id: str, manifest_or_id: object) -> Path:
+    """Where an installed (backend, manifest) lives: the first root that has it,
+    else the path a new install would use (under the home root)."""
+    wanted = backend_model_dir(backend_id, manifest_or_id)
+    rel = wanted.relative_to(models_root())
+    for root in model_roots():
+        if (root / rel).exists():
+            return root / rel
+    return wanted
 
 
 _FILENAME_BAD = re.compile(r"[^A-Za-z0-9._+\-]")
