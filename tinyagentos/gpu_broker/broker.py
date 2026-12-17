@@ -6,6 +6,7 @@ renewed while the job runs), confirms the card has room, runs the job on the
 image engine, frees it (confirmed), reloads what it unloaded and waits for
 ready before releasing the card. Each step is an event row with per-GPU samples.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -51,8 +52,19 @@ def _matches(dev, token: str) -> bool:
 
 
 class GpuBroker:
-    def __init__(self, *, store, placement, adapters: dict, probe, image_engine: str, default_engine: str | None,
-                 poster, timings: BrokerTimings | None = None, results_dir: Path | None = None):
+    def __init__(
+        self,
+        *,
+        store,
+        placement,
+        adapters: dict,
+        probe,
+        image_engine: str,
+        default_engine: str | None,
+        poster,
+        timings: BrokerTimings | None = None,
+        results_dir: Path | None = None,
+    ):
         self.store, self.placement, self.adapters, self._probe = store, placement, adapters, probe
         self.image_engine, self.default_engine, self.poster = image_engine, default_engine, poster
         self.t = timings or BrokerTimings()
@@ -73,13 +85,30 @@ class GpuBroker:
         return a.spec.display_label if a is not None else (engine or "")
 
     # -- intake ---------------------------------------------------------
-    async def submit(self, *, prompt: str, size: str, chat_ref: str | None, agent: str | None = None,
-                     user_id: str | None = None, app: str | None = None, band: int | None = None) -> str:
+    async def submit(
+        self,
+        *,
+        prompt: str,
+        size: str,
+        chat_ref: str | None,
+        agent: str | None = None,
+        user_id: str | None = None,
+        app: str | None = None,
+        band: int | None = None,
+    ) -> str:
         """Queue an image job. ``band`` is already checked by the caller (band 0 only for a live person)."""
         if band is None:
             band = default_band(live_person=False, agent=agent, chat_ref=chat_ref)
-        job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
-                                             user_id=user_id, engine=self.image_engine, app=app, band=band)
+        job_id = await self.store.create_job(
+            prompt=prompt,
+            size=size,
+            chat_ref=chat_ref,
+            agent=agent,
+            user_id=user_id,
+            engine=self.image_engine,
+            app=app,
+            band=band,
+        )
         await self._event(job_id, "queued", {"engine": self.image_engine, "band": band})
         self.live.add(job_id)  # only once a worker will pick it up: a live job holds the line
         self._queue.put_nowait(job_id)
@@ -138,9 +167,18 @@ class GpuBroker:
         r = await read_cards(self)
         if not r.devices:
             return None
-        return [{"uuid": d.uuid, "index": d.index, "total_mb": d.total_mb, "used_mb": d.used_mb,
-                 "free_mb": d.free_mb, "reserved_mb": self.ledger.reserved.get(d.uuid, 0),
-                 "source": r.source} for d in r.devices]
+        return [
+            {
+                "uuid": d.uuid,
+                "index": d.index,
+                "total_mb": d.total_mb,
+                "used_mb": d.used_mb,
+                "free_mb": d.free_mb,
+                "reserved_mb": self.ledger.reserved.get(d.uuid, 0),
+                "source": r.source,
+            }
+            for d in r.devices
+        ]
 
     async def _event(self, job_id: str, state: str, detail: dict | None = None) -> dict:
         """Record one decision or step (with per-card samples) and send it to open streams.
@@ -202,6 +240,7 @@ class GpuBroker:
         error: str | None = None
         dev = None
         try:
+
             async def _fetch_checkpoints():
                 found = await comfy.checkpoints()
                 if not found:
@@ -256,13 +295,16 @@ class GpuBroker:
                 continue
             await self._status(job_id, "unloading")
             self.ledger.engine(b.name, "held", job_id)
-            await self._event(job_id, "unloading", {"engine": b.name, "holder": job_id, "reserved_mb": need_mb,
-                                                     "eta_s": round(est.load_s + est.run_s)})
-            await b.unload(holder=job_id, reason=f"image job {job_id}", max_hold_s=hold_s,
-                           eta_s=est.load_s + est.run_s)
+            await self._event(
+                job_id,
+                "unloading",
+                {"engine": b.name, "holder": job_id, "reserved_mb": need_mb, "eta_s": round(est.load_s + est.run_s)},
+            )
+            await b.unload(holder=job_id, reason=f"image job {job_id}", max_hold_s=hold_s, eta_s=est.load_s + est.run_s)
             unloaded.append(b)
             renewers[b.name] = asyncio.get_running_loop().create_task(
-                self._renew_loop(b, job_id, hold_s, est.load_s + est.run_s))
+                self._renew_loop(b, job_id, hold_s, est.load_s + est.run_s)
+            )
         sw.after = time.time()  # after the unloads: the baseline must not predate them
         if not await self._wait_vram(dev.uuid, need_mb):
             why = await unknown_reason(self, sw.after)  # a silent worker, named with its age
@@ -277,7 +319,16 @@ class GpuBroker:
         self.ledger.unreserve(dev.uuid)
         await self.store.update_job(job_id, status="running", model=checkpoint)
         await self._event(job_id, "running", {"engine": comfy.name, "checkpoint": checkpoint})
-        result = await comfy.run(default_txt2img(job["prompt"], checkpoint, job["size"]))
+        app = job.get("app")
+        if app:
+            self.ledger.take_app_lease(dev.uuid, app, need_mb)
+            await self._event(job_id, "lease_taken", {"app": app, "device": dev.uuid, "reserved_mb": need_mb})
+        try:
+            result = await comfy.run(default_txt2img(job["prompt"], checkpoint, job["size"]))
+        finally:
+            if app:
+                self.ledger.release_app_lease(dev.uuid, app)
+                await self._event(job_id, "lease_released", {"app": app, "device": dev.uuid})
         if result is None:
             raise JobError(f"{self.label_for(comfy.name)} did not return an image (see controller log)")
         return result.image_bytes
