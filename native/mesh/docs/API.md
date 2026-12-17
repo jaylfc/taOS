@@ -91,6 +91,9 @@ allowed or over budget), `no_radio`, `store_error`, `connect_failed`.
 | `link` | owner | `contact`, `account` (`person:<id>`) | ok |
 | `locations.hide` | the linked account | `contact` | ok |
 | `grants.list` / `grants.add` / `grants.revoke` | owner | see Grants (kinds `send`, `read`, `position`) | grants |
+| `radios.connect` | owner | `device` (a serial path or `tcp:host:port`; `ble:` is refused: Bluetooth radios cannot be opened yet), optional `network` | opens the radio and remembers it (only after it opened) so the engine opens it again at the next start |
+| `radios.disconnect` | owner | `device` | `{device, forgotten: true, closes: "at the next engine start"}`: forgets the saved radio; an open session ends when the engine restarts |
+| `radios.saved` | owner | none | the remembered radios, `[{device, network}]` |
 | `radios.release` | owner | `device` (a serial path) | `{released, was_open, entries_removed}`: closes the radio on that port, stops reconnecting it, forgets it (so the firmware flasher can have the port) |
 | `device.config` | owner | `radio` | `{radio, state: loading\|ok, note, values}`; `values` as in DEVICE-SETTINGS.md, read from the radio's own handshake frames |
 | `device.apply` | owner | `radio`, `changes` (path to value) | `{radio, applied, note}`; refused in receive-only mode, when the radio is not connected, or for any path not in `values.writable`; nothing is written when any change is refused |

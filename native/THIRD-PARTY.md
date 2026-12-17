@@ -33,6 +33,8 @@ Qt 6 and LayerShellQt (LGPL-3.0, dynamically linked), libwayland (MIT), GStreame
 `Cargo.lock` (each under its own licence; none is vendored here). No library source is copied
 into the tree.
 
+Programs the desktop session runs and does not bundle or patch: KWin (the distribution's `kwin-wayland`, GPL-2.0-or-later), KDE Spectacle and the other `distribution-deps.list` entries of `kwin/grants/`, all installed from the distribution's packages (see `kwin/README.md` and `distro/README.md`).
+
 ## Artwork, fonts, sounds, wallpapers
 
 * Icons: the SVG application icons under `apps/icons/` and `apps/settings/icons/` were drawn for taOS from

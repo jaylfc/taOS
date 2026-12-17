@@ -96,13 +96,13 @@ Container app removal stays in the Store (an admin action).
 * Data per person, outside the OS, kept over updates: `~/.local/share/taos/webapps/index.json` (atomic, locked),
   `<id>/{manifest.json, icon.png|svg, env, profile/}`. Every instance has its own `profile/` (own storage and sign-in).
 * One launcher entry per instance, `~/.local/share/applications/taos-webapp-<id>.desktop`: `Name`, `Icon` (absolute
-  path), `Exec=taos-webapp launch <id>`, `StartupWMClass=taos-webapp-<id>`, `X-taOS-AppId`, `X-taOS-WebApp=<id>`, and
+  path), `Exec=taos-webapp launch <id>`, `StartupWMClass=chrome-<host>_<path>-<id>` (the window id Chromium gives the window, below), `X-taOS-AppId`, `X-taOS-WebApp=<id>`, and
   `Actions=clone;clear-data;` with `[Desktop Action clone]` (`Exec=taos-webapp clone <id>`) and
   `[Desktop Action clear-data]` (`Exec=taos-webapp clear-data <id>`). The dock and launcher can offer both actions
   (freedesktop Desktop Entry spec 1.5 section "Additional applications actions"); `clear-data` refuses while the
   window is open and the CLI prints why.
 * Launch line: `<browser> --app=<url> --user-data-dir=<profile> --class=<app id> --name=<app id>
-  --ozone-platform=wayland --no-first-run --no-default-browser-check`, plus the instance's `env` file (`KEY=VALUE`
+  --ozone-platform=wayland --password-store=basic --no-first-run --no-default-browser-check`, plus the instance's `env` file (`KEY=VALUE`
   lines; the lead pins the GPU there). `TAOS_WEBAPP_OZONE=x11|auto` overrides the platform flag.
 * Window id: MEASURED on the real machine, Chromium ignores `--class` on Wayland and names a `--app=` window
   `chrome-<host>__<path with / as _>-<profile directory name>` (`https://www.youtube.com` in Default gives
@@ -123,8 +123,7 @@ Container app removal stays in the Store (an admin action).
   and before every launch (repairing legacy `Default` instances), and refuses while the instance is running.
   Button side and theme follow the GTK settings the session hook writes; that Chromium's custom frame reads
   `org.gnome.desktop.wm.preferences button-layout` is NOT verified (no source found), nor that this window honours
-  the pref under swayfx. Minimise: sway ignores a client's minimise request, so that button does nothing until the
-  compositor side is handled; the engine never depends on it.
+  the pref under KWin. The engine never depends on the window's own buttons.
 * The browser is started with a cleaned environment: `LD_LIBRARY_PATH`, `QT_*` and `QML*` are dropped; the GPU
   variables (EGL, Mesa) are kept.
 * Running state: Chromium's `SingletonLock` symlink (`host-pid`, pid alive) or the launcher's pid file. Remove, Clear data
@@ -218,8 +217,8 @@ testable here: unverified on a real display.
 1. Install `chromium` (Debian trixie: `apt install chromium`; the engine also finds `chromium-browser`,
    `google-chrome`, `google-chrome-stable`, `brave-browser`, `brave`), add YouTube from the Store, press Open: a
    chromeless window opens, signed out, and after you sign in, closing and reopening keeps the sign-in.
-2. In sway: `swaymsg -t get_tree` shows `app_id: taos-webapp-<id>` for that window (the `--class` question above).
-   If it shows another id, the dock cannot match the window to its launcher entry; tell me and the
+2. `taos-window list --json` shows `app_id: chrome-<host>__<path>-<id>` for that window (the id the launcher entry's
+   `StartupWMClass` carries, see above). If it shows another id, the dock cannot match the window to its launcher entry; tell me and the
    fix is a window rule or a different flag.
 3. Add YouTube twice, sign in with two accounts, Clone one: the clone opens already signed in (Chromium encrypts
    cookies with a key from the keyring; the clone shares the browser's key, so it should work. It is the one thing

@@ -12,6 +12,10 @@ engine (stop, a crash, `kill -9`), the outputs are put back.
 listens on one private LAN address, and prints the URL. `pair` mints a one-time six digit code. Open the URL
 on the phone (or any browser on the home network), enter the code, and the page shows the output.
 
+Sway only for now: the virtual output is made with `swaymsg create_output` (through taos-cast's sway code). The KWin desktop session's
+`swaymsg` stand-in answers only `exit`, so `taos-stream start` has no output to create there; a sway session (or a sway test session) is
+needed until the engine gets a KWin path.
+
 This is slice S2a only: capture, encode, WebRTC, audio, authenticated signalling, restore. It does not move
 workspaces onto the output, blank or lock the physical monitor, inject touch, or adapt the bitrate (later
 slices). The page is a minimal test client, not the PWA.

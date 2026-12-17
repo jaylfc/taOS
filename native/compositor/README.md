@@ -1,6 +1,10 @@
 # taOS desktop compositor (swayfx on wlroots 0.20)
 
-The taOS session compositor is swayfx 0.6.1 (sway 1.12 with blur, shadows and
+History: the taOS desktop session now runs on KWin (the distribution's `kwin-wayland`, see [`../kwin/README.md`](../kwin/README.md)), and
+`taos-desktop-session` 0.2.0 no longer depends on or starts sway. This directory is the build recipe of the earlier sway session; the
+sway-based end to end tests (`native/ci/README.md`, "Documented skips") still use a sway binary.
+
+The earlier session compositor was swayfx 0.6.1 (sway 1.12 with blur, shadows and
 rounded corners) built against wlroots 0.20.2. It is carried as a private tree
 under `/opt/taos/compositor` instead of using Debian's sway, because Debian 13
 ships wlroots 0.18 and libraries too old for wlroots 0.20. Per-window capture

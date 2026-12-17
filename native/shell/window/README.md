@@ -10,6 +10,11 @@ the keyboard shortcuts all use it, through the static library `taos_window_core`
     taos-window move-to-space <id|focused> [space]       new-space [<id|focused>]       spaces [--json]
     taos-window subscribe          one JSON line per change: {"event": new|close|focus|title|minimise|restore|state, "window": {...}}
 
+On the KWin desktop session `taos-window` is a link to the window bridge (`native/kwin/bridge/taos-kwin-bridge`), which answers
+the same verbs and the same `list --json` shape from KWin (ids are positive integers made from KWin's window uuid), so the
+dock, apps and agents are unchanged. Everything below that names sway, the scratchpad, marks, `mode-daemon` or the sway
+snippets describes the engine for the sway session, which is no longer the desktop session.
+
 `list --json` gives `[{id, app_id, title, pid, workspace, focused, minimised, floating, fullscreen, full_size, output}]`, minimised
 windows included (`workspace` and `output` are where they will come back to; `floating` is how they will come back).
 `<id>` is the sway container id, `focused` the focused window, `last` (restore, focus) the most recently minimised one.

@@ -131,4 +131,7 @@ Exit codes: 0 done or valid; 1 refused (unknown theme, unknown option or choice,
 * Native apps draw their own window header and their content from their build; they follow colours (live) but not
   skin keys until they are rebuilt on the shared style.
 * `windowRadius`, `blur` and the compositor shadows need swayfx; plain sway ignores them.
+* `windowRadius`, `windowGap`, `blur`, `brackets`, `windowButtons` and the theme's `wallpaper` file are applied by `taos-frame`, which only the sway
+  session starts. The KWin desktop session does not start it, so the shell does not apply those keys there (its title bar is
+  `native/kwin/decoration`, and its wallpaper is the dark or light variant of the taOS wallpaper set, chosen from the theme's variant).
 * There is no `depth` effect yet: a choice marked unavailable says so.

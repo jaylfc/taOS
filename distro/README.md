@@ -46,7 +46,7 @@ taOS offers official vendor drivers next to the open-source ones. Policy:
 
 Secure Boot: the driver is built locally (DKMS) and signed with a key made on your machine, which the firmware must trust once. If Secure Boot is on, the install queues that key and prints a one-time password (also saved in `/etc/taos/mok-enroll-password`). On the next reboot a blue "Perform MOK management" screen appears: choose Enroll MOK, Continue, Yes, type the password, then Reboot. If you skip the screen the NVIDIA driver will not load. With Secure Boot off nothing is needed.
 
-`taos-screenshot` exits 1 with a clear message when there is neither a Wayland session nor a framebuffer, and never prints a path that was not written. On a display 1100 px or taller, setup.sh also sets the console font to Terminus 16x32.
+`taos-screenshot` captures with grim (it needs a compositor grim can capture from); in the KWin desktop session the Print key takes screenshots through Spectacle and the portal (step 8). It exits 1 with a clear message when there is neither a Wayland session nor a framebuffer, and never prints a path that was not written. On a display 1100 px or taller, setup.sh also sets the console font to Terminus 16x32.
 
 ## Power
 
@@ -59,6 +59,8 @@ A taOS machine does not sleep by default: it serves models to phones and other d
     sudo taos-power set always-on|battery
     sudo taos-power tune off|performance
     sudo taos-power set-latency 100  # microseconds, 0 = no latency hold
+
+This `taos-power` (`/usr/bin/taos-power`) is the system suspend policy. The desktop session ships a different command of the same name for display sleep, screen lock and sleep timers (`/opt/taos/kwin/bin/taos-power`, settings in `~/.config/taos/power.json`, see `native/kwin/README.md`); the session puts `/opt/taos/kwin/session-bin` first on its `PATH`, so inside the desktop session `taos-power` is the session one, and `/usr/bin/taos-power` is the one to call for the profile.
 
 `always-on` on a battery device is allowed and prints a warning. The control panel will call `taos-power set` (and read `taos-power status --json`).
 

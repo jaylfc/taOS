@@ -9,7 +9,7 @@ launcher entry on the host and runs the app's window in the person's own desktop
     taos-appgroups placement set <app-id> [--gpu <pci> ...|auto] [--memory <12GiB>|none] | get [<app-id>] | clear <app-id>
     taos-appgroups move <app-id> --to group:<name>
     taos-appgroups update <app-id> [--check] | backups | backups delete <app-id> <stamp>
-    taos-appgroups remove <app-id> [--purge-data] | run <app-id> [args] | status | launchers sync
+    taos-appgroups remove <app-id> [--purge-data] | run <app-id> [args] | status | launchers sync | health
 
 Every command takes `--json`. Exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 incus unavailable or not allowed,
 5 refused (manifest, machine, policy), 6 an install step failed, 7 conflict (also: the app is running), 8 no desktop session,

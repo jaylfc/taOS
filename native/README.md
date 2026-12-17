@@ -15,6 +15,23 @@ A Cargo workspace for the native (Rust) side of taOS. It holds seven crates.
 The Qt (QML + C++) layer on top is in [`qt/`](qt/README.md); the fake controller
 the tests use is `testing/fake_controller.py`.
 
+## What is in the tree
+
+The seven crates above are the Cargo workspace members. The rest of the tree:
+
+| Directory | What it is |
+|---|---|
+| `qt/` | `taosqt`, the Qt foundation every app and shell piece builds on, and the `taos-session` sign-in command. See [`qt/README.md`](qt/README.md). |
+| `shell/` | The desktop shell pieces, one directory each: `bar` (`taos-bar`), `greeter` (`taos-greeter`), `launcher` (`taos-launcher`, `taos-search`), `dock` (`taos-dock`), `overview` (`taos-overview`, sway session only), `frame` (`taos-frame`, sway session only), `window` (`taos-window`), `display` (`taos-display`, sway session only), `notifyd` (`taos-notifyd`), `appgroups` (`taos-appgroups`), `bluetooth` (`taos-bluetooth`), `plugins` (`taos-plugins`, the plugin host), `webapp` (`taos-webapp`), `weather`, `themes` and `common` (theme loader, `taos-theme`, the shared location model), `protocols` (vendored Wayland XML), `sway` (the sway key-binding and config snippets of the old session), plus `taos-shell-session`, the supervisor. See [`shell/README.md`](shell/README.md). |
+| `kwin/` | The desktop session on KWin: session scripts, the window bridge (`taos-window` on KWin), defaults, title bar, lock screen, `taos-power`. See [`kwin/README.md`](kwin/README.md). |
+| `compositor/` | The pinned swayfx build recipe of the earlier sway session. History: the desktop session is KWin. See [`compositor/README.md`](compositor/README.md). |
+| `apps/` | The native apps, one directory each (QML + C++, app id `my.taos.<name>`): Activity (`taos-dashboard`, `my.taos.dashboard`), Agents, Decisions, Messages, Notifications, Projects, Settings, Setup (`taos-setup`, the first-run wizard), Store, Survival Studio (`taos-survival`: offline library, maps, mesh awareness and kits), and taOStask (`taos-task`, `my.taos.task`); `common/` holds what apps share (`Taos.Apps`), `desktop/` the `.desktop` entries, `icons/` the icon theme, `packaging/` the launcher wrapper. Each has a `PARITY-*.md` where it follows a web app. |
+| `plugins/` | Plugin packages the build ships; the first is AirPods (`org.taos.airpods`). The host and manifest format are in [`shell/plugins/README.md`](shell/plugins/README.md). |
+| `cast/`, `stream/`, `input/`, `mesh/`, `firmware/` | The Rust engines above. |
+| `ci/` | The CI scripts and notes, see [`ci/README.md`](ci/README.md). |
+| `testing/`, `tests/` | The fake controller and fake sign-in service for tests, and the installer checks. |
+| `install-desktop.sh`, `install-update.sh`, `restart-desktop-pieces.sh`, `retire-interim-signin.sh`, `shell-env-rewrite.sh`, `set-runpath.cmake` | Installing and updating the desktop, see the sections below. |
+
 Licence: AGPL-3.0-or-later like the rest of the repository, see [`LICENSE.md`](LICENSE.md); third-party
 material is listed in [`THIRD-PARTY.md`](THIRD-PARTY.md).
 
@@ -247,6 +264,9 @@ and defaults come strictly from the controller API. The shared
 `PlacementEditor` lives in `Taos.Apps 1.0` (`native/apps/common/qml/Taos/Apps/PlacementEditor.qml`)
 for reuse across apps. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
 to replay bundled sample scenarios without a controller.
+The controller's GPU work queue is off by default (`TAOS_GPU_QUEUE=off`; `shadow` only records, `on` queues and
+waits), so against a controller that has not been switched to `on` the lanes, queue and placement show what the
+controller answers and nothing more.
 
 ### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
 
@@ -304,14 +324,14 @@ service exits and the sign-in form is the way in. Code: `qt/taosqt/desktopsso.*`
 
 Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):
 
-1. `native/install-update.sh ... --check-only`. It stages everything, loads the final layout with an EMPTY environment (every binary, library and plugin must resolve inside the layout; the greeter must start from it), validates the complete sway config with the real compositor, and installs nothing. Fix whatever it reports first.
-2. `native/install-update.sh ...` (the same options, without `--check-only`). The rollback script is written before anything changes and its path is the last line printed. Nothing is restarted.
-3. As the logged-in person: `native/restart-desktop-pieces.sh --reload` (from a terminal inside the desktop, or over ssh with `SWAYSOCK` set). It stops the pieces and starts them through the compositor (`swaymsg exec`), so they get the session's `WAYLAND_DISPLAY` and D-Bus address and not the ssh shell's. No window is closed.
-4. Only after step 3: `native/retire-interim-signin.sh --user NAME`. While the interim unit holds the sign-in the installed one is not started beside it (the session says so). The script records the unit's command, stops it, starts the installed service, and waits up to 30 s for `taos-session status` to report a session; if it does not, it stops the new service and starts the interim unit again from the recorded command. The interim copy is removed only after that check passes.
+1. `native/install-update.sh ... --check-only`. It stages everything, loads the final layout with an EMPTY environment (every binary, library and plugin must resolve inside the layout; the greeter must start from it), checks the KWin component statically (`native/kwin/check-static.sh`) and installs nothing. Fix whatever it reports first. There is no compositor option: `--sway` and `--validate-with` are refused.
+2. `native/install-update.sh ...` (the same options, without `--check-only`). The rollback script is written before anything changes and its path is the last line printed, followed by a report of what each change needs (a restart of the shell pieces, a KWin reconfigure, the next sign-in, or nothing). Nothing is restarted unless you add `--restart-pieces` (and `--reload`, see step 3).
+3. As the logged-in person, inside the desktop session (or let step 2 do it with `--restart-pieces`, which needs `sudo` so it knows the person): `native/restart-desktop-pieces.sh [--reload]`. It stops the shell components and starts them again through `taos-shell-session`, using the KWin session's component list (`/opt/taos/kwin/shell.env`). No window is closed and KWin is never restarted: KWin and its session script apply at the next sign-in. `--reload` also asks KWin to reconfigure (a changed title bar or defaults file), which is safe in a running session.
+4. Only after step 3, and only on a machine that still has the interim sign-in unit: `native/retire-interim-signin.sh --user NAME`. While the interim unit holds the sign-in the installed one is not started beside it (the session says so). The script records the unit's command, stops it, starts the installed service, and waits up to 30 s for `taos-session status` to report a session; if it does not, it stops the new service and starts the interim unit again from the recorded command. The interim copy is removed only after that check passes. It starts the installed service through the person's sway IPC socket (`swaymsg exec`), so on a KWin session set `TAOS_RETIRE_START_CMD` to the command that starts it (the script's own hook); without one it stops with "no running sway session".
 
 If the screen goes black or a piece does not come back after an update:
 
-* From another machine over ssh, or from a text console (Ctrl+Alt+F3): `sh /opt/taos/desktop-rollback-<stamp>.sh`, then, as the logged-in person, `native/restart-desktop-pieces.sh --reload`. The backups are in `/opt/taos/backups/<stamp>/` (a tree of their own, never beside the thing they back up; a backup that was interrupted stays `<name>.part` and is ignored). The rollback copies each complete backup beside its target and swaps it in; the replaced files stay as `<name>.rolledback-<time>`. It is safe to run twice.
-* Ctrl+Alt+Super+G wakes a blanked monitor (`~/.config/taos/sway.d/90-display-wake.conf`); it is not touched by the installer.
+* From another machine over ssh, or from a text console (Ctrl+Alt+F3): `sh /opt/taos/desktop-rollback-<stamp>.sh`, then, as the logged-in person, `native/restart-desktop-pieces.sh --reload`. The backups are in `/opt/taos/backups/<stamp>/` (a tree of their own, never beside the thing they back up; a backup that was interrupted stays `<name>.part` and is ignored). The backed-up paths include `/opt/taos/kwin`. The rollback copies each complete backup beside its target and swaps it in; the replaced files stay as `<name>.rolledback-<time>`. It is safe to run twice.
+* Ctrl+Alt+Super+G wakes a blanked monitor. The key is bound by the window bridge's KWin script (`native/kwin/bridge/bridge.js`) and runs `native/kwin/session/taos-display-wake`.
 * The greeter loads the runtime in `/opt/taos/qt` before anyone logs in: if that directory is broken the login screen is black. Restore it with the rollback script (it restores `/opt/taos/qt` too).
 * The installer never edits files under a person's home.
