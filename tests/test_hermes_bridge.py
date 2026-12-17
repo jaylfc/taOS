@@ -5,11 +5,9 @@ verify it compiles, and exercise the retry/backoff/dedup/cooldown logic with
 mocked httpx clients.
 """
 
-import ast
 import asyncio
 import py_compile
 import re
-import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -181,7 +179,6 @@ class TestHandleUserMessageDedup:
         error_until: list = [0.0]
 
         # First call — should process
-        seen_before = seen.copy()
         # We need to mock call_hermes to return a non-error
         with patch.dict(bridge_ns, {"call_hermes": AsyncMock(return_value="ok")}):
             result1 = asyncio.run(handle(client, evt, channel, seen, error_until))
@@ -268,7 +265,7 @@ class TestSeenTiming:
         error_until: list = [0.0]
 
         with patch.dict(bridge_ns, {"call_hermes": AsyncMock(return_value="ok")}):
-            result = asyncio.run(handle(client, self._make_evt("m-post-fail"), channel, seen, error_until))
+            asyncio.run(handle(client, self._make_evt("m-post-fail"), channel, seen, error_until))
 
         # The function returns False (reply POST failed)
         # but the message id should NOT be in seen since POST failed
@@ -318,7 +315,6 @@ class TestBoundedConcurrency:
         """Peak concurrent handle_user_message executions <= _MAX_INFLIGHT (4)."""
         assert "_run_handle_user_message_limited" in bridge_ns
         run_limited = bridge_ns["_run_handle_user_message_limited"]
-        handle = bridge_ns["handle_user_message"]
         client = MagicMock()
         client.post = AsyncMock(return_value=MagicMock(status_code=200))
 
