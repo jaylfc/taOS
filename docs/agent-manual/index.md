@@ -26,6 +26,7 @@ Run `python3 scripts/build-agent-manual.py` to compile these into `docs/taos-age
 | `mobile/15-mobile.md` | The taOS phone: lock screen, home screen, Launchpad, nav bar, volume keys, on-screen keyboard, battery, location, weather, demo mode. NOT compiled into the agent manual: `mobile/` is outside the build glob (the compiled manual is at its size limit), so read it in the repo. |
 | `repo/15-content-blocks.md` | Chat content blocks: which block kinds an agent may post (text, code, diff, table, image, file, ...), their JSON shape, and the safety rules. NOT compiled into the agent manual: `repo/` is outside the build glob (the compiled manual is at its size limit), so read it in the repo. |
 | `repo/16-kilo-agents.md` | Deploy a Kilo agent: deploy from the Agents app, `kilo auth login` in the agent's terminal, the taOStalk DM through the bridge, the bus-approval gate, and troubleshooting (`taos-kilo-bridge`, journal). NOT compiled into the agent manual: `repo/` is outside the build glob (the compiled manual is at its size limit), so read it in the repo. |
+| `repo/17-grok-build-agents.md` | Deploy a Grok Build agent: deploy from the Agents app, the one-time `grok login --device-auth` in the agent's terminal (or an `XAI_API_KEY` secret), the taOStalk DM through the bridge, the bus-approval gate, the taOS Agent harness option, and troubleshooting (`taos-grok-build-bridge`, journal). NOT compiled into the agent manual: `repo/` is outside the build glob (the compiled manual is at its size limit), so read it in the repo. |
 
 ## Companion skills
 

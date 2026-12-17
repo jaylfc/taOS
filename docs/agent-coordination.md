@@ -3482,7 +3482,7 @@ forwards; every forwarded offline-model request sends
 `chat_template_kwargs: { enable_thinking: false }`. The phone Settings app
 exposes a switch for it showing `licence_note` and `performance_note`.
 
-## The system taOS Agent's harness (opencode, PicoClaw on a handset, Claude Code or Kilo)
+## The system taOS Agent's harness (opencode, PicoClaw on a handset, Claude Code, Kilo or Grok Build)
 
 The built-in taOS Agent runs on opencode (a host `opencode serve`) on every
 host, except a taOSmobile handset, where it runs on PicoClaw (the catalog's
@@ -3492,8 +3492,8 @@ the choice is made, from two config.yaml keys:
 - `device.class`: `auto` (default; `hardware._detect_device_class`, which
   reads the `taos-kiosk.service` and `plasma-mobile.service` units), `mobile` or `desktop`;
 - `taos_agent.framework`: `auto` (default; picoclaw on mobile, opencode
-  elsewhere), `opencode`, `picoclaw`, `claude_code` or `kilo` (operator
-  overrides; `auto` never picks `claude_code` or `kilo`).
+  elsewhere), `opencode`, `picoclaw`, `claude_code`, `kilo` or `grok-build`
+  (operator overrides; `auto` never picks `claude_code`, `kilo` or `grok-build`).
 - **Local desktop state**: `GET /api/system/local-desktop` reports `available`,
   `enabled`, and `active` based on `taos-kiosk.service` systemd unit state. The
   `enabled` and `active` fields can be `null` if `systemctl` times out or is
@@ -3535,6 +3535,27 @@ is the reply and whose `sessionID` continues the conversation.
 
 For the kilo framework the system prompt is prefixed to the first user turn of a
 kilo session, and a changed system prompt starts a new session (CodeRabbit 4543157074).
+
+`grok-build` runs one headless `grok --prompt-file <0600 file> --verbatim --output-format json
+--cwd <workdir> --permission-mode default --tools read_file,grep,list_dir --sandbox strict
+--disable-web-search --no-subagents --no-auto-update` turn per chat message (never
+`--always-approve` on the controller; the strict sandbox needs `bwrap`, else the harness is
+unavailable)
+(`tinyagentos/grok_build_runtime.py`, driver `tinyagentos/scripts/grok_build_bridge/grok_cli.py`),
+continued with `--resume <session-id>` from the previous successful turn's `sessionId`. It signs
+in with the `xai_api_key` secret, passed to the child only as `XAI_API_KEY`; the child gets only
+`HOME` (the harness home, never the controller user's own `~/.grok`), `PATH`, `LANG`, `NO_COLOR`,
+`TZ`, `GROK_DISABLE_AUTOUPDATER=1` and `XAI_API_KEY`. It needs the `grok` binary (PATH,
+`/usr/local/bin/grok`, `~/.grok/bin/grok`) and that secret. Without them opencode runs, with the
+reason exactly `grok-build preferred, grok binary not found, using opencode` or
+`grok-build preferred, no xai_api_key secret, using opencode`; a chat request while it is
+selected but not ready answers 503. Start-up re-decides `claude_code`, `hermes`, `kilo` and
+`grok-build` once the Secrets store is open (`redecide_after_secrets_open`), and a failed
+kilo or grok-build turn clears the saved session. The reply is one JSON object, streamed as one delta then the
+final; the system prompt is prefixed to the first turn as for kilo. The shared model setting is
+passed as `--model` only when it is a `grok-*` id. Per-agent Grok Build containers and
+`PUT /api/secrets/XAI_API_KEY` (rewrites `grok.env` in each holder, reported under
+`grok_build_rotation`, nothing restarts) are in `docs/agent-manual/repo/17-grok-build-agents.md`.
 
 - `GET /api/taos-agent/config` and the lock screen (`/auth/lock-widgets`)
   report `framework` = the harness that RUNS the agent (never the
