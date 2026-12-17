@@ -10,9 +10,9 @@ add_library(taosdock_core STATIC
     src/desktopentry.cpp src/desktopentry.h
     src/dockconfig.cpp src/dockconfig.h
     src/layout.cpp src/layout.h
-    src/dockmodel.cpp src/dockmodel.h
+    src/dockmodel.cpp src/dockmodel.h src/dockmodelmenu.cpp
     src/taskbarmodel.cpp src/taskbarmodel.h
-    src/dockcontroller.cpp src/dockcontroller.h
+    src/dockcontroller.cpp src/dockcontroller.h src/dockcontroller_taskbar.cpp
     src/dockcli.cpp src/dockcli.h
     src/iconprovider.cpp src/iconprovider.h
     src/desktopmode.cpp src/desktopmode.h

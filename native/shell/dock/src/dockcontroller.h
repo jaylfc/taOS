@@ -142,6 +142,7 @@ private:
     void windowAction(const QString &id);
     void invokeRow(const DockMenuRow &r, int menuRow);
     void showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row);
+    static QVariantList toVariant(const QVector<DockMenuRow> &rows);
     Options m_o;
     DockSettings m_settings;
     DesktopModeWatcher m_modes;
