@@ -1219,29 +1219,15 @@ async def _update_local_taosmd(request: Request) -> dict:
     if not restart_argv:
         return {"error": "taosmd_restart_cmd parses to an empty command"}
     # Before pulling/restarting a newer taOSmd, refuse to start it against a
-    # store it cannot safely open. Use taOSmd's own probe contract (exit codes),
-    # never guess the format here.
+    # store it cannot safely open. The probe/convert orchestration lives in
+    # memory_store_guard (taOSmd's own probe contract, never guess the format).
     from tinyagentos import memory_store_guard
 
-    data_dir = getattr(request.app.state, "data_dir", None)
-    if data_dir is not None:
-        status = await memory_store_guard.probe(data_dir)
-        if not status.can_serve:
-            return {
-                "error": (
-                    "taOSmd update refused before restart: "
-                    f"{status.message}"
-                )
-            }
-        if status.state == "old" and status.convert_available:
-            outcome = await memory_store_guard.convert_vectors(data_dir)
-            if not outcome.ok:
-                return {
-                    "error": (
-                        "taOSmd update refused because the memory store conversion did not complete: "
-                        f"{outcome.message}"
-                    )
-                }
+    guard_error = await memory_store_guard.guard_taosmd_update(
+        getattr(request.app.state, "data_dir", None)
+    )
+    if guard_error is not None:
+        return guard_error
 
     rc, out = await _run_capture(["git", "pull", "--ff-only"], cwd=taosmd_dir)
     if rc != 0:
