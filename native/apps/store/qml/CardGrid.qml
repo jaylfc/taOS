@@ -16,17 +16,19 @@ Item {
     signal openDetail(string id)
     readonly property int gap: Look.space4
     readonly property int columns: Math.max(1, Math.min(6, Math.floor((width + gap) / (minCardWidth + gap))))
+    readonly property real cellWidth: Math.floor((width - (columns - 1) * gap) / columns)
     readonly property int shown: Math.min(items.length, oneRow ? columns : maxItems)
-    implicitHeight: grid.implicitHeight
+    implicitHeight: grid.height
     height: implicitHeight
 
     function focusCell(i) { const c = rep.itemAt(i); if (c) c.forceActiveFocus(Qt.TabFocusReason) }
 
     StableModel { id: stable; source: root.items.slice(0, root.shown) }
 
-    GridLayout {
+    // A Grid, not a GridLayout: a layout hands the row's spare width to the columns that have cards, which parks two
+    // cards at the two halves of a wide window. Here every card is one column wide and they sit side by side.
+    Grid {
         id: grid
-        width: parent.width
         columns: root.columns
         columnSpacing: root.gap; rowSpacing: root.gap
         Repeater {
@@ -36,11 +38,8 @@ Item {
                 id: card
                 required property var modelData
                 required property int index
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                // one result in a wide window is one card wide, not the whole row
-                Layout.maximumWidth: Math.floor((root.width - (root.columns - 1) * root.gap) / root.columns)
-                Layout.alignment: Qt.AlignTop
+                width: root.cellWidth
+                height: implicitHeight
                 objectName: root.tag + "-" + modelData.id
                 name: modelData.name
                 category: modelData.categoryLabel ? modelData.categoryLabel : ""

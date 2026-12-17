@@ -253,6 +253,50 @@ private Q_SLOTS:
         QCOMPARE(stateOf(u"chromium"_s), u"idle"_s);
         qputenv("TAOS_APPGROUPS_BIN", "/nonexistent/taos-appgroups");
     }
+    void a_suggested_group_is_checked_before_the_picker_shows_it()
+    {
+        // the picker shows what the engine would accept: the manifest's own rule for default_group
+        const auto dg = [](const char *json) {
+            return normalizeContainerAppEntry(QJsonDocument::fromJson(QByteArray("{\"id\":\"a\",\"name\":\"A\",\"default_group\":") + json + "}").object())
+                .value(u"defaultGroup"_s).toMap();
+        };
+        QCOMPARE(dg(R"({"name":"image-gen","display_name":"  Image generation  "})").value(u"name"_s).toString(), u"image-gen"_s);
+        QCOMPARE(dg(R"({"name":"image-gen","display_name":"  Image generation  "})").value(u"display_name"_s).toString(), u"Image generation"_s);
+        QVERIFY(dg(R"({"name":"Image Gen!","display_name":"Image generation"})").isEmpty());
+        QVERIFY(dg(R"({"name":"default","display_name":"Mine"})").isEmpty());
+        QVERIFY(dg(R"({"name":"image-gen"})").isEmpty());
+        QVERIFY(dg(R"({"name":"image-gen","display_name":"a\nb"})").isEmpty());
+        QVERIFY(dg(R"({"name":"image-gen","display_name":"0123456789012345678901234567890123456789x"})").isEmpty());
+        QVERIFY(dg(R"({"name":7,"display_name":"x"})").isEmpty());
+        QVERIFY(dg(R"("image-gen")").isEmpty());
+    }
+    void installing_into_the_suggested_group_leaves_the_target_to_the_engine()
+    {
+        // only the engine's no --target path makes an app's suggested group, so the Store does not name it
+        QTemporaryDir ag;
+        const QString d = ag.path();
+        writeFile(d + u"/catalog.json"_s, jq("{'ok':true,'apps':[{'id':'painter','name':'Painter','type':'container-desktop-app','description':'d','publisher':'p','homepage':'https://x.example/','licence':'MIT','terms_note':'Open','version':'debian','categories':['Graphics'],'window_app_id':'painter','grants':{},'default_group':{'name':'image-gen','display_name':'Image generation'}}, {'id':'chromium','name':'Chromium','type':'container-desktop-app','description':'d','publisher':'p','homepage':'https://x.example/','licence':'BSD','terms_note':'Open','version':'debian','categories':['Network'],'window_app_id':'chromium','grants':{}}]}"));
+        writeFile(d + u"/list.json"_s, jq("{'ok':true,'apps':[]}"));
+        writeFile(d + u"/groups.json"_s, jq("{'ok':true,'groups':[{'name':'default','display_name':'My apps','state':'running','apps':[]}]}"));
+        qputenv("TAOS_APPGROUPS_BIN", QByteArray(FAKE_APPGROUPS));
+        qputenv("FAKE_AG_DIR", d.toUtf8());
+        start();
+        loaded();
+        QVERIFY(waitFor([this] { return !m_e->app(u"painter"_s).isEmpty(); }));
+        const auto log = [&] { QFile f(d + u"/args.log"_s); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
+        m_e->install(u"painter"_s);
+        m_e->chooseGroup(u"painter"_s, u"image-gen"_s);
+        m_e->acceptConsent(u"painter"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"painter"_s) == u"installed"_s; }));
+        QVERIFY2(log().contains(u"install painter --json\n"_s), qPrintable(log()));
+        // any other group is named, as before
+        m_e->install(u"chromium"_s);
+        m_e->chooseGroup(u"chromium"_s, u"default"_s);
+        m_e->acceptConsent(u"chromium"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"chromium"_s) == u"installed"_s; }));
+        QVERIFY2(log().contains(u"install chromium --json --target group:default"_s), qPrintable(log()));
+        qputenv("TAOS_APPGROUPS_BIN", "/nonexistent/taos-appgroups");
+    }
     void container_apps_make_a_group_and_move_into_it()
     {
         QTemporaryDir ag;
@@ -944,6 +988,53 @@ private Q_SLOTS:
         QVERIFY(!sec.contains(u"mcp"_s));
     }
 
+    // taOS plugins: offered from the packages this device ships (no controller needed), labelled apart from
+    // the controller's plugins, shown with what they add to and ask for, installed for this person only after
+    // consent, and removed with their data.
+    void taos_plugins_are_offered_installed_for_one_person_and_removed()
+    {
+        const QString pkgs = m_tmp.path() + u"/plugin-packages"_s;
+        const QString pkg = pkgs + u"/org.example.buds"_s;
+        QDir().mkpath(pkg + u"/bin"_s);
+        QFile eng(pkg + u"/bin/engine"_s);
+        QVERIFY(eng.open(QIODevice::WriteOnly));
+        eng.write("#!/bin/sh\nexit 0\n");
+        eng.close();
+        eng.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QFile man(pkg + u"/manifest.json"_s);
+        QVERIFY(man.open(QIODevice::WriteOnly));
+        man.write(R"({"schemaVersion":1,"id":"org.example.buds","name":"Buds","version":"1.0.0","author":"Example","description":"Buds things",
+          "license":"AGPL-3.0-or-later","taos_api":"1.0","signature":"local","extends":["audio.device"],"engine":{"exec":"bin/engine"},
+          "actions":{"setOn":"b"},"grants":[{"id":"bluetooth.device","why":"talk to the buds"}],
+          "audio.device":{"match":{"uuids":["0000feed-0000-1000-8000-00805f9b34fb"]},"section":[{"type":"toggle","title":"On","bind":"on","action":"setOn"}]}})");
+        man.close();
+        qputenv("TAOS_PLUGIN_PACKAGES", pkgs.toUtf8());
+        start(false, 99);   // the controller never answers: plugins are still offered
+        QVERIFY(waitFor([this] { return !m_e->app(u"org.example.buds"_s).isEmpty(); }));
+        const QVariantMap e = m_e->app(u"org.example.buds"_s);
+        QCOMPARE(e[u"kind"_s].toString(), u"desktopplugin"_s);
+        QCOMPARE(e[u"section"_s].toString(), u"plugins"_s);
+        QVERIFY(ids(m_e->list(u"plugins"_s)).contains(u"org.example.buds"_s));
+        QVERIFY(!e[u"installed"_s].toBool());
+        QCOMPARE(e[u"grants"_s].toList().first().toMap()[u"why"_s].toString(), u"talk to the buds"_s);
+        QVERIFY(e[u"extensionPoints"_s].toList().first().toMap()[u"label"_s].toString().contains(u"sound menu"_s));
+        QVERIFY(!e[u"signatureText"_s].toString().contains(u"Signed by"_s));
+        m_e->install(u"org.example.buds"_s);
+        QCOMPARE(stateOf(u"org.example.buds"_s), u"consent"_s);   // nothing copied before consent
+        QVERIFY(m_e->installState(u"org.example.buds"_s)[u"consentText"_s].toString().contains(u"talk to the buds"_s));
+        const QString installed = m_tmp.path() + u"/xdg-data/taos/plugins/org.example.buds"_s;
+        QVERIFY(!QFileInfo::exists(installed));
+        m_e->acceptConsent(u"org.example.buds"_s);
+        QCOMPARE(stateOf(u"org.example.buds"_s), u"installing"_s);   // the copy runs off the interface thread
+        QVERIFY(waitFor([this] { return m_e->app(u"org.example.buds"_s)[u"installed"_s].toBool(); }));
+        QVERIFY(m_e->app(u"org.example.buds"_s)[u"signatureText"_s].toString().startsWith(u"Comes with taOS. Not signed"_s));
+        QVERIFY(QFileInfo::exists(installed + u"/manifest.json"_s));
+        m_e->remove(u"org.example.buds"_s);
+        QCOMPARE(stateOf(u"org.example.buds"_s), u"removing"_s);
+        QVERIFY(waitFor([this] { return !m_e->app(u"org.example.buds"_s)[u"installed"_s].toBool(); }));
+        QVERIFY(!QFileInfo::exists(installed));
+        qunsetenv("TAOS_PLUGIN_PACKAGES");
+    }
     void relative_days_and_sizes_read_as_words()
     {
         const QDateTime now = QDateTime(QDate(2026, 11, 22), QTime(12, 0), Qt::UTC);

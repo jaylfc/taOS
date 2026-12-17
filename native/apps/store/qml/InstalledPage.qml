@@ -28,7 +28,8 @@ Item {
         return out
     }
     ColumnLayout {
-        anchors.fill: parent
+        width: Math.min(parent.width, Look.contentMax); height: parent.height
+        x: (parent.width - width) / 2
         spacing: 0
         ColumnLayout {
             Layout.fillWidth: true; Layout.margins: 24; Layout.bottomMargin: 10; spacing: 2

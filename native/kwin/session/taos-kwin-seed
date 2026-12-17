@@ -1,0 +1,68 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""taos-kwin-seed: put the taOS defaults for KWin (share/defaults/*) into the person's ~/.config files.
+Only keys the person's file does not have yet are added; nothing they set is ever changed. KWin does not
+read these defaults from XDG_CONFIG_DIRS for shortcuts and desktops, so they have to be in the user file."""
+import os
+import sys
+
+prefix = os.environ.get("TAOS_KWIN_PREFIX", "/opt/taos/kwin")
+src = os.path.join(prefix, "share/defaults")
+cfg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+
+
+def parse(text):
+    groups, order, cur = {}, [], None
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            cur = s
+            if cur not in groups:
+                groups[cur] = []
+                order.append(cur)
+            continue
+        if cur and "=" in line:
+            groups[cur].append(line)
+    return groups, order
+
+
+def key(line):
+    return line.split("=", 1)[0].strip()
+
+
+changed = 0
+for name in sorted(os.listdir(src)):
+    dpath, upath = os.path.join(src, name), os.path.join(cfg, name)
+    with open(dpath) as f:
+        dg, dorder = parse(f.read())
+    try:
+        with open(upath) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    ug, _ = parse("\n".join(lines))
+    added = 0
+    for g in dorder:
+        have = {key(l) for l in ug.get(g, [])}
+        missing = [l for l in dg[g] if key(l) not in have]
+        if not missing:
+            continue
+        added += len(missing)
+        if g in ug:
+            i = next(i for i, l in enumerate(lines) if l.strip() == g) + 1
+            lines[i:i] = missing
+        else:
+            if lines and lines[-1].strip():
+                lines.append("")
+            lines += [g] + missing
+    if added:
+        os.makedirs(cfg, exist_ok=True)
+        tmp = upath + ".taos-seed.tmp"
+        with open(tmp, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(tmp, upath)
+        changed += added
+        print("taos-kwin-seed: %s: %d key(s) added" % (upath, added), file=sys.stderr)
+print("taos-kwin-seed: %d key(s) added in all" % changed, file=sys.stderr)

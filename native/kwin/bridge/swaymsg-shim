@@ -1,0 +1,7 @@
+#!/bin/sh
+# KWin session stand-in for swaymsg: only "exit" (log out) has a meaning here.
+case "$*" in
+    exit) exec taos-kwin-session logout ;;
+esac
+echo "swaymsg: there is no sway in the taOS (KWin) session" >&2
+exit 1

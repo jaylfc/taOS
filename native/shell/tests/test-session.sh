@@ -41,6 +41,9 @@ mode=\$(cat "$T/mode")
 case \$mode in
     fail) exit 3 ;;
     clean) exit 0 ;;
+    cleanonce)
+        n=\$(wc -l <"$T/runs")
+        [ "\$n" -le 1 ] && exit 0 ;;
     failtwice)
         n=\$(wc -l <"$T/runs")
         [ "\$n" -le 2 ] && exit 1 ;;
@@ -84,6 +87,33 @@ check "env file reaches the component" test "$(cat "$T/mark")" = from-env-file
 "$SESSION" stop 2>/dev/null
 check "stop clears gave-up marker and pidfiles" sh -c '! ls "$0"/stubc.* "$0"/supervisor-* >/dev/null 2>&1' "$STATE"
 
+# 1b. after giving up the supervisor tells the person and tries again later (it never stays dead for good)
+echo fail >"$T/mode"; reset; rm -f "$T/notified"
+cat >"$T/notify" <<'EON'
+#!/bin/sh
+printf '%s\n' "$*" >>"$TAOS_TEST_NOTIFIED"
+EON
+chmod +x "$T/notify"
+TAOS_TEST_NOTIFIED="$T/notified" TAOS_SHELL_NOTIFY_CMD="$T/notify" TAOS_SHELL_GIVEUP_RETRY=1 "$SESSION" start 2>"$T/err1b"
+check "gives up, then retries after the wait (runs again beyond 10)" wait_for 20 sh -c 'test "$(wc -l <"$0" | tr -d " ")" -gt 10' "$T/runs"
+check "the person is told it gave up" sh -c 'grep -q "stubc" "$0" && grep -qi "gave up\|stopped" "$0"' "$T/notified"
+check "the retry is logged" grep -q "retrying" "$T/err1b"
+check "a second give-up in the same outage does not notify again" sh -c 'n=$(wc -l <"$0" | tr -d " "); [ "$n" = 1 ]' "$T/notified" \
+    && check "(after a second cycle)" wait_for 25 sh -c 'test "$(wc -l <"$0" | tr -d " ")" -gt 20' "$T/runs" \
+    && check "still one notice after two cycles" sh -c 'test "$(wc -l <"$0" | tr -d " ")" = 1' "$T/notified"
+"$SESSION" stop 2>/dev/null
+
+# 1c. no second sign-in service beside the interim one
+mkdir -p "$T/bin2"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "--user is-active --quiet" ] && [ -e "%s/interim-active" ] && exit 0\nexit 3\n' "$T" >"$T/fakesystemctl"; chmod +x "$T/fakesystemctl"
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/taos-session"; chmod +x "$T/bin/taos-session"
+: >"$T/interim-active"
+TAOS_SHELL_COMPONENTS="stubc" TAOS_SHELL_SYSTEMCTL="$T/fakesystemctl" PATH="$T/bin:$PATH" "$SESSION" start 2>"$T/err1c"
+check "taos-session is not started beside the interim unit" grep -q "not starting a second one" "$T/err1c"
+check "no supervisor for taos-session exists" sh -c '! ls "$0"/supervisor-taos-session.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/interim-active"
+
 # 2. crash twice, then run: restarts counted, then stop by pidfile
 echo failtwice >"$T/mode"; reset
 "$SESSION" start 2>"$T/err2"
@@ -100,12 +130,50 @@ check "stop ends the supervisor" sh -c '! kill -0 "$0" 2>/dev/null' "$spid"
 check "stop removes pidfiles" test ! -e "$STATE/stubc.pid" -a ! -e "$STATE/supervisor-stubc.pid"
 check "status says stopped after stop" sh -c '"$0" status | grep -q "stubc: stopped"' "$SESSION"
 
-# 3. a clean exit is not restarted
-echo clean >"$T/mode"; reset
+# 3. a clean exit is restarted (the dock once vanished for 70 s after exiting 0)
+echo cleanonce >"$T/mode"; reset
 "$SESSION" start 2>"$T/err3"
-check "clean exit is noticed" wait_for 10 grep -q "exited cleanly" "$T/err3"
-check "clean exit ran once" test "$(count_lines "$T/runs")" = 1
+check "clean exit is restarted and stays up" wait_for 10 sh -c 'test -e "$0/stubc.pid" && test "$(wc -l <"$1" | tr -d " ")" = 2' "$STATE" "$T/runs"
+check "clean exit is logged with its status" grep -q "exited with status 0" "$T/err3"
+check "clean exit is not called final" sh -c '! grep -q "not restarting" "$0"' "$T/err3"
+check "clean restart backed off 1 s" test "$(tr '\n' ' ' <"$T/sleeps")" = "1 "
 "$SESSION" stop 2>/dev/null
+
+# 3b. a component that keeps exiting 0 is a crash loop too: backs off, gives up with a notice
+echo clean >"$T/mode"; reset
+"$SESSION" start 2>"$T/err3b"
+check "clean-exit loop gives up" wait_for 15 test -e "$STATE/stubc.gaveup"
+check "clean-exit loop ran 10 times" test "$(count_lines "$T/runs")" = 10
+check "clean-exit loop backs off 1 2 5 30 ..." test "$(tr '\n' ' ' <"$T/sleeps")" = "1 2 5 30 30 30 30 30 30 "
+check "clean-exit loop give-up is logged" grep -q "giving up" "$T/err3b"
+"$SESSION" stop 2>/dev/null
+
+# 3c. an explicit stop of one component is final: no restart, supervisor gone
+echo run >"$T/mode"; reset
+"$SESSION" start 2>"$T/err3c"
+check "component up before stop" wait_for 10 test -e "$STATE/stubc.pid"
+cpid=$(head -n 1 "$STATE/stubc.pid"); spid=$(head -n 1 "$STATE/supervisor-stubc.pid")
+"$SESSION" stop stubc 2>"$T/err3c2"
+sleep 0.5
+check "stop <name> ends the component" sh -c '! kill -0 "$0" 2>/dev/null' "$cpid"
+check "stop <name> ends the supervisor" sh -c '! kill -0 "$0" 2>/dev/null' "$spid"
+check "stop <name> is not restarted" test "$(count_lines "$T/runs")" = 1
+check "stop <name> leaves no gave-up marker" test ! -e "$STATE/stubc.gaveup"
+
+# 3d. one-shot components (sign-in service, plugin host) keep clean-exit-is-final
+cat >"$T/bin/taos-session" <<EOS
+#!/bin/sh
+echo run >>"$T/sso-runs"
+exit 0
+EOS
+chmod +x "$T/bin/taos-session"
+echo run >"$T/mode"; reset; rm -f "$T/sso-runs"
+TAOS_SHELL_COMPONENTS="taos-session" "$SESSION" start 2>"$T/err3d"
+check "one-shot clean exit is final" wait_for 10 grep -q "exited cleanly; not restarting" "$T/err3d"
+sleep 0.3
+check "one-shot ran once" test "$(count_lines "$T/sso-runs")" = 1
+TAOS_SHELL_COMPONENTS="taos-session" "$SESSION" stop 2>/dev/null
+rm -f "$T/bin/taos-session"
 
 # 4. reserved interface
 "$SESSION" screen-off 2>"$T/e4"; rc=$?
@@ -138,6 +206,74 @@ check "supervisor of an ended session exits" wait_for 10 sh -c '! kill -0 "$0" 2
 check "says why it stopped" wait_for 5 grep -q "desktop session (compositor pid $fakecomp2) has ended" "$T/err6b"
 kill "$fakecomp1" 2>/dev/null
 "$SESSION" stop 2>/dev/null
+
+# 7. the plugin host starts with the session when it is installed, as `taos-plugins host`
+cat >"$T/bin/taos-plugins" <<EOS
+#!/bin/sh
+echo "\$*" >"$T/plugins-args"
+trap 'kill \$p 2>/dev/null; exit 0' TERM
+sleep 1000 >/dev/null 2>&1 &
+p=\$!
+wait \$p
+EOS
+chmod +x "$T/bin/taos-plugins"
+echo run >"$T/mode"; reset
+"$SESSION" start 2>"$T/err7"
+check "plugin host started with the session" wait_for 10 test -e "$T/plugins-args"
+check "plugin host runs as the host" test "$(cat "$T/plugins-args")" = host
+"$SESSION" stop 2>/dev/null
+rm -f "$T/plugins-args"
+TAOS_SHELL_NO_PLUGINS=1 "$SESSION" start 2>"$T/err7b"
+check "component still runs with the plugin host left out" wait_for 10 test -e "$STATE/stubc.pid"
+sleep 0.5
+check "TAOS_SHELL_NO_PLUGINS leaves it out" test ! -e "$T/plugins-args"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/bin/taos-plugins"
+
+# 8. first-run autostart: taos-setup launches at the first graphical login while
+#    first-run is incomplete, and never after (fix round item 3, lead msg 10052).
+#    The gate is a marker file (TAOS_FIRST_RUN_MARKER, default
+#    /var/lib/taos/first-run-pending): present = first run incomplete = launch
+#    taos-setup; absent = setup done = never launch.
+cat >"$T/bin/taos-setup" <<EOS
+#!/bin/sh
+echo "\$*" >"$T/setup-args"
+trap 'kill \$p 2>/dev/null; exit 0' TERM
+sleep 1000 >/dev/null 2>&1 &
+p=\$!
+wait \$p
+EOS
+chmod +x "$T/bin/taos-setup"
+export TAOS_FIRST_RUN_MARKER="$T/first-run-pending"
+
+# 8a. first run incomplete (marker present): taos-setup is launched
+: >"$TAOS_FIRST_RUN_MARKER"
+echo run >"$T/mode"; reset; rm -f "$T/setup-args"
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8"
+check "taos-setup launches at first login (marker present)" wait_for 10 test -e "$T/setup-args"
+check "taos-setup is supervised (a supervisor pidfile exists)" wait_for 10 test -e "$STATE/supervisor-taos-setup.pid"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/setup-args"
+
+# 8b. setup complete (marker absent): taos-setup is NEVER launched
+rm -f "$TAOS_FIRST_RUN_MARKER"
+reset; rm -f "$T/setup-args"
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8b"
+check "stubc still runs after setup" wait_for 10 test -e "$STATE/stubc.pid"
+sleep 0.5
+check "taos-setup is NOT launched after setup (marker absent)" test ! -e "$T/setup-args"
+check "no taos-setup supervisor after setup" sh -c '! ls "$0"/supervisor-taos-setup.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+
+# 8c. the gate is found by name: an install without taos-setup is unchanged
+rm -f "$T/bin/taos-setup"
+: >"$TAOS_FIRST_RUN_MARKER"
+reset
+TAOS_SHELL_COMPONENTS=stubc "$SESSION" start 2>"$T/err8c"
+check "stubc runs with no taos-setup installed" wait_for 10 test -e "$STATE/stubc.pid"
+check "no taos-setup supervisor without the app" sh -c '! ls "$0"/supervisor-taos-setup.pid >/dev/null 2>&1' "$STATE"
+"$SESSION" stop 2>/dev/null
+rm -f "$TAOS_FIRST_RUN_MARKER"
 
 # 5. the script never signals by name
 check "no pkill or killall in the script" sh -c '! grep -E "(^|[^A-Za-z_-])(pkill|killall)([^A-Za-z_-]|$)" "$0"' "$SESSION"

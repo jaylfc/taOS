@@ -14,6 +14,7 @@
 #include "taosqt/client.h"
 #include "taosqt/session.h"
 #include "containerappsservice.h"
+#include "pluginregistry.h"
 #include "webappsservice.h"
 
 class ThemeManager;
@@ -108,6 +109,10 @@ public:
 
     // ---- catalogue
     Q_INVOKABLE void refresh();
+    /// taOS plugins: the packages this device offers (TAOS_PLUGIN_PACKAGES, else share/taos/plugin-packages)
+    /// against what this person installed. Called at start and whenever the plugins folder changes.
+    void refreshDesktopPlugins();
+    PluginRegistry *pluginRegistry() { return m_plugins.get(); }
     /// Entries of a section for a search text and a chip. "discover" returns groups, see discover().
     Q_INVOKABLE QVariantList list(const QString &section, const QString &query = {}, const QString &chip = {}) const;
     Q_INVOKABLE QVariantList chips(const QString &section) const { return m_cat.chips(section); }
@@ -194,6 +199,8 @@ private:
     void rememberGroup(const QString &group);
     QString groupDisplayName(const QString &group) const;
     void installContainerApp(const QString &id);
+    void installDesktopPlugin(const QString &id);
+    void removeDesktopPlugin(const QString &id);
     void pollProgress();
     void finishInstall(const QString &id, bool ok, const QString &text);
     QString refusal(const Taos::Error &e, const QString &verb) const;
@@ -204,6 +211,7 @@ private:
     Catalog m_cat;
     WebAppsService *m_web;
     ContainerAppsService *m_capps = nullptr;
+    std::unique_ptr<PluginRegistry> m_plugins;
     std::unique_ptr<ThemesService> m_themes;
     QHash<QString, Inst> m_inst;
     QVariantList m_groups;

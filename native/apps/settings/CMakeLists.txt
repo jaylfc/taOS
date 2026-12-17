@@ -30,9 +30,10 @@ set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h)
+include(${TAOS_SHELL_DIR}/plugins/core.cmake)   # the plugin registry and faces (shared with the Store's core)
 add_library(settings_engines STATIC ${ENGINE_SOURCES})
 target_include_directories(settings_engines PUBLIC ${TAOS_SHELL_DIR}/display/src ${TAOS_SHELL_DIR}/bar/src)
-target_link_libraries(settings_engines PUBLIC Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE taos_common taos_window_core)
+target_link_libraries(settings_engines PUBLIC Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE taos_common taos_window_core taosplugins_core)
 set_target_properties(settings_engines PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_ASCII
@@ -42,8 +43,8 @@ add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_AS
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
 
 add_library(settings_core STATIC
-  src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/displaypage.cpp
-  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp)
+  src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
+  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp)
 target_include_directories(settings_core PUBLIC src)
 target_link_libraries(settings_core PUBLIC settings_engines taos_store_core taosqt Qt6::Core Qt6::Qml Qt6::Network)
 set_target_properties(settings_core PROPERTIES POSITION_INDEPENDENT_CODE ON)

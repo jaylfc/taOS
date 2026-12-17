@@ -16,6 +16,7 @@ struct LayoutInput {
     bool magnify = false;
     int items = 0;                                 // application and minimised slots
     int separators = 0;
+    int gap = 8;                                   // floating: px between the strip and the screen edge
     QSize output = QSize(1920, 1080);              // logical size of the output
 };
 
@@ -37,7 +38,9 @@ struct Layout {
     QRect strip;                  // the strip inside the surface
     int margin = 8;               // layer-shell margin on the anchored edge (= gap)
     bool anchorTop = false, anchorBottom = false, anchorLeft = false, anchorRight = false;
-    int exclusiveZone = 0;        // 0 when auto-hiding. The compositor adds the margin: the cleared space is reserved()
+    int exclusiveZone = 0;        // 0 when auto-hiding; otherwise the strip plus the gap. The compositor adds the
+                                  // anchored margin, so the reserved area clears the gap on BOTH sides of the dock:
+                                  // windows keep the gap clear above (or beside) it, not just at the screen edge.
     int reserved() const { return exclusiveZone > 0 ? exclusiveZone + margin : 0; }
     // Surface position in the output's logical coordinates.
     QPoint surfacePos(const QSize &output) const;
@@ -50,5 +53,7 @@ struct Layout {
 namespace DockLayout {
 int iconFor(const QString &size);   // 36 / 48 / 64, unknown gives medium
 Layout compute(const LayoutInput &in);
+// dock.json "gap" (0..24, -1 unset) wins; else the session default $TAOS_DOCK_GAP (the KWin session sets 4); else 8.
+int resolveGap(int configured);
 constexpr int kTriggerPx = 2;
 }

@@ -1,0 +1,39 @@
+#!/bin/sh
+# taos-kwin-display apply: every connected output at its native resolution, highest refresh rate there, scale 1
+# (the taOS desktop runs at 100%), colour depth capped at 8 bpc (the monitor power-cycle fix). Skipped when the
+# person keeps their own layout: touch ~/.config/taos/kwin-display.manual.
+# taos-kwin-display show: what KWin reports.
+set -u
+export QT_QPA_PLATFORM=wayland
+case ${1:-apply} in
+show) exec kscreen-doctor -o ;;
+apply) ;;
+*) echo "usage: taos-kwin-display apply|show" >&2; exit 2 ;;
+esac
+[ -e "${XDG_CONFIG_HOME:-$HOME/.config}/taos/kwin-display.manual" ] && { echo "taos-kwin-display: manual layout kept"; exit 0; }
+args=$(kscreen-doctor -j 2>/dev/null | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+out = []
+for o in d.get("outputs", []):
+    if not o.get("connected"):
+        continue
+    n = o["name"]
+    modes = o.get("modes", [])
+    pref = [m for m in modes if m.get("id") in (o.get("preferredModes") or [])] or modes
+    if pref:
+        w = max(m["size"]["width"] * m["size"]["height"] for m in pref)
+        same = [m for m in modes if m["size"]["width"] * m["size"]["height"] == w]
+        best = max(same, key=lambda m: m.get("refreshRate", 0))
+        if best.get("id") != o.get("currentModeId"):
+            out.append("output.%s.mode.%s" % (n, best["id"]))
+    if abs(o.get("scale", 1) - 1) > 0.001:
+        out.append("output.%s.scale.1" % n)
+    if "maxBpc" in o and o.get("maxBpc") not in (8,):
+        out.append("output.%s.maxbpc.8" % n)
+print(" ".join(out))
+') || { echo "taos-kwin-display: cannot read the outputs from KWin" >&2; exit 1; }
+[ -z "$args" ] && { echo "taos-kwin-display: outputs already right"; exit 0; }
+echo "taos-kwin-display: kscreen-doctor $args"
+# shellcheck disable=SC2086
+kscreen-doctor $args

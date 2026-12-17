@@ -13,16 +13,19 @@
 #include "dbusutil.h"
 
 struct BtEntry {
-    QString path, name, address, icon;
+    QString path, name, address, icon, modalias;
+    QStringList uuids;
     bool hasName = false, paired = false, connected = false, trusted = false, busy = false;
     int battery = -1;   // percent, -1 when the device does not report one
     int rssi = -127;
+    bool isAudio() const;    // headphones, speakers, headsets: by BlueZ's icon or the audio UUIDs
 };
 
 class BtModel : public QAbstractListModel {
     Q_OBJECT
 public:
-    enum Roles { PathRole = Qt::UserRole + 1, NameRole, PairedRole, ConnectedRole, BatteryRole, BusyRole, RssiRole, DescriptionRole, IconRole };
+    enum Roles { PathRole = Qt::UserRole + 1, NameRole, PairedRole, ConnectedRole, BatteryRole, BusyRole, RssiRole, DescriptionRole, IconRole,
+                 AddressRole, AudioRole, UuidsRole, ModaliasRole };
     explicit BtModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_rows.size()); }
     QVariant data(const QModelIndex &i, int role) const override;
@@ -37,18 +40,20 @@ private:
     QList<BtEntry> m_rows;
 };
 
-// Paired devices (connected first, then by name) or nearby ones (by signal).
+// Paired devices (connected first, then by name), paired audio devices only (the sound menu), or
+// nearby ones (by signal).
 class BtFilterModel : public QSortFilterProxyModel {
     Q_OBJECT
 public:
-    BtFilterModel(bool paired, QObject *parent = nullptr) : QSortFilterProxyModel(parent), m_paired(paired) {
+    BtFilterModel(bool paired, QObject *parent = nullptr, bool audioOnly = false)
+        : QSortFilterProxyModel(parent), m_paired(paired), m_audio(audioOnly) {
         setDynamicSortFilter(true);
     }
 protected:
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override;
     bool lessThan(const QModelIndex &a, const QModelIndex &b) const override;
 private:
-    bool m_paired;
+    bool m_paired, m_audio;
 };
 
 // org.bluez.Agent1: BlueZ calls this when a pairing needs the user. Requests
@@ -104,10 +109,13 @@ class BluezClient : public QObject {
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(QAbstractItemModel *paired READ paired CONSTANT)
     Q_PROPERTY(QAbstractItemModel *nearby READ nearby CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *pairedAudio READ pairedAudio CONSTANT)
+    Q_PROPERTY(int pairedAudioCount READ pairedAudioCount NOTIFY countsChanged)
     Q_PROPERTY(int pairedCount READ pairedCount NOTIFY countsChanged)
     Q_PROPERTY(int nearbyCount READ nearbyCount NOTIFY countsChanged)
     Q_PROPERTY(int requestKind READ requestKind NOTIFY requestChanged)
     Q_PROPERTY(QString requestDevice READ requestDevice NOTIFY requestChanged)
+    Q_PROPERTY(QString requestPath READ requestPath NOTIFY requestChanged)  // the BlueZ object of the asking device
     Q_PROPERTY(QString requestCode READ requestCode NOTIFY requestChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
 public:
@@ -121,16 +129,24 @@ public:
     QString message() const;
     QAbstractItemModel *paired() { return &m_pairedModel; }
     QAbstractItemModel *nearby() { return &m_nearbyModel; }
+    QAbstractItemModel *pairedAudio() { return &m_audioModel; }
+    int pairedAudioCount() const { return m_audioModel.rowCount(); }
     BtModel *devices() { return &m_model; }
     int pairedCount() const { return m_pairedModel.rowCount(); }
     int nearbyCount() const { return m_nearbyModel.rowCount(); }
     int requestKind() const { return m_reqKind; }
     QString requestDevice() const { return m_reqDevice; }
+    QString requestPath() const { return m_reqPath; }
     QString requestCode() const { return m_reqCode; }
     QString errorText() const { return m_error; }
     BluezAgent *agent() { return &m_agent; }
 
+    // setActive(on) is setAgent(on) and setScan(on): the network menu and Settings want both.
     Q_INVOKABLE void setActive(bool on);
+    // Answer pairing questions (the org.bluez.Agent1 is registered) while on.
+    Q_INVOKABLE void setAgent(bool on);
+    // Look for nearby devices while on.
+    Q_INVOKABLE void setScan(bool on);
     Q_INVOKABLE void setPowered(bool on);
     Q_INVOKABLE void pair(const QString &path);
     Q_INVOKABLE void connectDevice(const QString &path);
@@ -169,12 +185,12 @@ private:
     QDBusConnection m_bus;
     QString m_service = QStringLiteral("org.bluez");
     QDBusServiceWatcher m_watcher;
-    bool m_available = false, m_powered = false, m_discovering = false, m_active = false, m_agentRegistered = false;
+    bool m_available = false, m_powered = false, m_discovering = false, m_agentWanted = false, m_scanWanted = false, m_agentRegistered = false;
     QString m_adapter;
     BtModel m_model;
-    BtFilterModel m_pairedModel{true}, m_nearbyModel{false};
+    BtFilterModel m_pairedModel{true}, m_nearbyModel{false}, m_audioModel{true, nullptr, true};
     BluezAgent m_agent;
     QString m_agentPath = QStringLiteral("/org/taos/bar/Agent");
     int m_reqKind = 0;
-    QString m_reqDevice, m_reqCode, m_error;
+    QString m_reqDevice, m_reqPath, m_reqCode, m_error;
 };

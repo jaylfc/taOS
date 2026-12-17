@@ -1,0 +1,4 @@
+# taOS defaults for Spectacle (the Print keys). Screenshots go to ~/Pictures/Screenshots (Spectacle's default).
+[General]
+useReleaseToCapture=true
+showCaptureInstructions=false

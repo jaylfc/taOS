@@ -1,0 +1,5 @@
+{"items":[
+ {"id":"tsk-aaaaaa","project_id":"prj-1","parent_task_id":null,"title":"Ready card","body":"Do it","status":"open","priority":2,"labels":["ui","claimable"],"assignee_id":null,"claimed_by":null,"claimed_at":null,"closed_at":null,"closed_by":null,"element_id":null,"created_by":"user","created_at":1760000000.5,"updated_at":1760000100.0},
+ {"id":"tsk-bbbbbb","project_id":"prj-1","parent_task_id":"tsk-aaaaaa","title":"Held card","body":"","status":"claimed","priority":0,"labels":[],"assignee_id":"alpha","claimed_by":"alpha","claimed_at":"2026-12-01T10:00:00Z","closed_at":null,"closed_by":null,"element_id":null,"created_by":"user","created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-01T10:00:00Z","strike_count":1,"latest_strike":{"id":"s1","task_id":"tsk-bbbbbb","step":"dispatch_failed","log_tail":"x","actor":"alpha","created_at":1760000000}},
+ {"id":"tsk-cccccc","project_id":"prj-1","title":"From the future","status":"frobnicated","priority":1,"labels":null}
+]}

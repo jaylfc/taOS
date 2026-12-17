@@ -92,6 +92,7 @@ FocusScope {
                 horizontalAlignment: Text.AlignHCenter
                 visible: input.text.length === 0 && !input.inputMethodComposing
                 text: pf.placeholder
+                textFormat: Text.PlainText
                 color: Theme.textSecondary
                 font: input.font
                 elide: Text.ElideRight

@@ -178,3 +178,56 @@ name = "worker-readme"
 when_changed = ["tinyagentos/worker/**"]
 require_doc = ["tinyagentos/worker/README.md"]
 hint = "a worker component was added or removed; update tinyagentos/worker/README.md (or add a Docs-Reviewed trailer explaining why not)"
+
+# The native tree (Qt/C++ shell, apps and the Rust workspace) lives on the
+# `native` branch; `dev` has no `native/` directory. The two rules below
+# therefore declare `optional_tree = "native"`: Layer A0 resolves them on a
+# checkout that has the tree (the native branch, where they fire for real)
+# and lets them stay dormant on one that does not (dev), instead of failing
+# the whole gate on a name the repo legitimately does not have. The
+# exemption is per rule and per pattern: only patterns whose leading segment
+# is the declared tree are let through, and a rule without the field is
+# never exempt (tsk-klcpil).
+#
+# A change under native/<component>/ (source, QML, CMake, Cargo) must edit
+# that component's README or the top-level native/README.md, so the native
+# tree cannot drift from its docs.
+[[rules]]
+name = "native-component"
+optional_tree = "native"
+on_modify = true
+when_changed = ["native/*/**"]
+require_doc = ["native/README.md", "native/*/README.md", "native/*/README"]
+hint = "a native component file changed; edit native/<component>/README.md or native/README.md (or add a Docs-Reviewed trailer explaining why not)"
+
+# The Cargo workspace membership and the per-crate manifests are what
+# native/README.md's crate table describes; a member added, removed or
+# bumped there must be reflected in that README.
+[[rules]]
+name = "native-workspace"
+optional_tree = "native"
+on_modify = true
+when_changed = ["native/Cargo.toml", "native/*/Cargo.toml"]
+require_doc = ["native/README.md"]
+hint = "the native Cargo workspace or a crate manifest changed; update native/README.md (or add a Docs-Reviewed trailer explaining why not)"
+
+# The Python environment contract (dependency groups, extras and the
+# requires-python floor) is documented in CONTRIBUTING.md's setup section;
+# a change there that CONTRIBUTING.md does not reflect strands contributors.
+[[rules]]
+name = "python-env-docs"
+on_modify = true
+when_changed = ["pyproject.toml"]
+require_doc = ["CONTRIBUTING.md"]
+hint = "pyproject.toml changed; update CONTRIBUTING.md if the dependency groups, extras or requires-python floor moved (or add a Docs-Reviewed trailer explaining why not)"
+
+# The in-process LLM gateway (tinyagentos/llm_gateway/) replaced the removed
+# LiteLLM proxy (#3313); its behaviour is documented in README.md and the
+# agent manual, so a gateway change without a doc edit leaves the public
+# docs describing a component that no longer exists.
+[[rules]]
+name = "llm-gateway-docs"
+on_modify = true
+when_changed = ["tinyagentos/llm_gateway/**"]
+require_doc = ["README.md", "docs/agent-manual/*.md"]
+hint = "the in-process LLM gateway changed; update README.md or docs/agent-manual/* (or add a Docs-Reviewed trailer explaining why not)"

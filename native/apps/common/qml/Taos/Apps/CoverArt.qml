@@ -27,7 +27,7 @@ Item {
         id: img
         anchors.fill: parent
         source: root.source
-        sourceSize: Qt.size(Math.max(1, root.width) * 2, Math.max(1, root.height) * 2)
+        sourceSize.width: Math.min(2400, Math.max(1, Math.ceil(root.width)) * 2)   // width only: the picture keeps its shape and is cropped to fill
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         smooth: true

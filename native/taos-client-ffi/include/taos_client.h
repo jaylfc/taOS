@@ -129,6 +129,15 @@ int taos_cancel(TaosClient *c, uint64_t id);
 int taos_set_bearer(TaosClient *c, const char *token);
 int taos_has_credentials(TaosClient *c);
 
+/* Re-point every request at another controller (Switch controller flow).
+   TAOS_ERR_ARGS for a null/malformed/non-http(s) url; the client keeps its
+   old base then. */
+int taos_set_base_url(TaosClient *c, const char *url);
+
+/* The controller base url every request goes to (no trailing slash). Free
+   with taos_string_free. */
+char *taos_base_url(TaosClient *c);
+
 /* NULL when there is no cookie session. Contains the live token. */
 char *taos_session_export(TaosClient *c);
 int taos_session_forget(TaosClient *c);

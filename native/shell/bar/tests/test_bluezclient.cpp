@@ -169,6 +169,47 @@ private slots:
         bz->emitSignal("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", {opath(HCI + "/dev_09"), QVariant(QStringList{DV})});
         QTRY_COMPARE(client->nearby()->rowCount(), 0);
     }
+    // The sound menu lists only paired audio devices; each row carries what a device matcher needs.
+    void audioDevicesAndTheirData() {
+        makeFake();
+        bz->addDevice("01", "Keyboard", true, true);
+        bz->setKind("01", "input-keyboard", {UUID_HID});
+        bz->addDevice("02", "Headphones", true, false);
+        bz->setKind("02", "audio-headphones", {UUID_A2DP_SINK});
+        bz->addDevice("03", "Earbuds", true, true, -40, 80);
+        bz->setKind("03", "audio-headset", {UUID_A2DP_SINK, UUID_HFP}, QStringLiteral("bluetooth:v004Cp2014d0B21"));
+        bz->addDevice("04", "Speaker", true, false);
+        bz->setKind("04", QString(), {UUID_A2DP_SINK});  // no icon: the UUIDs say it plays sound
+        bz->addDevice("05", "Buds", false, false, -50);
+        bz->setKind("05", "audio-headphones", {UUID_A2DP_SINK});
+        startClient();
+        QTRY_COMPARE(client->pairedAudio()->rowCount(), 3);
+        QCOMPARE(client->pairedAudioCount(), 3);
+        QCOMPARE(names(client->pairedAudio()), (QStringList{"Earbuds", "Headphones", "Speaker"}));
+        const QModelIndex buds = client->pairedAudio()->index(0, 0);
+        QVERIFY(buds.data(BtModel::AudioRole).toBool());
+        QCOMPARE(buds.data(BtModel::AddressRole).toString(), QStringLiteral("AA:BB:CC:00:00:03"));
+        QCOMPARE(buds.data(BtModel::UuidsRole).toStringList(), (QStringList{UUID_A2DP_SINK, UUID_HFP}));
+        QCOMPARE(buds.data(BtModel::ModaliasRole).toString(), QStringLiteral("bluetooth:v004Cp2014d0B21"));
+        QCOMPARE(client->paired()->rowCount(), 4);  // the network menu still shows everything paired
+    }
+    // The sound menu answers pairing questions while open, but looks for devices only when asked.
+    void agentWithoutDiscovery() {
+        makeFake();
+        startClient();
+        QTRY_VERIFY(client->switchVisible());
+        client->setAgent(true);
+        QTRY_VERIFY(bz->called(AM + ".RegisterAgent"));
+        QTest::qWait(100);
+        QVERIFY(!bz->called(AD + ".StartDiscovery"));
+        client->setScan(true);
+        QTRY_VERIFY(client->discovering());
+        client->setScan(false);
+        QTRY_VERIFY(!client->discovering());
+        QVERIFY(!bz->called(AM + ".UnregisterAgent"));
+        client->setAgent(false);
+        QTRY_VERIFY(bz->called(AM + ".UnregisterAgent"));
+    }
     void batteryUpdatesLive() {
         makeFake();
         bz->addDevice("02", "Headphones", true, true, -50, 80);

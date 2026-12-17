@@ -1,0 +1,8 @@
+#!/bin/sh
+# taOS (KWin): wake displays that stay blank after a monitor is switched off and on (Ctrl+Alt+Super+G).
+# Powers the outputs off and on again, then re-applies the taOS output settings.
+export QT_QPA_PLATFORM=wayland
+kscreen-doctor --dpms off >/dev/null 2>&1
+sleep 3
+kscreen-doctor --dpms on >/dev/null 2>&1
+exec "$(dirname "$(readlink -f "$0")")/taos-kwin-display" apply

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The container apps engine: manifest rules, the CLI with a fake incus (install, refuse, remove keeps data, listing
 // shows only your groups), launcher entry, exit codes. No real container is touched.
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
@@ -189,6 +190,15 @@ private slots:
             QVERIFY2(!QJsonDocument::fromJson(l.toUtf8()).isNull(), qPrintable(l));
         const Run again = cli({u"install"_s, u"antigravity"_s, u"--test-owner-ok"_s, u"antigravity"_s});
         QCOMPARE(again.code, 7);
+    }
+    void bootstrapInstallsFullTerminfo()
+    {
+        // Let the fake guest report no boot marker so the bootstrap package step runs.
+        const Run r = cli({u"ensure-default"_s}, {{u"FAKE_NO_BOOTSTRAP_MARKER"_s, u"1"_s}});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        const QString calls = QString::fromUtf8(readAll(fakeDir + u"/calls.log"_s));
+        QVERIFY2(calls.contains(u"apt-get install -y --no-install-recommends"_s), qPrintable(calls));
+        QVERIFY2(calls.contains(u"ncurses-term"_s), qPrintable(calls));
     }
     void wrongChecksumIsRefusedAndLeavesNothing()
     {
@@ -729,6 +739,121 @@ private slots:
         QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
         QCOMPARE(readAll(fakeDir + u"/etag.count"_s).trimmed(), QByteArray("2"));
     }
+    // ---------------------------------------------------------------- session socket devices are never deleted by a caller that cannot see them
+
+    // a session of its own: a runtime dir with a Wayland socket named display; returns the environment for `cli`
+    QMap<QString, QString> sessionAt(const QString &name, const QString &display = u"wayland-test"_s)
+    {
+        const QString rt = m_tmp.path() + u"/"_s + name;
+        QDir().mkpath(rt);
+        writeFile(rt + u"/"_s + display, "x");
+        return {{u"XDG_RUNTIME_DIR"_s, rt}, {u"WAYLAND_DISPLAY"_s, display}};
+    }
+    static QString sockHash(const QMap<QString, QString> &env)
+    {
+        const QString sock = env.value(u"XDG_RUNTIME_DIR"_s) + u"/"_s + env.value(u"WAYLAND_DISPLAY"_s);
+        return QString::fromLatin1(QCryptographicHash::hash(sock.toUtf8(), QCryptographicHash::Sha1).toHex().left(8));
+    }
+    // the group container as incus lists it, with the given proxy devices (device name -> host socket it connects to)
+    void setDevices(const QMap<QString, QString> &devs, const QString &group = u"default"_s)
+    {
+        QJsonObject d;
+        for (auto it = devs.begin(); it != devs.end(); ++it)
+            d[it.key()] = QJsonObject{{u"type"_s, u"proxy"_s}, {u"connect"_s, u"unix:"_s + it.value()}};
+        const QString j = u"[{\"name\":\"%2\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"%1\",\"user.taos.owner\":\"%3\"},\"devices\":%4}]"_s
+                              .arg(group, containerForGroup(group), QString::number(::getuid()), QString::fromUtf8(QJsonDocument(d).toJson(QJsonDocument::Compact)));
+        writeFile(fakeDir + u"/list.json"_s, j.toUtf8());
+    }
+    // the same, with the connect path kept exactly as given (a test needs a path under the container's /run)
+    void setDevicesRaw(const QMap<QString, QString> &raw, const QString &group = u"default"_s)
+    {
+        QJsonObject d;
+        for (auto it = raw.begin(); it != raw.end(); ++it)
+            d[it.key()] = QJsonObject{{u"type"_s, u"proxy"_s}, {u"connect"_s, it.value()}};
+        const QString j = u"[{\"name\":\"%2\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"%1\",\"user.taos.owner\":\"%3\"},\"devices\":%4}]"_s
+                              .arg(group, containerForGroup(group), QString::number(::getuid()), QString::fromUtf8(QJsonDocument(d).toJson(QJsonDocument::Compact)));
+        writeFile(fakeDir + u"/list.json"_s, j.toUtf8());
+    }
+    // two owned groups in one list (the second group is a second app group the person owns)
+    void setTwoGroups(const QMap<QString, QString> &devsA, const QMap<QString, QString> &devsB)
+    {
+        const auto devices = [](const QMap<QString, QString> &devs) {
+            QJsonObject d;
+            for (auto it = devs.begin(); it != devs.end(); ++it)
+                d[it.key()] = QJsonObject{{u"type"_s, u"proxy"_s}, {u"connect"_s, u"unix:"_s + it.value()}};
+            return QString::fromUtf8(QJsonDocument(d).toJson(QJsonDocument::Compact));
+        };
+        const QString owner = QString::number(::getuid());
+        const QString j = u"[{\"name\":\"user-apps\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"default\",\"user.taos.owner\":\"%1\"},\"devices\":%2},"
+                          u"{\"name\":\"appgroup-second\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"second\",\"user.taos.owner\":\"%1\"},\"devices\":%3}]"_s
+                              .arg(owner, devices(devsA), devices(devsB));
+        writeFile(fakeDir + u"/list.json"_s, j.toUtf8());
+    }
+    static QString containerForGroup(const QString &group) { return group == u"default"_s ? u"user-apps"_s : u"appgroup-"_s + group; }
+    // the host session directory every socket device listens in (the engine's kSessionDir), under a temp dir for tests
+    QString sessionDir()
+    {
+        const QString d = m_tmp.path() + u"/session-dir"_s;
+        QDir().mkpath(d);
+        return d;
+    }
+    QString sessionRecordFile(const QString &ct) { return dataDir + u"/sessions/"_s + ct + u".json"_s; }
+    void aSecondSessionNeverRemovesTheDevicesOfTheFirst()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s), b = sessionAt(u"rtB"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);   // session A adds its devices (and records who made them)
+        const QString devA = u"wl-"_s + sockHash(a);
+        QVERIFY2(callsLog().contains(u"config device add user-apps "_s + devA), qPrintable(callsLog()));
+        // A's socket lives where B cannot see it: from B it is simply not there
+        setDevices({{devA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s}});
+        QVERIFY(QFile::remove(a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s));
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, b).code, 0);
+        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable(callsLog()));
+        QVERIFY2(callsLog().contains(u"config device add user-apps wl-"_s + sockHash(b)), qPrintable(callsLog()));   // B gets its own device
+    }
+    void aDeviceWhoseSocketIsGoneIsRemovedByTheSessionThatMadeItAfterChecking()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);
+        const QString devA = u"wl-"_s + sockHash(a);
+        const QString oldSock = a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s;
+        // the same login, a new compositor: the old socket is gone from the runtime dir that made the device
+        QVERIFY(QFile::remove(oldSock));
+        const QMap<QString, QString> a2 = sessionAt(u"rtA"_s, u"wayland-new"_s);
+        setDevices({{devA, oldSock}});
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a2).code, 0);
+        QVERIFY2(callsLog().contains(u"config device remove user-apps "_s + devA), qPrintable(callsLog()));
+        QVERIFY2(QString::fromUtf8(readAll(dataDir + u"/logs/devices.log"_s)).contains(devA + u" removed: "_s), "the removal is logged with its reason");
+        // a socket that is still there is kept
+        setDevices({{u"wl-"_s + sockHash(a2), a2.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-new"_s}});
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a2).code, 0);
+        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable(callsLog()));
+    }
+    void devicesWithoutCreatorRecordsSurviveAutomaticCleanupAndOnlyAForcedPruneRemovesThem()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s);
+        setDevices({{u"wl-deadbeef"_s, m_tmp.path() + u"/gone/wayland-0"_s}, {u"pa-deadbeef"_s, m_tmp.path() + u"/gone/pulse/native"_s}});
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);
+        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable(callsLog()));
+        // a prune without --force only lists
+        const Run l = cli({u"devices"_s, u"prune"_s, u"--json"_s}, a);
+        QCOMPARE(l.code, 0);
+        QVERIFY2(l.raw.contains(u"wl-deadbeef"_s) && l.raw.contains(u"pa-deadbeef"_s), qPrintable(l.raw));
+        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable(callsLog()));
+        // --force lists, then removes, and logs
+        const Run f = cli({u"devices"_s, u"prune"_s, u"--force"_s, u"--json"_s}, a);
+        QCOMPARE(f.code, 0);
+        QVERIFY2(callsLog().contains(u"config device remove user-apps wl-deadbeef"_s) && callsLog().contains(u"config device remove user-apps pa-deadbeef"_s), qPrintable(callsLog()));
+        QVERIFY2(QString::fromUtf8(readAll(dataDir + u"/logs/devices.log"_s)).contains(u"wl-deadbeef removed: "_s), "logged");
+    }
+
     void twoLaunchesOfOneGroupDoNotEditItsDevicesAtTheSameTime()
     {
         QCOMPARE(cli({u"install"_s, u"antigravity"_s, u"--test-owner-ok"_s, u"antigravity"_s}).code, 0);
@@ -1184,6 +1309,126 @@ private slots:
         // closed again after the timeout
         QTRY_VERIFY2(callsLog().contains(u"config device remove appgroup-dev-apps fwd-51234"_s) && callsLog().contains(u"config device remove user-apps fwd-51234"_s), qPrintable(callsLog()));
     }
+    // ---------------------------------------------------------------- app groups keep their display after a reboot (tsk-maaqnm)
+
+    // At session start the health check removes a session device whose connect socket is gone (a reboot moved the
+    // runtime dir) and re-applies the live session's Wayland device, so the group never launches into a dead socket.
+    void healthRemovesADeadSocketDeviceAndReappliesTheLiveSession()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);   // session A adds its device (connect rtA/wayland-test)
+        const QString devA = u"wl-"_s + sockHash(a);
+        QVERIFY2(callsLog().contains(u"config device add user-apps "_s + devA), qPrintable(callsLog()));
+        // a reboot: A's runtime socket is gone, the stale device still sits in the container; a NEW session is up
+        QVERIFY(QFile::remove(a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s));
+        const QMap<QString, QString> a2 = sessionAt(u"rtA2"_s);   // the new session, its socket live
+        setDevices({{devA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s}});
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run h = cli({u"health"_s, u"--json"_s}, a2);
+        QVERIFY2(h.code == 0, qPrintable(h.raw + h.err));
+        QVERIFY2(callsLog().contains(u"config device remove user-apps "_s + devA), qPrintable("the dead device is removed: " + callsLog()));
+        QVERIFY2(callsLog().contains(u"config device add user-apps wl-"_s + sockHash(a2)), qPrintable("the live session's device is re-applied: " + callsLog()));
+        const QString log = QString::fromUtf8(readAll(dataDir + u"/logs/devices.log"_s));
+        QVERIFY2(log.contains(devA + u" removed: "_s), "the removal is logged with its reason");
+        QVERIFY2(log.contains(u"re-applied: "_s), "the re-apply is logged");
+        // the JSON reports the dead device as removed
+        bool sawRemoved = false;
+        for (const QJsonValue &v : h.last.value(u"devices"_s).toArray())
+            if (v.toObject().value(u"device"_s).toString() == devA && v.toObject().value(u"state"_s).toString() == u"removed"_s)
+                sawRemoved = true;
+        QVERIFY2(sawRemoved, qPrintable(h.raw));
+    }
+
+    // A reboot takes the audio device too: health re-applies the live session's pa- device for a group that holds
+    // the audio grant (the guard run() uses: the grant and a live pulse/native socket), so an audio group has sound
+    // again at session start instead of coming up display-only.
+    void healthReappliesTheLiveSessionsAudioDeviceForAGroupWithTheAudioGrant()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);   // chromium's manifest grants audio
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s);
+        writeFile(a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s, "x");   // the live session's pulse socket
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);   // session A adds its wl- and pa- devices
+        const QString devA = u"wl-"_s + sockHash(a), paA = u"pa-"_s + sockHash(a);
+        QVERIFY2(callsLog().contains(u"config device add user-apps "_s + devA), qPrintable(callsLog()));
+        QVERIFY2(callsLog().contains(u"config device add user-apps "_s + paA), qPrintable(callsLog()));
+        // a reboot: both connect sockets are gone, the stale devices still sit in the container; a NEW session is up
+        QVERIFY(QFile::remove(a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s));
+        QVERIFY(QFile::remove(a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s));
+        const QMap<QString, QString> a2 = sessionAt(u"rtA2"_s);
+        writeFile(a2.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s, "x");   // the new session's pulse socket is live
+        setDevices({{devA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s},
+                    {paA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s}});
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run h = cli({u"health"_s, u"--json"_s}, a2);
+        QVERIFY2(h.code == 0, qPrintable(h.raw + h.err));
+        QVERIFY2(callsLog().contains(u"config device remove user-apps "_s + devA), qPrintable("the dead Wayland device is removed: " + callsLog()));
+        QVERIFY2(callsLog().contains(u"config device remove user-apps "_s + paA), qPrintable("the dead audio device is removed: " + callsLog()));
+        QVERIFY2(callsLog().contains(u"config device add user-apps wl-"_s + sockHash(a2)), qPrintable("the live session's Wayland device is re-applied: " + callsLog()));
+        QVERIFY2(callsLog().contains(u"config device add user-apps pa-"_s + sockHash(a2)), qPrintable("the live session's audio device is re-applied: " + callsLog()));
+    }
+
+    // A device whose connect socket is alive is reported ok and left alone.
+    void healthLeavesAHealthyDeviceAlone()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s);
+        const QString devA = u"wl-"_s + sockHash(a);
+        setDevices({{devA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s}});   // socket is there (sessionAt made it)
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run h = cli({u"health"_s, u"--json"_s}, a);
+        QVERIFY2(h.code == 0, qPrintable(h.raw + h.err));
+        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable("a healthy device is not removed: " + callsLog()));
+        bool sawOk = false;
+        for (const QJsonValue &v : h.last.value(u"devices"_s).toArray())
+            if (v.toObject().value(u"device"_s).toString() == devA && v.toObject().value(u"state"_s).toString() == u"ok"_s)
+                sawOk = true;
+        QVERIFY2(sawOk, qPrintable(h.raw));
+    }
+
+    // Two owned groups: health must leave the second group's live device and socket untouched and must never
+    // create the host session directory (the listen path lives INSIDE each container, bind=container).
+    void healthNeverTouchesAnotherGroupsLiveDeviceOrCreatesTheHostSessionDir()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s);
+        const QString devA = u"wl-"_s + sockHash(a);
+        const QString devB = u"pa-"_s + sockHash(a);
+        // group "default" has its live wl- device; group "second" has a LIVE pa- device (its connect socket exists)
+        writeFile(a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s, "x");   // B's connect socket must be live
+        setTwoGroups({{devA, a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s}},
+                     {{devB, a.value(u"XDG_RUNTIME_DIR"_s) + u"/pulse/native"_s}});
+        // a socket file for the second group's device, in the redirected session dir (the engine's kSessionDir stand-in)
+        const QString sd = sessionDir();
+        writeFile(sd + u"/"_s + devB, "x");
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QMap<QString, QString> env = a;
+        env.insert(u"TAOS_APPGROUPS_SESSION_DIR"_s, sd);
+        const Run h = cli({u"health"_s, u"--json"_s}, env);
+        QVERIFY2(h.code == 0, qPrintable(h.raw + h.err));
+        // the second group's live pa- device is never removed
+        QVERIFY2(!callsLog().contains(u"config device remove appgroup-second "_s + devB), qPrintable("B's live device is untouched: " + callsLog()));
+        // the socket file belonging to B's device stays
+        QVERIFY2(QFileInfo::exists(sd + u"/"_s + devB), "B's live socket file is untouched");
+        // health never creates the host session directory (the real kSessionDir lives inside the containers)
+        QVERIFY2(!QFileInfo::exists(u"/var/lib/taos/session"_s), "health never creates the host session dir");
+    }
+
+    // Every proxy device the engine creates listens under the host session directory, never under the container's /run.
+    void listenPathsAreNeverUnderTheContainersRun()
+    {
+        QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
+        const QMap<QString, QString> a = sessionAt(u"rtA"_s);
+        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);
+        const QString c = callsLog();
+        QVERIFY2(QRegularExpression(u"config device add user-apps wl-\\w+ proxy .*listen=unix:/var/lib/taos/session/wl-\\w+"_s).match(c).hasMatch(), qPrintable(c));
+        QVERIFY2(!c.contains(u"listen=unix:/run/"_s), qPrintable("nothing listens under /run: " + c));
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run h = cli({u"health"_s, u"--json"_s}, a);
+        QVERIFY2(h.code == 0, qPrintable(h.raw + h.err));
+        QVERIFY2(!callsLog().contains(u"listen=unix:/run/"_s), qPrintable("health never listens under /run: " + callsLog()));
+    }
+
     void usageAndRunWithoutSession()
     {
         QCOMPARE(cli({u"bogus"_s}).code, 2);

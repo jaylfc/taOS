@@ -29,6 +29,12 @@ void MenuHost::setOpen(bool on, const QString &kind) {
     m_open = on;
     if (m_kind == QLatin1String("audio")) {
         m_audio->setMenuOpen(on);
+        // The sound menu pairs headphones only in its explicit "Pair new device" flow: the QML registers
+        // the pairing agent and looks for devices while that part is open. Closing the menu ends both.
+        if (!on) {
+            m_bt->setScan(false);
+            m_bt->setAgent(false);
+        }
     } else if (m_kind == QLatin1String("display")) {
         // Nothing to switch to live: the display controller reads when the menu asks.
     } else {

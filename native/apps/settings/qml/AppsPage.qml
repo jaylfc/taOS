@@ -103,6 +103,31 @@ PageBase {
         }
     }
 
+    // Plugins you installed (from the Store or taos-plugins): switch one off, or remove it and its data.
+    Group {
+        id: pluginsGroup
+        objectName: "settingsPlugins"
+        heading: qsTr("Plugins")
+        visible: Settings.plugins.installed.length > 0
+        Repeater {
+            model: Settings.plugins.installed
+            delegate: SRow {
+                required property var modelData
+                required property int index
+                settingId: index === 0 ? "apps.plugins" : ""
+
+                title: modelData.name
+                note: modelData.notice.length > 0 ? modelData.notice
+                      : qsTr("Version %1%2").arg(modelData.version).arg(modelData.signature === "local" ? qsTr(", not signed") : "")
+                Toggle {
+                    label: qsTr("%1 on").arg(modelData.name)
+                    checked: modelData.switchedOn && modelData.notice.length === 0
+                    onFlipped: (on) => Settings.plugins.setEnabled(modelData.id, on)
+                }
+                Btn { text: qsTr("Remove"); kind: "danger"; onClicked: Settings.plugins.remove(modelData.id) }
+            }
+        }
+    }
     Group {
         heading: qsTr("taOS apps")
         Repeater {

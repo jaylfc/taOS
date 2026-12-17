@@ -288,6 +288,36 @@ private Q_SLOTS:
         QVERIFY(!launchLog(u"dark"_s, false).contains(u"--enable-features=WebContentsForceDark"_s));
     }
 
+    void launch_pins_basic_password_store_with_env_override()
+    {
+        struct EnvGuard {
+            QByteArray prev;
+            bool had;
+            EnvGuard() : prev(qgetenv("TAOS_WEBAPP_PASSWORD_STORE")), had(qEnvironmentVariableIsSet("TAOS_WEBAPP_PASSWORD_STORE")) {}
+            ~EnvGuard() { if (had) qputenv("TAOS_WEBAPP_PASSWORD_STORE", prev); else qunsetenv("TAOS_WEBAPP_PASSWORD_STORE"); }
+        } guard;
+        auto launchArgs = [&](const char *overrideVal) -> QStringList {
+            if (!overrideVal)
+                qunsetenv("TAOS_WEBAPP_PASSWORD_STORE");
+            else
+                qputenv("TAOS_WEBAPP_PASSWORD_STORE", overrideVal);
+            Engine e(opts());
+            const QString id = e.add({u"https://b.example"_s, u"B"_s}).data[u"id"_s].toString();
+            const Result r = e.launch(id);
+            const QStringList args = r.ok ? r.data[u"arguments"_s].toVariant().toStringList() : QStringList{r.error};
+            stopBrowsers();
+            return args;
+        };
+        // Default pins basic so sign-in cookies survive without a Secret Service daemon.
+        QVERIFY(launchArgs(nullptr).contains(u"--password-store=basic"_s));
+        // Explicit backend name passes through.
+        QVERIFY(launchArgs("kwallet6").contains(u"--password-store=kwallet6"_s));
+        // "auto" lets Chromium detect a future desktop Secret Service.
+        const QStringList autoArgs = launchArgs("auto");
+        for (const QString &arg : autoArgs)
+            QVERIFY2(!arg.startsWith(u"--password-store="_s), qPrintable(arg));
+    }
+
     void launch_without_a_browser_says_so()
     {
         qputenv("TAOS_WEBAPP_BROWSER", "/nonexistent/chromium");
@@ -646,14 +676,21 @@ private Q_SLOTS:
         env.insert(u"TAOS_WEBAPP_BROWSER"_s, QString::fromUtf8(FAKE_BROWSER));
         env.insert(u"FAKE_BROWSER_STOP"_s, m_stop);
         env.insert(u"FAKE_BROWSER_LOG"_s, m_log);
-        auto run = [&](const QStringList &args, int *code = nullptr) {
+        env.insert(u"LC_ALL"_s, u"C.UTF-8"_s);   // one locale, whatever the host has (Qt prints a warning on a C locale)
+        auto run = [&](const QStringList &args, int *code = nullptr, QString *errText = nullptr) {
             QProcess p;
             p.setProcessEnvironment(env);
             p.start(QString::fromUtf8(WEBAPP_CLI), args);
-            [&] { QVERIFY(p.waitForFinished(20000)); }();
+            [&] { QVERIFY2(p.waitForFinished(60000), qPrintable(args.join(u" "_s))); }();
             if (code)
                 *code = p.exitCode();
-            return QString::fromUtf8(p.readAllStandardOutput()) + QString::fromUtf8(p.readAllStandardError());
+            const QString so = QString::fromUtf8(p.readAllStandardOutput());
+            const QString se = QString::fromUtf8(p.readAllStandardError());
+            if (errText)
+                *errText = se;
+            // the JSON is on stdout and nothing else is parsed: stderr carries Qt's own notices (a locale warning on a
+            // C-locale host). The human wording of a refusal may be on either stream, so those runs get both.
+            return args.contains(u"--json"_s) ? so : so + se;
         };
         int rc = 0;
         QCOMPARE(QJsonDocument::fromJson(run({u"list"_s, u"--json"_s}).toUtf8()).array().size(), 0);
@@ -664,9 +701,10 @@ private Q_SLOTS:
         QVERIFY(Engine::validId(id));
         QCOMPARE(added[u"source"_s].toString(), u"youtube"_s);
         QVERIFY(QFileInfo::exists(data + u"/applications/taos-webapp-"_s + id + u".desktop"_s));
-        out = run({u"add"_s, u"--url"_s, u"javascript:alert(1)"_s}, &rc);
+        QString errText;
+        out = run({u"add"_s, u"--url"_s, u"javascript:alert(1)"_s}, &rc, &errText);
         QCOMPARE(rc, 1);
-        QVERIFY(out.contains(u"https"_s));
+        QVERIFY2((out + errText).contains(u"https"_s), qPrintable(out + errText));   // the refusal is worded on stdout or stderr
         QJsonArray list = QJsonDocument::fromJson(run({u"list"_s, u"--json"_s}).toUtf8()).array();
         QCOMPARE(list.size(), 1);
         QCOMPARE(list[0].toObject()[u"name"_s].toString(), u"YouTube"_s);

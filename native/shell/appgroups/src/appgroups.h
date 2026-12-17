@@ -47,6 +47,8 @@ struct InstallOptions {
     // licence.accept, subject = the app id). Empty: the install is refused with ExitLicence. Who accepted is taken from
     // the Store's answer, never from text the caller supplies.
     QString ownerNonce;
+    // No --target was given: install into the group the manifest suggests (default_group), made if it is missing.
+    bool useSuggestedGroup = false;
 };
 
 // Shell snippets the engine runs inside a container (public so the tests can run them on a real directory).
@@ -88,12 +90,26 @@ public:
     // source) is never installed silently: --check reports exactly what was and was not verified, and the install
     // needs the person's confirmation (ownerNonce: action update.unverified, subject <app>@<version>#<sha256>).
     Result update(const QString &appId, bool checkOnly, const Progress &p = {}, const QString &ownerNonce = {});
+    // Placement (see placement.h): which CUDA card an app gets and an optional memory cap for its group. `gpu` is a PCI
+    // address or "auto"; `memory` is "12GiB", "4096MiB" or "none"; an empty string leaves that setting as it is. The
+    // group's devices and limit are re-applied at once. `placementGet` with an empty id lists every setting and this computer's NVIDIA cards.
+    // `gpus` empty leaves the cards as they are; {"auto"} goes back to the default card.
+    Result placementSet(const QString &appId, const QStringList &gpus, const QString &memory);
+    Result placementClear(const QString &appId);
+    Result placementGet(const QString &appId);
     Result remove(const QString &appId, bool purgeData, const Progress &p = {});
     Result list(bool available);
     Result catalog();
     Result status();
+    // The session-start health check (`taos-appgroups health`): for every app group container, verify each session
+    // socket device's connect socket; remove the ones whose socket is gone and re-apply the live session's Wayland and
+    // audio devices (the audio one only when the group holds the audio grant and its pulse socket is live). Run at
+    // session start (taos-kwin-session). Never removes a device it cannot prove is dead.
+    Result health();
     // Rewrites the launcher entry and icon of every installed app (after a binary moved, or into another data home).
     Result syncLaunchers();
+    // Session socket devices whose socket the caller cannot see: listed, and removed only with force (never automatic).
+    Result devicesPrune(bool force);
     // Blocks until the app exits; the Result exit is the app's own exit code on success.
     Result run(const QString &appId, const QStringList &extraArgs);
 

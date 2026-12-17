@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- AirPods plugin icon for taOS: two earbuds with stems, drawn for taOS from plain shapes (AGPL-3.0-or-later). -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4256"/>
+      <stop offset="1" stop-color="#242a38"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <g fill="none" stroke="#f4f6fb" stroke-width="14" stroke-linecap="round">
+    <circle cx="92" cy="96" r="30"/>
+    <line x1="112" y1="118" x2="112" y2="190"/>
+    <circle cx="164" cy="96" r="30"/>
+    <line x1="144" y1="118" x2="144" y2="190"/>
+  </g>
+</svg>

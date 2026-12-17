@@ -210,6 +210,22 @@ QVariantMap normalizeWebappEntry(const QJsonObject &o)
     return e;
 }
 
+namespace {
+// A manifest's default_group as the engine's manifest check accepts it (native/shell/appgroups/src/manifest.cpp):
+// a group name that is not "default" and a display name of 1 to 40 characters with no control characters. Anything
+// else is left out, so the picker never offers a group the install would refuse.
+QVariantMap suggestedGroup(const QJsonValue &v)
+{
+    const QJsonObject dg = v.toObject();
+    const QString name = dg.value(u"name"_s).toString();
+    const QString display = dg.value(u"display_name"_s).toString().trimmed();
+    static const QRegularExpression nameRe(u"^[a-z][a-z0-9-]{1,30}$"_s), control(u"[\\x00-\\x1f\\x7f]"_s);
+    if (!nameRe.match(name).hasMatch() || name == u"default"_s || display.isEmpty() || display.size() > 40 || display.contains(control))
+        return {};
+    return {{u"name"_s, name}, {u"display_name"_s, display}};
+}
+} // namespace
+
 QVariantMap normalizeContainerAppEntry(const QJsonObject &o)
 {
     QJsonObject s = o;
@@ -229,8 +245,57 @@ QVariantMap normalizeContainerAppEntry(const QJsonObject &o)
     if (!e.value(u"version"_s).toString().isEmpty() && !e.value(u"version"_s).toString().at(0).isDigit())
         e[u"version"_s] = QString();
     e[u"windowAppId"_s] = o.value(u"window_app_id"_s).toString();
+    // the group this app suggests ({name, display_name}); the install picker offers it, and the engine makes it on first use
+    e[u"defaultGroup"_s] = suggestedGroup(o.value(u"default_group"_s));
     e[u"grants"_s] = o.value(u"grants"_s).toVariant();
     e[u"runtimeText"_s] = QObject::tr("Runs in an app group, apart from your files");
+    return e;
+}
+
+QVariantMap normalizeDesktopPluginEntry(const QJsonObject &o)
+{
+    QJsonObject s;
+    s[u"id"_s] = o.value(u"id"_s);
+    s[u"type"_s] = u"plugin"_s;
+    s[u"name"_s] = o.value(u"name"_s);
+    s[u"version"_s] = o.value(u"version"_s);
+    s[u"description"_s] = o.value(u"description"_s);
+    s[u"license"_s] = o.value(u"license"_s);
+    s[u"category"_s] = u"Devices"_s;
+    if (!o.value(u"icon"_s).toString().isEmpty() && !o.value(u"package"_s).toString().isEmpty())
+        s[u"icon"_s] = QUrl::fromLocalFile(o.value(u"package"_s).toString() + u'/' + o.value(u"icon"_s).toString()).toString();
+    s[u"installed"_s] = o.value(u"installed"_s);
+    QVariantMap e = normalizeServerEntry(s);
+    e[u"kind"_s] = u"desktopplugin"_s;
+    e[u"section"_s] = u"plugins"_s;
+    e[u"source"_s] = u"builtin"_s;
+    e[u"publisher"_s] = o.value(u"author"_s).toString();
+    e[u"tagline"_s] = QObject::tr("A taOS plugin, installed for you only");
+    e[u"runtimeText"_s] = QObject::tr("Installed for you only, beside taOS (never inside it). Switch it off or remove it in Settings > Apps.");
+    e[u"package"_s] = o.value(u"package"_s).toString();
+    e[u"notice"_s] = o.value(u"notice"_s).toString();
+    // What it adds to, in words, and what it asks for (shown before Get and on the page).
+    QVariantList points;
+    for (const QJsonValue &p : o.value(u"extends"_s).toArray()) {
+        const QString id = p.toString();
+        points << QVariantMap{{u"id"_s, id},
+                              {u"label"_s, id == u"audio.device"_s ? QObject::tr("The sound menu: a section under the matching Bluetooth device")
+                                         : id == u"settings.panel"_s ? QObject::tr("Settings: its own panel")
+                                         : QObject::tr("%1 (not drawn by this taOS)").arg(id)}};
+    }
+    e[u"extensionPoints"_s] = points;
+    QVariantList grants;
+    for (const QJsonValue &g : o.value(u"grants"_s).toArray()) {
+        const QJsonObject go = g.toObject();
+        const QString id = go.value(u"id"_s).toString();
+        const QString label = id == u"bluetooth.device"_s ? QObject::tr("Bluetooth devices") : id == u"media.control"_s ? QObject::tr("Play and pause media")
+                            : id == u"audio.state"_s ? QObject::tr("Which sound output is in use") : id == u"notifications"_s ? QObject::tr("Notifications") : id;
+        grants << QVariantMap{{u"id"_s, id}, {u"label"_s, label}, {u"why"_s, go.value(u"why"_s).toString()}};
+    }
+    e[u"grants"_s] = grants;
+    // Nothing is verified yet: never "signed". A package from the system folder is one that comes with taOS.
+    e[u"signatureText"_s] = o.value(u"firstParty"_s).toBool() ? QObject::tr("Comes with taOS. Not signed: plugin signing comes later.")
+                                                              : QObject::tr("Not signed. Only plugins that come with taOS can be installed for now.");
     return e;
 }
 
@@ -320,6 +385,12 @@ void Catalog::setContainerApps(const QJsonArray &apps)
     rebuild();
 }
 
+void Catalog::setDesktopPlugins(const QJsonArray &plugins)
+{
+    m_plugArr = plugins;
+    rebuild();
+}
+
 void Catalog::setProfile(const QString &profileId)
 {
     m_profile = profileId;
@@ -400,6 +471,8 @@ void Catalog::rebuild()
         add(normalizeWebappEntry(v.toObject()));
     for (const QJsonValue &v : std::as_const(m_capArr))
         add(normalizeContainerAppEntry(v.toObject()));
+    for (const QJsonValue &v : std::as_const(m_plugArr))
+        add(normalizeDesktopPluginEntry(v.toObject()));
     for (QVariantMap &e : m_entries) {
         const QString id = e.value(u"id"_s).toString();
         const QString kind = e.value(u"kind"_s).toString();

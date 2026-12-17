@@ -19,6 +19,7 @@ Item {
                 required property var model
                 readonly property int index: model.index
                 appId: model.appId; name: model.name; icon: model.icon; hasIcon: model.hasIcon; group: model.group
+                locationLabel: model.locationLabel; locationKind: model.locationKind
                 width: rr.width / rr.columns
                 height: rr.height
                 iconSize: Style.space(32)

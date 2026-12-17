@@ -79,6 +79,7 @@ QtObject {
     readonly property int space4: 16
     readonly property int space5: 24
     readonly property int space6: 32
+    readonly property int contentMax: 2400   // the widest a page's content column grows; wider windows centre it
     readonly property int gap: 8
     readonly property int pad: 16
     readonly property int radiusCard: 14
@@ -89,5 +90,6 @@ QtObject {
     readonly property int fast: reduceMotion ? 0 : 120
     readonly property int base: reduceMotion ? 0 : 200
     readonly property int slow: reduceMotion ? 0 : 320
+    readonly property int pulse: reduceMotion ? 0 : 1100
     readonly property int ease: Easing.OutCubic
 }

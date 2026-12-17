@@ -8,6 +8,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
+
+#include "applaunch.h"
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
@@ -200,7 +202,7 @@ bool AppsOverview::openNative(const QString &appId)
     const QStringList args = cmd.mid(1);
     if (m_launcher)
         return m_launcher(program, args);
-    return QProcess::startDetached(program, args);
+    return taos::launchApp(program, args);
 }
 
 bool AppsOverview::openInStore(const QString &appId)
@@ -208,7 +210,7 @@ bool AppsOverview::openInStore(const QString &appId)
     const QStringList args = {u"--app"_s, appId};
     if (m_launcher)
         return m_launcher(u"taos-store"_s, args);
-    return QProcess::startDetached(u"taos-store"_s, args);
+    return taos::launchApp(u"taos-store"_s, args);
 }
 
 bool AppsOverview::openStore(const QString &section)
@@ -216,7 +218,7 @@ bool AppsOverview::openStore(const QString &section)
     const QStringList args = {u"--section"_s, section};
     if (m_launcher)
         return m_launcher(u"taos-store"_s, args);
-    return QProcess::startDetached(u"taos-store"_s, args);
+    return taos::launchApp(u"taos-store"_s, args);
 }
 
 } // namespace Taos::Store

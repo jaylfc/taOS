@@ -5,19 +5,38 @@
 # /usr/lib/taos/desktop-session/greeter-native and point greetd's
 # [default_session] command at it (see README.md, "Putting it live").
 #
+# The session it starts after sign-in is the taOS desktop on KWin (taos-kwin-session). The package
+# taos-desktop-session installs this file; when the native greeter binary is not installed (a fresh
+# install has none) it starts the package's own gtkgreet login instead, so the login is never dead.
+#
 # Environment (all optional):
+#   TAOS_KWIN_SESSION    the session command                       (default /opt/taos/kwin/bin/taos-kwin-session)
+#   TAOS_FALLBACK_GREETER the gtkgreet login                       (default /usr/lib/taos/desktop-session/greeter)
 #   TAOS_QT_PREFIX       Qt runtime staged by stage-qt-runtime.sh  (default /opt/taos/qt)
 #   TAOS_GREETER_BIN     the binary                                (default /opt/taos/greeter/bin/taos-greeter)
 #   TAOS_DISPLAY_NODE    the display GPU's DRM node                (default /dev/dri/taos-display)
 #   TAOS_GREETER_SOFTWARE=1   software rendering (no GPU needed; for a machine whose GL does not work)
-#   /etc/taos/greeter.env     sourced when present: extra variables for the greeter
+#   TAOS_GREETER_ENV     the env file (default /etc/taos/greeter.env)
+#   /etc/taos/greeter.env     sourced FIRST when present: extra variables for the greeter
 set -u
+# greeter.env first: it may set any variable below, so its values win over the defaults
+envfile=${TAOS_GREETER_ENV:-/etc/taos/greeter.env}
+[ -r "$envfile" ] && . "$envfile"
 prefix=${TAOS_QT_PREFIX:-/opt/taos/qt}
 bin=${TAOS_GREETER_BIN:-/opt/taos/greeter/bin/taos-greeter}
 node=${TAOS_DISPLAY_NODE:-/dev/dri/taos-display}
 
-[ -x "$bin" ] || { echo "taos greeter: $bin is missing" >&2; exit 1; }
-[ -r /etc/taos/greeter.env ] && . /etc/taos/greeter.env
+if [ ! -x "$bin" ]; then
+    fallback=${TAOS_FALLBACK_GREETER:-/usr/lib/taos/desktop-session/greeter}
+    if [ -x "$fallback" ]; then
+        echo "taos greeter: $bin is missing; starting $fallback" >&2
+        exec "$fallback" "$@"
+    fi
+    echo "taos greeter: $bin is missing" >&2
+    exit 1
+fi
+# After sign-in the session is the KWin desktop.
+kwin_session=${TAOS_KWIN_SESSION:-/opt/taos/kwin/bin/taos-kwin-session}
 
 # The Qt runtime is private to taOS: nothing from the system or a home directory.
 LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -50,6 +69,6 @@ printf '\033[?25l\033[2J\033[3J\033[H' 2>/dev/null || true
 # between the login screen and the desktop.
 if command -v systemd-cat >/dev/null 2>&1 && systemd-cat -t taos-greeter true >/dev/null 2>&1; then
     # -s lets Ctrl+Alt+Fn switch to the text consoles; -d no client-side decorations.
-    exec systemd-cat -t taos-greeter cage -s -d -- "$bin" "$@"
+    exec systemd-cat -t taos-greeter cage -s -d -- "$bin" --session-cmd "$kwin_session" "$@"
 fi
-exec cage -s -d -- "$bin" "$@" >/dev/null 2>&1
+exec cage -s -d -- "$bin" --session-cmd "$kwin_session" "$@" >/dev/null 2>&1

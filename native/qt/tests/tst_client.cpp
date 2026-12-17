@@ -252,6 +252,55 @@ private Q_SLOTS:
         th.quit();
         th.wait();
     }
+
+    // tsk-edrlfa: the Switch controller flow re-points the client live.
+    void baseUrlIsReportedAndRepointed()
+    {
+        Client c(fastOptions(fake.url()));
+        QCOMPARE(c.baseUrl(), fake.url().toString());
+        QVERIFY(signIn(c).ok());
+        QVERIFY(c.hasCredentials());
+
+        // Re-point at the same controller's URL object: a no-op re-point keeps
+        // the session and the next request still works.
+        QString err;
+        QVERIFY2(c.setBaseUrl(fake.url().toString(), &err), qPrintable(err));
+        QCOMPARE(c.baseUrl(), fake.url().toString());
+        QVERIFY(c.hasCredentials());
+        QVERIFY(waitFor(c.call(u"auth.me"_s)).ok());
+    }
+
+    void setBaseUrlRefusesInvalidUrlsAndKeepsTheSession()
+    {
+        Client c(fastOptions(fake.url()));
+        QVERIFY(signIn(c).ok());
+        const QString old = c.baseUrl();
+        QString err;
+        QVERIFY(!c.setBaseUrl(u"not a url"_s, &err));
+        QVERIFY(!err.isEmpty());
+        QCOMPARE(c.baseUrl(), old); // refused: untouched
+        QVERIFY(!c.setBaseUrl(u"ftp://host"_s, &err));
+        QCOMPARE(c.baseUrl(), old);
+        QVERIFY(c.hasCredentials()); // the session survives a refused switch
+        QVERIFY(waitFor(c.call(u"auth.me"_s)).ok());
+    }
+
+    void setBaseUrlCancelsInFlightRequests()
+    {
+        Client c(fastOptions(fake.url()));
+        QVERIFY(signIn(c).ok());
+        // Hold the controller so a request is in flight, then switch under it.
+        fake.config({{u"delay_path"_s, u"/api/notifications"_s}, {u"delay_ms"_s, 1500}});
+        auto *r = c.call(u"notifications.list"_s);
+        QVERIFY(!r->isFinished()); // genuinely in flight
+        QString err;
+        QVERIFY(c.setBaseUrl(fake.url().toString(), &err));
+        // The switch finishes the in-flight request as cancelled, synchronously.
+        QVERIFY(r->isFinished());
+        const Result res = r->result();
+        QVERIFY(!res.ok());
+        QCOMPARE(res.error.kind(), Error::Cancelled);
+    }
 };
 
 QTEST_MAIN(TstClient)

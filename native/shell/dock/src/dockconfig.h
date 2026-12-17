@@ -20,9 +20,11 @@ struct DockConfig {
     QStringList pinned;
     bool pinnedSet = false;
     QString outputs = QStringLiteral("primary");
+    int gap = -1;               // px between the strip and the screen edge (0..24); -1: the session default
     bool operator==(const DockConfig &o) const {
         return position == o.position && attached == o.attached && autohide == o.autohide && size == o.size
-            && magnify == o.magnify && hideInTiling == o.hideInTiling && pinned == o.pinned && pinnedSet == o.pinnedSet && outputs == o.outputs;
+            && magnify == o.magnify && hideInTiling == o.hideInTiling && pinned == o.pinned && pinnedSet == o.pinnedSet && outputs == o.outputs
+            && gap == o.gap;
     }
     bool operator!=(const DockConfig &o) const { return !(*this == o); }
 };
@@ -63,6 +65,7 @@ public:
     bool autohide() const { return m_c.autohide; }
     QString size() const { return m_c.size; }
     bool magnify() const { return m_c.magnify; }
+    int gap() const { return m_c.gap; }
     bool hideInTiling() const { return m_c.hideInTiling; }
     QString outputs() const { return m_c.outputs; }
 

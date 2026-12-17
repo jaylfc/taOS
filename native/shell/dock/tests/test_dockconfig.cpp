@@ -24,6 +24,23 @@ private slots:
         // atomic: no temp file is left beside it
         QCOMPARE(QDir(QFileInfo(p).absolutePath()).entryList(QDir::Files).size(), 1);
     }
+    void gapSettingRoundTripsAndValidates() {
+        QTemporaryDir d;
+        const QString p = d.path() + QStringLiteral("/dock.json");
+        DockConfig c;
+        QCOMPARE(c.gap, -1);                       // unset: the session default applies
+        QVERIFY(DockConfigFile::setKey(&c, QStringLiteral("gap"), QStringLiteral("4")));
+        QCOMPARE(c.gap, 4);
+        QCOMPARE(DockConfigFile::getKey(c, QStringLiteral("gap")), QStringLiteral("4"));
+        QVERIFY(DockConfigFile::write(p, c));
+        DockConfig r;
+        QVERIFY(DockConfigFile::read(p, &r));
+        QCOMPARE(r.gap, 4);
+        QVERIFY(!DockConfigFile::setKey(&c, QStringLiteral("gap"), QStringLiteral("25")));
+        QVERIFY(!DockConfigFile::setKey(&c, QStringLiteral("gap"), QStringLiteral("wide")));
+        QVERIFY(DockConfigFile::setKey(&c, QStringLiteral("gap"), QStringLiteral("default")));
+        QCOMPARE(c.gap, -1);
+    }
     void defaultsAndSanitising() {
         QTemporaryDir d;
         const QString p = d.path() + QStringLiteral("/dock.json");

@@ -69,6 +69,7 @@ Item {
         Text {
             width: parent.width
             text: row.title
+            textFormat: Text.PlainText  // network and device names are chosen by others
             elide: Text.ElideRight
             color: Theme.text
             font.family: row.fontFamily
@@ -80,6 +81,7 @@ Item {
             visible: row.subtitle.length > 0
             width: parent.width
             text: row.subtitle
+            textFormat: Text.PlainText
             elide: Text.ElideRight
             color: Theme.textSecondary
             font.family: row.fontFamily

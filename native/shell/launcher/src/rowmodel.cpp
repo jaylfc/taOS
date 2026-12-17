@@ -32,7 +32,7 @@ QString RowModel::iconUrl(const QString &icon) {
 QHash<int, QByteArray> RowModel::roleNames() const {
     return { {SectionRole, "section"}, {FirstInSectionRole, "firstInSection"}, {TitleRole, "title"}, {SubtitleRole, "subtitle"},
              {IconRole, "icon"}, {HasIconRole, "hasIcon"}, {KindRole, "kind"}, {HintRole, "hint"}, {IdRole, "rid"},
-             {AccessibleRole, "accessibleText"}, {TopHitRole, "topHit"} };
+             {AccessibleRole, "accessibleText"}, {TopHitRole, "topHit"}, {LocationLabelRole, "locationLabel"}, {LocationKindRole, "locationKind"} };
 }
 
 QVariant RowModel::data(const QModelIndex &i, int role) const {
@@ -49,6 +49,8 @@ QVariant RowModel::data(const QModelIndex &i, int role) const {
     case HintRole: return r.r.actions.isEmpty() ? QString() : r.r.actions.first().shownHint();
     case IdRole: return r.r.id;
     case TopHitRole: return r.section == QLatin1String("Top hit");
+    case LocationLabelRole: return r.r.locationLabel;
+    case LocationKindRole: return r.r.locationKind;
     case AccessibleRole: return QStringLiteral("%1, %2, %3 of %4").arg(r.r.title, kindLabel(r.r.kind)).arg(i.row() + 1).arg(m_rows.size());
     }
     return {};

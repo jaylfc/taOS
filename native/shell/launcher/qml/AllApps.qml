@@ -67,6 +67,8 @@ Item {
             required property string group
             required property string section
             required property bool firstInSection
+            required property string locationLabel
+            required property string locationKind
             width: ListView.view.width
             SectionLabel {
                 visible: dl.firstInSection
@@ -79,6 +81,7 @@ Item {
             AppRow {
                 width: parent.width
                 appId: dl.appId; name: dl.name; icon: dl.icon; hasIcon: dl.hasIcon; group: aa.showGroup ? dl.group : ""
+                locationLabel: dl.locationLabel; locationKind: dl.locationKind
                 plain: aa.plain
                 selected: Launcher.menu.zone === "all" && Launcher.menu.index === dl.index
                 onActivated: Launcher.menu.activate("all", dl.index)

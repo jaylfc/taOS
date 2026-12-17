@@ -27,7 +27,7 @@ private slots:
     void openMenu(qreal x, qreal y, int row);
     void closeMenu();
     void openSettings();
-    void showTip(const QString &text, qreal x, qreal y);
+    void showTip(const QString &text, qreal x, qreal y, const QString &detail);
     void hideTip();
 private:
     void openOverlay(const QString &qml, const QPointF &anchorInSurface);

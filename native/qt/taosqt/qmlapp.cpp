@@ -22,8 +22,26 @@ using namespace Qt::StringLiterals;
 
 namespace Taos {
 
+bool applyPhoneChrome(QObject *root)
+{
+    // exactly "1": an explicit opt-in, never guessed from the screen size or the desktop's name
+    if (!root || qgetenv("TAOS_PHONE_CHROME") != QByteArrayLiteral("1"))
+        return false;
+    const QMetaObject *mo = root->metaObject();
+    if (mo->indexOfProperty("titleBar") < 0)
+        return false; // not a TaosWindow: leave it alone rather than add a dynamic property
+    if (!root->setProperty("titleBar", false))
+        return false;
+    // TaosWindow drops FramelessWindowHint when its own title bar is off, so a compositor would draw one
+    // of its own. A phone shows no window chrome at all: keep the window frameless.
+    if (auto *w = qobject_cast<QWindow *>(root))
+        w->setFlags(w->flags() | Qt::FramelessWindowHint);
+    return true;
+}
+
 int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml)
 {
+    App::dropInheritedShellIntegration(); // before the application reads it
     QGuiApplication app(argc, argv);
     App::configure(info);
     SingleInstance single(info.appId);
@@ -62,6 +80,7 @@ int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml)
     engine.load(mainQml);
     if (engine.rootObjects().isEmpty())
         return 1;
+    applyPhoneChrome(engine.rootObjects().value(0)); // before the event loop: no frame shows the title bar
     QObject::connect(&single, &SingleInstance::activationRequested, &engine, [&engine, &context](const QStringList &args) {
         context.announceActivation(args);
         if (auto *w = qobject_cast<QWindow *>(engine.rootObjects().value(0))) {
@@ -83,6 +102,11 @@ int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml)
                 w->resize(sz[0].toInt(), sz[1].toInt());
         QTimer::singleShot(delay, &app, [&engine, &app] {
             auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            if (w) {   // the offscreen pointer sits at 0,0 over the close button: a capture never shows its tooltip
+                QEvent leave(QEvent::Leave);
+                QCoreApplication::sendEvent(w, &leave);
+                QCoreApplication::processEvents();
+            }
             const bool ok = w && w->grabWindow().save(qEnvironmentVariable("TAOS_SCREENSHOT"));
             app.exit(ok ? 0 : 3);
         });

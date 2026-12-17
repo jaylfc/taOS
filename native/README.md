@@ -1,13 +1,16 @@
 # taOS native client
 
-A Cargo workspace for the native (Rust) side of taOS. For now it holds one
-crate.
+A Cargo workspace for the native (Rust) side of taOS. It holds seven crates.
 
 | Crate | What it is |
 |---|---|
 | `taos-client` | The shared, GUI-toolkit-independent client for the Python controller: REST, SSE, session sign-in. Every native app and the native shell use it. |
-| `taos-stream` | The desktop streaming engine: a phone-sized virtual output as H.264 plus Opus over WebRTC, paired with taos-input's device keys, always restored. See [`stream/README.md`](stream/README.md). Built with `--features media` (needs the GStreamer development packages). |
-| `taos-client-ffi` | A small C ABI over `taos-client` (header `taos-client-ffi/include/taos_client.h`) for the Qt layer. |
+| `taos-client-ffi` | A small C ABI over `taos-client` (header `taos-client-ffi/include/taos_client.h`) for the Qt layer. Its Tokio runtime uses one worker thread per process. |
+| `input` | The input engine: a phone on the home network becomes the desktop's trackpad and keyboard. See [`input/README.md`](input/README.md). |
+| `cast` | Casts the desktop to a TV (AirPlay through tvpipe) and always puts the monitor back. See [`cast/README.md`](cast/README.md). |
+| `stream` | The desktop streaming engine: a phone-sized virtual output as H.264 plus Opus over WebRTC, paired with input's device keys, always restored. See [`stream/README.md`](stream/README.md). Built with `--features media` (needs the GStreamer development packages). |
+| `mesh` | The mesh radio engine: Meshtastic and MeshCore drivers, radio identities, grants, local API and CLI. |
+| `firmware` | Firmware library and guarded flasher for the mesh boards. See [`firmware/README.md`](firmware/README.md). |
 
 The Qt (QML + C++) layer on top is in [`qt/`](qt/README.md); the fake controller
 the tests use is `testing/fake_controller.py`.
@@ -191,3 +194,124 @@ Deliberately outside the typed API: the many other routes in the surface doc,
 the notification source-to-app routing table (app logic), the project and
 agent-workspace trash routes beyond what delete needs (they are included
 because delete lands there), and WebSocket chat.
+
+## The relocatable runtime (relative RUNPATH, patchelf)
+
+`native/install-desktop.sh` (and `install-apps.sh --runpath`) rewrite every installed ELF's RUNPATH to paths
+relative to itself (`$ORIGIN/...`), so the bundle unpacked anywhere (the netinst first boot unpacks it into `/`)
+resolves its libraries without a build directory or a person's home. The rewrite goes through
+`native/set-runpath.cmake`. `file(RPATH_SET)` can only replace a RUNPATH entry with one of equal or shorter length;
+when the relative runpath is LONGER than the entry the file was built with (the web-apps engine links only a static
+core, so its built RUNPATH is short), the script falls back to `patchelf --set-rpath`, which writes any length. So
+`patchelf` must be installed wherever the bundle or the install scripts run (the CI `native-bundle`, `apps` and
+`kwin-component` jobs install it); without it the script fails loudly rather than leaving a file pointing into a build
+directory.
+
+## taOS Setup (the first-run wizard)
+
+`native/apps/setup/` is the taOS Setup app: the first-run wizard a person (or an
+agent on their behalf) runs once to decide what the machine is. It is a pure QML
+app over the controller's `/api/setup/first-run/...` routes
+(`tinyagentos/routes/first_run.py`); it keeps no state of its own. Five pages:
+a branded welcome (the taOS mark and one line of what taOS is), role (a new
+controller, or a join), connect (the peer URL; a join shows the pairing code and
+waits, then an approved success state with a Continue), account (the owner), and
+done. The two role cards carry drawn marks (`NewTaosMark`, `JoinMark`), one
+button style is used everywhere (`Btn`, primary and secondary kinds), and the
+step bar marks completed steps with a check and the current step. The window is
+responsive: a step rail on desktop, a step row on phone width. The desktop entry
+is `my.taos.setup.desktop`; the binary is `taos-setup`. First boot leaves the
+controller disabled until setup decides (see `distro/iso/taos-firstboot.sh`), so
+the wizard is the only way the controller starts on a fresh machine.
+
+Join pairing (item 4, manual PIN): joining is a real round-trip, not just an
+address. The wizard requires a machine name (the worker identity), POSTs
+`/api/setup/first-run/join`, and shows the pairing code the machine generated;
+the controller owner enters that code and the machine's address in taOS >
+Cluster > Add worker (the manual pairing route, `POST /api/cluster/pairing/
+manual`). The wizard polls `/api/setup/first-run/join/status`, which claims the
+signing key once the owner approves, persists it to the worker state dir, and
+registers the machine as a worker (`POST /api/cluster/workers`, HMAC). A
+restart resumes the pending pairing: `/api/setup/first-run` reports it and the
+wizard returns to the join page. `taos-setup --tui` walks the same steps.
+
+### taOStask (`native/apps/taostask`, `taos-task`, `my.taos.task`)
+
+Native live monitor and controller for graphics card work, queues, priorities,
+placement, and queue settings. Driven by a pure QtCore reducer (`TaskLogic`)
+and `TaskEngine` over `/api/gpu/devices`, `/api/gpu/jobs`, `/api/gpu/stream`
+(SSE, active only while the window is visible, with automatic fallback to
+`/api/gpu/queue` and `/api/gpu/queue/events` when the stream endpoint is absent),
+`/api/gpu/placement`, and `/api/gpu/queue/config`. All lanes, engines, labels,
+and defaults come strictly from the controller API. The shared
+`PlacementEditor` lives in `Taos.Apps 1.0` (`native/apps/common/qml/Taos/Apps/PlacementEditor.qml`)
+for reuse across apps. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
+to replay bundled sample scenarios without a controller.
+
+### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
+
+The Members button (a people icon on a phone) opens the project's members and open agent invites. Rows show
+each member's name, `@handle`, kind and registry status (`GET /api/projects/{id}/members` joined with
+`GET /api/agents/registry`; a member the registry does not know shows "Status unknown"). "Invite an agent" mints
+through `POST /api/projects/{id}/invites` with `{scopes, approval_mode, kind, ttl_secs}` (kind `agent` or
+`cloud_agent`; the scopes are the web dialog's defaults: `project_tasks`, `canvas_read`, `canvas_write`,
+`files_read`) and shows the link (`<active controller>/i/{invite_id}`), the PIN and a message for the agent, each
+with Copy, once: Done, closing the panel or switching project drops the PIN. The name for the agent is not a mint
+field; it goes into the message, for the agent to send as `label` when it redeems. Open invites are revoked with
+`DELETE /api/projects/{id}/invites/{invite_id}`; removing a member asks first and calls
+`DELETE /api/projects/{id}/members/{member_id}`. Only the owner and admins see members or may invite (the
+controller's `require_owner_or_admin`). `taos-projects --project <id> --members` opens the panel, `--invite` opens
+it on the form. Logic is in `src/membersengine.*`; the shared `CopyField` is in `Taos.Apps`.
+
+### Settings > Graphics & memory (`native/apps/settings`, section `gpu`)
+
+Per app, engine, model and app in an app group: which graphics cards it may use (Any card, the default, or the
+cards chosen) and a memory limit under Advanced. Cards, names and live memory use come from `/api/gpu/devices` (and
+the `/api/gpu/stream` `devices` frames while the page shows); stored choices from `/api/gpu/placement`. A change is
+applied with `PUT`/`DELETE /api/gpu/placement/{kind}/{id}`. Apps in this computer's app groups are listed from
+`taos-appgroups groups|list|placement get --json` and set per app with `taos-appgroups placement set <app-id>
+[--gpu auto | --gpu <pci> ...] --memory none|<n>MiB --json` (reset: `placement clear <app-id> --json`); see
+`native/shell/appgroups/README.md`. The controller names a card by uuid and the CLI takes a PCI address: they are
+matched through the `cards` list `placement get --json` returns (uuid from this computer's NVIDIA driver). The
+card list itself is the controller's, which is right only when the controller is this computer; a card this
+computer cannot hand to an app shows "Not available to apps on this computer" and is never guessed. "Any card" for
+such an app is the CLI's automatic card (the one with the most graphics memory), and its memory limit is its app
+group's (a group holds the largest limit of its apps). An app without the `gpu-compute` grant gets the memory limit
+only. The page asks first, says what the change does, and never restarts anything (it passes on the CLI's
+`restart_needed`). A memory limit is offered for models and apps in app groups only (the controller applies a
+model's cap; an engine's or app's is not applied yet). Graphics memory budget and Combine memory are shown but not
+switchable yet. Deep link: `taos-settings --subject <kind>:<id>` (kinds `app`, `engine`, `model`, `groupapp`
+for one app in an app group, and `appgroup:<group>`, which opens the group's app when it has one and otherwise lists
+its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpuplacement.*` and
+`src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
+taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
+
+## Sign-in on a paired worker node (pair once, signed in everywhere)
+
+`taos-session sso` asks the local sign-in socket (`/run/taos-sso/desktop-sso.sock`) for this Linux account's
+session. On a desktop or phone with no local controller the socket is served by the worker's node sign-in
+service (`tinyagentos/worker/node_signin.py`), and its answer names the hub the session belongs to
+(`base_url`); that URL is stored in the session file, so every app restoring it talks to the hub, not to
+`TAOS_URL`. While the hub owner has not yet approved this account (`pending_approval`) no session is stored,
+`taos/sso-pending` is written, the sign-in form says the computer is waiting for approval, and the service
+keeps asking every 30 s so the person is signed in by itself once the owner approves. A final refusal
+(`approval_denied`, `approver_mismatch`, or `not_opted_in` when the person turned sign-in from this machine
+off) and an unpaired node (`unpaired`) are like no socket: nothing is stored, nothing says "waiting", the
+service exits and the sign-in form is the way in. Code: `qt/taosqt/desktopsso.*`, `qt/taosqt/desktopsession.*`; tests:
+`qt/tests/tst_sessioncli.cpp` with `testing/fake_sso.py` (modes `node`, `pending`, `unpaired`, `denied`).
+
+## Installing an update on a running desktop (order, and what to do if the screen goes black)
+
+Run on the machine, as root, from a copy of the tree and the build directories on a real disk (not a RAM `/tmp`):
+
+1. `native/install-update.sh ... --check-only`. It stages everything, loads the final layout with an EMPTY environment (every binary, library and plugin must resolve inside the layout; the greeter must start from it), validates the complete sway config with the real compositor, and installs nothing. Fix whatever it reports first.
+2. `native/install-update.sh ...` (the same options, without `--check-only`). The rollback script is written before anything changes and its path is the last line printed. Nothing is restarted.
+3. As the logged-in person: `native/restart-desktop-pieces.sh --reload` (from a terminal inside the desktop, or over ssh with `SWAYSOCK` set). It stops the pieces and starts them through the compositor (`swaymsg exec`), so they get the session's `WAYLAND_DISPLAY` and D-Bus address and not the ssh shell's. No window is closed.
+4. Only after step 3: `native/retire-interim-signin.sh --user NAME`. While the interim unit holds the sign-in the installed one is not started beside it (the session says so). The script records the unit's command, stops it, starts the installed service, and waits up to 30 s for `taos-session status` to report a session; if it does not, it stops the new service and starts the interim unit again from the recorded command. The interim copy is removed only after that check passes.
+
+If the screen goes black or a piece does not come back after an update:
+
+* From another machine over ssh, or from a text console (Ctrl+Alt+F3): `sh /opt/taos/desktop-rollback-<stamp>.sh`, then, as the logged-in person, `native/restart-desktop-pieces.sh --reload`. The backups are in `/opt/taos/backups/<stamp>/` (a tree of their own, never beside the thing they back up; a backup that was interrupted stays `<name>.part` and is ignored). The rollback copies each complete backup beside its target and swaps it in; the replaced files stay as `<name>.rolledback-<time>`. It is safe to run twice.
+* Ctrl+Alt+Super+G wakes a blanked monitor (`~/.config/taos/sway.d/90-display-wake.conf`); it is not touched by the installer.
+* The greeter loads the runtime in `/opt/taos/qt` before anyone logs in: if that directory is broken the login screen is black. Restore it with the rollback script (it restores `/opt/taos/qt` too).
+* The installer never edits files under a person's home.

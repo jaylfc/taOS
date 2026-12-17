@@ -145,9 +145,81 @@ pub fn h264_params(sdp: &str) -> Option<(String, String)> {
     Some((get("profile-level-id")?, get("packetization-mode")?))
 }
 
+/// The H.264 `level_idc` for a GStreamer caps level ("3", "3.1", "5").
+pub fn level_idc(level: &str) -> Option<u8> {
+    if level == "1b" {
+        return Some(11); // baseline profiles signal 1b as level_idc 11 plus constraint_set3
+    }
+    let (major, minor) = level.split_once('.').unwrap_or((level, "0"));
+    let (major, minor): (u8, u8) = (major.parse().ok()?, minor.parse().ok()?);
+    if !(1..=6).contains(&major) || minor > 3 {
+        return None;
+    }
+    Some(major * 10 + minor)
+}
+
+/// Refuse an offer whose H.264 level is not the one the encoder negotiated:
+/// a receiver sizes its decoder from what the offer says.
+pub fn check_offer_level(sdp: &str, encoder_level: &str) -> Result<(), String> {
+    let want = level_idc(encoder_level)
+        .ok_or_else(|| format!("the encoder reports an unknown H.264 level {encoder_level:?}"))?;
+    let (id, _) = h264_params(sdp).ok_or("the offer has no H.264 profile-level-id")?;
+    let got = id
+        .get(4..6)
+        .and_then(|h| u8::from_str_radix(h, 16).ok())
+        .filter(|_| id.len() == 6)
+        .ok_or_else(|| format!("the offer's profile-level-id {id:?} is malformed"))?;
+    if got != want {
+        return Err(format!(
+            "the offer says H.264 level_idc {got}, the encoder produces {want}"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn offer(id: &str) -> String {
+        format!(
+            "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1;profile-level-id={id}\r\n"
+        )
+    }
+
+    #[test]
+    fn level_names_map_to_level_idc() {
+        // 3 and 5 are what an Intel iGPU really produced at 390x844 and 1170x2532.
+        for (l, idc) in [
+            ("3", 30),
+            ("3.1", 31),
+            ("4", 40),
+            ("5", 50),
+            ("5.1", 51),
+            ("1b", 11),
+        ] {
+            assert_eq!(level_idc(l), Some(idc), "{l}");
+        }
+        for bad in ["", "x", "3.", "7", "3.9", "300", "-3"] {
+            assert_eq!(level_idc(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_offer_must_state_the_encoders_own_level() {
+        assert!(check_offer_level(&offer("42c01e"), "3").is_ok());
+        assert!(check_offer_level(&offer("42c032"), "5").is_ok());
+        assert!(
+            check_offer_level(&offer("42c01f"), "5").is_err(),
+            "3.1 for a level 5 stream"
+        );
+        assert!(check_offer_level(&offer("42c01f"), "3").is_err());
+        for bad in ["42c0", "42c0zz", "42c032ff", ""] {
+            assert!(check_offer_level(&offer(bad), "5").is_err(), "{bad:?}");
+        }
+        assert!(check_offer_level("v=0\r\n", "5").is_err());
+        assert!(check_offer_level(&offer("42c032"), "nonsense").is_err());
+    }
 
     #[test]
     fn client_messages_parse_and_unknown_ones_do_not() {

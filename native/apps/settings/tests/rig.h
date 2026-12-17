@@ -33,7 +33,8 @@ struct Rig {
         QDir().mkpath(root + "/run");
     }
 
-    explicit Rig(const QString &fixture = QStringLiteral("owner.json"), bool withDbus = false)
+    // busAddress: a private bus (tests and screenshots) for BlueZ and NetworkManager.
+    explicit Rig(const QString &fixture = QStringLiteral("owner.json"), bool withDbus = false, const QString &busAddress = QString())
     {
         isolateEnvironment(dir.path());
         if (!sway.load(QString(TAOS_DISPLAY_FIXTURES) + u'/' + fixture))
@@ -56,6 +57,12 @@ struct Rig {
         o.theme.themeDirs = {path("themes")};
         o.dockPath = path("config/taos/dock.json");
         o.desktopPath = path("config/taos/desktop.json");
+        o.powerPath = path("config/taos/power.json");
+        o.supplyRoot = path("power_supply");     // a laptop: the Sleep group shows battery and adapter rows
+        o.lockCommand = {QStringLiteral("true")};  // Lock now never locks the machine the tests run on
+        QDir().mkpath(path("power_supply/BAT0"));
+        QFile bat(path("power_supply/BAT0/type"));
+        if (bat.open(QIODevice::WriteOnly)) bat.write("Battery\n");
         o.sway = &sway;
         o.displayConf = path("config/taos/sway.d/20-display.conf");
         o.drmRoot = drm;
@@ -63,8 +70,10 @@ struct Rig {
         o.watch = true;
         o.watchOutputs = false;
         o.audioBackend = &audio;
-        o.dbusAddress = QStringLiteral("unix:path=/nonexistent/taos-test-bus");
-        o.useDbus = false;
+        o.dbusAddress = busAddress.isEmpty() ? QStringLiteral("unix:path=/nonexistent/taos-test-bus") : busAddress;
+        o.useDbus = !busAddress.isEmpty();
+        o.sessionBusAddress = o.dbusAddress;  // never the person's own session bus
+        o.plugins = {path("data/taos/plugins"), path("data/taos/plugin-data"), path("config/taos/plugins.json")};
         o.osRoot = path("root");
         o.storagePath = dir.path();
         ctx = new TaosSettings::SettingsContext(o);

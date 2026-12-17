@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=taOS (KWin)
+Comment=taOS desktop on the KWin window manager
+Exec=/opt/taos/kwin/bin/taos-kwin-session
+Type=Application
+DesktopNames=taOS

@@ -144,6 +144,7 @@ void DockController::relayout() {
     in.attached = m_settings.attached();
     in.autohide = effectiveAutohide();
     in.magnify = m_settings.magnify();
+    in.gap = DockLayout::resolveGap(m_settings.gap());
     in.items = 1;   // the apps cell
     for (const DockItem &i : m_model.items()) if (i.kind != DockItem::Separator) ++in.items;
     in.separators = m_model.separatorCount();
@@ -173,7 +174,7 @@ void DockController::setPointerInside(bool inside) {
     else m_hideTimer.start();
 }
 
-void DockController::showTip(const QString &text, qreal x, qreal y) { emit tipRequested(text, x, y); }
+void DockController::showTip(const QString &text, qreal x, qreal y, const QString &detail) { emit tipRequested(text, x, y, detail); }
 void DockController::hideTip() { emit tipHidden(); }
 
 void DockController::grabKeyboard() {

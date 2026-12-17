@@ -1,0 +1,3 @@
+### Fixed
+- Desktop screenshots no longer hang on the KWin session: the taos-desktop-session package ships the xdg-desktop-portal preferences (/usr/share/xdg-desktop-portal/taos-portals.conf, preferring the kde backend for Screenshot, ScreenCast and RemoteDesktop) and a user-unit drop-in that pins XDG_CURRENT_DESKTOP=KDE for plasma-xdg-desktop-portal-kde.service, so the Screenshot portal is served instead of falling back to a default that cannot capture.
+- The KWin window bridge screenshot verbs (Print, Shift+Print) answer "screen is locked" while the session is locked, instead of calling Spectacle and hanging on the capture request KWin correctly refuses; the lock check reads org.freedesktop.ScreenSaver and fails open when no lock service is present.

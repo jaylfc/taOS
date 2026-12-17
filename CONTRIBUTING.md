@@ -26,6 +26,7 @@ uv run pytest tests/ --ignore=tests/e2e -n auto
 Python 3.10 or later and Node.js 22 or later are required.
 
 For frontend development, use `cd desktop && npm run dev` - Vite serves with hot reload on port 5173.
+The dev and preview servers listen on localhost only. Never pass `--host` or set `server.host`/`preview.host` to a network address: a Vite dev server reachable from the network is the precondition for advisories such as GHSA-p4f5-76q4-ffq7, and `tests/scripts/test_vite_dev_server_exposure.py` (driving `scripts/vite_dev_server_exposure_guard.py`) fails CI if any package.json script, vite config, shell script, systemd unit or Dockerfile does it.
 
 ---
 
@@ -287,6 +288,10 @@ for the following trees:
 | An installer under `tinyagentos/installers/` or `scripts/install*` is added, removed, or modified | `README.md` |
 | A manifest under `app-catalog/` is added, removed, or modified | `README.md` |
 | `tinyagentos/auth_middleware.py` is added, removed, or modified | `docs/agent-coordination.md` |
+| A file under `native/<component>/` (source, QML, CMake, Cargo) is added, removed, or modified (native branch) | `native/<component>/README.md` or `native/README.md` |
+| `native/Cargo.toml` or `native/*/Cargo.toml` (workspace members or a crate manifest) is added, removed, or modified (native branch) | `native/README.md` |
+| `pyproject.toml` (dependency groups, extras, or `requires-python`) is modified | `CONTRIBUTING.md` |
+| A file under `tinyagentos/llm_gateway/` is added, removed, or modified | `README.md` or `docs/agent-manual/*` |
 
 In addition, **any non-test change under `tinyagentos/` or `desktop/src/`**
 (docs and assets under those trees included, not only code) requires a
