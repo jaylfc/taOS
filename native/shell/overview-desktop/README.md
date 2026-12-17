@@ -26,7 +26,6 @@ per workspace). That is a different thing; the view key is the top-level `mode` 
   name says the current view; activating it toggles.
 * Meta+Alt+O: registered by this component with the compositor's global shortcut service (kglobalaccel,
   component `taos-overview-desktop`, action `toggle`). Rebind it in the compositor's shortcut settings.
-* Quick actions on the board: "Show icons".
 * The command line (also the agent path):
 
 ```
@@ -45,12 +44,15 @@ With no arguments (or `run`) it is the session component.
 One layer-shell surface per output (layer BOTTOM, all edges, exclusive zone 0, keyboard on demand,
 namespace `taos-overview-desktop`), created when the view becomes overview and destroyed when it goes back to
 icons, so the icons view costs nothing but the file watch. Widgets sit in a masonry grid: one column on a narrow
-output, two on a laptop, three at 1920, four on ultrawide, five on very wide outputs; large outputs scale the
-board up to 1.25 times. Cards are frosted glass made from a blurred copy of the wallpaper and follow the theme
-(Style tokens, dark and light, reduce motion).
+output, two on a laptop, three at 1920, five at 3840 (columns of at least 520 zoomed pixels share the full
+width), packed so the columns end at similar heights while each column keeps the widget order; large outputs
+scale the board up to 1.25 times. Each card cuts its frost from a copy of the wallpaper loaded at a
+twenty-fourth of the output size, blurs it, and lays the theme's tint and ground over it, so small text keeps AA
+contrast. Cards follow the theme (Style tokens, dark and light, reduce motion).
 
-Widgets (ids for `widgets show|hide`): `clock` (time, date, weather), `attention` (pending decisions and the
-newest notifications), `machine` (this computer: processor, memory, every graphics card), `agents`, `cluster`,
+Widgets (ids for `widgets show|hide`): `clock` (time, date, weather, or a Set location button), `attention`
+(pending decisions and unread alerts meant for the person: warnings and failures, grants, direct messages,
+backup, updates, security; task-board activity is left to Activity), `machine` (this computer: processor, memory, every graphics card), `agents`, `cluster`,
 `apps` (open windows grouped by app group), `storage` (disks, container pools, backup), `actions`.
 Which are shown lives in `~/.config/taos/overview.json` (`$TAOS_OVERVIEW_CONFIG`).
 
@@ -75,7 +77,7 @@ The same summaries and rows are written (throttled, at most once a second) to
 
 * `test_ovd_sources`: proc parsing, unknown values, the mount filter, graphics card discovery on a fixture
   sysfs tree (mixed and none), PCI address forms, the controller shapers, pools, the widget file, the board
-  file, app grouping, the events-stream filter.
+  file, app grouping, the events-stream filter, which notifications are for the person.
 * `test_ovd_cli`: the view round trip, widgets, the board before the first show, usage.
 * `ovd-qml-loads` (`ovdshot --check`): loads the board offscreen with fixture data and fails on any QML
   warning or a missing widget. `ovdshot --size WxH --theme id --variant dark|light --out file.png` renders it.

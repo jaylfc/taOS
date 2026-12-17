@@ -74,7 +74,7 @@ void BoardState::rebuild() {
         else if (f->state() == ControllerFeed::Unreachable) sum.insert(QStringLiteral("attention"), tr("Cannot reach the taOS controller"));
         else {
             sum.insert(QStringLiteral("attention"), tr("%n decision(s) waiting", nullptr, int(f->decisions().size())) + QStringLiteral(", ")
-                                                        + tr("%n unread notification(s)", nullptr, f->unreadCount()));
+                                                        + tr("%n alert(s) for you", nullptr, f->unreadCount()));
             for (const QVariant &d : f->decisions()) r << tr("Decision: %1").arg(d.toMap().value(QStringLiteral("question")).toString());
             int n = 0;
             for (const QVariant &x : f->notifications()) {
@@ -148,7 +148,7 @@ void BoardState::rebuild() {
         sum.insert(QStringLiteral("apps"), tr("%n window(s) open", nullptr, m_s.apps->windowCount()));
         rows.insert(QStringLiteral("apps"), r);
     }
-    sum.insert(QStringLiteral("actions"), tr("Launcher, Activity, Settings, Decisions, Lock screen, Show icons"));
+    sum.insert(QStringLiteral("actions"), tr("Apps, Activity, Decisions, Settings, Lock"));
     if (sum == m_summaries && rows == m_rows) return;
     m_summaries = sum;
     m_rows = rows;

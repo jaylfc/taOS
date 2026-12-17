@@ -29,7 +29,7 @@ GlassCard {
             spacing: Math.round(6 * w.s)
             // Nothing waiting is a quiet line, not a big zero.
             Label {
-                visible: Feed.loaded && Feed.decisions.length === 0
+                visible: Feed.loaded && Feed.decisions.length === 0 && Feed.notifications.length > 0
                 role: "secondary"
                 text: qsTr("No decisions waiting")
             }
@@ -61,13 +61,13 @@ GlassCard {
             Label {
                 role: "caption"
                 visible: Feed.notifications.length > 0
-                text: Feed.unreadCount === 1 ? qsTr("1 unread notification") : qsTr("%1 unread notifications").arg(Feed.unreadCount)
+                text: qsTr("For you")
             }
             Repeater {
                 model: Feed.notifications.slice(0, w.maxNotes)
                 RowLine {
                     required property var modelData
-                    dot: modelData.level === "error" ? "danger" : modelData.level === "warning" ? "warning" : modelData.read ? "idle" : "accent"
+                    dot: modelData.level === "error" || modelData.level === "critical" ? "danger" : modelData.level === "warning" ? "warning" : "accent"
                     text: modelData.title
                     detail: modelData.message
                     value: Fmt.since(modelData.time)
@@ -76,7 +76,7 @@ GlassCard {
             Label {
                 visible: Feed.loaded && Feed.decisions.length === 0 && Feed.notifications.length === 0
                 role: "secondary"
-                text: qsTr("All clear. Nothing needs you.")
+                text: qsTr("You're all caught up.")
             }
         }
     }

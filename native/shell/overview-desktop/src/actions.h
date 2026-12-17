@@ -15,6 +15,6 @@ public:
     QVariantList actions() const;
     Q_INVOKABLE bool run(const QString &id);
 private:
-    bool launchEntry(const QString &desktopId);
+    bool launchEntry(const QString &desktopId, const QStringList &extra = {});
     DesktopView *m_view;
 };

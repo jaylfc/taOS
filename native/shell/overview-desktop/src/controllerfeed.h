@@ -49,7 +49,12 @@ public:
     static QVariantList shapeAgents(const QVariant &json);
     static QVariantList shapeWorkers(const QVariant &json, const QString &hostname, double now, QHash<QString, QString> *gpuNames);
     static QVariantList shapeDecisions(const QVariant &json);
+    // Only unread notifications meant for the person (see forPerson); *unread counts those.
     static QVariantList shapeNotifications(const QVariant &json, int *unread);
+    // A notification for the person: warnings and failures, and the kinds that ask something of them (grants,
+    // direct messages, decisions, backup, updates, security). Fleet activity (project tasks, agent runs) is not:
+    // it belongs in Activity.
+    static bool forPerson(const QVariantMap &notification);
     // Which refetch a stream event's type asks for. The stream carries every event of the controller (project
     // tasks, chat, ...), many a second: only these few change what the board shows.
     enum class Refetch { None, Attention, All };

@@ -138,8 +138,14 @@ private slots:
         QCOMPARE(d[0].toMap().value("id").toString(), QStringLiteral("dec-1"));   // newest first
         int unread = 0;
         const QVariantList n = ControllerFeed::shapeNotifications(fxJson("notifications.json"), &unread);
-        QCOMPARE(unread, 2);
+        QCOMPARE(unread, 2);                                    // the task event is fleet activity, not for the person
+        QCOMPARE(n.size(), 2);
         QCOMPARE(n[0].toMap().value("title").toString(), QStringLiteral("Backup is off"));
+        QVERIFY(!ControllerFeed::forPerson({{"source", "task.closed"}, {"level", "warning"}}));
+        QVERIFY(ControllerFeed::forPerson({{"source", "grant.requested"}, {"level", "info"}}));
+        QVERIFY(ControllerFeed::forPerson({{"source", "agent.failed"}, {"level", "error"}}));
+        QVERIFY(!ControllerFeed::forPerson({{"source", "agent.finished"}, {"level", "info"}}));
+        QVERIFY(!ControllerFeed::forPerson({{"source", "grant.requested"}, {"read", true}}));
     }
 
     // The controller's stream carries every event (project tasks many a second): only the board's kinds refetch.
@@ -192,7 +198,7 @@ private slots:
         QMap<QString, QVariantMap> byId;
         for (const QVariant &w : o.value("widgets").toList()) byId.insert(w.toMap().value("id").toString(), w.toMap());
         QCOMPARE(byId.size(), WidgetConfig::builtins().size());
-        QCOMPARE(byId["attention"].value("summary").toString(), QStringLiteral("2 decision(s) waiting, 2 unread notification(s)"));
+        QCOMPARE(byId["attention"].value("summary").toString(), QStringLiteral("2 decision(s) waiting, 2 alert(s) for you"));
         QCOMPARE(byId["agents"].value("summary").toString(), QStringLiteral("2 of 4 agents running"));
         QCOMPARE(byId["cluster"].value("summary").toString(), QStringLiteral("2 of 3 devices online"));
         QVERIFY(byId["cluster"].value("rows").toStringList().contains("studio (this computer): online"));

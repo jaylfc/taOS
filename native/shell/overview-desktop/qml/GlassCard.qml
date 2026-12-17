@@ -4,8 +4,8 @@ import QtQuick.Window
 import QtQuick.Effects
 import Taos.OverviewDesktop
 
-// One widget's frame: frosted glass cut from the blurred wallpaper copy (the greeter's GlassPanel recipe),
-// the theme's glass tint, veil, highlight and hairline, a soft shadow; a title row and the widget's content.
+// One widget's frame: frosted glass cut from the wallpaper behind it (downscaled and blurred),
+// the theme's glass tint, veil, highlight and hairline (no shadow: on frost it read as a dark band); a title row and the widget's content.
 // Accessible as a group named after the title whose description is the widget's text summary (BoardState),
 // so a screen reader and an agent read the same words.
 FocusScope {
@@ -14,7 +14,12 @@ FocusScope {
     property string title: ""
     property string summary: ""
     property string trailing: ""          // small text at the right of the title row
-    property Item backdrop: null          // the blurred wallpaper item (null: solid tint)
+    // The frost: the wallpaper's file, how big it is drawn on the output, and where this card's top left sits
+    // on that picture. Set by the board; with no source the card is a solid tint.
+    property url frostSource: ""
+    property size frostSize: Qt.size(0, 0)
+    property point frostOrigin: Qt.point(0, 0)
+    readonly property bool frosted: frostSource != "" && frostImage.status === Image.Ready
     default property alias content: body.data
     readonly property real zoom: Math.max(1, Math.min(1.25, Math.min(Window.width / 2560, Window.height / 880)))
     readonly property real s: Style.spacingFactor * zoom
@@ -28,39 +33,63 @@ FocusScope {
     Accessible.name: title
     Accessible.description: summary
 
-    ShaderEffectSource {
-        id: crop
+    // The piece of wallpaper behind the card, from a copy loaded at a twenty-fourth of the output's size and
+    // scaled back up: thin bright lines melt into soft light; the blur below smooths what is left. Positioned by
+    // frostOrigin, so it follows the card when the board scrolls or re-packs.
+    // The frost is cut with a margin all round and masked back to the card, so the blur has real picture to
+    // sample at the edges (no dark rim) and never paints outside the card.
+    readonly property int bleed: Math.round(48 * s)
+    Item {
+        id: frostBox
         visible: false
-        sourceItem: card.backdrop
-        sourceRect: card.backdrop ? card.mapToItem(card.backdrop, 0, 0, card.width, card.height) : Qt.rect(0, 0, 1, 1)
-        textureSize: Qt.size(Math.max(1, card.width), Math.max(1, card.height))
-        live: true
+        width: card.width + 2 * card.bleed; height: card.height + 2 * card.bleed
+        clip: true
+        layer.enabled: true
+        Image {
+            id: frostImage
+            x: card.bleed - card.frostOrigin.x; y: card.bleed - card.frostOrigin.y
+            width: card.frostSize.width; height: card.frostSize.height
+            source: card.frostSource
+            asynchronous: true
+            fillMode: Image.PreserveAspectCrop
+            sourceSize: Qt.size(Math.max(16, Math.round(card.frostSize.width / 24)), Math.max(9, Math.round(card.frostSize.height / 24)))
+            smooth: true
+        }
     }
     Item {
         id: maskItem
         visible: false
         layer.enabled: true
-        width: card.width; height: card.height
-        Rectangle { anchors.fill: parent; radius: card.radius; color: "black" }
+        width: frostBox.width; height: frostBox.height
+        Rectangle { x: card.bleed; y: card.bleed; width: card.width; height: card.height; radius: card.radius; color: "black" }
     }
     MultiEffect {
-        anchors.fill: parent
-        source: card.backdrop ? crop : maskItem
-        maskEnabled: card.backdrop !== null
+        x: -card.bleed; y: -card.bleed
+        width: frostBox.width; height: frostBox.height
+        source: frostBox
+        maskEnabled: true
         maskSource: maskItem
-        opacity: card.backdrop ? 1 : 0
-        shadowEnabled: Style.shadowStrength > 0
-        shadowColor: "black"
-        shadowOpacity: Math.min(1, (Style.dark ? 0.34 : 0.22) * Style.shadowStrength)
-        shadowBlur: 1.0
-        shadowVerticalOffset: Math.round(8 * card.s)
-        autoPaddingEnabled: true
+        blurEnabled: true
+        blur: 1.0
+        blurMax: 48
+        saturation: -0.6
+        brightness: Style.dark ? -0.08 : 0.04
+        opacity: card.frosted ? 1 : 0
+        autoPaddingEnabled: false
     }
     Rectangle {
         anchors.fill: parent
         radius: card.radius
-        // On the blurred copy the theme's glass tint; with no copy a denser ground so text keeps its contrast.
-        color: card.backdrop ? Style.glassTint : Qt.rgba(Style.ground.r, Style.ground.g, Style.ground.b, 0.9)
+        // On the frost the theme's glass tint; with no copy a denser ground so text keeps its contrast.
+        color: card.frosted ? Style.glassTint : Qt.rgba(Style.ground.r, Style.ground.g, Style.ground.b, 0.9)
+    }
+    // A calm surface under the text: the theme's ground over the frost, so small text keeps AA contrast whatever
+    // the wallpaper does behind it.
+    Rectangle {
+        anchors.fill: parent
+        radius: card.radius
+        visible: card.frosted
+        color: Qt.rgba(Style.ground.r, Style.ground.g, Style.ground.b, Style.dark ? 0.42 : 0.5)
     }
     Rectangle {
         anchors.fill: parent
