@@ -225,4 +225,64 @@ describe("useServerNotifications", () => {
     // mount effect fires once; second effect fires because centreOpen is true at mount
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
+
+  it("does not refresh on bell open while disabled (no authenticated session)", async () => {
+    fetchSpy.mockClear();
+    fetchSpy.mockResolvedValueOnce([]);
+
+    renderHook(() => useServerNotifications(false));
+
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    // Disabled: the mount effect is gated, so nothing fetches yet.
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Opening the notification centre while disabled must not fire the
+    // refresh fetch either; the bell-open effect is gated on `enabled` too.
+    useNotificationStore.setState({ centreOpen: true });
+
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("refreshes on bell open once re-enabled after a logout/login cycle", async () => {
+    fetchSpy.mockClear();
+    fetchSpy.mockResolvedValue([]);
+
+    const { rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useServerNotifications(enabled),
+      { initialProps: { enabled: false } },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Sign back in: the flag rises, mount effect syncs.
+    rerender({ enabled: true });
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const mountFetches = fetchSpy.mock.calls.length;
+    expect(mountFetches).toBeGreaterThan(0);
+
+    // Bell open after re-enable refreshes again.
+    fetchSpy.mockClear();
+    useNotificationStore.setState({ centreOpen: true });
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
 });
