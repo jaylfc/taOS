@@ -47,6 +47,10 @@ def register(subparsers) -> None:
     rp = nouns.add_parser("restart", help="Restart an engine through its engine-ctl (admin)")
     rp.add_argument("id", help="Engine name")
     rp.set_defaults(func=_restart)
+    tp = nouns.add_parser("timings", help="Per-phase timing for a GPU queue job")
+    tp.add_argument("id", help="Job id")
+    tp.add_argument("--csv", action="store_true", help="Emit CSV instead of JSON")
+    tp.set_defaults(func=_timings)
     _gpu_queue.register(nouns)
 
 
@@ -81,3 +85,8 @@ def _subjects(args, client):
 def _restart(args, client):
     kind = "engine"  # only engines restart; the route answers 409 for the other kinds
     return client.post(f"/api/gpu/subjects/{kind}/{quote(args.id, safe='/')}/restart")
+
+
+def _timings(args, client):
+    params = {"format": "csv"} if args.csv else None
+    return client.get(f"/api/gpu/jobs/{quote(args.id, safe='')}/timings", params=params)

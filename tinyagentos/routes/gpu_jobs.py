@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from tinyagentos.auth_context import CurrentUser, current_user, require_admin, require_owner_or_admin
@@ -65,6 +65,47 @@ async def get_job(request: Request, job_id: str, user: CurrentUser = Depends(cur
     job = await _own_job(broker, job_id, user)
     view = (await _views(broker, [job], user.user_id))[0]
     return {**view, "events": await broker.store.events(job_id)}
+
+
+def _timings_csv(timings: dict) -> str:
+    """One row per phase; empty ms when a phase never ran (still queued or failed before it)."""
+    rows = ["phase,ms"]
+    for key in ("wait_queue_ms", "wait_engine_held_ms", "load_ms", "ready_ms", "run_ms", "free_ms"):
+        value = timings.get(key)
+        rows.append(f"{key},{'' if value is None else round(value, 3)}")
+    for name, value in (timings.get("unload_ms") or {}).items():
+        rows.append(f"unload_ms:{name},{'' if value is None else round(value, 3)}")
+    for name, value in (timings.get("reload_ms") or {}).items():
+        rows.append(f"reload_ms:{name},{'' if value is None else round(value, 3)}")
+    return "\n".join(rows) + "\n"
+
+
+@router.get("/api/gpu/jobs/{job_id}/timings")
+async def job_timings(request: Request, job_id: str, format: str | None = None,
+                      user: CurrentUser = Depends(current_user)):
+    """Per-phase timing for a job: queue wait, unload, load, warm-up, run, free, reload.
+
+    ``?format=csv`` (or ``Accept: text/csv``) returns a CSV export a bench can
+    subtract queue and swap time from.
+    """
+    broker = await _broker(request)
+    job = await _own_job(broker, job_id, user)
+    timings = await broker.store.get_timings(job_id)
+    if timings is None:
+        timings = {}
+    want_csv = format == "csv" or "text/csv" in (request.headers.get("accept") or "")
+    if want_csv:
+        return PlainTextResponse(_timings_csv(timings), media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="{job_id}-timings.csv"'})
+    return {"job_id": job_id, "timings": timings}
+
+
+@router.get("/api/metrics")
+async def metrics(request: Request):
+    """Prometheus text exposition: per-engine load_ms, unload_ms, wait_ms histograms and counters."""
+    broker = await _broker(request)
+    return PlainTextResponse(broker.prometheus_text(),
+                             media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 @router.delete("/api/gpu/jobs/{job_id}")

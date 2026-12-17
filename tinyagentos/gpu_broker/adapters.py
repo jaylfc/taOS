@@ -50,6 +50,12 @@ class StrataCtlAdapter:
     async def status(self) -> dict:
         return (await self._call("GET", "/engine/status")).json()
 
+    async def identity(self) -> dict:
+        """Engine name, build version and config hash reported by the status endpoint."""
+        st = await self.status()
+        return {"name": self.name, "version": st.get("version") or "unknown",
+                "config_hash": st.get("config_hash") or "unknown"}
+
     async def ready(self) -> bool:
         return (await self._call("GET", "/engine/ready")).status_code == 200
 
@@ -117,6 +123,10 @@ class ComfyUIAdapter:
         async with make_http_client(timeout=10) as c:
             r = await c.get(f"{self.spec.url}/system_stats")
         return {"state": "ready" if r.status_code == 200 else "failed"}
+
+    async def identity(self) -> dict:
+        """A generic adapter reports only its name; version and config hash are unknown."""
+        return {"name": self.name, "version": "unknown", "config_hash": "unknown"}
 
     async def ready(self) -> bool:
         try:

@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS gpu_queue_jobs (
     id TEXT PRIMARY KEY, status TEXT NOT NULL, prompt TEXT NOT NULL, size TEXT NOT NULL,
     chat_ref TEXT, agent TEXT, user_id TEXT, engine TEXT, app TEXT, error TEXT, result_path TEXT,
     created_at REAL NOT NULL, updated_at REAL NOT NULL,
-    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL
+    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL,
+    submitted_at REAL, timings TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS gpu_queue_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, ts REAL NOT NULL,
@@ -23,8 +24,9 @@ CREATE TABLE IF NOT EXISTS gpu_queue_config (key TEXT PRIMARY KEY, value TEXT NO
 """
 _JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "app", "error",
              "result_path", "created_at", "updated_at", "band", "priority", "device", "model", "started_at",
-             "finished_at")
-_UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at"}
+             "finished_at", "submitted_at", "timings")
+_UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at",
+              "submitted_at", "timings"}
 TERMINAL = ("done", "failed", "cancelled")
 
 
@@ -43,6 +45,8 @@ class QueueStore(BaseStore):
             ("model", "ALTER TABLE gpu_queue_jobs ADD COLUMN model TEXT"),
             ("started_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN started_at REAL"),
             ("finished_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN finished_at REAL"),
+            ("submitted_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN submitted_at REAL"),
+            ("timings", "ALTER TABLE gpu_queue_jobs ADD COLUMN timings TEXT NOT NULL DEFAULT '{}'"),
         ):
             if col not in cols:
                 await self._db.execute(ddl)
@@ -53,8 +57,9 @@ class QueueStore(BaseStore):
         job_id, now = uuid.uuid4().hex[:12], time.time()
         await self._db.execute(
             "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,app,created_at,"
-            "updated_at,band) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band))
+            "updated_at,band,submitted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band,
+             time.monotonic()))
         await self._db.commit()
         return job_id
 
@@ -138,6 +143,25 @@ class QueueStore(BaseStore):
             (job_id, ts, state, json.dumps(detail or {}), json.dumps(vram)))
         await self._db.commit()
         return {"id": cur.lastrowid, "job_id": job_id, "ts": ts, "state": state, "detail": detail or {}, "vram": vram}
+
+    async def save_timings(self, job_id: str, timings: dict) -> None:
+        """Persist one job's phase timings as JSON."""
+        await self._db.execute(
+            "UPDATE gpu_queue_jobs SET timings = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(timings), time.time(), job_id))
+        await self._db.commit()
+
+    async def get_timings(self, job_id: str) -> dict | None:
+        """Return the stored timings dict for a job, or None when the job is unknown."""
+        async with self._db.execute(
+                "SELECT timings FROM gpu_queue_jobs WHERE id = ?", (job_id,)) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        try:
+            return json.loads(row[0] or "{}")
+        except ValueError:
+            return {}
 
     async def get_config(self) -> dict:
         async with self._db.execute("SELECT key, value FROM gpu_queue_config") as cur:

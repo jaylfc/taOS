@@ -38,7 +38,7 @@ async def _used_mb(broker, dev_uuid: str, since: float | None = None) -> int | N
     return d.used_mb if d is not None else None
 
 
-async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState) -> None:
+async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState, timings=None) -> None:
     """Record the baseline, start the server, wait until it answers. Raises JobError-compatible RuntimeError."""
     from tinyagentos.gpu_broker.broker import JobError
 
@@ -49,8 +49,14 @@ async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState) -> None:
                                                     "reserved_mb": broker.ledger.reserved.get(dev.uuid, 0)})
     sw.comfy_started = True  # stop it in the give-back even if the start half-failed
     try:
+        t0 = time.monotonic()
         await comfy.ctl.load(job_id)
+        if timings is not None:
+            timings.load_ms = (time.monotonic() - t0) * 1000.0
+        t0 = time.monotonic()
         ready = await comfy.ctl.wait_ready(broker.t.ready_timeout_s)
+        if timings is not None:
+            timings.ready_ms = (time.monotonic() - t0) * 1000.0
     except CtlError as exc:
         raise JobError(f"{label} start failed: {exc}") from exc
     if not ready:
@@ -59,12 +65,16 @@ async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState) -> None:
     await broker._event(job_id, "engine_ready", {"engine": comfy.name})
 
 
-async def stop_comfy(broker, job_id: str, comfy, sw: SwapState) -> str | None:
+async def stop_comfy(broker, job_id: str, comfy, sw: SwapState, timings=None) -> str | None:
     """Optional /free, stop the server, confirm the card is back at baseline. Returns an error note or None."""
     if not sw.comfy_started:
         return None
     try:  # cheap and optional: the stop below is what returns the card
+        t0 = time.monotonic()
         fr = await comfy.free(broker.t.free_timeout_s)
+        if timings is not None:
+            timings.free_start = t0
+            timings.free_end = time.monotonic()
         await broker._event(job_id, "freeing", {"confirmed": fr.confirmed})
     except Exception as exc:  # noqa: BLE001 - recorded; the server is stopped next regardless
         await broker._event(job_id, "free_skipped", {"error": str(exc)})
