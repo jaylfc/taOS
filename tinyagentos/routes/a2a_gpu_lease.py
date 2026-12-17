@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import secrets
 import socket
 import time
 import weakref
@@ -140,6 +141,17 @@ _DEFAULT_TTL_SECONDS = 300.0
 _HOLDER_LOCKS: weakref.WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
     weakref.WeakValueDictionary()
 )
+
+
+# Bus-only lease tracking for nodes not registered as cluster workers.
+# These leases are tracked independently of the cluster manager so that
+# claim/renew/release work by lease_id even when the node has no worker.
+_BUS_ONLY_LEASES: dict[str, dict] = {}
+
+
+def _bus_only_lease_key(lease_id: str) -> str:
+    """Return the key for looking up a bus-only lease by id."""
+    return f"bus_only:{lease_id}"
 
 
 def _holder_lock(identity: str, resource_id: str) -> asyncio.Lock:
@@ -597,6 +609,12 @@ def _may_act_on(lease, actor: _Actor) -> bool:
     return _lease_owned_by(lease, actor) or actor.is_admin
 
 
+def _may_act_on_bus_only_lease(lease: dict, actor: _Actor) -> bool:
+    """Ownership for a bus-only lease: the actor identity must match the lease caller,
+    or the actor is an admin."""
+    return lease["caller"] == f"a2a:{actor.identity}" or actor.is_admin
+
+
 def _find_lease(cluster, lease_id: str):
     """Look up an active lease by id, or None."""
     for lease in cluster.get_leases():
@@ -719,7 +737,23 @@ async def gpu_claim(request: Request, body: ClaimBody):
         lease = None
         created_lease = False
         previous_expiry: float | None = None
-        if cluster is not None and resource_id is not None:
+        
+        # ── bus-only lease path ──────────────────────────────────────────────
+        if not lease_node and cluster is not None:
+            # Create a bus-only lease that can be renewed/released by id
+            bus_only_lease_id = f"l_bus_{node}_{int(time.time())}_{secrets.token_hex(8)}"
+            _BUS_ONLY_LEASES[bus_only_lease_id] = {
+                "resource_id": f"bus:{node}",
+                "caller": caller,
+                "expires_at": time.time() + float(body.ttl_seconds),
+                "required_vram_mb": vram_mb,
+                "granted_at": time.time(),
+                "claim_channel": channel,
+                "epoch": f"0.{secrets.token_hex(8)}",
+            }
+            lease_id = bus_only_lease_id
+            created_lease = True
+        elif cluster is not None and resource_id is not None:
             if existing is not None and existing.caller != caller:
                 return JSONResponse(
                     {
@@ -792,6 +826,7 @@ async def gpu_claim(request: Request, body: ClaimBody):
                     )
                 lease_id = lease.lease_id
                 created_lease = True
+        # ── end bus-only lease path ─────────────────────────────────────────
 
         # Publish the holder's own expiry on the line, so a peer's fold can drop a
         # claim whose holder crashed or stopped keeping alive instead of blocking
@@ -872,12 +907,37 @@ async def gpu_release(request: Request, body: ReleaseBody):
     channel = (body.channel or "").strip() or _channel()
 
     cluster = getattr(request.app.state, "cluster_manager", None)
-    body.resource = resolve_named_resource(  # a card named by uuid -> its id
-        cluster, _match_worker(cluster, node), body.resource, 0, allow_any=False)
-    # Serialize with the claims this line closes, on the same resource: the lease
-    # the id names (if any) owns the resource and was taken under a bus identity
-    # (an operator's release by id queues behind THAT identity's re-claim); a
-    # node-scoped release keys on the request exactly as the claim did.
+    
+    # Check for bus-only lease first
+    bus_lease = _BUS_ONLY_LEASES.get(body.lease_id) if body.lease_id else None
+    if bus_lease is not None:
+        # Bus-only lease release
+        if not _may_act_on_bus_only_lease(bus_lease, actor):
+            return JSONResponse(
+                {"error": "not the lease holder", "lease_id": body.lease_id},
+                status_code=403,
+            )
+        # Remove the bus-only lease
+        _BUS_ONLY_LEASES.pop(body.lease_id, None)
+        # Post the RELEASE line
+        _named = type("obj", (object,), {"resource_id": bus_lease["resource_id"]})()
+        _who = (_lease_bus_identity(_named) if _named is not None else None) or actor.identity
+        rid = _lock_resource(cluster, node, body.resource) if cluster else node
+        async with _holder_lock(_who, rid):
+            line = render_release(node, actor.holder)
+            posted = await _post_line(channel, _Actor(identity=_who, holder=actor.holder, is_admin=actor.is_admin), line)
+        return {
+            "status": "released",
+            "node": node,
+            "holder": actor.holder,
+            "released_holder": actor.holder,
+            "lease_id": body.lease_id,
+            "epoch": bus_lease.get("epoch"),
+            "line": line,
+            "channel": channel,
+            "message": posted,
+        }
+    
     _named = _find_lease(cluster, body.lease_id) if cluster is not None and body.lease_id is not None else None
     _rid = (
         _named.resource_id
@@ -1027,6 +1087,55 @@ async def gpu_renew(request: Request, body: RenewBody):
     """
     actor = await _resolve_actor(request, None, "a2a_send")
     cluster = getattr(request.app.state, "cluster_manager", None)
+    
+    # Check for bus-only lease first
+    bus_lease = _BUS_ONLY_LEASES.get(body.lease_id)
+    if bus_lease is not None:
+        # Bus-only lease renewal
+        if not _may_act_on_bus_only_lease(bus_lease, actor):
+            return JSONResponse({"error": "not the lease holder"}, status_code=403)
+        previous_expiry = bus_lease["expires_at"]
+        new_expiry = time.time() + float(body.ttl_seconds)
+        # Cap the TTL at max
+        if body.ttl_seconds > MAX_LEASE_TTL_SECONDS:
+            return JSONResponse(
+                {"error": f"ttl_seconds must be <= {MAX_LEASE_TTL_SECONDS}"},
+                status_code=422,
+            )
+        _BUS_ONLY_LEASES[body.lease_id]["expires_at"] = new_expiry
+        # Refresh the bus claim too
+        node = bus_lease["resource_id"].partition(":")[2] or ""
+        hold = _Actor(identity=actor.identity, holder=actor.holder, is_admin=actor.is_admin)
+        attempted_expiry = new_expiry
+        _, _resource = (bus_lease["resource_id"] or "").partition(":")
+        channel = bus_lease.get("claim_channel", "") or _channel()
+        line = render_claim(
+            node,
+            hold.holder,
+            bus_lease["required_vram_mb"] or 0,
+            reason="keep-alive",
+            expires_at=new_expiry,
+        )
+        bus_claim_refreshed = False
+        refresh_error: str | None = None
+        if node:
+            try:
+                await _post_line(channel, hold, line)
+                bus_claim_refreshed = True
+            except HTTPException:
+                refresh_error = "a2a bus unavailable"
+        return {
+            "status": "renewed",
+            "lease_id": body.lease_id,
+            "epoch": bus_lease.get("epoch"),
+            "resource_id": bus_lease["resource_id"],
+            "expires_at": new_expiry,
+            "line": line,
+            "channel": channel,
+            "bus_claim_refreshed": bus_claim_refreshed,
+            "bus_refresh_error": refresh_error,
+        }
+    
     if cluster is None:
         return JSONResponse({"error": "cluster manager unavailable"}, status_code=503)
     # Ownership is checked BEFORE the renewal: renewing first and rejecting

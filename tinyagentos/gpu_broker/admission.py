@@ -101,7 +101,8 @@ async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
             b.notify_placement_changed()  # jobs ranked below this one re-check what it now waits for
         ahead, me = await standing(b, job_id)
         # a card is ours only if it is free AND no job ranked ahead of us is waiting for it
-        free = [d for d in res.devices if not b.lock_for(d.uuid).locked()]
+        free = [d for d in res.devices if not b.lock_for(d.uuid).locked()
+                and not b.ledger.a2a_holders.get(d.uuid)]
         mine = [d for d in free if ahead is not None and d.uuid not in ahead]
         if mine:
             blockers = {d.uuid: b.blockers_for(d, comfy) for d in mine}
