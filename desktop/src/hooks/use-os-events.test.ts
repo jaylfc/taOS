@@ -118,6 +118,27 @@ describe("useOsEvents", () => {
     expect(onEvent).not.toHaveBeenCalled();
   });
 
+  it("passes project_id through to the subscriber (tsk-yh36f7)", () => {
+    const onEvent = vi.fn();
+    renderHook(() => useOsEvents(["projects.task.changed"], onEvent));
+
+    act(() => {
+      lastEs?._fire({
+        kind: "projects.task.changed",
+        id: "evt-3",
+        ts: 1234567890.0,
+        project_id: "prj-abc",
+      });
+    });
+
+    expect(onEvent).toHaveBeenCalledWith({
+      kind: "projects.task.changed",
+      id: "evt-3",
+      ts: 1234567890.0,
+      project_id: "prj-abc",
+    });
+  });
+
   it("sets connected=true and stale=false on open", async () => {
     const { result } = renderHook(() =>
       useOsEvents(["projects.task.changed"], () => {}),

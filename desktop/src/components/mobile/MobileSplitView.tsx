@@ -75,8 +75,19 @@ export function MobileSplitView({
         >
           {list}
         </aside>
-        <section className="flex-1 min-w-0 min-h-0 overflow-hidden">
-          {detail}
+        <section className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
+          {/* Detail actions (defect A): callers pass desktop-gated actions
+              (e.g. MessagesApp's AgentActions header) through detailActions;
+              the desktop branch used to drop them, so the actions only ever
+              appeared in the mobile nav. Render them above the detail pane;
+              callers that pass nothing (ContactsApp passes them mobile-only)
+              are unaffected. */}
+          {detailActions && (
+            <div className="shrink-0 flex items-center justify-end gap-1.5 px-3 py-1.5 border-b border-white/5">
+              {detailActions}
+            </div>
+          )}
+          <div className="flex-1 min-h-0 overflow-hidden">{detail}</div>
         </section>
       </div>
     );

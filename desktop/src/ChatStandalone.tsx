@@ -1,13 +1,22 @@
-import { Suspense, lazy, useState, useCallback } from "react";
+import { Suspense, lazy, useState, useCallback, useEffect } from "react";
 import { InstallPromptBanner } from "./shell/InstallPromptBanner";
 import { useIsMobile } from "./hooks/use-is-mobile";
 import { MobileChatTabs, CHAT_TAB_APP_IDS, type ChatTab } from "./components/mobile/MobileChatTabs";
+import { setStandaloneChatHost } from "./lib/standalone-chat";
 
 const MessagesApp = lazy(() => import("./apps/MessagesApp").then((m) => ({ default: m.MessagesApp })));
 
 export function ChatStandalone() {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState<ChatTab>("chats");
+
+  // Mark the document so the shared agent-launch helper knows this surface
+  // has no window host: openWindow() here would create a window nothing
+  // renders. Cleared on unmount so the full shell is never mislabelled.
+  useEffect(() => {
+    setStandaloneChatHost(true);
+    return () => setStandaloneChatHost(false);
+  }, []);
 
   const handleSelectTab = useCallback((next: ChatTab) => {
     if (next === "chats") {

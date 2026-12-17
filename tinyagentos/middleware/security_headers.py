@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import re
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # The Host header is attacker-controllable; only interpolate it into the CSP
 # when it is a bare hostname/IP (no spaces, ';' or other CSP-breaking chars),
@@ -60,22 +59,19 @@ def _strip_port(host: str) -> str:
     return host.rsplit(":", 1)[0] if ":" in host else host
 
 
-def _proxy_frame_origin(request: Request) -> str:
+def _proxy_frame_origin(request_headers: Headers, state) -> str:
     """The browser-proxy origin (same host, proxy port) to allow in frame-src,
     or "" when single-port (proxy served from the main origin, already 'self')."""
-    state = request.app.state
     main_port = getattr(state, "main_port", None)
     proxy_port = getattr(state, "browser_proxy_port", 0)
     if not main_port or not proxy_port or main_port == proxy_port:
         return ""
-    host = _strip_port(request.headers.get("host") or "")
+    host = _strip_port(request_headers.get("host") or "")
     if not host or not _SAFE_HOST_RE.fullmatch(host):
         return ""
-    scheme = (request.url.scheme or "http").lower()
-    scheme = scheme if scheme in ("http", "https") else "http"
     # Allow both schemes for the host:port so a scheme mismatch behind a proxy
-    # terminator does not break framing.
-    return f"http://{host}:{proxy_port} https://{host}:{proxy_port} {scheme}://{host}:{proxy_port}"
+    # terminator does not break framing. Each origin appears once.
+    return f"http://{host}:{proxy_port} https://{host}:{proxy_port}"
 
 
 # On a taOSmobile handset the desktop launches apps through taos-shelld on
@@ -85,36 +81,66 @@ def _proxy_frame_origin(request: Request) -> str:
 _MOBILE_SHELL_ORIGIN = "http://127.0.0.1:6973"
 
 
-def _mobile_shell_origin(request: Request) -> str:
+def _mobile_shell_origin(state) -> str:
     """The taos-shelld origin to allow in connect-src on a mobile device, else "".
 
     The device class is read from the taOS Agent framework decision, the same
     source the config route reports to the desktop, so the CSP and the
     desktop's own "am I a phone" answer cannot disagree."""
-    decision = getattr(request.app.state, "taos_agent_framework_decision", None)
+    decision = getattr(state, "taos_agent_framework_decision", None)
     if getattr(decision, "device_class", None) == "mobile":
         return _MOBILE_SHELL_ORIGIN
     return ""
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next) -> Response:
-        response = await call_next(request)
-        csp = _build_csp(_proxy_frame_origin(request), _mobile_shell_origin(request))
-        response.headers.setdefault("Content-Security-Policy", csp)
-        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault(
-            "Permissions-Policy",
-            "geolocation=(), camera=(), microphone=(), payment=(), usb=(), "
-            "accelerometer=(), gyroscope=(), magnetometer=(), sync-xhr=()",
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware that injects security headers on http.response.start.
+
+    Unlike BaseHTTPMiddleware, this does not create an extra task group or
+    stream hop. It wraps `send` and mutates the `http.response.start` message
+    headers using setdefault semantics so handler-set headers (e.g. SSE
+    `Cache-Control: no-cache`, proxy asset `Cache-Control: public, max-age=...`)
+    are preserved.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # Build the security headers that depend on request/state
+        request_headers = Headers(scope=scope)
+        state = scope.get("app", {}).get("state") if isinstance(scope.get("app"), dict) else getattr(scope.get("app"), "state", None)
+        if state is None:
+            # Fallback: try to get state from the app in scope
+            app = scope.get("app")
+            state = getattr(app, "state", None) if app else None
+
+        csp = _build_csp(
+            _proxy_frame_origin(request_headers, state),
+            _mobile_shell_origin(state),
         )
-        if request.url.path.startswith(_NO_STORE_PREFIXES):
-            # setdefault, never a hard set: handlers that chose their own
-            # policy keep it -- SSE streams ship "no-cache" so proxies do not
-            # buffer them, and the browser proxy ships "public, max-age=..."
-            # for its immutable assets. Static files are mounted outside
-            # these prefixes and are untouched.
-            response.headers.setdefault("Cache-Control", "no-store")
-        return response
+
+        path = scope.get("path", "")
+        is_no_store = path.startswith(_NO_STORE_PREFIXES)
+
+        async def guarded_send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("Content-Security-Policy", csp)
+                headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("Referrer-Policy", "no-referrer")
+                headers.setdefault(
+                    "Permissions-Policy",
+                    "geolocation=(), camera=(), microphone=(), payment=(), usb=(), "
+                    "accelerometer=(), gyroscope=(), magnetometer=(), sync-xhr=()",
+                )
+                if is_no_store:
+                    headers.setdefault("Cache-Control", "no-store")
+            await send(message)
+
+        await self.app(scope, receive, guarded_send)

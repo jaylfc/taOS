@@ -47,7 +47,11 @@ async def test_push_framework_bridge_dir_pushes_each_module(tmp_path):
         pushed.append((Path(local).name, remote))
         return (0, "")
 
-    with patch("tinyagentos.deployer.push_file", side_effect=fake_push):
+    async def fake_exec(container, cmd, **kwargs):
+        return (0, "")
+
+    with patch("tinyagentos.deployer.push_file", side_effect=fake_push), \
+         patch("tinyagentos.deployer.exec_in_container", side_effect=fake_exec):
         count = await push_framework_bridge_dir("taos-agent-test", scripts, "kilo")
 
     assert count == 4  # only .py files
@@ -91,9 +95,81 @@ async def test_push_framework_bridge_dir_push_failure_raises(tmp_path):
     async def fail(container, local, remote):
         return (1, "incus: not found")
 
-    with patch("tinyagentos.deployer.push_file", side_effect=fail):
+    async def fake_exec(container, cmd, **kwargs):
+        return (0, "")
+
+    with patch("tinyagentos.deployer.push_file", side_effect=fail), \
+         patch("tinyagentos.deployer.exec_in_container", side_effect=fake_exec):
         with pytest.raises(RuntimeError, match="Failed to push bridge module"):
             await push_framework_bridge_dir("taos-agent-test", scripts, "kilo")
+
+
+@pytest.mark.asyncio
+async def test_push_framework_bridge_dir_creates_target_dir_before_pushing(tmp_path):
+    """The bridge dir is created in the container BEFORE the first module push.
+
+    A fresh container has no /tmp/<framework>_bridge/, and incus file push
+    fails on a missing target directory ("Failed to open target file"). The
+    deployer must run ``mkdir -p /tmp/<framework>_bridge`` first. RED: on the
+    pre-fix code no exec runs at all, so the mkdir command is never recorded
+    and the ordering assertion fails.
+    """
+    scripts = tmp_path / "scripts"
+    bridge = scripts / "kilo_bridge"
+    bridge.mkdir(parents=True)
+    (bridge / "config.py").write_text("# stub\n")
+
+    order = []
+
+    async def fake_exec(container, cmd, **kwargs):
+        order.append(("exec", " ".join(cmd)))
+        return (0, "")
+
+    async def fake_push(container, local, remote):
+        order.append(("push", remote))
+        return (0, "")
+
+    with patch("tinyagentos.deployer.push_file", side_effect=fake_push), \
+         patch("tinyagentos.deployer.exec_in_container", side_effect=fake_exec):
+        count = await push_framework_bridge_dir("taos-agent-test", scripts, "kilo")
+
+    assert count == 1
+    mkdir_idx = [i for i, (kind, text) in enumerate(order)
+                 if kind == "exec" and text == "mkdir -p /tmp/kilo_bridge"]
+    assert mkdir_idx, f"no 'mkdir -p /tmp/kilo_bridge' exec before pushing: {order}"
+    assert len(mkdir_idx) == 1, f"exactly one mkdir expected, got {len(mkdir_idx)}: {order}"
+    first_push_idx = next(i for i, (kind, _) in enumerate(order) if kind == "push")
+    assert mkdir_idx[0] < first_push_idx, (
+        f"mkdir must precede the first push: {order}")
+
+
+@pytest.mark.asyncio
+async def test_push_framework_bridge_dir_mkdir_failure_raises_without_pushing(tmp_path):
+    """A non-zero mkdir rc raises and no module is pushed.
+
+    Keeps the function's contract: raises RuntimeError when the container-side
+    setup fails, and never leaves a half-pushed bridge directory behind.
+    """
+    scripts = tmp_path / "scripts"
+    bridge = scripts / "kilo_bridge"
+    bridge.mkdir(parents=True)
+    (bridge / "config.py").write_text("# stub\n")
+
+    pushed = []
+
+    async def failing_exec(container, cmd, **kwargs):
+        return (1, "mkdir: cannot create directory")
+
+    async def fake_push(container, local, remote):
+        pushed.append(remote)
+        return (0, "")
+
+    with patch("tinyagentos.deployer.push_file", side_effect=fake_push), \
+         patch("tinyagentos.deployer.exec_in_container", side_effect=failing_exec):
+        with pytest.raises(RuntimeError, match="Failed to create bridge dir"):
+            await push_framework_bridge_dir("taos-agent-test", scripts, "kilo")
+
+    assert pushed == [], f"no module may be pushed when mkdir fails: {pushed}"
 
 
 # ---------------------------------------------------------------------------

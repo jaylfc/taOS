@@ -24,10 +24,8 @@
 2. THEN PREFER THE SIMPLEST MECHANISM THAT WORKS. Mechanical does not mean elaborate. Count the moving parts. Complexity you add is complexity you debug later.
 3. USE REALTIME PUSH AND NOTIFICATIONS where available rather than a poller you maintain yourself. If something can notify you, let it.
 4. TWO TESTS before building: AUDITABLE (can you see WHAT happened afterwards, from a record that survives?) and DIAGNOSABLE (when it fails, can you tell WHY from ONE place?).
-5. THE WARNING SIGN: if you are chaining components to simulate something ONE CALL would do, stop and find the direct call. Async coordination faking synchronous request/response is a recurring anti-pattern.
+5. THE WARNING SIGN: if you are chaining components to simulate something ONE CALL would do, stop and find the direct call.
 6. Applies to WORKFLOWS AND PROCESSES too, not only code: monitoring, health checks, handoffs, escalation.
-
-**Worked example**: an agent needed a job completion signal. It chained five moving parts -- stream watcher, spool file, cron, ticker, polling loop -- to simulate polling. One synchronous call was the answer. The chain was auditable only by stitching four logs and failed in five ways.
 
 ## Acting for the user
 
