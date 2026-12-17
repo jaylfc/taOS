@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from grok_fake_cli import ERROR_NOT_SIGNED_IN, ok_json, write_stub
+from test_taos_agent_chat import app, client, tmp_data_dir  # noqa: F401  (route fixtures)
 
 
 def _patch_common(monkeypatch, app, harness):
@@ -31,6 +32,11 @@ def _patch_common(monkeypatch, app, harness):
     return opencode_calls
 
 
+async def _set_model(client):
+    r = await client.patch("/api/taos-agent/settings", json={"model": "grok-build"})
+    assert r.status_code == 200, r.text
+
+
 @pytest.mark.asyncio
 async def test_chat_grok_build_turn_runs_grok_not_opencode(client, app, monkeypatch, tmp_path):
     from tinyagentos.grok_build_runtime import GrokBuildHarness
@@ -39,6 +45,7 @@ async def test_chat_grok_build_turn_runs_grok_not_opencode(client, app, monkeypa
     harness = GrokBuildHarness(home=tmp_path / "home", key="xai-test", binary=stub)
     harness.write_home()
     calls = _patch_common(monkeypatch, app, harness)
+    await _set_model(client)
     app.state.taos_grok_build_session_id = None
     resp = await client.post("/api/taos-agent/chat",
                              json={"messages": [{"role": "user", "content": "ping"}]})
@@ -56,6 +63,7 @@ async def test_chat_grok_build_error_is_surfaced(client, app, monkeypatch, tmp_p
     harness = GrokBuildHarness(home=tmp_path / "home", key="xai-test", binary=stub)
     harness.write_home()
     _patch_common(monkeypatch, app, harness)
+    await _set_model(client)
     resp = await client.post("/api/taos-agent/chat",
                              json={"messages": [{"role": "user", "content": "ping"}]})
     assert resp.status_code == 200
@@ -75,6 +83,7 @@ async def test_chat_grok_build_not_ready_is_503(client, app, monkeypatch):
         raise GrokKeyMissingError("xai_api_key")
 
     monkeypatch.setattr(helpers, "ensure_taos_grok_build_harness", missing)
+    await _set_model(client)
     resp = await client.post("/api/taos-agent/chat",
                              json={"messages": [{"role": "user", "content": "ping"}]})
     assert resp.status_code == 503

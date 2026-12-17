@@ -47,33 +47,48 @@ def _scrub(text: str, key: str) -> str:
     return (text or "").replace(key, "***")[-300:]
 
 
-async def write_kilo_env(
-    container: str, key: str, *, push: PushFn, run: RunFn
+async def write_env_file(
+    container: str, *, path: str, var: str, key: str, push: PushFn, run: RunFn,
+    error: type[Exception] = KiloCredentialError,
 ) -> None:
-    """Install ``KILO_API_KEY=<key>`` at KILO_ENV_PATH with mode 0600.
-
-    The directory is made 0700 first so the file is unreadable by anyone but
-    root even in the instant between the push and the chmod.
-    """
-    body = render_env(key)
-    rc, out = await run(container, ["install", "-d", "-m", "700", KILO_ENV_DIR])
+    """Install ``<var>=<key>`` at *path* with mode 0600 (shared by the Kilo and
+    Grok Build agents). The directory is made 0700 first so the file is
+    unreadable by anyone but root even in the instant between the push and
+    the chmod. Error messages never contain the key."""
+    try:
+        validate_key(key)
+    except KiloCredentialError as exc:
+        raise error(str(exc).replace("Kilo API key", "API key")) from None
+    body = f"{var}={key}\n"
+    name = Path(path).name
+    directory = str(Path(path).parent)
+    rc, out = await run(container, ["install", "-d", "-m", "700", directory])
     if rc != 0:
-        raise KiloCredentialError(f"could not create {KILO_ENV_DIR}: {_scrub(out, key)}")
+        raise error(f"could not create {directory}: {_scrub(out, key)}")
     # mkstemp creates the host-side file 0600; it is removed right after push.
-    fd, tmp = tempfile.mkstemp(prefix="kilo-env-")
+    fd, tmp = tempfile.mkstemp(prefix=f"{name}-")
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(body)
-        rc, out = await push(container, tmp, KILO_ENV_PATH)
+        rc, out = await push(container, tmp, path)
     finally:
         try:
             os.unlink(tmp)
         except FileNotFoundError:
             pass
     if rc != 0:
-        raise KiloCredentialError(f"could not push kilo.env (rc={rc}): {_scrub(out, key)}")
-    for argv in (["chmod", "600", KILO_ENV_PATH], ["chown", "root:root", KILO_ENV_PATH]):
+        raise error(f"could not push {name} (rc={rc}): {_scrub(out, key)}")
+    for argv in (["chmod", "600", path], ["chown", "root:root", path]):
         rc, out = await run(container, argv)
         if rc != 0:
-            raise KiloCredentialError(f"{argv[0]} on kilo.env failed: {_scrub(out, key)}")
-    logger.info("kilo.env written for %s (key not logged)", container)
+            raise error(f"{argv[0]} on {name} failed: {_scrub(out, key)}")
+    logger.info("%s written for %s (key not logged)", name, container)
+
+
+async def write_kilo_env(
+    container: str, key: str, *, push: PushFn, run: RunFn
+) -> None:
+    """Install ``KILO_API_KEY=<key>`` at KILO_ENV_PATH with mode 0600."""
+    render_env(key)  # validates; the Kilo error message is kept as is
+    await write_env_file(container, path=KILO_ENV_PATH, var="KILO_API_KEY", key=key,
+                         push=push, run=run)

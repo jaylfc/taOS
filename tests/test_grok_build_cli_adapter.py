@@ -1,7 +1,8 @@
 """Grok Build CLI adapter for the taOS Agent chat route (mirrors the kilo one).
 
 ``grok --output-format json`` returns one object per turn, so a successful
-turn is one ``final`` reply (no deltas); a failed turn is one ``error``.
+turn is the whole reply as one ``delta`` (the chat route streams deltas only)
+then the ``final``; a failed turn is one ``error``.
 """
 from __future__ import annotations
 
@@ -30,7 +31,8 @@ async def test_prompt_emits_final_and_stores_session(tmp_path):
     a = _adapter(tmp_path, ok_json("pong", "ses-1"), replies)
     assert await a.ensure_session() is None
     await a.prompt("hello", trace_id="t1")
-    assert replies == [{"kind": "final", "trace_id": "t1", "content": "pong"}]
+    assert replies == [{"kind": "delta", "trace_id": "t1", "content": "pong"},
+                       {"kind": "final", "trace_id": "t1", "content": "pong"}]
     assert a.session_id == "ses-1"
     await a.close()
 

@@ -76,7 +76,7 @@ async def test_turn_posts_final_reply(tmp_path):
         await bridge.handle_user_message(CHANNEL, _evt("m1"))
     finally:
         await bridge.close()
-    assert posted == [{"kind": "final", "id": "m1", "content": "pong"}]
+    assert posted == [{"kind": "final", "id": "m1", "channel_id": "ch-1", "content": "pong"}]
     assert bridge._taos.post_thinking.await_count == 2  # start and end
 
 
@@ -241,10 +241,12 @@ async def test_gate_approval_lets_bridge_connect(monkeypatch, tmp_path):
     with patch.object(bridge_main, "GrokBridge") as gb:
         gb.return_value.run_forever = AsyncMock()
         gb.return_value.close = AsyncMock()
-        await bridge_main._amain(gate_http=_Bus("approved"), gate_sleep=_stop_after(5),
+        await bridge_main._amain(gate_http=_Bus("accepted"), gate_sleep=_stop_after(99),
                                  gate_state_dir=tmp_path)
     gb.assert_called_once()
     gb.return_value.run_forever.assert_awaited_once()
+    status = json.loads((tmp_path / "kilo-identity.json").read_text())
+    assert status["state"] == "approved" and status["online"] is True
 
 
 # ---------------------------------------------------------------- package shape
@@ -263,8 +265,15 @@ def test_vendored_modules_match_kilo_bridge(name):
 def test_bridge_modules_small_and_stdlib_or_httpx_only():
     modules = sorted(BRIDGE_DIR.glob("*.py"))
     assert {"main.py", "config.py", "grok_cli.py", "events.py"} <= {m.name for m in modules}
+    import ast
+
     for path in modules:
         text = path.read_text(encoding="utf-8")
         assert len(text.splitlines()) <= 200, f"{path.name} over 200 lines"
-        assert "tinyagentos." not in text.replace("tinyagentos.scripts.kilo_identity", ""), (
-            f"{path.name} imports the controller package; the container has none")
+        if path.name == "identity_gate.py":
+            continue  # vendored: its tinyagentos import is the repo-checkout fallback
+        for node in ast.walk(ast.parse(text)):
+            mods = [a.name for a in node.names] if isinstance(node, ast.Import) else (
+                [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+            assert not any(m.startswith("tinyagentos") for m in mods), (
+                f"{path.name} imports the controller package; the container has none")

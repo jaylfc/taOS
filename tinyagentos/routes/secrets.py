@@ -13,6 +13,8 @@ from tinyagentos.auth_context import (
     require_admin,
     require_agent_owner_or_admin,
 )
+from tinyagentos.grok_build_agent.credentials import is_grok_key_name
+from tinyagentos.grok_build_agent.secret_rotation import rotate_for_secret_update as rotate_grok_keys
 from tinyagentos.kilo_agent.bridge_env import is_kilo_key_name
 from tinyagentos.kilo_agent.secret_rotation import rotate_for_secret_update
 from tinyagentos.secrets import WriteOnceError
@@ -154,6 +156,15 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
         )
         if rotated:
             out["kilo_rotation"] = rotated
+    if is_grok_key_name(name) and body.value:
+        # Rewrite grok.env in each Grok Build agent holding the secret; the
+        # next turn uses the new key, nothing restarts.
+        rec = await store.get(name)
+        rotated = await rotate_grok_keys(
+            name, body.value, (rec or {}).get("agents", []), request.app.state.config.agents
+        )
+        if rotated:
+            out["grok_build_rotation"] = rotated
     return out
 
 
