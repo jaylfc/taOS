@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later. taOS desktop Trash (empty), original artwork drawn for taOS.
+     Plain shapes and linear gradients only (no filters or masks), so every SVG renderer draws it. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#B7BCC5"/>
+      <stop offset="0.18" stop-color="#E4E7EC"/>
+      <stop offset="0.82" stop-color="#E4E7EC"/>
+      <stop offset="1" stop-color="#AEB3BD"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000000" stop-opacity="0.14"/>
+      <stop offset="0.25" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F3F4F7"/>
+      <stop offset="1" stop-color="#C9CDD5"/>
+    </linearGradient>
+  </defs>
+  <path d="M30 38 H98 L91.5 108 C91 113 87.5 116 82.5 116 H45.5 C40.5 116 37 113 36.5 108 Z" fill="url(#body)"/>
+  <path d="M30 38 H98 L91.5 108 C91 113 87.5 116 82.5 116 H45.5 C40.5 116 37 113 36.5 108 Z" fill="url(#shade)"/>
+  <g stroke="#9CA2AD" stroke-width="4" stroke-linecap="round">
+    <path d="M50 52 L51.5 102"/>
+    <path d="M64 52 V102"/>
+    <path d="M78 52 L76.5 102"/>
+  </g>
+  <rect x="50" y="17" width="28" height="12" rx="5" fill="none" stroke="#A3A9B4" stroke-width="4.5"/>
+  <rect x="22" y="26" width="84" height="14" rx="7" fill="url(#lid)"/>
+  <rect x="22" y="37" width="84" height="3" rx="1.5" fill="#000000" fill-opacity="0.08"/>
+</svg>
