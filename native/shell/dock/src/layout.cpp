@@ -53,18 +53,24 @@ static int layoutZones(const LayoutInput &in, Layout &l) {
 
 Layout compute(const LayoutInput &in) {
     Layout l;
-    l.iconSize = iconFor(in.size);
     l.vertical = in.position == QLatin1String("left") || in.position == QLatin1String("right");
-    l.cell = l.iconSize + 12;
-    l.stripCross = l.iconSize + 22;
     l.gap = in.attached ? 0 : in.gap;
-    l.radius = std::max(12, l.iconSize / 3 + 6);
-    l.headroom = in.magnify ? int(std::lround(l.iconSize * 0.55)) : 0;
-    l.edge = in.magnify ? l.iconSize / 2 : 0;
-    l.band = l.headroom;
     l.margin = l.gap;
     const int mainAvail = (l.vertical ? in.output.height() : in.output.width()) - 16;
-    l.stripMain = in.zones.isEmpty() ? 2 * l.padding + in.items * l.cell + in.separators * l.separatorWidth : layoutZones(in, l);
+    // Too many items for the screen: the icons shrink until the dock fits, as on a Mac (never below kMinIcon; past
+    // that the strip is clipped). Cells mode has a fixed cell, so only the clip applies there.
+    for (int icon = iconFor(in.size);; icon -= 2) {
+        l.iconSize = icon;
+        l.cell = l.iconSize + 12;
+        l.stripCross = l.iconSize + 22;
+        l.radius = std::max(12, l.iconSize / 3 + 6);
+        l.headroom = in.magnify ? int(std::lround(l.iconSize * 0.55)) : 0;
+        l.edge = in.magnify ? l.iconSize / 2 : 0;
+        l.band = l.headroom;
+        l.zoneRects.clear(); l.itemSlots.clear(); l.dividers.clear();
+        l.stripMain = in.zones.isEmpty() ? 2 * l.padding + in.items * l.cell + in.separators * l.separatorWidth : layoutZones(in, l);
+        if (l.stripMain <= mainAvail - 2 * l.edge || icon - 2 < kMinIcon || in.zoneStyle == QLatin1String("cells")) break;
+    }
     l.stripMain = std::min(l.stripMain, std::max(l.cell + 2 * l.padding, mainAvail - 2 * l.edge));
     const int surfMain = l.stripMain + 2 * l.edge;
     const int surfCross = l.band + l.stripCross;

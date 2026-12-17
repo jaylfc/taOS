@@ -334,6 +334,21 @@ private slots:
         QCOMPARE(v.zoneRects[1], QRect(0, 140, v.stripCross, 192));
         QCOMPARE(v.itemSlots[6].y(), 60);                        // a widget is one cell tall on a side dock
     }
+    void aLongDockShrinksItsIconsToFitTheScreen() {
+        LayoutInput in;
+        in.position = QStringLiteral("left");
+        in.size = QStringLiteral("large");
+        in.output = QSize(1920, 1080);
+        in.zones = {{2, 2, 2, 2}, QVector<int>(12, 2), QVector<int>(4, 2), {2}};   // 21 items: too tall for 64 px icons
+        const Layout l = DockLayout::compute(in);
+        QVERIFY2(l.iconSize < 64, "the icons shrink");
+        QVERIFY(l.iconSize >= DockLayout::kMinIcon);
+        QVERIFY2(l.stripMain <= 1080 - 16, "and the whole dock is on screen");
+        const QPoint last = l.itemSlots.last();
+        QVERIFY(last.x() + last.y() <= l.stripMain);
+        in.zones = {{2, 2, 2, 2}, QVector<int>(6, 2), {2}, {2}};                     // 12 items fit: they keep their size
+        QCOMPARE(DockLayout::compute(in).iconSize, 64);
+    }
     void dividersAndGapsAreOneStrip() {
         LayoutInput in;
         in.zoneStyle = QStringLiteral("dividers");

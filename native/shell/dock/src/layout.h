@@ -70,4 +70,5 @@ Layout compute(const LayoutInput &in);
 // dock.json "gap" (0..24, -1 unset) wins; else the session default $TAOS_DOCK_GAP (the KWin session sets 4); else 8.
 int resolveGap(int configured);
 constexpr int kTriggerPx = 2;
+constexpr int kMinIcon = 28;   // the smallest a dock icon gets when it shrinks to fit the screen
 }

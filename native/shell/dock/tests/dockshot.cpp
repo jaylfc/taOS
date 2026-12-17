@@ -62,6 +62,8 @@ int main(int argc, char **argv) {
     if (!themes.start(&err)) { fprintf(stderr, "theme: %s\n", qPrintable(err)); return 1; }
 
     DockConfig cfg;
+    // --pinned-from <dock.json>: someone's own pins (a copy of their file), to check a long dock fits
+    if (const QString from = opt("--pinned-from", QString()); !from.isEmpty()) DockConfigFile::read(from, &cfg);
     cfg.position = opt("--position", QStringLiteral("bottom"));
     cfg.attached = a.contains(QLatin1String("--attached"));
     cfg.size = opt("--size", QStringLiteral("medium"));
