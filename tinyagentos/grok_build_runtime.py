@@ -26,8 +26,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from tinyagentos.kilo_runtime import TurnResult
-from tinyagentos.scripts.grok_build_bridge import grok_cli
-from tinyagentos.scripts.grok_build_bridge.grok_cli import GrokBinaryNotFoundError
 
 __all__ = [
     "XAI_API_KEY_SECRET", "GrokBinaryNotFoundError", "GrokKeyMissingError", "GrokBuildHarness",
@@ -43,8 +41,20 @@ TURN_TIMEOUT = 300.0
 _GROK_FALLBACK_PATHS = ("/usr/local/bin/grok", "~/.grok/bin/grok")
 
 
+class GrokBinaryNotFoundError(RuntimeError):
+    """The ``grok`` binary is not installed or not reachable."""
+
+
 class GrokKeyMissingError(RuntimeError):
     """The ``xai_api_key`` secret is absent or empty."""
+
+
+def _grok_cli():
+    """The shared turn driver, imported on first use so controller start-up
+    never depends on the container-side scripts directory."""
+    from tinyagentos.scripts.grok_build_bridge import grok_cli
+
+    return grok_cli
 
 
 def resolve_grok_binary() -> str | None:
@@ -107,11 +117,15 @@ class GrokBuildHarness:
         """One grok turn. Never raises for a failed turn (a missing binary
         raises :class:`GrokBinaryNotFoundError`). ``on_event`` is accepted for
         interface parity; the JSON output format has no events to stream."""
-        reply = await grok_cli.run_turn(
-            self.binary, text, workspace=str(self.workspace), home=str(self.home),
-            key=self.key, session_id=session_id, model=model_flag_for(self.model),
-            timeout=self.turn_timeout,
-        )
+        grok_cli = _grok_cli()
+        try:
+            reply = await grok_cli.run_turn(
+                self.binary, text, workspace=str(self.workspace), home=str(self.home),
+                key=self.key, session_id=session_id, model=model_flag_for(self.model),
+                timeout=self.turn_timeout,
+            )
+        except grok_cli.GrokBinaryNotFoundError as exc:
+            raise GrokBinaryNotFoundError(str(exc)) from exc
         return TurnResult(returncode=reply.returncode, reply=reply.text if reply.ok else "",
                           detail="" if reply.ok else reply.error, timed_out=reply.timed_out,
                           session_id=reply.session_id)

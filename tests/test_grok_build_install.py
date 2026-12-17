@@ -62,6 +62,8 @@ def test_auto_update_disabled_and_workspace_git():
     assert "Environment=GROK_DISABLE_AUTOUPDATER=1" in text
     assert "/etc/profile.d/taos-grok.sh" in text, "the shell login session must not self-update either"
     assert "git -C /root/grok-work init" in text
+    assert "auto_update = false" in text and "/root/.grok/config.toml" in text, (
+        "the CLI's persistent switch also covers non-login shells")
 
 
 def test_bridge_unit():

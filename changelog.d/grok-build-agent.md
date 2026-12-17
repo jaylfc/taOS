@@ -11,12 +11,5 @@
 
 ### Changed
 - Internal: the Kilo API key writer is now shared (`write_env_file`), and the Kilo / Grok Build deploy hooks go through one module (`tinyagentos/cli_agent_provision.py`). Kilo agents behave exactly as before.
-
-### Known limitations
-- Replies arrive whole, not streamed token by token, and tool calls are not shown as separate steps yet. The JSON output mode returns one object per turn; grok's streaming output modes are a planned follow-up.
-- Attachments are not passed to Grok Build yet.
-- The bus status file keeps the shared name `kilo-identity.json`.
-- Only Linux x86_64 and aarch64 containers are supported, the platforms the pinned checksums cover.
-
-### Upgrade and rollback
-- Nothing to do for existing agents. To remove a Grok Build agent, delete it like any other agent. To stop using the harness, set `taos_agent.framework` back to `auto`.
+- Known limitations: replies arrive whole, not streamed token by token, and tool calls are not shown as separate steps yet (the JSON output mode returns one object per turn; grok's streaming output modes are a planned follow-up). Attachments are not passed to Grok Build yet. If resuming a conversation's grok session fails, the next message starts a fresh session. The bus status file keeps the shared name `kilo-identity.json`. Only Linux x86_64 and aarch64 containers are supported (the platforms the pinned checksums cover).
+- Upgrade and rollback: nothing to do for existing agents. To remove a Grok Build agent, delete it like any other agent; to stop using the harness, set `taos_agent.framework` back to `auto`.

@@ -59,6 +59,12 @@ fetch_verified_grok /usr/local/bin/grok
 # person's own shell (where they run `grok login`).
 echo 'export GROK_DISABLE_AUTOUPDATER=1' > /etc/profile.d/taos-grok.sh
 chmod 644 /etc/profile.d/taos-grok.sh
+# The CLI's own persistent switch (works for non-login shells too). An
+# existing config is left alone.
+mkdir -p /root/.grok
+if [ ! -e /root/.grok/config.toml ]; then
+    printf '[cli]\nauto_update = false\n' > /root/.grok/config.toml
+fi
 
 # (3) Workspace. A git repo, so grok's project discovery stops here.
 mkdir -p /root/grok-work

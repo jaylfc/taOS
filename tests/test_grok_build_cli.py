@@ -149,6 +149,31 @@ async def test_run_turn_timeout_kills(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_timeout_kills_tool_processes_too(tmp_path):
+    """--always-approve lets grok start tools; a timed-out turn must not leave
+    them running (the whole process group is killed)."""
+    d = tmp_path / "bin"
+    stub = write_stub(d, ok_json(), sleep=30)
+    body = Path(stub).read_text().replace(
+        "sleep 30", f'sleep 60 & echo $! > "{d}/child.pid"; sleep 30')
+    Path(stub).write_text(body)
+    r = await grok_cli.run_turn(stub, "hi", workspace=str(tmp_path), home=str(tmp_path),
+                                key=None, timeout=0.5)
+    assert r.timed_out
+    pid = int((d / "child.pid").read_text())
+    import asyncio as _a
+    for _ in range(20):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        await _a.sleep(0.05)
+    else:
+        os.kill(pid, 9)
+        pytest.fail("grok's child process survived the timeout")
+
+
+@pytest.mark.asyncio
 async def test_run_turn_missing_binary_raises(tmp_path):
     with pytest.raises(grok_cli.GrokBinaryNotFoundError):
         await grok_cli.run_turn(str(tmp_path / "nope"), "hi", workspace=str(tmp_path),

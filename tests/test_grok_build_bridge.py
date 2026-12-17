@@ -113,6 +113,27 @@ async def test_not_signed_in_gives_one_error_and_no_session(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_failed_resume_drops_the_session(tmp_path):
+    """A resume that fails would fail every later turn; the next message
+    starts a fresh grok session."""
+    d = tmp_path / "bin"
+    bridge, posted = _bridge(_cfg(tmp_path, write_stub(d, ERROR_NOT_SIGNED_IN, rc=1)))
+    bridge._sessions["th-1"] = "stale"
+    try:
+        await bridge.handle_user_message(CHANNEL, _evt("m1", "th-1"))
+        argv = dumped_argv(d)
+        assert argv[argv.index("--resume") + 1] == "stale"
+        assert bridge._sessions == {}
+        write_stub(d, ok_json("pong", "fresh"))
+        await bridge.handle_user_message(CHANNEL, _evt("m2", "th-1"))
+        assert "--resume" not in dumped_argv(d)
+        assert bridge._sessions == {"th-1": "fresh"}
+    finally:
+        await bridge.close()
+    assert [p["kind"] for p in posted] == ["error", "final"]
+
+
+@pytest.mark.asyncio
 async def test_missing_binary_gives_error_reply(tmp_path):
     bridge, posted = _bridge(_cfg(tmp_path, str(tmp_path / "no-grok")))
     try:

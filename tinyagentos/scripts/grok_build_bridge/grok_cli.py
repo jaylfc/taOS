@@ -29,6 +29,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -138,6 +139,17 @@ def parse_output(stdout: str, stderr: str, returncode: int) -> GrokReply:
     return GrokReply(ok=True, text=text, session_id=sid, returncode=returncode)
 
 
+def _kill_group(proc) -> None:
+    """SIGKILL grok and every tool process it started (same process group)."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+
+
 async def run_turn(binary: str, text: str, *, workspace: str, home: str, key: str | None,
                    session_id: str | None = None, model: str | None = None,
                    timeout: float = 1800.0) -> GrokReply:
@@ -154,24 +166,19 @@ async def run_turn(binary: str, text: str, *, workspace: str, home: str, key: st
                 *argv, cwd=workspace, env=child_env(home, key),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE, limit=_STREAM_LIMIT,
+                start_new_session=True,  # its own process group: a kill reaches grok's children
             )
         except (FileNotFoundError, PermissionError) as exc:
             raise GrokBinaryNotFoundError(f"grok binary not found ({binary!r})") from exc
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except asyncio.TimeoutError:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
+            _kill_group(proc)
             await proc.wait()
             return GrokReply(ok=False, timed_out=True, returncode=-1,
                              error=f"grok turn exceeded {timeout:g}s")
         except asyncio.CancelledError:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
+            _kill_group(proc)
             raise
         reply = parse_output(out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
                              proc.returncode or 0)

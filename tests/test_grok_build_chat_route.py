@@ -6,13 +6,27 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from grok_fake_cli import ERROR_NOT_SIGNED_IN, ok_json, write_stub
-import test_taos_agent_chat as _chat
+from httpx import ASGITransport, AsyncClient
+from taos_test_csrf import csrf_event_hooks
 
-# Reuse the chat route fixtures under their own names (set via globals() so
-# the test parameters do not read as redefinitions of an import).
-for _name in ("tmp_data_dir", "app", "client"):
-    globals()[_name] = getattr(_chat, _name)
+
+@pytest_asyncio.fixture
+async def client(app):
+    """An admin session with the desktop settings store open (the chat route
+    reads the taOS Agent prefs from it), as in test_taos_agent_chat.py."""
+    ds = app.state.desktop_settings
+    if ds._db is not None:
+        await ds.close()
+    await ds.init()
+    app.state.auth.setup_user("admin", "Test Admin", "", "testpass")
+    record = app.state.auth.find_user("admin")
+    token = app.state.auth.create_session(user_id=record["id"] if record else "", long_lived=True)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           cookies={"taos_session": token}, event_hooks=csrf_event_hooks()) as c:
+        yield c
+    await ds.close()
 
 
 def _patch_common(monkeypatch, app, harness):

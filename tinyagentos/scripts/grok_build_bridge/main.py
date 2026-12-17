@@ -66,6 +66,10 @@ class GrokBridge:
         )
         if reply.ok and reply.session_id:
             self._sessions[conversation_id] = reply.session_id
+        elif not reply.ok:
+            # A failed resume would fail every later turn the same way; the
+            # next message starts a fresh grok session instead.
+            self._sessions.pop(conversation_id, None)
         return reply
 
     async def handle_user_message(self, channel: dict, evt: dict) -> None:
