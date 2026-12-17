@@ -8,17 +8,18 @@ add_library(taosdock_core STATIC
     src/swayipc.cpp src/swayipc.h src/swayengine.cpp src/swayengine.h
     src/cliengine.cpp src/cliengine.h
     src/desktopentry.cpp src/desktopentry.h
-    src/dockconfig.cpp src/dockconfig.h
+    src/dockconfig.cpp src/dockconfig.h src/dockzones.cpp src/dockzones.h src/dockstripmenu.cpp src/dockstripmenu.h
     src/layout.cpp src/layout.h
-    src/dockmodel.cpp src/dockmodel.h
+    src/dockmodel.cpp src/dockmodel.h src/dockmodelmenu.cpp src/dockzoneitems.cpp src/dockzoneitems.h
     src/taskbarmodel.cpp src/taskbarmodel.h
-    src/dockcontroller.cpp src/dockcontroller.h
-    src/dockcli.cpp src/dockcli.h
+    src/dockcontroller.cpp src/dockcontroller.h src/dockcontroller_taskbar.cpp src/dockcontroller_zones.cpp
+    src/dockcli.cpp src/dockcli.h src/dockzonecli.cpp
     src/iconprovider.cpp src/iconprovider.h
     src/desktopmode.cpp src/desktopmode.h
-    src/dockipc.cpp src/dockipc.h)
+    src/dockipc.cpp src/dockipc.h
+    src/livesources.cpp src/livesources.h)
 target_include_directories(taosdock_core PUBLIC src)
-target_link_libraries(taosdock_core PUBLIC taos_common Qt6::Core Qt6::Gui Qt6::Network Qt6::Quick Qt6::Qml)
+target_link_libraries(taosdock_core PUBLIC taos_common Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(taos-dock src/main.cpp src/dockmanager.cpp src/dockmanager.h)
@@ -34,7 +35,11 @@ qt_add_resources(taos-dock dock_resources
         qml/DockSettings.qml
         qml/Tip.qml
         qml/MenuGlyph.qml
-        qml/MenuPanel.qml)
+        qml/MenuPanel.qml
+        qml/DockGlass.qml
+        qml/ItemFace.qml
+        qml/ZoneGlyph.qml
+        qml/ClockFace.qml)
 target_link_libraries(taos-dock PRIVATE taosdock_core LayerShellQt::Interface)
 install(TARGETS taos-dock RUNTIME DESTINATION bin)
 
@@ -55,6 +60,7 @@ taos_dock_test(test_sway_integration)
 taos_dock_test(test_modefollow)
 taos_dock_test(test_dockmenu)
 taos_dock_test(test_taskbarmodel)
+taos_dock_test(test_dockzones)
 
 # Dev tool: renders the dock, its menu and the settings popover offscreen (tests/dockshot.cpp).
 qt_add_executable(dockshot tests/dockshot.cpp)

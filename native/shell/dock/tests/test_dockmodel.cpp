@@ -19,6 +19,15 @@ static WindowInfo win(int id, const char *app, const char *title, bool focused =
     return w;
 }
 
+// These tests are about the app rows (Pinned and Open). The System and Custom zones add their own rows in front and
+// behind; test_dockzones covers them, so here the model shows only the two app zones and row numbers stay app rows.
+static QVector<DockZone> appZones() {
+    QVector<DockZone> z = DockZones::defaults();
+    DockZones::setShown(&z, QStringLiteral("system"), false, nullptr);
+    DockZones::setShown(&z, QStringLiteral("custom"), false, nullptr);
+    return z;
+}
+
 class DockModelTest : public QObject {
     Q_OBJECT
     DesktopIndex idx;
@@ -32,6 +41,7 @@ private slots:
         idx.add(entry("act", "Activity", "act.app", true));
         idx.add(entry("browser", "Browser", "", false, true));
         mp.reset(new DockModel);
+        mp->setZones(appZones());
         mp->setIndex(&idx);
         mp->setPinned({QStringLiteral("files"), QStringLiteral("foot"), QStringLiteral("act"), QStringLiteral("gone")});   // "gone" is not installed
     }
@@ -39,19 +49,21 @@ private slots:
         mp->setWindows({win(4, "browser", "docs"), win(2, "foot", "sh", true), win(9, "mystery", "x"), win(3, "browser", "min", false, true), win(7, "foot", "min2", false, true)});
         QCOMPARE(keys(), (QStringList{QStringLiteral("files"), QStringLiteral("foot"), QStringLiteral("act"),
                                       QStringLiteral("browser"), QStringLiteral("app:mystery"),
-                                      QStringLiteral("separator"), QStringLiteral("win:3"), QStringLiteral("win:7")}));
+                                      QStringLiteral("win:3"), QStringLiteral("win:7")}));   // no separator row: the zones draw the gaps
         QVERIFY(mp->items()[1].running && mp->items()[1].focused && mp->items()[1].pinned);
         QVERIFY(!mp->items()[0].running);
         QCOMPARE(mp->items()[1].windows.size(), 2);             // minimised windows count for their app
         QCOMPARE(mp->items()[1].minimisedCount, 1);
-        QCOMPARE(mp->items()[6].kind, DockItem::Minimised);
-        QCOMPARE(mp->items()[6].title, QStringLiteral("min"));
+        QCOMPARE(mp->items()[5].kind, DockItem::Minimised);
+        QCOMPARE(mp->items()[5].title, QStringLiteral("min"));
+        QCOMPARE(mp->items()[5].zone, QStringLiteral("open"));
         QCOMPARE(mp->pinnedCount(), 3);                          // the uninstalled pin is hidden, not lost
         QVERIFY(mp->pinnedList().contains(QStringLiteral("gone")));
     }
-    void noSeparatorWithoutMinimisedWindows() {
-        mp->setWindows({win(2, "foot", "sh", true)});
-        QVERIFY(!keys().contains(QStringLiteral("separator")));
+    void minimisedWindowsJoinTheOpenZone() {
+        mp->setWindows({win(2, "foot", "sh", true), win(3, "foot", "m", false, true)});
+        QCOMPARE(mp->items().last().key, QStringLiteral("win:3"));
+        QCOMPARE(mp->items().last().zone, QStringLiteral("open"));
     }
     void accessibleNames() {
         mp->setWindows({win(1, "act.app", "A", true), win(2, "act.app", "B"), win(3, "foot", "t", false, true)});
@@ -86,7 +98,7 @@ private slots:
         a = mp->primaryAction(1);
         QCOMPARE(a.type, DockAction::Restore);
         QCOMPARE(a.windowId, 5);
-        // the minimised item in the separator section restores too
+        // the minimised item in the Open zone restores too
         QCOMPARE(mp->primaryAction(mp->rowForKey(QStringLiteral("win:5"))).type, DockAction::Restore);
     }
     void clickPicksTheMostRecentWindow() {
@@ -125,14 +137,14 @@ private slots:
         QStringList ids;
         for (const DockMenuRow &r : mp->menuFor(mp->rowForKey(QStringLiteral("browser")))) if (r.kind == DockMenuRow::Entry) ids << r.id;
         QCOMPARE(ids, (QStringList{QStringLiteral("window:1"), QStringLiteral("window:2"), QStringLiteral("minimise-all"), QStringLiteral("new-window"),
-                                   QStringLiteral("pin"), QStringLiteral("quit"), QStringLiteral("settings")}));
+                                   QStringLiteral("pin"), QStringLiteral("quit")}));   // no dock options on an app icon
         ids.clear();
         for (const DockMenuRow &r : mp->menuFor(mp->rowForKey(QStringLiteral("foot")))) if (r.kind == DockMenuRow::Entry) ids << r.id;
-        QCOMPARE(ids, (QStringList{QStringLiteral("unpin"), QStringLiteral("settings")}));   // pinned, not running: no Quit, no windows
+        QCOMPARE(ids, QStringList{QStringLiteral("unpin")});   // pinned, not running: no Quit, no windows
         ids.clear();
         for (const DockMenuRow &r : mp->menuFor(mp->rowForKey(QStringLiteral("win:2")))) if (r.kind == DockMenuRow::Entry) ids << r.id;
-        QCOMPARE(ids, (QStringList{QStringLiteral("restore"), QStringLiteral("close"), QStringLiteral("settings")}));
-        QCOMPARE(mp->menuFor(-1).size(), 1);
+        QCOMPARE(ids, (QStringList{QStringLiteral("restore"), QStringLiteral("close")}));
+        QVERIFY(mp->menuFor(-1).isEmpty());   // the strip's own menu is DockStripMenu
         QCOMPARE(mp->windowListFor(mp->rowForKey(QStringLiteral("browser"))).size(), 2);
     }
     // The window controls: one list, built in one place, for the single-window menu, the per-window submenu of an app
@@ -290,6 +302,7 @@ private slots:
         group.location = QStringLiteral("app-group:chromium");
         idx.add(group);
         DockModel m;
+        m.setZones(appZones());
         m.setIndex(&idx);
         m.setPinned({ QStringLiteral("chromium"), QStringLiteral("taos-appgroups-chromium") });
         m.setWindows({});
@@ -302,6 +315,7 @@ private slots:
         host.location = QStringLiteral("host");
         idx.add(host);
         DockModel m;
+        m.setZones(appZones());
         m.setIndex(&idx);
         m.setPinned({ QStringLiteral("chromium") });
         m.setWindows({ win(1, "chromium", "Host Chromium") });
@@ -323,6 +337,7 @@ private slots:
         group.location = QStringLiteral("app-group:chromium");
         idx.add(group);
         DockModel m;
+        m.setZones(appZones());
         m.setIndex(&idx);
         m.setPinned({ QStringLiteral("chromium"), QStringLiteral("taos-appgroups-chromium") });
         m.setWindows({});
@@ -330,6 +345,7 @@ private slots:
         QCOMPARE(m.data(m.index(1), DockModel::ShowLocationMarkRole).toBool(), true);
         // one host app on its own: no mark
         DockModel solo;
+        solo.setZones(appZones());
         solo.setIndex(&idx);
         solo.setPinned({ QStringLiteral("chromium") });
         solo.setWindows({});
@@ -340,6 +356,7 @@ private slots:
         container.location = QStringLiteral("container:firefox");
         idx.add(container);
         DockModel soloNonHost;
+        soloNonHost.setZones(appZones());
         soloNonHost.setIndex(&idx);
         soloNonHost.setPinned({ QStringLiteral("taos-containers-firefox") });
         soloNonHost.setWindows({});
@@ -359,6 +376,7 @@ private slots:
     // window carries its own location instead of folding into a plain app key.
     void unmatchedWindowsFromDifferentLocationsKeepSeparateIcons() {
         DockModel m;
+        m.setZones(appZones());
         m.setIndex(&idx);
         m.setPinned({});
         WindowInfo host = win(1, "mystery", "host window");
@@ -375,6 +393,7 @@ private slots:
         QVERIFY(keys.contains(QStringLiteral("app:mystery|app-group:mystery")));
         // an empty-location window keeps the plain key
         DockModel solo;
+        solo.setZones(appZones());
         solo.setIndex(&idx);
         solo.setPinned({});
         solo.setWindows({win(9, "mystery", "x")});

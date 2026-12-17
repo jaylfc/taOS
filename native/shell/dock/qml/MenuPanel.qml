@@ -84,7 +84,7 @@ Item {
                         width: parent.width - 20 - (row.hasChildren || row.modelData.current ? 20 : 0)
                         elide: Text.ElideRight
                         text: row.modelData.text + (row.modelData.minimised ? "  (minimised)" : "")
-                        color: row.modelData.current ? Theme.textSecondary : !row.modelData.enabled ? Theme.textTertiary : row.modelData.danger ? Theme.danger : Theme.text
+                        color: row.modelData.current && !row.modelData.checkable ? Theme.textSecondary : !row.modelData.enabled ? Theme.textTertiary : row.modelData.danger ? Theme.danger : Theme.text
                         font.family: panel.menu.fontFamily
                         font.pixelSize: 13
                     }
@@ -94,7 +94,7 @@ Item {
                         anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         kind: row.hasChildren ? "chevron" : "check"
-                        color: row.modelData.current ? Theme.textSecondary : Theme.text
+                        color: row.modelData.current && !row.modelData.checkable ? Theme.textSecondary : Theme.text
                     }
                     MouseArea {
                         id: ma
@@ -105,6 +105,8 @@ Item {
                         onClicked: { if (row.modelData.opens) panel.menu.open(panel.level, row.index); else Dock.invokePath(panel.path.concat([row.index])) }
                         Accessible.role: Accessible.MenuItem
                         Accessible.name: row.modelData.accessible ? row.modelData.accessible : row.modelData.text
+                        Accessible.checkable: !!row.modelData.checkable
+                        Accessible.checked: !!row.modelData.checkable && row.modelData.current
                         Accessible.description: row.hasChildren ? qsTr("Opens a submenu") : ""
                         Accessible.onPressAction: { if (row.modelData.opens) panel.menu.open(panel.level, row.index); else Dock.invokePath(panel.path.concat([row.index])) }
                     }

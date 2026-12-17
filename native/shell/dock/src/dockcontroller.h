@@ -37,6 +37,12 @@ class DockController : public QObject {
     Q_PROPERTY(bool shrunk READ shrunk NOTIFY shrunkChanged)
     Q_PROPERTY(bool keyboardActive READ keyboardActive NOTIFY keyboardActiveChanged)
     Q_PROPERTY(QVariantList menuRows READ menuRows NOTIFY menuRowsChanged)
+    // The zones (see dockzones.h): the look being drawn and, in strip coordinates, each zone's rectangle, each row's
+    // (offset, length) along the strip and the dividers' centres. The view draws from these; it computes no geometry.
+    Q_PROPERTY(QString zoneStyle READ zoneStyle NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantList zoneRects READ zoneRects NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantList itemSlots READ itemSlots NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantList dividers READ dividers NOTIFY layoutChanged)
 public:
     struct Options {
         QString configPath;
@@ -77,6 +83,12 @@ public:
     bool shrunk() const { return m_shrunk; }
     bool keyboardActive() const { return m_kbd; }
     QVariantList menuRows() const { return m_menuRows; }
+    QString zoneStyle() const { return m_zoneStyle; }
+    QVariantList zoneRects() const;
+    QVariantList itemSlots() const;
+    QVariantList dividers() const;
+    // The theme's say: its zone look (layout.dockZones) and whether it draws the dock as cells (which forces gaps).
+    void setThemeStyle(const QString &dockZones, bool cells);
 
     const Layout &layout() const { return m_layout; }
     void setOutputSize(const QSize &logical);
@@ -97,6 +109,12 @@ public:
     Q_INVOKABLE void middleClick(int row);
     // Builds the right-click menu of `row` (-1: the strip) and tells the surface owner to show it at (x, y) in surface coordinates.
     Q_INVOKABLE void openMenu(int row, qreal x, qreal y);
+    // The dock's own menu (empty space, a zone gap, Ctrl+Menu, `taos-dock menu`): zones, zone style, position, size...
+    Q_INVOKABLE void openStripMenu(qreal x, qreal y);
+    // A System or Custom zone item: apps, search, overview, notifications, downloads (the clock has no action).
+    void runSystemItem(const QString &id);
+    // `taos-dock activate <key>`: what a click on that item does. False when no row has the key.
+    bool activateKey(const QString &key);
     Q_INVOKABLE void openWindowList(int row, qreal x, qreal y);
     Q_INVOKABLE void invokeMenu(int index);
     // A row of a submenu: `path` is the index in the menu, then the index in its children, and so on.
@@ -111,7 +129,7 @@ public:
     Q_INVOKABLE void hideTip();
     Q_INVOKABLE void grabKeyboard();      // Super+D: show the dock and take the keyboard until Escape
     Q_INVOKABLE void releaseKeyboard();
-    // reveal | hide | toggle | focus (what taos-dock <word> sends)
+    // reveal | hide | toggle | focus | menu | activate <key> (what taos-dock <word> sends)
     void handleCommand(const QString &word);
     Q_INVOKABLE void movePinned(int from, int to);
     Q_INVOKABLE void setSetting(const QString &key, const QString &value) { m_settings.set(key, value); }
@@ -141,7 +159,10 @@ private:
     void updateReveal();
     void windowAction(const QString &id);
     void invokeRow(const DockMenuRow &r, int menuRow);
+    bool invokeZoneRow(const DockMenuRow &r, int menuRow);   // the zone and dock-option rows (dockcontroller_zones.cpp)
+    void zoneInput(LayoutInput *in);
     void showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row);
+    static QVariantList toVariant(const QVector<DockMenuRow> &rows);
     Options m_o;
     DockSettings m_settings;
     DesktopModeWatcher m_modes;
@@ -162,4 +183,7 @@ private:
     std::function<QVector<DockMenuRow>()> m_menuBuild;     // rebuilds the open menu when the spaces arrive
     int m_menuRow = -1;
     std::function<void(const QString &, const QStringList &)> m_spawn;
+    QString m_themeZones = QStringLiteral("pills");
+    bool m_cells = false;
+    QString m_zoneStyle = QStringLiteral("pills");
 };

@@ -155,6 +155,15 @@ The desktop is the main way you'll interact with taOS. It works like a regular o
 
 The bar at the bottom of the screen holds pinned apps and currently running apps. Right-click an app icon to pin or unpin it. Your dock layout is saved automatically and follows you across devices.
 
+On the native taOS desktop the dock is split into four zones, each in its own rounded pill:
+
+- **System**: the app menu, search, Overview (every window and desktop at once) and Notifications, with a badge for unread notifications.
+- **Pinned**: the apps you keep in the dock.
+- **Open**: apps that are running but not pinned, then minimised windows.
+- **Custom**: your Downloads folder (it shows how many files are there and the newest one), and a clock if you add it.
+
+Right-click an empty part of the dock, or the space between two pills, for the dock's own menu: turn zones on or off, pick how they look (Pills, Dividers or Gaps), move the dock to the left or right, change its size. Right-clicking an app only ever shows that app's options. With the keyboard, press Super+D, then use the arrow keys; Ctrl with an arrow jumps to the next zone, Enter opens the item and Escape leaves the dock.
+
 ### Global search (Ctrl+Space)
 
 Press `Ctrl+Space` from anywhere on the desktop to open the global search bar. It searches apps, agents, messages, files, and your personal memory entries. Hit `Enter` on a result to jump straight to it.

@@ -13,8 +13,11 @@ QString DockIpc::socketPath() {
     return dir + QStringLiteral("/dock.sock");
 }
 
-bool DockIpc::isCommand(const QString &w) {
-    return w == QLatin1String("reveal") || w == QLatin1String("hide") || w == QLatin1String("toggle") || w == QLatin1String("focus");
+bool DockIpc::isCommand(const QString &line) {
+    const QString w = line.section(QLatin1Char(' '), 0, 0);
+    if (w == QLatin1String("activate")) return !line.section(QLatin1Char(' '), 1).trimmed().isEmpty();
+    return line == w && (w == QLatin1String("reveal") || w == QLatin1String("hide") || w == QLatin1String("toggle") || w == QLatin1String("focus")
+                         || w == QLatin1String("menu"));
 }
 
 DockIpc::DockIpc(QObject *parent) : QObject(parent) {

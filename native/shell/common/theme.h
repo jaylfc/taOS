@@ -82,6 +82,7 @@ class Theme : public QObject {
     Q_PROPERTY(bool scanlines READ scanlines NOTIFY skinChanged)
     Q_PROPERTY(QString barStyle READ barStyle NOTIFY layoutChanged)
     Q_PROPERTY(QString cellShape READ cellShape NOTIFY layoutChanged)
+    Q_PROPERTY(QString dockZones READ dockZones NOTIFY layoutChanged)
     Q_PROPERTY(QString activeTitle READ activeTitle NOTIFY skinChanged)
     Q_PROPERTY(int trayWidth READ trayWidth NOTIFY changed)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY skinChanged)
@@ -189,6 +190,7 @@ public:
     bool scanlines() const { return m_skin.texture == QLatin1String("scanlines"); }
     QString barStyle() const { return m_layout.barStyle; }
     QString cellShape() const { return m_layout.cellShape; }
+    QString dockZones() const { return m_layout.dockZones; }
     QString activeTitle() const { return m_skin.activeTitle; }
     // The width of the taskbar's tray (display, network, sound and the clock), derived from the skin so that taos-bar,
     // which draws the tray, and taos-dock, which draws the taskbar beside it, agree without talking to each other.
