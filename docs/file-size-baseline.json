@@ -393,7 +393,7 @@
   "tinyagentos/routes/skill_exec.py": 833,
   "tinyagentos/routes/store.py": 646,
   "tinyagentos/routes/store_install.py": 1326,
-  "tinyagentos/routes/system.py": 600,
+  "tinyagentos/routes/system.py": 609,
   "tinyagentos/routes/system_logs.py": 502,
   "tinyagentos/routes/taos_agent.py": 975,
   "tinyagentos/routes/userspace_apps.py": 674,
