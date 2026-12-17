@@ -11,7 +11,7 @@ untouched by this directory.
 | `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | version 0 (section below) |
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
-| `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
+| `common/` | theme loader, glass style, the shared app location model (`location.h`) and the `FormFactor` form-factor singleton (`formfactor.h`) used by the bar, the greeter, the overview, the launcher and the dock |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
 | `appgroups/` : `taos-appgroups`, app groups over Incus containers | version 0 (section below); the session-start health check never creates the host session directory |
@@ -325,6 +325,25 @@ runs a release binding only when no other key went down meanwhile). Not covered:
 (`floating_modifier`) followed by a Super release may open the overview; Super+Tab is the plain
 alternative if that bothers. `tests/e2e-overview.sh` drives all of it under a headless sway (see its
 header); the unit tests (`test_swaytree`, `test_windowlist`, `test_packing`, `test_ipc`) run in `ctest`.
+
+## Form factor (`common/formfactor.h`)
+
+`FormFactor` is one C++/QML singleton per output (`QQuickWindow`/screen), so a phone driving an
+external monitor reports desktop on that output. It is the single source every shell component reads
+instead of checking its own width: `sizeClass` (compact < 600 dp, regular 600-1023 dp, expanded
+1024 dp and up, from the output's logical width in dp), `orientation` (portrait when height > width),
+`inputType` (live: touch, pointer or both; attaching a keyboard or mouse to a touch device flips it on
+that output), `safeAreas` (top/bottom/left/right insets in dp) and `surface` (phone/tablet/desktop,
+derived from sizeClass). Every property NOTIFYs `changed`, so QML bindings follow a resize or a device
+attach/detach without anything restarting.
+
+`TAOS_FORM_FACTOR=phone-portrait|phone-landscape|desktop` overrides every property for tests and
+screenshots. The theme v2 `layout` piece lists (`THEME-FORMAT.md`) are selected by this sizeClass, not
+by the surface's own width. `native/ci/check_formfactor.py` lints the in-flight launcher, dock,
+overview and keyboard-shortcuts QML against the in-flight baseline (`native/ci/formfactor-baseline.json`)
+and fails on new violations; `native/ci/shots.sh` renders headless at phone portrait, phone landscape
+and desktop (desktop pixel-identical) and `compare_desktop_goldens.py` guards the desktop golden. The
+unit tests are `common/tests/test_formfactor.cpp` and `common/tests/test_skinlayout.cpp` (ctest).
 
 ## Building against a Qt prefix
 
