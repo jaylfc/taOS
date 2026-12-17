@@ -338,12 +338,12 @@ async def test_tls_listener_bind_failure_keeps_controller_up():
     tls_server = _NoSignalServer(tls_config)
 
     # Make main server serve() succeed (reach started state)
-    async def main_serve():
+    async def main_serve(sockets=None):
         main_server.started = True
         await asyncio.sleep(10)  # Keep running
 
     # Make TLS server serve() raise immediately (bind failure)
-    async def tls_serve_fail():
+    async def tls_serve_fail(sockets=None):
         raise OSError("Address already in use")
 
     main_server.serve = main_serve
