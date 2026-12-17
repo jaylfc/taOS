@@ -42,3 +42,5 @@ if(TARGET Qt6::Test AND TARGET Qt6::Quick AND TARGET Qt6::Qml)
     taos_common_test(test_skinlayout)
     taos_common_test(test_applaunch)
 endif()
+
+add_subdirectory(menu)
