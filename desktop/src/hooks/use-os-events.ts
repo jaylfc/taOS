@@ -6,6 +6,10 @@ export type OsEvent = {
   id: string | null;
   ts: number;
   dropped?: number;
+  // tsk-yh36f7: project-scoped change events (projects.task.changed) carry the
+  // project id so a subscriber can tell WHICH project changed without refetching.
+  // Scalar only -- the server never sends the entity payload.
+  project_id?: string;
 };
 
 export const LAGGED_KIND = "events.lagged";

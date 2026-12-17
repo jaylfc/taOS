@@ -38,7 +38,7 @@ No LLM-capable accelerators available for Pi 4.
 # Using Raspberry Pi OS (not Armbian — better Pi support)
 # TinyAgentOS installed via install script on stock Raspberry Pi OS
 
-curl -sL https://raw.githubusercontent.com/jaylfc/tinyagentos/master/install.sh | sudo bash
+curl -sL https://raw.githubusercontent.com/jaylfc/taOS/master/install.sh | sudo bash
 ```
 
 ## Notes

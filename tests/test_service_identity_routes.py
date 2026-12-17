@@ -34,6 +34,13 @@ from tinyagentos.controller_service_identity import (
 from test_a2a_bus_agent_auth import _BUS_PATCH, _mock_bus_post
 
 
+@pytest.fixture(autouse=True)
+def _a2a_bus_id(monkeypatch):
+    """Human assertions now require a configured bus id (aud); without one the route answers 503."""
+    monkeypatch.setenv("TAOS_A2A_BUS_ID", "test-bus")
+
+
+
 _STORES = ("agent_registry", "agent_grants", "metrics", "auth_requests", "project_store")
 
 

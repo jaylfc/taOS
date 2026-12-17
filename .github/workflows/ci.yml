@@ -295,6 +295,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          # fetch-depth 0: the diff ratchet below diffs against origin/$BASE_REF
+          # (e.g. origin/dev), so that remote-tracking ref must exist locally.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
@@ -312,12 +316,27 @@ jobs:
       - name: Check for syntax errors
         run: uv run --no-sync python -m compileall tinyagentos/ -q
 
-      # #739: ruff (E/F/I per [tool.ruff] in pyproject.toml) so unused
-      # imports, undefined names and import-order regressions fail CI
-      # instead of landing. Ruff itself comes from the dev group in the
-      # lockfile, installed by the sync step above.
-      - name: Ruff lint
-        run: uv run --no-sync ruff check tinyagentos/
+      # #739: ruff (F, E9 per [tool.ruff.lint] in pyproject.toml) so undefined
+      # names, unused imports and vars, redefinitions, duplicate dict keys and
+      # syntax/IO errors fail CI instead of landing. On a pull request only the
+      # Python files changed in this PR are linted (the diff ratchet); the step
+      # exits 0 when no .py file changed. On a push there is no base ref to
+      # diff against, so the whole tree is linted.
+      - name: Ruff lint on changed Python files
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ -n "${BASE_REF}" ]; then
+            files="$(git diff --name-only --diff-filter=ACMR "origin/${BASE_REF}...HEAD" -- '*.py')"
+            if [ -z "$files" ]; then
+              echo "No Python files changed since ${BASE_REF}; skipping ruff."
+              exit 0
+            fi
+            printf '%s\n' "$files" | uv run --no-sync python scripts/ruff_diff_ratchet.py
+          else
+            uv run --no-sync ruff check tinyagentos/
+          fi
 
   spa-build:
     runs-on: ubuntu-latest

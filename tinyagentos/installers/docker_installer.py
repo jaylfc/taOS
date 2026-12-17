@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from tinyagentos.containers.gpu_request import compose_gpu_reservation, resolve_gpu_device
 from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.port_allocator import allocate_host_port
 from tinyagentos.installers.port_allocator import _POOL_START, _POOL_END
@@ -217,6 +218,15 @@ class DockerInstaller(AppInstaller):
         # update land on the current upstream release.
         if self._is_floating_tag(str(install_config["image"])):
             service["pull_policy"] = "always"
+        # GPU only when the manifest asks (install.gpu). The card is the
+        # manifest's `device` (default "any"), overridable per app with
+        # TAOS_GPU_DEVICE_<APP_ID> so the owner picks the card without a
+        # manifest edit.
+        gpu_block = install_config.get("gpu")
+        if gpu_block is not None:
+            env_key = "TAOS_GPU_DEVICE_" + app_id.upper().replace("-", "_")
+            placement = os.environ.get(env_key) or (gpu_block or {}).get("device")
+            service.update(compose_gpu_reservation(resolve_gpu_device(placement)))
         named_volumes: dict[str, None] = {}
         if "volumes" in install_config:
             service["volumes"] = install_config["volumes"]

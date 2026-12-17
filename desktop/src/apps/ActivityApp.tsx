@@ -633,7 +633,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                   No workers registered yet.
                 </p>
                 <a
-                  href="https://github.com/jaylfc/tinyagentos#distributed-compute-cluster"
+                  href="https://github.com/jaylfc/taOS#distributed-compute-cluster"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-[11px] px-3 py-1.5 rounded-md bg-white/5 border border-white/10 text-shell-text-secondary hover:bg-white/10 transition-colors"

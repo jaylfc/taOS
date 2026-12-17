@@ -1829,7 +1829,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                       Add device
                     </Button>
                     <a
-                      href="https://github.com/jaylfc/tinyagentos#distributed-compute-cluster"
+                      href="https://github.com/jaylfc/taOS#distributed-compute-cluster"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-[10px] text-shell-text-tertiary hover:text-shell-text-secondary underline underline-offset-2"

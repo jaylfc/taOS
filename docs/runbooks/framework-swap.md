@@ -112,14 +112,15 @@ If empty, re-run steps 5-6.
 
 **"Agent can't reach the LLM proxy"**: the `OPENAI_BASE_URL` env var
 wasn't injected. Check with `incus exec taos-agent-{name} -- env | grep OPENAI`.
-If empty, the host-side LiteLLM proxy was likely down during deploy.
-Restart the service and redeploy.
+If empty, the in-process LLM gateway (the controller's `tinyagentos/llm_gateway/`,
+which replaced the former LiteLLM proxy) was likely down during deploy.
+Restart the controller service and redeploy.
 
-**"Embedding calls fail"**: the host-side LiteLLM proxy doesn't have an
+**"Embedding calls fail"**: the in-process LLM gateway doesn't have an
 embedding model configured. See
 [framework-agnostic-runtime.md](../design/framework-agnostic-runtime.md)
 and [model-torrent-mesh.md](../design/model-torrent-mesh.md) - add an
-embedding model to the catalog and LiteLLM config, then redeploy (or
+embedding model to the catalog and the gateway/backend config, then redeploy (or
 just restart the agent, since `TAOS_EMBEDDING_URL` is the same).
 
 ## Verifying a swap preserves state

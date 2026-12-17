@@ -38,11 +38,18 @@ export function ReactionBar({
     >
       {Object.entries(reactions).map(([emoji, users]) => {
         const mine = currentUserId != null && users.includes(currentUserId);
+        // Who reacted on hover: name every reactor in the button title so the
+        // ids behind the count are discoverable without a picker popover.
+        const title =
+          users.length === 1
+            ? `${users[0] ?? emoji} reacted with ${emoji}`
+            : `${users.join(", ")} reacted with ${emoji}`;
         return (
           <button
             key={emoji}
             onClick={() => onToggle(messageId, emoji)}
             aria-pressed={mine}
+            title={title}
             className={`text-[12px] rounded-full px-2 py-0.5 flex items-center gap-1 border transition-colors ${
               compact ? "shadow-sm leading-4 " : ""
             }${

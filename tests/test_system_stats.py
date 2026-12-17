@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-import time
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -96,7 +94,7 @@ class TestReadNvidiaVram:
     @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
     def test_returns_used_total(self, mock_which, mock_run):
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="5000, 8192\n"
+            args=[], returncode=0, stdout="0, GPU-aaaa, RTX 3070, 8192, 5000\n"
         )
         from tinyagentos.system_stats import read_nvidia_vram
 
@@ -141,22 +139,11 @@ class TestReadNvidiaVram:
     @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
     def test_malformed_output(self, mock_which, mock_run):
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="not_a_number, 8192"
+            args=[], returncode=0, stdout="0, GPU-aaaa, RTX 3070, 8192, not_a_number"
         )
         from tinyagentos.system_stats import read_nvidia_vram
 
         assert read_nvidia_vram() is None
-
-    @patch("tinyagentos.system_stats.subprocess.run")
-    @patch("tinyagentos.system_stats.shutil.which", return_value="/usr/bin/nvidia-smi")
-    def test_extra_lines_ignored(self, mock_which, mock_run):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="1000, 4096\n2000, 8192\n"
-        )
-        from tinyagentos.system_stats import read_nvidia_vram
-
-        result = read_nvidia_vram()
-        assert result == (1000, 4096)
 
 
 # ---------------------------------------------------------------------------

@@ -1034,7 +1034,7 @@ as system messages. Full reference lives in docs/chat-guide.md.
 """
 from __future__ import annotations
 
-GUIDE_URL = "https://github.com/jaylfc/tinyagentos/blob/master/docs/chat-guide.md"
+GUIDE_URL = "https://github.com/jaylfc/taOS/blob/master/docs/chat-guide.md"
 
 KNOWN_TOPICS = (
     "channels",
@@ -2507,7 +2507,7 @@ Add next to the ⓘ settings icon:
 ```tsx
 <a
   aria-label="Open chat guide"
-  href="https://github.com/jaylfc/tinyagentos/blob/master/docs/chat-guide.md"
+  href="https://github.com/jaylfc/taOS/blob/master/docs/chat-guide.md"
   target="_blank"
   rel="noreferrer"
   className="ml-1 opacity-60 hover:opacity-100"

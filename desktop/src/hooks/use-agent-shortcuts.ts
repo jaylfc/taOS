@@ -29,6 +29,14 @@ export function useAgentShortcuts(agentId: string): UseAgentShortcutsResult {
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    // No agent selected: nothing to fetch. Skip the request entirely rather
+    // than hitting /api/agents//shortcuts with an empty id.
+    if (!agentId) {
+      setShortcuts([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     // Cancel any in-flight request before starting a new one.
     abortRef.current?.abort();
     const controller = new AbortController();

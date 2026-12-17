@@ -1,0 +1,3 @@
+### Added
+
+- Agents app live status via the OS event stream (jaylfc/taOS#2094, tsk-g4ad2b): AgentsApp now subscribes to the shared useOsEvents stream filtered to the agent status/membership kinds (agent.status_changed, agent.created, agent.deleted, agent.archived, agent.restored) and re-fetches the agent list on any of them, so a status or membership change appears in place without a remount. The SSE frame carries only {kind, id, ts}, so the re-fetch is the delivery path; useRefreshOnFocus still recovers a dropped socket. Added a global no-op EventSource stub to the desktop vitest setup so the now-subscribing app's existing suites stay inert in jsdom.

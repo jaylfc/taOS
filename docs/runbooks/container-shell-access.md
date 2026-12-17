@@ -96,7 +96,7 @@ directly inside the container.
 
 - [Container upgrade runbook](./container-upgrade.md) — full rebuild workflow
 - [Framework swap runbook](./framework-swap.md) — changing an agent's framework
-- [Discussion #357](https://github.com/jaylfc/tinyagentos/discussions/357) —
+- [Discussion #357](https://github.com/jaylfc/taOS/discussions/357):
   original report that surfaced the `incus console` login gap
 
 

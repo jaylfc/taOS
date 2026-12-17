@@ -248,7 +248,7 @@ async def _do_restart(app_state) -> None:
 
         # 3. execv (no service manager — replace ourselves in-place)
         try:
-            os.execv(sys.executable, [sys.executable] + sys.argv)
+            os.execv(sys.executable, [sys.executable, "-m", "tinyagentos"] + sys.argv[1:])
         except Exception as exc:
             await _emit_fail(str(exc))
     finally:
