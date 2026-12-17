@@ -47,10 +47,11 @@ from tinyagentos.adapters.picoclaw_cli_adapter import PicoClawCliAdapter, PicoCl
 from tinyagentos.agent_loop import AgentLoop, LoopAction
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.claude_code_runtime import ClaudeCodeBinaryNotFoundError, ClaudeCodeTokenMissingError
-from tinyagentos.hermes_runtime import HERMES_API_KEY_SECRET, hermes_api_url
+from tinyagentos.hermes_runtime import hermes_api_url
 from tinyagentos.kilo_runtime import KiloBinaryNotFoundError, KiloKeyMissingError
 from tinyagentos.opencode_runtime import OpenCodeBinaryNotFoundError
 from tinyagentos.picoclaw_runtime import PicoClawBinaryNotFoundError
+from tinyagentos.taos_agent_cli_harnesses import hermes_key_or_problem
 from tinyagentos.taos_agent_runtime import (
     DEVICE_CLASS_CHOICES,
     FRAMEWORK_CHOICES,
@@ -609,27 +610,9 @@ async def chat(request: Request, body: ChatRequest):
 
     use_hermes = system_agent_framework(app_state) == FRAMEWORK_HERMES
     if use_hermes:
-        # Read the hermes_api_key secret (same lookup hermes_key_present uses).
-        store = getattr(app_state, "secrets", None)
-        if store is None:
-            return JSONResponse(
-                {"error": "Hermes is not ready: add a hermes_api_key secret (the api_server's API_SERVER_KEY) in Secrets, or switch the taOS Agent to opencode."},
-                status_code=503,
-            )
-        try:
-            row = await store.get(HERMES_API_KEY_SECRET)
-        except Exception:
-            logger.warning("taos-agent: could not read the secrets store")
-            return JSONResponse(
-                {"error": "Hermes is not ready: add a hermes_api_key secret (the api_server's API_SERVER_KEY) in Secrets, or switch the taOS Agent to opencode."},
-                status_code=503,
-            )
-        key = (row or {}).get("value") or ""
-        if not key:
-            return JSONResponse(
-                {"error": "Hermes is not ready: add a hermes_api_key secret (the api_server's API_SERVER_KEY) in Secrets, or switch the taOS Agent to opencode."},
-                status_code=503,
-            )
+        key, problem = await hermes_key_or_problem(app_state)
+        if problem is not None:
+            return problem
         harness = None
 
     use_kilo = system_agent_framework(app_state) == FRAMEWORK_KILO
