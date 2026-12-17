@@ -287,6 +287,15 @@ its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpup
 `src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
 taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
 
+### Settings resume value (`native/apps/settings`, `taos-app-state`)
+
+The session snapshot (`taos-restore`) carries an optional opaque `taos-app-state` resume value per window (4 KB cap,
+UTF-8 JSON, untrusted by the receiver). `taos-settings` is the adopting proof: its `Navigator` exposes the resume
+value as `taosAppState()` (the current section and setting, empty when there is nothing to resume) and restores one
+with `applyTaosAppState()` (navigate to the recorded section and setting; false and no change for an empty, unknown
+or mismatched state). The value is produced and consumed by the restore engine and the app, never parsed by hand;
+the test is `tests/tst_settings.cpp` (`taosAppStateRoundTrip`, in `ctest -R settings_logic`).
+
 ## Sign-in on a paired worker node (pair once, signed in everywhere)
 
 `taos-session sso` asks the local sign-in socket (`/run/taos-sso/desktop-sso.sock`) for this Linux account's

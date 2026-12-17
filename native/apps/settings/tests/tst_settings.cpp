@@ -127,6 +127,29 @@ private slots:
         QVERIFY(n.navigate(QStringLiteral("about")));
         QVERIFY(n.query().isEmpty());                                               // choosing a page leaves the search
     }
+    // taos-app-state: the resume value the session snapshot carries. The section is always recorded
+    // (the app starts on the first catalog section); the setting only when one is recorded. An empty
+    // state is refused, a known section+setting round-trips, an unknown one is refused with no change.
+    void taosAppStateRoundTrip() {
+        std::unique_ptr<Catalog> c(Catalog::withBuiltins());
+        Navigator n(c.get());
+        QCOMPARE(n.section(), QStringLiteral("appearance"));                      // the first catalog section
+        QVERIFY(n.taosAppState().value(QStringLiteral("setting")).isNull());     // nothing to resume at rest
+        QVERIFY(!n.applyTaosAppState(QJsonObject()));                             // empty state refused
+        QCOMPARE(n.section(), QStringLiteral("appearance"));                      // unchanged by the refusal
+        QVERIFY(n.navigate(QStringLiteral("dock"), QStringLiteral("dock.autohide")));
+        const QJsonObject state = n.taosAppState();
+        QCOMPARE(state.value(QStringLiteral("section")).toString(), QStringLiteral("dock"));
+        QCOMPARE(state.value(QStringLiteral("setting")).toString(), QStringLiteral("dock.autohide"));
+        QVERIFY(n.navigate(QStringLiteral("about")));                             // move elsewhere
+        QVERIFY(n.applyTaosAppState(state));
+        QCOMPARE(n.section(), QStringLiteral("dock"));
+        QCOMPARE(n.setting(), QStringLiteral("dock.autohide"));
+        QVERIFY(!n.applyTaosAppState(QJsonObject{{QStringLiteral("section"), QStringLiteral("nope")}}));
+        QCOMPARE(n.section(), QStringLiteral("dock"));                           // unchanged by the refusal
+        QVERIFY(!n.applyTaosAppState(QJsonObject{{QStringLiteral("setting"), QStringLiteral("nope.nope")}}));
+        QCOMPARE(n.setting(), QStringLiteral("dock.autohide"));
+    }
     void singleInstanceForwardsArguments() {
         QTemporaryDir run;
         qputenv("XDG_RUNTIME_DIR", run.path().toUtf8());
