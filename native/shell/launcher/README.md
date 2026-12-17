@@ -11,6 +11,7 @@ desktop entry parser, frecency, IPC) has no GUI in it; the launcher window and t
   `$XDG_RUNTIME_DIR/taos/launcher.sock`; `toggle` starts a daemon if none answers. One instance only.
 - `taos-search [--json] [--timeout MS] [--limit N] "query"` prints ranked results (sections, actions) for TUI,
   SSH and agent use.
+- KWin session: the window bridge binds Meta+Space to `taos-launcher toggle` (`native/kwin/README.md`), and `taos-launcher` is in the KWin session's component list.
 - sway: `sway/48-taos-launcher.conf` (binds only `Mod4+space`; the installer must move the stock
   `$mod+space floating toggle` to `Mod4+Shift+space`).
 
@@ -60,10 +61,10 @@ dock reads the same keys and gives a dock icon a corner letter only when it disa
 
 - `taos-window list --json` and `taos-window focus <id>` (given). Absent = Windows provider off.
 - `taos-theme set [<theme>] [--mode dark|light|auto]` (exists in this tree).
-- `taos-display scale OUTPUT PERCENT` (exists); the focused output comes from `swaymsg -t get_outputs`.
+- `taos-display scale OUTPUT PERCENT` (exists); with several monitors the focused output comes from `swaymsg -t get_outputs`, which a KWin session cannot answer (the shim only handles `exit`), and `taos-display` itself is sway only.
 - ASSUMED, not in the tree yet: `taos-window mode tiling|desktop`, `taos-dock position bottom|left|right`,
   `taos-dock auto-hide on|off`, `taos-dock pin <desktop-id>`. Each action is only offered when its binary exists.
-- Lock: `swaylock -f`, else `loginctl lock-session`. Log out: `swaymsg exit`. Restart/Shut down/Sleep: `systemctl`.
+- Lock: `swaylock -f`, else `loginctl lock-session` (the taOS lock screen on KWin). Log out: `taos-session logout`, then `swaymsg exit` (on KWin the session's `swaymsg` stand-in turns that into `taos-kwin-session logout`). Restart/Shut down/Sleep: `systemctl`.
 
 ## Providers shipped
 
@@ -123,8 +124,7 @@ menu gives way to results). One model and one engine serve every look; the style
   Setup, Install, Help (Keyboard shortcuts: `taos-overview help`), System, each a list you filter by typing; Enter opens a group or runs an action; Backspace on an empty filter or Escape goes
   up. Every row is backed by an existing engine and is offered only when its program exists (grim and slurp, nmcli, bluetoothctl,
   taos-theme, taos-settings, taos-store, the session commands). Not offered because no engine exists yet: Do Not Disturb, night light,
-  screen recording, wallpaper, accounts, app groups setup, updates. The idea of a keyboard first hierarchical menu with a filter at
-  every level comes from the Omarchy menu (github.com/basecamp/omarchy, MIT, DHH); no code or text is taken from it.
+  screen recording, wallpaper, accounts, app groups setup, updates.
 
 ### Styles
 
@@ -136,7 +136,7 @@ menu gives way to results). One model and one engine serve every look; the style
 | `centered` | a full panel: pinned grid and recent on the left, every app on the right |
 | `anchored` | the classic two pane start menu at the taskbar's start button: every app (what you use first, then by category) left, pinned grid right |
 | `ring` | the pinned apps on a ring with the name in the middle and an "All apps" view; the ring theme's accent and data face |
-| `text` | the calm home: the time and a few favourite names in large type, no icons; type to find anything; swipe up for every app, down for the action menu, double tap to lock. Behaviour inspired by Olauncher (github.com/tanujnotes/Olauncher, GPL-3.0): nothing of its code, text or design is used. `taos-launcher daemon --style text` makes it a phone home screen |
+| `text` | the calm home: the time and a few favourite names in large type, no icons; type to find anything; swipe up for every app, down for the action menu, double tap to lock. `taos-launcher daemon --style text` makes it a phone home screen |
 | phone | automatic below 640 px: the whole screen, pinned grid, every app by letter, compact footer |
 
 ### For agents (the same menu without a window)

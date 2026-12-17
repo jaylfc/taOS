@@ -1,5 +1,9 @@
 # taos-frame: the window buttons for every window
 
+Sway session only. The KWin desktop session does not start `taos-frame`: its title bars are the taOS KWin decoration
+(`native/kwin/decoration`), and its window verbs come from the window bridge. The rest of this file describes the sway
+session.
+
 Every normal window on the desktop shows the same three taOS buttons (close, minimise, maximise), always drawn (not
 only on hover), in the order and on the side the theme sets (`windowButtons`, the person can override it), with a
 focused and an unfocused style, hover and pressed feedback, a tooltip and an accessible name, whatever toolkit drew it.

@@ -4,15 +4,32 @@ Components of the native taOS desktop shell, built from one tree with CMake
 (Qt 6 / QML). The Rust workspace in `native/` (`taos-client`) is separate and
 untouched by this directory.
 
+**Which compositor.** The desktop session runs on KWin (`native/kwin`; see its README), not on sway. These pieces run
+in the KWin session: `taos-bar`, `taos-dock`, `taos-launcher`, `taos-notifyd` (opt in), `taos-appgroups`,
+`taos-plugins`, `taos-power` and `taos-window` (answered there by the window bridge). The KWin session's component
+list is in `native/kwin/profiles/desktop/shell.env`. `taos-overview`, `taos-frame` and `taos-display` talk to sway
+and are not started by the KWin session (KWin's own Overview, window switcher, title bars and `kscreen-doctor`
+display setup replace them), and their sections and the `sway/` key-binding snippets below describe the earlier sway
+session. The greeter runs in `cage`, not in either desktop compositor.
+
 | Component | State |
 |---|---|
 | `bar/` : `taos-bar`, the status bar | version 0 (this README) |
 | `greeter/` : `taos-greeter`, the login screen (a greetd greeter) | version 0 (section below) |
-| `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | version 0 (section below) |
+| `launcher/` : `taos-launcher`, `taos-search`, the search panel and start menu | see [`launcher/README.md`](launcher/README.md) |
+| `dock/` : `taos-dock`, the application dock and Workbench taskbar | section below |
+| `window/` : `taos-window`, window verbs for the dock, apps and agents | see [`window/README.md`](window/README.md); on KWin it is the window bridge |
+| `frame/` : `taos-frame`, taOS title bars for sway | sway session only, see [`frame/README.md`](frame/README.md) |
+| `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | sway session only (section below) |
+| `display/` : `taos-display`, scale, refresh and native resolution | sway session only (section below); KWin sessions use `taos-kwin-display` |
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
-| `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
+| `bluetooth/` : `taos-bluetooth`, the Bluetooth command line | section below |
+| `plugins/` : `taos-plugins`, the plugin host | see [`plugins/README.md`](plugins/README.md) |
+| `webapp/` : `taos-webapp`, web apps on the host's Chromium | see [`webapp/README.md`](webapp/README.md) |
+| `themes/`, `common/` | shipped themes; theme loader, `taos-theme`, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
+| `sway/` | the sway config snippets (key bindings, audio keys, dock, display) of the earlier sway session |
 | `taos-shell-session` | session entry point and supervisor |
 | `appgroups/` : `taos-appgroups`, app groups over Incus containers | version 0 (section below); the session-start health check never creates the host session directory |
 
@@ -23,8 +40,8 @@ high, exclusive zone equal to its height, keyboard interactivity none,
 namespace `taos-bar`), one per output. Bars are created and destroyed as
 outputs appear and disappear.
 
-Left to right: the **taOS** button (runs the launcher command, default `foot`,
-as a detached process: a stand-in until the launcher exists); an empty,
+Left to right: the **taOS** button (runs the `--launcher-cmd` command, default `foot`,
+as a detached process; pass `--launcher-cmd "taos-launcher toggle"` to open the launcher instead); an empty,
 fixed-width slot reserved for the focused window's app name and group chip
 (`focusedAppName` / `focusedGroup` in `bar/qml/Bar.qml`; nothing is drawn
 while empty, so the layout does not move when it fills); then on the right
@@ -49,8 +66,9 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 The person's choice is `~/.config/taos/appearance.json` (`{"theme","mode"}`, mode
 dark, light or auto), changed live from the Appearance section of the Display
 menu or with `taos-theme`; the bar, menus, overview, greeter and native apps
-follow without restarting. Themes: the shipped graphite, graphite-ice and
-graphite-warm, plus any in `~/.local/share/taos/themes` and
+follow without restarting. Themes: the built-in graphite, graphite-ice and
+graphite-warm, the theme packages in `themes/` that the desktop installer installs (`parallax`, `workbench`; format in
+`THEME-FORMAT.md`), plus any in `~/.local/share/taos/themes` and
 `/usr/share/taos/themes`. Format, validation and the greeter's rules:
 `common/THEMES.md`. `--theme` and `--variant` (or `TAOS_THEME`,
 `TAOS_THEME_VARIANT`) override the file for that process. Colour changes
@@ -87,7 +105,7 @@ centre; the layout composes around it and never covers it (`LayoutMath` in
 `tests/wordmark_check.py` compares screenshots with the wallpaper to prove the
 wordmark is untouched). Above it: a very large light clock (24 hour by default,
 `--12h` for 12 hour, tabular figures), the date, and, when a cache file exists,
-a one line weather summary. Below it: a macOS style user selector (96 px round
+a one line weather summary. Below it: a user selector (96 px round
 avatars with the display name) and, once a user is chosen (immediately when
 there is only one), a single pill shaped password field with an inline round
 arrow, a spinner while greetd works, a Caps Lock mark, and one message line.
@@ -213,6 +231,9 @@ and `grim`, and also a non-demo run against `tests/fake-greetd.py`.
 
 ## The window switcher and overview (`taos-overview`)
 
+Sway session only: the KWin session does not start `taos-overview` (it uses KWin's own Overview and window switcher),
+and everything below that mentions sway IPC, `layer_effects` or the key-binding snippet describes the sway session.
+
 A daemon that stays hidden until asked. It owns one layer-shell surface (layer OVERLAY, all four
 edges, exclusive zone -1, namespace `taos-overview`, exclusive keyboard while shown), on the output
 of the focused workspace; the same binary is the client (`taos-overview switcher` and friends).
@@ -227,7 +248,8 @@ taos-overview hide | commit | next | prev | left | right | up | down | status
 The commands travel over a Unix socket, `$XDG_RUNTIME_DIR/taos-shell/overview.sock` (mode 600 in a
 mode 700 directory). The client is plain POSIX code that runs before any Qt object exists, so a key
 binding that execs it costs a socket write. `taos-shell-session` starts and supervises the daemon
-next to `taos-bar` (default `TAOS_SHELL_COMPONENTS="taos-bar taos-overview taos-dock taos-frame"`).
+next to `taos-bar` when it is in `TAOS_SHELL_COMPONENTS` (the built-in default, kept for the sway session, is
+`taos-bar taos-overview taos-dock taos-frame`; the KWin session sets its own list).
 
 **Switcher (Alt+Tab).** A glass panel with a row of live thumbnails in most-recently-used order, the
 app icon on each and the title under it; the previous window is preselected. The first Alt+Tab opens
@@ -240,7 +262,7 @@ keeps the switcher up until Return or Escape (for scripts and tests). One window
 window: nothing is shown.
 
 **Overview (Super tap).** Fades and blurs the desktop (swayfx `layer_effects`), packs the live
-thumbnails of the current workspace in a Mission Control style layout (aspect ratios kept, one shared
+thumbnails of the current workspace in a grid (aspect ratios kept, one shared
 scale, no overlap, reading order kept), with a strip of workspace miniatures on top (the windows'
 thumbnails composed at their positions; click one to go there, the last tile makes a new workspace).
 Hover lifts a thumbnail and shows its title; click focuses; Escape, or a second Super tap, closes;
@@ -276,7 +298,7 @@ drift. An app can declare its own shortcuts in `<data dir>/taos/shortcuts/<app_i
 (`{"title": "...", "shortcuts": [{"keys": ["Ctrl","S"], "text": "Save"}]}`); the focused app's come first. On a
 narrow or tall screen it lists touch gestures instead of keys. The app menu's help entry runs `taos-overview help`.
 `tests/e2e-help.sh` renders it under a private headless sway. The idea (a keybinding help built from the live bindings)
-is inspired by Omarchy's, which is MIT licensed; nothing of it is copied.
+is written from scratch.
 
 **Window model.** Sway IPC over `$SWAYSOCK` directly: one `get_tree` at start, then the `window` and
 `workspace` events patch the model (a title change patches one string; only structural events refetch,
@@ -401,17 +423,22 @@ Logs carry counts and app keys, never titles or bodies.
 
 ## Session entry point: `taos-shell-session`
 
-POSIX sh. `start` launches each component in `TAOS_SHELL_COMPONENTS` (default
-`taos-bar taos-overview taos-dock taos-frame`) under a supervisor and returns; `stop` ends them using the pidfiles
-in `$XDG_RUNTIME_DIR/taos-shell/` (it never signals by name); `status` lists
+POSIX sh. `start` launches each component in `TAOS_SHELL_COMPONENTS` under a supervisor and returns; `stop [name]` ends
+them (or one) using the pidfiles in `$XDG_RUNTIME_DIR/taos-shell/` (it never signals by name); `status` lists
 them (exit 0 all running, 1 a component gave up, 3 something stopped).
 `screen-off` and `screen-on` are reserved: they print "not implemented yet" on
-stderr and exit 0.
+stderr and exit 0. The built-in default list is `taos-bar taos-overview taos-dock taos-frame`; the KWin session
+sets `taos-kwin-bridge taos-kwin-wallpaper taos-bar taos-dock taos-launcher taos-power taos-window-session-hook`
+through its own env file (`/opt/taos/kwin/shell.env`, see `native/kwin`). Found by name, and added when installed:
+`taos-session sso` (the desktop sign-in service), `taos-plugins host`, and, while the first-run marker
+`/var/lib/taos/first-run-pending` exists, `taos-setup --fullscreen`.
 
-A component that exits non-zero is restarted after 1 s, 2 s, 5 s, then every
-30 s (the schedule resets after a run of 60 s or more). After 10 failures
-within 5 minutes the supervisor stops, logs that it gave up and leaves a
-`<name>.gaveup` marker. A clean exit is not restarted. `/etc/taos/shell.env`
+A component that exits, for any reason and with any status (a clean exit included), is restarted while the desktop
+session lives: after 1 s, 2 s, 5 s, then every 30 s (the schedule resets after a run of 60 s or more). After 10
+exits within 5 minutes the supervisor stops, logs that it gave up, tells the person with a notification and leaves
+a `<name>.gaveup` marker; it tries again after 5 minutes (`TAOS_SHELL_GIVEUP_RETRY`). Only an explicit stop, or the
+session ending, ends supervision. Components named in `TAOS_SHELL_ONESHOT` (default `taos-session taos-plugins taos-setup`,
+which exit 0 on purpose when they have nothing to do) are not restarted after a clean exit. `/etc/taos/shell.env`
 (or `TAOS_SHELL_ENV_FILE`) is sourced first, which is where a packaged Qt
 prefix sets `LD_LIBRARY_PATH` and friends. `TAOS_SHELL_BIN_DIR` says where the
 component binaries are (default: next to the script, then `PATH`);
@@ -445,7 +472,7 @@ Keys: `taos-bar volume up|down|mute|mic-mute` (also `taos-bar mic-mute`) talk
 to the running bar over `$XDG_RUNTIME_DIR/taos-bar.sock` (`TAOS_BAR_SOCKET`
 overrides) and the bar flashes the level at the bottom centre of the main
 screen. Steps are 5 points and never go above 100%. Bind the keys with
-`sway/50-taos-audio-keys.conf`. `TAOS_BAR_PULSE_SERVER` points the bar at
+`sway/50-taos-audio-keys.conf` on sway; the KWin session binds them in its window bridge (`native/kwin/README.md`). `TAOS_BAR_PULSE_SERVER` points the bar at
 another sound server (tests, demos). `TAOS_BAR_OPEN_MENU=network|audio` opens
 that menu two seconds after start (screenshots).
 
@@ -533,6 +560,11 @@ by the test. `TAOS_BAR_DBUS_ADDRESS` points the bar at such a bus (demos).
 
 ## Display (scale, refresh, native resolution)
 
+Sway session only: `taos-display` drives sway (`swaymsg`, `output ...`, sway config snippets) and the KWin session
+does not start it. On KWin, `taos-kwin-display apply` (run by `taos-kwin-session`) puts every connected output at its
+native resolution, highest refresh there, scale 100% and 8 bpc through `kscreen-doctor`, unless
+`~/.config/taos/kwin-display.manual` exists; Settings > Displays follows the same split.
+
 `taos-display` (`display/`) keeps every output at the monitor's own shape and
 speed and scales the interface instead. The bar's monitor icon opens the menu.
 
@@ -617,10 +649,13 @@ The application dock: a layer-shell strip with pinned apps, running apps and min
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
 small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
-belongs to an app by its app_id (file id or StartupWMClass). Minimised state lives in the compositor (the sway
-mark `taos_min_<conid>`); the dock keeps none, so a restarted dock rebuilds from the window list. The window
-engine behind it is `SwayEngine` (a fallback to be replaced by `taos_window_core`) or, with
-`TAOS_DOCK_ENGINE=cli`, the `taos-window` tool. Include `sway/47-taos-dock.conf`. The six native apps (Activity, Notifications, Decisions, Settings, Agents, Messages) are
+belongs to an app by its app_id (file id or StartupWMClass). Minimised state lives in the compositor (on sway the
+mark `taos_min_<conid>`; on KWin the window's own minimised state, read through the bridge); the dock keeps none, so
+a restarted dock rebuilds from the window list. The window engine behind it is `taos-window` when that is on `PATH`
+(`TAOS_DOCK_ENGINE=cli`, or `auto`, the default; on the KWin session `taos-window` is the window bridge and the KWin
+profile sets `cli`), else the built-in `SwayEngine` fallback (`TAOS_DOCK_ENGINE=sway`). On sway include
+`sway/47-taos-dock.conf`. The gap between a floating dock and the screen edge is `gap` in `dock.json` (0 to 24), else
+`$TAOS_DOCK_GAP` (the KWin session sets 4), else 8; the dock keeps the gap clear on both sides of its strip. The native apps (see `native/README.md`) are
 installed with `native/apps/install-apps.sh <prefix>` (binaries, wrappers that source `/etc/taos/shell.env`,
 `.desktop` files and icons).
 
@@ -632,7 +667,7 @@ several (`Activity` > `Minimise`, `Maximise`, ...), and by the Workbench taskbar
 | --- | --- | --- |
 | Minimise / Restore | `taos-window minimise` / `restore <id>` | Restore for a minimised window |
 | Maximise / Restore size | `taos-window maximise <id>` / `restore <id>` | fills the usable area (bar and dock excluded), not fullscreen; waits for a window that is minimised |
-| Full screen / Exit full screen | `taos-window fullscreen <id> on` / `off` | sway's real fullscreen; the container is never resized by us |
+| Full screen / Exit full screen | `taos-window fullscreen <id> on` / `off` | the compositor's real fullscreen; the window is never resized by us |
 | Bring here | `taos-window bring-here <id>` | onto the focused workspace, centred, at a size that fits (comes back from minimised too) |
 | Reset size | `taos-window reset-size <id>` | default size for the screen, centred on its own workspace; off for tiled windows |
 | Move to space > | `taos-window move-to-space <id> <space>` / `new-space <id>` | the spaces come from `taos-window spaces --json`; the window's own space is ticked |
@@ -645,8 +680,13 @@ closes it, Escape from the first panel closes the menu), Enter runs a row. Label
 frame's window menu: Maximise, Full screen. `dockshot` (`--scene menu|taskbar-menu`, `--windows single|several`, `--sub`, `--light`)
 renders them offscreen.
 
+**Location marks.** Every app item carries where it runs (`common/location.h`, see `launcher/README.md`: this computer,
+an app group, a container, a web app). The dock draws a corner mark on an icon only when it disambiguates: the name is
+shared by two or more dock items (for example a host copy and an app-group copy) or the app is not a host app; a solo
+host app gets none.
+
 The dock follows the desktop/tiling mode: `~/.config/taos/desktop.json` (written by the window engine) and the
-focused sway workspace decide it. On a tiling workspace the dock behaves as auto-hide (no reserved space)
+focused workspace decide it. On a tiling workspace the dock behaves as auto-hide (no reserved space)
 whatever `autohide` says, unless `hideInTiling` is false; in desktop mode `autohide` from dock.json applies.
 
 ## Installing the whole desktop
@@ -675,5 +715,5 @@ apt install chromium xdg-desktop-portal xdg-desktop-portal-gtk gsettings-desktop
 * `gsettings-desktop-schemas` (and the `gsettings` tool from `libglib2.0-bin`): what `taos-window-session-hook`
   writes to. The hook publishes the taOS appearance (dark, light, auto resolved now) as `color-scheme`
   (`prefer-dark` or `prefer-light`) and `gtk-theme` (`Adwaita-dark` or `Adwaita`) at session start and on every
-  change of `appearance.json`; it does nothing when `gsettings` is missing. It is started by the sway snippet
-  (`exec taos-window-session-hook watch`) and by `restart-desktop-pieces.sh`.
+  change of `appearance.json`; it does nothing when `gsettings` is missing. It is a component of the KWin session (`taos-window-session-hook watch`, in `shell.env`) and is restarted by
+  `restart-desktop-pieces.sh`; the sway session started it from a sway snippet.

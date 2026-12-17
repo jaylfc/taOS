@@ -6,6 +6,9 @@ Cast the taOS desktop to a TV (AirPlay through tvpipe) and always put the monito
                     [--lock-cmd CMD] [--unlock-cmd CMD]
     taos-cast stop | status | restore | pair
 
+Sway only for now: the KWin desktop session's `swaymsg` stand-in answers only `exit`, so `start` needs a sway session to create its
+output.
+
 `start` creates a virtual sway output at the given size, sets its wallpaper (`taos-wallpaper path --size`
 when that binary exists, else a dark solid colour), checks it is active, then switches the previously
 active outputs off and runs `wf-recorder | (built-in SLRW adapter) | tvpipe play --raw-video`. Encoder

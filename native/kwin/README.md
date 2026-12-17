@@ -19,11 +19,34 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `layout.tsv`, `install.sh`, `check-static.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin`; `check-static.sh` is the check `native/install-desktop.sh` runs before installing |
 | `tests/` | the manifest test, the grants test, the hygiene test |
 
+## Keys the window bridge binds
+
+`bridge/bridge.js` registers these global shortcuts; each names a fixed command in `taos-kwin-bridge` (nothing from the
+script is run as a shell string). Everything else (window switching, KWin's own Overview, tiling, maximise) is KWin's.
+
+| Key | Command |
+|---|---|
+| Meta+Space | `taos-launcher toggle` |
+| Meta+Return | terminal (`kitty`) |
+| Meta+D | `taos-dock focus` |
+| Meta+L | lock (`loginctl lock-session`, the taOS lock screen) |
+| Print, Shift+Print | screenshot, screenshot of an area (Spectacle; refused with "screen is locked" while locked) |
+| Volume Up, Volume Down, Volume Mute, Microphone Mute | `taos-bar volume up\|down\|mute`, `taos-bar volume mic-mute` |
+| Meta+Ctrl+Alt+G | `taos-display-wake`: wake displays that stay blank after a monitor is switched off and on |
+| Meta+Ctrl+Shift+H | keyboard shortcuts list (`taos-kwin-shortcuts`, which this tree does not install) |
+
+The session's `PATH` starts with `/opt/taos/kwin/session-bin`, so `taos-window` (the bridge's command line),
+`taos-power` (the session one below) and the `swaymsg` stand-in resolve there first.
+
 ## Display sleep, lock and sleep (`power/`)
 
 `taos-power daemon` is a shell component (see `profiles/desktop/shell.env`), so the session supervisor restarts it
 if it dies. It replaces the hand-placed `taos-display-sleep-stopgap` user service (a `swayidle` command line that
 nothing in the repo started; `taos-kwin-session` now only stops that old unit at session start so the two cannot race).
+
+This `taos-power` is the session's command (`/opt/taos/kwin/bin/taos-power`, first on the desktop session's `PATH`). The
+`taos-desktop-session` package's sibling `taos-power` (`/usr/bin/taos-power`, the system `always-on` or `battery` sleep
+profile, see `distro/README.md`) is a different command with the same name.
 
 - **Settings** live in `~/.config/taos/power.json` (`$TAOS_POWER_CONFIG` overrides). Settings > Lock and screen writes it;
   an agent or a script does the same with `taos-power set <key> <value>` (no terminal step is ever needed from a person).

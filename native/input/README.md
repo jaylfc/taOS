@@ -5,6 +5,7 @@ The input engine: a phone on the home network becomes the trackpad and keyboard 
 
 * Engine: `taos-input serve` (Rust, no async runtime). Injects with `zwlr_virtual_pointer_v1` and
   `zwp_virtual_keyboard_v1`, reconnects by itself when the compositor restarts.
+* Compositor: it injects through wlroots' virtual pointer and keyboard protocols and runs its one compositor command (switch to the next or previous workspace on the output) over sway IPC (`src/swayipc.rs`), so it is built and tested against sway. Whether it works on the KWin desktop session has not been checked.
 * Faces: the phone page (`web/`, served by the engine), the CLI below, and the control socket (agent path).
 
 ## Trusted home Wi-Fi only (this version)
