@@ -345,6 +345,10 @@ and fails on new violations; `native/ci/shots.sh` renders headless at phone port
 and desktop (desktop pixel-identical) and `compare_desktop_goldens.py` guards the desktop golden. The
 unit tests are `common/tests/test_formfactor.cpp` and `common/tests/test_skinlayout.cpp` (ctest).
 
+`inputsFromDevices()` enumerates the live input devices via the static `QInputDevice::devices()` and
+maps each device's `type()` (`QInputDevice::DeviceType`) to the touch/pointer flags, so a shell main
+can seed the constructor without guessing device classes.
+
 ## Building against a Qt prefix
 
 ```

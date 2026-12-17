@@ -67,8 +67,8 @@ void FormFactor::setOverride(const QString &name) {
 
 FormFactor::InputFlags FormFactor::inputsFromDevices() {
     InputFlags flags = NoInput;
-    for (QInputDevice *dev : QGuiApplication::inputDevices()) {
-        switch (dev->deviceType()) {
+    for (QInputDevice *dev : QInputDevice::devices()) {
+        switch (dev->type()) {
         case QInputDevice::DeviceType::TouchScreen:
         case QInputDevice::DeviceType::TouchPad:
             flags |= Touch;
@@ -112,12 +112,12 @@ void FormFactor::recompute() {
         nextSurface = surfaceForSizeClass(nextSizeClass);
     }
 
-    bool changed = false;
-    if (m_sizeClass != nextSizeClass) { m_sizeClass = nextSizeClass; changed = true; }
-    if (m_inputType != nextInputType) { m_inputType = nextInputType; changed = true; }
-    if (m_orientation != nextOrientation) { m_orientation = nextOrientation; changed = true; }
-    if (m_surface != nextSurface) { m_surface = nextSurface; changed = true; }
-    if (changed) emit changed();
+    bool anythingChanged = false;
+    if (m_sizeClass != nextSizeClass) { m_sizeClass = nextSizeClass; anythingChanged = true; }
+    if (m_inputType != nextInputType) { m_inputType = nextInputType; anythingChanged = true; }
+    if (m_orientation != nextOrientation) { m_orientation = nextOrientation; anythingChanged = true; }
+    if (m_surface != nextSurface) { m_surface = nextSurface; anythingChanged = true; }
+    if (anythingChanged) emit changed();
 }
 
 QString FormFactor::sizeClassForWidth(int widthDp) const {
