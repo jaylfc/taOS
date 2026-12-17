@@ -107,6 +107,15 @@ async def test_preference_survives_restart(tmp_path, monkeypatch, framework, sec
     monkeypatch.setattr(gr, "resolve_grok_binary", lambda: "/usr/bin/grok")
     monkeypatch.setattr(gr, "resolve_bwrap", lambda: "/usr/bin/bwrap", raising=False)
     monkeypatch.setattr(kr, "resolve_kilo_binary", lambda: "/usr/bin/kilo")
+    # The memory-store probe is not under test (the dev venv's taosmd may not
+    # match the pinned one): answer "current" so start-up proceeds.
+    from tinyagentos import memory_store_guard
+
+    async def current(data_dir):
+        return memory_store_guard.StoreStatus(state="current", exit_code=0, can_serve=True,
+                                              message="", next_step="")
+
+    monkeypatch.setattr(memory_store_guard, "check_at_startup", current)
     first = _app(tmp_path, framework)
     async with first.router.lifespan_context(first):
         await first.state.secrets.add(secret, "sk-restart-test-0001")
