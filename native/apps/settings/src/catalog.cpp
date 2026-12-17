@@ -132,6 +132,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
         {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
     sec(u"dock", tr("Dock"), u"dock", u"DockPage.qml", {tr("launcher"), tr("taskbar"), tr("icons")});
+    sec(u"notifications", tr("Notifications"), u"notifications", u"NotificationsPage.qml",
+        {tr("toasts"), tr("pop-ups"), tr("popup"), tr("alerts"), tr("banners"), tr("do not disturb"), tr("focus")});
     sec(u"desktop", tr("Desktop and windows"), u"desktop", u"DesktopPage.qml",
         {tr("tiling"), tr("windows"), tr("workspace"), tr("keyboard"), tr("shortcuts"), tr("keys")});
     sec(u"sound", tr("Sound"), u"sound", u"SoundPage.qml",
@@ -185,6 +187,18 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"dock.size", u"dock", tr("Icon size"), tr("Small, medium or large."), {tr("big"), tr("small"), tr("large")});
     set(u"dock.magnify", u"dock", tr("Magnification"), tr("Icons grow as the pointer moves over them."), {tr("zoom"), tr("hover")});
     set(u"dock.hideInTiling", u"dock", tr("Hide in tiling mode"), tr("The dock stays out of the way on tiling workspaces."), {tr("tiling")});
+    set(u"notifications.dnd", u"notifications", tr("Do Not Disturb"), tr("Nothing pops up except critical alerts. Notifications are still kept."),
+        {tr("dnd"), tr("quiet"), tr("silence"), tr("focus"), tr("do not disturb")});
+    set(u"notifications.position", u"notifications", tr("Where pop-ups appear"), tr("The corner of the screen notifications show in."),
+        {tr("popup"), tr("toast"), tr("corner"), tr("top"), tr("bottom")});
+    set(u"notifications.timeout", u"notifications", tr("How long pop-ups stay"), tr("Hover a pop-up to keep it. Critical ones stay until handled."),
+        {tr("popup"), tr("seconds"), tr("duration"), tr("timeout")});
+    set(u"notifications.maxVisible", u"notifications", tr("At most on screen"), tr("More wait under the last one."),
+        {tr("popup"), tr("stack"), tr("count"), tr("limit")});
+    set(u"notifications.outputs", u"notifications", tr("Show on"), tr("The main screen only, or every screen."),
+        {tr("monitor"), tr("screen"), tr("display")});
+    set(u"notifications.apps", u"notifications", tr("Apps"), tr("Choose which apps may pop up."),
+        {tr("mute"), tr("allow"), tr("block"), tr("silence"), tr("app")});
     set(u"desktop.mode", u"desktop", tr("Window style"), tr("Desktop: windows float. Tiling: windows fill the screen side by side."),
         {tr("tiling"), tr("floating"), tr("workspace"), tr("layout")});
     set(u"desktop.shortcuts", u"desktop", tr("Keyboard shortcuts"), tr("The keys that control taOS."), {tr("keys"), tr("hotkeys"), tr("bindings")});

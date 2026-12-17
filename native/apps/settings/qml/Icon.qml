@@ -15,6 +15,7 @@ Item {
         display: "M3 5h18v11H3z M8 20h8 M12 16v4",
         lock: "M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3 M12 15v2",
         dock: "M3 6h18v12H3z M6 15h12",
+        notifications: "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z M10 20.5a2 2 0 0 0 4 0",
         desktop: "M4 5h10v8H4z M10 11h10v8H10z",
         sound: "M4 9v6h4l5 4V5L8 9z M16.5 9a4 4 0 0 1 0 6 M19 6.5a8 8 0 0 1 0 11",
         network: "M2.5 9a14 14 0 0 1 19 0 M5.5 12.5a10 10 0 0 1 13 0 M8.5 16a5.5 5.5 0 0 1 7 0 M12 19.5h.01",

@@ -8,6 +8,7 @@ add_library(taosnotifyd_core STATIC
     src/buffer.cpp src/buffer.h
     src/forwarder.cpp src/forwarder.h
     src/lockgate.cpp src/lockgate.h
+    src/presenter.cpp src/presenter.h
     src/service.cpp src/service.h)
 target_include_directories(taosnotifyd_core PUBLIC src)
 target_link_libraries(taosnotifyd_core PUBLIC Qt6::Core Qt6::Network Qt6::DBus)
@@ -31,6 +32,7 @@ taos_notifyd_test(test_buffer)
 taos_notifyd_test(test_forwarder)
 taos_notifyd_test(test_lockgate)
 taos_notifyd_test(test_service)
+taos_notifyd_test(test_presenter)
 
 add_test(NAME notifyd-e2e COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e-notifyd.sh $<TARGET_FILE:taos-notifyd>)
 set_tests_properties(notifyd-e2e PROPERTIES TIMEOUT 180 LABELS e2e SKIP_RETURN_CODE 77)
