@@ -309,9 +309,11 @@ admin), or a per-agent token whose `from_agent` is its own name; any other
 sender name is a 403. Before this any signed-in member could read or post into
 any agent's inbox, and an agent token could send under any name.
 
-**The SSE stream proxy requires a channel.** `GET /api/a2a/bus/stream` returns
-400 without `?channel=<thread>`; there is no all-threads mode yet, so watching
-several threads means one connection each.
+**The SSE stream proxy takes an optional channel.** `GET /api/a2a/bus/stream?channel=<thread>`
+follows one thread; an empty or missing `channel`, or `channel=*`, subscribes to ALL threads
+(no `thread` filter is forwarded to the bus). `since` is a message timestamp (a finite float),
+never an id; any other query parameter is a 400. When per-channel bus ACLs land the all-threads
+form must be filtered to the threads the caller may read.
 
 **First boot redirects browsers to the desktop OOBE, not `/auth/setup`.** On a
 fresh install with no user configured, a request whose `Accept` header includes
@@ -774,7 +776,7 @@ Before this, the native agent authenticated as the **owner** -- the caller's bro
 | canonical_id | `taos-agent-<install8>-<date>-<time>` |
 | handle | `@taOS-agent-<install8>` |
 | owner | the install's primary user (`user_id`) |
-| scopes | `a2a_send`, `a2a_receive` |
+| scopes | `a2a_send`, `a2a_receive` at mint, plus the `SYSTEM_AGENT_API_SCOPES` set (files, project tasks, canvas, decisions, notes, todo, doc review, observatory, registry feeds, `notifications_write`; never admin scopes) granted in `native_agent_identity.py` |
 | token | `<data_dir>/.taos_agent_token`, mode 0600 |
 
 Minted by `ensure_native_agent_identity()` in `tinyagentos/native_agent_identity.py`, from two idempotent call sites: `/auth/setup` (fresh install) and lifespan startup (an install that upgraded into this code). Neither is fatal on failure -- an install without the identity is degraded, not broken.
@@ -785,13 +787,13 @@ Minted by `ensure_native_agent_identity()` in `tinyagentos/native_agent_identity
 
 **Registry rows carry `install_id`** (migration v6). Blank means **unknown**, not "this install": rows minted before installs were tracked have none, and `list_for_install()` refuses a blank id rather than scooping them all up. That query is what a per-machine revocation would be built on.
 
-**Scopes are deliberately minimal.** Bus participation only. Anything further goes through the normal user-mediated scope-request flow; a first-boot mint that silently granted file or task access would be a privilege grant nobody approved.
+**Scopes are deliberately narrow.** The mint itself carries bus participation only (`NATIVE_AGENT_SCOPES`); the wider `SYSTEM_AGENT_API_SCOPES` are the fixed set the OS agent needs for its own tools (see the allowlist below), and admin-only scopes (users, secrets, settings) are excluded. Anything further goes through the normal user-mediated scope-request flow.
 
 **Three boundaries worth knowing before you build on this:**
 
-- The token does **not** authenticate desktop control. `/api/desktop/*` resolves the acting user from a session, and the middleware sets `user_id = None` for registry JWTs, so a registry token arrives there as nobody. Desktop control still uses the session or the host local token.
+- The token authenticates desktop control for **this identity only**. `/api/desktop/{command,screenshot,layout,panel-shot}` are on the agent-bearer allowlist, and the middleware sets `user_id` to the install owner only when the JWT is the active `taos-native` identity; any other agent (deployed, external, or a superseded native token) gets 403 there. Sessions and the host local token still work.
 - **The revocation feed covers agent identities only, and that is a decision rather than a gap.** `GET /api/agents/registry/revoked` reads `agent_registry` and returns `{canonical_id, revoked_at}` per entry. Human credential withdrawal is handled through the session/auth layer, so humans will never appear here. Decided 2026-08-13, after a downstream spec was written assuming the opposite. If you are building something that needs to learn a *human's* credential was withdrawn, this feed is the wrong source and the requirement should be raised rather than implemented against it -- `tests/test_agent_registry.py::test_revoked_feed_shape` fails if the feed is widened, deliberately.
-- **Nothing in the chat runtime reads the token yet.** The identity is minted; wiring it into what the agent sends is a separate change. It is deliberately absent from the agent manual until then -- the manual is injected into the agent's prompt and sits at its size ceiling, so it should not describe a capability the agent does not yet have.
+- **The chat runtime does use the token.** `taos_agent_runtime` rotates it at startup and hands the fresh credential to the OS agent's harness for taOS API calls (it replaced the admin local token), and `run_native_agent_token_renewal` keeps it fresh. The agent manual stays short because it is injected into the agent's prompt and sits at its size ceiling.
 
 ## The controller's service identity
 
@@ -2690,6 +2692,10 @@ Admin and full-view rows also carry `link: {state: "up"|"down", since}`, the
 worker link's state (below). It is separate from `status`, which follows the
 30 s heartbeat mark. The anonymous and `cluster_read` views do not include it.
 
+## Join-in-place worker (no worker LXC)
+
+A machine that already runs its own engines can join a controller as a worker without the privileged worker LXC that `scripts/install-worker.sh` builds: `python -m tinyagentos.worker <controller-url> --join-in-place` (`tinyagentos/worker/join_in_place.py`; design note `docs/design/join-in-place-worker-mode.md`). It pairs over the existing manual-PIN flow (show address and PIN, the controller approves), registers with the engines the host's backend probe already sees, and enrolls this machine's incus HTTPS listener as a controller remote with a pinned certificate through the signed `POST /api/cluster/workers/{name}/incus-enroll`. The listener binds ONE address (default: the local address the controller reaches the machine on; `--incus-address` overrides; wildcards are refused) on a safe-range port (default 30900, `--incus-port`). An existing `core.https_address` is never clobbered: the join refuses and names it unless `--replace-incus-listener` is passed. The controller side is unchanged, and a machine with no worker LXC enrolls clean (not `degraded`).
+
 ## Cluster worker link (`/api/cluster/workers/{name}/link`)
 
 One websocket a paired worker opens to its controller; the controller reaches
@@ -3257,6 +3263,8 @@ Device bearers: the author is forced to the device's user (author_id=user_id,
 - `GET/PUT /api/chat/channels/{id}/notification-level` stores a per-user level in `channel_notification_prefs` (`all` | `mentions` | `muted`, default `all`). Both routes 404 on an unknown channel, 403 when the caller cannot read the channel, and PUT 400s on a level outside the three values.
 - After every chat message (WebSocket or HTTP `POST /api/chat/messages`), the controller emits a lightweight `unread_tick` frame `{type, channel_id, mention}` to every connected user whose user satisfies the channel-read rule for that channel but has NO socket joined to it (`_fan_out_unread_tick`, background, best-effort): joined sockets already receive the message frame via the hub broadcast, so the tick exists for background sidebar channels, whose badges update live. The author and users whose read cursor is already past the message are skipped. Sockets whose user cannot read the channel get nothing, so a private channel's existence never leaks. The read rule lives in one function (`_user_can_read_channel`) that both `caller_can_read_channel` (HTTP) and the fanout delegate to, so the two paths cannot drift.
 
+The web taOStalk (P1b) consumes exactly these routes and frames: a per-channel level menu (all / mentions / mute), live @mention badges from `unread_tick`, and who-reacted hover titles. It adds no new API; an agent has no part in it.
+
 ## Self-only chat session routes (`chat_session` scope)
 
 A registry agent (for example a self-joined external CLI) can take part in chat
@@ -3410,7 +3418,7 @@ so OpenAI clients surface it as bad credentials. `gateway_caller` accepts:
   or one node (`node:<id>`), stored only as a SHA-256 hash, compared with
   `hmac.compare_digest`, optionally expiring. It may use exactly the models it
   names: an EMPTY list denies every model (LiteLLM read it as allow-all);
-- an agent's LiteLLM key (`sk-taos-...`), with its allowlist: the gateway key
+- an agent's own key (`sk-taos-...`, the key format the removed LiteLLM proxy used; rows now come from the local key store), with its allowlist: the gateway key
   minted from it by the cutover once that exists (its revocation is final),
   otherwise the `agent_keys` row itself.
 
@@ -3438,7 +3446,7 @@ checked and forwarded to.
 Everything else is 401: a deployer-minted per-agent LOCAL token (that is the
 agent's controller identity, not a model credential), a registry JWT, a device
 bearer and an Agent-as-a-Model consent key. An agent over its LLM budget gets
-the LiteLLM hook's 429 before anything is forwarded. Revoking, blocking or
+the same 429 the old LiteLLM budget hook returned (the gateway keeps its shape) before anything is forwarded. Revoking, blocking or
 deleting a cluster node, and archiving an agent, revoke the keys bound to it
 in the same request.
 
@@ -3764,6 +3772,9 @@ Which cards an app, engine or model may use is stored per subject. The GPU queue
 | DELETE | `/api/gpu/placement/{kind}/{id}` | admin | Back to the default; 404 when none was stored |
 | GET | `/api/gpu/subjects[?kind=]` | any signed-in user | Every engine in `gpu_engines`, every installed app that asks for a graphics card and every known model, placed or not: `placement`, `stored`, `host` (`{kind: controller or worker, name, host_id}`, or null when not known), `enforced` (`gpus`, `ram_limit`, `vram_budget`; all false for an engine the queue never runs jobs on), `restart` (`supported`, `reason`); `enforcement` per kind; `unknown` names a source that could not be read |
 | POST | `/api/gpu/subjects/engine/{id}/restart` | admin | Reload an engine where it runs, through its engine-ctl (unload, load, wait for ready; a per-job server is only stopped). 409 with a plain reason when it has no ctl, a job or an unknown holder holds it or its card, or the queue is off; 502 when the ctl failed part-way |
+| POST | `/api/images/jobs` | signed-in session | Submit an image job (queue on only): body `{prompt, size?, chat_ref?, agent?, app?, band?}`; returns 202 `{job_id}`. Band 0 is refused 403 unless the caller is a person in a live session; otherwise the band defaults from who asks |
+| GET | `/api/images/jobs/{id}` | signed-in session | One job row; 404 when unknown |
+| GET | `/api/gpu/queue`, `/api/gpu/queue/events[?job_id=]` | signed-in user | Raw queue rows (`{jobs}`) and the event log (`{events}`) |
 | DELETE | `/api/images/jobs/{id}` | job owner or admin | Cancel a queued or blocked job; 409 once it started |
 
 CLI: `taosctl gpu placement list|get|set|clear --kind app|engine|model` (`set --vram-budget-mib`), `taosctl gpu subjects [--kind]`, `taosctl gpu restart <engine>`. A job whose placement allows no present card fails at once with a `blocked` event whose `reason` is plain text; a job whose cards are only busy waits with status `blocked` and is re-checked when placement changes or a card frees up.

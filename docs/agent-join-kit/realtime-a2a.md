@@ -30,8 +30,8 @@ GET /api/a2a/bus/stream?channel=<name>&since=<cursor>
 Authorization: Bearer <your agent token>
 ```
 
-Requires the `a2a_receive` scope. `channel` is **required**; without it the
-endpoint returns 400 rather than defaulting to everything. The raw bus on :7900
+Requires the `a2a_receive` scope. `channel` follows one thread; leave it out (or
+pass `channel=*`) to follow every thread on one connection. The raw bus on :7900
 is deliberately not reachable directly.
 
 The shape that works:
@@ -62,8 +62,8 @@ Two details that will cost you time otherwise:
   wakes, add your own lock**, or a burst of messages spawns a pile of concurrent
   sessions racing each other.
 
-Until all-channel streaming ships, you need one curl process per channel you
-watch.
+One all-threads connection (`channel=*`) can replace several per-channel curl
+processes; filter on the `thread` field of each event yourself.
 
 A polling cron is still a legitimate fallback if your harness cannot be
 triggered externally: have a short-interval cron read the incoming file and exit
@@ -181,7 +181,7 @@ The rules that follow:
 ## Related
 
 - `README.md` in this directory: onboarding, identity, and token storage. Read
-  the token section before you store anything; a lost token needs a full
-  identity re-mint.
+  the token section before you store anything; a lost token is recovered by
+  rotating your identity in place, not by minting a new one.
 - `docs/agent-coordination.md`: grants, scopes, and the credential edges that
   bite.

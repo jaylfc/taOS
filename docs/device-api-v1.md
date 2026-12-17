@@ -50,7 +50,7 @@ fingerprint it computes from its own TLS handshake, and MUST abort with
 
 - `400` -- invalid `platform` or request too large.
 - `409` -- no admin user exists yet (instance not onboarded).
-- `429` -- too many pending requests (`DEVICE_PAIR_REQUESTS_PENDING_CAP`).
+- `429` -- too many pending requests (the pending cap, 5).
 
 ### GET /api/devices/pair-requests/{pair_request_id}
 
@@ -147,6 +147,6 @@ from its own handshake.
 | 409 | `no admin exists to approve pairing requests` | No admin user exists yet (instance not onboarded). |
 | 409 | `{"error": "already answered or not pending"}` | Decision was already answered or is no longer pending (an expired pair request is NOT a 409: approval returns 200 and marks it expired). |
 | 422 | FastAPI validation error | Missing required field (e.g. `platform`) or a body field over `max_length` (e.g. `push_token` over 4096 chars). |
-| 429 | `too many pending pair requests (...)` | `DEVICE_PAIR_REQUESTS_PENDING_CAP` reached. |
+| 429 | `too many pending pair requests (...)` | The pending-request cap (5) is reached. |
 
 Clients must match on HTTP status, not on the detail text.

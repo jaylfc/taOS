@@ -72,7 +72,7 @@ taOS is a self-hosted operating system for AI agents. It runs on the user's own 
 | qmd model service | port 7832 |
 | rkllama (NPU models) | port 7833 on new installs; 8080 on installs from before June 2026 |
 | Model routing | LLM gateway (in-process) `127.0.0.1:4000/v1` chat+embeddings; host listener 7838 |
-| Agent frameworks | OpenClaw (default), Hermes, SmolAgents, Langroid, PocketFlow, OpenAI Agents SDK |
+| Agent frameworks | Hermes (default), OpenClaw, SmolAgents, Langroid, PocketFlow, OpenAI Agents SDK, Kilo |
 | Memory system | taOSmd, long-term memory shared by all agents |
 | Install command | `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh \| sudo bash` |
 | Community | github.com/jaylfc/taOS/discussions |
@@ -118,6 +118,11 @@ Old installs keep their old ports automatically. Users never need to change port
 
 - Any message's overflow menu has **Fork conversation**: it copies the thread up to that message into a new, independent conversation (copy semantics). The fork starts as a copy; later messages in either conversation never touch the other.
 - The forked conversation records a source link (`forked_from`) back to the original.
+
+## Chat: compare and actions
+
+- **Compare agents** (toolbar): one prompt to 2-4 agents side by side, not saved.
+- DM header: **Open terminal**, and **Open desktop** if the agent has one.
 
 ---
 
