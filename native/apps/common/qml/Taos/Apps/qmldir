@@ -40,3 +40,5 @@ CardTile 1.0 CardTile.qml
 BoardColumn 1.0 BoardColumn.qml
 MoveMenu 1.0 MoveMenu.qml
 Inspector 1.0 Inspector.qml
+PlacementEditor 1.0 PlacementEditor.qml
+CopyField 1.0 CopyField.qml

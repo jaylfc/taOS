@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=taOStask
+Comment=See what your graphics cards are doing, what is waiting, and where things run
+Exec=taos-task %U
+Icon=my.taos.task
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=my.taos.task
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.task

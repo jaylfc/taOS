@@ -17,6 +17,7 @@ Item {
     required property bool pinned
     required property string accessibleText
     required property string tooltip
+    required property string tooltipDetail   // the tip's second line: where the app runs ("" for none)
     required property int minimisedCount
     required property string location
     required property bool showLocationMark   // the model says the corner mark disambiguates this item
@@ -283,7 +284,7 @@ Item {
         Timer {
             id: tipTimer
             interval: 450
-            onTriggered: { var c = slot.centre(); Dock.showTip(slot.tooltip, c.x, c.y) }
+            onTriggered: { var c = slot.centre(); Dock.showTip(slot.tooltip, c.x, c.y, slot.tooltipDetail) }
         }
     }
     property bool longPressed: false

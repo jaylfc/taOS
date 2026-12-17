@@ -11,12 +11,55 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
-| `grants/` | what KWin needs to find installed apps and their permissions: the minimal application menu, the Spectacle definitions and defaults |
+| `grants/` | what KWin needs to find installed apps and their permissions: the minimal application menu, the Spectacle definitions and defaults, and `distribution-deps.list`: the programs the distribution provides that a grant may Exec while the bundle does not ship them (Spectacle, installed by the session package and the netinst first boot). `check-static.sh` accepts a grant whose program is in that list even when the install root does not have it; anything neither shipped nor declared still fails |
+| `power/` | `taos-power`: display sleep, lock and sleep. The idle service (a supervised shell component), the `taos-power get\|set\|plan\|status\|lock` command line and the inhibit service for playing video. See below |
 | `wallpaper/` | the wallpaper launcher for the "desktop" layer |
 | `swaybg/` | recipe, patch and licence of the wallpaper layer binary. The binary is never committed: `swaybg/build.sh` builds it |
 | `manifest/` | `host-listing.tsv`: the read-only listing (mode, sha256, link targets) of the hand-placed tree; `deliberate-differences.tsv`: every way the repo install differs, with the reason |
 | `layout.tsv`, `install.sh`, `check-static.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin`; `check-static.sh` is the check `native/install-desktop.sh` runs before installing |
 | `tests/` | the manifest test, the grants test, the hygiene test |
+
+## Display sleep, lock and sleep (`power/`)
+
+`taos-power daemon` is a shell component (see `profiles/desktop/shell.env`), so the session supervisor restarts it
+if it dies. It replaces the hand-placed `taos-display-sleep-stopgap` user service (a `swayidle` command line that
+nothing in the repo started; `taos-kwin-session` now only stops that old unit at session start so the two cannot race).
+
+- **Settings** live in `~/.config/taos/power.json` (`$TAOS_POWER_CONFIG` overrides). Settings > Lock and screen writes it;
+  an agent or a script does the same with `taos-power set <key> <value>` (no terminal step is ever needed from a person).
+  The service watches the folder and re-reads the file within a moment: no logout, no restart.
+
+  | key | meaning | default |
+  |---|---|---|
+  | `display_off` | minutes without input before the display turns off; `0` or `never` | 10 |
+  | `require_password` | minutes after the display turns off before a password is needed; `0` immediately, `-1` or `never` | 0 |
+  | `sleep_ac`, `sleep_battery` | minutes before the computer suspends (mains, battery); `never` | never |
+  | `keep_on_media` | a playing video (an inhibit) keeps everything on | true |
+  | `dim_before_off` | dim the screen 30 s before it turns off (needs a display timeout of 2 minutes or more) | true |
+
+  `taos-power plan` prints the timers these settings make; `taos-power status` shows the service, its inhibits and which
+  screensaver names it owns. A setting of never creates no timer at all.
+- **Engine**: a small Wayland client for `ext-idle-notify-v1` (no `swayidle`; KWin counts a Wayland idle inhibitor as
+  activity, so a notification made here already honours it). Lock is `loginctl lock-session` (the taOS lock screen),
+  display off and on is `kscreen-doctor --dpms`, dimming is `kscreen-doctor output.<name>.brightness.<n>`, sleep is `systemctl suspend`.
+  The computer is always locked before it suspends unless `require_password` is never.
+- **Inhibit**: a browser or player asks `org.freedesktop.ScreenSaver.Inhibit` (also `org.freedesktop.PowerManagement.Inhibit`
+  and KDE's `PolicyAgent.AddInhibition`) and gets a cookie. While any cookie is held all timers are removed; the last
+  `UnInhibit`, or the holder leaving the bus, puts them back. Site apps (`taos-webapp launch`) run the host's Chromium
+  on the host session bus, so a playing video reaches this service. The names are requested without replacing an owner.
+  kscreenlocker (built into KWin) also answers `org.freedesktop.ScreenSaver` when it is running; per its source
+  (`interface.cpp`, Plasma 6.3) it forwards each Inhibit to `PolicyAgent.AddInhibition` on the session bus with a blocking
+  call, so this service owns that PolicyAgent name too and answers before it does any work (the timers change on the next
+  main loop turn, and display commands run on a worker thread). Which of these names this service really got is shown by
+  `taos-power status`. Not checked on a running KWin session yet.
+- **kscreenlocker's own autolock** (default on, after 5 minutes) would lock regardless of these settings, so
+  `profiles/desktop/kscreenlockerrc` seeds `Autolock=false` and `LockOnResume=false` (missing keys only: a person's own
+  `~/.config/kscreenlockerrc` wins, and a machine that already has those keys must change them once).
+- **Dimming** uses `kscreen-doctor output.<name>.brightness.<n>` (Plasma 6.3 or newer) and always restores to 100; the
+  outputs it dimmed are written to `$XDG_RUNTIME_DIR/taos-power/dimmed.json` and undone at the next start if the service
+  died while dimmed. Not checked on real screens yet, and the Settings row says so.
+- **Not covered**: an app inside an app group container (not a site app) talks to that container's own session bus
+  (`appgroups.cpp` starts one per group), so its inhibit does not reach this service until that bus is bridged.
 
 ## Display attach
 
@@ -27,7 +70,9 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     native/kwin/tests/check-manifest.sh     install into an empty root; must equal the host listing minus the written differences
     native/kwin/tests/test_grants.sh        no restricted KWin interface is granted to an interpreter, shell or relative path
     native/kwin/tests/test_repo_hygiene.sh  no compiled binary, backup, home path, address or private name in the tree
+    tests/session/test_taos_power.py        (python3 -m pytest) the power service: mapping, re-read, inhibit, never
     native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
+    native/kwin/tests/test_session_close.sh verifies taos-kwin-session asks open windows to close before tearing down the session
 
 Not here yet (spec tasks T1 and T5): the headless KWin harness and the session smoke test that needs it.
 

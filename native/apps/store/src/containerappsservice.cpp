@@ -159,7 +159,10 @@ static void runStreaming(QObject *owner, ContainerAppsService *svc, const QStrin
 
 void ContainerAppsService::install(const QString &id, const QString &target, bool acceptedHostWarning, bool licenceAccepted)
 {
-    QStringList a = {u"install"_s, id, u"--json"_s, u"--target"_s, target.isEmpty() ? u"group:default"_s : target};
+    // no target: the engine chooses (the app's suggested group, else the default group)
+    QStringList a = {u"install"_s, id, u"--json"_s};
+    if (!target.isEmpty())
+        a << u"--target"_s << target;
     if (acceptedHostWarning)
         a << u"--accept-host-warning"_s;
     // The licence was shown on the consent card and the person pressed "I agree and install": that press mints the

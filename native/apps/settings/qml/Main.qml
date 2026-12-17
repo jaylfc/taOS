@@ -12,7 +12,7 @@ TaosWindow {
     id: win
     width: 900
     height: 640
-    minimumWidth: 640
+    minimumWidth: 360
     minimumHeight: 440
     title: qsTr("Settings")
     objectName: "settingsWindow"
@@ -22,11 +22,24 @@ TaosWindow {
     palette.base: TaosStyle.surface
 
     readonly property bool searching: Settings.nav.query.trim().length > 0
+    readonly property bool compact: width < 600
+    property bool inDetail: Settings.nav.setting.length > 0 || Settings.nav.section !== "appearance"
 
-    Shortcut { sequences: [StandardKey.Find]; onActivated: { search.forceActiveFocus(); search.selectAll() } }
+    Shortcut {
+        sequences: [StandardKey.Find]
+        onActivated: {
+            if (win.compact) win.inDetail = false
+            search.forceActiveFocus()
+            search.selectAll()
+        }
+    }
+    Connections {
+        target: Settings.nav
+        function onRevealRequested() { win.inDetail = true }
+    }
 
     function focusContent() {
-        const it = searching ? results : (pageLoader.item ? pageLoader.item : null)
+        const it = searching ? (win.compact ? compactResults : results) : (pageLoader.item ? pageLoader.item : null)
         if (!it) return
         it.forceActiveFocus()
         const n = it.nextItemInFocusChain(true)
@@ -37,16 +50,33 @@ TaosWindow {
         anchors.fill: parent
         spacing: 0
 
-        // ---- sidebar -------------------------------------------------------------------------
+        // ---- sidebar (or full-width section list in compact phone mode) ----------------------
         Rectangle {
+            visible: !win.compact || !win.inDetail
             Layout.fillHeight: true
-            Layout.preferredWidth: 244
+            Layout.fillWidth: win.compact
+            Layout.preferredWidth: win.compact ? -1 : 244
             color: TaosStyle.surface
-            Rectangle { anchors { right: parent.right; top: parent.top; bottom: parent.bottom } width: 1; color: TaosStyle.hairline }
+            Rectangle {
+                visible: !win.compact
+                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                width: 1
+                color: TaosStyle.hairline
+            }
 
             ColumnLayout {
-                anchors { fill: parent; topMargin: 14; bottomMargin: 10; leftMargin: 12; rightMargin: 13 }
+                anchors { fill: parent; topMargin: 14; bottomMargin: 10; leftMargin: win.compact ? 16 : 12; rightMargin: win.compact ? 16 : 13 }
                 spacing: 10
+
+                Txt {
+                    visible: win.compact
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 4
+                    text: qsTr("Settings")
+                    font.pixelSize: TaosStyle.titleSize + 6
+                    font.weight: Font.DemiBold
+                    Accessible.role: Accessible.Heading
+                }
 
                 C.TextField {
                     id: search
@@ -73,12 +103,13 @@ TaosWindow {
                     }
                     Connections { target: Settings.nav; function onQueryChanged() { if (search.text !== Settings.nav.query) search.text = Settings.nav.query } }
                     Keys.onEscapePressed: { text = ""; list.forceActiveFocus() }
-                    Keys.onDownPressed: if (win.searching) results.forceActiveFocus(); else list.forceActiveFocus()
-                    Keys.onReturnPressed: if (win.searching) { results.openCurrent(); list.forceActiveFocus() }
+                    Keys.onDownPressed: if (win.searching) (win.compact ? compactResults : results).forceActiveFocus(); else list.forceActiveFocus()
+                    Keys.onReturnPressed: if (win.searching) { (win.compact ? compactResults : results).openCurrent(); list.forceActiveFocus() }
                 }
 
                 ListView {
                     id: list
+                    visible: !(win.compact && win.searching)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     model: Settings.catalog.sections
@@ -90,15 +121,15 @@ TaosWindow {
                     onCurrentIndexChanged: if (activeFocus && currentIndex >= 0) Settings.nav.navigate(Settings.catalog.sections[currentIndex].id)
                     Accessible.role: Accessible.List
                     Accessible.name: qsTr("Settings sections")
-                    Keys.onRightPressed: win.focusContent()
-                    Keys.onReturnPressed: win.focusContent()
+                    Keys.onRightPressed: { if (win.compact) win.inDetail = true; win.focusContent() }
+                    Keys.onReturnPressed: { if (win.compact) win.inDetail = true; win.focusContent() }
                     delegate: Item {
                         id: del
                         required property var modelData
                         required property int index
-                        readonly property bool current: Settings.nav.section === modelData.id && !win.searching
+                        readonly property bool current: Settings.nav.section === modelData.id && !win.searching && !win.compact
                         width: ListView.view.width
-                        height: 36
+                        height: win.compact ? 44 : 36
                         Accessible.role: Accessible.ListItem
                         Accessible.name: modelData.title
                         Accessible.selected: current
@@ -114,33 +145,92 @@ TaosWindow {
                             spacing: 10
                             Icon { name: del.modelData.icon; size: 18; color: del.current ? TaosStyle.accent : TaosStyle.textSecondary }
                             Txt { Layout.fillWidth: true; text: del.modelData.title; wrapMode: Text.NoWrap; elide: Text.ElideRight; font.weight: del.current ? Font.DemiBold : Font.Normal; Accessible.ignored: true }
+                            Icon { visible: win.compact; name: "back"; rotation: 180; size: 14; color: TaosStyle.textTertiary }
                         }
                         HoverHandler { id: hover }
-                        TapHandler { onTapped: { list.currentIndex = del.index; Settings.nav.navigate(del.modelData.id) } }
+                        TapHandler { onTapped: { list.currentIndex = del.index; Settings.nav.navigate(del.modelData.id); win.inDetail = true } }
                     }
+                }
+
+                SearchResults {
+                    id: compactResults
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: win.compact && win.searching
+                    query: visible ? Settings.nav.query.trim() : ""
+                    onOpened: win.inDetail = true
                 }
             }
         }
 
         // ---- content --------------------------------------------------------------------------
-        Item {
+        ColumnLayout {
+            visible: !win.compact || win.inDetail
             Layout.fillWidth: true
             Layout.fillHeight: true
+            spacing: 0
 
-            Loader {
-                id: pageLoader
-                anchors.fill: parent
-                visible: !win.searching
-                active: !win.searching
-                source: Settings.catalog.component(Settings.nav.section)
-                focus: false
+            Rectangle {
+                visible: win.compact && win.inDetail && !win.searching
+                Layout.fillWidth: true
+                Layout.preferredHeight: 44
+                color: TaosStyle.surface
+                Rectangle {
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                    height: 1
+                    color: TaosStyle.hairline
+                }
+                C.AbstractButton {
+                    id: backBtn
+                    anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                    implicitHeight: 34
+                    implicitWidth: backRow.implicitWidth + 16
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Back to Settings")
+                    onClicked: { win.inDetail = false; list.forceActiveFocus() }
+                    background: Rectangle {
+                        radius: 7
+                        color: backBtn.down ? TaosStyle.selection : (backBtn.hovered ? TaosStyle.raised : "transparent")
+                        border.width: backBtn.visualFocus ? 2 : 0
+                        border.color: TaosStyle.focusRing
+                    }
+                    contentItem: RowLayout {
+                        id: backRow
+                        spacing: 4
+                        Icon { name: "back"; size: 16; color: TaosStyle.accent }
+                        Txt { text: qsTr("Settings"); color: TaosStyle.accent; font.weight: Font.Medium; wrapMode: Text.NoWrap; Accessible.ignored: true }
+                    }
+                }
             }
-            Connections { target: pageLoader.item; ignoreUnknownSignals: true; function onLeave() { list.forceActiveFocus() } }
-            SearchResults {
-                id: results
-                anchors.fill: parent
-                visible: win.searching
-                query: Settings.nav.query.trim()
+
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                Loader {
+                    id: pageLoader
+                    anchors.fill: parent
+                    visible: !win.searching
+                    active: !win.searching
+                    source: Settings.catalog.component(Settings.nav.section)
+                    focus: false
+                }
+                Connections {
+                    target: pageLoader.item
+                    ignoreUnknownSignals: true
+                    function onLeave() {
+                        if (win.compact) win.inDetail = false
+                        list.forceActiveFocus()
+                    }
+                }
+                SearchResults {
+                    id: results
+                    anchors.fill: parent
+                    visible: !win.compact && win.searching
+                    query: visible ? Settings.nav.query.trim() : ""
+                    onOpened: win.inDetail = true
+                }
             }
         }
     }

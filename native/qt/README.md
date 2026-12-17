@@ -67,6 +67,10 @@ default client, the `Taos` QML module and `Taos.Style`. In QML: `Taos.session`,
 `LiveQuery { op: ...; running: Taos.session.state === Session.SignedIn }`.
 All `LiveQuery` objects of an app share ONE `/api/os/events` connection and
 refetch on every (re)connection of it, so no event is lost in a gap.
+On a phone (`TAOS_PHONE_CHROME=1`, exactly `1`, set in `/etc/taos/shell.env`),
+`runQmlApp` (and Settings' own `main()`) calls `Taos::applyPhoneChrome` after loading: a
+`TaosWindow` loses its taOS title bar and stays frameless, so neither it nor the compositor
+draws window chrome; the phone shell shows apps full screen with its own switcher.
 
 ## Credentials
 
@@ -76,6 +80,14 @@ login: the session snapshot is `$XDG_RUNTIME_DIR/taos/session` (dir 0700, file
 others). The first app to sign in writes it; the others pick it up (also while
 they are waiting at a sign-in prompt); sign-out deletes it; a session the
 controller refuses is dropped.
+
+Switching controller: `Session::switchController(url, user, password)` signs in
+on the new controller first; on success it re-points the `Client`
+(`Client::setBaseUrl`, which cancels replies still in flight) and rewrites the
+session snapshot with the new base URL, so every app's watcher follows without
+a second sign-in. On failure nothing changes and `signInFailed` is emitted. The
+password is only sent to that sign-in and never stored. Settings > Controller is
+the UI for it, and About shows the current controller.
 
 ## Replacing the credential source
 

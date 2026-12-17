@@ -9,4 +9,6 @@ if [ -r "$ENV_FILE" ]; then
     . "$ENV_FILE"
     set +a
 fi
+# an app is never a layer surface: a shell component that started it must not hand its integration down
+unset QT_WAYLAND_SHELL_INTEGRATION
 exec @APP_DIR@/bin/@NAME@ "$@"

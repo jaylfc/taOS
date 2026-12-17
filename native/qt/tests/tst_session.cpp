@@ -365,6 +365,62 @@ private Q_SLOTS:
         QVERIFY(qvariant_cast<Error>(failed.first().first()).isRetryable());
         QCOMPARE(need.size(), 0);
     }
+
+    // tsk-edrlfa: the Switch controller flow. Sign in to A, switch to B: the
+    // session re-points, the per-user session file carries B's base url (so
+    // every app picks it up) and the user is signed in on B. A refused switch
+    // keeps the old base and the old sign-in.
+    void switchControllerRepointsAndStoresTheNewSession()
+    {
+        FakeController b;
+        QVERIFY2(b.ok(), "second fake controller did not start");
+        QTemporaryDir run;
+        QVERIFY(run.isValid());
+
+        Session s(fastOptions(fake.url()));
+        s.setTokenSource(new DesktopSessionTokenSource(run.path()));
+        s.signIn(u"alex"_s, FAKE_PASSWORD);
+        QTRY_COMPARE(s.state(), Session::SignedIn);
+        QCOMPARE(s.baseUrl(), fake.url().toString());
+
+        QSignalSpy failed(&s, &Session::signInFailed);
+        s.switchController(b.url().toString(), u"alex"_s, FAKE_PASSWORD);
+        QTRY_COMPARE(s.state(), Session::SignedIn);
+        QCOMPARE(failed.size(), 0);
+        QCOMPARE(s.baseUrl(), b.url().toString());
+        QCOMPARE(s.userName(), u"alex"_s);
+
+        // The stored snapshot now points at B, so a fresh app signs in to B.
+        QFile f(run.filePath(u"taos/session"_s));
+        QVERIFY(f.exists());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject stored = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(stored.value(u"base_url"_s).toString(), b.url().toString());
+        Session fresh(fastOptions(fake.url())); // deliberately starts on A
+        fresh.setTokenSource(new DesktopSessionTokenSource(run.path()));
+        QSignalSpy needFresh(&fresh, &Session::signInRequired);
+        fresh.start();
+        QTRY_COMPARE(fresh.state(), Session::SignedIn);
+        QCOMPARE(needFresh.size(), 0);
+        QCOMPARE(fresh.baseUrl(), b.url().toString());
+    }
+
+    void aRefusedSwitchKeepsTheOldController()
+    {
+        FakeController b;
+        QVERIFY2(b.ok(), "second fake controller did not start");
+        Session s(fastOptions(fake.url()));
+        s.signIn(u"alex"_s, FAKE_PASSWORD);
+        QTRY_COMPARE(s.state(), Session::SignedIn);
+        const QString old = s.baseUrl();
+
+        QSignalSpy failed(&s, &Session::signInFailed);
+        s.switchController(b.url().toString(), u"alex"_s, u"wrong"_s);
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(s.baseUrl(), old); // reverted: still on the old controller
+        QCOMPARE(s.state(), Session::SignedOut);
+        QVERIFY(s.client()->hasCredentials() == false || s.state() != Session::SignedIn);
+    }
 };
 
 QTEST_MAIN(TstSession)

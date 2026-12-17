@@ -205,6 +205,44 @@ void Session::signOut()
     Q_EMIT signedOut();
 }
 
+void Session::switchController(const QString &url, const QString &username, const QString &password)
+{
+    const QString previous = m_client->baseUrl();
+    QString err;
+    if (!m_client->setBaseUrl(url, &err)) {
+        // The address itself was refused: nothing changed, say so.
+        setError(Error(Error::Validation, err));
+        Q_EMIT signInFailed(Error(Error::Validation, err));
+        return;
+    }
+    Q_EMIT baseUrlChanged();
+    setState(SigningIn);
+    setError(Error());
+    QJsonObject args{{u"password"_s, password}, {u"remember"_s, true}};
+    if (!username.isEmpty())
+        args.insert(u"username"_s, username);
+    m_client->call(u"auth.login"_s, args)->then(this, [this, previous](const Result &r) {
+        if (!r.ok()) {
+            // Refused: go back to the old controller and keep whatever sign-in
+            // it still had (the login cleared the jar, so ask for it again).
+            QString ignored;
+            m_client->setBaseUrl(previous, &ignored);
+            Q_EMIT baseUrlChanged();
+            setError(r.error);
+            setState(SignedOut);
+            Q_EMIT signInFailed(r.error);
+            return;
+        }
+        m_user = r.value.toObject().value(u"user"_s).toObject();
+        m_acquireBudget = 3;
+        if (m_source)
+            m_source->remember(m_client->exportSession());
+        Q_EMIT userChanged();
+        setState(SignedIn);
+        Q_EMIT signedIn(m_user);
+    });
+}
+
 void Session::onUnauthenticated(const Error &e)
 {
     if (m_state != SignedIn)

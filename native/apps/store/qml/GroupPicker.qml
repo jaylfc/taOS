@@ -12,9 +12,14 @@ ColumnLayout {
     property string selected: ""
     property string exclude: ""
     property bool compact: false
+    // {name, display_name} of the group the app suggests (may not exist yet); empty for most apps
+    property var suggested: ({})
     signal picked(string group)
     spacing: 6
-    readonly property var groups: engine && engine.revision >= 0 ? engine.appGroups().filter(g => g.name !== root.exclude) : []
+    readonly property var existing: engine && engine.revision >= 0 ? engine.appGroups().filter(g => g.name !== root.exclude) : []
+    // the suggested group is listed even before it exists ("new"): choosing it makes the install create it
+    readonly property bool suggestedIsNew: !!suggested && !!suggested.name && existing.every(g => g.name !== suggested.name)
+    readonly property var groups: suggestedIsNew ? [{ name: suggested.name, displayName: suggested.display_name, apps: 0, isNew: true }].concat(existing) : existing
     readonly property var work: engine && engine.revision >= 0 ? engine.groupWork : ({ state: "idle" })
     property bool naming: false
     Component.onCompleted: { engine.refreshGroups(); pickFirst() }
@@ -27,8 +32,8 @@ ColumnLayout {
     }
     function pickFirst() {
         if (selected !== "" || groups.length === 0) return
-        // the group made or used last, else the first (the default group)
-        const last = engine.lastAppGroup()
+        // the app's own suggestion, else the group made or used last, else the first (the default group)
+        const last = suggested && suggested.name ? suggested.name : engine.lastAppGroup()
         const hit = groups.filter(g => g.name === last)
         selected = hit.length > 0 ? hit[0].name : groups[0].name
         picked(selected)
@@ -60,7 +65,7 @@ ColumnLayout {
             objectName: "group-" + modelData.name
             readonly property bool on: root.selected === modelData.name
             Accessible.role: Accessible.RadioButton
-            Accessible.name: modelData.displayName + ", " + (modelData.apps === 1 ? qsTr("1 app") : qsTr("%1 apps").arg(modelData.apps))
+            Accessible.name: modelData.displayName + ", " + (modelData.isNew === true ? qsTr("new group, made when you install") : modelData.apps === 1 ? qsTr("1 app") : qsTr("%1 apps").arg(modelData.apps))
             Accessible.checked: on
             onClicked: { root.selected = modelData.name; root.picked(modelData.name) }
             background: Rectangle {
@@ -75,7 +80,7 @@ ColumnLayout {
                 Glyph { Layout.leftMargin: Look.space3; name: row.on ? "check-circle" : "circle-dashed"; size: 16
                         color: row.on ? Look.accent : Look.textTertiary }
                 TaosText { Layout.fillWidth: true; text: row.modelData.displayName; elide: Text.ElideRight; font.weight: Font.DemiBold }
-                TaosText { Layout.rightMargin: Look.space3; text: (row.modelData.apps === 1 ? qsTr("1 app") : qsTr("%1 apps").arg(row.modelData.apps)); color: Look.textSecondary; font.pixelSize: Look.small }
+                TaosText { Layout.rightMargin: Look.space3; text: (row.modelData.isNew === true ? qsTr("New") : row.modelData.apps === 1 ? qsTr("1 app") : qsTr("%1 apps").arg(row.modelData.apps)); color: Look.textSecondary; font.pixelSize: Look.small }
             }
         }
     }

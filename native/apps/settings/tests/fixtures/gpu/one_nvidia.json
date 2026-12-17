@@ -1,0 +1,12 @@
+{
+  "label": "One NVIDIA card",
+  "devices": {"probe_available": true, "devices": [
+    {"uuid": "GPU-1a2b3c4d-0000-4000-8000-00000000a001", "index": 0, "name": "NVIDIA GeForce RTX 4070",
+     "total_mb": 12282, "used_mb": 3180, "free_mb": 9102, "memory_known": true, "connected": true,
+     "reserved_mb": 0, "holder_job_id": null,
+     "resident": [{"engine": "chat-engine", "label": "Chat engine", "model": null, "vram_mb": null, "state": "ready", "exclusive": false}]}
+  ]},
+  "placements": [
+    {"kind": "model", "id": "family-photos-model", "gpus": "any", "ram_limit_mib": null}
+  ]
+}

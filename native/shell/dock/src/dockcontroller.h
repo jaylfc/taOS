@@ -106,7 +106,8 @@ public:
     Q_INVOKABLE void setPointerInside(bool inside);
     Q_INVOKABLE void reveal();
     Q_INVOKABLE void hideNow();
-    Q_INVOKABLE void showTip(const QString &text, qreal x, qreal y);   // x, y: item centre in surface coordinates
+    // x, y: item centre in surface coordinates; detail: an optional second, secondary line (the app's location)
+    Q_INVOKABLE void showTip(const QString &text, qreal x, qreal y, const QString &detail = QString());
     Q_INVOKABLE void hideTip();
     Q_INVOKABLE void grabKeyboard();      // Super+D: show the dock and take the keyboard until Escape
     Q_INVOKABLE void releaseKeyboard();
@@ -126,7 +127,7 @@ signals:
     void revealedChanged();
     void keyboardActiveChanged();
     void shrunkChanged();
-    void tipRequested(const QString &text, qreal x, qreal y);
+    void tipRequested(const QString &text, qreal x, qreal y, const QString &detail);
     void tipHidden();
     void menuRowsChanged();
     void menuRequested(qreal x, qreal y, int row);   // the surface owner opens the menu overlay

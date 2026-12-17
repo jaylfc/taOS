@@ -57,6 +57,12 @@ struct Rig {
         o.theme.themeDirs = {path("themes")};
         o.dockPath = path("config/taos/dock.json");
         o.desktopPath = path("config/taos/desktop.json");
+        o.powerPath = path("config/taos/power.json");
+        o.supplyRoot = path("power_supply");     // a laptop: the Sleep group shows battery and adapter rows
+        o.lockCommand = {QStringLiteral("true")};  // Lock now never locks the machine the tests run on
+        QDir().mkpath(path("power_supply/BAT0"));
+        QFile bat(path("power_supply/BAT0/type"));
+        if (bat.open(QIODevice::WriteOnly)) bat.write("Battery\n");
         o.sway = &sway;
         o.displayConf = path("config/taos/sway.d/20-display.conf");
         o.drmRoot = drm;

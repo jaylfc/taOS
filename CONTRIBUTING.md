@@ -26,6 +26,7 @@ uv run pytest tests/ --ignore=tests/e2e -n auto
 Python 3.10 or later and Node.js 22 or later are required.
 
 For frontend development, use `cd desktop && npm run dev` - Vite serves with hot reload on port 5173.
+The dev and preview servers listen on localhost only. Never pass `--host` or set `server.host`/`preview.host` to a network address: a Vite dev server reachable from the network is the precondition for advisories such as GHSA-p4f5-76q4-ffq7, and `tests/scripts/test_vite_dev_server_exposure.py` (driving `scripts/vite_dev_server_exposure_guard.py`) fails CI if any package.json script, vite config, shell script, systemd unit or Dockerfile does it.
 
 ---
 

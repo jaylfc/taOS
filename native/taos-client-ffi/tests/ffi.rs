@@ -410,3 +410,51 @@ fn free_from_inside_a_callback_is_refused() {
     assert_eq!(call(c, 2, "auth.me", "{}"), TAOS_OK);
     assert_eq!(unsafe { taos_client_free(c) }, TAOS_OK);
 }
+
+#[test]
+fn set_base_url_repoints_the_client_and_rejects_bad_urls() {
+    // tsk-edrlfa: the Switch controller flow. Sign in to A, re-point at B,
+    // sign in there; requests must now go to B, and the exported session
+    // must carry B's base url. Invalid urls are refused with TAOS_ERR_ARGS
+    // and leave the client untouched.
+    let Some(a) = Fake::start() else {
+        return eprintln!("no python3; skipped");
+    };
+    let Some(b) = Fake::start() else {
+        return eprintln!("no python3; skipped");
+    };
+    let sink = Arc::new(Sink::default());
+    let c = new_client(&a.url(), &sink, None);
+    sign_in(c, &sink, 1);
+
+    // Invalid urls: refused, client stays on A.
+    let bad = CString::new("not a url").unwrap();
+    assert_eq!(unsafe { taos_set_base_url(c, bad.as_ptr()) }, TAOS_ERR_ARGS);
+    let ftp = CString::new("ftp://host").unwrap();
+    assert_eq!(unsafe { taos_set_base_url(c, ftp.as_ptr()) }, TAOS_ERR_ARGS);
+    call(c, 2, "auth.me", "{}");
+    assert_eq!(terminal(&sink, 2).0, TAOS_EV_RESULT);
+    let a_before = a.stat("requests");
+
+    // Switch to B and sign in there. The request counters are the proof:
+    // B only counts what actually reaches it, so B >= 2 (login + auth.me)
+    // shows the re-point worked, and A sees nothing beyond its own stats
+    // call afterwards.
+    let ub = CString::new(b.url()).unwrap();
+    assert_eq!(unsafe { taos_set_base_url(c, ub.as_ptr()) }, TAOS_OK);
+    sign_in(c, &sink, 3);
+    call(c, 4, "auth.me", "{}");
+    assert_eq!(terminal(&sink, 4).0, TAOS_EV_RESULT);
+    let b_requests = b.stat("requests");
+    assert!(b_requests >= 2, "B saw the login and auth.me, got {b_requests}");
+    let a_after = a.stat("requests");
+    assert_eq!(a_after, a_before + 1, "A saw nothing but the stats call");
+
+    // The exported session carries the new base url.
+    let j = unsafe { taos_session_export(c) };
+    assert!(!j.is_null());
+    let v: serde_json::Value = serde_json::from_str(unsafe { CStr::from_ptr(j) }.to_str().unwrap()).unwrap();
+    assert_eq!(v["base_url"], b.url());
+    unsafe { taos_string_free(j) };
+    unsafe { taos_client_free(c) };
+}

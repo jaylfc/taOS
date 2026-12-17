@@ -76,6 +76,8 @@ buffered() { ls "$STATE"/*.json 2>/dev/null | wc -l; }
 
 # 0. opt-in: the session does not start it unless asked
 if grep -q 'TAOS_SHELL_COMPONENTS:-[^}]*taos-notifyd' "$HERE/../../taos-shell-session"; then bad "taos-notifyd is in the default components"; else ok "not in the default session components (opt-in)"; fi
+# the name is taken before the first status is written (a slow host shows the gap): wait for the file, as for the name
+i=0; until grep -q '"state": "serving"' "$STATE/status" 2>/dev/null || [ $i -gt 100 ]; do i=$((i+1)); sleep 0.1; done
 grep -q '"state": "serving"' "$STATE/status" && ok "status file says serving" || bad "status file missing or not serving"
 
 # 1. one notification from an ordinary client: exactly one row
