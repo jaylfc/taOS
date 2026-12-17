@@ -627,6 +627,26 @@ private slots:
         QVERIFY(Modes::valid(QStringLiteral("tiling")) && !Modes::valid(QStringLiteral("grid")));
     }
 
+    // desktop.json is shared: the desktop view's "mode" (icons|overview) and any later key survive a window style write.
+    void modesWriteKeepsOtherKeys() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString p = dir.path() + QStringLiteral("/desktop.json");
+        QFile f(p);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"default\": \"desktop\", \"workspaces\": {\"1\": \"desktop\"}, \"mode\": \"overview\", \"later\": [1]}");
+        f.close();
+        DesktopModes m;
+        QVERIFY(Modes::read(p, &m));
+        m.workspaces.insert(QStringLiteral("2"), QStringLiteral("tiling"));
+        QVERIFY(Modes::write(p, m));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(o.value(QStringLiteral("mode")).toString(), QStringLiteral("overview"));
+        QCOMPARE(o.value(QStringLiteral("later")).toArray().size(), 1);
+        QCOMPARE(o.value(QStringLiteral("workspaces")).toObject().value(QStringLiteral("2")).toString(), QStringLiteral("tiling"));
+    }
+
     void modeCommands() {
         Tree t;
         QVERIFY(parseTree(fixture("tree-plain.json"), &t));   // 5 tiled, 6 floating, both on workspace 1

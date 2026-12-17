@@ -114,6 +114,15 @@ Item {
         spacing: root.itemSpacing
 
         BarItem {
+            id: desktopViewItem
+            // Icons or the overview board on the desktop (~/.config/taos/desktop.json, key "mode").
+            interactive: true
+            accessibleName: DesktopView.overview ? qsTr("Desktop view: overview") : qsTr("Desktop view: icons")
+            accessibleHint: qsTr("Switches the desktop between icons and the overview board. Shortcut: Meta+Alt+O")
+            onActivated: DesktopView.toggle()
+            DesktopViewGlyph { on: DesktopView.overview; anchors.verticalCenter: parent.verticalCenter }
+        }
+        BarItem {
             id: displayItem
             // Only where there is a compositor to ask: the menu is its front end.
             visible: Display.outputs.length > 0

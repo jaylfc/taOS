@@ -51,6 +51,7 @@ add_subdirectory(dock)
 add_subdirectory(frame)
 add_subdirectory(launcher)
 add_subdirectory(notifyd)
+add_subdirectory(overview-desktop)
 add_subdirectory(appgroups)
 
 # The lock screen unit test lives with the component it tests (native/kwin/lock), not
