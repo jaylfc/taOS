@@ -742,6 +742,17 @@ still fails. Local actions (`./...`) pass; `docker://` refs need an `@sha256:` d
   restate them so the two cannot drift. What follows is only the part specific to
   working here as an agent.
 
+## UI design rules
+
+Two design rules from CONTRIBUTING.md ("Design laws") gate every UI change, web or native:
+
+- **Live surfaces.** UI auto-refreshes and carries motion (`docs/design/live-surface-law.md`).
+- **Accessible to people and agents.** Every control has an accessible name and role
+  (Qt `Accessible.*`, semantic HTML and ARIA), works from the keyboard with visible focus,
+  has a stable identifier that does not change with language or theme, and has an API or
+  command path for agents; state changes are announced and meaning never rests on colour
+  alone. Reviews bounce unlabelled controls, mouse-only paths and actions with no agent path.
+
 ## Verification (agent specifics)
 
 Green is a claim, not evidence. The repo-level cases are in CONTRIBUTING.md. These are

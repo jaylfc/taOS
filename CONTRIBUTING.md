@@ -222,6 +222,23 @@ Every taOS surface is a live surface: new or changed UI must auto-refresh and
 carry motion per `docs/design/live-surface-law.md`. PRs adding a static screen
 get bounced on review.
 
+Every taOS surface is also built for people using assistive technology and for
+agents. A screen reader user, a keyboard-only user, and an agent working through
+the accessibility tree, the keyboard, the API or screenshots must each be able to
+complete the surface's main tasks. In practice:
+
+- every control has an accessible name and role (Qt `Accessible.*` in QML,
+  semantic HTML with labels and ARIA on the web, a readable text state in a TUI);
+- everything works from the keyboard, in a logical order, with a visible focus;
+- controls carry stable identifiers that do not change with language or theme;
+- every action has an API or command path for agents, not only pixels;
+- meaning never depends on colour alone;
+- state changes (progress, errors, notifications) are announced, not only drawn.
+
+Reviews bounce unlabelled controls, mouse-only paths and actions with no agent
+path. Not every existing surface meets this yet; the audit is on the roadmap in
+`README.md`.
+
 ## Testing
 
 Run the full test suite:
@@ -363,7 +380,7 @@ To add a new rule, edit `docs/doc-gate.toml` -- rules are data, no code changes 
 tinyagentos/
   app.py               # FastAPI application factory, lifespan, route registration
   config.py            # Platform config, hardware detection
-  routes/              # One module per feature area (170+ route modules)
+  routes/              # One module per feature area (160+ route modules)
   templates/           # Minimal: only agent_debugger.html remains (frontend is a React SPA)
   channel_hub/         # Framework-agnostic messaging (8 connectors + message router)
   adapters/            # Framework adapters (24+ adapters, varying size)
