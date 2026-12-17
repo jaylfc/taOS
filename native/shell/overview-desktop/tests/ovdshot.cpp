@@ -96,6 +96,10 @@ int main(int argc, char **argv) {
                      " Loader { y: BAR; width: parent.width; height: parent.height - BAR; source: \"qrc:/taos/overview-desktop/qml/Board.qml\";\n"
                      "   onLoaded: item.screenSize = Qt.size(SW, SH) }\n}\n";
     qml.replace("BAR", QByteArray::number(barH)).replace("SW", QByteArray::number(screen.width())).replace("SH", QByteArray::number(screen.height()));
+    int failures = 0;
+    QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &w) {
+        for (const auto &e : w) { fprintf(stderr, "ovdshot: qml: %s\n", qPrintable(e.toString())); ++failures; }
+    });
     QQmlComponent comp(view.engine());
     comp.setData(qml, QUrl(QStringLiteral("qrc:/ovdshot.qml")));
     QObject *root = comp.create();
@@ -105,10 +109,6 @@ int main(int argc, char **argv) {
     }
     view.setContent(QUrl(), &comp, root);
     view.show();
-    int failures = 0;
-    QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &w) {
-        for (const auto &e : w) { fprintf(stderr, "ovdshot: qml: %s\n", qPrintable(e.toString())); ++failures; }
-    });
     QTimer::singleShot(p.isSet(check) ? 800 : 2500, &app, [&] {
         for (const QString &id : WidgetConfig::builtins())
             if (!findItem(qobject_cast<QQuickItem *>(root), QStringLiteral("widget-") + id)) { fprintf(stderr, "ovdshot: widget %s missing\n", qPrintable(id)); ++failures; }
