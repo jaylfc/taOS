@@ -64,6 +64,36 @@ private slots:
         QVERIFY(!p.def.layout.topBar);
         QCOMPARE(p.def.layout.taskbarHeight, 38);
     }
+    void perSizeClassPiecesAreRead() {
+        const ThemeParse p = parse(goodTheme("mine"), {},
+            {{"compact", QJsonArray{"gestureBar"}},
+             {"regular", QJsonArray{"topBar", "dock"}},
+             {"expanded", QJsonArray{"topBar", "dock", "taskbar", "launcher"}}});
+        QVERIFY2(p.ok, qPrintable(p.message()));
+        QCOMPARE(p.def.layout.pieces.value(QStringLiteral("compact")), (QStringList{"gestureBar"}));
+        QCOMPARE(p.def.layout.pieces.value(QStringLiteral("regular")), (QStringList{"topBar", "dock"}));
+        QCOMPARE(p.def.layout.pieces.value(QStringLiteral("expanded")),
+                 (QStringList{"topBar", "dock", "taskbar", "launcher"}));
+    }
+    void unknownPieceIsRefused() {
+        const ThemeParse p = parse(goodTheme("mine"), {},
+            {{"compact", QJsonArray{"dock", "toaster"}}});
+        QVERIFY(!p.ok);
+        QVERIFY2(p.message().contains("unknown piece 'toaster'"), qPrintable(p.message()));
+    }
+    void layoutPiecesDefaultEmpty() {
+        const ThemeParse p = parse(goodTheme("mine"));
+        QVERIFY2(p.ok, qPrintable(p.message()));
+        QVERIFY(p.def.layout.pieces.isEmpty());
+    }
+    void themeFollowsLayoutPieces() {
+        Theme t;
+        ThemeParse p = parse(goodTheme("mine"), {}, {{"compact", QJsonArray{"gestureBar"}}});
+        QVERIFY2(p.ok, qPrintable(p.message()));
+        QVERIFY(t.apply(p.def, "dark", false));
+        QCOMPARE(t.layoutPieces(QStringLiteral("compact")), (QStringList{"gestureBar"}));
+        QCOMPARE(t.layoutPieces(QStringLiteral("expanded")), QStringList());
+    }
     void everyLauncherStyleIsAccepted() {
         // the launcher styles are renderers of one shared menu: the theme only names which one it wants
         for (const char *style : { "centered", "anchored", "ring", "text" }) {
