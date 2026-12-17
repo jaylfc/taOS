@@ -1,8 +1,6 @@
-# Push distributor
+# UnifiedPush distributor endpoint (operators)
 
-<!-- Configured distributor endpoint for UnifiedPush (Android) notifications. -->
-
-## UnifiedPush distributor endpoint
+This is controller configuration, so it lives here rather than in the agent manual (the compiled manual has a size cap so it fits small context windows).
 
 Android devices receive notifications through a UnifiedPush distributor. To use a real distributor instead of dropping pushes, set the `TAOS_UNIFIEDPUSH_DISTRIBUTOR` environment variable to the distributor's endpoint URL before starting the controller:
 
