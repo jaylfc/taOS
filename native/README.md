@@ -1,6 +1,6 @@
 # taOS native client
 
-A Cargo workspace for the native (Rust) side of taOS. It holds seven crates.
+A Cargo workspace for the native (Rust) side of taOS. It holds eight crates.
 
 | Crate | What it is |
 |---|---|
@@ -11,6 +11,7 @@ A Cargo workspace for the native (Rust) side of taOS. It holds seven crates.
 | `stream` | The desktop streaming engine: a phone-sized virtual output as H.264 plus Opus over WebRTC, paired with input's device keys, always restored. See [`stream/README.md`](stream/README.md). Built with `--features media` (needs the GStreamer development packages). |
 | `mesh` | The mesh radio engine: Meshtastic and MeshCore drivers, radio identities, grants, local API and CLI. |
 | `firmware` | Firmware library and guarded flasher for the mesh boards. See [`firmware/README.md`](firmware/README.md). |
+| `taos-restore` | Session snapshot and restore engine and CLI. Continuous atomic snapshots (0600 files in a 0700 directory, last 10 kept), restore by catalogue reference only with placement by activation token, a redacted locked restore report, and the `taos-app-state` resume value. See [`restore/README.md`](restore/README.md). |
 
 The Qt (QML + C++) layer on top is in [`qt/`](qt/README.md); the fake controller
 the tests use is `testing/fake_controller.py`.
@@ -285,6 +286,15 @@ for one app in an app group, and `appgroup:<group>`, which opens the group's app
 its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpuplacement.*` and
 `src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
 taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
+
+### Settings resume value (`native/apps/settings`, `taos-app-state`)
+
+The session snapshot (`taos-restore`) carries an optional opaque `taos-app-state` resume value per window (4 KB cap,
+UTF-8 JSON, untrusted by the receiver). `taos-settings` is the adopting proof: its `Navigator` exposes the resume
+value as `taosAppState()` (the current section and setting, empty when there is nothing to resume) and restores one
+with `applyTaosAppState()` (navigate to the recorded section and setting; false and no change for an empty, unknown
+or mismatched state). The value is produced and consumed by the restore engine and the app, never parsed by hand;
+the test is `tests/tst_settings.cpp` (`taosAppStateRoundTrip`, in `ctest -R settings_logic`).
 
 ## Sign-in on a paired worker node (pair once, signed in everywhere)
 

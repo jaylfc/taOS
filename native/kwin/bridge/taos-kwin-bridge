@@ -117,7 +117,8 @@ def daemon():
             self.state = '{"windows":[],"spaces":[],"last_minimised":[]}'
             self.seq = 0
             self.waiting = {}
-            self.expect = {}   # app id -> deadline: a link was just opened in this app
+            self.expect = {}   # token -> (deadline, app, seen): an activation is expected
+            self.placements = {}  # token -> placement dict (output, desktop, geometry, state)
 
         @dbus.service.method(IFACE, in_signature="s", out_signature="")
         def Update(self, payload):
@@ -136,10 +137,11 @@ def daemon():
         # forward and only flags its window. The link router announces the app it is opening a link in;
         # within 10 s, a window of that app that is flagged and has a new title (the new tab) or is new
         # is brought to the front, once. Nothing else is ever raised this way.
-        @dbus.service.method(IFACE, in_signature="s", out_signature="")
-        def ExpectActivation(self, app):
+        @dbus.service.method(IFACE, in_signature="ss", out_signature="")
+        def ExpectActivation(self, token, app):
+            token = str(token).strip()
             app = str(app).strip().lower()
-            if not app:
+            if not token or not app:
                 return
             try:
                 wins = json.loads(self.state).get("windows", [])
@@ -147,7 +149,24 @@ def daemon():
                 wins = []
             seen = {w["uuid"]: w.get("title", "") for w in wins
                     if app in (str(w.get("app_id", "")).lower(), str(w.get("res_class", "")).lower())}
-            self.expect[app] = (time.monotonic() + 10, seen)
+            self.expect[token] = (time.monotonic() + 10, app, seen)
+
+        def apply_placement(self, w, placement):
+            try:
+                desktop = placement.get("desktop")
+                if desktop:
+                    self.Verb("move-to-space", str(w["uuid"]), str(desktop),
+                              lambda r: None, lambda e: None)
+                state = placement.get("state")
+                if state == "maximised":
+                    self.Verb("maximise", str(w["uuid"]), "", lambda r: None, lambda e: None)
+                elif state == "fullscreen":
+                    self.Verb("fullscreen", str(w["uuid"]), "on", lambda r: None, lambda e: None)
+                elif state == "full":
+                    self.Verb("full", str(w["uuid"]), "", lambda r: None, lambda e: None)
+                self.Verb("focus", str(w["uuid"]), "", lambda r: None, lambda e: None)
+            except dbus.DBusException:
+                pass
 
         def check_expected(self):
             if not self.expect:
@@ -158,16 +177,30 @@ def daemon():
                 wins = json.loads(self.state).get("windows", [])
             except ValueError:
                 return
-            for w in wins:
-                if not w.get("attention") or w.get("focused"):
-                    continue
-                for k in (str(w.get("app_id", "")).lower(), str(w.get("res_class", "")).lower()):
-                    if k in self.expect and self.expect[k][1].get(w["uuid"]) != w.get("title", ""):
-                        del self.expect[k]
-                        log("bringing %s to the front (a link was opened in it)" % k)
-                        self.Verb("focus", w["uuid"], "", lambda r: None,
-                                  lambda e, k=k: log("cannot raise %s: %s" % (k, e)))
-                        return
+            for token, (deadline, app, seen) in list(self.expect.items()):
+                for w in wins:
+                    if not w.get("attention") or w.get("focused"):
+                        continue
+                    if app not in (str(w.get("app_id", "")).lower(), str(w.get("res_class", "")).lower()):
+                        continue
+                    if seen.get(w["uuid"]) == w.get("title", ""):
+                        continue
+                    # a window of the expected app just appeared: place it by activation token
+                    placement = self.placements.get(token)
+                    if placement:
+                        self.apply_placement(w, placement)
+                    del self.expect[token]
+                    return
+
+        @dbus.service.method(IFACE, in_signature="ss", out_signature="")
+        def RegisterPlacement(self, token, placement):
+            token = str(token).strip()
+            if not token:
+                return
+            try:
+                self.placements[token] = json.loads(str(placement))
+            except ValueError:
+                log("cannot parse placement for %r" % token)
 
         @dbus.service.method(IFACE, in_signature="", out_signature="s")
         def Get(self):

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "navigator.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QString>
+
 using namespace Qt::StringLiterals;
 
 namespace TaosSettings {
@@ -17,6 +21,25 @@ void Navigator::setQuery(const QString &q)
         return;
     m_query = q;
     emit queryChanged();
+}
+
+QJsonObject Navigator::taosAppState() const
+{
+    QJsonObject state;
+    if (!m_section.isEmpty())
+        state.insert(u"section"_s, m_section);
+    if (!m_setting.isEmpty())
+        state.insert(u"setting"_s, m_setting);
+    return state;
+}
+
+bool Navigator::applyTaosAppState(const QJsonObject &state)
+{
+    const QString section = state.value(u"section"_s).toString();
+    const QString setting = state.value(u"setting"_s).toString();
+    if (section.isEmpty() && setting.isEmpty())
+        return false;
+    return navigate(section, setting);
 }
 
 bool Navigator::navigate(const QString &section, const QString &setting)
