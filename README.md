@@ -154,6 +154,7 @@ taOS ships with a full browser-based desktop environment. Open it at `http://you
 - **Mobile/tablet mode.** Auto-detects touch + screen width, widget-first home with swipeable pages, persistent dock, desktop-style app windows with title bars, iOS PWA fullscreen
 - **Card switcher.** Horizontal carousel triggered from the dock, tap cards to switch or X to close
 - **Standalone Chat PWA**. Messages available as a dedicated installable app at `/chat-pwa`
+- **Chat agent actions**. An agent DM header offers "Open terminal" (the agent's TUI, or its container terminal) and "Open desktop" (starts the agent container desktop when it reports one), shared with the Agents app
 - **shadcn/ui primitives**. Button, Card, Input, Tabs, Switch, Toolbar
 
 ### 43 Bundled Desktop Apps
@@ -535,6 +536,8 @@ Installs the taOS default local LLM backend (router mode) on port **7835**, serv
 ### Worker install (`scripts/install-worker.sh`)
 
 Linux uses a two-phase install. Phase 1 runs on the bare host; phase 2 runs inside the `taos-worker` LXC.
+
+The controller URL argument may be omitted on an interactive run: the controller advertises itself on the LAN via mDNS (`_tinyagentos._tcp`, with its URL, hub identity fingerprint, and hardware tier), and at pairing time the installer scans for it and offers a list of discovered controllers to pick from. When none are found it falls back to manual URL entry. Non-interactive runs still require the URL argument, and so does the two-phase Linux install: phase 2 runs inside the LXC without a terminal, so there is nothing to pick from there.
 
 | Where | What |
 |---|---|

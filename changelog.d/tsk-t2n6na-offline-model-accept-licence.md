@@ -1,0 +1,2 @@
+### Added
+- Offline model licence acceptance (tsk-t2n6na): `POST /api/system/offline-model/accept-licence` (owner session only) records the person's acceptance in the licence store and runs `taos-llm accept --by NAME` through sudo, refusing a mismatched model id or sha256 (409) and an account name the helper would reject (400). `GET /api/system/offline-model` now reports `licence_version`, `licence_accepted`, `model_id` and `sha256`. Settings shows the licence and an Accept licence button, and the offline model switch stays disabled until it is accepted.

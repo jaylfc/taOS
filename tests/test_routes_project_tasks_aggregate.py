@@ -23,6 +23,13 @@ from tinyagentos.agent_registry_store import mint_registry_token
 from taos_test_csrf import csrf_event_hooks
 
 
+@pytest.fixture(autouse=True)
+def _a2a_bus_id(monkeypatch):
+    """Human assertions now require a configured bus id (aud); without one the route answers 503."""
+    monkeypatch.setenv("TAOS_A2A_BUS_ID", "test-bus")
+
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

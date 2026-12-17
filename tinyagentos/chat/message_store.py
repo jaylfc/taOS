@@ -109,11 +109,8 @@ class ChatMessageStore(BaseStore):
         # Serialises concurrent content_blocks read-modify-write operations
         self._content_lock = asyncio.Lock()
         # Serialises send_message so a burst of concurrent posts never has one
-        # post's read cursor open (a held WAL snapshot) while another post's
-        # INSERT upgrades to a write: with the channel store committing on its
-        # own connection in between, SQLite refuses that upgrade at once with
-        # "database is locked" (busy_timeout does not apply), which 500'd the
-        # post.
+        # post's read cursor open while another's INSERT upgrades to a write
+        # (SQLite refuses that upgrade with "database is locked"; 500'd posts).
         self._send_lock = asyncio.Lock()
 
     async def init(self) -> None:
@@ -174,28 +171,44 @@ class ChatMessageStore(BaseStore):
         msg_id = uuid.uuid4().hex[:12]
         now = time.time()
         async with self._send_lock:
-            await self._db.execute(
-                """INSERT INTO chat_messages
-                   (id, channel_id, thread_id, author_id, author_type, content,
-                    content_type, content_blocks, embeds, components, attachments,
-                    reactions, state, pinned, ephemeral, metadata, created_at, expires_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
-                (
-                    msg_id, channel_id, thread_id, author_id, author_type, content,
-                    content_type,
-                    json.dumps(content_blocks or []),
-                    json.dumps(embeds or []),
-                    json.dumps(components or []),
-                    json.dumps(attachments or []),
-                    json.dumps({}),
-                    state,
-                    json.dumps(metadata or {}),
-                    now,
-                    expires_at,
-                ),
-            )
-            await self._db.commit()
+            assert self._db is not None
+
+            async def _insert() -> None:
+                assert self._db is not None  # narrowed for the closure
+                await self._db.execute(
+                    """INSERT INTO chat_messages
+                       (id, channel_id, thread_id, author_id, author_type, content,
+                        content_type, content_blocks, embeds, components, attachments,
+                        reactions, state, pinned, ephemeral, metadata, created_at, expires_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
+                    (
+                        msg_id, channel_id, thread_id, author_id, author_type, content,
+                        content_type,
+                        json.dumps(content_blocks or []),
+                        json.dumps(embeds or []),
+                        json.dumps(components or []),
+                        json.dumps(attachments or []),
+                        json.dumps({}),
+                        state,
+                        json.dumps(metadata or {}),
+                        now,
+                        expires_at,
+                    ),
+                )
+
+            # BEGIN IMMEDIATE (inside _immediate_write): the implicit deferred
+            # transaction can refuse its read-to-write upgrade with
+            # "database is locked" while the channel store commits on its own
+            # connection (see tinyagentos/projects/tx.py); the commit reads
+            # happen after the transaction closes.
+            await self._immediate_write(_insert, what="chat_messages.send_message")
             return await self.get_message(msg_id)
+
+    async def fork_conversation(self, source_channel_id, message_id, author_id, channel_store, *, name=None):
+        # Copy the conversation up to ``message_id`` into a new, independent
+        # conversation (copy semantics; taOS #142). See tinyagentos.chat.fork.
+        from tinyagentos.chat.fork import fork_conversation as _fork
+        return await _fork(self, source_channel_id, message_id, author_id, channel_store, name=name)
 
     async def send_remote_message(
         self,
@@ -212,12 +225,9 @@ class ChatMessageStore(BaseStore):
         created_at: float | None = None,
     ) -> dict | None:
         """Insert a DM received from a remote contact, deduplicating on
-        ``(channel_id, remote_msg_id)``.
-
-        Returns the message dict on success, or ``None`` when the message
-        was already delivered (duplicate).  ``author_id`` is namespaced as
-        ``hub:{username}`` per the collab spec.
-
+        ``(channel_id, remote_msg_id)``. Returns the message dict on success, or
+        ``None`` when the message was already delivered (duplicate).
+        ``author_id`` is namespaced as ``hub:{username}`` per the collab spec.
         The caller MUST commit the message before sending the delivery ack.
         """
         import sqlite3

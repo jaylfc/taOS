@@ -7,6 +7,14 @@ import secrets
 import time
 from typing import TYPE_CHECKING, Coroutine
 
+from tinyagentos.cluster.gpu_devices import (
+    apply_device_report,
+    apply_vram_report,
+    device_views,
+    find_device,
+    resolve_resource,
+    vram_refusal,
+)
 from tinyagentos.cluster.worker_protocol import (
     RESOURCE_CLASS_RE,
     GpuLease,
@@ -332,6 +340,13 @@ class ClusterManager:
         liveness detection, lease sweep and the split-brain fence remain
         active for the rest of the process lifetime.
         """
+        if task.cancelled():
+            # Shutdown cancels the monitor on purpose. Reading
+            # .exception() here would re-raise CancelledError (that
+            # was the "Exception in callback" teardown error in the
+            # app-boot tests), and the monitor must not restart while
+            # the process is going away.
+            return
         exception = task.exception()
         if exception:
             logger.exception("Monitor loop crashed: %s", exception)
@@ -528,6 +543,8 @@ class ClusterManager:
         generation: int | None = None,
         resources: list[str] | None = None,
         vram_sampled_age_ms: int | None = None,
+        gpu_devices: list[dict] | None = None,
+        gpu_devices_age_ms: int | None = None,
     ) -> bool:
         """Accept a worker heartbeat.
 
@@ -636,22 +653,8 @@ class ClusterManager:
             worker.kv_cache_quant_v_support = list(kv_cache_quant_v_support)
         if kv_cache_quant_boundary_layer_protect is not None:
             worker.kv_cache_quant_boundary_layer_protect = bool(kv_cache_quant_boundary_layer_protect)
-        if free_vram_mb is not None:
-            worker.free_vram_mb = int(free_vram_mb)
-            # Use worker-sampled age when available to avoid over-admission during heartbeat transit.
-            # Clamp to 0 to guard against direct callers or misbehaving workers sending a
-            # negative age, which would otherwise set vram_sampled_at in the future and
-            # cause claim_lease to omit every active lease from already_held.
-            safe_age = max(0, vram_sampled_age_ms) if vram_sampled_age_ms is not None else None
-            if safe_age is not None:
-                worker.last_vram_report_at = time.time() - (safe_age / 1000.0)
-                # Store the sample time itself (when the VRAM snapshot was taken)
-                worker.vram_sampled_at = worker.last_vram_report_at
-            else:
-                worker.last_vram_report_at = time.time()
-                worker.vram_sampled_at = None
-        if used_vram_mb is not None:
-            worker.used_vram_mb = int(used_vram_mb)
+        apply_vram_report(worker, free_vram_mb, used_vram_mb, vram_sampled_age_ms)
+        apply_device_report(worker, gpu_devices, gpu_devices_age_ms)  # per card (tsk-3whzhd)
         # Registration-drift refresh (taOS #1538): update cached host_lan_ip,
         # url, and hardware from every heartbeat so the cluster manager stays
         # in sync with container reality. Optional — None leaves stale values
@@ -860,6 +863,24 @@ class ClusterManager:
             
         return worker
 
+    def _active_worker_leases(self, worker_name: str) -> list[GpuLease]:
+        return [lease for lease in self.get_leases() if lease.resource_id.partition(":")[0] == worker_name]
+
+    def resolve_resource_id(self, resource_id: str, required_vram_mb: int = 0) -> str:
+        """``worker:<card>`` for a card named by id, uuid or ``any`` (tsk-3whzhd)."""
+        worker_name, _, name = resource_id.partition(":")
+        worker = self._workers.get(worker_name)
+        if worker is None or not name:
+            return resource_id
+        leased = {lease.resource_id.partition(":")[2] for lease in self._active_worker_leases(worker_name)}
+        return f"{worker_name}:{resolve_resource(worker, name, required_vram_mb, leased)}"
+
+    def gpu_device(self, resource_id: str) -> dict | None:
+        """The card *resource_id* names, as admission reads it now, or None."""
+        worker_name, _, name = resource_id.partition(":")
+        worker = self._workers.get(worker_name)
+        return find_device(device_views(worker), name) if worker is not None else None
+
     def find_existing_lease(self, resource_id: str) -> GpuLease | None:
         """Return the active (non-expired) lease for a resource, if any."""
         now = time.time()
@@ -882,17 +903,21 @@ class ClusterManager:
         - The resource_id is malformed.
         - The target worker is not online.
         - Another active lease already exists for this resource.
-        - ``required_vram_mb > worker.free_vram_mb`` (when
-          ``required_vram_mb > 0`` and the worker's free VRAM is known).
-          A worker that has never reported VRAM (``free_vram_mb is None``,
-          e.g. non-NVIDIA hardware with no probe) is never refused on VRAM
-          grounds since we cannot prove insufficient capacity.
+        - ``required_vram_mb`` exceeds the named card's free VRAM (per-card
+          heartbeat rows), or the worker's single figure for an older
+          worker (``cluster/gpu_devices.py``). An unknown figure (never
+          reported, unmeasured or stale) is never refused on VRAM grounds
+          since we cannot prove insufficient capacity.
+
+        The resource may name a card by uuid or as ``any``; it is resolved to
+        the card's ``gpu-<class>-<n>`` id first, so one card is one lease.
 
         The find-existing / check-VRAM / store sequence runs under
         ``_lease_lock`` so two concurrent claims for the same resource
         cannot both succeed.
         """
         async with self._lease_lock:
+            resource_id = self.resolve_resource_id(resource_id, required_vram_mb)
             # Resolve the worker and re-check its status inside the lock: the
             # monitor loop marks workers offline and sweeps their leases under
             # this same lock, so a lookup before the lock could admit a lease
@@ -910,42 +935,13 @@ class ClusterManager:
                 )
                 return None
 
-            if (
-                required_vram_mb > 0
-                and worker.free_vram_mb is not None
-            ):
-                # Account for VRAM already held by other active leases on
-                # this worker — two concurrent claims for different resources
-                # must not both pass when their sum exceeds free_vram_mb (H1).
-                #
-                # free_vram_mb is not a pre-allocation figure: it is the
-                # latest heartbeat-reported free VRAM, so once a leased
-                # workload has allocated its VRAM that allocation is already
-                # absent from free_vram_mb.  Only count leases whose grant
-                # post-dates the last actual VRAM report (not the receipt time).
-                # If we have the sample time, compare against that; otherwise
-                # fall back to the receipt time for backward compatibility.
-                already_held = 0
-                now = time.time()
-                sample_time = getattr(worker, "vram_sampled_at", None)
-                if sample_time is None:
-                    sample_time = worker.last_vram_report_at
-                for lid, lease in self._leases.items():
-                    if (parsed := self._parse_resource_id(lease.resource_id)) \
-                            and parsed[0] == worker.name:
-                        if lease.expires_at > now \
-                                and lease.granted_at > sample_time:
-                            already_held += lease.required_vram_mb
-
-                effective_free = worker.free_vram_mb - already_held
-                if required_vram_mb > effective_free:
-                    logger.debug(
-                        "claim_lease: %s needs %d MiB VRAM but %s has %d MiB free, "
-                        "%d MiB held by other active leases",
-                        caller, required_vram_mb, worker.name, worker.free_vram_mb,
-                        already_held,
-                    )
-                    return None
+            refusal, device = vram_refusal(
+                worker, resource_id.partition(":")[2], required_vram_mb,
+                self._active_worker_leases(worker.name),
+            )
+            if refusal is not None:
+                logger.debug("claim_lease: %s refused: %s", caller, refusal)
+                return None
 
             # Enforce lease cap per worker to prevent DoS (S2-24)
             # Count only active (non-expired) leases for this worker
@@ -975,6 +971,7 @@ class ClusterManager:
                 granted_at=time.time(),
                 claim_channel=claim_channel,
                 epoch=epoch,
+                device=device,
             )
             self._leases[lease_id] = lease
             logger.info(
