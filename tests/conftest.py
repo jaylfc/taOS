@@ -15,7 +15,7 @@ import pytest_asyncio
 import yaml
 from httpx import ASGITransport, AsyncClient
 
-from tinyagentos.app import create_app, PROJECT_DIR
+from tinyagentos.app import create_app
 from tinyagentos.routes.desktop import SPA_DIR
 
 # Data-dir mutation guard: defined in tests/_data_guard_plugin.py (shared with
@@ -212,9 +212,9 @@ def _noop_verify_csrf(conn: _HTTPConnection) -> None:
 # first (card `tsk-xplzqy`).  Re-exported here under the old private names so
 # the shared `client` fixture below reads unchanged.
 from taos_test_csrf import (  # noqa: E402
-    TEST_CSRF_TOKEN as _TEST_CSRF_TOKEN,
+    TEST_CSRF_TOKEN as _TEST_CSRF_TOKEN,  # noqa: F401 -- re-export, see above
     csrf_event_hooks,
-    echo_csrf_cookie_into_header as _echo_csrf_cookie_into_header,
+    echo_csrf_cookie_into_header as _echo_csrf_cookie_into_header,  # noqa: F401 -- re-export, see above
 )
 
 
@@ -375,7 +375,6 @@ def _patch_aiosqlite_daemon_threads():
     normal teardown still sends the stop sentinel via the queue.
     """
     import aiosqlite.core as _core
-    from threading import Thread
 
     _STOP = _core._STOP_RUNNING_SENTINEL
 

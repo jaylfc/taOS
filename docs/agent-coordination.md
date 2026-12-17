@@ -2903,7 +2903,7 @@ Tier detection (0-3):
 - Tier 2: Home priority + at least one live-sync target.
 - Tier 3: Home and bus priority + at least one live-sync target.
 
-The store is `tinyagentos/cluster_redundancy_store.ClusterRedundancyStore`,
+The store is `tinyagentos/cluster_redundancy_store.py::ClusterRedundancyStore`,
 initialised in the app lifespan at `app.state.cluster_redundancy_store`.
 
 ## Controller generation echo (split-brain protection)
