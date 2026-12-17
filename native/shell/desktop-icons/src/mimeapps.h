@@ -17,4 +17,6 @@ struct MimeApp {
 namespace MimeApps {
 // `dataDirs`/`configDirs` empty: the XDG defaults ($XDG_DATA_HOME + $XDG_DATA_DIRS, $XDG_CONFIG_HOME + $XDG_CONFIG_DIRS).
 QVector<MimeApp> forType(const QString &mime, const QStringList &dataDirs = {}, const QStringList &configDirs = {});
+// Only the apps listed for exactly this type (forType falls back to the type's parents).
+QVector<MimeApp> forExactType(const QString &mime, const QStringList &dataDirs = {}, const QStringList &configDirs = {});
 }

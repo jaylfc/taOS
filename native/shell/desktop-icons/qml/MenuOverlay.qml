@@ -67,7 +67,8 @@ Item {
         menu: menu
         rows: menu.rows
         path: []
-        x: Math.max(8, Math.min(menu.anchorX + 2, menu.width - width - 8))
+        // opens rightwards from the pointer, or leftwards (ending at it) when it would cross the right edge
+        x: menu.anchorX + 2 + width + 8 > menu.width ? Math.max(8, menu.anchorX - width - 2) : Math.max(8, menu.anchorX + 2)
         y: menu.anchorY + height + 8 > menu.height ? Math.max(8, menu.anchorY - height - 2) : menu.anchorY + 2
         absX: x
         absY: y

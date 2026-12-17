@@ -33,6 +33,8 @@ void DesktopManager::start() {
     connect(m_c, &DesktopController::settingsChanged, this, &DesktopManager::applyEnabled);
     connect(m_c, &DesktopController::menuRequested, this, &DesktopManager::openMenu);
     connect(m_c, &DesktopController::propertiesRequested, this, &DesktopManager::openProperties);
+    // a rename started from outside (the CLI) closes an open menu first, as a click on the desktop would
+    connect(m_c, &DesktopController::renameRequested, this, &DesktopManager::closeOverlay, Qt::QueuedConnection);
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
 }
 

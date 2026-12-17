@@ -5,12 +5,32 @@
 #include "fileops.h"
 #include "iconsenv.h"
 #include "iconsettings.h"
+#include "mimeapps.h"
 
 // What shows on the desktop, and what the desktop does to files: never overwrite, never unlink, never leave the test home.
 class TestDesktopItems : public QObject {
     Q_OBJECT
     static QStringList keys(const QVector<DesktopItem> &v) { QStringList k; for (const auto &i : v) k << i.key; return k; }
 private slots:
+    void openWithFallsBackToTheParentType() {
+        // only text/plain has an app: a Markdown file is offered it (text/markdown's parent), an exact lookup is empty
+        QTemporaryDir d;
+        QDir().mkpath(d.path() + "/apps/applications");
+        QFile e(d.path() + "/apps/applications/notes.desktop");
+        QVERIFY(e.open(QIODevice::WriteOnly));
+        e.write("[Desktop Entry]\nType=Application\nName=Notes\nExec=notes %f\nMimeType=text/plain;\n");
+        e.close();
+        QFile c(d.path() + "/apps/applications/mimeinfo.cache");
+        QVERIFY(c.open(QIODevice::WriteOnly));
+        c.write("[MIME Cache]\ntext/plain=notes.desktop;\n");
+        c.close();
+        const QStringList data{d.path() + "/apps"}, config{d.path() + "/cfg"};
+        QVERIFY(MimeApps::forExactType("text/markdown", data, config).isEmpty());
+        const QVector<MimeApp> apps = MimeApps::forType("text/markdown", data, config);
+        QCOMPARE(apps.size(), 1);
+        QCOMPARE(apps.first().name, QStringLiteral("Notes"));
+        QVERIFY(apps.first().isDefault);
+    }
     void homeTrashThenFoldersFirst() {
         IconsHome h;
         h.write("b.txt");

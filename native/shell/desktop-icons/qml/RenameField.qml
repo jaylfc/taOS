@@ -11,7 +11,7 @@ Item {
     required property string name
     required property string kind
     property string error: ""
-    // hugs the name as it is typed (as Finder's field does), from the cell's width up to a wrap width
+    // hugs the name as it is typed, from the cell's width up to a wrap width
     width: Math.round(Math.min(Math.max(typed.advanceWidth + 20, Desk.cellWidth - 8), Desk.cellWidth + 72))
     TextMetrics { id: typed; font: edit.font; text: edit.text + "W" }
     height: box.height + (error !== "" ? hint.height + 6 : 0)

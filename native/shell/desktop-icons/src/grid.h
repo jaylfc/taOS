@@ -24,6 +24,7 @@ public:
     Grid(const QSize &area, const GridMetrics &m, bool topRight);
     int columns() const { return m_cols; }
     int rows() const { return m_rows; }
+    QSize area() const { return m_area; }
     bool contains(const QPoint &cell) const { return cell.x() >= 0 && cell.y() >= 0 && cell.x() < m_cols && cell.y() < m_rows; }
     QRect cellRect(const QPoint &cell) const;            // the cell's rectangle in area pixels
     QPoint cellAt(const QPointF &p) const;               // the cell under a point, clamped into the grid

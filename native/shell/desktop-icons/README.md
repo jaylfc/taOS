@@ -24,7 +24,7 @@ everything a person can.
 | Select | click; Ctrl+click adds; Shift+click a range; drag on empty space for a rubber band | arrows; type the first letters of a name |
 | Select all | | Ctrl+A |
 | Open | double click (or single click with `click: "single"`) | Enter |
-| Rename | slow second click on the name, or the menu | F2; Enter keeps, Escape cancels |
+| Rename | slow second click on the name, or the menu | F2; Enter keeps, Escape cancels; a rename started from the CLI closes an open menu first |
 | Move | drag to any free cell (positions are kept per output) | |
 | Move into a folder, Home or Trash | drop on it (it lights up while it can take the drop) | |
 | Move to Trash | menu | Delete |
@@ -36,7 +36,8 @@ everything a person can.
 
 The desktop menu has New folder, Paste, Arrange by (Name, Kind, Date modified, None, and a Keep arranged switch),
 Icon size (Small, Medium, Large), Show desktop icons, Change wallpaper and Display settings. A file's menu has Open
-(with the app that will open it), Open with, Rename, Copy, Move to Trash and Properties. The Trash has Open and Empty
+(the header row), Open with (the apps for that type, or for its parent type when it has none: a Markdown file
+is offered the plain text editor), Rename, Copy, Move to Trash and Properties. The Trash has Open and Empty
 Trash, which asks first in the row itself. A refused action (a name that exists, a name with a slash) says why
 where it happened; nothing fails silently.
 

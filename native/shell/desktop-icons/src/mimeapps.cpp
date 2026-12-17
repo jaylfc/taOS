@@ -2,6 +2,7 @@
 #include "mimeapps.h"
 
 #include <QDir>
+#include <QMimeDatabase>
 #include <QFile>
 #include <QSet>
 
@@ -42,7 +43,19 @@ bool loadEntry(const QStringList &appDirs, const QString &id, DesktopEntry *e) {
 }
 }  // namespace
 
-QVector<MimeApp> MimeApps::forType(const QString &mime, const QStringList &dataDirsIn, const QStringList &configDirsIn) {
+// A type with no app of its own uses its parents' apps (text/markdown opens in what opens text/plain), as gio does.
+QVector<MimeApp> MimeApps::forType(const QString &mime, const QStringList &dataDirs, const QStringList &configDirs) {
+    QStringList types{mime};
+    const QMimeType t = QMimeDatabase().mimeTypeForName(mime);
+    if (t.isValid()) types << t.allAncestors();
+    for (const QString &m : std::as_const(types)) {
+        const QVector<MimeApp> apps = forExactType(m, dataDirs, configDirs);
+        if (!apps.isEmpty()) return apps;
+    }
+    return {};
+}
+
+QVector<MimeApp> MimeApps::forExactType(const QString &mime, const QStringList &dataDirsIn, const QStringList &configDirsIn) {
     QStringList dataDirs = dataDirsIn, configDirs = configDirsIn;
     if (dataDirs.isEmpty()) {
         QString home = qEnvironmentVariable("XDG_DATA_HOME");

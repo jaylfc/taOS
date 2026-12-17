@@ -103,14 +103,8 @@ QJsonArray itemRows(const QVector<const DesktopItem *> &sel) {
     for (const DesktopItem *i : sel) hasSpecial = hasSpecial || i->kind == u"home" || i->kind == u"trash";
     QJsonObject open = action(QStringLiteral("file.open"), n > 1 ? QObject::tr("Open %n items", nullptr, n) : QObject::tr("Open"),
                               QStringLiteral("document-open"), QStringLiteral("Enter"));
-    // Opening is a file's real primary action, so it is the header row (rich-menu spec, section 5), with the app.
-    if (n == 1) {
-        open.insert(QStringLiteral("kind"), QStringLiteral("header"));
-        if (first.kind == u"file") {
-            const QVector<MimeApp> apps = MimeApps::forType(first.mime);
-            if (!apps.isEmpty()) open.insert(QStringLiteral("detail"), apps.first().name);
-        } else if (first.kind == u"launcher") open.insert(QStringLiteral("detail"), first.name);
-    }
+    // Opening is a file's real primary action, so it is the header row (rich-menu spec, section 5).
+    if (n == 1) open.insert(QStringLiteral("kind"), QStringLiteral("header"));
     r << open;
     if (n == 1 && first.kind == u"file") {
         const QJsonArray apps = openWithRows(first);

@@ -167,6 +167,17 @@ void DesktopController::copy(const QStringList &keys) {
     QGuiApplication::clipboard()->setMimeData(md);
 }
 
+namespace {
+// "Today at 05:24", "Yesterday at 18:02", else "17 Dec 2026 at 05:24": the short form people read at a glance.
+QString whenText(const QDateTime &t, const QLocale &loc) {
+    const QDate d = t.date(), today = QDate::currentDate();
+    const QString time = loc.toString(t.time(), QLocale::ShortFormat);
+    if (d == today) return QObject::tr("Today at %1").arg(time);
+    if (d == today.addDays(-1)) return QObject::tr("Yesterday at %1").arg(time);
+    return QObject::tr("%1 at %2").arg(loc.toString(d, QStringLiteral("d MMM yyyy")), time);
+}
+}  // namespace
+
 QVariantMap DesktopController::properties(const QString &key) const {
     const int i = DesktopItems::find(m_items, key);
     if (i < 0) return {};
@@ -179,7 +190,7 @@ QVariantMap DesktopController::properties(const QString &key) const {
     else size = loc.formattedDataSize(fi.size());
     return QVariantMap{{QStringLiteral("name"), it.name}, {QStringLiteral("kind"), it.description},
                        {QStringLiteral("size"), size}, {QStringLiteral("where"), QDir::toNativeSeparators(fi.absolutePath())},
-                       {QStringLiteral("modified"), fi.exists() ? loc.toString(fi.lastModified(), QLocale::LongFormat) : QString()},
+                       {QStringLiteral("modified"), fi.exists() ? whenText(fi.lastModified(), loc) : QString()},
                        {QStringLiteral("iconSource"), QStringLiteral("image://desktopicon/") + QString::fromLatin1(QUrl::toPercentEncoding(it.iconName))},
                        {QStringLiteral("thumbnail"), it.thumbnail.isEmpty() ? QString() : QUrl::fromLocalFile(it.thumbnail).toString()},
                        {QStringLiteral("key"), it.key}};
@@ -204,8 +215,11 @@ bool DesktopController::handleCommand(const QString &line, QString *reply) {
         QPointF p(m->grid().cellRect(QPoint(m->grid().columns() / 2, m->grid().rows() / 2)).center());
         if (!key.isEmpty()) {
             emit selectRequested(key);
-            const QPointF tl = m->positionOf(key);
-            p = tl + QPointF(cellWidth() * 0.5, iconSize() * 0.75);
+            // beside the tile, never over it: to its right when the menu fits there, else ending at its left edge
+            // (the menu opens leftwards from an anchor too close to the right edge)
+            const QRectF cell(m->positionOf(key), QSizeF(cellWidth(), cellHeight()));
+            const bool roomRight = cell.right() + 320 < m->grid().area().width();
+            p = QPointF(roomRight ? cell.right() - 2 : cell.left() + 2, cell.top() + iconSize() * 0.5);
         }
         requestMenu(m->output(), p.x(), p.y(), key.isEmpty() ? QStringList() : QStringList{key});
         *reply = QStringLiteral("ok");
