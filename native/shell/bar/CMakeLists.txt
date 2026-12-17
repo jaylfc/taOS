@@ -49,6 +49,7 @@ qt_add_resources(taos-bar bar_resources
         qml/AudioMenu.qml
         qml/DisplayMenu.qml
         qml/MonitorGlyph.qml
+        qml/DesktopViewGlyph.qml
         qml/ChoiceChip.qml
         qml/SwatchChip.qml
         qml/AppearanceSection.qml

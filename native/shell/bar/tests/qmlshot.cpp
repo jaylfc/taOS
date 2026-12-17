@@ -18,12 +18,15 @@
 #include <QTimer>
 #include <QtQml>
 
+#include <QDir>
+
 #include "audio.h"
 #include <QJsonDocument>
 #include "pluginfaces.h"
 #include "battery.h"
 #include "bluezclient.h"
 #include "clock.h"
+#include "desktopview.h"
 #include "displaycontroller.h"
 #include "drmfixture.h"
 #include "fakesway.h"
@@ -151,6 +154,10 @@ int main(int argc, char **argv) {
     Clock clock; Battery battery; Launcher launcher; Network network;
     network.attachNm(&nmc);
     nmc.start(); bzc.start();
+    // The desktop view item reads a private file, never the person's own.
+    qputenv("TAOS_DESKTOP_CONFIG", QDir::tempPath().toUtf8() + "/qmlshot-desktop.json");
+    static DesktopView desktopView;
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DesktopView", &desktopView);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Clock", &clock);

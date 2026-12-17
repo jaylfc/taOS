@@ -1,0 +1,5 @@
+{"items": [
+ {"id": "dec-1", "from_agent": "Ada", "question": "Move the model files to the new fast pool tonight?", "status": "pending", "priority": "high", "created_at": 999998200},
+ {"id": "dec-2", "from_agent": "Scout", "question": "Publish the weekly research digest to the team project?", "status": "pending", "priority": "normal", "created_at": 999990000},
+ {"id": "dec-3", "from_agent": "Ada", "question": "Old answered question", "status": "answered", "priority": "normal", "created_at": 999000000}
+]}
