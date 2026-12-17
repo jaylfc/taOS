@@ -6,10 +6,15 @@ import subprocess
 
 import pytest
 
-from tinyagentos.kilo_agent.git_guard import OWNER_IDENT, hook_files
+from tinyagentos.kilo_agent.git_guard import hook_files
 
-GOOD = {"GIT_AUTHOR_NAME": "jaylfc", "GIT_AUTHOR_EMAIL": "jaylfc25@gmail.com",
-        "GIT_COMMITTER_NAME": "jaylfc", "GIT_COMMITTER_EMAIL": "jaylfc25@gmail.com"}
+# Test constants for the maintainer identity (used to verify backward compatibility)
+OWNER_NAME = "jaylfc"
+OWNER_EMAIL = "jaylfc25@gmail.com"
+OWNER_IDENT = f"{OWNER_NAME} <{OWNER_EMAIL}>"
+
+GOOD = {"GIT_AUTHOR_NAME": OWNER_NAME, "GIT_AUTHOR_EMAIL": OWNER_EMAIL,
+        "GIT_COMMITTER_NAME": OWNER_NAME, "GIT_COMMITTER_EMAIL": OWNER_EMAIL}
 
 
 def _git(cwd, *args, env=None, check=True):
@@ -25,7 +30,7 @@ def _git(cwd, *args, env=None, check=True):
 def repo(tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name, text in hook_files().items():
+    for name, text in hook_files(OWNER_NAME, OWNER_EMAIL).items():
         p = hooks / name
         p.write_text(text)
         p.chmod(0o755)
