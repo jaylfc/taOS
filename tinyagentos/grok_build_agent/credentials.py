@@ -41,6 +41,13 @@ async def write_grok_env(container: str, key: str, *, push: PushFn, run: RunFn) 
                          push=push, run=run, error=GrokCredentialError)
 
 
+async def clear_grok_env(container: str, *, run: RunFn) -> None:
+    """Remove grok.env (an emptied key secret): keyless operation applies."""
+    rc, _ = await run(container, ["rm", "-f", GROK_ENV_PATH])
+    if rc != 0:
+        raise GrokCredentialError("could not remove grok.env")
+
+
 async def rotate_grok_key(container: str, key: str, *, push: PushFn, run: RunFn) -> None:
     """Rewrite grok.env; the next turn uses the new key. Nothing restarts."""
     await write_grok_env(container, key, push=push, run=run)

@@ -13,6 +13,10 @@
 - A `kilo` or `grok-build` taOS Agent harness preference no longer falls back to opencode after every controller restart: start-up re-decides it once the Secrets store is open, as it already did for `claude_code` and `hermes`.
 - The Kilo and Grok Build taOS Agent harnesses drop a conversation's session after a failed turn, so one failed resume no longer makes every later message fail the same way.
 
+- Rotating an xAI key now installs `grok.env` atomically (a staged file is locked down and renamed over the old one), for Grok Build and Kilo alike, so a bridge turn can never read an empty or half-written key and a failed step leaves the previous key in place. Rotation writes the key the agent would be deployed with (`XAI_API_KEY` before the legacy alias) as read from the store under a lock, so overlapping updates end on the stored key and an update to a key the agent does not use changes nothing. Saving an empty key removes the key file instead of leaving the old key active.
+- A Grok reply flagged as an error while grok exited 0 is now treated as a failed turn (error shown, session dropped), a raised turn also drops the session, and the harness's first-use set-up no longer blocks the controller's event loop.
+- The Grok Build bridge now stops promptly on SIGTERM or Ctrl-C even when idle, and logs an error when a reply could not be delivered to taOS.
+
 ### Changed
 - Internal: the Kilo API key writer is now shared (`write_env_file`), and the Kilo / Grok Build deploy hooks go through one module (`tinyagentos/cli_agent_provision.py`). Kilo agents behave exactly as before.
 - When both `XAI_API_KEY` and the legacy `GROK_CODE_XAI_API_KEY` are granted to a Grok Build agent, `XAI_API_KEY` is used and the deploy log says so. The bridge remembers grok sessions for at most 500 conversations (oldest dropped first).

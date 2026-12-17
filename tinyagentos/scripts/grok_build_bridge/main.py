@@ -57,7 +57,7 @@ class GrokBridge:
         self._conversations = ConversationLocks()
 
     async def _post(self, channel: dict, evt: dict, kind: str, **fields) -> None:
-        await self._taos.post_reply(
+        delivered = await self._taos.post_reply(
             channel,
             msg_id=evt.get("id", ""),
             trace_id=evt.get("trace_id") or evt.get("id", ""),
@@ -65,6 +65,9 @@ class GrokBridge:
             channel_id=evt.get("channel_id"),
             **fields,
         )
+        if delivered is False:  # post_reply already retried with backoff
+            logger.error("reply not delivered id=%s kind=%s: the turn ran but taOS "
+                         "never recorded the reply", evt.get("id", ""), kind)
 
     async def _turn(self, conversation_id: str, text: str) -> grok_cli.GrokReply:
         cfg = self._cfg
@@ -118,6 +121,28 @@ class GrokBridge:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    async def _consume(self, channel: dict, stop: asyncio.Event) -> None:
+        """Dispatch SSE events until the stream ends or *stop* is set; an idle
+        subscription is cancelled at once rather than on the next message."""
+        sub = self._taos.subscribe_events(channel)
+        stopper = asyncio.ensure_future(stop.wait())
+        try:
+            while not stop.is_set():
+                nxt = asyncio.ensure_future(sub.__anext__())
+                await asyncio.wait({nxt, stopper}, return_when=asyncio.FIRST_COMPLETED)
+                if not nxt.done():
+                    nxt.cancel()
+                    await asyncio.gather(nxt, return_exceptions=True)
+                    return
+                try:
+                    evt = nxt.result()
+                except StopAsyncIteration:
+                    return
+                self._dispatch_turn(channel, evt)
+        finally:
+            stopper.cancel()
+            await sub.aclose()
+
     async def run_forever(self, stop: asyncio.Event) -> None:
         """Bootstrap, then subscribe to taOS SSE with exponential backoff."""
         boot = await self._taos.fetch_bootstrap()
@@ -126,10 +151,7 @@ class GrokBridge:
         delay = self._cfg.reconnect_delay
         while not stop.is_set():
             try:
-                async for evt in self._taos.subscribe_events(channel):
-                    if stop.is_set():
-                        break
-                    self._dispatch_turn(channel, evt)
+                await self._consume(channel, stop)
                 delay = self._cfg.reconnect_delay
             except asyncio.CancelledError:
                 raise

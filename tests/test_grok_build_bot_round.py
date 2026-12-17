@@ -164,8 +164,10 @@ async def test_rotation_follows_the_deploy_selection_rule(fc, tmp_path):
     store = _Store({"g1": [_sec("XAI_API_KEY_2", "xai-second"), _sec("XAI_API_KEY", "xai-first"),
                            _sec("GROK_CODE_XAI_API_KEY", "xai-legacy")]})
     p1, p2 = _patched({"taos-agent-g1": fc}, tmp_path)
-    with p1, p2:
-        await rotate_for_secret_update("XAI_API_KEY_2", "xai-second", ["g1"], AGENTS, store)
+    with p1, p2:  # an update to a key the agent does not use changes nothing
+        assert await rotate_for_secret_update("XAI_API_KEY_2", "x", ["g1"], AGENTS, store) == {}
+        assert not fc.real(GROK_ENV_PATH).exists()
+        await rotate_for_secret_update("XAI_API_KEY", "x", ["g1"], AGENTS, store)
     assert fc.real(GROK_ENV_PATH).read_text() == "XAI_API_KEY=xai-first\n"
 
 

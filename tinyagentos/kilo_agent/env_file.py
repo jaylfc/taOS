@@ -62,26 +62,35 @@ async def write_env_file(
     body = f"{var}={key}\n"
     name = Path(path).name
     directory = str(Path(path).parent)
+    staged = f"{directory}/.{name}.new"
     rc, out = await run(container, ["install", "-d", "-m", "700", directory])
     if rc != 0:
         raise error(f"could not create {directory}: {_scrub(out, key)}")
-    # mkstemp creates the host-side file 0600; it is removed right after push.
+    # The file is staged beside the target, locked down, then renamed over it
+    # in one step: a reader never sees an empty or partial file, and a failed
+    # step leaves the previous file untouched. mkstemp makes the host-side
+    # file 0600; it is removed right after the push.
     fd, tmp = tempfile.mkstemp(prefix=f"{name}-")
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(body)
-        rc, out = await push(container, tmp, path)
+        rc, out = await push(container, tmp, staged)
     finally:
         try:
             os.unlink(tmp)
         except FileNotFoundError:
             pass
-    if rc != 0:
-        raise error(f"could not push {name} (rc={rc}): {_scrub(out, key)}")
-    for argv in (["chmod", "600", path], ["chown", "root:root", path]):
+    failure = f"could not push {name} (rc={rc}): {_scrub(out, key)}" if rc != 0 else None
+    for argv in (["chmod", "600", staged], ["chown", "root:root", staged],
+                 ["mv", "-f", staged, path]):
+        if failure:
+            break
         rc, out = await run(container, argv)
         if rc != 0:
-            raise error(f"{argv[0]} on {name} failed: {_scrub(out, key)}")
+            failure = f"{argv[0]} on {name} failed: {_scrub(out, key)}"
+    if failure:
+        await run(container, ["rm", "-f", staged])
+        raise error(failure)
     logger.info("%s written for %s (key not logged)", name, container)
 
 

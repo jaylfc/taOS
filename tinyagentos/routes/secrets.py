@@ -156,12 +156,14 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
         )
         if rotated:
             out["kilo_rotation"] = rotated
-    if is_grok_key_name(name) and body.value:
-        # Rewrite grok.env in each Grok Build agent holding the secret; the
-        # next turn uses the new key, nothing restarts.
+    if is_grok_key_name(name) and body.value is not None:
+        # Rewrite grok.env in each Grok Build agent holding the secret (the
+        # stored key under the deploy selection rule; an empty value removes
+        # the file); the next turn uses it, nothing restarts.
         rec = await store.get(name)
         rotated = await rotate_grok_keys(
-            name, body.value, (rec or {}).get("agents", []), request.app.state.config.agents
+            name, body.value, (rec or {}).get("agents", []), request.app.state.config.agents,
+            store,
         )
         if rotated:
             out["grok_build_rotation"] = rotated

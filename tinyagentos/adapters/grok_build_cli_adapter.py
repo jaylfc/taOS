@@ -65,6 +65,7 @@ class GrokBuildCliAdapter:
             raise
         except Exception as exc:  # noqa: BLE001 - degrade to an error reply
             logger.error("grok_build_cli_adapter: turn failed: %s", type(exc).__name__)
+            self.session_id = None  # never resume a session that just failed
             await self._emit({"kind": "error", "trace_id": trace_id,
                               "error": f"the taOS agent (grok-build) failed: {exc}"})
             return

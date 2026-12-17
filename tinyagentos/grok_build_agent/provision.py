@@ -18,18 +18,25 @@ logger = logging.getLogger(__name__)
 FRAMEWORK_ID = "grok-build"
 
 
+def select_grok_secret(agent_secrets: list[dict]) -> dict | None:
+    """The one key secret a Grok Build agent uses: `XAI_API_KEY` before the
+    legacy alias, then by name. Deploy and rotation share this rule."""
+    keys = sorted((s for s in agent_secrets if is_grok_key_name(s["name"])),
+                  key=lambda s: (s["name"].upper().startswith("GROK_CODE_"), s["name"]))
+    if len(keys) > 1:
+        logger.warning("Several xAI key secrets granted (%s); using %s",
+                       ", ".join(s["name"] for s in keys), keys[0]["name"])
+    return keys[0] if keys else None
+
+
 def split_grok_secret(framework: str, agent_secrets: list[dict]):
     """Return (xai_key_or_None, remaining_secrets) for a deploy. For a Grok
     Build agent the key is taken out so it never becomes container env."""
     if framework != FRAMEWORK_ID:
         return None, agent_secrets
-    keys = sorted((s for s in agent_secrets if is_grok_key_name(s["name"])),
-                  key=lambda s: (s["name"].upper().startswith("GROK_CODE_"), s["name"]))
+    chosen = select_grok_secret(agent_secrets)
     rest = [s for s in agent_secrets if not is_grok_key_name(s["name"])]
-    if len(keys) > 1:
-        logger.warning("Several xAI key secrets granted (%s); using %s",
-                       ", ".join(s["name"] for s in keys), keys[0]["name"])
-    return (keys[0]["value"] if keys else None), rest
+    return (chosen["value"] if chosen else None), rest
 
 
 async def provision_grok_build_agent(

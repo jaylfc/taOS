@@ -29,6 +29,7 @@ account's default model.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import shutil
@@ -154,7 +155,9 @@ class GrokBuildHarness:
             )
         except grok_cli.GrokBinaryNotFoundError as exc:
             raise GrokBinaryNotFoundError(str(exc)) from exc
-        return TurnResult(returncode=reply.returncode, reply=reply.text if reply.ok else "",
+        # An error result can carry exit status 0 (is_error in the JSON): not a success.
+        rc = reply.returncode if reply.ok else (reply.returncode or 1)
+        return TurnResult(returncode=rc, reply=reply.text if reply.ok else "",
                           detail="" if reply.ok else reply.error, timed_out=reply.timed_out,
                           session_id=reply.session_id)
 
@@ -180,6 +183,6 @@ async def ensure_taos_grok_build_harness(app_state, model: str, system_prompt: s
     if harness is not None and (harness.key, harness.binary, harness.model) == (key, binary, model):
         return harness
     harness = GrokBuildHarness(home=home_for(app_state.data_dir), key=key, model=model, binary=binary)
-    harness.write_home()
+    await asyncio.to_thread(harness.write_home)  # file I/O + git init
     app_state.taos_grok_build_harness = harness
     return harness

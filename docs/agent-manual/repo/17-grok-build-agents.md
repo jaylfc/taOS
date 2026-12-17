@@ -70,8 +70,11 @@ web or subagents) and `--sandbox strict` (reads confined to its workspace,
 system paths and its own `~/.grok`, no child network). The strict sandbox
 needs bubblewrap (`bwrap`); without it a chat answers 503 asking for it and
 nothing runs. Without the `grok` binary or the secret the agent falls back to
-opencode and says why. The choice survives a controller
-restart. (The per-agent container keeps `--always-approve`: that container is
+opencode and says why. Add the `xai_api_key` secret
+first, then select `grok-build`: the decision is made when you save the
+setting and when the controller starts, so if you add the secret afterwards,
+save the framework setting again (or restart the controller). The choice
+survives a controller restart. (The per-agent container keeps `--always-approve`: that container is
 the agent's own boundary.)
 
 ## Troubleshooting
