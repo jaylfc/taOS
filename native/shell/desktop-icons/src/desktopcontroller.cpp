@@ -15,7 +15,9 @@
 #include "fileops.h"
 
 DesktopController::DesktopController(const Options &o, QObject *parent)
-    : QObject(parent), m_settings(o.settingsPath, o.watch) {
+    : QObject(parent), m_settings(o.settingsPath, o.watch), m_view(o.viewPath, o.watch) {
+    // the shared desktop view (icons or overview board): the overview hides this layer entirely
+    connect(&m_view, &DesktopView::modeChanged, this, &DesktopController::settingsChanged);
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(150);   // a burst of file events (a copy, an unpack) becomes one refresh
     connect(&m_debounce, &QTimer::timeout, this, &DesktopController::refresh);
@@ -199,6 +201,11 @@ QVariantMap DesktopController::properties(const QString &key) const {
 bool DesktopController::handleCommand(const QString &line, QString *reply) {
     const QString verb = line.section(u' ', 0, 0), arg = line.section(u' ', 1).trimmed();
     if (verb == u"ping") { *reply = QStringLiteral("ok"); return true; }
+    if (verb == u"state") {   // "layer=shown mode=icons surfaces=1/1"
+        *reply = QStringLiteral("layer=%1 mode=%2 surfaces=%3/%4")
+                     .arg(active() ? u"shown" : u"hidden", m_view.mode()).arg(m_mapped).arg(m_surfaces);
+        return true;
+    }
     if (verb == u"reload") { m_settings.reload(); refresh(); *reply = QStringLiteral("ok"); return true; }
     const int i = arg.isEmpty() || arg == u"-" ? -1 : DesktopItems::find(m_items, arg);
     if (!arg.isEmpty() && arg != u"-" && i < 0) { *reply = QStringLiteral("error: nothing on the desktop is called \"%1\"").arg(arg); return false; }

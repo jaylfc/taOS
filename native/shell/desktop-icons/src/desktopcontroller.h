@@ -10,6 +10,7 @@
 #include <QVector>
 
 #include "desktopitems.h"
+#include "desktopview.h"
 #include "grid.h"
 #include "iconsettings.h"
 
@@ -20,6 +21,8 @@ class DesktopModel;
 class DesktopController : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool enabled READ enabled NOTIFY settingsChanged)
+    // The icons layer is mapped: enabled in its own settings AND the shared desktop view is "icons" (not "overview").
+    Q_PROPERTY(bool active READ active NOTIFY settingsChanged)
     Q_PROPERTY(bool show READ show NOTIFY settingsChanged)
     Q_PROPERTY(bool singleClick READ singleClick NOTIFY settingsChanged)
     Q_PROPERTY(bool plateLabels READ plateLabels NOTIFY settingsChanged)
@@ -31,6 +34,7 @@ public:
     struct Options {
         QString settingsPath;   // default: IconSettingsFile::path()
         bool watch = true;
+        QString viewPath;       // the shared desktop view file; default: DesktopViewFile::path()
     };
     explicit DesktopController(const Options &o, QObject *parent = nullptr);
 
@@ -39,6 +43,10 @@ public:
     LiveIconSettings *liveSettings() { return &m_settings; }
     GridMetrics metrics() const { return GridMetrics::forSize(settings().iconSize); }
     bool enabled() const { return settings().enabled; }
+    bool active() const { return settings().enabled && !m_view.overview(); }
+    const DesktopView &view() const { return m_view; }
+    // What is on screen, reported by the surfaces' owner: mapped surfaces out of all (for `status` and agents).
+    void setMapped(int mapped, int total) { m_mapped = mapped; m_surfaces = total; }
     bool show() const { return settings().show; }
     bool singleClick() const { return settings().click == u"single"; }
     bool plateLabels() const { return settings().labels == u"plate"; }
@@ -84,6 +92,9 @@ private:
     void rewatch();
     QStringList pastePaths() const;
     LiveIconSettings m_settings;
+    DesktopView m_view;
+    int m_mapped = 0;
+    int m_surfaces = 0;
     QVector<DesktopItem> m_items;
     QVector<DesktopModel *> m_models;
     QFileSystemWatcher m_watch;

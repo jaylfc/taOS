@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "desktopcli.h"
+#include "desktopview.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -102,11 +103,15 @@ int DesktopCli::run(const QStringList &argsIn, QString *out, QString *err) {
         return set([&](IconSettings *s) { s->show = cmd == u"toggle" ? !s->show : cmd == u"show"; });
     if (cmd == u"enable" || cmd == u"disable") return set([&](IconSettings *s) { s->enabled = cmd == u"enable"; });
     if (cmd == u"status") {
-        QString reply;
+        QString reply, state;
         const bool running = DesktopIpc::send(QStringLiteral("ping"), &reply);
-        *out += QStringLiteral("enabled: %1\nshow: %2\nrunning: %3\nsettings: %4\ndesktop folder: %5\n")
+        if (running) DesktopIpc::send(QStringLiteral("state"), &state);
+        const QString viewPath = DesktopViewFile::path();
+        *out += QStringLiteral("enabled: %1\nshow: %2\nrunning: %3\nsettings: %4\ndesktop folder: %5\ndesktop view: %6 (%7)\n")
                     .arg(live.get().enabled ? u"true" : u"false", live.get().show ? u"true" : u"false",
-                         running ? u"yes" : u"no", live.path(), DesktopItems::desktopDir());
+                         running ? u"yes" : u"no", live.path(), DesktopItems::desktopDir(),
+                         DesktopViewFile::read(viewPath), viewPath);
+        if (running) *out += QStringLiteral("on screen: %1\n").arg(state);
         return 0;
     }
     if (cmd == u"get") {

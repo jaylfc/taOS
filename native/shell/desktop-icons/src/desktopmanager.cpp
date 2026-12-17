@@ -69,7 +69,8 @@ void DesktopManager::addScreen(QScreen *s) {
     v->resize(s->geometry().size());
     m_views.insert(s, v);
     m_models.insert(s, model);
-    if (m_c->enabled()) v->show();
+    if (m_c->active()) v->show();
+    applyEnabled();   // keeps the mapped count current
     fprintf(stderr, "taos-desktop-icons: desktop on output %s%s\n", qPrintable(s->name()), model->primary() ? " (primary)" : "");
 }
 
@@ -79,14 +80,18 @@ void DesktopManager::removeScreen(QScreen *s) {
     delete m_models.take(s);
 }
 
-// Off: every surface is unmapped (the process stays, so the supervisor does not restart it) and the Overview
-// desktop, or nothing, gets the desktop's input.
+// Off (disabled, or the desktop view is the overview board): every surface is unmapped (the process stays, so the
+// supervisor does not restart it) and the overview desktop, or nothing, gets the desktop's input.
 void DesktopManager::applyEnabled() {
+    const bool on = m_c->active();
     for (QQuickView *v : std::as_const(m_views)) {
-        if (m_c->enabled() && !v->isVisible()) v->show();
-        else if (!m_c->enabled() && v->isVisible()) v->hide();
+        if (on && !v->isVisible()) v->show();
+        else if (!on && v->isVisible()) v->hide();
     }
-    if (!m_c->enabled()) closeOverlay();
+    if (!on) closeOverlay();
+    int mapped = 0;
+    for (QQuickView *v : std::as_const(m_views)) mapped += v->isVisible() ? 1 : 0;
+    m_c->setMapped(mapped, int(m_views.size()));
 }
 
 QScreen *DesktopManager::screenNamed(const QString &output) const {

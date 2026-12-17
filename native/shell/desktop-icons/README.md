@@ -49,6 +49,12 @@ an edit applies at once. Keys: `enabled` (the surfaces exist), `show` (icons dra
 (`double`, `single`), `start` (`top-right`, `top-left`), `labels` (`shadow`, `plate`), `showHome`, `showTrash`,
 `positions` (per output, per item: the cell it was dragged to). Unknown or bad values fall back to the defaults.
 
+**Desktop view.** The shared `mode` key of `~/.config/taos/desktop.json` (`$TAOS_DESKTOP_CONFIG` overrides; read and
+watched through `native/shell/common/desktopview.h`, a 50 ms debounced folder watch, never polled) picks the desktop
+layer: `icons` (or a missing file, key or any other value) maps these surfaces, `overview` unmaps them so the overview
+board has the desktop alone. Meta+Alt+O (or `taos-overview-desktop toggle`) flips it. This component only reads the
+key. `taos-desktop-icons status` shows the view and what is on screen (`layer=shown mode=icons surfaces=1/1`).
+
 The folder shown is `~/Desktop` (the XDG desktop directory; `TAOS_DESKTOP_DIR` overrides it).
 
 ## CLI (the agent path)

@@ -6,12 +6,52 @@
 #include "iconsenv.h"
 #include "iconsettings.h"
 #include "mimeapps.h"
+#include "desktopcontroller.h"
+#include "desktopview.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 
 // What shows on the desktop, and what the desktop does to files: never overwrite, never unlink, never leave the test home.
 class TestDesktopItems : public QObject {
     Q_OBJECT
     static QStringList keys(const QVector<DesktopItem> &v) { QStringList k; for (const auto &i : v) k << i.key; return k; }
 private slots:
+    void overviewModeHidesTheIconsLayer() {
+        // the shared desktop view file (desktop.json "mode"): overview unmaps this layer, icons or junk maps it,
+        // and the change arrives through the folder watch, without polling
+        IconsHome h;
+        const QString view = h.dir.path() + "/config/taos/desktop.json";
+        QVERIFY2(h.dir.isValid(), qPrintable(h.dir.errorString()));
+        QVERIFY2(QDir().mkpath(QFileInfo(view).absolutePath()), qPrintable(view));
+        auto put = [&](const QByteArray &json) {
+            QFile f(view + ".tmp");
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(json);
+            f.close();
+            QVERIFY(QFile::remove(view) || !QFile::exists(view));
+            QVERIFY(QFile::rename(view + ".tmp", view));
+        };
+        put(R"({"default":"tiling","mode":"icons"})");
+        DesktopController desk(DesktopController::Options{h.settings(), true, view});
+        QVERIFY(desk.active());
+        QSignalSpy changed(&desk, &DesktopController::settingsChanged);
+        QVERIFY(DesktopViewFile::write(view, "overview"));
+        QTRY_VERIFY_WITH_TIMEOUT(!desk.active(), 2000);
+        QVERIFY(changed.count() >= 1);
+        QFile f(view);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(f.readAll()).object().value("default").toString(), QStringLiteral("tiling"));
+        f.close();
+        put(R"({"default":"tiling","mode":"party"})");   // any other value reads as icons
+        QTRY_VERIFY_WITH_TIMEOUT(desk.active(), 2000);
+        QVERIFY(DesktopViewFile::write(view, "overview"));
+        QTRY_VERIFY_WITH_TIMEOUT(!desk.active(), 2000);
+        QVERIFY(QFile::remove(view));                       // a missing file reads as icons
+        QTRY_VERIFY_WITH_TIMEOUT(desk.active(), 2000);
+        // its own "enabled": false keeps the layer off even in icons mode
+        QVERIFY(desk.liveSettings()->update([](IconSettings *s) { s->enabled = false; }));
+        QTRY_VERIFY_WITH_TIMEOUT(!desk.active(), 2000);
+    }
     void openWithFallsBackToTheParentType() {
         // only text/plain has an app: a Markdown file is offered it (text/markdown's parent), an exact lookup is empty
         QTemporaryDir d;
