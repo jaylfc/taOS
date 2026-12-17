@@ -90,9 +90,9 @@ void DockController::runSystemItem(const QString &id) {
         showOverview(m_spawn);
     } else if (id == QLatin1String("notifications")) {
         // The Notifications app: its window when it is open, else start it.
-        const int r = m_model.rowForKey(QStringLiteral("my.taos.notifications"));
+        const int r = m_model.rowForKey(QLatin1String(kNotificationsApp));
         if (r >= 0) perform(m_model.primaryAction(r));
-        else launch(QStringLiteral("my.taos.notifications"), false);
+        else launch(QLatin1String(kNotificationsApp), false);
     } else if (id == QLatin1String("downloads")) {
         m_spawn(QStringLiteral("xdg-open"), {QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)});
     }

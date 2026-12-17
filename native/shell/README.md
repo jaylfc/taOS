@@ -670,7 +670,9 @@ renders them offscreen.
 `dock.json` keeps them as `"zones": [{"id": "system", "show": true, "items": [...]}, ...]`. With no `zones` key the
 dock shows the four defaults (System with all four items, Custom with Downloads) and writes nothing; the first zone edit
 writes the key. A hidden zone is not drawn, and an empty zone (Custom with no items, Open with nothing running) is not
-drawn either. A hidden Pinned zone sends running pinned apps to Open, so no window loses its icon.
+drawn either. A hidden Pinned zone sends running pinned apps to Open, so no window loses its icon. A pinned
+Notifications app (`my.taos.notifications`) is the bell: it carries the unread badge and count, and the System zone's
+Notifications item steps aside, so there are never two bells (with the Pinned zone hidden the System item returns).
 
 `zoneStyle` is how the zones look: `pills` (each zone its own glass pill, the default), `dividers` (one strip, a
 hairline between zones) or `gaps` (one strip, a gap). `theme` (the default value) means the theme's
@@ -686,6 +688,7 @@ taos-dock zone move <zone> <position>  # 0 = first
 taos-dock zone add <zone> <item> [position]   # system: apps search overview notifications; custom: downloads clock
 taos-dock zone remove <zone> <item>
 taos-dock set zoneStyle theme|pills|dividers|gaps
+taos-dock set zones "system pinned -open custom"   # order and on/off in one line, what `get zones` prints (- hides)
 taos-dock activate <key>               # runs an item: system:search, custom:downloads, my.taos.files, ...
 taos-dock menu                         # opens the dock's own menu (below)
 ```

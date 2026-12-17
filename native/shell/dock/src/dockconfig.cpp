@@ -117,9 +117,27 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
     } else if (key == QLatin1String("zoneStyle")) {
         if (!DockZones::validStyle(value)) return fail(QStringLiteral("zoneStyle must be theme, pills, dividers or gaps"));
         c->zoneStyle = value;
+    } else if (key == QLatin1String("zones")) {
+        // the line `get zones` prints: every zone once, in order, a leading minus for a hidden one; items are kept
+        const QStringList words = value.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        QVector<DockZone> next;
+        for (const QString &w : words) {
+            const bool hidden = w.startsWith(QLatin1Char('-'));
+            const QString id = hidden ? w.mid(1) : w;
+            const int at = DockZones::indexOf(c->zones, id);
+            if (at < 0 || DockZones::indexOf(next, id) >= 0) { next.clear(); break; }
+            DockZone z = c->zones[at];
+            z.show = !hidden;
+            next << z;
+        }
+        if (next.size() != DockZones::zoneIds().size())
+            return fail(QStringLiteral("zones must name system, pinned, open and custom once each, in order, "
+                                       "a leading - to hide one (for example \"system pinned -open custom\")"));
+        c->zones = next;
+        c->zonesSet = true;
     } else {
-        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, outputs, gap, zoneStyle; "
-                                   "use pin/unpin for the pinned list and `zone` for the zones)").arg(key));
+        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, outputs, gap, zoneStyle, "
+                                   "zones; use pin/unpin for the pinned list and `zone` for the zones' items)").arg(key));
     }
     return true;
 }

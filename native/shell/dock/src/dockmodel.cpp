@@ -187,6 +187,12 @@ void DockModel::rebuild() {
 QVector<DockItem> DockModel::byZone(QVector<DockItem> pinned, QVector<DockItem> open, QVector<DockItem> mins) const {
     const int p = DockZones::indexOf(m_zones, QStringLiteral("pinned"));
     const bool pinnedShown = p >= 0 && m_zones[p].show;
+    // Notifications pinned as an app: that icon is the bell (it carries the badge) and the System item steps aside, so
+    // the dock never shows two bells. With the Pinned zone hidden the System item is the only way in and stays.
+    bool bellPinned = false;
+    if (pinnedShown)
+        for (DockItem &it : pinned)
+            if (it.key == QLatin1String(kNotificationsApp)) { it.itemId = QStringLiteral("notifications"); it.badge = m_notifications; bellPinned = true; }
     QVector<DockItem> out;
     for (const DockZone &z : m_zones) {
         if (!z.show) continue;
@@ -198,7 +204,9 @@ QVector<DockItem> DockModel::byZone(QVector<DockItem> pinned, QVector<DockItem> 
             for (DockItem &it : open) { it.zone = z.id; out << it; }
             for (DockItem &it : mins) { it.zone = z.id; out << it; }
         } else {
-            for (const QString &id : z.items) out << DockZoneItems::make(z.id, id, m_notifications, m_downloads, m_newestDownload);
+            for (const QString &id : z.items)
+                if (!(bellPinned && id == QLatin1String("notifications")))
+                    out << DockZoneItems::make(z.id, id, m_notifications, m_downloads, m_newestDownload);
         }
     }
     return out;
@@ -271,6 +279,8 @@ QString DockModel::accessibleName(const DockItem &it) {
         if (it.minimisedCount > 0) s += QStringLiteral(", %1 minimised").arg(it.minimisedCount);
         if (it.focused) s += QStringLiteral(", focused");
     }
+    if (it.itemId == QLatin1String("notifications") && it.badge >= 0)   // the pinned Notifications app is the bell
+        s += it.badge == 0 ? QStringLiteral(", none unread") : QStringLiteral(", %1 unread").arg(it.badge);
     return s;
 }
 

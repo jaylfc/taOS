@@ -8,6 +8,9 @@
 #include "dockzones.h"
 #include "windowinfo.h"
 
+// The Notifications app's desktop id: pinned, it stands in for the System zone's Notifications item.
+constexpr const char *kNotificationsApp = "my.taos.notifications";
+
 struct DockItem {
     // Apps: the app chooser (a system item of its own kind, so faces can draw it as the way in). System: search,
     // overview, notifications. Widget: a Custom zone item (downloads, clock).

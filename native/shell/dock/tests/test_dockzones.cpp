@@ -134,6 +134,27 @@ private slots:
     }
 
     // ---------------------------------------------------------------- CLI (the agent path)
+    // `taos-dock set zones "<order>"`: the order and on/off in one line, the same words `get zones` prints. A leading
+    // minus hides a zone; every zone must be named once; the items of each zone are kept.
+    void setZonesTakesTheGetLine() {
+        QTemporaryDir d;
+        const QString p = d.path() + QStringLiteral("/dock.json");
+        QString out, err;
+        auto run = [&](QStringList a) { out.clear(); err.clear(); return DockCli::run(a, p, &out, &err); };
+        QCOMPARE(run({QStringLiteral("set"), QStringLiteral("zones"), QStringLiteral("pinned system -open custom")}), 0);
+        QCOMPARE(run({QStringLiteral("get"), QStringLiteral("zones")}), 0);
+        QCOMPARE(out.trimmed(), QStringLiteral("pinned system -open custom"));
+        DockConfig c;
+        QVERIFY(DockConfigFile::read(p, &c));
+        QCOMPARE(c.zones[1].items, DockZones::defaults()[0].items);   // System kept its items
+        QVERIFY(c.zonesSet);
+        QCOMPARE(run({QStringLiteral("set"), QStringLiteral("zones"), QStringLiteral("pinned system")}), 1);   // all four, once each
+        QVERIFY2(err.contains(QStringLiteral("system, pinned, open and custom")), qPrintable(err));
+        QCOMPARE(run({QStringLiteral("set"), QStringLiteral("zones"), QStringLiteral("pinned system open open")}), 1);
+        QCOMPARE(run({QStringLiteral("set"), QStringLiteral("zones"), QStringLiteral("pinned system open dock")}), 1);
+        QVERIFY(DockConfigFile::read(p, &c));
+        QCOMPARE(DockZones::summary(c.zones), QStringLiteral("pinned system -open custom"));   // a refusal writes nothing
+    }
     void cliZoneVerbs() {
         QTemporaryDir d;
         const QString p = d.path() + QStringLiteral("/dock.json");
@@ -220,6 +241,30 @@ private slots:
         m.setZones(z);
         m.setWindows({win(4, "browser", "docs", true)});
         QVERIFY(!keys(m).contains(QStringLiteral("browser")));
+    }
+    // Notifications pinned as an app: one bell, not two. The System zone's item steps aside and the pinned icon carries
+    // the badge and says the count; unpinned, the System item is back.
+    void pinnedNotificationsAppIsTheOnlyBell() {
+        DockModel m;
+        idx.add(entry("my.taos.notifications", "Notifications"));
+        m.setIndex(&idx);
+        m.setNotificationCount(3);
+        m.setPinned({QStringLiteral("files"), QStringLiteral("my.taos.notifications")});
+        QCOMPARE(m.rowForKey(QStringLiteral("system:notifications")), -1);
+        const int app = m.rowForKey(QStringLiteral("my.taos.notifications"));
+        QVERIFY(app >= 0);
+        QCOMPARE(m.data(m.index(app), DockModel::BadgeRole).toInt(), 3);
+        QCOMPARE(m.data(m.index(app), m.roleNames().key("itemId")).toString(), QStringLiteral("notifications"));   // drawn with the badge
+        QVERIFY(m.data(m.index(app), DockModel::AccessibleRole).toString().endsWith(QStringLiteral(", 3 unread")));
+        QCOMPARE(m.data(m.index(app), DockModel::TooltipDetailRole).toString(), QStringLiteral("This computer"));   // the tip keeps its location
+        // the Pinned zone hidden: the System bell is the only way in, so it comes back
+        QVector<DockZone> z = DockZones::defaults();
+        DockZones::setShown(&z, QStringLiteral("pinned"), false, nullptr);
+        m.setZones(z);
+        QVERIFY(m.rowForKey(QStringLiteral("system:notifications")) >= 0);
+        m.setZones(DockZones::defaults());
+        m.setPinned({QStringLiteral("files")});
+        QVERIFY(m.rowForKey(QStringLiteral("system:notifications")) >= 0);
     }
     void systemItemsSayWhatTheyAreAndUnknownIsNotZero() {
         DockModel m;
