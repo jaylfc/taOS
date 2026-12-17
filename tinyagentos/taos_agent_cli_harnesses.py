@@ -14,6 +14,7 @@ from tinyagentos.adapters.grok_build_cli_adapter import GrokBuildCliAdapter, Gro
 from tinyagentos.grok_build_runtime import (
     GrokBinaryNotFoundError,
     GrokKeyMissingError,
+    GrokSandboxUnavailableError,
     ensure_taos_grok_build_harness,
 )
 from tinyagentos.hermes_runtime import HERMES_API_KEY_SECRET
@@ -44,6 +45,9 @@ async def hermes_key_or_problem(app_state) -> tuple[str, JSONResponse | None]:
 
 _GROK_NO_BINARY = ("Grok Build is not ready: make sure the grok binary is installed, "
                    "or switch the taOS Agent to opencode.")
+_GROK_NO_SANDBOX = ("Grok Build is not ready: the controller runs grok inside its strict "
+                    "sandbox, which needs bubblewrap (install the bubblewrap package), "
+                    "or switch the taOS Agent to opencode.")
 _GROK_NO_KEY = ("Grok Build is not ready: add an xai_api_key secret (an xAI API key) in "
                 "Secrets, or switch the taOS Agent to opencode.")
 
@@ -55,6 +59,9 @@ async def grok_build_harness_or_problem(app_state, model: str, system_prompt: st
     except GrokBinaryNotFoundError:
         logger.error("taos-agent: grok binary not found")
         return None, JSONResponse({"error": _GROK_NO_BINARY}, status_code=503)
+    except GrokSandboxUnavailableError:
+        logger.error("taos-agent: bubblewrap missing, grok sandbox unavailable")
+        return None, JSONResponse({"error": _GROK_NO_SANDBOX}, status_code=503)
     except GrokKeyMissingError:
         logger.error("taos-agent: xai_api_key secret missing")
         return None, JSONResponse({"error": _GROK_NO_KEY}, status_code=503)
@@ -75,6 +82,6 @@ def grok_build_adapter(app_state, harness, system_prompt: str | None, sink) -> G
 
 
 def save_grok_build_session(app_state, adapter, system_prompt: str | None) -> None:
-    if adapter.session_id:
-        app_state.taos_grok_build_session_id = adapter.session_id
-        app_state.taos_grok_build_session_prompt = system_prompt
+    """Store the session, or clear it after a failed turn (None)."""
+    app_state.taos_grok_build_session_id = adapter.session_id
+    app_state.taos_grok_build_session_prompt = system_prompt

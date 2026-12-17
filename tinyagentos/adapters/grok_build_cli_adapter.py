@@ -69,6 +69,8 @@ class GrokBuildCliAdapter:
                               "error": f"the taOS agent (grok-build) failed: {exc}"})
             return
         if result.returncode != 0 or result.timed_out:
+            # A failed resume would fail every later turn: start fresh next time.
+            self.session_id = None
             why = result.detail or "no answer"
             await self._emit({"kind": "error", "trace_id": trace_id,
                               "error": f"the taOS agent (grok-build) returned no answer: {why}"})

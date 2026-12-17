@@ -23,13 +23,13 @@ def split_grok_secret(framework: str, agent_secrets: list[dict]):
     Build agent the key is taken out so it never becomes container env."""
     if framework != FRAMEWORK_ID:
         return None, agent_secrets
-    key, rest = None, []
-    for s in agent_secrets:
-        if is_grok_key_name(s["name"]):
-            key = s["value"]
-        else:
-            rest.append(s)
-    return key, rest
+    keys = sorted((s for s in agent_secrets if is_grok_key_name(s["name"])),
+                  key=lambda s: (s["name"].upper().startswith("GROK_CODE_"), s["name"]))
+    rest = [s for s in agent_secrets if not is_grok_key_name(s["name"])]
+    if len(keys) > 1:
+        logger.warning("Several xAI key secrets granted (%s); using %s",
+                       ", ".join(s["name"] for s in keys), keys[0]["name"])
+    return (keys[0]["value"] if keys else None), rest
 
 
 async def provision_grok_build_agent(

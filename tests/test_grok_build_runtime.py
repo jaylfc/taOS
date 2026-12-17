@@ -195,6 +195,7 @@ def _ensure_state(tmp_path, monkeypatch, has_key=True, binary="/usr/bin/grok"):
     import tinyagentos.grok_build_runtime as gr
 
     monkeypatch.setattr(gr, "resolve_grok_binary", lambda: binary)
+    monkeypatch.setattr(gr, "resolve_bwrap", lambda: "/usr/bin/bwrap")
     state = _State(has_key)
     state.data_dir = tmp_path
     state.taos_grok_build_harness = None

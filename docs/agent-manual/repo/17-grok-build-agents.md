@@ -63,8 +63,16 @@ name is shared with Kilo). While pending or denied the bridge stays offline.
 ## taOS Agent harness
 
 The system taOS Agent can also run on Grok Build: set `taos_agent.framework`
-to `grok-build` and add an `xai_api_key` secret. `auto` never picks it. Without
-the `grok` binary or the secret the agent falls back to opencode and says why.
+to `grok-build` and add an `xai_api_key` secret. `auto` never picks it. On the
+controller grok never gets `--always-approve`: it runs with
+`--permission-mode default`, `--tools read_file,grep,list_dir` (no shell, edits,
+web or subagents) and `--sandbox strict` (reads confined to its workspace,
+system paths and its own `~/.grok`, no child network). The strict sandbox
+needs bubblewrap (`bwrap`); without it a chat answers 503 asking for it and
+nothing runs. Without the `grok` binary or the secret the agent falls back to
+opencode and says why. The choice survives a controller
+restart. (The per-agent container keeps `--always-approve`: that container is
+the agent's own boundary.)
 
 ## Troubleshooting
 

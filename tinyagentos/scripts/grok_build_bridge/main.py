@@ -33,6 +33,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger("grok-build-bridge")
 
+#: Conversations whose grok session id is remembered (oldest dropped first).
+MAX_SESSIONS = 500
+
+
+def remember_session(sessions: dict[str, str], conversation_id: str, session_id: str) -> None:
+    sessions.pop(conversation_id, None)
+    sessions[conversation_id] = session_id
+    while len(sessions) > MAX_SESSIONS:
+        sessions.pop(next(iter(sessions)))
+
 
 class GrokBridge:
     """One bridge instance per agent container."""
@@ -65,7 +75,7 @@ class GrokBridge:
             model=cfg.model or None, timeout=cfg.turn_timeout,
         )
         if reply.ok and reply.session_id:
-            self._sessions[conversation_id] = reply.session_id
+            remember_session(self._sessions, conversation_id, reply.session_id)
         elif not reply.ok:
             # A failed resume would fail every later turn the same way; the
             # next message starts a fresh grok session instead.

@@ -11,6 +11,18 @@ user's own ``~/.grok`` login is never used; the workspace is a git repo so
 grok's project discovery stops there. The conversation continues with
 ``--resume <session id>`` taken from the previous successful turn.
 
+Confinement (grok runs here as the controller user, next to the Secrets
+store): the harness NEVER passes ``--always-approve``. It runs with
+:data:`CONTROLLER_PERMISSIONS`: ``--permission-mode default`` (only
+read-only tools run unasked; headless grok refuses every other call), a
+``--tools`` allowlist of the three read-only file tools (no shell, no edits,
+no web, no MCP), ``--sandbox strict`` (reads confined to the workspace,
+system paths and the harness's own ``~/.grok``; no child network), plus
+``--disable-web-search`` and ``--no-subagents``. grok enforces the strict
+profile with bubblewrap and refuses to start without it, so the harness is
+not offered at all when ``bwrap`` is missing
+(:class:`GrokSandboxUnavailableError`).
+
 The taOS Agent model setting is shared by every harness, so it is passed to
 grok only when it names a grok model (``grok-*``); otherwise grok runs the
 account's default model.
@@ -40,6 +52,14 @@ HOME_DIRNAME = "taos-agent-grok-build"
 TURN_TIMEOUT = 300.0
 _GROK_FALLBACK_PATHS = ("/usr/local/bin/grok", "~/.grok/bin/grok")
 
+#: Never --always-approve on the controller host (see the module docstring).
+CONTROLLER_PERMISSIONS: tuple[str, ...] = (
+    "--permission-mode", "default",
+    "--tools", "read_file,grep,list_dir",
+    "--sandbox", "strict",
+    "--disable-web-search", "--no-subagents",
+)
+
 
 class GrokBinaryNotFoundError(RuntimeError):
     """The ``grok`` binary is not installed or not reachable."""
@@ -47,6 +67,14 @@ class GrokBinaryNotFoundError(RuntimeError):
 
 class GrokKeyMissingError(RuntimeError):
     """The ``xai_api_key`` secret is absent or empty."""
+
+
+class GrokSandboxUnavailableError(RuntimeError):
+    """bubblewrap is missing, so grok's strict sandbox cannot be enforced."""
+
+
+def resolve_bwrap() -> str | None:
+    return shutil.which("bwrap")
 
 
 def _grok_cli():
@@ -122,7 +150,7 @@ class GrokBuildHarness:
             reply = await grok_cli.run_turn(
                 self.binary, text, workspace=str(self.workspace), home=str(self.home),
                 key=self.key, session_id=session_id, model=model_flag_for(self.model),
-                timeout=self.turn_timeout,
+                timeout=self.turn_timeout, permissions=CONTROLLER_PERMISSIONS,
             )
         except grok_cli.GrokBinaryNotFoundError as exc:
             raise GrokBinaryNotFoundError(str(exc)) from exc
@@ -140,6 +168,8 @@ async def ensure_taos_grok_build_harness(app_state, model: str, system_prompt: s
     binary = resolve_grok_binary()
     if binary is None:
         raise GrokBinaryNotFoundError("grok binary not found")
+    if resolve_bwrap() is None:
+        raise GrokSandboxUnavailableError("bwrap not found")
     store = getattr(app_state, "secrets", None)
     row = await store.get(XAI_API_KEY_SECRET) if store is not None else None
     key = (row or {}).get("value") or ""

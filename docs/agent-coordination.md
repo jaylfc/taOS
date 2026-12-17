@@ -3537,7 +3537,10 @@ For the kilo framework the system prompt is prefixed to the first user turn of a
 kilo session, and a changed system prompt starts a new session (CodeRabbit 4543157074).
 
 `grok-build` runs one headless `grok --prompt-file <0600 file> --verbatim --output-format json
---cwd <workdir> --always-approve --no-auto-update` turn per chat message
+--cwd <workdir> --permission-mode default --tools read_file,grep,list_dir --sandbox strict
+--disable-web-search --no-subagents --no-auto-update` turn per chat message (never
+`--always-approve` on the controller; the strict sandbox needs `bwrap`, else the harness is
+unavailable)
 (`tinyagentos/grok_build_runtime.py`, driver `tinyagentos/scripts/grok_build_bridge/grok_cli.py`),
 continued with `--resume <session-id>` from the previous successful turn's `sessionId`. It signs
 in with the `xai_api_key` secret, passed to the child only as `XAI_API_KEY`; the child gets only
@@ -3546,7 +3549,9 @@ in with the `xai_api_key` secret, passed to the child only as `XAI_API_KEY`; the
 `/usr/local/bin/grok`, `~/.grok/bin/grok`) and that secret. Without them opencode runs, with the
 reason exactly `grok-build preferred, grok binary not found, using opencode` or
 `grok-build preferred, no xai_api_key secret, using opencode`; a chat request while it is
-selected but not ready answers 503. The reply is one JSON object, streamed as one delta then the
+selected but not ready answers 503. Start-up re-decides `claude_code`, `hermes`, `kilo` and
+`grok-build` once the Secrets store is open (`redecide_after_secrets_open`), and a failed
+kilo or grok-build turn clears the saved session. The reply is one JSON object, streamed as one delta then the
 final; the system prompt is prefixed to the first turn as for kilo. The shared model setting is
 passed as `--model` only when it is a `grok-*` id. Per-agent Grok Build containers and
 `PUT /api/secrets/XAI_API_KEY` (rewrites `grok.env` in each holder, reported under

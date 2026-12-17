@@ -810,6 +810,28 @@ async def apply_framework(app_state) -> FrameworkDecision:
     return decision
 
 
+async def redecide_after_secrets_open(app_state) -> None:
+    """At start-up, once the Secrets store is open: re-decide for a preferred
+    harness that needs a secret. Without this a claude_code, hermes, kilo or
+    grok-build preference fell back to opencode after every restart."""
+    decision = getattr(app_state, "taos_agent_framework_decision", None)
+    preference = getattr(decision, "preference", None)
+    if preference == FRAMEWORK_CLAUDE_CODE:
+        from tinyagentos.claude_code_runtime import claude_code_token_present
+        refresh_framework_decision(app_state, claude_code_token_present=await claude_code_token_present(app_state))
+    elif preference == FRAMEWORK_HERMES:
+        from tinyagentos.hermes_runtime import hermes_api_up, hermes_key_present
+        refresh_framework_decision(app_state, hermes_api_up=await hermes_api_up(app_state),
+                                   hermes_key_present=await hermes_key_present(app_state))
+    elif preference == FRAMEWORK_KILO:
+        from tinyagentos.kilo_runtime import kilo_key_present, resolve_kilo_binary
+        refresh_framework_decision(app_state, kilo_available=resolve_kilo_binary() is not None,
+                                   kilo_key_present=await kilo_key_present(app_state))
+    elif preference == FRAMEWORK_GROK_BUILD:
+        from tinyagentos.grok_build_runtime import grok_key_present
+        refresh_framework_decision(app_state, grok_build_key_present=await grok_key_present(app_state))
+
+
 def startup_framework_reconcile(app_state) -> FrameworkDecision:
     """At startup: decide, and if PicoClaw is not the harness, make sure no
     PicoClaw key survived (an operator may have switched by editing

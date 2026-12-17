@@ -830,7 +830,7 @@ async def chat(request: Request, body: ChatRequest):
             await adapter.prompt(text, trace_id=trace_id, attachments=attachments)
             if use_claude_code and adapter.session_id:
                 app_state.taos_claude_code_session_id = adapter.session_id
-            if use_kilo and adapter.session_id:
+            if use_kilo:  # None after a failed turn: the next one starts fresh
                 app_state.taos_kilo_session_id = adapter.session_id
                 app_state.taos_kilo_session_prompt = system_prompt
             if use_grok_build:

@@ -7,15 +7,16 @@ bare agent container.
 Command line (flags verified against ``grok --help`` of grok 1.0.112)::
 
     grok --prompt-file <0600 temp file> --verbatim --output-format json
-         --cwd <workspace> --always-approve --no-auto-update
+         --cwd <workspace> <permissions> --no-auto-update
          [--model <id>] [--resume <session id>]
 
 The prompt never rides on argv: ``-p`` takes an optional value, so a message
 starting with ``-`` would parse as a flag, and argv is visible to every
 process in the container. ``--verbatim`` sends the text exactly as given.
-``--always-approve`` is required headless (an unapproved tool call is
-refused otherwise); the agent lives in its own container behind the git
-author guard. stdin is closed. The child gets a minimal environment: none of
+``<permissions>``: the container bridge passes :data:`AUTO_APPROVE` (its
+agent is the only tenant of its own container, behind the git author guard);
+the controller-host harness never auto-approves and passes its own
+confinement (:mod:`tinyagentos.grok_build_runtime`). stdin is closed. The child gets a minimal environment: none of
 the bridge's TAOS_* tokens, the xAI key only when one is configured.
 
 ``--output-format json`` prints one object. Success carries ``text`` (or
@@ -36,11 +37,13 @@ from pathlib import Path
 
 logger = logging.getLogger("grok-build.cli")
 
-#: The env var grok reads an xAI API key from (``GROK_CODE_XAI_API_KEY`` is
-#: its legacy alias). A ``grok login`` session wins over it.
+#: grok's xAI key env var (legacy alias GROK_CODE_XAI_API_KEY); a login wins.
 GROK_KEY_ENV = "XAI_API_KEY"
 
 _STREAM_LIMIT = 16 * 1024 * 1024
+
+#: Container bridge only: approve every tool call (the container is the boundary).
+AUTO_APPROVE: tuple[str, ...] = ("--always-approve",)
 
 
 class GrokBinaryNotFoundError(RuntimeError):
@@ -58,10 +61,11 @@ class GrokReply:
 
 
 def build_argv(binary: str, *, prompt_file: str, workspace: str,
-               session_id: str | None = None, model: str | None = None) -> list[str]:
+               session_id: str | None = None, model: str | None = None,
+               permissions: tuple[str, ...] = AUTO_APPROVE) -> list[str]:
     argv = [binary, "--prompt-file", prompt_file, "--verbatim",
             "--output-format", "json", "--cwd", workspace,
-            "--always-approve", "--no-auto-update"]
+            *permissions, "--no-auto-update"]
     if model:
         argv += ["--model", model]
     if session_id:
@@ -152,7 +156,8 @@ def _kill_group(proc) -> None:
 
 async def run_turn(binary: str, text: str, *, workspace: str, home: str, key: str | None,
                    session_id: str | None = None, model: str | None = None,
-                   timeout: float = 1800.0) -> GrokReply:
+                   timeout: float = 1800.0,
+                   permissions: tuple[str, ...] = AUTO_APPROVE) -> GrokReply:
     """One grok turn. Never raises for a failed turn; a missing binary raises
     :class:`GrokBinaryNotFoundError`. Neither the key nor the prompt is logged."""
     fd, prompt_file = tempfile.mkstemp(prefix="grok-prompt-")  # 0600
@@ -160,7 +165,7 @@ async def run_turn(binary: str, text: str, *, workspace: str, home: str, key: st
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
         argv = build_argv(binary, prompt_file=prompt_file, workspace=workspace,
-                          session_id=session_id, model=model)
+                          session_id=session_id, model=model, permissions=permissions)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv, cwd=workspace, env=child_env(home, key),
@@ -179,6 +184,7 @@ async def run_turn(binary: str, text: str, *, workspace: str, home: str, key: st
                              error=f"grok turn exceeded {timeout:g}s")
         except asyncio.CancelledError:
             _kill_group(proc)
+            await asyncio.shield(proc.wait())  # reap it; no zombie left behind
             raise
         reply = parse_output(out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
                              proc.returncode or 0)
