@@ -18,11 +18,10 @@ QVariantList QuickActions::actions() const {
             a("activity", tr("Activity"), tr("Open Activity")),
             a("decisions", tr("Decisions"), tr("Open Decisions")),
             a("settings", tr("Settings"), tr("Open Settings")),
-            a("lock", tr("Lock"), tr("Lock the screen")),
-            a("icons", tr("Show icons"), tr("Switch the desktop to icons"))};
+            a("lock", tr("Lock"), tr("Lock the screen"))};
 }
 
-bool QuickActions::launchEntry(const QString &id) {
+bool QuickActions::launchEntry(const QString &id, const QStringList &extra) {
     DesktopIndex idx;
     idx.scan(Desktop::defaultDirs());
     const DesktopEntry *e = idx.byId(id);
@@ -32,6 +31,7 @@ bool QuickActions::launchEntry(const QString &id) {
         fprintf(stderr, "taos-overview-desktop: %s is not installed\n", qPrintable(id));
         return false;
     }
+    args << extra;
     QString err;
     if (!taos::launchApp(program, args, &err)) {
         fprintf(stderr, "taos-overview-desktop: cannot start %s: %s\n", qPrintable(id), qPrintable(err));
@@ -47,6 +47,8 @@ bool QuickActions::run(const QString &id) {
     if (id == QLatin1String("decisions")) return launchEntry(QStringLiteral("my.taos.decisions"));
     if (id == QLatin1String("settings")) return launchEntry(QStringLiteral("my.taos.settings"));
     if (id == QLatin1String("lock")) return taos::launchApp(QStringLiteral("loginctl"), {QStringLiteral("lock-session")}, &err);
+    // Not on the grid: the clock card's "Set location", and "icons" for the CLI and agents (the bar toggles).
+    if (id == QLatin1String("weather")) return launchEntry(QStringLiteral("my.taos.settings"), {QStringLiteral("--search"), QStringLiteral("weather")});
     if (id == QLatin1String("icons")) return m_view && m_view->setMode(QStringLiteral("icons"));
     return false;
 }

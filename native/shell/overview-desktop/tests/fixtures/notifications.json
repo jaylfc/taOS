@@ -1,5 +1,6 @@
 [
- {"id": 3, "timestamp": 999999700, "level": "warning", "title": "Backup is off", "message": "Automatic backup has not run this week.", "read": false},
- {"id": 2, "timestamp": 999996400, "level": "info", "title": "Update ready", "message": "taOS 1.0.0-beta.63 is ready to install.", "read": false},
- {"id": 1, "timestamp": 999900000, "level": "info", "title": "Scout finished", "message": "Research digest is ready.", "read": true}
+ {"id": 3, "timestamp": 999999700, "level": "warning", "title": "Backup is off", "message": "Automatic backup has not run this week.", "read": false, "source": "backup.overdue"},
+ {"id": 2, "timestamp": 999996400, "level": "info", "title": "Update ready", "message": "taOS 1.0.0-beta.63 is ready to install.", "read": false, "source": "update.available"},
+ {"id": 1, "timestamp": 999900000, "level": "info", "title": "Scout finished", "message": "Research digest is ready.", "read": true, "source": "agent.finished"},
+ {"id": 4, "timestamp": 999999800, "level": "info", "title": "Task claimed", "message": "A card was claimed.", "read": false, "source": "task.claimed"}
 ]

@@ -8,12 +8,14 @@ GlassCard {
     widgetId: "actions"
     title: qsTr("Quick actions")
     summary: Board.summaries["actions"] || ""
-    trailing: qsTr("Meta+Alt+O toggles")
     // An even grid of equal buttons (three across, two across on a narrow card): no button left alone on a row.
     Grid {
         id: grid
         width: parent.width
-        columns: width >= 420 * w.s ? 3 : 2
+        // One row when the buttons fit, otherwise balanced rows (five buttons: three and two, never four and one).
+        readonly property int maxCols: Math.max(1, Math.floor((width + spacing) / (Math.round(104 * w.s) + spacing)))
+        readonly property int count: Actions.actions.length
+        columns: count <= maxCols ? count : Math.ceil(count / Math.ceil(count / maxCols))
         spacing: Math.round(8 * w.s)
         readonly property real cellW: (width - (columns - 1) * spacing) / columns
         Repeater {

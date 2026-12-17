@@ -50,20 +50,14 @@ GlassCard {
                 role: "secondary"
                 text: Weather.condition + (Weather.place ? " · " + Weather.place : "")
             }
-            Label {
+            // No forecast yet: one compact action, not an explanation.
+            ActionButton {
                 visible: !Weather.available
-                width: parent.width
-                horizontalAlignment: Text.AlignRight
-                role: "secondary"
-                text: qsTr("Weather not available")
-            }
-            Label {
-                visible: !Weather.available
-                width: parent.width
-                horizontalAlignment: Text.AlignRight
-                wrapMode: Text.WordWrap
-                role: "caption"
-                text: qsTr("Shown once this computer has a location.")
+                anchors.right: parent.right
+                actionId: "weather"
+                label: qsTr("Set location")
+                hint: qsTr("Weather shows once this computer has a location. Opens Settings.")
+                onActivated: Actions.run("weather")
             }
         }
     }

@@ -131,7 +131,10 @@ QVariantList ControllerFeed::shapeWorkers(const QVariant &json, const QString &h
         QVariantMap m;
         const QString name = w.value(QStringLiteral("name")).toString();
         const bool self = !host.isEmpty() && name.compare(host, Qt::CaseInsensitive) == 0;
-        m.insert(QStringLiteral("name"), name);
+        // The controller's own built-in worker is registered as "local" on platform "local": say what it is.
+        const bool controller = name == u"local" && w.value(QStringLiteral("platform")).toString() == u"local";
+        m.insert(QStringLiteral("name"), controller ? tr("Controller") : name);
+        m.insert(QStringLiteral("controller"), controller);
         m.insert(QStringLiteral("self"), self);
         m.insert(QStringLiteral("online"), w.value(QStringLiteral("status")).toString() == QLatin1String("online"));
         const double hb = w.value(QStringLiteral("last_heartbeat")).toDouble();
@@ -151,7 +154,7 @@ QVariantList ControllerFeed::shapeWorkers(const QVariant &json, const QString &h
             }
         }
         m.insert(QStringLiteral("gpus"), gpuCount);
-        m.insert(QStringLiteral("platform"), w.value(QStringLiteral("platform")).toString());
+        m.insert(QStringLiteral("platform"), controller ? QString() : w.value(QStringLiteral("platform")).toString());
         out << m;
     }
     std::stable_sort(out.begin(), out.end(), [](const QVariant &x, const QVariant &y) {
@@ -180,12 +183,30 @@ QVariantList ControllerFeed::shapeDecisions(const QVariant &json) {
     return out;
 }
 
+bool ControllerFeed::forPerson(const QVariantMap &x) {
+    if (x.value(QStringLiteral("read")).toBool()) return false;
+    const QString source = x.value(QStringLiteral("source")).toString().toLower();
+    const QString head = source.section(QLatin1Char('.'), 0, 0);
+    static const QStringList fleet = {QStringLiteral("task"), QStringLiteral("tasks"), QStringLiteral("project"),
+                                      QStringLiteral("projects"), QStringLiteral("board"), QStringLiteral("card")};
+    if (fleet.contains(head)) return false;
+    const QString level = x.value(QStringLiteral("level")).toString().toLower();
+    if (level == u"warning" || level == u"error" || level == u"critical") return true;
+    static const QStringList asks = {QStringLiteral("grant"), QStringLiteral("grants"), QStringLiteral("message"),
+                                     QStringLiteral("messages"), QStringLiteral("dm"), QStringLiteral("decision"),
+                                     QStringLiteral("decisions"), QStringLiteral("backup"), QStringLiteral("update"),
+                                     QStringLiteral("updates"), QStringLiteral("security"), QStringLiteral("alert"),
+                                     QStringLiteral("alerts")};
+    return asks.contains(head);
+}
+
 QVariantList ControllerFeed::shapeNotifications(const QVariant &json, int *unread) {
     QVariantList out;
     int n = 0;
     for (const QVariant &v : json.toList()) {
         const QVariantMap x = v.toMap();
-        if (!x.value(QStringLiteral("read")).toBool()) ++n;
+        if (!forPerson(x)) continue;
+        ++n;
         QVariantMap m;
         m.insert(QStringLiteral("title"), x.value(QStringLiteral("title")).toString().simplified());
         m.insert(QStringLiteral("message"), x.value(QStringLiteral("message")).toString().simplified());

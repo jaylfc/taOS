@@ -31,7 +31,7 @@ GlassCard {
                         anchors.baseline: dn.baseline
                         width: parent.width * 0.55 - dn.implicitWidth - Math.round(8 * w.s)
                         role: "caption"
-                        text: modelData.fs + (modelData.readOnly ? " · " + qsTr("read only") : "")
+                        text: modelData.readOnly ? qsTr("read only") : ""
                         Accessible.ignored: true
                     }
                     Label {
@@ -46,7 +46,7 @@ GlassCard {
             }
         }
         Rectangle { width: parent.width; height: 1; color: Style.hairline }
-        Label { role: "caption"; text: qsTr("Container pools") }
+        Label { role: "caption"; text: qsTr("Storage pools") }
         Label { visible: !Pools.available; role: "secondary"; text: qsTr("Not available on this computer") }
         Repeater {
             model: Pools.pools
@@ -54,7 +54,7 @@ GlassCard {
                 required property var modelData
                 dot: modelData.state === "Created" ? "ok" : "warning"
                 text: modelData.name
-                detail: modelData.driver + " · " + (modelData.usedBy === 1 ? qsTr("1 item") : qsTr("%1 items").arg(modelData.usedBy))
+                detail: ""
                 value: modelData.state === "Created" ? qsTr("Ready") : modelData.state
             }
         }
