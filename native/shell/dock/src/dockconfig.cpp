@@ -190,3 +190,6 @@ bool DockSettings::setPinned(const QStringList &ids) {
     c.pinnedSet = true;
     return commit(c);
 }
+
+QVariantMap DockSettings::zonesShown() const { return {}; }
+bool DockSettings::setZoneShown(const QString &, bool) { return false; }

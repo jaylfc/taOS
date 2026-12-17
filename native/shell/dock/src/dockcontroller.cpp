@@ -145,8 +145,7 @@ void DockController::relayout() {
     in.magnify = m_settings.magnify();
     in.gap = DockLayout::resolveGap(m_settings.gap());
     in.items = 1;   // the apps cell
-    for (const DockItem &i : m_model.items()) if (i.kind != DockItem::Separator) ++in.items;
-    in.separators = m_model.separatorCount();
+    in.items += m_model.rowCount();
     in.output = m_output;
     m_layout = DockLayout::compute(in);
     emit layoutChanged();

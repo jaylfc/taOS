@@ -8,7 +8,7 @@ add_library(taosdock_core STATIC
     src/swayipc.cpp src/swayipc.h src/swayengine.cpp src/swayengine.h
     src/cliengine.cpp src/cliengine.h
     src/desktopentry.cpp src/desktopentry.h
-    src/dockconfig.cpp src/dockconfig.h
+    src/dockconfig.cpp src/dockconfig.h src/dockzones.cpp src/dockzones.h src/dockstripmenu.cpp src/dockstripmenu.h
     src/layout.cpp src/layout.h
     src/dockmodel.cpp src/dockmodel.h src/dockmodelmenu.cpp
     src/taskbarmodel.cpp src/taskbarmodel.h
@@ -55,6 +55,7 @@ taos_dock_test(test_sway_integration)
 taos_dock_test(test_modefollow)
 taos_dock_test(test_dockmenu)
 taos_dock_test(test_taskbarmodel)
+taos_dock_test(test_dockzones)
 
 # Dev tool: renders the dock, its menu and the settings popover offscreen (tests/dockshot.cpp).
 qt_add_executable(dockshot tests/dockshot.cpp)

@@ -159,13 +159,7 @@ void DockModel::rebuild() {
         mins << it;
     }
     std::sort(mins.begin(), mins.end(), [](const DockItem &a, const DockItem &b) { return a.windowId < b.windowId; });
-    if (!mins.isEmpty()) {
-        DockItem sep;
-        sep.kind = DockItem::Separator;
-        sep.key = QStringLiteral("separator");
-        out << sep;
-        out += mins;
-    }
+    out += mins;
 
     bool sameKeys = out.size() == m_items.size();
     for (int i = 0; sameKeys && i < out.size(); ++i) sameKeys = out[i].key == m_items[i].key;
@@ -186,11 +180,11 @@ void DockModel::rebuild() {
     for (const QString &k : std::as_const(cleared)) emit launchCleared(k);
 }
 
-int DockModel::separatorCount() const {
-    int n = 0;
-    for (const DockItem &i : m_items) if (i.kind == DockItem::Separator) ++n;
-    return n;
-}
+void DockModel::setZones(const QVector<DockZone> &z) { m_zones = z; }
+void DockModel::setNotificationCount(int n) { m_notifications = n; }
+void DockModel::setDownloads(int count, const QString &newest) { m_downloads = count; m_newestDownload = newest; }
+QVector<DockModel::ZoneRun> DockModel::zoneRuns() const { return {}; }
+int DockModel::pinnedStart() const { return -1; }
 
 int DockModel::pinnedCount() const {
     int n = 0;
@@ -213,7 +207,6 @@ static QString withLabel(const QString &s, const QString &label, const QString &
 }
 
 QString DockModel::accessibleName(const DockItem &it) {
-    if (it.kind == DockItem::Separator) return {};
     const QString label = locationLabel(it);
     if (it.kind == DockItem::Minimised)
         return QStringLiteral("%1, minimised window of %2").arg(it.title.isEmpty() ? it.name : it.title, withLabel(it.name, label, QStringLiteral(" (%1)")));
@@ -233,7 +226,7 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     if (!i.isValid() || i.row() < 0 || i.row() >= m_items.size()) return {};
     const DockItem &it = m_items[i.row()];
     switch (role) {
-    case KindRole: return it.kind == DockItem::App ? QStringLiteral("app") : it.kind == DockItem::Separator ? QStringLiteral("separator") : QStringLiteral("minimised");
+    case KindRole: return it.kind == DockItem::App ? QStringLiteral("app") : QStringLiteral("minimised");
     case KeyRole: return it.key;
     case NameRole: return it.name;
     case IconRole: return it.icon;
@@ -270,7 +263,6 @@ DockAction DockModel::primaryAction(int row) const {
     const DockItem &it = m_items[row];
     a.key = it.key;
     a.desktopId = it.desktopId;
-    if (it.kind == DockItem::Separator) return a;
     if (it.kind == DockItem::Minimised) { a.type = DockAction::Restore; a.windowId = it.windowId; return a; }
     if (it.windows.isEmpty()) {
         if (!it.desktopId.isEmpty() && !it.launching) a.type = DockAction::Launch;

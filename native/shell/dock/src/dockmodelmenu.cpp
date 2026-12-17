@@ -63,7 +63,6 @@ QVector<DockMenuRow> DockModel::windowListFor(int row) const {
     QVector<DockMenuRow> rows;
     if (row < 0 || row >= m_items.size()) return rows;
     const DockItem &it = m_items[row];
-    if (it.kind == DockItem::Separator) return rows;
     for (int id : it.windows) {
         const WindowInfo *w = window(id);
         if (!w) continue;
@@ -80,7 +79,7 @@ QVector<DockMenuRow> DockModel::windowListFor(int row) const {
 
 QVector<DockMenuRow> DockModel::menuFor(int row) const {
     QVector<DockMenuRow> rows;
-    const bool onItem = row >= 0 && row < m_items.size() && m_items[row].kind != DockItem::Separator;
+    const bool onItem = row >= 0 && row < m_items.size();
     if (onItem) {
         const DockItem &it = m_items[row];
         if (it.kind == DockItem::Minimised) {
