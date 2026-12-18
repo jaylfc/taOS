@@ -5,6 +5,7 @@ from __future__ import annotations
 POST   /api/agents/auth-requests                       — submit an access request (EXEMPT, no auth)
 GET    /api/agents/auth-requests/{request_id}          — poll request status (EXEMPT, opaque-id cap)
 POST   /api/agents/auth-requests/{request_id}/approve  — approve + mint identity (admin only)
+POST   /api/agents/auth-requests/{request_id}/use-existing -- add the held agent (admin, mints nothing)
 POST   /api/agents/auth-requests/{request_id}/deny     — deny the request (admin only)
 GET    /api/agents/auth-requests                       — list pending requests (admin only)
 GET    /api/agents/scope-vocabulary                    — grantable scopes + the project-bound subset
@@ -24,7 +25,7 @@ Security notes
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Coroutine, Optional
 
 from aiosqlite import IntegrityError
@@ -36,6 +37,16 @@ from tinyagentos.agent_registry_store import (
     TOKEN_STORAGE_GUIDANCE,
     agent_slug_or_fallback,
     mint_registry_token,
+)
+from tinyagentos.agent_request_duration import (
+    MAX_GRANT_DURATION_SECS,
+    _expires_at_from_duration,
+    _human_duration,
+)
+from tinyagentos.agent_request_lifecycle import (
+    mount_agent_request_routes,
+    present_auth_requests,
+    sweep_agent_requests,
 )
 from tinyagentos.agent_token_auth import check_agent_identity, check_agent_identity_claims
 from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
@@ -137,13 +148,6 @@ VALID_SCOPES = frozenset({
 # ---------------------------------------------------------------------------
 # Request bodies
 # ---------------------------------------------------------------------------
-
-# Upper bound on a requested grant duration: ten years. The create route is
-# unauthenticated, so the agent chooses duration_secs; anything larger is
-# refused at request time (422) rather than stored and then overflowing
-# datetime arithmetic when the request is approved.
-MAX_GRANT_DURATION_SECS = 10 * 365 * 24 * 3600
-
 
 class CreateAuthRequest(BaseModel):
     identity_claim: str
@@ -639,6 +643,7 @@ async def create_auth_request(request: Request, body: CreateAuthRequest):
     auth-request row or Decision. A free slug creates an auth-request record
     and a pending approve/deny Decision attributed to the requester.
     """
+    await sweep_agent_requests(request)
     store = _get_auth_requests_store(request)
 
     if body.kind == "project_create":
@@ -764,6 +769,7 @@ async def get_auth_request_status(request: Request, request_id: str):
     successful poll only: it is cleared from the store as it is returned, so
     every later poll gets status + canonical_id and no token.
     """
+    await sweep_agent_requests(request)
     store = _get_auth_requests_store(request)
     record = await store.get(request_id)
     if record is None:
@@ -824,63 +830,6 @@ async def approve_auth_request(
             locks = getattr(request.app.state, "_approve_locks", None)
             if locks is not None:
                 locks.pop(request_id, None)
-
-
-def _human_duration(duration_secs: object) -> str:
-    """Format duration_secs to a human-readable string for UI display.
-
-    Returns:
-    - "expires N days after approval" for >= 48h
-    - "expires N hours after approval" for exact hours >= 1h
-    - "expires N hours M minutes after approval" for >= 1h with a minute remainder (M > 0)
-    - "expires N minutes after approval" for exact minutes >= 60s
-    - "expires N minutes M seconds after approval" for >= 60s with a second remainder
-    - "expires in under a minute" for 1 to 59 seconds
-    - "no expiry" when duration_secs is None, zero, or invalid
-    """
-    if type(duration_secs) is int and duration_secs > 0:
-        if duration_secs >= 48 * 3600:
-            days = duration_secs // (24 * 3600)
-            return f"expires {days} day{'s' if days != 1 else ''} after approval"
-        elif duration_secs >= 3600:
-            hours = duration_secs // 3600
-            remainder = duration_secs % 3600
-            minutes = remainder // 60
-            if minutes == 0:
-                return f"expires {hours} hour{'s' if hours != 1 else ''} after approval"
-            return (
-                f"expires {hours} hour{'s' if hours != 1 else ''} "
-                f"{minutes} minute{'s' if minutes != 1 else ''} after approval"
-            )
-        elif duration_secs >= 60:
-            minutes = duration_secs // 60
-            remainder = duration_secs % 60
-            if remainder == 0:
-                return f"expires {minutes} minute{'s' if minutes != 1 else ''} after approval"
-            return (
-                f"expires {minutes} minute{'s' if minutes != 1 else ''} "
-                f"{remainder} second{'s' if remainder != 1 else ''} after approval"
-            )
-        else:
-            return "expires in under a minute"
-    return "no expiry"
-
-
-def _expires_at_from_duration(duration_secs: object) -> str | None:
-    """Map a scope request's ``duration_secs`` to a grant expiry timestamp.
-
-    A positive integer yields ``now + duration_secs`` as a timezone-aware ISO
-    string; anything else (None, zero, negative, a bool, or a non-int) means
-    the grant is unbounded and returns None.
-
-    The create route refuses durations above ``MAX_GRANT_DURATION_SECS``, but a
-    row stored before that check existed can still carry one. Such a value is
-    clamped to the cap: that only shortens the agent's own requested access,
-    never drops the bound, and keeps approval from overflowing into a 500."""
-    if type(duration_secs) is int and duration_secs > 0:
-        secs = min(duration_secs, MAX_GRANT_DURATION_SECS)
-        return (datetime.now(timezone.utc) + timedelta(seconds=secs)).isoformat()
-    return None
 
 
 async def approve_request_record(
@@ -2375,6 +2324,7 @@ async def _do_approve(request: Request, request_id: str, body: ApproveBody, user
     project-invite redeem path). No behaviour change versus the pre-extraction
     route; it only forwards the resolved ``granted_scopes`` / ``effective_project``.
     """
+    await sweep_agent_requests(request)
     auth_store = _get_auth_requests_store(request)
     record = await auth_store.get(request_id)
     if record is None:
@@ -2466,6 +2416,7 @@ async def deny_auth_request(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="forbidden")
 
+    await sweep_agent_requests(request)
     store = _get_auth_requests_store(request)
     record = await store.get(request_id)
     if record is None:
@@ -2511,15 +2462,10 @@ async def list_auth_requests(
             detail=f"status={status!r} is not supported in Phase 1; omit or pass status=pending",
         )
 
+    await sweep_agent_requests(request)
     store = _get_auth_requests_store(request)
     pending = await store.list_pending()
-    # Add duration and human-readable duration to each request in the list
-    for req in pending:
-        req.update({
-            "duration_secs": req.get("duration_secs"),
-            "human_duration": _human_duration(req.get("duration_secs")),
-        })
-    return {"requests": pending}
+    return {"requests": await present_auth_requests(request, pending)}
 
 
 # ---------------------------------------------------------------------------
@@ -2627,6 +2573,7 @@ async def create_scope_request(
     Auth: the agent's own registry bearer token (sub == canonical_id) OR the
     owning user / an admin. Returns {request_id, status: 'pending'}.
     """
+    await sweep_agent_requests(request)
     registry = _get_registry_store(request)
     record = await registry.get(canonical_id)
     if record is None or record.get("status") != "active":
@@ -2797,6 +2744,7 @@ async def list_all_scope_requests(
     Each row carries an extra ``agent_display_name`` field taken from the
     registry so the caller does not have to join the two sources itself.
     """
+    await sweep_agent_requests(request)
     registry = _get_registry_store(request)
     store = _get_scope_requests_store(request)
 
@@ -2884,6 +2832,7 @@ async def list_scope_requests(
                 ),
             )
 
+    await sweep_agent_requests(request)
     store = _get_scope_requests_store(request)
     rows = await store.list_for(canonical_id, status)
     return {"requests": [_public_scope_request(r) for r in rows]}
@@ -2898,6 +2847,7 @@ async def get_scope_request(request: Request, canonical_id: str, req_id: str):
     rather than decorative (same check the approve/deny paths make).
     """
     await _authorized_scope_request_agent(request, canonical_id)
+    await sweep_agent_requests(request)
 
     store = _get_scope_requests_store(request)
     req = await store.get(req_id)
@@ -2942,6 +2892,7 @@ async def approve_scope_request(
     # safe only under this lock plus idempotent add_grant.
     lock = _get_approve_lock(request, req_id)
     async with lock:
+        await sweep_agent_requests(request)
         req = await store.get(req_id)
         if req is None or req.get("canonical_id") != canonical_id:
             raise HTTPException(status_code=404, detail="scope request not found")
@@ -3075,6 +3026,7 @@ async def deny_scope_request(
     # lock the approve path uses), with a pending re-check inside the lock.
     lock = _get_approve_lock(request, req_id)
     async with lock:
+        await sweep_agent_requests(request)
         req = await store.get(req_id)
         if req is None or req.get("canonical_id") != canonical_id:
             raise HTTPException(status_code=404, detail="scope request not found")
@@ -3096,3 +3048,6 @@ async def deny_scope_request(
 
     await _retire_scope_request_notification(request, req_id)
     return {"status": "refused"}
+
+
+mount_agent_request_routes(router)

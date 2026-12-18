@@ -7,7 +7,9 @@ Pending requests wait for an admin to accept or deny; accepted requests
 carry the minted canonical_id and signed JWT token so the agent can poll
 and retrieve them.
 
-The state machine is simple: pending → accepted | refused (terminal).
+The state machine is: pending -> accepted | refused, or expired when the
+row is older than the agent-request TTL. Those three are terminal.
+``set_decision`` only moves a pending row to accepted or refused.
 ``set_decision`` is atomic — it uses a conditional UPDATE that only
 matches rows still in ``pending`` status, so two concurrent approve calls
 cannot both win a read-check-then-write race.  ``create`` is atomic the same
@@ -356,3 +358,14 @@ class AuthRequestsStore(BaseStore):
             )
         ).fetchone()
         return row[0] if row else 0
+
+    async def expire_stale(self) -> list[str]:
+        """Mark pending rows older than the TTL as expired. Returns flipped ids.
+
+        A created_ts that cannot be parsed stays pending.
+        """
+        if self._db is None:
+            raise RuntimeError("AuthRequestsStore not initialised")
+        from tinyagentos.agent_request_expiry import expire_pending
+
+        return await expire_pending(self._db, "auth_requests")
