@@ -1,0 +1,8 @@
+### Fixed
+
+- Settings save no longer clears config that `GET /api/config` just returned. `PUT /api/config` used to rebuild the running config from a fixed list of keys, so saving the yaml (even unchanged) reset `wake_budget`, `container_provisioning`, `device`, `taos_agent`, `mdns`, `mdns_reflector`, `a2a`, `orb` and the in-memory Wallhaven API key, and the same list on backup restore dropped them too. `container_provisioning` was also ignored when the config file was loaded, so a hand-edited quota never took effect.
+  - Where: Settings, `GET /api/config` and `PUT /api/config` (optional `?validate_only=true`), and `POST /api/restore`. Startup load uses the same builder (`tinyagentos.config_from_mapping.app_config_from_mapping`).
+  - Why: the save path and the load path each named the fields they knew about. A field that existed only on `AppConfig` was put back to its default the next time someone saved settings.
+  - How: edit config in Settings, or send the yaml from `GET /api/config` back to `PUT /api/config` as `{"yaml": "..."}`. `PUT /api/config?validate_only=true` still only checks and does not write. `wallhaven_api_key` stays environment-only: set `WALLHAVEN_API_KEY` on the service. It is not stored in `config.yaml` and is not in the GET body. A non-default `container_provisioning` block in `config.yaml` is loaded and kept across a save.
+  - Upgrade: none. No restart is required for the save path; the next settings save keeps the values. A `container_provisioning` block already in `config.yaml` is honoured on the next startup. Rollback is the previous build.
+  - Limitation: `wallhaven_api_key` is still not written to `config.yaml`. A field left at its default is still omitted from the saved yaml, which is the existing behaviour.
