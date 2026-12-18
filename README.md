@@ -413,6 +413,8 @@ Built-in browser with two engines. A lightweight server-side rewriting proxy ren
 ### MCP Plugin Catalog (47 Plugins)
 `app-catalog/plugins/` ships 47 MCP servers including the official set (filesystem, git, fetch, memory, sequential-thinking, time), GitHub, Playwright, Docker, Kubernetes, databases (Postgres/MySQL/SQLite dbhub, MongoDB, Redis, Chroma, Supabase), documents (pandoc, office docs, spreadsheet, markdownify, excel), comms (Slack, WhatsApp, email, Notion, Obsidian, Atlassian, Google Workspace), infra (AWS, Cloudflare, Grafana, arXiv, YouTube transcript, Firecrawl), agent-specific (browser-use, Camoufox, context7, supergateway, engram, Exa), Home Assistant, Todoist, and more.
 
+npm plugins install into that app's own directory under the data apps folder. The installer pins an exact version and sha512 integrity from the npm registry, checks the tarball before it is unpacked, and does not run package scripts. When bubblewrap is installed the npm process is confined to that directory. A plugin with install.method remote does not download anything: the Store registers the hosted HTTPS endpoint after the same licence terms gate as every other install.
+
 ### Global Search
 Search across agents, apps, messages, and shared folders from a single endpoint. Finds anything on the platform instantly.
 

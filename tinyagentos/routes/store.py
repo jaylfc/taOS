@@ -18,6 +18,7 @@ from tinyagentos.catalog.resolver import (
     resolve,
 )
 from tinyagentos.installers.base import get_installer
+from tinyagentos.installers.packaged import installer_kwargs, register_store_plugin
 from tinyagentos.routes.store_install import forget_install_location, get_device_capability
 from tinyagentos.store_popularity import (
     parse_repo,
@@ -412,7 +413,7 @@ async def install_app(request: Request, body: InstallRequest):
 
     method = manifest.install.get("method", "")
     try:
-        installer = get_installer(method)
+        installer = get_installer(method, **installer_kwargs(request, method))
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
@@ -425,14 +426,11 @@ async def install_app(request: Request, body: InstallRequest):
 
     result = await installer.install(body.app_id, manifest.install, **kwargs)
     if result["success"]:
-        registry.mark_installed(body.app_id, manifest.version)
         if manifest.type == "plugin":
-            mcp_store = getattr(request.app.state, "mcp_store", None)
-            if mcp_store is not None:
-                transport = manifest.install.get("transport", "stdio")
-                await mcp_store.register_server(
-                    body.app_id, manifest.version, transport
-                )
+            reg_err = await register_store_plugin(request, manifest, result)
+            if reg_err:
+                return JSONResponse({"error": reg_err}, status_code=500)
+        registry.mark_installed(body.app_id, manifest.version)
         return {"status": "installed", "app_id": body.app_id}
     return JSONResponse({"error": result.get("error", "Install failed")}, status_code=500)
 
@@ -562,7 +560,7 @@ async def uninstall_app(request: Request, body: UninstallRequest):
     manifest = registry.get(body.app_id)
     method = manifest.install.get("method", "") if manifest else "pip"
     try:
-        installer = get_installer(method)
+        installer = get_installer(method, **installer_kwargs(request, method))
     except ValueError:
         pass  # best effort uninstall
     else:
