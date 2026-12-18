@@ -2581,7 +2581,11 @@ and `github_app_id` (#2375), then `lora_ingest_proxy_url` (#2374), then
 parsed mapping, the migrations (agent defaults, the legacy LiteLLM port pin,
 rkllama provider rewrites) and the defaults in one place. A field this
 function does not special-case is still taken from the mapping when the key
-is present. `PUT /api/config?validate_only=true` still checks and does not
+is present. The builder deep-copies that mapping before the legacy port pin,
+agent defaults and rkllama rewrites, and before it stores any field, so those
+steps and a later in-place edit of the running config do not change the
+mapping the caller still holds. `PUT /api/config?validate_only=true` still
+checks and does not
 write.
 `wallhaven_api_key` is still read only from the `WALLHAVEN_API_KEY`
 environment variable and is still left out of the yaml. The save path reads

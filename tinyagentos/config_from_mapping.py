@@ -49,9 +49,19 @@ def app_config_from_mapping(
     A field this function does not special-case is taken from the mapping
     when the key is present, otherwise the dataclass default stands. That is
     what keeps a field added to ``AppConfig`` later from being dropped.
+
+    The caller's mapping is deep-copied first. Migrations edit ``server``,
+    ``agents`` and ``backends`` in place, and later routes edit the stored
+    dicts and lists (``wake_budget.per_agent``, metrics, agents). Neither
+    those edits nor the copy stored on the returned ``AppConfig`` may change
+    the object that was passed in.
     """
     if not isinstance(data, dict):
         raise ValueError("Invalid YAML: expected a mapping at top level")
+    # Detach before any in-place migration and before a field is stored.
+    # A shallow copy is not enough: wake_budget.per_agent and similar
+    # nested dicts and lists must not stay shared with the caller.
+    data = copy.deepcopy(data)
 
     agents = data.get("agents", [])
     # Back-fill fields added in the worker-failure-handling update so old
@@ -65,6 +75,11 @@ def app_config_from_mapping(
         archive_cfg.update(archive_raw)
 
     server = data.get("server", config_mod.DEFAULT_CONFIG["server"].copy())
+    # ``data`` is already a private copy. Copy ``server`` again so the pin
+    # write below is obviously not an edit of whatever object ``data.get``
+    # returned, including the default mapping used when the key is absent.
+    if isinstance(server, dict):
+        server = dict(server)
     # One-time legacy pin: existing installs that predate #795 have no
     # litellm_port in their config. Their incus proxy devices target host
     # port 4000, so we pin to 4000. Fresh installs (no file) record 7834 in

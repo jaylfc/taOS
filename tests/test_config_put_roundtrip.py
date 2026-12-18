@@ -14,7 +14,8 @@ import dataclasses
 import pytest
 import yaml
 
-from tinyagentos.config import AppConfig, load_config
+from tinyagentos.config import AppConfig, _LITELLM_PORT_LEGACY, load_config
+from tinyagentos.config_from_mapping import app_config_from_mapping
 
 
 def _agent_sample() -> dict:
@@ -199,6 +200,98 @@ async def test_put_config_roundtrips_every_appconfig_field(client, app, tmp_data
     assert not reloaded_mismatches, (
         "reloaded config.yaml reset fields:\n" + "\n".join(reloaded_mismatches)
     )
+
+
+def _poke(value) -> None:
+    """Mutate a dict or list, and anything nested inside it, in place."""
+    if isinstance(value, dict):
+        for item in list(value.values()):
+            _poke(item)
+        value["__alias_probe__"] = 1
+    elif isinstance(value, list):
+        for item in list(value):
+            _poke(item)
+        value.append("__alias_probe__")
+
+
+def test_builder_does_not_alias_or_mutate_caller_mapping():
+    """The mapping passed to the shared builder stays intact.
+
+    PUT /api/config parses a mapping and keeps it for the call.
+    app_config_from_mapping then migrates server, agents and backends in
+    place, and later routes edit the stored dicts (wake_budget.per_agent,
+    metrics, agents). Those edits must not change the caller's object.
+    Every dict or list field is checked, so a field added later is too.
+    """
+    data = _config_sample()
+    snapshot = copy.deepcopy(data)
+    cfg, pin = app_config_from_mapping(
+        data,
+        wallhaven_api_key=data["wallhaven_api_key"],
+    )
+    assert pin is False
+    assert data == snapshot
+
+    for f in dataclasses.fields(AppConfig):
+        if f.name not in data:
+            continue
+        raw = data[f.name]
+        if not isinstance(raw, (dict, list)):
+            continue
+        got = getattr(cfg, f.name)
+        assert got is not raw, f.name
+        _poke(got)
+    assert cfg.wake_budget["per_agent"] is not data["wake_budget"]["per_agent"]
+    assert data == snapshot
+
+    legacy = {
+        "server": {"host": "127.0.0.1", "port": 1},
+        "agents": [{"name": "bare"}],
+        "backends": [{
+            "name": "local-npu",
+            "type": "rkllama",
+            "url": "http://localhost:8080",
+        }],
+    }
+    legacy_snapshot = copy.deepcopy(legacy)
+    migrated, pinned = app_config_from_mapping(legacy, wallhaven_api_key=None)
+    assert pinned is True
+    assert migrated.server["litellm_port"] == _LITELLM_PORT_LEGACY
+    assert migrated.server is not legacy["server"]
+    assert "id" in migrated.agents[0]
+    assert migrated.agents[0] is not legacy["agents"][0]
+    assert migrated.backends[0]["name"] == "local-rkllama"
+    assert migrated.backends[0]["url"] == "http://localhost:7833"
+    assert migrated.backends is not legacy["backends"]
+    assert legacy == legacy_snapshot
+
+
+@pytest.mark.asyncio
+async def test_validate_only_leaves_config_file_unchanged(client, tmp_data_dir):
+    """PUT ?validate_only=true checks and does not write config.yaml."""
+    path = tmp_data_dir / "config.yaml"
+    before = path.read_bytes()
+
+    resp = await client.get("/api/config")
+    assert resp.status_code == 200, resp.text
+    put = await client.put(
+        "/api/config?validate_only=true",
+        json={"yaml": resp.json()["yaml"]},
+    )
+    assert put.status_code == 200, put.text
+    assert put.json()["status"] == "valid"
+    assert path.read_bytes() == before
+
+    bad = await client.put(
+        "/api/config?validate_only=true",
+        json={"yaml": yaml.dump({
+            "server": {"host": "127.0.0.1", "port": 6971},
+            "backends": [{"name": "bad", "type": "unsupported", "url": "http://127.0.0.1:9"}],
+            "wake_budget": {"global_default": 7, "per_agent": {}, "per_project": {}},
+        })},
+    )
+    assert bad.status_code == 400, bad.text
+    assert path.read_bytes() == before
 
 
 def test_config_sample_covers_every_appconfig_field():
