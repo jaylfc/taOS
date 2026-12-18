@@ -2,8 +2,8 @@
 
 Approving an auth request whose name is already an active agent of another
 origin still fails closed and mints nothing. This module tells the operator
-that in plain words and, when they ask, adds THAT existing agent to a project
-and refuses the request so the requester is not handed the agent's token.
+that in plain words and, when they ask, refuses the request and then adds
+THAT existing agent to a project so the requester is not handed the agent's token.
 """
 from __future__ import annotations
 
@@ -128,31 +128,20 @@ async def sweep_agent_requests(request: Request) -> None:
             await _retire_scope_request_notification(request, request_id)
 
 
-async def use_existing_agent(
-    request: Request,
-    request_id: str,
-    body: UseExistingBody,
-    user: CurrentUser = Depends(current_user),
-):
-    """Add the active agent who already holds this name. Mint nothing.
+async def _assign_existing_under_lock(request, request_id, body, user, store):
+    """Validate, refuse the still-pending row, then add the existing agent.
 
-    The request is then refused, so the external poller is not told it was
-    accepted and is not given the existing agent's token. Approve of a foreign
-    origin stays a 409.
+    Called with the per-request approve lock held. ``set_decision`` runs
+    before any grant so a concurrent deny or expiry that wins the conditional
+    update cannot leave project access behind.
     """
     from tinyagentos.routes.agent_auth_requests import (
         VALID_SCOPES,
-        _get_auth_requests_store,
         _retire_request_notification,
         add_agent_to_project,
     )
 
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="forbidden")
-
     await sweep_agent_requests(request)
-
-    store = _get_auth_requests_store(request)
     record = await store.get(request_id)
     if record is None:
         raise HTTPException(status_code=404, detail="request not found")
@@ -205,15 +194,6 @@ async def use_existing_agent(
 
     canonical_id = holder["canonical_id"]
     display = _display_of(holder, record.get("identity_claim") or "")
-    await add_agent_to_project(
-        request,
-        canonical_id=canonical_id,
-        project_id=project_id,
-        granted_scopes=granted,
-        decided_by=user.user_id,
-        reconcile=False,
-        expires_at=_expires_at_from_duration(record.get("duration_secs")),
-    )
     decided = await store.set_decision(
         request_id,
         "refused",
@@ -225,7 +205,20 @@ async def use_existing_agent(
             status_code=409,
             detail="request was decided concurrently; check current status",
         )
-    await _retire_request_notification(request, request_id)
+    try:
+        await add_agent_to_project(
+            request,
+            canonical_id=canonical_id,
+            project_id=project_id,
+            granted_scopes=granted,
+            decided_by=user.user_id,
+            reconcile=False,
+            expires_at=_expires_at_from_duration(record.get("duration_secs")),
+        )
+    finally:
+        # The row is no longer pending even if the add fails, so the bell
+        # must leave the active list.
+        await _retire_request_notification(request, request_id)
     return {
         "status": "assigned",
         "canonical_id": canonical_id,
@@ -237,6 +230,43 @@ async def use_existing_agent(
             "this request was refused so the requester is not given that agent's token."
         ),
     }
+
+
+async def use_existing_agent(
+    request: Request,
+    request_id: str,
+    body: UseExistingBody,
+    user: CurrentUser = Depends(current_user),
+):
+    """Add the active agent who already holds this name. Mint nothing.
+
+    The request is refused before any grant is written, so a deny or expiry
+    that wins that conditional update leaves no project access behind. The
+    external poller is not told the request was accepted and is not given the
+    existing agent's token. Approve of a foreign origin stays a 409.
+    """
+    from tinyagentos.routes.agent_auth_requests import (
+        _get_approve_lock,
+        _get_auth_requests_store,
+    )
+
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="forbidden")
+
+    store = _get_auth_requests_store(request)
+    # Same per-request lock as approve, so this action cannot interleave with
+    # an approve of the same id. Deny and expiry do not take the lock; the
+    # conditional transition before the grant write closes that window.
+    lock = _get_approve_lock(request, request_id)
+    async with lock:
+        try:
+            return await _assign_existing_under_lock(
+                request, request_id, body, user, store
+            )
+        finally:
+            locks = getattr(request.app.state, "_approve_locks", None)
+            if locks is not None:
+                locks.pop(request_id, None)
 
 
 def mount_agent_request_routes(router) -> None:

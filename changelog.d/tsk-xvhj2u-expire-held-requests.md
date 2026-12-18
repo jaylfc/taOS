@@ -25,9 +25,15 @@
   it could not record the action. Add calls
   `POST /api/agents/auth-requests/{id}/use-existing` with the project and the
   requested scopes (a subset is allowed, a wider set is not). That route is
-  admin-only, adds the EXISTING agent to the project without minting a token
-  or changing the agent's origin, then marks the request refused so the
+  admin-only and holds the same per-request lock as approve. It marks the
+  still-pending request refused before it adds the EXISTING agent to the
+  project, without minting a token or changing the agent's origin, so the
   external poller is not told it was accepted and is not given the token.
+  If a deny, an expiry, or another decision wins first, the route returns
+  409 and leaves that agent's project access unchanged. If the add itself
+  fails after the request was claimed, the request stays refused and no
+  token is issued; add the agent from the project instead of retrying this
+  request.
   Approve of a foreign origin still 409s with "different origin" and
   "pick a different identity_claim", and still does not mention assign-agent.
   The desktop Decisions answer and note errors now show the server's

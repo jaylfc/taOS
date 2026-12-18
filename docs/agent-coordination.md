@@ -1796,9 +1796,13 @@ offer Allow. Add posts `POST /api/agents/auth-requests/{id}/use-existing`
 with `{project_id, granted_scopes}`. `project_id` is required (the request's
 own project is used when the body omits it). `granted_scopes` defaults to the
 requested scopes and may narrow them, not widen them. The route is admin
-only. It calls `add_agent_to_project` for the EXISTING canonical_id
-(`reconcile` false, so grants already held stay) and then marks the request
-`refused` with no `canonical_id` and no token. The response is
+only. It holds the same per-request lock as approve, then marks the
+still-pending request `refused` (no `canonical_id`, no token) before it calls
+`add_agent_to_project` for the EXISTING canonical_id (`reconcile` false, so
+grants already held stay). If a deny, an expiry, or another decision wins
+that conditional update, the route returns 409
+`request was decided concurrently; check current status` and writes no grant
+and no membership. When the update wins, the response is
 `{status: "assigned", canonical_id, project_id, granted_scopes, request_status: "refused", explanation}`
 and never includes a token. The status poll therefore shows `refused` and
 hands the requester nothing. Approving the same request is still a 409: a
