@@ -10,9 +10,11 @@ end-to-end cold start through the public port.
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 import sys
 import time
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -255,3 +257,54 @@ def test_shipped_whisper_manifest_yields_lazy_proxy_llama_cpp_yields_none():
     assert added2 is True
     proxies2 = build_lazy_proxies(config2.backends)
     assert proxies2 == {}, "llama-cpp must not produce a LazyBackendProxy"
+
+
+def _hold_safe_range_port() -> tuple[socket.socket, int]:
+    """Bind the first free port in the taOS safe range and keep it."""
+    for port in range(30000, 32768):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            sock.close()
+            continue
+        return sock, port
+    raise RuntimeError("no free port in 30000-32767")
+
+
+@pytest.mark.asyncio
+async def test_held_port_picks_another_free_port_in_range(caplog):
+    """A configured proxy port that is already taken must not be bound.
+
+    The listener moves to another free port in the safe range (30000-32767),
+    the choice is logged, and the backend entry's public URL follows it.
+    """
+    held_sock, held = _hold_safe_range_port()
+    entry = _lazy_entry(name="local-whisper")
+    entry["url"] = f"http://127.0.0.1:{held}"
+    caplog.set_level(logging.INFO)
+    try:
+        proxies = build_lazy_proxies([entry])
+        assert "local-whisper" in proxies
+        proxy = proxies["local-whisper"]
+        await start_lazy_proxies(proxies)
+        try:
+            assert proxy._running, "proxy did not bind a free port"
+            port = proxy._proxy_port
+            assert port != held
+            assert 30000 <= port <= 32767
+            assert urlparse(entry["url"]).port == port
+            assert urlparse(proxy.url).port == port
+            logged = [
+                r.getMessage()
+                for r in caplog.records
+                if r.levelno < logging.ERROR and str(port) in r.getMessage()
+            ]
+            assert logged, f"chosen port {port} was not logged"
+            assert not any(
+                r.exc_info for r in caplog.records if "local-whisper" in r.getMessage()
+            )
+        finally:
+            await stop_lazy_proxies(proxies)
+    finally:
+        held_sock.close()

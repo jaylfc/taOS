@@ -49,6 +49,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from tinyagentos.lazy_backend_proxy import LazyBackendProxy
+from tinyagentos.lazy_proxy_port import allocate_lazy_proxy_port, url_with_port
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,7 @@ def build_lazy_proxies(backends: list[dict]) -> dict[str, LazyBackendProxy]:
     never take down app startup (same posture as auto-register).
     """
     proxies: dict[str, LazyBackendProxy] = {}
+    taken: set[int] = set()
     for backend in backends:
         if not backend.get("enabled", True):
             continue
@@ -87,8 +89,9 @@ def build_lazy_proxies(backends: list[dict]) -> dict[str, LazyBackendProxy]:
         if not name:
             logger.warning("lazy wiring: skipping lazy block on a nameless backend entry")
             continue
-        proxy = _build_one(name, backend, lazy)
+        proxy = _build_one(name, backend, lazy, taken)
         if proxy is not None:
+            taken.add(proxy._proxy_port)
             proxies[name] = proxy
     return proxies
 
@@ -140,13 +143,28 @@ def _parse_lazy_entry(backend: dict, lazy: dict) -> tuple[dict | None, str | Non
     }, None
 
 
-def _build_one(name: str, backend: dict, lazy: dict) -> LazyBackendProxy | None:
+def _build_one(
+    name: str,
+    backend: dict,
+    lazy: dict,
+    taken: set[int],
+) -> LazyBackendProxy | None:
     fields, reason = _parse_lazy_entry(backend, lazy)
     if fields is None:
         logger.warning("lazy wiring: %s skipped — %s", name, reason)
         return None
+    # The manifest port is a preference. Bind a free port in the safe range
+    # and point the backend entry at it so callers do not keep using a
+    # hardcoded low port such as whisper's 9000.
+    avoid = set(taken)
+    avoid.add(fields["backend_port"])
+    port = allocate_lazy_proxy_port(name, fields["proxy_port"], avoid=avoid)
+    if port is None:
+        return None
+    if port != fields["proxy_port"]:
+        backend["url"] = url_with_port(fields["public_url"], port)
     return LazyBackendProxy(
-        proxy_port=fields["proxy_port"],
+        proxy_port=port,
         backend_host=_host_of(fields["backend_url"]),
         backend_port=fields["backend_port"],
         start_cmd=_expand_project_dir(fields["start_cmd"]),
