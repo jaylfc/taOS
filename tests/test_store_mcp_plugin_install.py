@@ -208,8 +208,14 @@ async def test_npm_integrity_mismatch_does_not_mark_installed(store_client):
             "/api/store/install-v2",
             json={"app_id": "cloudflare-mcp"},
         )
+        legacy = await store_client.post(
+            "/api/store/install",
+            json={"app_id": "cloudflare-mcp"},
+        )
     assert resp.status_code == 400, resp.text
+    assert legacy.status_code == 400, legacy.text
     assert "integrity" in resp.text
+    assert "integrity" in legacy.text
     runner_box["runner"].assert_not_awaited()
     app = _app(store_client)
     assert await app.state.mcp_store.get_server("cloudflare-mcp") is None

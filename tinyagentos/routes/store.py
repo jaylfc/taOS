@@ -432,7 +432,9 @@ async def install_app(request: Request, body: InstallRequest):
                 return JSONResponse({"error": reg_err}, status_code=500)
         registry.mark_installed(body.app_id, manifest.version)
         return {"status": "installed", "app_id": body.app_id}
-    return JSONResponse({"error": result.get("error", "Install failed")}, status_code=500)
+    status = result.get("status_code", 500)
+    status = status if isinstance(status, int) and 400 <= status <= 599 else 500
+    return JSONResponse({"error": result.get("error", "Install failed")}, status_code=status)
 
 
 def _resolve_envelope(manifest, variant_id, device, force) -> dict:

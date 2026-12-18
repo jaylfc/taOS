@@ -57,7 +57,7 @@ class RemoteInstaller(AppInstaller):
     def __init__(self, **kwargs):
         # A hosted endpoint has no app directory. Extra kwargs are ignored so
         # the Store can pass the same apps_dir it uses for local installers.
-        return None
+        pass
 
     async def install(self, app_id: str, install_config: dict, **kwargs) -> dict:
         if not isinstance(install_config, dict):
