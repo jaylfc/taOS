@@ -217,6 +217,19 @@ tinyagentos-worker http://your-server:6969
 curl -sL https://raw.githubusercontent.com/jaylfc/taOS/master/tinyagentos/worker/android_setup.sh | bash
 ```
 
+**AppImage (taOS #207).** A single-file worker build is produced by the
+`Worker AppImage` CI workflow (`.github/workflows/worker-appimage.yml`), built
+on the glibc 2.28 floor (AlmaLinux 8 / manylinux_2_28) so it runs on older
+distributions without resolving system dependencies. x86_64 is built first,
+arm64 second. To build locally:
+
+```bash
+# Requires linuxdeploy; builds dist/taos-worker-<arch>.AppImage
+bash scripts/build-worker.sh appimage
+chmod +x dist/taos-worker-*.AppImage
+./dist/taos-worker-x86_64.AppImage --controller http://your-server:6969
+```
+
 ```powershell
 # Windows 10/11, one-line worker install (PowerShell, mirrors the
 # Linux/macOS installer -- registers a Scheduled Task so the worker

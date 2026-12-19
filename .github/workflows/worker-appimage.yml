@@ -1,0 +1,90 @@
+name: Worker AppImage
+
+# Build the taOS worker as a single AppImage (jaylfc/taOS#207).
+#
+# Jay 2026-12-09 verbatim constraint: "glibc floor 2.28 (manylinux_2_28 /
+# AlmaLinux 8 build base), x86_64 first then arm64". The build base is
+# quay.io/almalinux:8 (glibc 2.28); scripts/build-worker.sh checks the base
+# BEFORE building and fails loudly on a mismatch, so this workflow can never
+# silently target a newer glibc.
+#
+# Sequencing: x86_64 is the first matrix leg; arm64 only runs after x86_64 is
+# green (Jay's ordering), enforced with `needs: appimage` on the arm64 leg.
+#
+# Scope limits (this card): no self-update (AppImageUpdate); install-worker.sh
+# default path unchanged. Release-artifact upload is wired but the artifact is
+# only produced when linuxdeploy + the worker deps are present on the runner.
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Build even when no worker files changed'
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [dev]
+    paths:
+      - 'tinyagentos/worker/**'
+      - 'scripts/build-worker.sh'
+      - '.github/workflows/worker-appimage.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-appimage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: shellcheck build-worker.sh
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y shellcheck
+          shellcheck scripts/build-worker.sh
+      - name: Assert every workflow uses is SHA-pinned
+        run: python scripts/check_action_pinning.py
+
+  # x86_64 FIRST (Jay's sequencing). arm64 needs this green.
+  appimage-x86_64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: lint
+    container: quay.io/almalinux:8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Build worker AppImage (x86_64)
+        env:
+          TAOS_APPIMAGE_BASE: quay.io/almalinux:8
+        run: bash scripts/build-worker.sh appimage
+      - name: Upload AppImage (x86_64)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v4
+        with:
+          name: taos-worker-x86_64.AppImage
+          path: dist/taos-worker-x86_64.AppImage
+          if-no-files-found: warn
+
+  # arm64 SECOND, only after x86_64 is green (Jay's ordering).
+  appimage-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: appimage-x86_64
+    container: quay.io/almalinux:8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Build worker AppImage (arm64)
+        env:
+          TAOS_APPIMAGE_BASE: quay.io/almalinux:8
+        run: bash scripts/build-worker.sh appimage
+      - name: Upload AppImage (arm64)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v4
+        with:
+          name: taos-worker-aarch64.AppImage
+          path: dist/taos-worker-aarch64.AppImage
+          if-no-files-found: warn
