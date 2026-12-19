@@ -3921,3 +3921,16 @@ A deployed agent reaches its assigned taOS skills as MCP tools: `POST /mcp/agent
 Bearer. The key's agent decides the tool list; calls run the same code as
 `POST /api/skill-exec/{skill}/call`. The controller fills `chat_ref` from the conversation the agent
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
+
+## Port audit (`GET /api/ports/audit`, session-only)
+
+`GET /api/ports/audit` (CSRF-gated like the other `/api/` routes, no agent scope) audits every
+listening TCP socket on the host and inside running incus containers that sits on a reserved port or a
+popular default port, and suggests a free pool port from 30000-32767 for each. It answers
+`{"findings": [...]}` where each finding is `{port, is_reserved, is_popular_default, owner,
+suggested_pool_port}` plus `container` for incus listeners. The host scan parses `ss -tlnp` (falling
+back to `netstat -tlnp`); the container scan runs `incus exec <name> -- ss -tlnp` for every running
+container and is best-effort (a container that cannot be inspected is skipped, not an error). The
+reserved and popular-default port lists come from `tinyagentos/installers/port_allocator.py`; the
+suggested pool port is the lowest free non-reserved port in the 30000-32767 pool that is not the
+port being audited.

@@ -9,6 +9,8 @@ from pathlib import Path
 import tinyagentos.containers as containers
 from tinyagentos.installers.base import AppInstaller
 from tinyagentos.installers.port_allocator import allocate_host_port
+from tinyagentos.installers.port_allocator import _POOL_START, _POOL_END
+from tinyagentos.installers.port_allocator import _write_ip_local_reserved_ports_dropin
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +263,8 @@ class LXCInstaller(AppInstaller):
                 f"Container '{container_name}' already exists. "
                 "Uninstall first or choose a different app_id."
             )
+
+        _write_ip_local_reserved_ports_dropin(_POOL_START, _POOL_END)
 
         image = install_config.get("image", "images:debian/bookworm")
         memory_limit = install_config.get("memory_limit", "512MiB")

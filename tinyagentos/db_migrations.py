@@ -98,6 +98,25 @@ def apply_wal_pragmas(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA synchronous = NORMAL")
 
 
+# ---------------------------------------------------------------------------
+# Port registry schema — tracks app/service ID -> port, owner, purpose, created
+# ---------------------------------------------------------------------------
+
+PORT_REGISTRY_SCHEMA = """\
+CREATE TABLE IF NOT EXISTS port_registry (
+    id              TEXT PRIMARY KEY,
+    app_service_id  TEXT NOT NULL,
+    port            INTEGER NOT NULL,
+    owner           TEXT NOT NULL,
+    purpose         TEXT NOT NULL DEFAULT '',
+    created         REAL NOT NULL,
+    UNIQUE(app_service_id)
+);
+CREATE INDEX IF NOT EXISTS idx_port_registry_app ON port_registry(app_service_id);
+CREATE INDEX IF NOT EXISTS idx_port_registry_port ON port_registry(port);
+"""
+
+
 def _ensure_namespace_column(conn: sqlite3.Connection) -> None:
     """Add ``store_name`` column and rebuild PK on legacy ``schema_migrations``.
 
