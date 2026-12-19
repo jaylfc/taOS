@@ -757,6 +757,16 @@ fails the update loudly). Two consequences for agents:
 - If the hooks are not configured (or `memory_url` is remote) the update
   response reports `taosmd: {"skipped": <why>}`; the skip is visible in the
   response, never silent. On those installs taOSmd is updated on its own host.
+- **The update is guarded by the memory store.** Before pulling and restarting,
+  `_update_local_taosmd` (`tinyagentos/routes/settings.py`) runs
+  `memory_store_guard.guard_taosmd_update(data_dir)`, which probes the on-disk
+  store with taOSmd's own `taosmd migrate --probe` contract (never guessing the
+  format). It returns `None` to proceed when the store is current, or an
+  `{"error": ...}` dict that is returned straight to the caller (no pull, no
+  restart) when the store cannot be served by the newer build or a pending
+  `--convert-vectors` conversion did not complete. A `None`-ish `data_dir`
+  (first install) skips the guard. The probe/convert orchestration lives in
+  `tinyagentos/memory_store_guard.py`.
 
 An admin session may also call it and set an explicit `from`. On a bus failure
 the proxy returns 502 (the read proxies degrade to an empty 200 instead).

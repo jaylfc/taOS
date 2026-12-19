@@ -57,13 +57,13 @@ class _FakeHttpClient:
 
 
 def _fake_request(resp=None, exc=None, memory_url="http://localhost:7900",
-                  taosmd_dir="", taosmd_restart_cmd=""):
+                  taosmd_dir="", taosmd_restart_cmd="", data_dir=None):
     config = types.SimpleNamespace(
         memory_url=memory_url,
         taosmd_dir=taosmd_dir,
         taosmd_restart_cmd=taosmd_restart_cmd,
     )
-    state = types.SimpleNamespace(config=config, http_client=_FakeHttpClient(resp, exc))
+    state = types.SimpleNamespace(config=config, http_client=_FakeHttpClient(resp, exc), data_dir=data_dir)
     return types.SimpleNamespace(app=types.SimpleNamespace(state=state))
 
 
@@ -332,3 +332,112 @@ class TestApplyUpdateTaosmdContract:
         data = resp.json()
         assert data["status"] == "restarting"
         assert data["taosmd"] == {"skipped": "taosmd_dir not configured"}
+
+    @pytest.mark.asyncio
+    async def test_update_refuses_when_memory_store_is_newer_than_service(self, tmp_path):
+        """Update must not restart a taOSmd that cannot read the on-disk store."""
+        (tmp_path / ".git").mkdir()
+        req = _fake_request(
+            taosmd_dir=str(tmp_path),
+            taosmd_restart_cmd="systemctl restart taosmd",
+        )
+        req.app.state.data_dir = tmp_path
+        calls = []
+
+        async def _fake_run(cmd, cwd=None, timeout=None, env=None):
+            calls.append(list(cmd))
+            return 0, "ok"
+
+        newer = types.SimpleNamespace(
+            state="newer",
+            can_serve=False,
+            convert_available=False,
+            message=(
+                "Your memory store was written by a newer taOSmd than this taOS includes. "
+                "Opening it with this version could damage it, so taOS did not open it."
+            ),
+        )
+        with (
+            patch.object(settings_mod, "_run_capture", new=_fake_run),
+            patch("tinyagentos.memory_store_guard.probe", new=AsyncMock(return_value=newer)),
+        ):
+            report = await _update_local_taosmd(req)
+
+        assert "error" in report
+        assert "newer" in report["error"].lower() or "update taOS" in report["error"]
+        assert calls == []
+
+    @pytest.mark.asyncio
+    async def test_update_converts_old_store_before_pull_and_restart(self, tmp_path):
+        """An old-format store is converted (guarded) before the new service starts."""
+        (tmp_path / ".git").mkdir()
+        req = _fake_request(
+            taosmd_dir=str(tmp_path),
+            taosmd_restart_cmd="systemctl restart taosmd",
+        )
+        req.app.state.data_dir = tmp_path
+        calls = []
+
+        async def _fake_run(cmd, cwd=None, timeout=None, env=None):
+            calls.append(list(cmd))
+            return 0, "ok"
+
+        async def _fake_announce(text):
+            calls.append(["ANNOUNCE"])
+            return True
+
+        old = types.SimpleNamespace(
+            state="old", can_serve=True, convert_available=True,
+            message="old store",
+        )
+        converted = types.SimpleNamespace(
+            ok=True, state="converted", message="converted", backup_path=str(tmp_path / "b.bak"),
+        )
+        with (
+            patch.object(settings_mod, "_run_capture", new=_fake_run),
+            patch.object(settings_mod, "_announce_taosmd_restart", new=_fake_announce),
+            patch("tinyagentos.memory_store_guard.probe", new=AsyncMock(return_value=old)),
+            patch("tinyagentos.memory_store_guard.convert_vectors", new=AsyncMock(return_value=converted)) as convert,
+        ):
+            report = await _update_local_taosmd(req)
+
+        assert report["updated"] is True
+        convert.assert_awaited_once_with(tmp_path)
+        assert calls == [
+            ["git", "pull", "--ff-only"],
+            ["ANNOUNCE"],
+            ["systemctl", "restart", "taosmd"],
+        ]
+
+    @pytest.mark.asyncio
+    async def test_update_refuses_when_conversion_fails(self, tmp_path):
+        """A failed guarded conversion keeps the old service running."""
+        (tmp_path / ".git").mkdir()
+        req = _fake_request(
+            taosmd_dir=str(tmp_path),
+            taosmd_restart_cmd="systemctl restart taosmd",
+        )
+        req.app.state.data_dir = tmp_path
+        calls = []
+
+        async def _fake_run(cmd, cwd=None, timeout=None, env=None):
+            calls.append(list(cmd))
+            return 0, "ok"
+
+        old = types.SimpleNamespace(
+            state="old", can_serve=True, convert_available=True, message="old store",
+        )
+        failed = types.SimpleNamespace(
+            ok=False, state="restored", message="conversion failed and store restored", backup_path=None,
+        )
+        with (
+            patch.object(settings_mod, "_run_capture", new=_fake_run),
+            patch("tinyagentos.memory_store_guard.probe", new=AsyncMock(return_value=old)),
+            patch("tinyagentos.memory_store_guard.convert_vectors", new=AsyncMock(return_value=failed)),
+        ):
+            report = await _update_local_taosmd(req)
+
+        assert "error" in report
+        assert "conversion" in report["error"].lower()
+        assert calls == []
+

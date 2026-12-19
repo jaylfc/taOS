@@ -1218,6 +1218,17 @@ async def _update_local_taosmd(request: Request) -> dict:
         return {"error": f"taosmd_restart_cmd is not parseable shell syntax: {exc}"}
     if not restart_argv:
         return {"error": "taosmd_restart_cmd parses to an empty command"}
+    # Before pulling/restarting a newer taOSmd, refuse to start it against a
+    # store it cannot safely open. The probe/convert orchestration lives in
+    # memory_store_guard (taOSmd's own probe contract, never guess the format).
+    from tinyagentos import memory_store_guard
+
+    guard_error = await memory_store_guard.guard_taosmd_update(
+        getattr(request.app.state, "data_dir", None)
+    )
+    if guard_error is not None:
+        return guard_error
+
     rc, out = await _run_capture(["git", "pull", "--ff-only"], cwd=taosmd_dir)
     if rc != 0:
         return {"error": f"taOSmd git pull failed: {out.strip()[-1500:]}"}

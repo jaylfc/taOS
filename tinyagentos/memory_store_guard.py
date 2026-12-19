@@ -408,3 +408,34 @@ async def convert_vectors(data_dir: Path | str, *, timeout: float = CONVERT_TIME
             + "Do not delete any .db file."
         ).strip(),
     )
+
+
+async def guard_taosmd_update(data_dir: Path | str) -> dict[str, str] | None:
+    """Refuse a taOSmd update that would start a service unable to serve the store.
+
+    Probes the on-disk store with taOSmd's own contract. Returns ``None`` when the
+    update may proceed (store is current, or an old store converted cleanly); a
+    ``{"error": ...}`` dict when the update must be refused (a newer service that
+    cannot read the store, or a conversion that did not complete). ``data_dir`` is
+    the live data directory; a ``None``-ish value skips the guard (first install).
+    """
+    if data_dir is None:
+        return None
+    status = await probe(data_dir)
+    if not status.can_serve:
+        return {
+            "error": (
+                "taOSmd update refused before restart: "
+                f"{status.message}"
+            )
+        }
+    if status.state == "old" and status.convert_available:
+        outcome = await convert_vectors(data_dir)
+        if not outcome.ok:
+            return {
+                "error": (
+                    "taOSmd update refused because the memory store conversion "
+                    f"did not complete: {outcome.message}"
+                )
+            }
+    return None
