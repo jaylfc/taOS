@@ -1,0 +1,250 @@
+"""npm and remote Store installers. No network and no real npm."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from tinyagentos.installers.base import get_installer
+from tinyagentos.installers.npm_installer import (
+    NpmInstaller,
+    registry_packument_url,
+)
+from tinyagentos.installers.remote_installer import RemoteInstaller
+
+_TARBALL = b"pinned-tarball-bytes"
+_INTEGRITY = "sha512-" + base64.b64encode(hashlib.sha512(_TARBALL).digest()).decode("ascii")
+_PACKAGE = "@cloudflare/mcp-server-cloudflare"
+
+
+def _packument(version="1.2.3", integrity=_INTEGRITY, tarball=None):
+    if tarball is None:
+        tarball = "https://registry.npmjs.org/@cloudflare/mcp-server-cloudflare/-/mcp-server-cloudflare-1.2.3.tgz"
+    return {
+        "dist-tags": {"latest": version},
+        "versions": {
+            version: {"dist": {"tarball": tarball, "integrity": integrity}},
+        },
+    }
+
+
+def _installer(tmp_path: Path) -> NpmInstaller:
+    return NpmInstaller(apps_dir=tmp_path / "apps")
+
+
+@pytest.mark.asyncio
+async def test_get_installer_returns_npm_and_remote(tmp_path):
+    npm = get_installer("npm", apps_dir=tmp_path)
+    remote = get_installer("remote", apps_dir=tmp_path)
+    assert isinstance(npm, NpmInstaller)
+    assert isinstance(remote, RemoteInstaller)
+
+
+def test_registry_url_encodes_scope_slash():
+    assert registry_packument_url(_PACKAGE) == ("https://registry.npmjs.org/@cloudflare%2Fmcp-server-cloudflare")
+
+
+@pytest.mark.asyncio
+async def test_npm_rejects_ranges_without_calling_the_registry(tmp_path):
+    fetch = AsyncMock()
+    installer = _installer(tmp_path)
+    with patch("tinyagentos.installers.npm_installer.fetch_packument", fetch):
+        for version in ("^1.2.3", "~1.2.3", "latest", "*", "1.2"):
+            result = await installer.install("cloudflare-mcp", {"package": _PACKAGE, "version": version})
+            assert result["success"] is False
+            assert result["status_code"] == 400
+    fetch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_npm_pins_latest_and_confines_the_prefix(tmp_path):
+    installer = _installer(tmp_path)
+    runner = AsyncMock(return_value=(0, ""))
+
+    async def download(url, dest):
+        dest.write_bytes(_TARBALL)
+        return _TARBALL
+
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+        patch("tinyagentos.installers.npm_installer.run_cmd", runner),
+        patch("tinyagentos.installers.npm_installer.resolve_npm", return_value="/usr/bin/npm"),
+        patch("tinyagentos.installers.npm_installer.resolve_bwrap", return_value=None),
+    ):
+        result = await installer.install("cloudflare-mcp", {"package": _PACKAGE})
+    assert result["success"] is True
+    assert result["version"] == "1.2.3"
+    assert result["sandbox"] == "prefix"
+    app_dir = tmp_path / "apps" / "cloudflare-mcp"
+    cmd = runner.await_args.args[0]
+    assert cmd[0] == "/usr/bin/npm"
+    assert "--ignore-scripts" in cmd
+    assert "--prefix" in cmd
+    assert str(app_dir) in cmd
+    assert "-g" not in cmd
+    env = runner.await_args.kwargs["env"]
+    assert env["HOME"] == str(app_dir)
+    assert env["npm_config_prefix"] == str(app_dir)
+    assert env["npm_config_cache"] == str(app_dir / ".npm-cache")
+    assert env["npm_config_ignore_scripts"] == "true"
+    pin = json.loads((app_dir / "taos-npm-pin.json").read_text())
+    assert pin["version"] == "1.2.3"
+    assert pin["integrity"] == _INTEGRITY
+    assert pin["sandbox"] == "prefix"
+    assert result["mcp_config"]["cmd"][0] == "/usr/bin/npm"
+    assert "--offline" in result["mcp_config"]["cmd"]
+    assert "--ignore-scripts" in result["mcp_config"]["cmd"]
+    assert result["mcp_config"]["package"] == _PACKAGE
+    assert result["mcp_config"]["source"] == "store"
+
+
+@pytest.mark.asyncio
+async def test_npm_bwrap_binds_only_the_app_dir(tmp_path):
+    installer = _installer(tmp_path)
+    runner = AsyncMock(return_value=(0, ""))
+    app_dir = tmp_path / "apps" / "cloudflare-mcp"
+
+    async def download(url, dest):
+        dest.write_bytes(_TARBALL)
+        return _TARBALL
+
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+        patch("tinyagentos.installers.npm_installer.run_cmd", runner),
+        patch("tinyagentos.installers.npm_installer.resolve_npm", return_value="/usr/bin/npm"),
+        patch("tinyagentos.installers.npm_installer.resolve_bwrap", return_value="/usr/bin/bwrap"),
+    ):
+        result = await installer.install("cloudflare-mcp", {"package": _PACKAGE, "version": "1.2.3"})
+    assert result["success"] is True
+    assert result["sandbox"] == "bwrap"
+    cmd = runner.await_args.args[0]
+    assert cmd[0] == "/usr/bin/bwrap"
+    assert "--unshare-net" not in cmd
+    assert "--ignore-scripts" in cmd
+    binds = []
+    for index, arg in enumerate(cmd):
+        if arg == "--bind":
+            binds.append((cmd[index + 1], cmd[index + 2]))
+    assert binds == [(str(app_dir), str(app_dir))]
+
+
+@pytest.mark.asyncio
+async def test_npm_integrity_mismatch_does_not_run_npm(tmp_path):
+    installer = _installer(tmp_path)
+    runner = AsyncMock(return_value=(0, ""))
+
+    async def download(url, dest):
+        dest.write_bytes(b"not-the-pinned-bytes")
+        return b"not-the-pinned-bytes"
+
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+        patch("tinyagentos.installers.npm_installer.run_cmd", runner),
+        patch("tinyagentos.installers.npm_installer.resolve_npm", return_value="/usr/bin/npm"),
+        patch("tinyagentos.installers.npm_installer.resolve_bwrap", return_value=None),
+    ):
+        result = await installer.install("cloudflare-mcp", {"package": _PACKAGE})
+    assert result["success"] is False
+    assert result["status_code"] == 400
+    runner.assert_not_awaited()
+    assert not (tmp_path / "apps" / "cloudflare-mcp").exists()
+
+
+@pytest.mark.asyncio
+async def test_npm_manifest_integrity_must_match_the_registry(tmp_path):
+    installer = _installer(tmp_path)
+    download = AsyncMock()
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+    ):
+        result = await installer.install(
+            "cloudflare-mcp",
+            {"package": _PACKAGE, "integrity": "sha512-" + base64.b64encode(b"\x00" * 64).decode("ascii")},
+        )
+    assert result["success"] is False
+    download.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_npm_rejects_a_non_registry_tarball(tmp_path):
+    installer = _installer(tmp_path)
+    bad = _packument(tarball="https://evil.example/pkg.tgz")
+    download = AsyncMock()
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=bad)),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+    ):
+        result = await installer.install("cloudflare-mcp", {"package": _PACKAGE})
+    assert result["success"] is False
+    download.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_npm_uninstall_removes_only_the_app_dir(tmp_path):
+    apps = tmp_path / "apps"
+    app_dir = apps / "cloudflare-mcp"
+    app_dir.mkdir(parents=True)
+    (app_dir / "marker").write_text("x")
+    outside = tmp_path / "outside"
+    outside.write_text("keep")
+    installer = NpmInstaller(apps_dir=apps)
+    removed = await installer.uninstall("cloudflare-mcp")
+    refused = await installer.uninstall("../outside")
+    assert removed["success"] is True
+    assert not app_dir.exists()
+    assert outside.read_text() == "keep"
+    assert refused["success"] is False
+
+
+@pytest.mark.asyncio
+async def test_remote_registers_without_download_or_run(tmp_path):
+    runner = AsyncMock()
+    installer = RemoteInstaller(apps_dir=tmp_path / "apps")
+    with patch("tinyagentos.installers.base.run_cmd", runner):
+        result = await installer.install(
+            "hosted-mcp",
+            {
+                "url": "https://mcp.example.com/mcp",
+                "transport": "streamable-http",
+            },
+        )
+    assert result["success"] is True
+    assert result["transport"] == "streamable-http"
+    assert result["mcp_config"] == {
+        "source": "store",
+        "url": "https://mcp.example.com/mcp",
+        "transport": "streamable-http",
+    }
+    runner.assert_not_awaited()
+    assert not (tmp_path / "apps").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://mcp.example.com/mcp",
+        "https://user:pass@mcp.example.com/mcp",
+        "https://127.0.0.1/mcp",
+        "https://10.1.2.3/mcp",
+        "https://169.254.169.254/latest",
+        "https://[::1]/mcp",
+        "https://[::ffff:127.0.0.1]/mcp",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "",
+    ],
+)
+async def test_remote_rejects_unsafe_urls(url):
+    result = await RemoteInstaller().install("hosted-mcp", {"url": url})
+    assert result["success"] is False
+    assert result["status_code"] == 400

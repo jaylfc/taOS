@@ -4,13 +4,22 @@ import asyncio
 from abc import ABC, abstractmethod
 
 
-async def run_cmd(cmd: list[str], cwd: str | None = None, timeout: int = 300) -> tuple[int, str]:
-    """Run a command asynchronously, return (returncode, output)."""
+async def run_cmd(
+    cmd: list[str],
+    cwd: str | None = None,
+    timeout: int = 300,
+    env: dict[str, str] | None = None,
+) -> tuple[int, str]:
+    """Run a command asynchronously, return (returncode, output).
+
+    ``env`` None inherits the current environment. A mapping replaces it.
+    """
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
         cwd=cwd,
+        env=env,
     )
     stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     return proc.returncode, stdout.decode() if stdout else ""
@@ -64,5 +73,11 @@ def get_installer(method: str, **kwargs) -> AppInstaller:
     elif method in ("huggingface", "hf-multi"):
         from tinyagentos.installers.hf_multi_installer import HFMultiInstaller
         return HFMultiInstaller(**kwargs)
+    elif method == "npm":
+        from tinyagentos.installers.npm_installer import NpmInstaller
+        return NpmInstaller(**kwargs)
+    elif method == "remote":
+        from tinyagentos.installers.remote_installer import RemoteInstaller
+        return RemoteInstaller(**kwargs)
     else:
         raise ValueError(f"Unknown install method: '{method}'")
