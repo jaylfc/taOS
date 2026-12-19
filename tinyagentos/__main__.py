@@ -6,8 +6,19 @@ when they are unset (preserves the existing console-script behaviour).
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
+
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from tinyagentos.app import PROJECT_DIR, create_app, load_config
 from tinyagentos.device_scopes import device_tls_port
@@ -17,6 +28,132 @@ from tinyagentos.logging_config import configure_logging
 # Long-lived SSE streams + cluster heartbeats would otherwise keep uvicorn
 # waiting indefinitely, hanging the full 45s systemd stop timeout each restart.
 GRACEFUL_SHUTDOWN_SECS = 5
+
+# The uvicorn Server currently serving (set in ``main``), so a controller
+# handover triggered from a route handler can stop accepting and drain
+# in-flight connections on the same event loop.
+_UVICORN_SERVER = None
+
+
+def _listen_socket(host: str, port: int) -> socket.socket:
+    """Bound, listening socket for the controller.
+
+    Uses an inherited file descriptor (systemd ``LISTEN_FD`` socket
+    activation, or the manual ``TAOS_LISTEN_FD`` used by start-first
+    handover) when one is present -- a supervisor already holds the port, so
+    we accept on it instead of rebinding.  Otherwise create a fresh socket
+    with ``SO_REUSEPORT`` so a successor controller can bind the same port
+    alongside us during a start-first handover, keeping the port always
+    bound and never refusing a connection.
+    """
+    listen_fd = os.environ.get("LISTEN_FD") or os.environ.get("TAOS_LISTEN_FD")
+    if listen_fd is not None:
+        fd = int(listen_fd)
+        if os.environ.get("LISTEN_FD") is not None:
+            # systemd socket activation passes the inherited fds starting at fd
+            # 3; LISTEN_FD is the 0-based offset (LISTEN_FDS>=1 guarantees one).
+            if int(os.environ.get("LISTEN_FDS", "1")) >= 1:
+                fd = 3 + fd
+        sock = socket.fromfd(fd, socket.AF_INET, socket.SOCK_STREAM)
+        sock.set_inheritable(True)
+        return sock
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    except OSError:
+        # SO_REUSEPORT is unavailable on this platform: single instance only.
+        pass
+    sock.bind((host, port))
+    sock.listen(128)
+    sock.set_inheritable(True)
+    return sock
+
+
+def _open_connections(server) -> int:
+    total = 0
+    for srv in getattr(server, "servers", ()) or ():
+        total += len(getattr(srv, "connections", ()) or ())
+    return total
+
+
+async def _do_handover(app) -> None:
+    """Start-first controller handover.
+
+    Spawns a successor controller on the same port (inherited listening
+    socket), waits for it to answer ``/api/health``, then stops accepting on
+    this controller, drains in-flight connections and exits so the successor
+    owns the port and no connection is ever refused.
+    """
+    port = int(getattr(app.state, "main_port", 0) or int(os.environ.get("TAOS_PORT", "6969")))
+    log = logging.getLogger(__name__)
+    import httpx
+
+    app.state._draining = True
+
+    # Hand the listening socket to a successor so the port stays bound for the
+    # whole handover.  The successor inherits the same listening file
+    # descriptor (pass_fds) and accepts on it alongside us; no rebind, so the
+    # port never goes unbound and no connection is ever refused.
+    server = _UVICORN_SERVER
+    if server is None or not server.servers:
+        log.error("handover: no uvicorn server socket to hand over")
+        app.state._draining = False
+        return
+    listen_fd = server.servers[0].sockets[0].fileno()
+
+    env = dict(os.environ)
+    env["TAOS_LISTEN_FD"] = str(listen_fd)
+    env["TAOS_PORT"] = str(port)
+    _child_log = tempfile.NamedTemporaryFile(prefix="handover-child-", suffix=".log", delete=False)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "tinyagentos"],
+        env=env,
+        pass_fds=[listen_fd],
+        stdout=_child_log,
+        stderr=_child_log,
+    )
+    _child_log.close()
+    try:
+        pid_file = Path(tempfile.gettempdir()) / f"taos-handover-successor-{port}-{os.getpid()}-{proc.pid}.pid"
+        pid_file.write_text(str(proc.pid))
+    except OSError:
+        pass
+
+    base = f"http://127.0.0.1:{port}"
+    healthy = False
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        # A fresh client per poll so the kernel can route each new connection
+        # to either the draining predecessor or the healthy successor; a pooled
+        # client would pin every poll to whichever process accepted first.
+        if proc.poll() is not None:
+            break
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(base + "/api/health", timeout=1.0)
+            if resp.status_code == 200:
+                healthy = True
+                break
+        except (httpx.ConnectError, httpx.TimeoutException):
+            pass
+        await asyncio.sleep(0.05)
+
+    if not healthy:
+        log.error("handover: successor did not become healthy on port %s", port)
+        app.state._draining = False
+        proc.terminate()
+        return
+
+    # Hand the port to the successor: stop accepting, let in-flight requests
+    # finish, then exit.
+    server = _UVICORN_SERVER
+    if server is not None:
+        server.should_exit = True
+        deadline = time.time() + 10
+        while time.time() < deadline and _open_connections(server):
+            await asyncio.sleep(0.1)
+    os._exit(0)
 
 
 def main() -> None:
@@ -50,11 +187,31 @@ def main() -> None:
 
     app = create_app(data_dir=data_dir)
 
+    # Drain middleware: while a start-first handover is in progress this
+    # controller returns 503 for new requests so the successor owns the port;
+    # in-flight requests keep running to completion. Added outermost so it runs
+    # before routing on every request.
+    class _DrainMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if getattr(request.app.state, "_draining", False):
+                return JSONResponse({"detail": "draining"}, status_code=503)
+            return await call_next(request)
+
+    app.add_middleware(_DrainMiddleware)
+    app.state._draining = False
+
+    async def _handover_route(request: Request):
+        asyncio.create_task(_do_handover(request.app))
+        return {"status": "handing over"}
+
+    app.add_api_route("/api/system/handover", _handover_route, methods=["POST"])
+
     # Record the main origin port so the browser proxy can build a
     # frame-ancestors CSP that lets the shell (main port) embed the
     # proxy origin (proxy port). See proxy._shell_origin.
     if hasattr(app, "state"):
         app.state.main_port = port
+        app.state._http_host = host
 
     import logging
     _log = logging.getLogger(__name__)
@@ -85,8 +242,21 @@ def main() -> None:
         config, taken={port, proxy_port, tls_port, gateway_port})
     if hasattr(app, "state"):
         app.state.main_port = port
+        app.state._http_host = host
         app.state.agent_controller_port = agent_ctl_port
         app.state.agent_controller_listener_identity = secrets.token_urlsafe(24)
+
+    # A successor controller handed the listening socket by its predecessor
+    # (systemd LISTEN_FD socket activation or the manual TAOS_LISTEN_FD used by
+    # start-first handover) must not rebind the sidecar origins the predecessor
+    # still holds (browser proxy, LLM gateway, TLS device, agent controller).
+    # Serve only the main origin on the inherited socket so the port stays
+    # bound for the whole handover without a sidecar bind conflict.
+    if os.environ.get("LISTEN_FD") or os.environ.get("TAOS_LISTEN_FD"):
+        proxy_port = 0
+        gateway_port = 0
+        tls_port = 0
+        agent_ctl_port = 0
 
     if not proxy_port or proxy_port == port:
         # Single-port fallback: the browser proxy stays on the main origin
@@ -100,16 +270,19 @@ def main() -> None:
 
         configure_logging()
 
-        # backlog=128 -- see issue #323. Keeps the kernel accept queue from
-        # silently growing into the thousands if the event loop ever wedges.
-        # timeout_graceful_shutdown -- without it uvicorn waits indefinitely for
-        # long-lived connections (SSE streams, cluster heartbeats) to close on
-        # SIGTERM, so a restart hung the full 45s systemd stop timeout. Bound it
-        # so the lifespan shutdown actually runs and the process exits fast.
         if not _gateway_listener_wanted(gateway_port) and not tls_port and not agent_ctl_port:
-            uvicorn.run(
+            import uvicorn
+
+            listen_sock = _listen_socket(host, port)
+            config = uvicorn.Config(
                 app, host=host, port=port, backlog=128, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECS
             )
+            server = uvicorn.Server(config)
+            globals()["_UVICORN_SERVER"] = server
+            try:
+                asyncio.run(server.serve(sockets=[listen_sock]))
+            finally:
+                globals()["_UVICORN_SERVER"] = None
             return
         _serve_dual_port(app, host=host, port=port, proxy_port=0,
                          gateway_port=gateway_port if _gateway_listener_wanted(gateway_port) else 0,
@@ -197,6 +370,14 @@ def _serve_dual_port(app, *, host: str, port: int, proxy_port: int, gateway_port
 
     _log = logging.getLogger(__name__)
 
+    # Socket handover: inherit the main listening socket (systemd LISTEN_FD or
+    # TAOS_LISTEN_FD set by a predecessor) instead of rebinding the port, so a
+    # successor can accept on the same port without the port ever going unbound.
+    _main_listen_sock = None
+    _main_listen_fd = os.environ.get("LISTEN_FD") or os.environ.get("TAOS_LISTEN_FD")
+    if _main_listen_fd is not None:
+        _main_listen_sock = socket.fromfd(int(_main_listen_fd), socket.AF_INET, socket.SOCK_STREAM)
+
     # timeout_graceful_shutdown: bound the wait for open connections on SIGTERM
     # (see the single-port path above) so neither server hangs the 45s stop.
     main_config = uvicorn.Config(
@@ -274,7 +455,13 @@ def _serve_dual_port(app, *, host: str, port: int, proxy_port: int, gateway_port
         agent_ctl_server.sidecar_name = "agent controller"
         sidecars += (agent_ctl_server,)
 
-    started = asyncio.run(_serve_until_first_exit(main_server, proxy_server, sidecars=sidecars, tls_server=tls_server))
+    # Expose the main server so a start-first handover triggered from a route
+    # handler can stop accepting and drain in-flight connections on the same
+    # event loop, and hand the listening socket to the successor.
+    globals()["_UVICORN_SERVER"] = main_server
+    started = asyncio.run(_serve_until_first_exit(main_server, proxy_server, sidecars=sidecars,
+                                                  tls_server=tls_server,
+                                                  main_sockets=[_main_listen_sock] if _main_listen_sock else None))
     if not started:
         _log.error(
             "Main server failed to start on %s:%d -- check lifespan errors above",
@@ -305,7 +492,8 @@ async def _serve_sidecar(server, *, name: str) -> None:
         )
 
 
-async def _serve_until_first_exit(main_server, proxy_server=None, *, sidecars=(), tls_server=None) -> bool:
+async def _serve_until_first_exit(main_server, proxy_server=None, *, sidecars=(), tls_server=None,
+                                  main_sockets=None) -> bool:
     """Drive both servers; on shutdown signal exit BOTH gracefully.
 
     ``proxy_server`` may be None (single-port mode). ``sidecars`` are served
@@ -344,7 +532,8 @@ async def _serve_until_first_exit(main_server, proxy_server=None, *, sidecars=()
             # Windows / non-main-thread: fall back to default behaviour.
             pass
 
-    tasks = [(asyncio.create_task(s.serve()), s) for s in essential]
+    tasks = [(asyncio.create_task(s.serve(sockets=main_sockets if s is main_server else None)), s)
+             for s in essential]
     tls_task = None
     if tls_server is not None:
         tls_task = (asyncio.create_task(_serve_sidecar(tls_server, name="TLS device")), tls_server)

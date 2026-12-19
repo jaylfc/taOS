@@ -337,6 +337,8 @@ cat > /etc/systemd/system/tinyagentos.service << EOF
 [Unit]
 Description=TinyAgentOS Web GUI
 After=network.target
+Requires=tinyagentos.socket
+After=tinyagentos.socket
 
 [Service]
 Type=simple
@@ -353,7 +355,9 @@ Environment=TAOS_DATA_DIR=$DATA_DIR
 WantedBy=multi-user.target
 EOF
 
+cp "$INSTALL_DIR/systemd/tinyagentos.socket" /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable --now tinyagentos.socket
 systemctl enable tinyagentos
 
 # Detect if rkllama is available (Rockchip NPU)

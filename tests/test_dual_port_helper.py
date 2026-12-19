@@ -14,7 +14,7 @@ class _StubServer:
         self._raise = raise_on_serve
         self._cancelled = False
 
-    async def serve(self) -> None:
+    async def serve(self, sockets=None) -> None:
         await asyncio.sleep(0)  # yield once to let the other task run
         if self._raise is not None:
             raise self._raise
@@ -27,7 +27,7 @@ class _HangingServer:
         self.started = started
         self._task: asyncio.Task | None = None
 
-    async def serve(self) -> None:
+    async def serve(self, sockets=None) -> None:
         try:
             await asyncio.sleep(3600)
         except asyncio.CancelledError:
@@ -100,7 +100,7 @@ class _ExitableServer:
         self.started = True
         self.should_exit = False
 
-    async def serve(self) -> None:
+    async def serve(self, sockets=None) -> None:
         while not self.should_exit:
             await asyncio.sleep(0.01)
 
