@@ -34,18 +34,18 @@ def register(subparsers) -> None:
     verbs.add_parser("workers", help="List cluster workers").set_defaults(func=_workers)
 
     for verb, fn, helptext in (
-        ("remove", _remove, "Unregister a worker (admin)"),
-        ("revoke", _revoke, "Revoke a worker's signing key (admin)"),
-        ("block", _block, "Revoke and block a worker (admin)"),
-        ("unblock", _unblock, "Unblock a worker (admin)"),
-        ("cancel-drain", _cancel_drain, "Cancel a worker drain (admin)"),
+        ("remove", _remove, "Unregister a worker (admin; requires signed-in person in Cluster app)"),
+        ("revoke", _revoke, "Revoke a worker's signing key (admin; requires signed-in person in Cluster app)"),
+        ("block", _block, "Revoke and block a worker (admin; requires signed-in person in Cluster app)"),
+        ("unblock", _unblock, "Unblock a worker (admin; requires signed-in person in Cluster app)"),
+        ("cancel-drain", _cancel_drain, "Cancel a worker drain (admin; requires signed-in person in Cluster app)"),
         ("update-worker", _update_worker, "Update one worker (admin)"),
     ):
         vp = verbs.add_parser(verb, help=helptext)
         vp.add_argument("name", help="Worker name")
         vp.set_defaults(func=fn)
 
-    dp = verbs.add_parser("drain", help="Drain a worker (admin)")
+    dp = verbs.add_parser("drain", help="Drain a worker (admin; requires signed-in person in Cluster app)")
     dp.add_argument("name", help="Worker name")
     dp.add_argument("--force", action="store_true",
                     help="Force-release leases instead of draining gracefully")
@@ -203,34 +203,57 @@ def _workers(args, client):
 
 
 def _remove(args, client):
-    try:
-        return client.delete(f"/api/cluster/workers/{_q(args.name)}")
-    except ApiError as exc:
-        if exc.status == 403:
-            print("Removing a worker needs a signed-in admin: use the Cluster app, or sign in with taosctl login")
-            raise SystemExit(1)
-        raise
+    import sys
+    print(
+        "Removing a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
 
 
 def _revoke(args, client):
-    return client.post(f"/api/cluster/workers/{_q(args.name)}/revoke")
+    import sys
+    print(
+        "Revoking a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
 
 
 def _block(args, client):
-    return client.post(f"/api/cluster/workers/{_q(args.name)}/block")
+    import sys
+    print(
+        "Blocking a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
 
 
 def _unblock(args, client):
-    return client.post(f"/api/cluster/workers/{_q(args.name)}/unblock")
+    import sys
+    print(
+        "Unblocking a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
 
 
 def _drain(args, client):
-    return client.post(f"/api/cluster/workers/{_q(args.name)}/drain",
-                       body={"graceful": not args.force})
+    import sys
+    print(
+        "Draining a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
 
 
 def _cancel_drain(args, client):
-    return client.post(f"/api/cluster/workers/{_q(args.name)}/cancel-drain")
+    import sys
+    print(
+        "Cancelling a worker drain needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
 
 
 def _update_worker(args, client):
