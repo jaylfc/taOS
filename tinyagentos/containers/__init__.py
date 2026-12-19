@@ -15,6 +15,7 @@ import time
 SNAPSHOT_TIMEOUT_S = 1800
 
 from .backend import ContainerInfo, _parse_memory, detect_runtime, get_backend, set_backend
+from .bind_mounts import apply_mounts
 from .docker import DockerBackend
 from .lxc import LXCBackend
 from .native import NativeBackend as NativeBackend
@@ -321,7 +322,7 @@ async def create_container(
     image: str = "images:debian/bookworm",
     memory_limit: str | None = None,
     cpu_limit: int | None = None,
-    mounts: list[tuple[str, str]] | None = None,
+    mounts: list[tuple[str, str] | tuple[str, str, bool]] | None = None,
     env: dict[str, str] | None = None,
     host_uid: int | None = None,
     root_size_gib: int | None = None,
@@ -438,14 +439,9 @@ async def create_container(
     if remote and mounts:
         logger.info("create_container: skipping %d bind mount(s) for remote %s", len(mounts), remote)
     elif not remote:
-        for idx, (host_path, container_path) in enumerate(mounts or []):
-            device_name = f"taos-mount-{idx}"
-            mcode, mout = await _run([
-                "incus", "config", "device", "add", target, device_name, "disk",
-                f"source={host_path}", f"path={container_path}",
-            ])
-            if mcode != 0:
-                logger.error(f"incus mount {host_path}->{container_path} failed: {mout}")
+        mount_error = await apply_mounts(target, mounts, host_uid, _run)
+        if mount_error is not None:
+            return mount_error
     for key, value in (env or {}).items():
         ecode, eout = await _run([
             "incus", "config", "set", target, f"environment.{key}={value}",

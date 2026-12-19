@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 import yaml
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from httpx import AsyncClient, ASGITransport
 
 from tinyagentos.installers.lxc_installer import LXCInstaller
@@ -108,6 +108,9 @@ class TestLXCInstallerHappyPath:
             image="images:debian/bookworm",
             memory_limit="512MiB",
             cpu_limit=1,
+            mounts=[],
+            host_mounts=None,
+            host_uid=None,
             devices=[],
         )
 

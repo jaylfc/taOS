@@ -96,7 +96,7 @@ class AppleContainerBackend(ContainerBackend):
         image: str = "docker.io/library/debian:bookworm",
         memory_limit: str | None = None,
         cpu_limit: int | None = None,
-        mounts: list[tuple[str, str]] | None = None,
+        mounts: list[tuple[str, str] | dict] | None = None,
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
@@ -118,8 +118,16 @@ class AppleContainerBackend(ContainerBackend):
             argv += ["--memory", ml]
         if cpu_limit:
             argv += ["--cpus", str(cpu_limit)]
-        for host_path, guest_path in mounts or []:
-            argv += ["-v", f"{host_path}:{guest_path}"]
+        for mount in mounts or []:
+            if isinstance(mount, dict):
+                host_path = mount.get("source", mount.get("host_path", ""))
+                guest_path = mount.get("path", mount.get("container_path", ""))
+                readonly = bool(mount.get("readonly", False))
+            else:
+                host_path, guest_path = mount
+                readonly = False
+            spec = f"{host_path}:{guest_path}:ro" if readonly else f"{host_path}:{guest_path}"
+            argv += ["-v", spec]
         for key, value in (env or {}).items():
             argv += ["-e", f"{key}={value}"]
         argv.append(image)
