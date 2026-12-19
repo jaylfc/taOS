@@ -52,8 +52,32 @@ def _reserve_free_port() -> socket.socket:
 def _is_litellm_argv(argv) -> bool:
     if isinstance(argv, (str, bytes)):
         argv = [argv]
-    text = " ".join(str(a) for a in (argv or []))
+    parts = [str(a) for a in (argv or [])]
+    # The litellm cleanup's own distribution probe is NOT a LiteLLM launch: it
+    # runs ``<python> -c "...m.distribution('litellm')..."`` to check whether the
+    # dead litellm / litellm-proxy-extras package is still installed, so it can
+    # gate its uninstall. It never starts the proxy. Exclude that shape (a -c
+    # whose code only probes distribution metadata) so the matcher flags real
+    # launches, not the removal mechanism's probe.
+    if len(parts) >= 3 and parts[1] == "-c" and _is_dist_probe_code(parts[2]):
+        return False
+    text = " ".join(parts)
     return "litellm" in text or "[proxy]" in text or "--extra proxy" in text
+
+
+def _is_dist_probe_code(code: str) -> bool:
+    """True for the cleanup's ``importlib.metadata.distribution(<name>)`` probe.
+
+    Matches the exact shape ``_dist_present`` emits (an importlib.metadata
+    distribution lookup and nothing that executes a module), so a genuine
+    ``python -c "import litellm; ..."`` or any other -c still counts.
+    """
+    if "importlib.metadata" not in code or "distribution(" not in code:
+        return False
+    # No LiteLLM module is imported or run by the probe; if the code imports or
+    # executes anything beyond the metadata lookup, it is not this probe.
+    forbidden = ("import litellm", "from litellm", "import litellm_", "exec(", "eval(")
+    return not any(tok in code for tok in forbidden)
 
 
 # ---------------------------------------------------------------------------

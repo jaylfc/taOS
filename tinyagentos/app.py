@@ -810,6 +810,32 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 logger.info("memory shelf grants added for %d existing agent(s)", _added)
         except Exception as exc:
             logger.error("memory shelf grant backfill failed (%s)", type(exc).__name__)
+        # LiteLLM leftovers (tsk-kg4q7l): an install that upgraded from before
+        # #3313 keeps the litellm / litellm-proxy-extras packages in the venv,
+        # data/litellm/, and the litellm_port config key.  Jay ruled these are
+        # cleaned through the update/install path, not by hand; an update
+        # restarts the controller, so this startup hook is that path.  Runs on
+        # EVERY start, idempotent, never fatal.  The venv is the install's own
+        # (.venv, then venv, the updater's discovery order); data_dir holds the
+        # config and data/litellm/.
+        try:
+            from tinyagentos.litellm_cleanup import remove_litellm_leftovers
+
+            _venv_python = next(
+                (p for p in (
+                    PROJECT_DIR / ".venv" / "bin" / "python",
+                    PROJECT_DIR / "venv" / "bin" / "python",
+                ) if p.exists()),
+                None,
+            )
+            remove_litellm_leftovers(data_dir, _venv_python)
+            # The migration dropped the key from disk; drop it from the
+            # in-memory config too, or a later save_config in this process
+            # (e.g. a settings save) would write it back until the next boot.
+            if isinstance(getattr(config, "server", None), dict):
+                config.server.pop("litellm_port", None)
+        except Exception as exc:
+            logger.error("litellm leftover cleanup failed (%s)", type(exc).__name__)
         await _store_registry.init_all([
             user_shares_store, sharing_grants_store, auth_broker_store,
             app_grants_store, license_acceptances_store, gpu_placement_store, gpu_queue_store,
