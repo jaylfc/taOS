@@ -30,6 +30,7 @@ async def test_enqueue_passes_through_force_respond_and_context():
 async def test_handle_reply_sets_hops_on_persisted_reply_metadata():
     store = MagicMock()
     store.get_message = AsyncMock(return_value={"channel_id": "c1"})
+    store.get_message_by_openclaw_msg_id = AsyncMock(return_value=None)
     store.send_message = AsyncMock(return_value={
         "id": "r1", "channel_id": "c1", "author_id": "tom",
         "author_type": "agent", "content": "yo", "created_at": 1.0,
