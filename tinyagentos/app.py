@@ -392,6 +392,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     cluster_pairing_store = ClusterPairingStore(data_dir / "cluster_pairing.db")
     from tinyagentos.cluster.capability_map import CapabilityMap
     capability_map_store = CapabilityMap(data_dir / "capability_map.db")
+    # Cluster redundancy policy and backup targets
+    from tinyagentos.cluster_redundancy_store import ClusterRedundancyStore
+    cluster_redundancy_store = ClusterRedundancyStore(data_dir / "cluster_redundancy.db")
     # taOS #640: worker registry persistence + generation counter
     from tinyagentos.cluster.worker_registry_store import WorkerRegistryStore
     worker_registry_store = WorkerRegistryStore(data_dir / "cluster_workers.db")
@@ -813,7 +816,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await _store_registry.init_all([
             user_shares_store, sharing_grants_store, auth_broker_store,
             app_grants_store, license_acceptances_store, gpu_placement_store, gpu_queue_store,
-            agent_model_key_store, cluster_pairing_store,
+            agent_model_key_store, cluster_pairing_store, cluster_redundancy_store,
             worker_registry_store, capability_map_store, metrics_store,
             notif_store, notif_push_store, secrets_store, sso_store,
         ])
@@ -828,6 +831,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # device_link_store is NOT a BaseStore (DecisionLinkMixin only); its
         # init stays explicit and failure-tolerant so a bad device-link db
         # disables device-link for this boot instead of the whole app.
+        app.state.cluster_redundancy_store = cluster_redundancy_store
         try:
             await device_link_store.init()
         except Exception:
@@ -2119,6 +2123,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await auth_requests_store.close()
         await password_reset_store.close()
         await cluster_pairing_store.close()
+        await cluster_redundancy_store.close()
         await agent_registry_store.close()
         await github_identities_store.close()
         await github_app_installations.close()
