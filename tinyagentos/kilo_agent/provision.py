@@ -42,7 +42,13 @@ async def _push_identity_modules(container: str, push: PushFn, run: RunFn) -> No
 
 
 async def provision_kilo_agent(
-    container: str, key: str | None, *, push: PushFn, run: RunFn
+    container: str,
+    key: str | None,
+    *,
+    push: PushFn,
+    run: RunFn,
+    owner_name: str,
+    owner_email: str,
 ) -> list[str]:
     """Write the key file, install the git guard and the identity gate modules.
 
@@ -55,7 +61,7 @@ async def provision_kilo_agent(
         steps.append("kilo_env")
     else:
         logger.info("Deploy %s: no KILO_API_KEY secret; sign in with `kilo auth login`", container)
-    await install_git_guard(container, push=push, run=run)
+    await install_git_guard(container, push=push, run=run, owner_name=owner_name, owner_email=owner_email)
     steps.append("git_guard")
     await _push_identity_modules(container, push, run)
     steps.append("kilo_identity")
