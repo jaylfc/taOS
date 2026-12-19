@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Bot, Box, ScrollText, X, Wrench, MessageSquare, Archive, Terminal, ExternalLink, Stethoscope, Play, Zap } from "lucide-react";
+import { Bot, Box, ScrollText, X, Wrench, MessageSquare, Archive, Terminal, ExternalLink, Stethoscope, Play, Zap, ShieldCheck } from "lucide-react";
 import { AgentSkillsPanel } from "../AgentSkillsPanel";
 import { AgentMessagesPanel } from "../AgentMessagesPanel";
 import { AgentTracesPanel } from "./AgentTracesPanel";
 import { PersonaTab } from "@/components/agent-settings/PersonaTab";
 import { MemoryTab } from "@/components/agent-settings/MemoryTab";
 import { FrameworkTab } from "@/components/agent-settings/FrameworkTab";
+import { PermissionsTab } from "@/components/agent-settings/PermissionsTab";
 import { resolveAgentEmoji } from "@/lib/agent-emoji";
 import {
   Button,
@@ -29,7 +30,7 @@ const SHORTCUT_ICON: Record<ShortcutIcon, React.ComponentType<{ size?: number }>
 /*  AgentDetailPanel (Logs + Skills tabs)                              */
 /* ------------------------------------------------------------------ */
 
-export type DetailTab = "logs" | "traces" | "persona" | "memory" | "framework" | "skills" | "messages" | "shortcuts";
+export type DetailTab = "logs" | "traces" | "persona" | "memory" | "framework" | "permissions" | "skills" | "messages" | "shortcuts";
 
 export function AgentDetailPanel({
   agent,
@@ -146,6 +147,10 @@ export function AgentDetailPanel({
               <Box size={13} className="mr-1.5" />
               Framework
             </TabsTrigger>
+            <TabsTrigger value="permissions">
+              <ShieldCheck size={13} className="mr-1.5" />
+              Permissions
+            </TabsTrigger>
             <TabsTrigger value="skills">
               <Wrench size={13} className="mr-1.5" />
               Skills
@@ -190,6 +195,9 @@ export function AgentDetailPanel({
         </TabsContent>
         <TabsContent value="framework" className="h-full mt-0">
           <FrameworkTab agent={agent} onUpdated={onAgentUpdated} />
+        </TabsContent>
+        <TabsContent value="permissions" className="h-full mt-0">
+          <PermissionsTab agent={agent} onUpdated={onAgentUpdated} />
         </TabsContent>
         <TabsContent value="skills" className="h-full mt-0">
           <AgentSkillsPanel
