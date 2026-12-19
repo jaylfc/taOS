@@ -16,6 +16,7 @@ from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from tinyagentos.agent_registry_store import agent_slug_or_fallback
+from tinyagentos.agent_request_locks import approve_lock, assignment_lock
 from tinyagentos.agent_request_duration import (
     _expires_at_from_duration,
     _human_duration,
@@ -234,117 +235,124 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
     display = _display_of(holder, record.get("identity_claim") or "")
     expires_at = _expires_at_from_duration(record.get("duration_secs"))
     renew = bool(body.renew)
-    approval_started_ts = datetime.now(timezone.utc).isoformat()
+    async with assignment_lock(request, canonical_id):
+        approval_started_ts = datetime.now(timezone.utc).isoformat()
 
-    # Snapshot the grants/membership before write so a failure or lost decision
-    # race can be rolled back without touching grants written by another admin.
-    grants_store = getattr(request.app.state, "agent_grants", None)
-    prior_grants: set[tuple[str, Optional[str]]] = set()
-    prior_grant_expiry: dict[tuple[str, Optional[str]], Optional[str]] = {}
-    prior_grant_tier: dict[tuple[str, Optional[str]], str] = {}
-    prior_grants_known = False
-    if grants_store is not None:
-        _snapshot = await grants_store.list_grants(canonical_id)
-        prior_grants = {(g["scope"], g.get("project_id")) for g in _snapshot}
-        prior_grant_expiry = {
-            (g["scope"], g.get("project_id")): g.get("expires_at") for g in _snapshot
-        }
-        prior_grant_tier = {
-            (g["scope"], g.get("project_id")): g.get("tier") or "once"
-            for g in _snapshot
-        }
-        prior_grants_known = True
+        # Snapshot the grants/membership before write so a failure or lost decision
+        # race can be rolled back without touching grants written by another admin.
+        grants_store = getattr(request.app.state, "agent_grants", None)
+        prior_grants: set[tuple[str, Optional[str]]] = set()
+        prior_grant_expiry: dict[tuple[str, Optional[str]], Optional[str]] = {}
+        prior_grant_tier: dict[tuple[str, Optional[str]], str] = {}
+        prior_grants_known = False
+        if grants_store is not None:
+            _snapshot = await grants_store.list_grants(canonical_id)
+            prior_grants = {(g["scope"], g.get("project_id")) for g in _snapshot}
+            prior_grant_expiry = {
+                (g["scope"], g.get("project_id")): g.get("expires_at") for g in _snapshot
+            }
+            prior_grant_tier = {
+                (g["scope"], g.get("project_id")): g.get("tier") or "once"
+                for g in _snapshot
+            }
+            prior_grants_known = True
 
-    added_member = False
-    if pstore is not None and (set(granted) & _PROJECT_SCOPES):
-        try:
-            added_member = await pstore.get_member(project_id, canonical_id) is None
-        except Exception:
-            added_member = False
+        added_member = False
+        if pstore is not None and (set(granted) & _PROJECT_SCOPES):
+            try:
+                added_member = await pstore.get_member(project_id, canonical_id) is None
+            except Exception:
+                added_member = False
 
-    async def _undo_writes() -> None:
-        await _undo_lost_approval(
-            request,
-            record_id=request_id,
-            canonical_id=canonical_id,
-            created_here=False,
-            granted_scopes=granted,
-            binding_project=project_id,
-            prior_grants=prior_grants,
-            prior_grants_known=prior_grants_known,
-            prior_grant_expiry=prior_grant_expiry,
-            prior_grant_tier=prior_grant_tier,
-            renew=renew,
-            added_member=added_member,
-            prior_lead=None,
-            lead_overwritten=False,
-            revert_identity=False,
-            approval_started_ts=approval_started_ts,
-        )
-
-    async def _rollback() -> None:
-        try:
-            await _undo_writes()
-        except Exception:
-            logger.warning(
-                "use-existing: rollback after failed assignment failed for %s",
-                request_id,
-                exc_info=True,
+        async def _undo_writes() -> None:
+            await _undo_lost_approval(
+                request,
+                record_id=request_id,
+                canonical_id=canonical_id,
+                created_here=False,
+                granted_scopes=granted,
+                binding_project=project_id,
+                prior_grants=prior_grants,
+                prior_grants_known=prior_grants_known,
+                prior_grant_expiry=prior_grant_expiry,
+                prior_grant_tier=prior_grant_tier,
+                renew=renew,
+                added_member=added_member,
+                prior_lead=None,
+                lead_overwritten=False,
+                revert_identity=False,
+                approval_started_ts=approval_started_ts,
             )
 
-    try:
-        await add_agent_to_project(
-            request,
-            canonical_id=canonical_id,
-            project_id=project_id,
-            granted_scopes=granted,
-            decided_by=user.user_id,
-            reconcile=False,
-            expires_at=expires_at,
-            renew=renew,
-        )
-    except asyncio.CancelledError:
-        await _await_cleanup(_rollback())
-        raise
-    except Exception:
-        # Leave the request pending so the operator can retry (e.g. with
-        # renew=true, or after fixing the project/grant state). Undo any grants
-        # or membership this call partially wrote before re-raising.
-        await _rollback()
-        raise
+        async def _rollback() -> None:
+            try:
+                await _undo_writes()
+            except Exception:
+                logger.warning(
+                    "use-existing: rollback after failed assignment failed for %s",
+                    request_id,
+                    exc_info=True,
+                )
 
-    try:
-        decided = await store.set_decision(
-            request_id,
-            "refused",
-            decided_by=user.user_id,
-            granted_scopes=granted,
-        )
-    except asyncio.CancelledError:
-        await _await_cleanup(_rollback())
-        raise
-    except Exception:
-        await _rollback()
-        raise
-    if decided is None:
-        await _rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="request was decided concurrently; check current status",
-        )
+        try:
+            await add_agent_to_project(
+                request,
+                canonical_id=canonical_id,
+                project_id=project_id,
+                granted_scopes=granted,
+                decided_by=user.user_id,
+                reconcile=False,
+                expires_at=expires_at,
+                renew=renew,
+            )
+            if set(granted) & _PROJECT_SCOPES and pstore is not None:
+                if await pstore.get_member(project_id, canonical_id) is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="project membership was not created; request left pending for retry",
+                    )
+        except asyncio.CancelledError:
+            await _await_cleanup(_rollback())
+            raise
+        except Exception:
+            # Leave the request pending so the operator can retry (e.g. with
+            # renew=true, or after fixing the project/grant state). Undo any grants
+            # or membership this call partially wrote before re-raising.
+            await _await_cleanup(_rollback())
+            raise
 
-    await _retire_request_notification(request, request_id)
-    return {
-        "status": "assigned",
-        "canonical_id": canonical_id,
-        "project_id": project_id,
-        "granted_scopes": granted,
-        "request_status": "refused",
-        "explanation": (
-            f"Added {display} to the project. No new agent was created, and "
-            "this request was refused so the requester is not given that agent's token."
-        ),
-    }
+        try:
+            decided = await store.set_decision(
+                request_id,
+                "refused",
+                decided_by=user.user_id,
+                granted_scopes=granted,
+            )
+        except asyncio.CancelledError:
+            await _await_cleanup(_rollback())
+            raise
+        except Exception:
+            await _await_cleanup(_rollback())
+            raise
+        if decided is None:
+            await _await_cleanup(_rollback())
+            raise HTTPException(
+                status_code=409,
+                detail="request was decided concurrently; check current status",
+            )
+
+        await _retire_request_notification(request, request_id)
+        return {
+            "status": "assigned",
+            "canonical_id": canonical_id,
+            "project_id": project_id,
+            "granted_scopes": granted,
+            "request_status": "refused",
+            "explanation": (
+                f"Added {display} to the project. No new agent was created, and "
+                "this request was refused so the requester is not given that agent's token."
+            ),
+        }
 
 
 async def use_existing_agent(
@@ -362,10 +370,7 @@ async def use_existing_agent(
     and is not given the existing agent's token. Approve of a foreign origin
     stays a 409.
     """
-    from tinyagentos.routes.agent_auth_requests import (
-        _get_approve_lock,
-        _get_auth_requests_store,
-    )
+    from tinyagentos.routes.agent_auth_requests import _get_auth_requests_store
 
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="forbidden")
@@ -375,20 +380,10 @@ async def use_existing_agent(
     # row, so calling it while holding this lock would risk lock-order
     # inversion with a concurrent approval of another stale request.
     await sweep_auth_requests(request)
-    lock = _get_approve_lock(request, request_id)
-    try:
-        async with lock:
-            return await _assign_existing_under_lock(
-                request, request_id, body, user, store
-            )
-    finally:
-        # Pop only after the lock has been released, and only if this call
-        # still owns the dict entry: a waiter that already holds this lock
-        # keeps it; a fresh caller must not get a second lock object while
-        # the first is still held.
-        locks = getattr(request.app.state, "_approve_locks", None)
-        if locks is not None and locks.get(request_id) is lock:
-            locks.pop(request_id, None)
+    async with approve_lock(request, request_id):
+        return await _assign_existing_under_lock(
+            request, request_id, body, user, store
+        )
 
 
 def mount_agent_request_routes(router) -> None:

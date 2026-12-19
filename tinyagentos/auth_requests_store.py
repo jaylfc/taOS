@@ -236,6 +236,15 @@ class AuthRequestsStore(BaseStore):
         now = datetime.now(timezone.utc).isoformat()
         granted_json = json.dumps(granted_scopes) if granted_scopes is not None else None
 
+        # Snapshot the row BEFORE the UPDATE so nothing awaits after commit().
+        # A post-commit read failure/cancellation must not propagate as a
+        # failed decision: callers would roll back assignment writes even
+        # though the request is already durably refused.
+        _cursor = await self._db.execute(
+            "SELECT * FROM auth_requests WHERE id = ?", (request_id,)
+        )
+        _row = await _cursor.fetchone()
+        existing = _row_to_dict(_row) if _row is not None else None
         cur = await self._db.execute(
             """
             UPDATE auth_requests
@@ -255,7 +264,18 @@ class AuthRequestsStore(BaseStore):
             # Already decided — caller should treat as conflict.
             return None
 
-        return await self.get(request_id)
+        updated = dict(existing) if existing is not None else {"id": request_id}
+        updated.update(
+            {
+                "status": status,
+                "canonical_id": canonical_id,
+                "token": token,
+                "granted_scopes": list(granted_scopes) if granted_scopes is not None else None,
+                "decided_ts": now,
+                "decided_by": decided_by,
+            }
+        )
+        return updated
 
     # ------------------------------------------------------------------
     # Read

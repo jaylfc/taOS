@@ -33,6 +33,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictInt
 
+from tinyagentos.agent_grant_guards import (
+    apply_scope_grant_request,
+    find_expired_project_grants,
+    reject_expired_project_grants,
+)
+from tinyagentos.agent_request_locks import approve_lock, assignment_lock
 from tinyagentos.agent_registry_store import (
     TOKEN_STORAGE_GUIDANCE,
     agent_slug_or_fallback,
@@ -355,14 +361,10 @@ _PROJECT_SCOPES = {"project_tasks", "project_tasks_create", "project_tasks_updat
 
 
 def _get_approve_lock(request: Request, request_id: str) -> asyncio.Lock:
-    """Per-request-id lock preventing concurrent approve races."""
-    locks = getattr(request.app.state, "_approve_locks", None)
-    if locks is None:
-        request.app.state._approve_locks = {}
-        locks = request.app.state._approve_locks
-    if request_id not in locks:
-        locks[request_id] = asyncio.Lock()
-    return locks[request_id]
+    """Compatibility accessor; production code uses the ref-counted approve_lock()."""
+    from tinyagentos.agent_request_locks import get_request_lock
+
+    return get_request_lock(request, request_id)
 
 
 async def _await_cleanup(coro: Coroutine[Any, Any, None]) -> None:
@@ -832,20 +834,10 @@ async def approve_auth_request(
     # order with a concurrent approval of another stale request.
     await sweep_auth_requests(request)
 
-    # Serialise concurrent approvals for the same request to prevent orphaned
-    # registry entries and duplicate grants from a TOCTOU race.
-    lock = _get_approve_lock(request, request_id)
-    try:
-        async with lock:
-            return await _do_approve(request, request_id, body, user)
-    finally:
-        # The request is now terminally decided (or errored); drop its lock so
-        # request.app.state._approve_locks does not grow unbounded over the
-        # process lifetime. A concurrent waiter already holds a reference to the
-        # lock object; only pop the entry this call created.
-        locks = getattr(request.app.state, "_approve_locks", None)
-        if locks is not None and locks.get(request_id) is lock:
-            locks.pop(request_id, None)
+    # Serialise concurrent approvals for the same request; the context manager
+    # keeps the registry entry alive while any holder or waiter remains.
+    async with approve_lock(request, request_id):
+        return await _do_approve(request, request_id, body, user)
 
 
 async def approve_request_record(
@@ -1862,6 +1854,19 @@ async def add_agent_to_project(
     request: Request,
     *,
     canonical_id: str,
+    **kwargs,
+) -> dict:
+    """Serialise assignment writes for *canonical_id*; see _add_agent_to_project_impl."""
+    async with assignment_lock(request, canonical_id):
+        return await _add_agent_to_project_impl(
+            request, canonical_id=canonical_id, **kwargs
+        )
+
+
+async def _add_agent_to_project_impl(
+    request: Request,
+    *,
+    canonical_id: str,
     project_id: str,
     granted_scopes: list[str],
     decided_by: str,
@@ -1956,18 +1961,10 @@ async def add_agent_to_project(
     # Expired project-bound grants: without a duration and renew=False,
     # add_grant would keep the dead bound; require an explicit renewal.
     if target_expires_at is None and not renew:
-        _expired = []
-        for g in deferred_grants:
-            exp = g.get("expires_at")
-            if not exp or g.get("project_id") != project_id or g.get("scope") not in granted_scopes:
-                continue
-            try:
-                if datetime.fromisoformat(exp) <= now_dt:
-                    _expired.append((g["scope"], exp))
-            except (TypeError, ValueError):
-                continue
-        if _expired:
-            raise HTTPException(status_code=409, detail=f"existing grant(s) {sorted({s for s, _ in _expired})} for project {project_id} expired at {max(e for _, e in _expired)}; pass renew=true to replace the expired grant")
+        reject_expired_project_grants(
+            project_id,
+            find_expired_project_grants(deferred_grants, project_id, granted_scopes),
+        )
 
     # Revoke BEFORE adding: the project's grant set becomes exactly
     # ``granted_scopes``. A grant this call does not name is one the operator
@@ -2449,28 +2446,29 @@ async def deny_auth_request(
 
     await sweep_auth_requests(request)
     store = _get_auth_requests_store(request)
-    record = await store.get(request_id)
-    if record is None:
-        raise HTTPException(status_code=404, detail="request not found")
-    if record["status"] != "pending":
-        raise HTTPException(
-            status_code=409,
-            detail=f"request is already {record['status']!r}; cannot deny",
-        )
+    async with approve_lock(request, request_id):
+        record = await store.get(request_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="request not found")
+        if record["status"] != "pending":
+            raise HTTPException(
+                status_code=409,
+                detail=f"request is already {record['status']!r}; cannot deny",
+            )
 
-    result = await store.set_decision(
-        request_id,
-        "refused",
-        decided_by=user.user_id,
-    )
-    if result is None:
-        raise HTTPException(
-            status_code=409,
-            detail="request was decided concurrently; check current status",
+        result = await store.set_decision(
+            request_id,
+            "refused",
+            decided_by=user.user_id,
         )
+        if result is None:
+            raise HTTPException(
+                status_code=409,
+                detail="request was decided concurrently; check current status",
+            )
 
-    await _retire_request_notification(request, request_id)
-    return {"status": "refused"}
+        await _retire_request_notification(request, request_id)
+        return {"status": "refused"}
 
 
 @router.get("/api/agents/auth-requests")
@@ -2919,112 +2917,97 @@ async def approve_scope_request(
     # Sweep before taking the per-request lock (see approve_auth_request).
     await sweep_scope_requests(request)
 
-    # Serialize concurrent approvals of the SAME request (mirror the consent
-    # approve path). All the state-changing work runs inside the lock with a
-    # pending re-check, so two racing approvals cannot both write grants and flip
-    # the decision. Grants are written before the decision flip; that ordering is
-    # safe only under this lock plus idempotent add_grant.
-    lock = _get_approve_lock(request, req_id)
-    try:
-        async with lock:
-            req = await store.get(req_id)
-            if req is None or req.get("canonical_id") != canonical_id:
-                raise HTTPException(status_code=404, detail="scope request not found")
-            if req["status"] != "pending":
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"request is already {req['status']!r}; cannot approve",
-                )
-
-            if not body.granted_scopes:
-                raise HTTPException(
-                    status_code=400, detail="granted_scopes must not be empty"
-                )
-
-            # Narrow-not-widen: granted must be a subset of the requested scopes, and
-            # every granted scope must be in the closed vocabulary.
-            requested = set(req["requested_scopes"] or [])
-            granted = set(body.granted_scopes)
-            invalid = sorted((granted - requested) | (granted - VALID_SCOPES))
-            if invalid:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        f"granted scopes must be a subset of the requested scopes; "
-                        f"not grantable: {invalid}"
-                    ),
-                )
-
-            # Project binding: ONLY the operator's explicit picker value binds a grant
-            # to a project. NEVER fall back to the agent-named req.project_id -- an
-            # agent can self-request (see _authorize_scope_request_creation), so the
-            # request could name any project the operator never validated, and a
-            # global-capable scope (decisions_*) silently bound to it would be a
-            # cross-project escalation. A global-capable scope with no operator
-            # project is granted globally (project_id=None).
-            validated_project = (
-                body.project_id if (body.project_id and body.project_id.strip()) else None
+    # Approvals of the same request are serialised; apply_scope_grant_request
+    # preflights expired project grants before writing, holds the assignment
+    # lock, and rolls back this attempt's writes if a later step fails.
+    async with approve_lock(request, req_id):
+        req = await store.get(req_id)
+        if req is None or req.get("canonical_id") != canonical_id:
+            raise HTTPException(status_code=404, detail="scope request not found")
+        if req["status"] != "pending":
+            raise HTTPException(
+                status_code=409,
+                detail=f"request is already {req['status']!r}; cannot approve",
             )
 
-            # project_tasks and the canvas scopes bind the grant to a specific project
-            # and add a membership row, so they require an explicit validated project.
-            needs_project = bool(granted & _SCOPE_PROJECT_SCOPES)
-            if needs_project and validated_project is None:
-                missing = sorted(granted & _SCOPE_PROJECT_SCOPES)
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"project_id is required when granting {missing}",
-                )
-
-            grants_store = _get_grants_store(request)
-            rel_mgr = _get_relationships(request)
-
-            # Compute expires_at from the scope request's duration_secs so time-boxed
-            # approvals carry their bound through to the grant row.
-            expires_at = _expires_at_from_duration(req.get("duration_secs"))
-
-            # Global (non-project) grants: write the grant + relationship edge bound
-            # to the validated project (None = global). Project-scoped grants: route
-            # through add_agent_to_project so the membership + a2a channel are synced,
-            # exactly like the consent-approve path. add_grant is idempotent, so
-            # re-approving an already-granted scope changes nothing.
-            project_scopes = [
-                s for s in body.granted_scopes if s in _SCOPE_PROJECT_SCOPES
-            ]
-            other_scopes = [
-                s for s in body.granted_scopes if s not in _SCOPE_PROJECT_SCOPES
-            ]
-            for scope in other_scopes:
-                await grants_store.add_grant(
-                    canonical_id, scope, tier="once", project_id=validated_project, expires_at=expires_at, renew=body.renew
-                )
-                await rel_mgr.set_permission(canonical_id, "taos-instance", scope)
-            if project_scopes:
-                await add_agent_to_project(
-                    request,
-                    canonical_id=canonical_id,
-                    project_id=validated_project,
-                    granted_scopes=project_scopes,
-                    decided_by=user.user_id,
-                    expires_at=expires_at,
-                    renew=body.renew,
-                )
-
-            result = await store.set_decision(
-                req_id,
-                "accepted",
-                granted_scopes=body.granted_scopes,
-                decided_by=user.user_id,
+        if not body.granted_scopes:
+            raise HTTPException(
+                status_code=400, detail="granted_scopes must not be empty"
             )
-            if result is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="request was decided concurrently; check current status",
-                )
-    finally:
-        locks = getattr(request.app.state, "_approve_locks", None)
-        if locks is not None and locks.get(req_id) is lock:
-            locks.pop(req_id, None)
+
+        # Narrow-not-widen: granted must be a subset of the requested scopes, and
+        # every granted scope must be in the closed vocabulary.
+        requested = set(req["requested_scopes"] or [])
+        granted = set(body.granted_scopes)
+        invalid = sorted((granted - requested) | (granted - VALID_SCOPES))
+        if invalid:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"granted scopes must be a subset of the requested scopes; "
+                    f"not grantable: {invalid}"
+                ),
+            )
+
+        # Project binding: ONLY the operator's explicit picker value binds a grant
+        # to a project. NEVER fall back to the agent-named req.project_id -- an
+        # agent can self-request (see _authorize_scope_request_creation), so the
+        # request could name any project the operator never validated, and a
+        # global-capable scope (decisions_*) silently bound to it would be a
+        # cross-project escalation. A global-capable scope with no operator
+        # project is granted globally (project_id=None).
+        validated_project = (
+            body.project_id if (body.project_id and body.project_id.strip()) else None
+        )
+
+        # project_tasks and the canvas scopes bind the grant to a specific project
+        # and add a membership row, so they require an explicit validated project.
+        needs_project = bool(granted & _SCOPE_PROJECT_SCOPES)
+        if needs_project and validated_project is None:
+            missing = sorted(granted & _SCOPE_PROJECT_SCOPES)
+            raise HTTPException(
+                status_code=400,
+                detail=f"project_id is required when granting {missing}",
+            )
+
+        grants_store = _get_grants_store(request)
+        rel_mgr = _get_relationships(request)
+
+        # Compute expires_at from the scope request's duration_secs so time-boxed
+        # approvals carry their bound through to the grant row.
+        expires_at = _expires_at_from_duration(req.get("duration_secs"))
+
+        # Global (non-project) grants: write the grant + relationship edge bound
+        # to the validated project (None = global). Project-scoped grants: route
+        # through add_agent_to_project so the membership + a2a channel are synced,
+        # exactly like the consent-approve path. add_grant is idempotent, so
+        # re-approving an already-granted scope changes nothing.
+        project_scopes = [
+            s for s in body.granted_scopes if s in _SCOPE_PROJECT_SCOPES
+        ]
+        other_scopes = [
+            s for s in body.granted_scopes if s not in _SCOPE_PROJECT_SCOPES
+        ]
+        result = await apply_scope_grant_request(
+            request,
+            store=store,
+            req_id=req_id,
+            canonical_id=canonical_id,
+            granted_scopes=body.granted_scopes,
+            project_scopes=project_scopes,
+            other_scopes=other_scopes,
+            validated_project=validated_project,
+            expires_at=expires_at,
+            renew=body.renew,
+            decided_by=user.user_id,
+            grants_store=grants_store,
+            rel_mgr=rel_mgr,
+        )
+        if result is None:
+            raise HTTPException(
+                status_code=409,
+                detail="request was decided concurrently; check current status",
+            )
 
     await _retire_scope_request_notification(request, req_id)
     return {
@@ -3063,31 +3046,25 @@ async def deny_scope_request(
     # Serialize against a concurrent approve of the same request (same per-req
     # lock the approve path uses), with a pending re-check inside the lock.
     await sweep_scope_requests(request)
-    lock = _get_approve_lock(request, req_id)
-    try:
-        async with lock:
-            req = await store.get(req_id)
-            if req is None or req.get("canonical_id") != canonical_id:
-                raise HTTPException(status_code=404, detail="scope request not found")
-            if req["status"] != "pending":
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"request is already {req['status']!r}; cannot deny",
-                )
-
-            deny_reason = (body.reason.strip() if body else "") or None
-            result = await store.set_decision(
-                req_id, "refused", decided_by=user.user_id, deny_reason=deny_reason
+    async with approve_lock(request, req_id):
+        req = await store.get(req_id)
+        if req is None or req.get("canonical_id") != canonical_id:
+            raise HTTPException(status_code=404, detail="scope request not found")
+        if req["status"] != "pending":
+            raise HTTPException(
+                status_code=409,
+                detail=f"request is already {req['status']!r}; cannot deny",
             )
-            if result is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="request was decided concurrently; check current status",
-                )
-    finally:
-        locks = getattr(request.app.state, "_approve_locks", None)
-        if locks is not None and locks.get(req_id) is lock:
-            locks.pop(req_id, None)
+
+        deny_reason = (body.reason.strip() if body else "") or None
+        result = await store.set_decision(
+            req_id, "refused", decided_by=user.user_id, deny_reason=deny_reason
+        )
+        if result is None:
+            raise HTTPException(
+                status_code=409,
+                detail="request was decided concurrently; check current status",
+            )
 
     await _retire_scope_request_notification(request, req_id)
     return {"status": "refused"}

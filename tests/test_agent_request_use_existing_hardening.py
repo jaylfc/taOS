@@ -45,6 +45,9 @@ async def agent_client(app, tmp_data_dir):
     chat_channels = app.state.chat_channels
     if chat_channels._db is None:
         await chat_channels.init()
+    scope_requests = app.state.agent_scope_requests
+    if scope_requests._db is None:
+        await scope_requests.init()
 
     app.state.auth.setup_user("admin", "Test Admin", "", "testpass")
     record = app.state.auth.find_user("admin")
@@ -64,7 +67,7 @@ async def agent_client(app, tmp_data_dir):
 
     for store in (
         auth_requests, agent_grants, registry_store, relationship_mgr,
-        metrics_store, notifs, project_store, chat_channels,
+        metrics_store, notifs, project_store, chat_channels, scope_requests,
     ):
         if store._db is not None:
             await store.close()
@@ -321,3 +324,156 @@ async def test_expiry_sweep_waits_for_in_flight_use_existing(agent_client, monke
     final = await app.state.auth_requests.get(record["id"])
     assert final["status"] == "refused"
     assert await pstore.get_member(project_id, cid) is not None
+
+@pytest.mark.asyncio
+async def test_scope_approval_rejects_expired_project_grant_before_other_scopes(
+    agent_client,
+):
+    app = agent_client._transport.app
+    seeded = await _seed_holder(agent_client)
+    cid, project_id = seeded["cid"], seeded["project_id"]
+    expired = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    await app.state.agent_grants.add_grant(
+        cid, "project_tasks", tier="once", project_id=project_id, expires_at=expired
+    )
+    scope_store = app.state.agent_scope_requests
+    req = await scope_store.create(
+        canonical_id=cid,
+        requested_scopes=["a2a_send", "project_tasks"],
+        project_id=project_id,
+        reason="more access",
+    )
+    resp = await agent_client.post(
+        f"/api/agents/registry/{cid}/scope-requests/{req['id']}/approve",
+        json={"granted_scopes": ["a2a_send", "project_tasks"], "project_id": project_id},
+    )
+    assert resp.status_code == 409, resp.text
+    assert "renew" in resp.text.lower()
+    assert (await scope_store.get(req["id"]))["status"] == "pending"
+    grants = await app.state.agent_grants.list_grants(cid)
+    assert not any(g["scope"] == "a2a_send" for g in grants)
+    pt = [
+        g for g in grants
+        if g["scope"] == "project_tasks" and g.get("project_id") == project_id
+    ]
+    assert len(pt) == 1 and pt[0].get("expires_at") == expired
+
+
+@pytest.mark.asyncio
+async def test_scope_approval_rolls_back_other_scopes_after_later_failure(
+    agent_client, monkeypatch
+):
+    import tinyagentos.routes.agent_auth_requests as routes_mod
+    from fastapi import HTTPException
+
+    app = agent_client._transport.app
+    seeded = await _seed_holder(agent_client)
+    cid, project_id = seeded["cid"], seeded["project_id"]
+    real_add = routes_mod.add_agent_to_project
+    calls = {"n": 0}
+
+    async def flaky_add(*args, **kwargs):
+        calls["n"] += 1
+        await real_add(*args, **kwargs)
+        raise HTTPException(status_code=500, detail="later failure")
+
+    monkeypatch.setattr(routes_mod, "add_agent_to_project", flaky_add)
+    scope_store = app.state.agent_scope_requests
+    req = await scope_store.create(
+        canonical_id=cid,
+        requested_scopes=["a2a_send", "project_tasks"],
+        project_id=project_id,
+        reason="more access",
+    )
+    resp = await agent_client.post(
+        f"/api/agents/registry/{cid}/scope-requests/{req['id']}/approve",
+        json={"granted_scopes": ["a2a_send", "project_tasks"], "project_id": project_id},
+    )
+    assert resp.status_code == 500, resp.text
+    assert (await scope_store.get(req["id"]))["status"] == "pending"
+    grants = await app.state.agent_grants.list_grants(cid)
+    assert not any(g["scope"] == "a2a_send" for g in grants)
+    assert not any(
+        g["scope"] == "project_tasks" and g.get("project_id") == project_id
+        for g in grants
+    )
+    assert await app.state.project_store.get_member(project_id, cid) is None
+
+
+@pytest.mark.asyncio
+async def test_use_existing_membership_failure_leaves_pending(agent_client, monkeypatch):
+    app = agent_client._transport.app
+    seeded = await _seed_holder(agent_client)
+    cid, project_id, record = seeded["cid"], seeded["project_id"], seeded["record"]
+    pstore = app.state.project_store
+
+    async def broken_add_member(*args, **kwargs):
+        raise RuntimeError("member write failed")
+
+    monkeypatch.setattr(pstore, "add_member", broken_add_member)
+    resp = await agent_client.post(
+        f"/api/agents/auth-requests/{record['id']}/use-existing",
+        json={"project_id": project_id, "granted_scopes": ["project_tasks"], "canonical_id": cid},
+    )
+    assert resp.status_code == 409, resp.text
+    assert (await app.state.auth_requests.get(record["id"]))["status"] == "pending"
+    assert await pstore.get_member(project_id, cid) is None
+    assert not any(
+        g["scope"] == "project_tasks" and g.get("project_id") == project_id
+        for g in await app.state.agent_grants.list_grants(cid)
+    )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_use_existing_rollback_does_not_clobber_other_assignment(
+    agent_client, monkeypatch
+):
+    import tinyagentos.routes.agent_auth_requests as routes_mod
+    from fastapi import HTTPException
+
+    app = agent_client._transport.app
+    seeded = await _seed_holder(agent_client)
+    cid, project_id, rec_a = seeded["cid"], seeded["project_id"], seeded["record"]
+    rec_b = await app.state.auth_requests.create(
+        identity_claim="@taOS-dev",
+        framework="openclaw",
+        requested_scopes=["project_tasks"],
+        reason="second request",
+        project_id=project_id,
+    )
+    real_add = routes_mod.add_agent_to_project
+    calls = {"n": 0}
+    first_written = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def flaky_add(*args, **kwargs):
+        calls["n"] += 1
+        n = calls["n"]
+        await real_add(*args, **kwargs)
+        if n == 1:
+            first_written.set()
+            await release_first.wait()
+            raise HTTPException(status_code=500, detail="simulated failure after write")
+        return None
+
+    monkeypatch.setattr(routes_mod, "add_agent_to_project", flaky_add)
+    body = {"project_id": project_id, "granted_scopes": ["project_tasks"], "canonical_id": cid}
+    task_a = asyncio.create_task(
+        agent_client.post(f"/api/agents/auth-requests/{rec_a['id']}/use-existing", json=body)
+    )
+    await asyncio.wait_for(first_written.wait(), timeout=5)
+    task_b = asyncio.create_task(
+        agent_client.post(f"/api/agents/auth-requests/{rec_b['id']}/use-existing", json=body)
+    )
+    await asyncio.sleep(0.05)
+    release_first.set()
+    resp_a, resp_b = await asyncio.gather(task_a, task_b)
+    assert resp_a.status_code == 500, resp_a.text
+    assert resp_b.status_code == 200, resp_b.text
+    assert (await app.state.auth_requests.get(rec_a["id"]))["status"] == "pending"
+    assert (await app.state.auth_requests.get(rec_b["id"]))["status"] == "refused"
+    assert await app.state.project_store.get_member(project_id, cid) is not None
+    assert any(
+        g["scope"] == "project_tasks" and g.get("project_id") == project_id
+        for g in await app.state.agent_grants.list_grants(cid)
+    )

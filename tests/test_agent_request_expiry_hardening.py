@@ -183,15 +183,14 @@ async def test_broken_auth_store_does_not_stop_scope_sweep(client, monkeypatch, 
 @pytest.mark.asyncio
 async def test_sweep_waits_for_per_request_approval_lock(client, monkeypatch, tmp_path):
     from tinyagentos.agent_request_lifecycle import sweep_auth_requests
-    from tinyagentos.routes.agent_auth_requests import _get_approve_lock
+    from tinyagentos.agent_request_locks import approve_lock
 
     app = client._transport.app
     store = await _auth_store(client, monkeypatch, tmp_path)
     try:
         rec = await _auth(store)
         await _set_created(store, rec["id"], _ago(days=15))
-        lock = _get_approve_lock(_app_request(app), rec["id"])
-        async with lock:
+        async with approve_lock(_app_request(app), rec["id"]):
             task = asyncio.create_task(sweep_auth_requests(_app_request(app)))
             await asyncio.sleep(0.05)
             assert not task.done()
@@ -279,5 +278,66 @@ async def test_expired_project_create_decision_cannot_be_answered(client, monkey
         assert resp.json()["linked_request_status"] == "expired"
         current = await app.state.decision_store.get(decision["id"])
         assert current["status"] == "superseded"
+    finally:
+        await store.close()
+
+@pytest.mark.asyncio
+async def test_expire_ids_commits_even_when_no_row_matches(client, monkeypatch, tmp_path):
+    from tinyagentos.agent_request_expiry import expire_ids
+
+    store = await _auth_store(client, monkeypatch, tmp_path)
+    try:
+        await _auth(store)
+        flipped = await expire_ids(store._db, "auth_requests", ["missing-id"])
+        assert flipped == []
+        assert not store._db.in_transaction
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_waiter_keeps_request_lock_registered(
+    client, monkeypatch, tmp_path
+):
+    from tinyagentos.agent_request_lifecycle import sweep_auth_requests
+    from tinyagentos.agent_request_locks import approve_lock
+
+    app = client._transport.app
+    store = await _auth_store(client, monkeypatch, tmp_path)
+    try:
+        rec = await _auth(store)
+        await _set_created(store, rec["id"], _ago(days=15))
+        req = _app_request(app)
+        held = asyncio.Event()
+        release = asyncio.Event()
+
+        async def holder():
+            async with approve_lock(req, rec["id"]):
+                held.set()
+                await release.wait()
+
+        hold_task = asyncio.create_task(holder())
+        await asyncio.wait_for(held.wait(), timeout=2)
+
+        async def waiter():
+            async with approve_lock(req, rec["id"]):
+                return "acquired"
+
+        wait_task = asyncio.create_task(waiter())
+        await asyncio.sleep(0.02)
+        wait_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await wait_task
+
+        # The cancelled waiter must not have unregistered the lock still held
+        # by holder_task: the sweep has to keep waiting until release.
+        sweep_task = asyncio.create_task(sweep_auth_requests(req))
+        await asyncio.sleep(0.05)
+        assert not sweep_task.done()
+        assert (await store.get(rec["id"]))["status"] == "pending"
+        release.set()
+        await hold_task
+        await sweep_task
+        assert (await store.get(rec["id"]))["status"] == "expired"
     finally:
         await store.close()

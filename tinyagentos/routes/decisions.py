@@ -27,6 +27,7 @@ from tinyagentos.project_create_guard import (
 )
 from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
 from tinyagentos import decision_events as _decision_events
+from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label
@@ -1775,122 +1776,162 @@ async def _apply_project_create_grant(request: Request, decision: dict, value) -
         await _route_answer_to_agent(decision, f"project creation request is {_closed[0]}; no project was created")
         return True
 
-    approved = value == "approve"
-
-    if approved:
-        pstore = getattr(request.app.state, "project_store", None)
-        if pstore is None:
-            logger.warning("project_create: project_store missing for decision %s", decision.get("id"))
-            return False
-
-        requested_name = meta.get("requested_name", "")
-        requested_slug = meta.get("requested_slug", "")
-        from_agent = meta.get("from_agent", "")
-
-        project = None
-        try:
-            project = await pstore.create_project_with_lead(
-                name=requested_name,
-                slug=requested_slug,
-                created_by=from_agent,
-                member_id=from_agent,
-                user_id=decision.get("user_id") or "",
-            )
-        except Exception:
-            logger.warning(
-                "project_create project creation failed for decision %s",
-                decision.get("id"), exc_info=True,
-            )
-            try:
-                await auth_store.set_decision(
-                    auth_request_id,
-                    "refused",
-                    decided_by=decision.get("user_id") or "",
-                )
-            except Exception:
-                logger.warning(
-                    "project_create refusal after project failure failed for decision %s",
-                    decision.get("id"), exc_info=True,
-                )
-            await _route_answer_to_agent(
-                decision,
-                f"project creation failed - auth request {auth_request_id} refused",
-            )
+    async with approve_lock(request, auth_request_id):
+        current = await auth_store.get(auth_request_id)
+        if current is None or current.get("status") != "pending":
+            status = current.get("status") if current else "missing"
+            await _route_answer_to_agent(decision, f"project creation request is {status}; no project was created")
             return True
+        approved = value == "approve"
 
-        granted = False
-        try:
-            grants_store = getattr(request.app.state, "agent_grants", None)
-            if grants_store is not None:
-                await grants_store.add_grant(
-                    from_agent, "project_tasks", tier="once", project_id=project["id"]
-                )
-            granted = True
-        except Exception:
-            logger.warning(
-                "project_create grant write failed for decision %s",
-                decision.get("id"), exc_info=True,
-            )
+        if approved:
+            pstore = getattr(request.app.state, "project_store", None)
+            if pstore is None:
+                logger.warning("project_create: project_store missing for decision %s", decision.get("id"))
+                return False
 
-        if not granted:
+            requested_name = meta.get("requested_name", "")
+            requested_slug = meta.get("requested_slug", "")
+            from_agent = meta.get("from_agent", "")
+
+            project = None
             try:
-                await pstore.set_status(project["id"], "deleted")
-            except Exception:
-                logger.warning(
-                    "project_create project cleanup failed for decision %s",
-                    decision.get("id"), exc_info=True,
-                )
-            try:
-                await auth_store.set_decision(
-                    auth_request_id,
-                    "refused",
-                    decided_by=decision.get("user_id") or "",
+                project = await pstore.create_project_with_lead(
+                    name=requested_name,
+                    slug=requested_slug,
+                    created_by=from_agent,
+                    member_id=from_agent,
+                    user_id=decision.get("user_id") or "",
                 )
             except Exception:
                 logger.warning(
-                    "project_create refusal after grant failure failed for decision %s",
+                    "project_create project creation failed for decision %s",
                     decision.get("id"), exc_info=True,
                 )
-            await _route_answer_to_agent(
-                decision,
-                f"project creation approved, but saving the grant failed - auth request {auth_request_id} refused",
-            )
-            return True
-
-        try:
-            accepted = await auth_store.set_decision(
-                auth_request_id,
-                "accepted",
-                canonical_id=from_agent,
-                granted_scopes=["project_tasks"],
-                decided_by=decision.get("user_id") or "",
-            )
-        except Exception:
-            logger.warning(
-                "project_create acceptance failed for decision %s",
-                decision.get("id"), exc_info=True,
-            )
-            accepted = None
-
-        if not accepted:
-            try:
-                await pstore.set_status(project["id"], "deleted")
-            except Exception:
-                logger.warning(
-                    "project_create project cleanup failed for decision %s",
-                    decision.get("id"), exc_info=True,
-                )
-            grants_store = getattr(request.app.state, "agent_grants", None)
-            if grants_store is not None:
                 try:
-                    await grants_store.revoke_grant(
-                        from_agent, "project_tasks", project_id=project["id"]
+                    await auth_store.set_decision(
+                        auth_request_id,
+                        "refused",
+                        decided_by=decision.get("user_id") or "",
                     )
                 except Exception:
                     logger.warning(
-                        "project_create grant revoke failed for decision %s",
+                        "project_create refusal after project failure failed for decision %s",
                         decision.get("id"), exc_info=True,
                     )
+                await _route_answer_to_agent(
+                    decision,
+                    f"project creation failed - auth request {auth_request_id} refused",
+                )
+                return True
+
+            granted = False
+            try:
+                grants_store = getattr(request.app.state, "agent_grants", None)
+                if grants_store is not None:
+                    await grants_store.add_grant(
+                        from_agent, "project_tasks", tier="once", project_id=project["id"]
+                    )
+                granted = True
+            except Exception:
+                logger.warning(
+                    "project_create grant write failed for decision %s",
+                    decision.get("id"), exc_info=True,
+                )
+
+            if not granted:
+                try:
+                    await pstore.set_status(project["id"], "deleted")
+                except Exception:
+                    logger.warning(
+                        "project_create project cleanup failed for decision %s",
+                        decision.get("id"), exc_info=True,
+                    )
+                try:
+                    await auth_store.set_decision(
+                        auth_request_id,
+                        "refused",
+                        decided_by=decision.get("user_id") or "",
+                    )
+                except Exception:
+                    logger.warning(
+                        "project_create refusal after grant failure failed for decision %s",
+                        decision.get("id"), exc_info=True,
+                    )
+                await _route_answer_to_agent(
+                    decision,
+                    f"project creation approved, but saving the grant failed - auth request {auth_request_id} refused",
+                )
+                return True
+
+            try:
+                accepted = await auth_store.set_decision(
+                    auth_request_id,
+                    "accepted",
+                    canonical_id=from_agent,
+                    granted_scopes=["project_tasks"],
+                    decided_by=decision.get("user_id") or "",
+                )
+            except Exception:
+                logger.warning(
+                    "project_create acceptance failed for decision %s",
+                    decision.get("id"), exc_info=True,
+                )
+                accepted = None
+
+            if not accepted:
+                try:
+                    await pstore.set_status(project["id"], "deleted")
+                except Exception:
+                    logger.warning(
+                        "project_create project cleanup failed for decision %s",
+                        decision.get("id"), exc_info=True,
+                    )
+                grants_store = getattr(request.app.state, "agent_grants", None)
+                if grants_store is not None:
+                    try:
+                        await grants_store.revoke_grant(
+                            from_agent, "project_tasks", project_id=project["id"]
+                        )
+                    except Exception:
+                        logger.warning(
+                            "project_create grant revoke failed for decision %s",
+                            decision.get("id"), exc_info=True,
+                        )
+                try:
+                    await auth_store.set_decision(
+                        auth_request_id,
+                        "refused",
+                        decided_by=decision.get("user_id") or "",
+                    )
+                except Exception:
+                    logger.warning(
+                        "project_create refusal after acceptance failure failed for decision %s",
+                        decision.get("id"), exc_info=True,
+                    )
+                await _route_answer_to_agent(
+                    decision,
+                    f"project creation approved, but acceptance failed - auth request {auth_request_id} refused",
+                )
+                return True
+
+            # Project created and accepted: ensure its A2A channel (taOS #2115).
+            # Best-effort, like the other creation paths; ensure is idempotent.
+            try:
+                from tinyagentos.projects.a2a import ensure_a2a_channel
+
+                await ensure_a2a_channel(
+                    request.app.state.chat_channels,
+                    pstore,
+                    project["id"],
+                    config=getattr(request.app.state, "config", None),
+                    agent_registry=getattr(request.app.state, "agent_registry", None),
+                )
+            except Exception:
+                logger.warning(
+                    "a2a ensure failed for project_create decision %s", decision.get("id"), exc_info=True
+                )
+        else:
             try:
                 await auth_store.set_decision(
                     auth_request_id,
@@ -1899,42 +1940,8 @@ async def _apply_project_create_grant(request: Request, decision: dict, value) -
                 )
             except Exception:
                 logger.warning(
-                    "project_create refusal after acceptance failure failed for decision %s",
+                    "project_create refusal failed for decision %s",
                     decision.get("id"), exc_info=True,
                 )
-            await _route_answer_to_agent(
-                decision,
-                f"project creation approved, but acceptance failed - auth request {auth_request_id} refused",
-            )
-            return True
 
-        # Project created and accepted: ensure its A2A channel (taOS #2115).
-        # Best-effort, like the other creation paths; ensure is idempotent.
-        try:
-            from tinyagentos.projects.a2a import ensure_a2a_channel
-
-            await ensure_a2a_channel(
-                request.app.state.chat_channels,
-                pstore,
-                project["id"],
-                config=getattr(request.app.state, "config", None),
-                agent_registry=getattr(request.app.state, "agent_registry", None),
-            )
-        except Exception:
-            logger.warning(
-                "a2a ensure failed for project_create decision %s", decision.get("id"), exc_info=True
-            )
-    else:
-        try:
-            await auth_store.set_decision(
-                auth_request_id,
-                "refused",
-                decided_by=decision.get("user_id") or "",
-            )
-        except Exception:
-            logger.warning(
-                "project_create refusal failed for decision %s",
-                decision.get("id"), exc_info=True,
-            )
-
-    return True
+        return True

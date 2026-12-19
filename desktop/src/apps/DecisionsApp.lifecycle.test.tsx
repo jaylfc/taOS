@@ -355,4 +355,91 @@ describe("DecisionsApp server errors and held handles", () => {
     expect(sent.canonical_id).toBe("taos-dev-cid");
     expect(sent.granted_scopes).toEqual(["project_tasks"]);
   });
+
+  it("offers an explicit renew retry after an expired-grant 409", async () => {
+    const heldRequest = {
+      id: "req-renew",
+      identity_claim: "@taOS-dev",
+      framework: "openclaw",
+      requested_scopes: ["project_tasks"],
+      project_id: "prj-held",
+      human_duration: "no expiry",
+      existing_agent: {
+        canonical_id: "taos-dev-cid",
+        handle: "@taOS-dev",
+        display_name: "taOS-dev",
+        explanation: "Held renewal explanation.",
+        actions: ["add_to_project", "deny"],
+      },
+    };
+    const base = mockFetch({
+      "GET /api/agents/scope-vocabulary": lists["GET /api/agents/scope-vocabulary"],
+      "GET /api/projects?status=active": {
+        ok: true,
+        body: { items: [{ id: "prj-held", name: "Held Project" }] },
+      },
+      "GET /api/decisions?status=pending": { ok: true, body: [] },
+      "GET /api/decisions?status=answered": { ok: true, body: [] },
+      "GET /api/agents/auth-requests?status=pending": {
+        ok: true,
+        body: { requests: [heldRequest] },
+      },
+      "GET /api/decisions?status=pending#reload": { ok: true, body: [] },
+    });
+    const posts: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (
+          String(input).endsWith("/use-existing") &&
+          (init?.method ?? "GET").toUpperCase() === "POST"
+        ) {
+          const body = JSON.parse(init?.body as string);
+          posts.push(body);
+          if (!body.renew) {
+            return {
+              ok: false,
+              status: 409,
+              json: () =>
+                Promise.resolve({
+                  detail:
+                    "existing grant(s) ['project_tasks'] for project prj-held expired at 2026-01-01T00:00:00+00:00; pass renew=true to replace the expired grant",
+                }),
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                status: "assigned",
+                canonical_id: "taos-dev-cid",
+                request_status: "refused",
+              }),
+          };
+        }
+        return base(input, init);
+      }),
+    );
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+
+    await waitFor(() => expect(screen.getByText("Held renewal explanation.")).toBeTruthy());
+    const add = screen.getByRole("button", { name: /add taos-dev to the project/i });
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(add);
+    await flush();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(posts.length).toBe(1);
+    expect(posts[0].renew).toBeUndefined();
+
+    const renewBox = screen.getByLabelText("Renew expired grant");
+    fireEvent.click(renewBox);
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(add);
+    await flush();
+    expect(posts.length).toBe(2);
+    expect(posts[1].renew).toBe(true);
+    expect(posts[1].canonical_id).toBe("taos-dev-cid");
+  });
 });

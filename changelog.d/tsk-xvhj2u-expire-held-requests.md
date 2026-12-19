@@ -60,3 +60,18 @@
   "Could not record answer."), otherwise the messages in a FastAPI `detail`
   list. The Qt Decisions app already showed that controller sentence and is
   not changed here.
+
+Further review hardening:
+
+- Request/approval locks are reference-counted across holders and waiters, so a
+  cancelled expiry waiter can never unregister a lock an approval still holds.
+  Project assignment writes are serialised per canonical identity across
+  use-existing, direct assignment and approval scope writes.
+- Scope approval preflights expired project-bound grants before committing any
+  scope and rolls back partial writes on failure. The held-handle card offers an
+  explicit renew confirmation that sends `renew: true` after the server's 409.
+- `set_decision` no longer awaits after its commit (a post-commit read failure
+  cannot make callers roll back a completed refusal), project_create cleanup
+  retires only still-pending Decisions, and its side effects are serialised with
+  expiry.
+

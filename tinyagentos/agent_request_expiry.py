@@ -134,8 +134,7 @@ async def expire_ids(db, table: str, ids: list[str]) -> list[str]:
         )
         got = await cur.fetchall()
         flipped.extend(item["id"] for item in got)
-    if flipped:
-        await db.commit()
+    await db.commit()
     return flipped
 
 

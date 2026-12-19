@@ -80,6 +80,8 @@ function HeldHandleCard({
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [needsRenew, setNeedsRenew] = useState(false);
+  const [renew, setRenew] = useState(false);
 
   // Always load projects, even when the request names one: a requested id must
   // be validated against visible projects before it is adopted (an unknown id
@@ -122,7 +124,11 @@ function HeldHandleCard({
     };
   }, [reloadToken]);
 
-  async function post(path: string, body?: Record<string, unknown>) {
+  async function post(
+    path: string,
+    body?: Record<string, unknown>,
+    opts?: { renewable?: boolean },
+  ) {
     setError(null);
     setBusy(true);
     try {
@@ -141,7 +147,9 @@ function HeldHandleCard({
       }
       onResolved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      const message = e instanceof Error ? e.message : "Request failed";
+      setError(message);
+      if (opts?.renewable && /renew/i.test(message)) setNeedsRenew(true);
     } finally {
       setBusy(false);
     }
@@ -233,11 +241,16 @@ function HeldHandleCard({
             type="button"
             disabled={busy || !canAdd}
             onClick={() =>
-              post(`/api/agents/auth-requests/${req.id}/use-existing`, {
-                project_id: chosenProject,
-                granted_scopes: req.requested_scopes,
-                canonical_id: held.canonical_id,
-              })
+              post(
+                `/api/agents/auth-requests/${req.id}/use-existing`,
+                {
+                  project_id: chosenProject,
+                  granted_scopes: req.requested_scopes,
+                  canonical_id: held.canonical_id,
+                  ...(renew ? { renew: true } : {}),
+                },
+                { renewable: true },
+              )
             }
           >
             Add {display} to the project
@@ -254,6 +267,21 @@ function HeldHandleCard({
           </Button>
         )}
       </div>
+      {needsRenew && (
+        <label className="flex items-start gap-2 text-xs text-amber-400">
+          <input
+            type="checkbox"
+            checked={renew}
+            disabled={busy}
+            onChange={(e) => setRenew(e.target.checked)}
+            aria-label="Renew expired grant"
+          />
+          <span>
+            The existing grant for this project expired. Choose renew to replace
+            the expired bound, then press Add again.
+          </span>
+        </label>
+      )}
       {error && (
         <p className="text-xs text-red-400" role="alert">
           {error}

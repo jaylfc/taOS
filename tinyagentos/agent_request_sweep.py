@@ -9,6 +9,7 @@ import logging
 
 from fastapi import Request
 
+from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.decision_events import (
     _close_decision_notification,
     _publish_answer_event,
@@ -44,7 +45,7 @@ async def _retire_linked_project_create_decisions(
         if meta.get("kind") != "project_create" or row.get("status") != "pending":
             continue
         try:
-            if not await decision_store.supersede(row["id"]):
+            if not await decision_store.supersede_if_pending(row["id"]):
                 continue
             updated = await decision_store.get(row["id"]) or row
             await _close_decision_notification(request, updated)
@@ -74,7 +75,6 @@ async def _sweep_store(
     auth-request intake or token pickup).
     """
     from tinyagentos.agent_request_expiry import expire_ids, stale_pending_ids
-    from tinyagentos.routes.agent_auth_requests import _get_approve_lock
 
     store = getattr(request.app.state, store_name, None)
     db = getattr(store, "_db", None)
@@ -88,9 +88,8 @@ async def _sweep_store(
         return
 
     for request_id in stale_ids:
-        lock = _get_approve_lock(request, request_id)
         try:
-            async with lock:
+            async with approve_lock(request, request_id):
                 flipped = await expire_ids(db, table, [request_id])
                 if request_id not in flipped:
                     continue
@@ -111,10 +110,6 @@ async def _sweep_store(
                 table,
                 exc_info=True,
             )
-        finally:
-            locks = getattr(request.app.state, "_approve_locks", None)
-            if locks is not None and locks.get(request_id) is lock:
-                locks.pop(request_id, None)
 
 
 async def sweep_auth_requests(request: Request) -> None:

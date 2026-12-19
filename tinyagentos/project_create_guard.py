@@ -48,7 +48,7 @@ async def closed_project_create_reason(
     status = record.get("status") if record else "missing"
     store = request.app.state.decision_store
     try:
-        if decision.get("status") == "pending" and await store.supersede(decision["id"]):
+        if decision.get("status") == "pending" and await store.supersede_if_pending(decision["id"]):
             refreshed = await store.get(decision["id"]) or decision
             await _close_decision_notification(request, refreshed)
             await _publish_answer_event(request, refreshed)
