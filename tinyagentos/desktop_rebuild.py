@@ -136,9 +136,9 @@ def _deps_install_needed(desktop_dir: Path) -> bool:
         return True
 
 
-def _record_deps_install(desktop_dir: Path) -> None:
-    """Record the current package-lock hash after a successful npm install."""
-    current = _lockfile_hash(desktop_dir)
+def _record_deps_install(desktop_dir: Path, lockfile_hash: str | None = None) -> None:
+    """Record a package-lock hash captured before a successful npm ci."""
+    current = lockfile_hash if lockfile_hash is not None else _lockfile_hash(desktop_dir)
     if current is None:
         return
     try:
@@ -548,10 +548,15 @@ async def rebuild_desktop_bundle_if_stale(
                 logger.info("Dependencies changed or missing — running npm ci...")
                 shell_marker = desktop_dir / "node_modules" / ".taos-deps-shell-lock"
                 shell_marker.unlink(missing_ok=True)
+                lock_hash_before = _lockfile_hash(desktop_dir)
+                (desktop_dir / _DEPS_MARKER).unlink(missing_ok=True)
                 rc, stderr = await run_deps_command(
                     "npm", "ci", "--silent", cwd=desktop_dir, timeout=timeout_seconds
                 )
-                if rc != 0:
+                if rc == 0:
+                    if lock_hash_before is not None:
+                        _record_deps_install(desktop_dir, lock_hash_before)
+                else:
                     # `npm ci` fails if package.json and the lockfile are out of sync — fall back to npm install.
                     logger.warning(
                         "npm ci failed (rc=%s), falling back to npm install: %s",
@@ -584,9 +589,10 @@ async def rebuild_desktop_bundle_if_stale(
                             )
                     except FileNotFoundError:
                         logger.warning("git not found; could not restore package-lock.json")
-                _record_deps_install(desktop_dir)
                 # Either outcome replaced node_modules; drop any shell marker so
                 # the next shell rebuild records the installed tree again.
+                # Fallback trees are never recorded: their marker stays absent
+                # so the next run retries npm ci against the committed lockfile.
                 shell_marker.unlink(missing_ok=True)
             else:
                 logger.info("Dependencies unchanged — skipping npm install.")

@@ -175,11 +175,13 @@ if [ -d desktop/node_modules ]; then
 fi
 
 if [ "$_deps_needed" = 1 ]; then
+    # Capture the inputs BEFORE npm ci runs: a checkout that changes manifests
+    # mid-install must leave the recorded hash stale so the next run reinstalls.
+    _verified_deps_hash="$(_deps_hash || true)"
     rm -f "$_deps_marker" 2>/dev/null || true
     if (cd desktop && npm ci --silent); then
-        # Record the inputs npm ci installed while still holding the lock, so
+        # Record the pre-install fingerprint while still holding the lock, so
         # no other rebuild path can change node_modules before the write.
-        _verified_deps_hash="$(_deps_hash || true)"
         if [ -n "$_verified_deps_hash" ] && [ -d desktop/node_modules ]; then
             printf '%s' "$_verified_deps_hash" > "$_deps_marker" 2>/dev/null || true
         fi
