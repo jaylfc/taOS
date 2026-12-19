@@ -7,7 +7,7 @@ secrets must not trigger file materialization.
 from pathlib import Path
 
 import pytest
-from unittest.mock import AsyncMock, patch, call
+from unittest.mock import AsyncMock, patch
 
 from tinyagentos.deployer import deploy_agent, DeployRequest
 
