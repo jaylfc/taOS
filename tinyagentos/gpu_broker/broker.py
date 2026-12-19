@@ -139,7 +139,7 @@ class GpuBroker:
         if not r.devices:
             return None
         return [{"uuid": d.uuid, "index": d.index, "total_mb": d.total_mb, "used_mb": d.used_mb,
-                 "free_mb": d.free_mb, "reserved_mb": self.ledger.reserved.get(d.uuid, 0),
+                 "free_mb": d.free_mb, "reserved_mb": self.ledger.free_mb(d.uuid, d.total_mb),
                  "source": r.source} for d in r.devices]
 
     async def _event(self, job_id: str, state: str, detail: dict | None = None) -> dict:
