@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import signal
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -57,3 +58,57 @@ async def deps_install_lock(project_root: Path) -> AsyncIterator[None]:
             os.close(fd)
         except OSError:
             pass
+
+
+async def _reap_process_tree(proc) -> None:
+    pid = getattr(proc, "pid", None)
+    if pid and os.name == "posix":
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    else:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    wait = getattr(proc, "wait", None)
+    if wait is None:
+        return
+    try:
+        await asyncio.wait_for(wait(), timeout=5.0)
+        return
+    except asyncio.TimeoutError:
+        pass
+    if pid and os.name == "posix":
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    else:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        await asyncio.wait_for(wait(), timeout=5.0)
+    except asyncio.TimeoutError:
+        logger.warning("Timed out waiting for dependency process %s to exit.", pid)
+
+
+async def run_deps_command(*args: str, cwd: Path, timeout: float) -> tuple[int, bytes]:
+    """Run an npm dependency command, reaping its tree on timeout/cancel."""
+    kwargs: dict = {
+        "cwd": str(cwd),
+        "stdout": asyncio.subprocess.PIPE,
+        "stderr": asyncio.subprocess.PIPE,
+    }
+    if os.name == "posix":
+        kwargs["start_new_session"] = True
+    proc = await asyncio.create_subprocess_exec(*args, **kwargs)
+    try:
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        await _reap_process_tree(proc)
+        raise
+    return proc.returncode, stderr

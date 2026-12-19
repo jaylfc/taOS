@@ -2160,10 +2160,11 @@ _try_prebuilt_bundle() {
         # desktop at all, which is what delete-then-move risked.
         _old=""
         if [[ -d "$INSTALL_DIR/static/desktop" ]]; then
-            _old="$INSTALL_DIR/static/.desktop-shell-trash-$$"
-            rm -rf "$_old"
-            if ! mv "$INSTALL_DIR/static/desktop" "$_old"; then
+            _old="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-trash-XXXXXX" 2>/dev/null || true)"
+            [[ -n "$_old" ]] && { rmdir "$_old" 2>/dev/null || _old=""; }
+            if [[ -z "$_old" ]] || ! mv "$INSTALL_DIR/static/desktop" "$_old"; then
                 warn "could not move the current desktop aside — leaving it in place"
+                [[ -n "$_old" ]] && rm -rf "$_old"
                 rm -rf "$_stage" "$_tarball"
                 return 1
             fi
@@ -2298,14 +2299,14 @@ if [[ "$_prebuilt_done" == "0" ]]; then
             if [[ "$(id -u)" == "0" && -n "$_spa_own" && "$_spa_own" != "root" ]]; then
                 chown -R "$_spa_own:" "$_spa_stage" 2>/dev/null || true
             fi
-            _spa_trash="$INSTALL_DIR/static/.desktop-shell-trash-$$"
-            rm -rf "$_spa_trash"
-            if [[ -d "$INSTALL_DIR/static/desktop" ]] && ! mv "$INSTALL_DIR/static/desktop" "$_spa_trash"; then
+            _spa_trash="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-trash-XXXXXX" 2>/dev/null || true)"
+            [[ -n "$_spa_trash" ]] && { rmdir "$_spa_trash" 2>/dev/null || _spa_trash=""; }
+            if [[ -d "$INSTALL_DIR/static/desktop" ]] && { [[ -z "$_spa_trash" ]] || ! mv "$INSTALL_DIR/static/desktop" "$_spa_trash"; }; then
                 _spa_build_ok=0
                 warn "could not move the existing static/desktop aside — previous bundle kept"
             elif ! _publish_rename "$_spa_stage" "$INSTALL_DIR/static/desktop"; then
                 if [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
-                    rm -rf "$_spa_trash"
+                    [[ -n "$_spa_trash" ]] && rm -rf "$_spa_trash"
                     warn "another rebuild published a complete static/desktop during the swap — staged bundle and superseded backup discarded"
                 elif [[ -e "$INSTALL_DIR/static/desktop" ]]; then
                     if [[ -d "$_spa_trash" ]]; then
@@ -2323,7 +2324,7 @@ if [[ "$_prebuilt_done" == "0" ]]; then
                 _spa_build_ok=0
             else
                 _spa_stage=""
-                rm -rf "$_spa_trash"
+                [[ -n "$_spa_trash" ]] && rm -rf "$_spa_trash"
             fi
         fi
         [[ -n "${_spa_stage:-}" ]] && rm -rf "$_spa_stage"
