@@ -2596,7 +2596,7 @@ _PIN_PANEL_SCRIPT = r"""
     }).then(function (res) {
       busy = false;
       if (res.status === 200 && res.body && res.body.ok) {
-        window.location.assign(nextUrl);
+        window.location.replace(nextUrl);
         return;
       }
       // 404 means PIN sign-in is not available from here at all; say so plainly
@@ -6706,7 +6706,7 @@ _LOCK_SCREEN_SCRIPT = r"""
         body: "{}"
       }).then(function (r) {
         swipeBusy = false;
-        if (r.ok) { window.location.assign(unlockNext()); return; }
+        if (r.ok) { window.location.replace(unlockNext()); return; }
         // Refused (the server's answer wins over this page's attribute):
         // fall back to the password, never to nothing.
         openPasswordSheet(r.status === 429
@@ -8641,6 +8641,25 @@ _LOCK_SCREEN_SCRIPT = r"""
       }
     });
   }
+
+  // Back/forward navigation guard: if the user presses Back from /desktop
+  // and lands on the lock screen, check if they're still authenticated.
+  // If so, replace the history entry with the destination instead of
+  // staying on the lock screen. Never redirects on a normal load.
+  window.addEventListener("pageshow", function (event) {
+    var isBackForward = event.persisted ||
+      (performance.getEntriesByType &&
+       performance.getEntriesByType("navigation")[0] &&
+       performance.getEntriesByType("navigation")[0].type === "back_forward");
+    if (!isBackForward) return;
+    var nextInput = document.querySelector('#pw-panel input[name="next"]');
+    var nextUrl = nextInput ? nextInput.value : "/desktop";
+    fetch("/auth/me", { credentials: "same-origin" })
+      .then(function (r) {
+        if (r.ok) { window.location.replace(nextUrl); }
+      })
+      .catch(function () { /* stay on lock screen */ });
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

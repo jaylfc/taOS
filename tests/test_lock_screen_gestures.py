@@ -27,6 +27,8 @@ import subprocess
 import pytest
 
 from tinyagentos.routes.auth import _LOCK_SCREEN_SCRIPT as LOCK_SCRIPT
+from tinyagentos.routes.auth import _PIN_PANEL_SCRIPT as PIN_SCRIPT
+from tinyagentos.routes.auth import _lock_screen_js
 
 
 def _balanced(src: str, start: int, opener: str, closer: str) -> str:
@@ -497,3 +499,458 @@ class TestGestureLatching:
         reads = re.findall(r"feedEl\.scrollTop(?!\s*=(?!=))", elsewhere)
         assert len(reads) == 1, f"feedEl.scrollTop is read {len(reads)} times outside the helpers"
         assert "var atTop" in elsewhere
+
+
+# --------------------------------------------------------------------------- #
+#  Lock screen navigation — back button must not return to lock screen         #
+# --------------------------------------------------------------------------- #
+#
+# tsk-g7iifk: every successful unlock leaves /auth/login in session history
+# behind /desktop. The back button from home should not take you to the lock
+# screen.
+#
+# Fix:
+# 1. PIN panel success: window.location.assign -> window.location.replace
+# 2. Swipe unlock success: window.location.assign -> window.location.replace
+# 3. Lock page: pageshow listener on back/forward navigation calls /auth/me,
+#    on 200 replaces to next url, on 401 does nothing, never fires on normal load.
+# --------------------------------------------------------------------------- #
+
+# Harness for testing the lock screen script navigation logic.
+# It provides a minimal DOM stand-in and mocks fetch/window.location.
+_NAV_HARNESS = r"""
+function makeEl(opts) {
+  opts = opts || {};
+  return {
+    _sel: opts.sel || [],
+    _parent: opts.parent || null,
+    _attrs: opts.attrs || {},
+    _h: {},
+    value: opts.value || "",
+    children: opts.children || [],
+    hidden: opts.hidden !== undefined ? opts.hidden : false,
+    scrollHeight: opts.scrollHeight || 0,
+    clientHeight: opts.clientHeight || 0,
+    scrollTop: 0,
+    addEventListener: function (t, fn) { (this._h[t] = this._h[t] || []).push(fn); },
+    setAttribute: function (k, v) { this._attrs[k] = v; },
+    getAttribute: function (k) {
+      return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null;
+    },
+    querySelector: function (sel) {
+      if (sel === '#pw-panel input[name="next"]') return this._attrs.nextInput || null;
+      if (sel === '.ls-feed') return this._feedEl || null;
+      if (sel === '#ls-pad') return this._padEl || null;
+      if (sel === 'input[type=password]') return this._attrs.passwordInput || null;
+      return opts.querySelector ? opts.querySelector(sel) : null;
+    },
+    querySelectorAll: function (sel) { return []; },
+    closest: function (sel) {
+      var n = this;
+      while (n) { if (n._sel && n._sel.indexOf(sel) !== -1) return n; n = n._parent; }
+      return null;
+    },
+    fire: function (t, ev) { (this._h[t] || []).slice().forEach(function (fn) { fn(ev); }); }
+  };
+}
+
+var SCN = JSON.parse(process.env.NAV_SCENARIO || '{}');
+
+var pinPanel = makeEl({
+  id: "pin-panel",
+  attrs: { "data-next": SCN.nextUrl || "/desktop", "data-username": "", "data-pin-length": SCN.pinLength ? String(SCN.pinLength) : null }
+});
+var pwPanel = makeEl({ id: "pw-panel", hidden: false });
+var nextInput = makeEl({ attrs: { name: "next", value: SCN.nextUrl || "/desktop" }, value: SCN.nextUrl || "/desktop" });
+pwPanel._attrs.nextInput = nextInput;
+var input = makeEl({ id: "pin-input", value: "" });
+input.focus = function(){}; input.replace = function(a,b){ this.value = String(this.value).split(a).join(b); return this.value; };
+var dots = makeEl({ id: "pin-dots", children: [] });
+var dotCount = SCN.dotCount || (SCN.pinLength || 4);
+for (var di=0; di<dotCount; di++) { dots.children.push(makeEl({ attrs: { "data-filled": "0" } })); }
+var err = makeEl({ id: "pin-error", textContent: "" });
+var submit = makeEl({ id: "pin-submit" });
+var toPw = makeEl({ id: "use-password" });
+var toPin = makeEl({ id: "use-pin" });
+
+var screenEl = makeEl({ id: "lockscreen", attrs: { "data-unlock": SCN.unlockMethod || "pin", "data-sheet": "none" } });
+var feedEl = makeEl({ sel: [".ls-feed"], parent: screenEl, scrollHeight: 300, clientHeight: 300 });
+screenEl._feedEl = feedEl;
+
+// Stub elements for lock screen script initialization
+var agentsEl = makeEl({ id: "ls-agents" });
+var tasksEl = makeEl({ id: "ls-tasks" });
+var activityEl = makeEl({ id: "ls-activity" });
+var timeEl = makeEl({ id: "ls-time" });
+var dateEl = makeEl({ id: "ls-date" });
+var batteryEl = makeEl({ id: "ls-battery" });
+var padEl = makeEl({ id: "ls-pad" });
+var unlockNoteEl = makeEl({ id: "ls-unlock-note" });
+var volEl = makeEl({ id: "ls-vol" });
+var carouselEl = makeEl({ id: "ls-carousel" });
+
+var body = makeEl({ sel: ["body"] });
+var document = {
+  body: body,
+  getElementById: function(id) {
+    var els = {
+      "pin-panel": pinPanel, "pw-panel": pwPanel, "pin-input": input,
+      "pin-dots": dots, "pin-error": err, "pin-submit": submit,
+      "use-password": toPw, "use-pin": toPin, "lockscreen": screenEl,
+      "ls-agents": agentsEl, "ls-tasks": tasksEl, "ls-activity": activityEl,
+      "ls-time": timeEl, "ls-date": dateEl, "ls-battery": batteryEl,
+      "ls-pad": padEl, "ls-unlock-note": unlockNoteEl,
+      "ls-vol": volEl, "ls-carousel": carouselEl
+    };
+    return els[id] || null;
+  },
+  readyState: "complete",
+  addEventListener: function(t, fn) { (this._h = this._h || {})[t] = (this._h[t] || []).concat(fn); },
+  _h: {},
+  querySelector: function(sel) {
+    if (sel === '#pw-panel input[name="next"]') return pwPanel._attrs.nextInput || null;
+    if (sel === '.ls-feed') return feedEl;
+    if (sel === '#ls-pad') return padEl;
+    if (sel === 'input[type=password]') return pwPanel._attrs.passwordInput || null;
+    return null;
+  },
+  fire: function(t, ev) { (this._h[t] || []).slice().forEach(function(fn){ fn(ev); }); }
+};
+
+var navigations = [];
+var pendingTimers = [];
+var window = {
+  location: {
+    assign: function(url) { navigations.push({ type: "assign", url: url }); },
+    replace: function(url) { navigations.push({ type: "replace", url: url }); },
+    href: "/auth/login"
+  },
+  taosOSK: null,
+  performance: {
+    getEntriesByType: function(type) {
+      if (type === "navigation") {
+        return [{ type: SCN.navType || "navigate" }];
+      }
+      return [];
+    }
+  },
+  localStorage: { getItem: function(){ return "{}"; }, setItem: function(){} },
+  matchMedia: function() { return { matches: false, addEventListener: function(){}, removeEventListener: function(){} }; },
+  setTimeout: function(fn){ pendingTimers.push(fn); return pendingTimers.length; },
+  clearTimeout: function(id){ if (id > 0 && id <= pendingTimers.length) pendingTimers[id-1] = null; },
+  ResizeObserver: function(fn){ return { observe: function(){}, disconnect: function(){} }; },
+  MutationObserver: function(fn){ return { observe: function(){}, disconnect: function(){} }; },
+  EventSource: function(){ return { addEventListener: function(){}, close: function(){} }; },
+  dispatchEvent: function(ev) {
+    // Handle pageshow event
+    if (ev.type === "pageshow" && window.onpageshow) {
+      window.onpageshow(ev);
+    }
+    return true;
+  },
+  onpageshow: null,
+  addEventListener: function(t, fn) {
+    if (t === "pageshow") window.onpageshow = fn;
+  }
+};
+
+var fetchCalls = [];
+global.fetch = function(url, opts) {
+  fetchCalls.push({ url: url, opts: opts });
+  if (SCN.fetchFail) { return Promise.reject(new Error("fail")); }
+  if (SCN.fetchStatus && SCN.fetchStatus !== 200) {
+    return Promise.resolve({ status: SCN.fetchStatus, ok: false, json: function(){ return Promise.resolve(SCN.fetchBody || {}); } });
+  }
+  return Promise.resolve({ status: 200, ok: true, json: function(){ return Promise.resolve({ ok: true }); } });
+};
+
+// Expose window globals as global for Node.js
+global.ResizeObserver = window.ResizeObserver;
+global.MutationObserver = window.MutationObserver;
+global.EventSource = window.EventSource;
+global.performance = window.performance;
+
+__SCRIPT__
+
+document.fire("DOMContentLoaded", {});
+
+// Trigger PIN entry if requested
+if (SCN.typePin) {
+  input.value = SCN.typePin;
+  var h = input._h["input"] || [];
+  for (var i=0; i<h.length; i++) { h[i].call(input, {}); }
+  if (input._h["keydown"]) {
+    var kh = input._h["keydown"] || [];
+    for (var k=0; k<kh.length; k++) { kh[k].call(input, { key: "Enter", preventDefault: function(){} }); }
+  }
+}
+
+// Trigger swipeUnlock if requested
+if (SCN.callSwipeUnlock && typeof swipeUnlock === "function") {
+  swipeUnlock();
+}
+
+// Simulate pageshow event if requested
+if (SCN.simulatePageshow) {
+  var persisted = SCN.persisted !== undefined ? SCN.persisted : false;
+  window.dispatchEvent({ type: "pageshow", persisted: persisted });
+}
+
+// Wait for promises to settle before output
+setTimeout(function() {
+  process.stdout.write(JSON.stringify({ navigations: navigations, fetchCalls: fetchCalls }));
+}, 0);
+"""
+
+
+def _run_nav_scenario(scenario: dict, script: str) -> dict:
+    """Run a navigation scenario with the given script."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.fail("node required")
+    harness = _NAV_HARNESS.replace("__SCRIPT__", script)
+    env = os.environ.copy()
+    env["NAV_SCENARIO"] = json.dumps(scenario)
+    # Write harness to a temp file to avoid "Argument list too long"
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".js", delete=False) as f:
+        f.write(harness)
+        temp_path = f.name
+    try:
+        proc = subprocess.run([node, temp_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=10)
+    finally:
+        os.unlink(temp_path)
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr.decode())
+    return json.loads(proc.stdout.decode())
+
+
+def _pin_script_source(with_fix: bool = True) -> str:
+    """Return the PIN panel script source, optionally with the fix reverted."""
+    src = PIN_SCRIPT
+    if not with_fix:
+        # Revert the fix: replace() -> assign()
+        src = src.replace('window.location.replace(nextUrl)', 'window.location.assign(nextUrl)')
+        assert 'window.location.assign(nextUrl)' in src, "mutation did not apply"
+    return src
+
+
+def _swipe_unlock_function() -> str:
+    """Extract the swipeUnlock function from the lock screen script."""
+    src = _lock_screen_js()
+    # Find the swipeBusy variable declaration
+    swipe_busy_idx = src.find("var swipeBusy = false;")
+    # Find the swipeUnlock function
+    head = "function swipeUnlock()"
+    assert head in src, "swipeUnlock function not found"
+    swipe_unlock = _balanced(src, src.index(head), "{", "}")
+    # Find the openPasswordSheet function
+    head2 = "function openPasswordSheet("
+    assert head2 in src, "openPasswordSheet function not found"
+    open_password_sheet = _balanced(src, src.index(head2), "{", "}")
+    # Find the unlockNext function
+    head3 = "function unlockNext()"
+    assert head3 in src, "unlockNext function not found"
+    unlock_next = _balanced(src, src.index(head3), "{", "}")
+    # Combine them
+    parts = []
+    if swipe_busy_idx != -1:
+        parts.append("var swipeBusy = false;")
+    parts.append(unlock_next)
+    parts.append(open_password_sheet)
+    parts.append(swipe_unlock)
+    return "\n".join(parts)
+
+
+def _unlock_next_function() -> str:
+    """Extract the unlockNext function from the lock screen script."""
+    src = _lock_screen_js()
+    head = "function unlockNext()"
+    assert head in src, "unlockNext function not found"
+    return _balanced(src, src.index(head), "{", "}")
+
+
+def _open_password_sheet_function() -> str:
+    """Extract the openPasswordSheet function from the lock screen script."""
+    src = _lock_screen_js()
+    head = "function openPasswordSheet("
+    assert head in src, "openPasswordSheet function not found"
+    return _balanced(src, src.index(head), "{", "}")
+
+
+def _pageshow_listener() -> str:
+    """Extract the pageshow listener from the lock screen script."""
+    src = _lock_screen_js()
+    head = 'window.addEventListener("pageshow"'
+    idx = src.find(head)
+    if idx == -1:
+        return ""
+    # Find the end of the addEventListener call
+    end = src.find('});', idx)
+    if end == -1:
+        return ""
+    end = src.find('});', end + 2)
+    if end == -1:
+        return ""
+    return src[idx:end + 2]
+
+
+def _lock_script_source(with_fix: bool = True, with_pageshow: bool = True) -> str:
+    """Return a minimal lock screen script for navigation testing."""
+    # Build a minimal script with only the functions we need
+    parts = [_swipe_unlock_function()]
+    if with_pageshow:
+        listener = _pageshow_listener()
+        if listener:
+            parts.append(listener)
+    src = "\n".join(parts)
+    
+    if not with_fix:
+        # Revert the swipe unlock fix: replace() -> assign()
+        src = src.replace('window.location.replace(unlockNext())', 'window.location.assign(unlockNext())')
+        assert 'window.location.assign(unlockNext())' in src, "swipe unlock mutation did not apply"
+    if not with_pageshow:
+        # Verify pageshow listener is not present
+        assert 'window.addEventListener("pageshow"' not in src, "pageshow should not be in script"
+    return src
+
+
+class TestLockScreenNavigation:
+    """tsk-g7iifk: back button from home must not return to lock screen."""
+
+    def test_pin_unlock_uses_replace_not_assign(self):
+        """A successful PIN unlock calls location.replace, never location.assign."""
+        script = _pin_script_source(with_fix=True)
+        res = _run_nav_scenario({
+            "nextUrl": "/desktop",
+            "pinLength": 4,
+            "fetchStatus": 200,
+            "fetchBody": { "ok": True },
+            "typePin": "1234"
+        }, script)
+        # Should have exactly one navigation, and it must be replace
+        assert len(res["navigations"]) == 1
+        assert res["navigations"][0]["type"] == "replace"
+        assert res["navigations"][0]["url"] == "/desktop"
+
+    def test_swipe_unlock_uses_replace_not_assign(self):
+        """A successful swipe unlock calls location.replace, never location.assign."""
+        script = _lock_script_source(with_fix=True, with_pageshow=False)
+        res = _run_nav_scenario({
+            "nextUrl": "/desktop",
+            "unlockMethod": "swipe",
+            "fetchStatus": 200,
+            "fetchBody": { "ok": True },
+            "callSwipeUnlock": True
+        }, script)
+        # Should have exactly one navigation, and it must be replace
+        assert len(res["navigations"]) == 1
+        assert res["navigations"][0]["type"] == "replace"
+        assert res["navigations"][0]["url"] == "/desktop"
+
+    def test_pageshow_back_forward_with_auth_200_replaces_to_next(self):
+        """A back/forward pageshow with /auth/me 200 calls replace to next url."""
+        script = _lock_script_source(with_fix=True, with_pageshow=True)
+        res = _run_nav_scenario({
+            "nextUrl": "/desktop",
+            "unlockMethod": "pin",
+            "simulatePageshow": True,
+            "persisted": True,
+            "navType": "back_forward",
+            "fetchStatus": 200,
+            "fetchBody": { "ok": True }
+        }, script)
+        # Should call /auth/me and then replace to /desktop
+        auth_me_calls = [c for c in res["fetchCalls"] if c["url"] == "/auth/me"]
+        assert len(auth_me_calls) == 1
+        assert auth_me_calls[0]["opts"]["credentials"] == "same-origin"
+        assert len(res["navigations"]) == 1
+        assert res["navigations"][0]["type"] == "replace"
+        assert res["navigations"][0]["url"] == "/desktop"
+
+    def test_pageshow_back_forward_with_auth_401_does_not_navigate(self):
+        """A back/forward pageshow with /auth/me 401 does not navigate."""
+        script = _lock_script_source(with_fix=True, with_pageshow=True)
+        res = _run_nav_scenario({
+            "nextUrl": "/desktop",
+            "unlockMethod": "pin",
+            "simulatePageshow": True,
+            "persisted": True,
+            "navType": "back_forward",
+            "fetchStatus": 401,
+            "fetchBody": { "error": "unauthorized" }
+        }, script)
+        # Should call /auth/me but NOT navigate
+        auth_me_calls = [c for c in res["fetchCalls"] if c["url"] == "/auth/me"]
+        assert len(auth_me_calls) == 1
+        assert len(res["navigations"]) == 0
+
+    def test_pageshow_normal_load_does_not_call_auth_me(self):
+        """A normal (navigate) pageshow does not call /auth/me at all."""
+        script = _lock_script_source(with_fix=True, with_pageshow=True)
+        res = _run_nav_scenario({
+            "nextUrl": "/desktop",
+            "unlockMethod": "pin",
+            "simulatePageshow": True,
+            "persisted": False,
+            "navType": "navigate",
+            "fetchStatus": 200
+        }, script)
+        # Should NOT call /auth/me on normal load
+        auth_me_calls = [c for c in res["fetchCalls"] if c["url"] == "/auth/me"]
+        assert len(auth_me_calls) == 0
+        assert len(res["navigations"]) == 0
+
+    def test_pageshow_without_persisted_but_back_forward_type_calls_auth_me(self):
+        """A pageshow with navType=back_forward (but not persisted) still calls /auth/me."""
+        script = _lock_script_source(with_fix=True, with_pageshow=True)
+        res = _run_nav_scenario({
+            "nextUrl": "/desktop",
+            "unlockMethod": "pin",
+            "simulatePageshow": True,
+            "persisted": False,
+            "navType": "back_forward",
+            "fetchStatus": 200,
+            "fetchBody": { "ok": True }
+        }, script)
+        auth_me_calls = [c for c in res["fetchCalls"] if c["url"] == "/auth/me"]
+        assert len(auth_me_calls) == 1
+        assert len(res["navigations"]) == 1
+        assert res["navigations"][0]["type"] == "replace"
+        assert res["navigations"][0]["url"] == "/desktop"
+
+    def test_harness_observes_pin_assign_before_fix(self):
+        """CONTROL: with fix reverted, PIN unlock uses assign (proves test works)."""
+        script = _pin_script_source(with_fix=False)
+        res = _run_nav_scenario({
+            "nextUrl": "/desktop",
+            "pinLength": 4,
+            "fetchStatus": 200,
+            "fetchBody": { "ok": True },
+            "typePin": "1234"
+        }, script)
+        assert len(res["navigations"]) == 1
+        assert res["navigations"][0]["type"] == "assign"
+        assert res["navigations"][0]["url"] == "/desktop"
+
+    def test_harness_observes_swipe_assign_before_fix(self):
+        """CONTROL: with fix reverted, swipe unlock uses assign (proves test works)."""
+        script = _lock_script_source(with_fix=False, with_pageshow=False)
+        assert 'window.location.assign(unlockNext())' in script
+        assert 'window.location.replace(unlockNext())' not in script
+
+    def test_harness_observes_pageshow_removed(self):
+        """CONTROL: with pageshow removed, back/forward does not call /auth/me."""
+        script = _lock_script_source(with_fix=True, with_pageshow=False)
+        res = _run_nav_scenario({
+            "nextUrl": "/desktop",
+            "unlockMethod": "pin",
+            "simulatePageshow": True,
+            "persisted": True,
+            "navType": "back_forward",
+            "fetchStatus": 200,
+            "fetchBody": { "ok": True }
+        }, script)
+        auth_me_calls = [c for c in res["fetchCalls"] if c["url"] == "/auth/me"]
+        assert len(auth_me_calls) == 0
+        assert len(res["navigations"]) == 0
