@@ -2160,10 +2160,6 @@ _try_prebuilt_bundle() {
         # still write here; only meaningful when installing as root. Trailing
         # colon sets the owner's primary group (do not assume a group named
         # after the user exists).
-        # Record the source tree this verified bundle was built from so the
-        # rebuild service's provenance check skips a rebuild on first start:
-        # the tarball's archived mtimes can be older than the fresh checkout.
-        printf '%s\n' "$_remote_tree" > "$INSTALL_DIR/static/desktop/.taos-bundle-provenance"
         _own="$(stat -c '%U' "$INSTALL_DIR" 2>/dev/null || stat -f '%Su' "$INSTALL_DIR" 2>/dev/null || echo "")"
         if [[ "$(id -u)" == "0" && -n "$_own" && "$_own" != "root" ]]; then
             chown -R "$_own:" "$INSTALL_DIR/static/desktop" 2>/dev/null || true
@@ -2196,6 +2192,21 @@ if [[ "$_prebuilt_done" == "0" ]]; then
     if command -v npm >/dev/null 2>&1; then
         log "building desktop SPA locally (no matching prebuilt bundle for this source)"
         log "  note: the vite build needs roughly 2-4GB of free memory; on small boards close other services first"
+        # An interrupted earlier swap may have moved static/desktop aside and
+        # never installed the replacement. Restore the newest complete bundle
+        # before staging another build.
+        if [[ ! -f "$INSTALL_DIR/static/desktop/index.html" && ! -e "$INSTALL_DIR/static/desktop" ]]; then
+            _spa_recover=""
+            for _spa_cand in "$INSTALL_DIR"/static/.desktop-shell-trash-*; do
+                [[ -f "$_spa_cand/index.html" ]] || continue
+                if [[ -z "$_spa_recover" || "$_spa_cand" -nt "$_spa_recover" ]]; then
+                    _spa_recover="$_spa_cand"
+                fi
+            done
+            if [[ -n "$_spa_recover" ]] && mv "$_spa_recover" "$INSTALL_DIR/static/desktop" 2>/dev/null; then
+                warn "restored a previous desktop bundle left by an interrupted swap"
+            fi
+        fi
         _spa_deps_ok=1
         if ! (cd "$INSTALL_DIR/desktop" && npm ci --silent); then
             warn "npm ci failed — falling back to npm install (the lockfile will be restored afterwards)"
@@ -2205,8 +2216,10 @@ if [[ "$_prebuilt_done" == "0" ]]; then
                 # npm install can rewrite desktop/package-lock.json (npm-version
                 # differences); restore the committed copy so the tree stays
                 # clean and the post-install rebuild service skips instead of
-                # rebuilding the SPA on every start.
-                git -C "$INSTALL_DIR" checkout -- desktop/package-lock.json >/dev/null 2>&1 \
+                # rebuilding the SPA on every start. Use the owner-aware git
+                # helper: on a root upgrade of a taos-owned checkout plain
+                # `git -C` trips Git's dubious-ownership check.
+                _git_ro checkout -- desktop/package-lock.json >/dev/null 2>&1 \
                     || warn "could not restore desktop/package-lock.json after npm install"
             fi
         fi
@@ -2215,9 +2228,11 @@ if [[ "$_prebuilt_done" == "0" ]]; then
         fi
         # Build into a staging directory, then swap it in: vite empties --outDir
         # at the start of a build, so building in place destroys an existing
-        # static/desktop before the new bundle is written.
+        # static/desktop before the new bundle is written. The stage/trash
+        # prefixes are shell-specific so the Python rebuild's cleanup
+        # (.desktop-build-* / desktop.trash-*) can never delete a live stage.
         mkdir -p "$INSTALL_DIR/static" 2>/dev/null || true
-        _spa_stage="$(mktemp -d "$INSTALL_DIR/static/.desktop-build-XXXXXX" 2>/dev/null || true)"
+        _spa_stage="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-build-XXXXXX" 2>/dev/null || true)"
         _spa_build_ok=1
         if [[ -n "$_spa_stage" ]]; then
             _spa_out="$(cd "$_spa_stage" && pwd)"
@@ -2227,24 +2242,44 @@ if [[ "$_prebuilt_done" == "0" ]]; then
                 _spa_build_ok=0
                 warn "the desktop build finished but produced no index.html in the staging directory"
             fi
+        elif [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
+            die "could not create a staging directory under $INSTALL_DIR/static — refusing to build in place because an existing static/desktop bundle would be emptied. Fix permissions/space and re-run; the existing bundle is untouched."
         else
-            warn "could not create a staging directory under $INSTALL_DIR/static — building in place"
+            warn "could not create a staging directory under $INSTALL_DIR/static — building in place (no existing bundle to preserve)"
             (cd "$INSTALL_DIR/desktop" && npm run build) || _spa_build_ok=0
         fi
         if [[ "$_spa_build_ok" == "1" && -n "$_spa_stage" ]]; then
-            _spa_trash="$INSTALL_DIR/static/desktop.trash-$$"
+            # mktemp -d is mode 0700; make the stage readable by the service
+            # account BEFORE publication, otherwise a root upgrade publishes a
+            # root-only static/desktop and /desktop 404s until a later chown.
+            chmod 0755 "$_spa_stage" 2>/dev/null || true
+            _spa_own="$(stat -c '%U' "$INSTALL_DIR" 2>/dev/null || stat -f '%Su' "$INSTALL_DIR" 2>/dev/null || echo "")"
+            if [[ "$(id -u)" == "0" && -n "$_spa_own" && "$_spa_own" != "root" ]]; then
+                chown -R "$_spa_own:" "$_spa_stage" 2>/dev/null || true
+            fi
+            _spa_trash="$INSTALL_DIR/static/.desktop-shell-trash-$$"
             rm -rf "$_spa_trash"
             if [[ -d "$INSTALL_DIR/static/desktop" ]] && ! mv "$INSTALL_DIR/static/desktop" "$_spa_trash"; then
                 _spa_build_ok=0
                 warn "could not move the existing static/desktop aside — previous bundle kept"
             elif [[ "$_spa_build_ok" == "1" ]]; then
-                if mv "$_spa_stage" "$INSTALL_DIR/static/desktop"; then
+                if [[ -e "$INSTALL_DIR/static/desktop" ]]; then
+                    warn "another rebuild recreated static/desktop during the swap — staged bundle discarded; backup remains at $_spa_trash"
+                    _spa_build_ok=0
+                elif mv "$_spa_stage" "$INSTALL_DIR/static/desktop"; then
                     _spa_stage=""
                     rm -rf "$_spa_trash"
                 else
-                    [[ -d "$_spa_trash" ]] && mv "$_spa_trash" "$INSTALL_DIR/static/desktop" 2>/dev/null || true
+                    if [[ -d "$_spa_trash" ]]; then
+                        if mv "$_spa_trash" "$INSTALL_DIR/static/desktop" 2>/dev/null; then
+                            warn "could not swap the built desktop bundle into static/desktop — previous bundle restored"
+                        else
+                            warn "could not swap the built desktop bundle into static/desktop AND could not restore the previous bundle; it remains at $_spa_trash — restore it manually"
+                        fi
+                    else
+                        warn "could not swap the built desktop bundle into static/desktop — no previous bundle existed"
+                    fi
                     _spa_build_ok=0
-                    warn "could not swap the built desktop bundle into static/desktop — previous bundle restored"
                 fi
             fi
         fi
