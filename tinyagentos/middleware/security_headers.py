@@ -84,7 +84,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("Content-Security-Policy", csp)
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        # HTML pages carry same-origin <form> submissions, and a browser sends
+        # "Origin: null" on a form POST when the document's referrer policy is
+        # no-referrer (Fetch spec). That looks like a sandboxed cross-site form
+        # to is_cross_site_post(), which broke first-run setup on a fresh
+        # install. same-origin keeps the real Origin for our own forms while
+        # still withholding the Referer from every other origin; JSON/API
+        # responses keep no-referrer.
+        content_type = response.headers.get("content-type", "")
+        is_html = content_type.split(";", 1)[0].strip().lower() == "text/html"
+        response.headers.setdefault("Referrer-Policy", "same-origin" if is_html else "no-referrer")
         response.headers.setdefault(
             "Permissions-Policy",
             "geolocation=(), camera=(), microphone=(), payment=(), usb=(), "

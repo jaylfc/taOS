@@ -957,6 +957,18 @@ means the real caller could not reach the route the way your test does: send the
 header, do not add the marker. See "CSRF in tests" in the development skill for
 the full rules.
 
+First-run setup also checks `is_cross_site_post()` (`tinyagentos/auth_context.py`)
+on the form path of `/auth/setup` and on `/setup/complete`: `Sec-Fetch-Site:
+cross-site`, or an `Origin` whose host differs from `Host`, gets a 403. HTML
+responses (the server-rendered `/auth/setup` and `/auth/login` pages and the SPA
+shell) carry `Referrer-Policy: same-origin`, while JSON/API responses keep
+`no-referrer` — a browser under `no-referrer` sends `Origin: null` on a
+same-origin form POST, which looks identical to a sandboxed cross-site form.
+`Origin: null` is still refused unless the browser also sends `Sec-Fetch-Site:
+same-origin`, a forbidden header the browser sets itself. Both auth pages also
+declare `/static/favicon.ico` so a browser does not fall back to the
+auth-gated `/favicon.ico` and log a 401.
+
 ## Proxy cookie isolation (all four proxies, one shared set)
 
 taOS forwards requests to three different kinds of upstream — the taos.my

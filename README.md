@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 <details><summary>Alpine / postmarketOS — install dependencies first</summary>
 
 ```bash
-sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools
+sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -87,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 ```bash
 sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   bash python3 python3-venv python3-pip git curl ca-certificates \
-  libtorrent-rasterbar-dev libboost-python-dev sqlite3 libsqlcipher-dev vulkan-tools
+  libtorrent-rasterbar-dev libboost-python-dev sqlite3 libsqlcipher-dev vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -97,7 +97,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 ```bash
 sudo dnf install -y bash python3 python3-pip git curl \
   rb_libtorrent-devel rb_libtorrent-python3 boost-python3 \
-  sqlite nodejs npm sqlcipher-devel vulkan-tools
+  sqlite nodejs npm sqlcipher-devel vulkan-tools gnupg2
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -106,12 +106,12 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 
 ```bash
 sudo pacman -Sy --needed bash python python-pip git curl \
-  libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools
+  libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
 
-Node 22 is installed by the script itself (NodeSource); it is not in these lists.
+Node 22 is installed by the script itself (NodeSource); it is not in these lists. NodeSource's signing key is verified with `gpg`, so `gnupg` is required too — the installer adds it automatically, and the lists above include it for anyone preinstalling dependencies.
 
 Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port.
 
@@ -502,7 +502,7 @@ Full transparency on every file, service, user, and port the installers touch. N
 
 ### Controller install (`scripts/install-server.sh`)
 
-Run `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh` on a fresh Debian / Ubuntu / Fedora / Arch / Alpine box to get the controller fully installed, repo cloned to `~/tinyagentos/`, venv created, all deps installed, and both `tinyagentos.service` (port 6969) and `qmd.service` (port 7832) registered and started.
+Run `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh` on a fresh Debian / Ubuntu / Fedora / Arch / Alpine box to get the controller fully installed, repo cloned to `~/tinyagentos/`, venv created, all deps installed, and both `tinyagentos.service` (port 6969) and `qmd.service` (port 7832) registered and started. The completion summary prints the primary LAN URL (taken from the default route, so Docker/Incus bridge addresses are skipped) alongside the localhost URL.
 
 | Where | What |
 |---|---|
@@ -599,7 +599,7 @@ find . -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 sudo systemctl restart tinyagentos
 ```
 
-You do not build the UI on every machine. `install-server.sh` and the in-app update download a prebuilt SPA bundle published by CI, matched to your `desktop/` source by its git tree hash, so installs and upgrades are fast and never run the memory-heavy vite build (which used to OOM on small machines like an 8GB WSL). The restart above triggers the same conditional fetch via the unit's `ExecStartPre` step when the desktop source changed. A local build (`cd desktop && npm install && npm run build`) is only needed for local frontend development, or kicks in automatically as a fallback when no matching prebuilt bundle is available.
+You do not build the UI on every machine. `install-server.sh` and the in-app update download a prebuilt SPA bundle published by CI, matched to your `desktop/` source by its git tree hash, so installs and upgrades are fast and never run the memory-heavy vite build (which used to OOM on small machines like an 8GB WSL). The restart above triggers the same conditional fetch via the unit's `ExecStartPre` step when the desktop source changed. A local SPA build (`cd desktop && npm ci && npm run build`) is only needed for local frontend development and writes directly into `static/desktop` (Vite's default), so it can briefly empty the live UI. When the installer or the rebuild service script (`scripts/rebuild-desktop.sh`) builds locally (the fallback when no matching prebuilt bundle is available), they run `npm ci` (with a lockfile-restoring `npm install` fallback that does not record dependency reuse), build into a staging directory and swap it into `static/desktop` so the running UI stays available during those rebuilds. If a build fails, read the compiler output above it — a TypeScript error is just as likely as the machine running out of memory.
 
 **Worker:**
 
