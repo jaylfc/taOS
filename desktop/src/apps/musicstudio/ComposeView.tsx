@@ -1,4 +1,4 @@
-import { Loader2, Play, Sparkles } from "lucide-react";
+import { Loader2, Music2, Play, Sparkles } from "lucide-react";
 
 const STYLE_CHIPS = ["Lo-fi", "Cinematic", "House", "Ambient", "Drum and bass", "Hip-hop"];
 
@@ -21,6 +21,9 @@ export interface ComposeViewProps {
   needsBackend: boolean;
   onGenerate: () => void;
   onOpenStore: () => void;
+  /** Bring a composed track into the current song. Absent when the host has
+   *  no song to import into; the button is then not rendered. */
+  onImport?: (track: ComposedTrack) => void;
 }
 
 export function ComposeView({
@@ -35,6 +38,7 @@ export function ComposeView({
   needsBackend,
   onGenerate,
   onOpenStore,
+  onImport,
 }: ComposeViewProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -146,6 +150,21 @@ export function ComposeView({
               <span className="whitespace-nowrap text-[11px] text-shell-text-tertiary">
                 {result.duration}s
               </span>
+
+              {onImport && (
+                <button
+                  type="button"
+                  aria-label={`Add ${result.prompt} to song`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onImport(result);
+                  }}
+                  className="flex flex-none items-center gap-1.5 rounded-lg border border-shell-border bg-shell-surface-active px-2.5 py-1.5 text-[11.5px] font-bold text-shell-text hover:bg-white/10"
+                >
+                  <Music2 size={13} />
+                  Add to song
+                </button>
+              )}
             </div>
           ))}
         </div>

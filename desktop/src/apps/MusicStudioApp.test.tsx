@@ -1,5 +1,5 @@
-import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /* Tone.js and smplr both require a real AudioContext, which jsdom does not
  * implement -- mock both so the Studio Engine can mount without them.
@@ -30,6 +30,13 @@ vi.mock("tone", () => {
       return this;
     }
     triggerAttackRelease() {}
+    dispose() {}
+  }
+  class FakePlayer {
+    connect() {
+      return this;
+    }
+    start() {}
     dispose() {}
   }
   let idCounter = 0;
@@ -66,6 +73,7 @@ vi.mock("tone", () => {
     PolySynth: FakeSynth,
     AMSynth: FakeSynth,
     Synth: FakeSynth,
+    Player: FakePlayer,
   };
 });
 
@@ -73,6 +81,23 @@ vi.mock("smplr", () => ({
   SplendidGrandPiano: () => ({ ready: Promise.resolve(), start: vi.fn(), dispose: vi.fn() }),
   Soundfont: () => ({ ready: Promise.resolve(), start: vi.fn(), dispose: vi.fn() }),
 }));
+
+function mockFetch(
+  responses: Record<string, { ok: boolean; status?: number; body: unknown }>,
+) {
+  return vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const key = `${method} ${input}`;
+    const hit = responses[key] ?? responses[input] ?? responses["*"];
+    if (!hit) throw new Error(`Unmocked fetch: ${key}`);
+    return Promise.resolve({
+      ok: hit.ok,
+      status: hit.status ?? (hit.ok ? 200 : 422),
+      headers: { get: (name: string) => (name === "content-type" ? "application/json" : null) },
+      json: () => Promise.resolve(hit.body),
+    });
+  });
+}
 
 import { MusicStudioApp } from "./MusicStudioApp";
 
@@ -144,5 +169,62 @@ describe("MusicStudioApp", () => {
     expect(screen.getByRole("button", { name: "Drums" })).toBeDefined();
     expect(screen.getByText("Boom Bap Kit")).toBeDefined();
     expect(screen.getByText("Rhodes Mk I")).toBeDefined();
+  });
+
+  it("shows an import action on each composed track after a compose 200", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({
+        "GET /api/music/status": { ok: true, body: { available: true } },
+        "POST /api/music/compose": {
+          ok: true,
+          body: { filename: "track-1.wav", path: "/api/music/track-1.wav", duration: 10 },
+        },
+      }),
+    );
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+    fireEvent.change(screen.getByPlaceholderText(/a warm lo-fi beat/), {
+      target: { value: "a warm lo-fi beat" },
+    });
+    // Wait for the backend status probe to resolve so Generate enables.
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Generate" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    // The composed track card renders once the 200 lands.
+    await waitFor(() => expect(document.querySelectorAll("audio").length).toBe(1));
+    // The dead end is gone: each composed track carries an import action.
+    expect(screen.getByRole("button", { name: /Add .* to song/ })).toBeDefined();
+    vi.unstubAllGlobals();
+  });
+
+  it("dispatches the composed track into the engine when imported", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({
+        "GET /api/music/status": { ok: true, body: { available: true } },
+        "POST /api/music/compose": {
+          ok: true,
+          body: { filename: "track-1.wav", path: "/api/music/track-1.wav", duration: 10 },
+        },
+      }),
+    );
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+    fireEvent.change(screen.getByPlaceholderText(/a warm lo-fi beat/), {
+      target: { value: "a warm lo-fi beat" },
+    });
+    // Wait for the backend status probe to resolve so Generate enables.
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Generate" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(document.querySelectorAll("audio").length).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: /Add .* to song/ }));
+    // The import lands back in the Studio: the track shows in the track list.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Studio" })).toBeTruthy());
+    expect(screen.getByText(/a warm lo-fi beat/)).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 });

@@ -48,6 +48,10 @@ export interface Track {
   pan: number;
   muted: boolean;
   soloed: boolean;
+  /** Set when this track was imported from a generated/composed audio file
+   *  (ComposeView "Add to song"). The engine plays the file via Tone.Player
+   *  instead of synthesizing notes; `clips` stays empty for such tracks. */
+  audioUrl?: string;
 }
 
 export interface Song {
