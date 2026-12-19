@@ -26,6 +26,47 @@ interface SearchResult {
   runtime?: AppRuntime;
 }
 
+/** One memory/message/file result row (shared by the Memory, Messages, and
+ *  Files sections so the palette stays within its size budget). */
+function ResultRow({
+  result, selected, onHover, getIcon,
+}: {
+  result: SearchResult;
+  selected: boolean;
+  onHover: () => void;
+  getIcon: (name: string) => React.ReactNode;
+}) {
+  return (
+    <button
+      key={result.id}
+      onClick={result.action}
+      onMouseEnter={onHover}
+      className={`w-full flex items-start gap-3 px-4 py-2.5 text-left transition-colors ${
+        selected ? "bg-accent/15" : "hover:bg-white/5"
+      }`}
+    >
+      <div
+        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+          selected ? "bg-slate-500/20 text-slate-300" : "bg-shell-surface text-shell-text-secondary"
+        }`}
+      >
+        {getIcon(result.icon)}
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-sm text-shell-text truncate">{result.name}</div>
+        {result.subtitle && (
+          <div className="text-[11px] text-shell-text-tertiary truncate mt-0.5">
+            {result.subtitle}
+          </div>
+        )}
+      </div>
+      <span className="text-[10px] text-shell-text-tertiary uppercase tracking-wider shrink-0">
+        {result.category}
+      </span>
+    </button>
+  );
+}
+
 export function SearchPalette({ open, onClose, onOpenApp }: Props) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -162,9 +203,101 @@ export function SearchPalette({ open, onClose, onOpenApp }: Props) {
     };
   }, [query, openWindow, onClose, onOpenApp]);
 
+  // Messages search (taOS #140): substring over the chat store via
+  // /api/search/messages (membership-scoped server-side).
+  const [messageResults, setMessageResults] = useState<SearchResult[]>([]);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || q.length < 2) {
+      setMessageResults([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(
+        `/api/search/messages?q=${encodeURIComponent(q)}&limit=5`,
+        { signal: controller.signal },
+      )
+        .then((r) => (r.ok ? r.json() : { results: [] }))
+        .then((data) => {
+          const items = Array.isArray(data?.results) ? data.results : [];
+          setMessageResults(
+            items.map((m: { id: string; channel_id: string; content: string }) => ({
+              id: `msg-${m.id}`,
+              name: m.content.slice(0, 60) || "Message",
+              category: "message",
+              icon: "message-circle",
+              type: "memory" as const,
+              subtitle: m.content.slice(0, 100),
+              action: () => {
+                const msgApp = getApp("messages");
+                if (msgApp) {
+                  const wid = openWindow("messages", msgApp.defaultSize);
+                  onOpenApp?.(wid);
+                }
+                onClose();
+              },
+            })),
+          );
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, openWindow, onClose, onOpenApp]);
+
+  // Files search (taOS #140): substring over library item titles via
+  // /api/search/files.
+  const [fileResults, setFileResults] = useState<SearchResult[]>([]);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || q.length < 2) {
+      setFileResults([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(
+        `/api/search/files?q=${encodeURIComponent(q)}&limit=5`,
+        { signal: controller.signal },
+      )
+        .then((r) => (r.ok ? r.json() : { results: [] }))
+        .then((data) => {
+          const items = Array.isArray(data?.results) ? data.results : [];
+          setFileResults(
+            items.map((f: { id: string; title: string; source_url?: string }) => ({
+              id: `file-${f.id}`,
+              name: f.title || "File",
+              category: "file",
+              icon: "file-text",
+              type: "memory" as const,
+              subtitle: f.source_url || "",
+              action: () => {
+                const libApp = getApp("library");
+                if (libApp) {
+                  const wid = openWindow("library", libApp.defaultSize);
+                  onOpenApp?.(wid);
+                }
+                onClose();
+              },
+            })),
+          );
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, openWindow, onClose, onOpenApp]);
+
   const results = useMemo<SearchResult[]>(
-    () => [...appResults, ...memoryResults, ...catalogResults],
-    [appResults, memoryResults, catalogResults],
+    () => [...appResults, ...memoryResults, ...catalogResults, ...messageResults, ...fileResults],
+    [appResults, memoryResults, catalogResults, messageResults, fileResults],
   );
 
   useEffect(() => {
@@ -290,40 +423,51 @@ export function SearchPalette({ open, onClose, onOpenApp }: Props) {
               Memory
             </div>
           )}
-          {memoryResults.map((result) => {
-            const i = results.indexOf(result);
-            return (
-              <button
-                key={result.id}
-                onClick={result.action}
-                onMouseEnter={() => setSelectedIndex(i)}
-                className={`w-full flex items-start gap-3 px-4 py-2.5 text-left transition-colors ${
-                  i === selectedIndex ? "bg-accent/15" : "hover:bg-white/5"
-                }`}
-              >
-                <div
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                    i === selectedIndex
-                      ? "bg-slate-500/20 text-slate-300"
-                      : "bg-shell-surface text-shell-text-secondary"
-                  }`}
-                >
-                  {getIcon(result.icon)}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm text-shell-text truncate">{result.name}</div>
-                  {result.subtitle && (
-                    <div className="text-[11px] text-shell-text-tertiary truncate mt-0.5">
-                      {result.subtitle}
-                    </div>
-                  )}
-                </div>
-                <span className="text-[10px] text-shell-text-tertiary uppercase tracking-wider shrink-0">
-                  {result.category}
-                </span>
-              </button>
-            );
-          })}
+          {memoryResults.map((result) => (
+            <ResultRow
+              key={result.id}
+              result={result}
+              selected={results.indexOf(result) === selectedIndex}
+              onHover={() => setSelectedIndex(results.indexOf(result))}
+              getIcon={getIcon}
+            />
+          ))}
+
+          {messageResults.length > 0 && (
+            <div
+              className="px-4 pt-3 pb-1 text-[10px] uppercase tracking-wider text-shell-text-tertiary"
+              role="presentation"
+            >
+              Messages
+            </div>
+          )}
+          {messageResults.map((result) => (
+            <ResultRow
+              key={result.id}
+              result={result}
+              selected={results.indexOf(result) === selectedIndex}
+              onHover={() => setSelectedIndex(results.indexOf(result))}
+              getIcon={getIcon}
+            />
+          ))}
+
+          {fileResults.length > 0 && (
+            <div
+              className="px-4 pt-3 pb-1 text-[10px] uppercase tracking-wider text-shell-text-tertiary"
+              role="presentation"
+            >
+              Files
+            </div>
+          )}
+          {fileResults.map((result) => (
+            <ResultRow
+              key={result.id}
+              result={result}
+              selected={results.indexOf(result) === selectedIndex}
+              onHover={() => setSelectedIndex(results.indexOf(result))}
+              getIcon={getIcon}
+            />
+          ))}
 
           {!query && (
             <div className="px-4 py-6 text-center text-xs text-shell-text-tertiary">
