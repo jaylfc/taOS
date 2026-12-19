@@ -21,6 +21,8 @@ class _FakeClient:
 
     def post(self, path, body=None, params=None, json=None):
         self.calls.append(("POST", path, body))
+        if self._raise is not None:
+            raise self._raise
         return {"ok": True}
 
     def patch(self, path, body=None, json=None):
@@ -167,17 +169,53 @@ def test_pairing_manual_url_does_not_clobber_server_url(monkeypatch, capsys):
     assert fake.calls[0][2] == {"url": "http://w1:9000", "code": "ABC"}
 
 
-def test_cluster_remove_403_prints_admin_message(monkeypatch, capsys):
-    import pytest
+ADMIN_PERSON_MESSAGE = (
+    "Removing a worker needs a signed-in admin in the taOS desktop (Cluster app). "
+    "The command line cannot do it."
+)
 
+
+def _run_admin_verb(monkeypatch, argv):
     from tinyagentos.cli.taosctl import __main__ as cli_main
     from tinyagentos.cli.taosctl import client as cli_client
 
     fake = _FakeClient()
     fake._raise = cli_client.ApiError(403, "forbidden")
     monkeypatch.setattr(cli_main, "TaosClient", lambda **k: fake)
+    import pytest
+
     with pytest.raises(SystemExit) as exc:
-        cli_main.main(["cluster", "remove", "w1"])
-    assert exc.value.code == 1
+        cli_main.main(["cluster", *argv])
+    return exc.value.code, fake
+
+
+@pytest.mark.parametrize("argv", [
+    ["remove", "w1"],
+    ["revoke", "w1"],
+    ["block", "w1"],
+    ["unblock", "w1"],
+    ["drain", "w1"],
+    ["drain", "w1", "--force"],
+    ["cancel-drain", "w1"],
+])
+def test_admin_person_verb_403_stderr_and_exit_code(monkeypatch, capsys, argv):
+    code, _ = _run_admin_verb(monkeypatch, argv)
+    assert code == 1
     captured = capsys.readouterr()
-    assert "Removing a worker needs a signed-in admin" in captured.out
+    assert ADMIN_PERSON_MESSAGE in captured.err
+    assert captured.out == ""
+
+
+def test_admin_person_verb_help_says_command_line_cannot_do_it(monkeypatch, capsys):
+    import re
+
+    import pytest
+
+    from tinyagentos.cli.taosctl import __main__ as cli_main
+
+    parser = cli_main.build_parser()
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["cluster", "--help"])
+    assert exc.value.code == 0
+    out = re.sub(r"\s+", " ", capsys.readouterr().out)
+    assert ADMIN_PERSON_MESSAGE in out
