@@ -716,3 +716,10 @@ apps:
     version: 1.7.0
     name: Piper TTS
     description: "Fast local text-to-speech via Wyoming Piper — agents can generate natural voice audio"
+
+  # Plugins
+  - id: floo-mcp
+    type: plugin
+    version: 0.1.0
+    name: Floo MCP
+    description: "Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP"
