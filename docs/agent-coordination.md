@@ -1697,9 +1697,10 @@ hidden. The projection is a whitelist, so a column added to
 `agent_scope_requests` later has to be opted IN rather than leaking by default.
 
 The list is BOUNDED (`DEFAULT_LIST_LIMIT`, 200, in
-`tinyagentos/agent_scope_requests_store.py`). Decided rows are never deleted --
-there is no retention sweep -- so an unbounded list would grow with an agent's
-whole decision history. The two lifecycle groups truncate in OPPOSITE
+`tinyagentos/agent_scope_requests_store.py`). Decided rows are never deleted.
+A pending row older than the agent-request TTL is marked `expired` (see below);
+that changes status, it does not remove the row. An unbounded list would still
+grow with an agent's whole decision history. The two lifecycle groups truncate in OPPOSITE
 directions, and that is the point:
 
 - **Pending** rows are taken oldest-first and ahead of everything else. The
@@ -1743,6 +1744,79 @@ it. The deny reason box is capped at the route's 2000 characters. Every requeste
 SUBSET (the unticked scopes are simply not sent in `granted_scopes`); Allow is
 disabled with nothing ticked. Deny requires a reason. Either decision drops the
 row from the pending list on the refetch.
+
+## Pending auth and scope requests expire
+
+A pending row in `auth_requests` or `agent_scope_requests` expires after 14
+days by default. `TAOS_AGENT_REQUEST_TTL_DAYS` overrides that with a positive
+number of days, and a fraction such as `0.5` is allowed. An empty value, a
+non-number, zero, or a negative number keeps 14 days, so a bad setting does
+not expire the whole queue. The cutoff is read when a list, create, status
+poll, approve, or deny runs, and the row's `created_ts` is parsed as an ISO
+timestamp (a trailing `Z` is accepted, a naive timestamp is treated as UTC).
+A timestamp that cannot be parsed stays pending.
+
+Expiry sets `status` to `expired`, `decided_by` to `expiry`, and `decided_ts`
+to the moment of the sweep. The row leaves every `status=pending` list,
+including the Decisions access-request and scope-request sections, and its
+bell notification (`source` `auth_requests` or `agent_scope_requests`) is
+archived. The row stays in the database. Approve or deny of an expired row is
+the existing 409, `request is already 'expired'`, and no identity is minted
+and no grant is written. Expired rows do not count toward the pending caps
+(5 auth requests per identity and framework, 10 scope requests per agent).
+`expired` is not a new public filter value: `GET /api/agents/scope-requests`
+still accepts only `pending`, `approved`, `denied`, and `all`, and an unknown
+status is still 400. The public scope-request shape is unchanged; `decided_by`
+stays withheld there. The auth-request status poll returns `status: expired`
+and does not include a token.
+
+## A name already held by an active agent
+
+`GET /api/agents/auth-requests` adds `existing_agent` on each pending row.
+It is `null` when the requested name is free. When the name already maps to
+an active agent, looked up the same way approve looks it up (slug, then the
+normalised handle, so `@taOS-dev` matches a row stored as `@taOS-dev`), the
+field is:
+
+```
+{
+  "canonical_id": "...",
+  "handle": "@taOS-dev",
+  "display_name": "taOS-dev",
+  "origin": "taos-internal",
+  "explanation": "The name @taOS-dev is already the active agent taOS-dev (taos-internal). Approving cannot create another agent with that name. Add taOS-dev to a project, or deny this request.",
+  "actions": ["add_to_project", "deny"]
+}
+```
+
+A same-origin active agent gets the same actions and an explanation that
+approving again would fail. The Decisions access-request card shows that
+sentence and offers "Add {display name} to the project" or Deny. It does not
+offer Allow. Add posts `POST /api/agents/auth-requests/{id}/use-existing`
+with `{project_id, granted_scopes}`. `project_id` is required (the request's
+own project is used when the body omits it). `granted_scopes` defaults to the
+requested scopes and may narrow them, not widen them. The route is admin
+only. It holds the same per-request lock as approve, then marks the
+still-pending request `refused` (no `canonical_id`, no token) before it calls
+`add_agent_to_project` for the EXISTING canonical_id (`reconcile` false, so
+grants already held stay). If a deny, an expiry, or another decision wins
+that conditional update, the route returns 409
+`request was decided concurrently; check current status` and writes no grant
+and no membership. When the update wins, the response is
+`{status: "assigned", canonical_id, project_id, granted_scopes, request_status: "refused", explanation}`
+and never includes a token. The status poll therefore shows `refused` and
+hands the requester nothing. Approving the same request is still a 409: a
+foreign origin (`taos-internal`, `taos-deployed`, and anything other than
+`external-selfjoin`) keeps the "different origin" / "pick a different
+identity_claim" refusal and does not mention assign-agent. A same-origin
+deferral still points at assign-agent. use-existing is the explicit operator
+action that may bind a foreign identity; approve is not.
+
+The desktop Decisions app shows a refused answer or note as the server's
+sentence: a non-empty string `detail`, otherwise a non-empty string `error`
+(so `{error: "already answered or not pending"}` is shown as that sentence),
+otherwise the messages in a FastAPI `detail` list. The Qt Decisions app
+already shows that controller sentence and is unchanged here.
 
 All owner-gated registry routes are existence-hiding (#2106): an authenticated
 caller who is not the owner gets the same 404 body as a nonexistent
