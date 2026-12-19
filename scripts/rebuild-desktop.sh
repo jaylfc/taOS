@@ -19,6 +19,16 @@ if [ ! -d desktop ]; then
     exit 0
 fi
 
+_publish_rename() {
+    # rename(2) semantics: publishing onto an existing non-empty directory
+    # fails instead of nesting the source inside it (which plain `mv` would do).
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2"
+    elif ! mv -T "$1" "$2" 2>/dev/null; then
+        [ ! -e "$2" ] && mv "$1" "$2"
+    fi
+}
+
 # If an interrupted swap moved the live bundle aside but the staged
 # replacement never landed, the last complete bundle is still under
 # static/.desktop-shell-trash-<pid>. Put the newest one back before deciding
@@ -31,7 +41,7 @@ if [ ! -f static/desktop/index.html ] && [ ! -e static/desktop ]; then
             _recover="$_cand"
         fi
     done
-    if [ -n "$_recover" ] && mv "$_recover" static/desktop 2>/dev/null; then
+    if [ -n "$_recover" ] && _publish_rename "$_recover" static/desktop 2>/dev/null; then
         echo "[taos-rebuild-desktop] restored a previous bundle left by an interrupted swap"
     fi
 fi
@@ -148,10 +158,16 @@ fi
 
 _build_ok=1
 _deps_verified=0
+_verified_deps_hash=""
 if [ "$_deps_needed" = 1 ]; then
     rm -f "$_deps_marker" 2>/dev/null || true
     if (cd desktop && npm ci --silent); then
         _deps_verified=1
+        # Capture the inputs npm ci actually installed BEFORE compiling: if a
+        # concurrent checkout update changes package.json/lockfile during the
+        # build, the recorded hash must reflect the old inputs so the next run
+        # sees a mismatch and reinstalls instead of skipping.
+        _verified_deps_hash="$(_deps_hash || true)"
     else
         echo "[taos-rebuild-desktop] npm ci failed; falling back to npm install (dependency marker cleared)" >&2
         if ! (cd desktop && npm install --silent); then
@@ -190,16 +206,16 @@ if [ "$_build_ok" = 1 ]; then
             if [ -d static/desktop ] && ! mv static/desktop "$_trash"; then
                 echo "[taos-rebuild-desktop] could not move the live bundle aside — keeping it" >&2
                 _build_ok=0
-            elif [ -e static/desktop ]; then
-                echo "[taos-rebuild-desktop] another rebuild recreated static/desktop during the swap — staged bundle discarded" >&2
-                _build_ok=0
-            elif ! mv "$_stage" static/desktop; then
-                if [ -d "$_trash" ]; then
-                    if mv "$_trash" static/desktop 2>/dev/null; then
-                        echo "[taos-rebuild-desktop] could not install the staged bundle — restored the previous bundle" >&2
-                    else
-                        echo "[taos-rebuild-desktop] could not install the staged bundle AND could not restore the previous bundle; it remains at $_trash — restore it manually" >&2
-                    fi
+            elif ! _publish_rename "$_stage" static/desktop; then
+                if [ -e static/desktop ]; then
+                    # Another publisher committed a live bundle during the gap;
+                    # our old backup is superseded and must not be left behind.
+                    rm -rf "$_trash"
+                    echo "[taos-rebuild-desktop] another rebuild published static/desktop during the swap — staged bundle and superseded backup discarded" >&2
+                elif [ -d "$_trash" ] && _publish_rename "$_trash" static/desktop; then
+                    echo "[taos-rebuild-desktop] could not install the staged bundle — restored the previous bundle" >&2
+                elif [ -d "$_trash" ]; then
+                    echo "[taos-rebuild-desktop] could not install the staged bundle AND could not restore the previous bundle; it remains at $_trash — restore it manually" >&2
                 else
                     echo "[taos-rebuild-desktop] could not install the staged bundle — no previous bundle existed" >&2
                 fi
@@ -223,11 +239,8 @@ if [ "$_build_ok" = 1 ]; then
 fi
 
 if [ "$_build_ok" = 1 ]; then
-    if [ "$_deps_verified" = 1 ]; then
-        _cur_deps_hash="$(_deps_hash || true)"
-        if [ -n "$_cur_deps_hash" ] && [ -d desktop/node_modules ]; then
-            printf '%s' "$_cur_deps_hash" > "$_deps_marker" 2>/dev/null || true
-        fi
+    if [ "$_deps_verified" = 1 ] && [ -n "$_verified_deps_hash" ] && [ -d desktop/node_modules ]; then
+        printf '%s' "$_verified_deps_hash" > "$_deps_marker" 2>/dev/null || true
     fi
     echo "[taos-rebuild-desktop] desktop rebuild succeeded"
     # The marker names HEAD:desktop, so it only describes what we just built
