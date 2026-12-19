@@ -110,6 +110,23 @@ interface StorageApiItem {
   total_bytes?: number;
 }
 
+interface StorageHome {
+  device_name: string;
+  capacity_bytes: number;
+  free_bytes: number;
+  reachable: boolean;
+  as_of: number;
+}
+
+interface StorageSummary {
+  primary_home: StorageHome | null;
+  local: {
+    cache_used_bytes: number;
+    cache_limit_bytes: number;
+    device_free_bytes: number;
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
 /* ------------------------------------------------------------------ */
@@ -336,12 +353,25 @@ function SystemInfoSection() {
 /*  Storage                                                            */
 /* ------------------------------------------------------------------ */
 
-function StorageSection() {
+function formatSize(bytes: number): string {
+  if (bytes === 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  const val = bytes / Math.pow(1024, i);
+  return `${val < 10 ? val.toFixed(1) : Math.round(val)} ${units[i]}`;
+}
+
+export function StorageSection() {
   const [items, setItems] = useState<StorageItem[]>(PLACEHOLDER_STORAGE);
+  const [summary, setSummary] = useState<StorageSummary | null>(null);
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     let active = true;
+    safeFetch<StorageSummary | null>("/api/storage/summary", null).then((data) => {
+      if (!active) return;
+      setSummary(data);
+    });
     safeFetch<{ storage?: StorageApiItem[] } | null>("/api/settings/storage", null).then((data) => {
       if (!active) return;
       const storage = data?.storage;
@@ -368,10 +398,42 @@ function StorageSection() {
   return (
     <section aria-label="Storage usage">
       <h2 className="text-lg font-semibold mb-5">Storage Usage</h2>
-      {unavailable ? (
-        <p role="status" className="text-sm text-shell-text-tertiary">
-          Storage usage is unavailable right now.
-        </p>
+      {summary?.primary_home ? (
+        <>
+          <Card className="p-4 mb-5">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-lg font-semibold">
+                {formatSize(summary.primary_home.free_bytes)} free on {summary.primary_home.device_name}
+              </span>
+              {!summary.primary_home.reachable && (
+                <span className="text-xs text-shell-text-tertiary">unreachable</span>
+              )}
+            </div>
+            <p className="text-xs text-shell-text-tertiary">
+              {formatSize(summary.local.cache_used_bytes)} of {formatSize(summary.local.cache_limit_bytes)} cached on this device
+            </p>
+          </Card>
+          <div className="space-y-3">
+            {items.map((item) => (
+              <Card key={item.label} className="p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm font-medium">{item.label}</span>
+                  <span className="text-sm text-shell-text-secondary tabular-nums">{item.size}</span>
+                </div>
+                {item.maxBytes > 0 ? (
+                  <ProgressBar
+                    value={item.bytes}
+                    max={item.maxBytes}
+                    label={`${item.label} disk usage`}
+                    valueText={item.size}
+                  />
+                ) : (
+                  <p className="text-xs text-shell-text-tertiary">Disk capacity unavailable</p>
+                )}
+              </Card>
+            ))}
+          </div>
+        </>
       ) : (
         <div className="space-y-3">
           {items.map((item) => (
@@ -392,6 +454,11 @@ function StorageSection() {
               )}
             </Card>
           ))}
+          {unavailable && (
+            <p role="status" className="text-sm text-shell-text-tertiary">
+              Storage usage is unavailable right now.
+            </p>
+          )}
         </div>
       )}
     </section>
