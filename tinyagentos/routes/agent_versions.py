@@ -202,3 +202,13 @@ async def revert_version(request: Request, name: str, sha: str):
     except Exception as exc:
         logger.warning("version revert failed for %s/%s: %s", name, sha, exc)
         return JSONResponse({"error": "container_unreachable"}, status_code=409)
+
+
+# Transitive mount (tsk-mrtjby): the clone-from-archive router lives in its own
+# module so routes/agents.py and routes/__init__.py stay at their baselines.
+# agent_versions is already _mount'ed and has a plain APIRouter(), so the
+# sub-router keeps its own per-route auth (current_user + the archive-ownership
+# check) rather than inheriting router-level dependencies.
+from tinyagentos.routes.agent_clone import router as agent_clone_router  # noqa: E402
+
+router.include_router(agent_clone_router)
