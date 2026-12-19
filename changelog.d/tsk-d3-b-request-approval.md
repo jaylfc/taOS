@@ -14,6 +14,6 @@
 
 - **Tests:** `tests/test_recycle_bin_script.sh` upgraded from static greps to behavioural RED-FIRST coverage: a stubbed `trash-put` proves the shadow rm fails closed (file kept, error reported, non-zero exit), and a fixture bin proves the sweep ages by DeletionDate (including the old-mtime/fresh-deletion case), fails closed on unparseable dates, purges expired payloads before metadata, and only mtime-sweeps true orphans.
 
-Known remaining (follow-up): `app-catalog/agents/openclaw/scripts/install.sh` carries an inlined copy of the same pre-fix recycle-bin block and needs the identical fix (or to source the shared script).
+- **Known remaining (follow-up):** `app-catalog/agents/openclaw/scripts/install.sh` carries an inlined copy of the same pre-fix block and needs the identical fix (or to source the shared script).
 
-prio: 95
+- prio: 95 (free-lane card per a2a #12139)
