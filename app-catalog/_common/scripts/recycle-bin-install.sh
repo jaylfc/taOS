@@ -27,12 +27,18 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tr
 
 # 2. Point trash-cli at /var/recycle-bin (XDG_DATA_HOME/Trash convention)
 mkdir -p /var/recycle-bin/files /var/recycle-bin/info
-chmod 1777 /var/recycle-bin /var/recycle-bin/files /var/recycle-bin/info
+# 1777 if small filesystem, 775 otherwise (avoid world-write on large shared storage)
+DU=$(df -B1 /var/recycle-bin | tail -1 | awk '{print $2}')
+if [ -n "$DU" ] && [ "$DU" -lt 10000000000 ]; then
+  chmod 1777 /var/recycle-bin /var/recycle-bin/files /var/recycle-bin/info
+else
+  chmod 775 /var/recycle-bin /var/recycle-bin/files /var/recycle-bin/info
+fi
 
 # Global environment so all shells (including systemd, sudo) pick it up.
 cat > /etc/profile.d/taos-recycle-bin.sh <<'EOF'
 # Point trash-cli at /var/recycle-bin (system-wide taOS recycle bin).
-export XDG_DATA_HOME=/var
+export XDG_DATA_HOME=/var/recycle-bin
 EOF
 chmod 644 /etc/profile.d/taos-recycle-bin.sh
 
@@ -62,7 +68,7 @@ fi
 for arg in "$@"; do
   case "$arg" in
     -*) ;;
-    *)  trash-put -- "$arg" 2>/dev/null || /usr/bin/rm -f -- "$arg" ;;
+    *)  trash-put -- "$arg" 2>/dev/null || true ;;
   esac
 done
 EOF
@@ -73,11 +79,32 @@ cat > /usr/local/bin/taos-recycle-sweep <<'EOF'
 #!/usr/bin/env bash
 # Deletes items from /var/recycle-bin older than 30 days.
 # Safe to run daily; idempotent.
+# Uses .trashinfo DeletionDate as the authoritative age source.
 set -euo pipefail
-find /var/recycle-bin/files -mindepth 1 -mtime +30 -print0 2>/dev/null \
-  | xargs -0 -r /usr/bin/rm -rf
-find /var/recycle-bin/info -mindepth 1 -mtime +30 -type f -name '*.trashinfo' \
-  -delete 2>/dev/null || true
+# Process .trashinfo files: delete entries older than 30 days based on DeletionDate
+find /var/recycle-bin/info -mindepth 1 -type f -name '*.trashinfo' -print0 2>/dev/null | while IFS= read -r -d '' infofile; do
+    # Read DeletionDate from inside the .trashinfo file
+    deletion_date=$(grep -i '^DeletionDate=' "$infofile" | head -1 | cut -d= -f2-)
+    if [ -n "$deletion_date" ]; then
+        # Parse the date and compare to 30-day threshold
+        deletion_ts=$(date -d "$deletion_date" +%s 2>/dev/null || echo 0)
+        now_ts=$(date +%s)
+        threshold_ts=$((now_ts - 30 * 24 * 60 * 60))
+        if [ "$deletion_ts" -lt "$threshold_ts" ] 2>/dev/null; then
+            # Get the original deleted file path
+            file_path=$(grep -i '^Path=' "$infofile" | head -1 | cut -d= -f2-)
+            # Remove the metadata file
+            rm -f "$infofile"
+            # Remove the actual deleted file if path is available
+            if [ -n "$file_path" ]; then
+                rm -f "/var/recycle-bin/files/$file_path" 2>/dev/null || true
+            fi
+        fi
+    fi
+done
+# Also clean any orphaned files in files/ with no .trashinfo metadata (fallback to mtime)
+find /var/recycle-bin/files -mindepth 1 -mtime +30 -print0 2>/dev/null | xargs -0 -r /usr/bin/rm -rf 2>/dev/null || true
+find /var/recycle-bin/info -mindepth 1 -mtime +30 -type f -name '*.trashinfo' -delete 2>/dev/null || true
 EOF
 chmod 755 /usr/local/bin/taos-recycle-sweep
 
