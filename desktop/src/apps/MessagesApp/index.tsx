@@ -42,6 +42,7 @@ import { useTypingEmitter } from "@/lib/use-typing-emitter";
 import { ThreadPanel } from "../chat/ThreadPanel";
 import { type PendingAttachment } from "../chat/AttachmentsBar";
 import { uploadDiskFile, attachmentFromPath, type AttachmentRecord } from "@/lib/chat-attachments-api";
+import { speakText } from "@/lib/voice";
 import { useThreadPanel } from "@/lib/use-thread-panel";
 import { openFilePicker } from "@/shell/file-picker-api";
 import { MessageOverflowMenu } from "../chat/MessageOverflowMenu";
@@ -53,6 +54,7 @@ import { useChatNotifications } from "../chat/useChatNotifications";
 import { AgentSessionControls } from "../chat/AgentSessionControls";
 import { AgentActions } from "../chat/AgentActions";
 import { useAgentSession } from "./useAgentSession";
+import { VoiceButton } from "./VoiceButton";
 import { MessageInput } from "../chat/MessageInput";
 import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
 import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
@@ -1337,6 +1339,10 @@ export function MessagesApp({
   const prevChannelRef = useRef<string | null>(null);
   const lastFetchRef = useRef<number>(0);
   const backedOutRef = useRef(false);
+  // Voice loop: one transcript arms one spoken reply. No wake word, no barge-in.
+  const voiceReplyRef = useRef(false);
+  const messagesRef = useRef<Message[]>([]);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   useEffect(() => {
     selectedChannelRef.current = selectedChannel;
@@ -1615,6 +1621,13 @@ export function MessagesApp({
                 m.id === data.message_id ? { ...m, state: data.state } : m,
               ),
             );
+            // Voice loop: speak the finished reply once, only for the turn the
+            // mic started. TTS streams PCM; speech is never interrupted here.
+            if (data.state === "complete" && voiceReplyRef.current) {
+              voiceReplyRef.current = false;
+              const reply = messagesRef.current.find((m) => m.id === data.message_id)?.content;
+              if (reply?.trim()) void speakText(reply.trim()).catch(() => {});
+            }
             // #1741: a terminal state on the watched reply means it resolved.
             // Clear only for our stream (or before any stream id was captured,
             // as a defensive fallback), not for an unrelated channel's finish.
@@ -2163,8 +2176,8 @@ export function MessagesApp({
   };
 
   /* ---- send message ---- */
-  const sendMessage = async () => {
-    const text = input.trim();
+  const sendMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
     if (!text && pendingAttachments.length === 0) return;
     if (!selectedChannel) return;
 
@@ -2283,6 +2296,15 @@ export function MessagesApp({
     autoScrollRef.current = true;
     if (inputRef.current) inputRef.current.style.height = "auto";
     armResponseWatch(text);
+  };
+
+  // A finished utterance takes the same send path as a typed message, then
+  // arms the TTS reply. The transcript is passed explicitly: `input` state has
+  // not caught up at the moment the mic closes.
+  const handleVoiceTranscript = (text: string) => {
+    if (!text.trim()) return;
+    voiceReplyRef.current = true;
+    void sendMessage(text);
   };
 
   /* ---- typing indicator ---- */
@@ -3154,7 +3176,13 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
           <MessageInput
             value={input}
             onChange={(v) => !isCurrentArchived && handleInputChange(v)}
-            onSend={sendMessage}
+            onSend={() => { void sendMessage(); }}
+            voiceButton={
+              <VoiceButton
+                disabled={isCurrentArchived || !selectedChannel}
+                onTranscript={handleVoiceTranscript}
+              />
+            }
             channel={currentChannel}
             isArchived={isCurrentArchived}
             isMobile={isMobile}

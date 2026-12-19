@@ -13,7 +13,7 @@ Run `python3 scripts/build-agent-manual.py` to compile these into `docs/taos-age
 | `02-what-is-taos.md` | One-paragraph product description |
 | `03-facts.md` | Ports, frameworks, URLs, and install command facts table |
 | `04-apps.md` | One-line descriptions of every taOS app |
-| `05-chat.md` | Mentions, quiet/lively mode, task verbs, slash commands |
+| `05-chat.md` | Mentions, quiet/lively mode, task verbs, slash commands, voice turns |
 | `06-updates-privacy.md` | Update flow, anonymous install ping, privacy answers |
 | `07-after-update.md` | Breakage-log-first troubleshooting for post-update reports |
 | `08-answer-templates.md` | Canned answer shapes for common questions |
