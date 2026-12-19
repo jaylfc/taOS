@@ -771,6 +771,7 @@ def _git_shim(bin_dir, *, status_rc, status_out="", tree_sha="TREE_SHA"):
     shim = bin_dir / "git"
     shim.write_text(
         "#!/bin/bash\n"
+        "if [ -n \"${GIT_CALLS_FILE:-}\" ]; then echo \"$*\" >> \"$GIT_CALLS_FILE\"; fi\n"
         "for a in \"$@\"; do\n"
         "  case \"$a\" in\n"
         f"    status) printf '%s' {shlex.quote(status_out)}; exit {status_rc} ;;\n"
@@ -783,8 +784,58 @@ def _git_shim(bin_dir, *, status_rc, status_out="", tree_sha="TREE_SHA"):
     return shim
 
 
-def _run_rebuild_script(cwd, bin_dir):
+_NPM_SHIM_TEMPLATE = """#!/bin/bash
+if [ -n "${NPM_CALLS_FILE:-}" ]; then echo "$*" >> "$NPM_CALLS_FILE"; fi
+case "$1" in
+  ci) exit %(ci_rc)d ;;
+  install) exit %(install_rc)d ;;
+  run)
+    out=""
+    prev=""
+    for a in "$@"; do
+      if [ "$prev" = "--outDir" ]; then out="$a"; fi
+      prev="$a"
+    done
+    if [ "%(build_rc)d" != "0" ]; then exit %(build_rc)d; fi
+    if [ -n "$out" ]; then
+      if [ -n "${LIVE_BUNDLE_FILE:-}" ] && [ -n "${LIVE_SNAPSHOT_FILE:-}" ] && [ -f "$LIVE_BUNDLE_FILE" ]; then
+        cp "$LIVE_BUNDLE_FILE" "$LIVE_SNAPSHOT_FILE"
+      fi
+      mkdir -p "$out"
+      printf '%%s' %(build_html)s > "$out/index.html"
+      %(marker_dir)s
+    fi
+    exit 0 ;;
+esac
+exit 0
+"""
+
+
+def _npm_shim(bin_dir, *, ci_rc=0, install_rc=0, build_rc=0,
+              build_html="<html>rebuilt</html>", marker_dir=False):
+    """Fake npm for the shell rebuild script.
+
+    `npm ci`/`npm install` exit with the configured status; `npm run build --
+    --outDir DIR` writes index.html (and optionally a directory at the
+    provenance-marker path) into DIR, like vite would.
+    """
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    npm = bin_dir / "npm"
+    npm.write_text(_NPM_SHIM_TEMPLATE % {
+        "ci_rc": ci_rc,
+        "install_rc": install_rc,
+        "build_rc": build_rc,
+        "build_html": shlex.quote(build_html),
+        "marker_dir": 'mkdir -p "$out/.taos-bundle-provenance"' if marker_dir else ":",
+    })
+    npm.chmod(0o755)
+    return npm
+
+
+def _run_rebuild_script(cwd, bin_dir, extra_env=None):
     env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
+    if extra_env:
+        env.update(extra_env)
     return subprocess.run(
         ["bash", str(REBUILD_SCRIPT)],
         cwd=str(cwd), env=env, capture_output=True, text=True, timeout=60,
@@ -850,14 +901,13 @@ def test_script_reports_provenance_marker_write_failure(tmp_path):
     (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
     static_dir = tmp_path / "static" / "desktop"
     static_dir.mkdir(parents=True)
-    # No index.html -> unconditional rebuild; marker path is a directory so the
-    # redirect fails and the script must say so on stderr and still exit 0.
+    # No index.html -> unconditional rebuild; the fake build emits a directory
+    # at the marker path so the post-build redirect fails and the script must
+    # say so on stderr and still exit 0.
     (static_dir / ".taos-bundle-provenance").mkdir()
     bin_dir = tmp_path / "bin"
     _git_shim(bin_dir, status_rc=0)
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 0\n")
-    npm.chmod(0o755)
+    _npm_shim(bin_dir, marker_dir=True)
 
     proc = _run_rebuild_script(tmp_path, bin_dir)
     assert proc.returncode == 0, proc.stderr
@@ -883,9 +933,7 @@ def test_script_clears_provenance_marker_after_a_dirty_build(tmp_path):
     # No index.html -> unconditional rebuild.
     bin_dir = tmp_path / "bin"
     _git_shim(bin_dir, status_rc=0, status_out=" M desktop/src/App.tsx\n")
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 0\n")
-    npm.chmod(0o755)
+    _npm_shim(bin_dir)
 
     proc = _run_rebuild_script(tmp_path, bin_dir)
     assert proc.returncode == 0, proc.stderr
@@ -927,14 +975,186 @@ def test_script_clears_stale_marker_when_rev_parse_fails_on_a_clean_tree(tmp_pat
         "exit 0\n"
     )
     shim.chmod(0o755)
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 0\n")
-    npm.chmod(0o755)
+    _npm_shim(bin_dir)
 
     proc = _run_rebuild_script(tmp_path, bin_dir)
     assert proc.returncode == 0, proc.stderr
     assert not marker.exists(), proc.stdout
     assert "provenance marker cleared" in proc.stdout, proc.stdout
+
+
+def test_script_stages_build_and_leaves_live_bundle_untouched_during_build(tmp_path):
+    """The systemd path must not empty static/desktop while vite is building.
+
+    Building in place served 404 on /desktop for the whole build. The shell
+    script now builds into a staging directory and swaps it in afterwards,
+    mirroring tinyagentos/desktop_rebuild.py's _atomic_swap_dir.
+    """
+    src_dir = tmp_path / "desktop" / "src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "App.tsx").write_text("// app")
+    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
+    static_dir = tmp_path / "static" / "desktop"
+    static_dir.mkdir(parents=True)
+    index = static_dir / "index.html"
+    index.write_text("<html>OLD</html>")
+    old_asset = static_dir / "assets" / "index-OLD.js"
+    old_asset.parent.mkdir()
+    old_asset.write_text("old asset")
+    old = time.time() - 600
+    os.utime(src_dir / "App.tsx", (old, old))
+    os.utime(index, (old, old))
+    bin_dir = tmp_path / "bin"
+    _git_shim(bin_dir, status_rc=0)
+    _npm_shim(bin_dir, build_html="<html>NEW</html>")
+    calls = tmp_path / "npm-calls.log"
+    during_build = tmp_path / "live-bundle-during-build.html"
+
+    proc = _run_rebuild_script(
+        tmp_path, bin_dir,
+        extra_env={
+            "NPM_CALLS_FILE": str(calls),
+            "LIVE_BUNDLE_FILE": str(index),
+            "LIVE_SNAPSHOT_FILE": str(during_build),
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "desktop rebuild succeeded" in proc.stdout, proc.stdout
+    # While the build subprocess ran, the old live bundle was still in place.
+    assert during_build.read_text() == "<html>OLD</html>"
+    # The swapped bundle is live and old assets are gone; no staging/trash left.
+    assert index.read_text() == "<html>NEW</html>"
+    assert not old_asset.exists()
+    assert not list((tmp_path / "static").glob(".desktop-build-*"))
+    assert not list((tmp_path / "static").glob("desktop.trash-*"))
+    # Build was told to write to a staging directory, not into static/desktop.
+    build_calls = [l for l in calls.read_text().splitlines() if l.startswith("run build")]
+    assert len(build_calls) == 1
+    out_idx = build_calls[0].split("--outDir ", 1)[1]
+    assert ".desktop-build-" in out_idx and out_idx != str(static_dir)
+
+
+def test_script_uses_npm_ci_and_writes_deps_marker(tmp_path):
+    """`npm ci` installs from the lockfile without rewriting it, and the lock
+    hash marker lets the next rebuild skip the install entirely."""
+    src_dir = tmp_path / "desktop" / "src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "App.tsx").write_text("// app")
+    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
+    lock = tmp_path / "desktop" / "package-lock.json"
+    lock.write_text('{"lockfileVersion":3}')
+    (tmp_path / "desktop" / "node_modules").mkdir()  # exists, no deps marker yet
+    static_dir = tmp_path / "static" / "desktop"
+    static_dir.mkdir(parents=True)
+    index = static_dir / "index.html"
+    index.write_text("<html>OLD</html>")
+    old = time.time() - 600
+    os.utime(src_dir / "App.tsx", (old, old))
+    os.utime(index, (old, old))
+    bin_dir = tmp_path / "bin"
+    _git_shim(bin_dir, status_rc=0)
+    _npm_shim(bin_dir)
+    calls = tmp_path / "npm-calls.log"
+
+    proc = _run_rebuild_script(tmp_path, bin_dir, extra_env={"NPM_CALLS_FILE": str(calls)})
+    assert proc.returncode == 0, proc.stderr
+    lines = calls.read_text().splitlines()
+    assert any(l.startswith("ci ") for l in lines), lines
+    assert not any(l.startswith("install") for l in lines), lines
+    import hashlib
+    assert (tmp_path / "desktop" / "node_modules" / ".taos-deps-lock").read_text() == \
+        hashlib.sha256(lock.read_bytes()).hexdigest()
+
+
+def test_script_skips_install_when_lock_hash_matches(tmp_path):
+    """A matching node_modules/.taos-deps-lock marker skips npm ci/install."""
+    import hashlib
+    src_dir = tmp_path / "desktop" / "src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "App.tsx").write_text("// app")
+    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
+    lock = tmp_path / "desktop" / "package-lock.json"
+    lock.write_text('{"lockfileVersion":3}')
+    nm = tmp_path / "desktop" / "node_modules"
+    nm.mkdir()
+    (nm / ".taos-deps-lock").write_text(hashlib.sha256(lock.read_bytes()).hexdigest())
+    static_dir = tmp_path / "static" / "desktop"
+    static_dir.mkdir(parents=True)
+    index = static_dir / "index.html"
+    index.write_text("<html>OLD</html>")
+    old = time.time() - 600
+    os.utime(src_dir / "App.tsx", (old, old))
+    os.utime(index, (old, old))
+    bin_dir = tmp_path / "bin"
+    _git_shim(bin_dir, status_rc=0)
+    _npm_shim(bin_dir, ci_rc=1, install_rc=1)  # must not be called
+    calls = tmp_path / "npm-calls.log"
+
+    proc = _run_rebuild_script(tmp_path, bin_dir, extra_env={"NPM_CALLS_FILE": str(calls)})
+    assert proc.returncode == 0, proc.stderr
+    assert "dependencies unchanged" in proc.stdout, proc.stdout
+    lines = calls.read_text().splitlines()
+    assert lines and all(l.startswith("run build") for l in lines), lines
+
+
+def test_script_falls_back_to_npm_install_and_restores_lockfile(tmp_path):
+    """npm ci failure falls back to npm install, restores package-lock.json,
+    and still builds."""
+    src_dir = tmp_path / "desktop" / "src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "App.tsx").write_text("// app")
+    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
+    (tmp_path / "desktop" / "package-lock.json").write_text('{"lockfileVersion":3}')
+    static_dir = tmp_path / "static" / "desktop"
+    static_dir.mkdir(parents=True)
+    index = static_dir / "index.html"
+    index.write_text("<html>OLD</html>")
+    old = time.time() - 600
+    os.utime(src_dir / "App.tsx", (old, old))
+    os.utime(index, (old, old))
+    bin_dir = tmp_path / "bin"
+    _git_shim(bin_dir, status_rc=0)
+    _npm_shim(bin_dir, ci_rc=1, install_rc=0)
+    npm_calls = tmp_path / "npm-calls.log"
+    git_calls = tmp_path / "git-calls.log"
+
+    proc = _run_rebuild_script(
+        tmp_path, bin_dir,
+        extra_env={"NPM_CALLS_FILE": str(npm_calls), "GIT_CALLS_FILE": str(git_calls)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "falling back to npm install" in proc.stderr, proc.stderr
+    lines = npm_calls.read_text().splitlines()
+    assert any(l.startswith("ci ") for l in lines), lines
+    assert any(l.startswith("install ") for l in lines), lines
+    assert any(l.startswith("run build") for l in lines), lines
+    assert "checkout -- package-lock.json" in git_calls.read_text()
+    assert index.read_text() == "<html>rebuilt</html>"
+
+
+def test_script_keeps_old_bundle_when_build_fails(tmp_path):
+    """A failed staged build leaves the live bundle intact and logs FAILED."""
+    src_dir = tmp_path / "desktop" / "src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "App.tsx").write_text("// app")
+    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
+    static_dir = tmp_path / "static" / "desktop"
+    static_dir.mkdir(parents=True)
+    index = static_dir / "index.html"
+    index.write_text("<html>OLD</html>")
+    old = time.time() - 600
+    os.utime(src_dir / "App.tsx", (old, old))
+    os.utime(index, (old, old))
+    bin_dir = tmp_path / "bin"
+    _git_shim(bin_dir, status_rc=0)
+    _npm_shim(bin_dir, build_rc=1)
+
+    proc = _run_rebuild_script(tmp_path, bin_dir)
+    assert proc.returncode == 0, proc.stderr
+    assert "FAILED -- keeping the existing bundle" in proc.stdout, proc.stdout
+    assert index.read_text() == "<html>OLD</html>"
+    assert not list((tmp_path / "static").glob(".desktop-build-*"))
+    assert not list((tmp_path / "static").glob("desktop.trash-*"))
 
 
 # ---------------------------------------------------------------------------
@@ -1189,9 +1409,7 @@ def test_script_rebuilds_when_a_dirty_build_input_is_older_than_the_bundle(tmp_p
     os.utime(bundle, (time.time(), time.time()))
     bin_dir = tmp_path / "bin"
     _git_shim(bin_dir, status_rc=0, status_out=" M desktop/package.json\n")
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 0\n")
-    npm.chmod(0o755)
+    _npm_shim(bin_dir)
 
     proc = _run_rebuild_script(tmp_path, bin_dir)
     assert proc.returncode == 0, proc.stderr

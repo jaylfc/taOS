@@ -2192,11 +2192,64 @@ if [[ "$_prebuilt_done" == "0" ]]; then
     if command -v npm >/dev/null 2>&1; then
         log "building desktop SPA locally (no matching prebuilt bundle for this source)"
         log "  note: the vite build needs roughly 2-4GB of free memory; on small boards close other services first"
-        if ! (cd "$INSTALL_DIR/desktop" && npm install --silent && npm run build); then
-            die "desktop SPA build failed. This almost always means the machine ran out of memory: the vite build needs roughly 2-4GB free. On WSL the Linux VM is capped at about half of Windows RAM by default, so add to C:\\Users\\<you>\\.wslconfig:
+        _spa_deps_ok=1
+        if ! (cd "$INSTALL_DIR/desktop" && npm ci --silent); then
+            warn "npm ci failed — falling back to npm install (the lockfile will be restored afterwards)"
+            if ! (cd "$INSTALL_DIR/desktop" && npm install --silent); then
+                _spa_deps_ok=0
+            else
+                # npm install can rewrite desktop/package-lock.json (npm-version
+                # differences); restore the committed copy so the tree stays
+                # clean and the post-install rebuild service skips instead of
+                # rebuilding the SPA on every start.
+                git -C "$INSTALL_DIR" checkout -- desktop/package-lock.json >/dev/null 2>&1 \
+                    || warn "could not restore desktop/package-lock.json after npm install"
+            fi
+        fi
+        if [[ "$_spa_deps_ok" == "0" ]]; then
+            die "desktop dependencies could not be installed (npm ci and npm install both failed) — see the npm output above. No UI bundle was built; on an upgrade the previous bundle keeps being served."
+        fi
+        # Build into a staging directory, then swap it in: vite empties --outDir
+        # at the start of a build, so building in place destroys an existing
+        # static/desktop before the new bundle is written.
+        mkdir -p "$INSTALL_DIR/static" 2>/dev/null || true
+        _spa_stage="$(mktemp -d "$INSTALL_DIR/static/.desktop-build-XXXXXX" 2>/dev/null || true)"
+        _spa_build_ok=1
+        if [[ -n "$_spa_stage" ]]; then
+            _spa_out="$(cd "$_spa_stage" && pwd)"
+            if ! (cd "$INSTALL_DIR/desktop" && npm run build -- --outDir "$_spa_out"); then
+                _spa_build_ok=0
+            elif [[ ! -f "$_spa_stage/index.html" ]]; then
+                _spa_build_ok=0
+                warn "the desktop build finished but produced no index.html in the staging directory"
+            fi
+        else
+            warn "could not create a staging directory under $INSTALL_DIR/static — building in place"
+            (cd "$INSTALL_DIR/desktop" && npm run build) || _spa_build_ok=0
+        fi
+        if [[ "$_spa_build_ok" == "1" && -n "$_spa_stage" ]]; then
+            _spa_trash="$INSTALL_DIR/static/desktop.trash-$$"
+            rm -rf "$_spa_trash"
+            if [[ -d "$INSTALL_DIR/static/desktop" ]] && ! mv "$INSTALL_DIR/static/desktop" "$_spa_trash"; then
+                _spa_build_ok=0
+                warn "could not move the existing static/desktop aside — previous bundle kept"
+            elif [[ "$_spa_build_ok" == "1" ]]; then
+                if mv "$_spa_stage" "$INSTALL_DIR/static/desktop"; then
+                    _spa_stage=""
+                    rm -rf "$_spa_trash"
+                else
+                    [[ -d "$_spa_trash" ]] && mv "$_spa_trash" "$INSTALL_DIR/static/desktop" 2>/dev/null || true
+                    _spa_build_ok=0
+                    warn "could not swap the built desktop bundle into static/desktop — previous bundle restored"
+                fi
+            fi
+        fi
+        [[ -n "${_spa_stage:-}" ]] && rm -rf "$_spa_stage"
+        if [[ "$_spa_build_ok" != "1" ]]; then
+            die "desktop SPA build failed — see the build output above. A TypeScript/compile error is just as likely as the machine running out of memory: the vite build needs roughly 2-4GB free. On WSL the Linux VM is capped at about half of Windows RAM by default, so add to C:\\Users\\<you>\\.wslconfig:
     [wsl2]
     memory=12GB
-then run 'wsl --shutdown' in PowerShell, reopen, and re-run this installer. IMPORTANT: your UI was NOT updated -- the previous version keeps being served until the build succeeds."
+then run 'wsl --shutdown' in PowerShell, reopen, and re-run this installer. IMPORTANT: on an upgrade the previous UI bundle keeps being served until a build succeeds; on a fresh install no UI was built."
         fi
         log "desktop bundle built into static/desktop/"
     else
