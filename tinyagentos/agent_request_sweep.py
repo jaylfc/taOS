@@ -50,6 +50,9 @@ async def _retire_linked_project_create_decisions(
             updated = await decision_store.get(row["id"]) or row
             await _close_decision_notification(request, updated)
             await _publish_answer_event(request, updated)
+            from tinyagentos.routes.decisions import _fanout_decision_state
+
+            await _fanout_decision_state(request, updated, "answered")
         except Exception:
             logger.warning(
                 "agent-request sweep: could not retire project_create decision for %s",

@@ -16,7 +16,8 @@ from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from tinyagentos.agent_registry_store import agent_slug_or_fallback
-from tinyagentos.agent_request_locks import approve_lock, assignment_lock
+from tinyagentos.agent_grant_guards import MEMBER_SCOPES
+from tinyagentos.agent_request_locks import approve_lock, assignment_lock, settle_shielded
 from tinyagentos.agent_request_duration import (
     _expires_at_from_duration,
     _human_duration,
@@ -165,7 +166,6 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
     """
     from tinyagentos.routes.agent_auth_requests import (
         VALID_SCOPES,
-        _PROJECT_SCOPES,
         _await_cleanup,
         _retire_request_notification,
         _undo_lost_approval,
@@ -207,7 +207,7 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
             ),
         )
 
-    project_id = (body.project_id or record.get("project_id") or "").strip()
+    project_id = (body.project_id or "").strip()
     if not project_id:
         raise HTTPException(
             status_code=400,
@@ -233,9 +233,9 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
         )
 
     display = _display_of(holder, record.get("identity_claim") or "")
-    expires_at = _expires_at_from_duration(record.get("duration_secs"))
     renew = bool(body.renew)
     async with assignment_lock(request, canonical_id):
+        expires_at = _expires_at_from_duration(record.get("duration_secs"))
         approval_started_ts = datetime.now(timezone.utc).isoformat()
 
         # Snapshot the grants/membership before write so a failure or lost decision
@@ -257,12 +257,13 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
             }
             prior_grants_known = True
 
-        added_member = False
-        if pstore is not None and (set(granted) & _PROJECT_SCOPES):
-            try:
-                added_member = await pstore.get_member(project_id, canonical_id) is None
-            except Exception:
-                added_member = False
+        needs_member = bool(set(granted) & MEMBER_SCOPES)
+        member_before = None
+        if pstore is not None and needs_member:
+            # Propagate read errors before any write; treating an unreadable
+            # membership as absent would skip removal on rollback.
+            member_before = await pstore.get_member(project_id, canonical_id)
+        added_member = needs_member and member_before is None
 
         async def _undo_writes() -> None:
             await _undo_lost_approval(
@@ -293,6 +294,19 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
                     request_id,
                     exc_info=True,
                 )
+            if pstore is not None and member_before is not None:
+                try:
+                    await pstore.update_member_canvas_flags(
+                        project_id,
+                        canonical_id,
+                        can_read=bool(member_before.get("can_read_canvas")),
+                        can_edit=bool(member_before.get("can_edit_canvas")),
+                    )
+                except Exception:
+                    logger.warning(
+                        "use-existing: could not restore canvas flags for %s on %s",
+                        canonical_id, project_id, exc_info=True,
+                    )
 
         try:
             await add_agent_to_project(
@@ -305,7 +319,7 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
                 expires_at=expires_at,
                 renew=renew,
             )
-            if set(granted) & _PROJECT_SCOPES and pstore is not None:
+            if needs_member and pstore is not None:
                 if await pstore.get_member(project_id, canonical_id) is None:
                     raise HTTPException(
                         status_code=409,
@@ -322,24 +336,35 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
             raise
 
         try:
-            decided = await store.set_decision(
-                request_id,
-                "refused",
-                decided_by=user.user_id,
-                granted_scopes=granted,
+            decided, was_cancelled = await settle_shielded(
+                store.set_decision(
+                    request_id,
+                    "refused",
+                    decided_by=user.user_id,
+                    granted_scopes=granted,
+                )
             )
-        except asyncio.CancelledError:
-            await _await_cleanup(_rollback())
-            raise
-        except Exception:
+        except BaseException:
             await _await_cleanup(_rollback())
             raise
         if decided is None:
             await _await_cleanup(_rollback())
+            if was_cancelled:
+                raise asyncio.CancelledError()
             raise HTTPException(
                 status_code=409,
                 detail="request was decided concurrently; check current status",
             )
+        if was_cancelled:
+            # Refusal committed: keep the assignment and propagate cancellation.
+            try:
+                await _await_cleanup(_retire_request_notification(request, request_id))
+            except Exception:
+                logger.warning(
+                    "use-existing: could not retire notification for %s",
+                    request_id, exc_info=True,
+                )
+            raise asyncio.CancelledError()
 
         await _retire_request_notification(request, request_id)
         return {

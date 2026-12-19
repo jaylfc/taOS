@@ -2250,99 +2250,100 @@ async def revoke_agent_scopes_from_project(
             status_code=404, detail="agent canonical_id not found in the registry"
         )
 
-    grants_store = _get_grants_store(request)
-    rel_mgr = _get_relationships(request)
+    async with assignment_lock(request, body.canonical_id):
+        grants_store = _get_grants_store(request)
+        rel_mgr = _get_relationships(request)
 
-    held = {
-        g["scope"]
-        for g in await grants_store.list_grants(body.canonical_id)
-        if g.get("project_id") == project_id
-    }
-    # An explicit list revokes exactly what it names; an omitted/empty list means
-    # "everything on this project". Unknown-but-valid scopes simply match
-    # nothing and are reported as not revoked.
-    targets = sorted(held) if not body.scopes else sorted(set(body.scopes) & held)
+        held = {
+            g["scope"]
+            for g in await grants_store.list_grants(body.canonical_id)
+            if g.get("project_id") == project_id
+        }
+        # An explicit list revokes exactly what it names; an omitted/empty list means
+        # "everything on this project". Unknown-but-valid scopes simply match
+        # nothing and are reported as not revoked.
+        targets = sorted(held) if not body.scopes else sorted(set(body.scopes) & held)
 
-    revoked: list[str] = []
-    for scope in targets:
-        if await grants_store.revoke_grant(
-            body.canonical_id, scope, project_id=project_id
-        ):
-            revoked.append(scope)
+        revoked: list[str] = []
+        for scope in targets:
+            if await grants_store.revoke_grant(
+                body.canonical_id, scope, project_id=project_id
+            ):
+                revoked.append(scope)
 
-    # Report the store's answer, not the request: a revoke that silently did
-    # nothing must not read as a revocation.
-    active_scopes = sorted(
-        g["scope"]
-        for g in await grants_store.list_grants(body.canonical_id)
-        if g.get("project_id") == project_id
-    )
-    expected = sorted(held - set(revoked))
-    if active_scopes != expected:
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                "revocation did not take effect: expected "
-                f"{expected}, store holds {active_scopes}"
-            ),
+        # Report the store's answer, not the request: a revoke that silently did
+        # nothing must not read as a revocation.
+        active_scopes = sorted(
+            g["scope"]
+            for g in await grants_store.list_grants(body.canonical_id)
+            if g.get("project_id") == project_id
         )
-
-    # Drop the relationship permission edge for a scope that no longer exists
-    # anywhere for this identity (the edge is not project-scoped, so a scope the
-    # agent still holds on another project keeps its edge).
-    remaining_scopes = {
-        g["scope"] for g in await grants_store.list_grants(body.canonical_id)
-    }
-    for scope in revoked:
-        if scope not in remaining_scopes:
-            await rel_mgr.revoke_permission(body.canonical_id, "taos-instance", scope)
-
-    # No project-scoped grant left: the member row now claims an access the
-    # agent does not have. Drop it (and the lead pointer with it).
-    membership_removed = False
-    if not (set(active_scopes) & _PROJECT_SCOPES):
-        try:
-            await pstore.remove_member(project_id, body.canonical_id)
-            membership_removed = True
-            from tinyagentos.projects.a2a import ensure_a2a_channel
-
-            await ensure_a2a_channel(
-                request.app.state.chat_channels,
-                pstore,
-                project_id,
-                config=getattr(request.app.state, "config", None),
-                agent_registry=getattr(request.app.state, "agent_registry", None),
+        expected = sorted(held - set(revoked))
+        if active_scopes != expected:
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "revocation did not take effect: expected "
+                    f"{expected}, store holds {active_scopes}"
+                ),
             )
-        except Exception:  # noqa: BLE001 - membership sync is best-effort
+
+        # Drop the relationship permission edge for a scope that no longer exists
+        # anywhere for this identity (the edge is not project-scoped, so a scope the
+        # agent still holds on another project keeps its edge).
+        remaining_scopes = {
+            g["scope"] for g in await grants_store.list_grants(body.canonical_id)
+        }
+        for scope in revoked:
+            if scope not in remaining_scopes:
+                await rel_mgr.revoke_permission(body.canonical_id, "taos-instance", scope)
+
+        # No project-scoped grant left: the member row now claims an access the
+        # agent does not have. Drop it (and the lead pointer with it).
+        membership_removed = False
+        if not (set(active_scopes) & _PROJECT_SCOPES):
+            try:
+                await pstore.remove_member(project_id, body.canonical_id)
+                membership_removed = True
+                from tinyagentos.projects.a2a import ensure_a2a_channel
+
+                await ensure_a2a_channel(
+                    request.app.state.chat_channels,
+                    pstore,
+                    project_id,
+                    config=getattr(request.app.state, "config", None),
+                    agent_registry=getattr(request.app.state, "agent_registry", None),
+                )
+            except Exception:  # noqa: BLE001 - membership sync is best-effort
+                logger.warning(
+                    "revoke-agent: could not drop %s membership for project %s",
+                    body.canonical_id,
+                    project_id,
+                    exc_info=True,
+                )
+
+        try:
+            await pstore.log_activity(
+                project_id,
+                user.user_id,
+                "member.grants_revoked",
+                {"canonical_id": body.canonical_id, "scopes": revoked},
+            )
+        except Exception:  # noqa: BLE001 - the revoke already happened; never 500 on the audit write
             logger.warning(
-                "revoke-agent: could not drop %s membership for project %s",
-                body.canonical_id,
+                "revoke-agent: could not audit-log the revoke of %s on %s",
+                revoked,
                 project_id,
                 exc_info=True,
             )
 
-    try:
-        await pstore.log_activity(
-            project_id,
-            user.user_id,
-            "member.grants_revoked",
-            {"canonical_id": body.canonical_id, "scopes": revoked},
-        )
-    except Exception:  # noqa: BLE001 - the revoke already happened; never 500 on the audit write
-        logger.warning(
-            "revoke-agent: could not audit-log the revoke of %s on %s",
-            revoked,
-            project_id,
-            exc_info=True,
-        )
-
-    return {
-        "canonical_id": body.canonical_id,
-        "project_id": project_id,
-        "revoked_scopes": revoked,
-        "active_scopes": active_scopes,
-        "membership_removed": membership_removed,
-    }
+        return {
+            "canonical_id": body.canonical_id,
+            "project_id": project_id,
+            "revoked_scopes": revoked,
+            "active_scopes": active_scopes,
+            "membership_removed": membership_removed,
+        }
 
 
 async def _do_approve(request: Request, request_id: str, body: ApproveBody, user):

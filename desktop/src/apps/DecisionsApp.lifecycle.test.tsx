@@ -442,4 +442,36 @@ describe("DecisionsApp server errors and held handles", () => {
     expect(posts[1].renew).toBe(true);
     expect(posts[1].canonical_id).toBe("taos-dev-cid");
   });
+
+  it("clears renewal consent when the selected project changes", async () => {
+    const req = {id:"req-bind",identity_claim:"@taOS-dev",framework:"openclaw",requested_scopes:["project_tasks"],existing_agent:{canonical_id:"taos-dev-cid",handle:"@taOS-dev",display_name:"taOS-dev",explanation:"Held binding explanation.",actions:["add_to_project","deny"]}};
+    const base = mockFetch({
+      "GET /api/agents/scope-vocabulary": lists["GET /api/agents/scope-vocabulary"],
+      "GET /api/projects?status=active": {ok:true,body:{items:[{id:"prj-a",name:"A"},{id:"prj-b",name:"B"}]}},
+      "GET /api/decisions?status=pending": {ok:true,body:[]},
+      "GET /api/decisions?status=answered": {ok:true,body:[]},
+      "GET /api/agents/auth-requests?status=pending": {ok:true,body:{requests:[req]}},
+      "GET /api/decisions?status=pending#reload": {ok:true,body:[]},
+    });
+    const posts: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      if (String(input).endsWith("/use-existing") && (init?.method ?? "GET").toUpperCase()==="POST") {
+        const body = JSON.parse(init?.body as string); posts.push(body);
+        if (body.project_id === "prj-a" && !body.renew) return {ok:false,status:409,json:()=>Promise.resolve({detail:"pass renew=true to replace the expired grant"})};
+        return {ok:true,status:200,json:()=>Promise.resolve({status:"assigned",canonical_id:"taos-dev-cid",request_status:"refused"})};
+      }
+      return base(input, init);
+    }));
+    render(<DecisionsApp windowId="w1" />); await flush();
+    await waitFor(() => expect(screen.getByText("Held binding explanation.")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Project"), {target:{value:"prj-a"}});
+    const add = screen.getByRole("button", {name:/add taos-dev to the project/i});
+    fireEvent.click(add); await flush();
+    expect(posts[0].project_id).toBe("prj-a"); expect(posts[0].renew).toBeUndefined();
+    fireEvent.click(screen.getByLabelText("Renew expired grant"));
+    fireEvent.change(screen.getByLabelText("Project"), {target:{value:"prj-b"}});
+    expect(screen.queryByLabelText("Renew expired grant")).toBeNull();
+    fireEvent.click(add); await flush();
+    expect(posts[1].project_id).toBe("prj-b"); expect(posts[1].renew).toBeUndefined();
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clock, KeyRound, ShieldQuestion } from "lucide-react";
 import { Button } from "@/components/ui";
 import { ConsentActions } from "@/components/ConsentActions";
@@ -80,8 +80,8 @@ function HeldHandleCard({
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const [needsRenew, setNeedsRenew] = useState(false);
-  const [renew, setRenew] = useState(false);
+  const [renewPromptBinding, setRenewPromptBinding] = useState<string | null>(null);
+  const [renewConfirmedBinding, setRenewConfirmedBinding] = useState<string | null>(null);
 
   // Always load projects, even when the request names one: a requested id must
   // be validated against visible projects before it is adopted (an unknown id
@@ -127,7 +127,7 @@ function HeldHandleCard({
   async function post(
     path: string,
     body?: Record<string, unknown>,
-    opts?: { renewable?: boolean },
+    opts?: { renewable?: boolean; binding?: string },
   ) {
     setError(null);
     setBusy(true);
@@ -149,7 +149,9 @@ function HeldHandleCard({
     } catch (e) {
       const message = e instanceof Error ? e.message : "Request failed";
       setError(message);
-      if (opts?.renewable && /renew/i.test(message)) setNeedsRenew(true);
+      if (opts?.renewable && opts.binding && /renew/i.test(message) && bindingRef.current === opts.binding) {
+        setRenewPromptBinding(opts.binding);
+      }
     } finally {
       setBusy(false);
     }
@@ -160,6 +162,18 @@ function HeldHandleCard({
     : undefined;
   const requestedInvalid = Boolean(req.project_id) && !projectsLoading && !projectsError && !requestedResolved;
   const chosenProject = requestedResolved ? requestedResolved.id : projectId;
+  // Renewal consent is bound to the exact (agent, project) pair it was shown
+  // for. Changing either selection clears it; a delayed 409 for a previous
+  // binding is ignored, so renew can never be sent for a different grant.
+  const bindingKey = `${held.canonical_id}\u0000${chosenProject}`;
+  const bindingRef = useRef(bindingKey);
+  bindingRef.current = bindingKey;
+  const showRenewPrompt = renewPromptBinding === bindingKey;
+  const renewConfirmed = renewConfirmedBinding === bindingKey;
+  useEffect(() => {
+    setRenewPromptBinding((prev) => (prev !== null && prev !== bindingKey ? null : prev));
+    setRenewConfirmedBinding((prev) => (prev !== null && prev !== bindingKey ? null : prev));
+  }, [bindingKey]);
   const canAdd =
     held.actions.includes("add_to_project") &&
     Boolean(chosenProject) &&
@@ -247,9 +261,9 @@ function HeldHandleCard({
                   project_id: chosenProject,
                   granted_scopes: req.requested_scopes,
                   canonical_id: held.canonical_id,
-                  ...(renew ? { renew: true } : {}),
+                  ...(renewConfirmed ? { renew: true } : {}),
                 },
-                { renewable: true },
+                { renewable: true, binding: bindingKey },
               )
             }
           >
@@ -267,13 +281,13 @@ function HeldHandleCard({
           </Button>
         )}
       </div>
-      {needsRenew && (
+      {showRenewPrompt && (
         <label className="flex items-start gap-2 text-xs text-amber-400">
           <input
             type="checkbox"
-            checked={renew}
+            checked={renewConfirmed}
             disabled={busy}
-            onChange={(e) => setRenew(e.target.checked)}
+            onChange={(e) => setRenewConfirmedBinding(e.target.checked ? bindingKey : null)}
             aria-label="Renew expired grant"
           />
           <span>

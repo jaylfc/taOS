@@ -114,3 +114,21 @@ async def assignment_lock(request: Request, canonical_id: str) -> AsyncIterator[
         entry.users -= 1
         if entry.users == 0 and registry.get(canonical_id) is entry:
             registry.pop(canonical_id, None)
+
+
+async def settle_shielded(coro):
+    """Await *coro* in its own task, surviving outer cancellation.
+
+    Returns ``(result, was_cancelled)`` after the inner task settles. Used for
+    decision commits so a cancellation arriving while SQLite is committing
+    cannot make callers roll back an assignment whose refusal/acceptance
+    actually committed.
+    """
+    task = asyncio.ensure_future(coro)
+    was_cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            was_cancelled = True
+    return task.result(), was_cancelled

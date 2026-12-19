@@ -213,6 +213,14 @@ class AgentScopeRequestsStore(BaseStore):
         now = datetime.now(timezone.utc).isoformat()
         granted_json = json.dumps(granted_scopes) if granted_scopes is not None else None
 
+        # Read the current row before UPDATE; no await occurs after commit(),
+        # so a post-commit read failure/cancellation cannot look like an
+        # uncommitted decision to callers that would roll back grants.
+        _cursor = await self._db.execute(
+            "SELECT * FROM agent_scope_requests WHERE id = ?", (request_id,)
+        )
+        _row = await _cursor.fetchone()
+        existing = _row_to_dict(_row) if _row is not None else None
         cur = await self._db.execute(
             """
             UPDATE agent_scope_requests
@@ -231,7 +239,17 @@ class AgentScopeRequestsStore(BaseStore):
             # Already decided — caller should treat as conflict.
             return None
 
-        return await self.get(request_id)
+        updated = dict(existing) if existing is not None else {"id": request_id}
+        updated.update(
+            {
+                "status": status,
+                "granted_scopes": list(granted_scopes) if granted_scopes is not None else None,
+                "decided_ts": now,
+                "decided_by": decided_by,
+                "deny_reason": deny_reason,
+            }
+        )
+        return updated
 
     # ------------------------------------------------------------------
     # Read

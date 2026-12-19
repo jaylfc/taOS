@@ -52,6 +52,9 @@ async def closed_project_create_reason(
             refreshed = await store.get(decision["id"]) or decision
             await _close_decision_notification(request, refreshed)
             await _publish_answer_event(request, refreshed)
+            from tinyagentos.routes.decisions import _fanout_decision_state
+
+            await _fanout_decision_state(request, refreshed, "answered")
     except Exception:
         logger.warning(
             "project_create: could not retire decision %s after linked request closed",
