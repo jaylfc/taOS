@@ -13,7 +13,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from tinyagentos.desktop_deps_lock import deps_install_lock
+from tinyagentos.desktop_deps_lock import deps_install_lock, run_deps_command
 
 logger = logging.getLogger(__name__)
 
@@ -538,6 +538,7 @@ async def rebuild_desktop_bundle_if_stale(
             success=True,
             message="Installed prebuilt desktop bundle (no local build needed).",
         )
+    proc = None
 
     try:
         async with deps_install_lock(project_root):
@@ -547,28 +548,20 @@ async def rebuild_desktop_bundle_if_stale(
                 logger.info("Dependencies changed or missing — running npm ci...")
                 shell_marker = desktop_dir / "node_modules" / ".taos-deps-shell-lock"
                 shell_marker.unlink(missing_ok=True)
-                proc = await asyncio.create_subprocess_exec(
-                    "npm", "ci", "--silent",
-                    cwd=str(desktop_dir),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                rc, stderr = await run_deps_command(
+                    "npm", "ci", "--silent", cwd=desktop_dir, timeout=timeout_seconds
                 )
-                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
-                if proc.returncode != 0:
+                if rc != 0:
                     # `npm ci` fails if package.json and the lockfile are out of sync — fall back to npm install.
                     logger.warning(
                         "npm ci failed (rc=%s), falling back to npm install: %s",
-                        proc.returncode, stderr.decode(errors="replace")[-300:],
+                        rc, stderr.decode(errors="replace")[-300:],
                     )
-                    proc = await asyncio.create_subprocess_exec(
-                        "npm", "install", "--silent",
-                        cwd=str(desktop_dir),
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.PIPE,
+                    rc, stderr = await run_deps_command(
+                        "npm", "install", "--silent", cwd=desktop_dir, timeout=timeout_seconds
                     )
-                    _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
-                    if proc.returncode != 0:
-                        msg = f"npm install failed (rc={proc.returncode}): {stderr.decode(errors='replace')[-500:]}"
+                    if rc != 0:
+                        msg = f"npm install failed (rc={rc}): {stderr.decode(errors='replace')[-500:]}"
                         logger.error(msg)
                         return RebuildResult(rebuilt=True, success=False, message=msg)
                     # Discard the lockfile rewrite npm install just made so the tree
@@ -624,10 +617,11 @@ async def rebuild_desktop_bundle_if_stale(
         return RebuildResult(rebuilt=True, success=True, message="Desktop bundle rebuilt successfully.")
 
     except asyncio.TimeoutError:
-        try:
-            proc.terminate()
-        except Exception:
-            pass
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
         msg = f"Desktop rebuild timed out after {timeout_seconds}s."
         logger.error(msg)
         return RebuildResult(rebuilt=True, success=False, message=msg)
