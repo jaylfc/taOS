@@ -35,6 +35,14 @@ CREATE TABLE IF NOT EXISTS secret_access (
     PRIMARY KEY (secret_id, agent_name),
     FOREIGN KEY (secret_id) REFERENCES secrets(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS secret_read_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    secret_id INTEGER NOT NULL,
+    agent_name TEXT,
+    read_at INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (secret_id) REFERENCES secrets(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS secret_categories (
     name TEXT PRIMARY KEY,
     description TEXT DEFAULT ''
@@ -303,7 +311,9 @@ class SecretsStore(BaseStore):
         await self._db.commit()
         return secret_id
 
-    async def get(self, name: str) -> dict | None:
+    async def get(
+        self, name: str, *, source: str | None = None, agent_name: str | None = None
+    ) -> dict | None:
         async with self._db.execute(
             "SELECT id, name, category, value, description, write_once, created_at, updated_at FROM secrets WHERE name = ?",
             (name,),
@@ -312,6 +322,8 @@ class SecretsStore(BaseStore):
         if not row:
             return None
         agents = await self._get_agents(row[0])
+        if source is not None:
+            await self._record_read(row[0], agent_name, source)
         return {
             "id": row[0],
             "name": row[1],
@@ -412,7 +424,7 @@ class SecretsStore(BaseStore):
         await self._db.commit()
         return cursor.rowcount > 0
 
-    async def get_agent_secrets(self, agent_name: str) -> list[dict]:
+    async def get_agent_secrets(self, agent_name: str, source: str = "agent") -> list[dict]:
         """Get all secrets accessible to a specific agent."""
         async with self._db.execute(
             """
@@ -434,9 +446,10 @@ class SecretsStore(BaseStore):
                 "value": await self._dec(r[3], name=r[1], secret_id=r[0]),
                 "description": r[4],
             })
+            await self._record_read(r[0], agent_name, source)
         return result
 
-    async def get_agent_github_installations(self, agent_name: str) -> list[dict]:
+    async def get_agent_github_installations(self, agent_name: str, source: str = "agent") -> list[dict]:
         """Get all GitHub App installations an agent has access to.
 
         Queries ``secret_access`` joined with ``secrets``, filtered to
@@ -459,6 +472,7 @@ class SecretsStore(BaseStore):
         result = []
         for r in rows:
             plaintext = await self._dec(r[2], name=r[1], secret_id=r[0])
+            await self._record_read(r[0], agent_name, source)
             try:
                 meta = json.loads(plaintext)
             except (json.JSONDecodeError, TypeError):
@@ -472,6 +486,48 @@ class SecretsStore(BaseStore):
                 "description": r[3],
             })
         return result
+
+    async def _record_read(
+        self, secret_id: int, agent_name: str | None, source: str
+    ) -> None:
+        """Append one row to the secret-read audit log.
+
+        Access events only: the secret id, who read it, when, and through
+        which path (``source``).  Secret values are never written here.
+        """
+        await self._db.execute(
+            "INSERT INTO secret_read_audit (secret_id, agent_name, read_at, source) VALUES (?, ?, ?, ?)",
+            (secret_id, agent_name, int(time.time()), source),
+        )
+        await self._db.commit()
+
+    async def get_read_audit(self, secret_id: int) -> list[dict] | None:
+        """Return the read-audit rows for *secret_id*, newest first.
+
+        ``None`` when no secret with that id exists (the route layer maps
+        that to 404); an empty list when the secret exists but has never
+        been read.  Rows carry access events only -- never secret values.
+        """
+        async with self._db.execute(
+            "SELECT id FROM secrets WHERE id = ?", (secret_id,)
+        ) as cursor:
+            if await cursor.fetchone() is None:
+                return None
+        async with self._db.execute(
+            "SELECT id, secret_id, agent_name, read_at, source FROM secret_read_audit WHERE secret_id = ? ORDER BY read_at DESC, id DESC",
+            (secret_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "id": r[0],
+                "secret_id": r[1],
+                "agent_name": r[2],
+                "read_at": r[3],
+                "source": r[4],
+            }
+            for r in rows
+        ]
 
     async def get_categories(self) -> list[dict]:
         async with self._db.execute(

@@ -91,10 +91,25 @@ async def get_agent_github_grants(
     return installations
 
 
+@router.get("/api/secrets/{secret_id}/audit", dependencies=[Depends(require_admin)])
+async def get_secret_read_audit(request: Request, secret_id: int):
+    """Return the read-audit log for one secret, newest first.
+
+    Owner-only (admin), like every other keystore read.  Rows are access
+    events -- secret id, reading agent, timestamp, source -- and never
+    contain secret values.  404 when no secret has that id.
+    """
+    store = request.app.state.secrets
+    rows = await store.get_read_audit(secret_id)
+    if rows is None:
+        return JSONResponse({"error": "Secret not found"}, status_code=404)
+    return rows
+
+
 @router.get("/api/secrets/{name:path}", dependencies=[Depends(require_admin)])
 async def get_secret(request: Request, name: str):
     store = request.app.state.secrets
-    secret = await store.get(name)
+    secret = await store.get(name, source="admin")
     if not secret:
         return JSONResponse({"error": "Secret not found"}, status_code=404)
     return secret
@@ -218,7 +233,7 @@ async def get_self_secret(
         raise HTTPException(status_code=404, detail="Secret not found")
     # Look up secrets granted to this agent.
     store = request.app.state.secrets
-    secrets = await store.get_agent_secrets(agent_name)
+    secrets = await store.get_agent_secrets(agent_name, source="self")
     # Find the requested secret by name; return 404 if not granted or unknown.
     for s in secrets:
         if s["name"] == name:

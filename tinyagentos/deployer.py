@@ -462,7 +462,7 @@ async def deploy_agent(req: DeployRequest) -> dict:
     # set (TAOS_*/LITELLM_*/OPENAI_*/bridge) — a user secret must not be able
     # to clobber those. Secret VALUES are never logged.
     if req.secrets_store is not None:
-        agent_secrets = await req.secrets_store.get_agent_secrets(req.name)
+        agent_secrets = await req.secrets_store.get_agent_secrets(req.name, source="deploy")
         # A Kilo / Grok Build agent's API key never becomes container env (the
         # bridge would inherit it); it is written to a 0600 env file instead.
         _cli_key, agent_secrets = split_cli_agent_secret(req.framework, agent_secrets)
