@@ -16,6 +16,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from tinyagentos.desktop_deps_lock import deps_install_lock
+
 logger = logging.getLogger(__name__)
 
 # Marker recording the package-lock.json hash of the last successful
@@ -386,16 +388,15 @@ def _record_bundle_provenance(project_root: Path, tree_sha: str) -> None:
 
     The SHA is normalized (no trailing whitespace) so the read path's
     ``.strip()`` is symmetric and tolerant of future git wrappers that
-    might not emit a trailing newline.
-
-    Marker failures are never fatal: a missing marker only costs the next
-    invocation a fall-through to the mtime check, so a freshly built bundle
-    must not be reported as a failed rebuild because the marker could not be
-    written -- the mkdir is inside the try for exactly that reason.
+    might not emit a trailing newline. Marker failures are never fatal, and
+    this helper never recreates static/desktop: a missing bundle must not
+    become a provenance-only dir.
     """
     marker = project_root / "static" / "desktop" / ".taos-bundle-provenance"
+    if not marker.parent.is_dir():
+        logger.warning("Could not write bundle provenance marker: static/desktop is missing")
+        return
     try:
-        marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(tree_sha.strip() + "\n")
     except OSError as exc:
         logger.warning(
@@ -618,62 +619,63 @@ async def rebuild_desktop_bundle_if_stale(
             use_staging = False
             stage = target  # Build directly to target (non-atomic fallback)
 
-        if _deps_install_needed(desktop_dir):
-            # Use `npm ci`, not `npm install`: ci installs exactly from the
-            # committed package-lock.json and NEVER rewrites it. `npm install`
-            # rewrites the lockfile, which leaves the tracked desktop/package-
-            # lock.json dirty and makes the next in-app `git pull` update abort
-            # with "local changes would be overwritten by merge" (the deadlock a
-            # user hit when their installed version predated the #852 restore).
-            logger.info("Dependencies changed or missing — running npm ci...")
-            proc = await asyncio.create_subprocess_exec(
-                "npm", "ci", "--silent",
-                cwd=str(desktop_dir),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
-            if proc.returncode != 0:
-                # `npm ci` fails if package.json and the lockfile are out of sync — fall back to npm install.
-                (desktop_dir / "node_modules" / ".taos-deps-shell-lock").unlink(missing_ok=True)
-                logger.warning(
-                    "npm ci failed (rc=%s), falling back to npm install: %s",
-                    proc.returncode, stderr.decode(errors="replace")[-300:],
-                )
+        async with deps_install_lock(project_root):
+            if _deps_install_needed(desktop_dir):
+                # `npm ci` installs exactly from the committed lockfile and never
+                # rewrites it (leave desktop/package-lock.json clean for git pull).
+                logger.info("Dependencies changed or missing — running npm ci...")
+                shell_marker = desktop_dir / "node_modules" / ".taos-deps-shell-lock"
+                shell_marker.unlink(missing_ok=True)
                 proc = await asyncio.create_subprocess_exec(
-                    "npm", "install", "--silent",
+                    "npm", "ci", "--silent",
                     cwd=str(desktop_dir),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
                 _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
                 if proc.returncode != 0:
-                    msg = f"npm install failed (rc={proc.returncode}): {stderr.decode(errors='replace')[-500:]}"
-                    logger.error(msg)
-                    return RebuildResult(rebuilt=True, success=False, message=msg)
-                # Discard the lockfile rewrite npm install just made so the tree
-                # is clean for the next git-pull update. If this restore fails we
-                # only warn: apply_update() also restores the lockfile before
-                # every pull, so a dirty lockfile is double-covered there.
-                try:
-                    restore = await asyncio.create_subprocess_exec(
-                        "git", "checkout", "--", "package-lock.json",
+                    # `npm ci` fails if package.json and the lockfile are out of sync — fall back to npm install.
+                    logger.warning(
+                        "npm ci failed (rc=%s), falling back to npm install: %s",
+                        proc.returncode, stderr.decode(errors="replace")[-300:],
+                    )
+                    proc = await asyncio.create_subprocess_exec(
+                        "npm", "install", "--silent",
                         cwd=str(desktop_dir),
-                        stdout=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                     )
-                    _, rerr = await restore.communicate()
-                    if restore.returncode != 0:
-                        logger.warning(
-                            "could not restore package-lock.json after npm install "
-                            "(rc=%s): %s",
-                            restore.returncode, rerr.decode(errors="replace")[-200:],
+                    _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
+                    if proc.returncode != 0:
+                        msg = f"npm install failed (rc={proc.returncode}): {stderr.decode(errors='replace')[-500:]}"
+                        logger.error(msg)
+                        return RebuildResult(rebuilt=True, success=False, message=msg)
+                    # Discard the lockfile rewrite npm install just made so the tree
+                    # is clean for the next git-pull update. If this restore fails we
+                    # only warn: apply_update() also restores the lockfile before
+                    # every pull, so a dirty lockfile is double-covered there.
+                    try:
+                        restore = await asyncio.create_subprocess_exec(
+                            "git", "checkout", "--", "package-lock.json",
+                            cwd=str(desktop_dir),
+                            stdout=asyncio.subprocess.DEVNULL,
+                            stderr=asyncio.subprocess.PIPE,
                         )
-                except FileNotFoundError:
-                    logger.warning("git not found; could not restore package-lock.json")
-            _record_deps_install(desktop_dir)
-        else:
-            logger.info("Dependencies unchanged — skipping npm install.")
+                        _, rerr = await restore.communicate()
+                        if restore.returncode != 0:
+                            logger.warning(
+                                "could not restore package-lock.json after npm install "
+                                "(rc=%s): %s",
+                                restore.returncode, rerr.decode(errors="replace")[-200:],
+                            )
+                    except FileNotFoundError:
+                        logger.warning("git not found; could not restore package-lock.json")
+                _record_deps_install(desktop_dir)
+                # Either outcome replaced node_modules; drop any shell marker so
+                # the next shell rebuild records the installed tree again.
+                shell_marker.unlink(missing_ok=True)
+            else:
+                logger.info("Dependencies unchanged — skipping npm install.")
 
         # Build to the staging directory via vite's --outDir override.
         # The staging directory is fresh, so emptyOutDir=true in the config is fine.
@@ -690,23 +692,22 @@ async def rebuild_desktop_bundle_if_stale(
             logger.error(msg)
             return RebuildResult(rebuilt=True, success=False, message=msg)
 
-        # Atomic swap: staged -> live, with trash fallback on failure.
-        # Only swap if we used staging; if we fell back to building directly
-        # to the target, the build output is already in place.
-        if use_staging:
-            _atomic_swap_dir(stage, target)
-
-        logger.info("Desktop bundle rebuilt successfully.")
-        # Record provenance so future checks use content hash, not mtime.
-        # The marker names HEAD:desktop, which only describes the artefacts we
-        # just built when the tree that was built is clean.  After a build from
-        # a dirty tree we invalidate the marker instead of writing a SHA the
-        # bundle does not correspond to.
+        # Write provenance inside the staged bundle before the swap so a
+        # post-swap write cannot pollute a competing bundle or recreate the dir.
         tree_sha = await _get_desktop_tree_sha(project_root)
-        if tree_sha and await _is_desktop_working_tree_clean(project_root):
+        clean_tree = bool(tree_sha) and await _is_desktop_working_tree_clean(project_root)
+        if use_staging:
+            if clean_tree:
+                try:
+                    (stage / ".taos-bundle-provenance").write_text(tree_sha.strip() + "\n")
+                except OSError as exc:
+                    logger.warning("Could not write bundle provenance marker (%s).", exc)
+            _atomic_swap_dir(stage, target)
+        elif clean_tree:
             _record_bundle_provenance(project_root, tree_sha)
         else:
             _clear_bundle_provenance(project_root)
+        logger.info("Desktop bundle rebuilt successfully.")
         return RebuildResult(rebuilt=True, success=True, message="Desktop bundle rebuilt successfully.")
 
     except asyncio.TimeoutError:
