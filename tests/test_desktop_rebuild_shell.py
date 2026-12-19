@@ -241,8 +241,7 @@ def test_script_stages_build_and_leaves_live_bundle_untouched_during_build(tmp_p
     """The systemd path must not empty static/desktop while vite is building.
 
     Building in place served 404 on /desktop for the whole build. The shell
-    script now builds into a staging directory and swaps it in afterwards,
-    mirroring tinyagentos/desktop_rebuild.py's _atomic_swap_dir.
+    script builds into its own staging directory and swaps it in afterwards.
     """
     src_dir = tmp_path / "desktop" / "src"
     src_dir.mkdir(parents=True)
@@ -279,18 +278,18 @@ def test_script_stages_build_and_leaves_live_bundle_untouched_during_build(tmp_p
     # The swapped bundle is live and old assets are gone; no staging/trash left.
     assert index.read_text() == "<html>NEW</html>"
     assert not old_asset.exists()
-    assert not list((tmp_path / "static").glob(".desktop-build-*"))
-    assert not list((tmp_path / "static").glob("desktop.trash-*"))
+    assert not list((tmp_path / "static").glob(".desktop-shell-build-*"))
+    assert not list((tmp_path / "static").glob(".desktop-shell-trash-*"))
     # Build was told to write to a staging directory, not into static/desktop.
     build_calls = [l for l in calls.read_text().splitlines() if l.startswith("run build")]
     assert len(build_calls) == 1
     out_idx = build_calls[0].split("--outDir ", 1)[1]
-    assert ".desktop-build-" in out_idx and out_idx != str(static_dir)
+    assert ".desktop-shell-build-" in out_idx and out_idx != str(static_dir)
 
 
 def test_script_uses_npm_ci_and_writes_deps_marker(tmp_path):
-    """`npm ci` installs from the lockfile without rewriting it, and the lock
-    hash marker lets the next rebuild skip the install entirely."""
+    """`npm ci` installs from the lockfile without rewriting it, and the
+    shell's manifest+lock marker lets the next rebuild skip the install."""
     src_dir = tmp_path / "desktop" / "src"
     src_dir.mkdir(parents=True)
     (src_dir / "App.tsx").write_text("// app")
@@ -316,12 +315,13 @@ def test_script_uses_npm_ci_and_writes_deps_marker(tmp_path):
     assert any(l.startswith("ci ") for l in lines), lines
     assert not any(l.startswith("install") for l in lines), lines
     import hashlib
-    assert (tmp_path / "desktop" / "node_modules" / ".taos-deps-lock").read_text() == \
-        hashlib.sha256(lock.read_bytes()).hexdigest()
+    combined = (tmp_path / "desktop" / "package.json").read_bytes() + lock.read_bytes()
+    assert (tmp_path / "desktop" / "node_modules" / ".taos-deps-shell-lock").read_text() == \
+        hashlib.sha256(combined).hexdigest()
 
 
 def test_script_skips_install_when_lock_hash_matches(tmp_path):
-    """A matching node_modules/.taos-deps-lock marker skips npm ci/install."""
+    """A matching node_modules/.taos-deps-shell-lock marker skips npm ci/install."""
     import hashlib
     src_dir = tmp_path / "desktop" / "src"
     src_dir.mkdir(parents=True)
@@ -331,7 +331,8 @@ def test_script_skips_install_when_lock_hash_matches(tmp_path):
     lock.write_text('{"lockfileVersion":3}')
     nm = tmp_path / "desktop" / "node_modules"
     nm.mkdir()
-    (nm / ".taos-deps-lock").write_text(hashlib.sha256(lock.read_bytes()).hexdigest())
+    combined = (tmp_path / "desktop" / "package.json").read_bytes() + lock.read_bytes()
+    (nm / ".taos-deps-shell-lock").write_text(hashlib.sha256(combined).hexdigest())
     static_dir = tmp_path / "static" / "desktop"
     static_dir.mkdir(parents=True)
     index = static_dir / "index.html"
@@ -384,6 +385,44 @@ def test_script_falls_back_to_npm_install_and_restores_lockfile(tmp_path):
     assert any(l.startswith("run build") for l in lines), lines
     assert "checkout -- package-lock.json" in git_calls.read_text()
     assert index.read_text() == "<html>rebuilt</html>"
+    # A fallback install resolved its own dependency tree; never certify it
+    # against the restored lockfile.
+    assert not (tmp_path / "desktop" / "node_modules" / ".taos-deps-shell-lock").exists()
+
+
+def test_script_reinstalls_when_package_json_changes(tmp_path):
+    """Changing package.json (even with an unchanged lockfile) re-runs npm."""
+    import hashlib
+    src_dir = tmp_path / "desktop" / "src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "App.tsx").write_text("// app")
+    pkg = tmp_path / "desktop" / "package.json"
+    pkg.write_text('{"name":"x"}')
+    lock = tmp_path / "desktop" / "package-lock.json"
+    lock.write_text('{"lockfileVersion":3}')
+    nm = tmp_path / "desktop" / "node_modules"
+    nm.mkdir()
+    old_combined = pkg.read_bytes() + lock.read_bytes()
+    (nm / ".taos-deps-shell-lock").write_text(hashlib.sha256(old_combined).hexdigest())
+    static_dir = tmp_path / "static" / "desktop"
+    static_dir.mkdir(parents=True)
+    index = static_dir / "index.html"
+    index.write_text("<html>OLD</html>")
+    old = time.time() - 600
+    os.utime(src_dir / "App.tsx", (old, old))
+    os.utime(index, (old, old))
+    pkg.write_text('{"name":"x","dependencies":{"new-dep":"^1.0.0"}}')
+    bin_dir = tmp_path / "bin"
+    _git_shim(bin_dir, status_rc=0)
+    _npm_shim(bin_dir)
+    calls = tmp_path / "npm-calls.log"
+
+    proc = _run_rebuild_script(tmp_path, bin_dir, extra_env={"NPM_CALLS_FILE": str(calls)})
+    assert proc.returncode == 0, proc.stderr
+    lines = calls.read_text().splitlines()
+    assert any(l.startswith("ci ") for l in lines), lines
+    new_combined = pkg.read_bytes() + lock.read_bytes()
+    assert (nm / ".taos-deps-shell-lock").read_text() == hashlib.sha256(new_combined).hexdigest()
 
 
 def test_script_keeps_old_bundle_when_build_fails(tmp_path):
@@ -407,7 +446,7 @@ def test_script_keeps_old_bundle_when_build_fails(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "FAILED -- keeping the existing bundle" in proc.stdout, proc.stdout
     assert index.read_text() == "<html>OLD</html>"
-    assert not list((tmp_path / "static").glob(".desktop-build-*"))
-    assert not list((tmp_path / "static").glob("desktop.trash-*"))
+    assert not list((tmp_path / "static").glob(".desktop-shell-build-*"))
+    assert not list((tmp_path / "static").glob(".desktop-shell-trash-*"))
 
 
