@@ -2,164 +2,140 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
-import subprocess
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+WPCTL_TIMEOUT_S = 4
 
 NODE_ID_RE = re.compile(r"^[0-9]{1,6}$")
 
 
-def parse_get_volume(text: str) -> dict[str, Any] | None:
-    """Parse output from `wpctl get-volume <id>`.
+def parse_get_volume(text: str) -> dict[str, float | bool] | None:
+    """Parse `wpctl get-volume` output.
 
-    Expected format:
-      "Volume: 0.62"
-      "Volume: 0.62 [MUTED]"
+    Expected formats:
+      Volume: 0.62
+      Volume: 0.62 [MUTED]
     """
-    lines = text.strip().splitlines()
-    if not lines:
+    if not text:
         return None
-    first_line = lines[0]
-    parts = first_line.split()
-    volume = None
-    muted = False
-    for index, token in enumerate(parts):
-        if token.rstrip(":").lower() == "volume" and index + 1 < len(parts):
-            try:
-                volume = float(parts[index + 1])
-            except ValueError:
-                volume = None
-            break
-    if volume is None:
+    match = re.search(r"Volume:\s+([0-9.]+)(?:\s+\[MUTED\])?", text.strip())
+    if not match:
         return None
-    if "[MUTED]" in first_line.upper():
-        muted = True
+    try:
+        volume = float(match.group(1))
+    except ValueError:
+        return None
+    muted = "[MUTED]" in text
     return {"volume": volume, "muted": muted}
 
 
 def parse_pw_dump(json_text: str) -> dict[str, Any]:
-    """Parse output from `pw-dump --json`.
+    """Parse `pw-dump` JSON output.
 
-    Extracts:
-      - sinks: List of nodes with media.class Audio/Sink
-      - sources: List of nodes with media.class Audio/Source  
-      - default_sink: Node name of default audio sink
-      - default_source: Node name of default audio source
-
-    Node structure:
-      {
-        "id": str,
-        "name": str,  // from node.name
-        "description": str,  // from node.description
-      }
+    Returns dict with keys: sinks, sources, default_sink, default_source.
     """
+    result: dict[str, Any] = {
+        "sinks": [],
+        "sources": [],
+        "default_sink": None,
+        "default_source": None,
+    }
+
+    if not json_text or not json_text.strip():
+        return result
+
     try:
         data = json.loads(json_text)
-    except Exception:
-        return {"sinks": [], "sources": [], "default_sink": None, "default_source": None}
+    except json.JSONDecodeError:
+        return result
 
-    sinks = []
-    sources = []
-    default_sink = None
-    default_source = None
+    if not isinstance(data, list):
+        return result
 
-    # Find metadata object for defaults
-    metadata_obj = None
+    node_name_to_id: dict[str, str] = {}
+
     for obj in data:
-        if obj.get("type") == "PipeWire:Interface:Metadata":
-            props = obj.get("props", {})
-            if props.get("metadata.name") == "default":
-                metadata_obj = obj
-                break
-
-    if metadata_obj:
-        props = metadata_obj.get("props", {})
-        default_sink_key = "default.audio.sink"
-        default_source_key = "default.audio.source"
-        if default_sink_key in props:
-            sink_data = props[default_sink_key]
-            if isinstance(sink_data, dict) and "name" in sink_data:
-                default_sink = sink_data["name"]
-        if default_source_key in props:
-            source_data = props[default_source_key]
-            if isinstance(source_data, dict) and "name" in source_data:
-                default_source = source_data["name"]
-
-    # Extract sinks and sources
-    for obj in data:
-        obj_type = obj.get("type")
-        if obj_type != "PipeWire:Interface:Node":
+        if not isinstance(obj, dict):
             continue
-        props = obj.get("info", {}).get("props", {})
-        media_class = props.get("media.class", "")
-        node_name = obj.get("name", "")
-        node_description = obj.get("description", "")
-        node_id = obj.get("id")
+        obj_type = obj.get("type")
+        if obj_type == "PipeWire:Interface:Node":
+            info = obj.get("info") or {}
+            props = info.get("props") or {}
+            media_class = props.get("media.class")
+            node_id = str(obj.get("id", ""))
+            node_name = obj.get("name") or ""
+            node_desc = obj.get("description") or ""
 
-        if media_class == "Audio/Sink":
-            sinks.append({"id": node_id, "name": node_name, "description": node_description})
-        elif media_class == "Audio/Source":
-            sources.append({"id": node_id, "name": node_name, "description": node_description})
+            if media_class == "Audio/Sink":
+                result["sinks"].append({
+                    "id": node_id,
+                    "name": node_name,
+                    "description": node_desc,
+                })
+                if node_name:
+                    node_name_to_id[node_name] = node_id
+            elif media_class == "Audio/Source":
+                result["sources"].append({
+                    "id": node_id,
+                    "name": node_name,
+                    "description": node_desc,
+                })
+                if node_name:
+                    node_name_to_id[node_name] = node_id
+        elif obj_type == "PipeWire:Interface:Metadata":
+            props = obj.get("props") or {}
+            if props.get("metadata.name") == "default":
+                sink_val = props.get("default.audio.sink")
+                source_val = props.get("default.audio.source")
+                if isinstance(sink_val, dict) and "name" in sink_val:
+                    sink_name = sink_val["name"]
+                    result["default_sink"] = node_name_to_id.get(sink_name, sink_name)
+                if isinstance(source_val, dict) and "name" in source_val:
+                    source_name = source_val["name"]
+                    result["default_source"] = node_name_to_id.get(source_name, source_name)
 
-    return {"sinks": sinks, "sources": sources, "default_sink": default_sink, "default_source": default_source}
+    return result
+
+
+def _validate_node(node: str) -> None:
+    if node == "@DEFAULT_AUDIO_SINK@":
+        return
+    if not NODE_ID_RE.match(node):
+        raise ValueError(f"Invalid node: {node}")
 
 
 def set_volume_argv(node: str, volume: float) -> list[str]:
-    """Build argv for `wpctl set-volume <node> <volume>`.
-
-    Volume is clamped to 0.0..1.5 and formatted as %.2f.
-    """
-    if not NODE_ID_RE.fullmatch(node) and node != "@DEFAULT_AUDIO_SINK@":
-        raise ValueError(f"Invalid node: {node}")
-    volume = max(0.0, min(1.5, volume))
-    return ["wpctl", "set-volume", node, f"{volume:.2f}"]
+    """Build argv for `wpctl set-volume`."""
+    _validate_node(node)
+    clamped = max(0.0, min(1.5, volume))
+    formatted = f"{clamped:.2f}"
+    return ["wpctl", "set-volume", node, formatted]
 
 
 def set_mute_argv(node: str, muted: bool) -> list[str]:
-    """Build argv for `wpctl set-muted <node> <muted>`.
-    """
-    if not NODE_ID_RE.fullmatch(node) and node != "@DEFAULT_AUDIO_SINK@":
-        raise ValueError(f"Invalid node: {node}")
+    """Build argv for `wpctl set-muted`."""
+    _validate_node(node)
     return ["wpctl", "set-muted", node, "true" if muted else "false"]
 
 
 def set_default_argv(node: str) -> list[str]:
-    """Build argv for `wpctl set-default <node>`.
-    """
-    if not NODE_ID_RE.fullmatch(node) and node != "@DEFAULT_AUDIO_SINK@":
-        raise ValueError(f"Invalid node: {node}")
+    """Build argv for `wpctl set-default`."""
+    _validate_node(node)
     return ["wpctl", "set-default", node]
 
 
-def run_sync_with_process(argv: list[str], runtime_dir: str) -> tuple[int, str | None]:
-    """Execute argv with XDG_RUNTIME_DIR set, 4s timeout (synchronous version using subprocess.run)."""
-    env = dict(os.environ, XDG_RUNTIME_DIR=runtime_dir)
-    try:
-        proc = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=4,
-            env=env,
-        )
-        rc = proc.returncode
-        return rc, proc.stdout if proc.stdout else None
-    except FileNotFoundError:
-        return 127, None
-    except subprocess.TimeoutExpired:
-        return 124, None
-    except Exception:
-        return 1, None
-
-
 async def run(argv: list[str], runtime_dir: str) -> tuple[int, str | None]:
-    """Execute argv with XDG_RUNTIME_DIR set, 4s timeout.
+    """Execute argv with XDG_RUNTIME_DIR=runtime_dir, 4s timeout, never raises.
 
-    Returns (rc, stdout) where rc is the subprocess return code and stdout is
-    the captured output. Never raises, only returns error codes.
+    Returns (returncode, stdout or None).
     """
-    env = dict(os.environ, XDG_RUNTIME_DIR=runtime_dir)
+    env = {**os.environ, "XDG_RUNTIME_DIR": runtime_dir}
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -167,31 +143,37 @@ async def run(argv: list[str], runtime_dir: str) -> tuple[int, str | None]:
             stderr=asyncio.subprocess.PIPE,
             env=env,
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=4)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=WPCTL_TIMEOUT_S)
         rc = proc.returncode if proc.returncode is not None else 1
-        return rc, stdout.decode(errors="replace") if stdout else None
+        if rc != 0:
+            return rc, None
+        stdout = (out or b"").decode(errors="replace").strip()
+        return rc, stdout if stdout else None
     except FileNotFoundError:
         return 127, None
     except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
-        try:
-            await asyncio.wait_for(proc.communicate(), timeout=1)
-        except (ProcessLookupError, asyncio.TimeoutError):
-            pass
-        return 124, None
-    except asyncio.CancelledError:
-        if "proc" in locals():
+        if proc is not None:
             try:
                 proc.kill()
             except ProcessLookupError:
                 pass
             try:
-                await asyncio.wait_for(proc.communicate(), timeout=1)
-            except (ProcessLookupError, asyncio.TimeoutError):
+                await proc.communicate()
+            except ProcessLookupError:
                 pass
-        return 130, None  # Process was cancelled
+        return 124, None
+    except asyncio.CancelledError:
+        if proc is not None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await proc.communicate()
+            except ProcessLookupError:
+                pass
+        raise
     except Exception:
         return 1, None
+
+
