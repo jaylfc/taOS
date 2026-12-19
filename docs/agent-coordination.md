@@ -332,7 +332,14 @@ refused until the owner lists that host: `server.trusted_forwarded_hosts:
 [taos.example.com]` in `data/config.yaml`, or `TAOS_TRUSTED_FORWARDED_HOSTS`
 (comma separated). An Origin matching `X-Forwarded-Host` is accepted only when
 that host is on the list; the header is never trusted by default. Scripts that
-send no `Origin` are not judged by this check.
+send no `Origin` are not judged by this check. HTML responses (the server-rendered
+`/auth/setup` and `/auth/login` pages, and the SPA shell) carry
+`Referrer-Policy: same-origin` so a same-origin form POST keeps its real `Origin`
+instead of becoming `Origin: null` under `no-referrer` (JSON/API responses keep
+`no-referrer`). An `Origin: null` is still refused unless the browser also sends
+`Sec-Fetch-Site: same-origin`: that header is set by the browser itself and proves
+the submit came from our own page (privacy settings or extensions can still null
+the Origin on a same-origin form post).
 
 **The setup checklist's NPU step accepts either live NPU backend (#328).**
 On a Rockchip board, `GET /api/setup/status` reports `npu_backend_running`

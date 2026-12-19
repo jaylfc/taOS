@@ -3205,10 +3205,42 @@ fi
 
 # --- success summary -----------------------------------------------------
 
-host_ip=""
-if command -v hostname >/dev/null 2>&1; then
-    host_ip="$(hostname -I 2>/dev/null | awk '{print $1}')" || host_ip="$(hostname)"
-fi
+# Print the IPv4 address other machines should use to reach the Web UI.
+# `hostname -I` lists every up interface in kernel order, so with Docker or
+# Incus installed it can print a bridge address (docker0 / incusbr0) first and
+# hand the user a URL that is unreachable from the LAN. Prefer the source
+# address of the default route, then the first non-bridge interface address,
+# then hostname -I, then the hostname.
+_detect_primary_ip() {
+    local ip="" cand dev
+    if command -v ip >/dev/null 2>&1; then
+        ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+        case "$ip" in
+            127.*|169.254.*) ip="" ;;
+        esac
+    fi
+    if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+        for cand in $(hostname -I 2>/dev/null); do
+            case "$cand" in
+                127.*|169.254.*|*:*) continue ;;
+            esac
+            if command -v ip >/dev/null 2>&1; then
+                dev="$(ip -o -4 addr show 2>/dev/null | awk -v a="$cand" 'index($4, a "/") == 1 {print $2; exit}')"
+                case "$dev" in
+                    docker*|incusbr*|lxcbr*|lxc*|veth*|virbr*|br-*|cni*|flannel*|podman*|weave*) continue ;;
+                esac
+            fi
+            ip="$cand"
+            break
+        done
+    fi
+    if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+        ip="$(hostname 2>/dev/null || true)"
+    fi
+    printf '%s\n' "$ip"
+}
+
+host_ip="$(_detect_primary_ip)"
 [[ -z "$host_ip" ]] && host_ip="<host-ip>"
 
 log ""
