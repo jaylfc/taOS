@@ -1876,6 +1876,10 @@ _try_prebuilt_bundle() {
         # still write here; only meaningful when installing as root. Trailing
         # colon sets the owner's primary group (do not assume a group named
         # after the user exists).
+        # Record the source tree this verified bundle was built from so the
+        # rebuild service's provenance check skips a rebuild on first start:
+        # the tarball's archived mtimes can be older than the fresh checkout.
+        printf '%s\n' "$_remote_tree" > "$INSTALL_DIR/static/desktop/.taos-bundle-provenance"
         _own="$(stat -c '%U' "$INSTALL_DIR" 2>/dev/null || stat -f '%Su' "$INSTALL_DIR" 2>/dev/null || echo "")"
         if [[ "$(id -u)" == "0" && -n "$_own" && "$_own" != "root" ]]; then
             chown -R "$_own:" "$INSTALL_DIR/static/desktop" 2>/dev/null || true
