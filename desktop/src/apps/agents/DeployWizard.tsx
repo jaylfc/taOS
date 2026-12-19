@@ -15,6 +15,7 @@ import { PersonaPicker } from "@/components/persona-picker/PersonaPicker";
 import type { PersonaSelection } from "@/components/persona-picker/types";
 import { slugifyClient, isValidSlug, SLUG_REGEX } from "@/lib/slug";
 import { type Framework, type Model } from "./types";
+import { applyKvQuantRecommendation } from "./kvQuantRecommendation";
 import { COLORS, MEMORY_STEPS_MB } from "./constants";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
@@ -438,8 +439,7 @@ export function DeployWizard({
   const [selectedModel, setSelectedModel] = useState<string>("");
 
   // Advanced (no wizard step — defaults to unlimited)
-  const [memory, setMemory] = useState("");
-  const [cpus, setCpus] = useState("");
+  const [memory, setMemory] = useState(""); const [cpus, setCpus] = useState("");
 
   const openWindow = useProcessStore((s) => s.openWindow);
   const openProvidersApp = () => {
@@ -503,13 +503,10 @@ export function DeployWizard({
     flat: ["fp16"],
   });
   const [kvCacheQuantK, setKvCacheQuantK] = useState<string>("fp16");
-  const [kvCacheQuantV, setKvCacheQuantV] = useState<string>("fp16");
-  const [kvCacheQuantBoundaryLayers, setKvCacheQuantBoundaryLayers] = useState<number>(0);
+  const [kvCacheQuantV, setKvCacheQuantV] = useState<string>("fp16"); const [kvCacheQuantBoundaryLayers, setKvCacheQuantBoundaryLayers] = useState<number>(0);
 
   const [deploying, setDeploying] = useState(false);
-
   const [deployError, setDeployError] = useState<string | null>(null);
-
   // Try to fetch real data
   useEffect(() => {
     if (!open) return;
@@ -641,8 +638,8 @@ export function DeployWizard({
             ...downloaded.map((m) => ({
               id: String(m.id),
               name: String(m.name ?? m.id),
-              host: "controller",
-              hostKind: "controller" as const,
+              host: "controller", hostKind: "controller" as const,
+              recommended_kv_quant: m.recommended_kv_quant ? String(m.recommended_kv_quant) : undefined,
             }))
           );
         }
@@ -1396,7 +1393,10 @@ export function DeployWizard({
                   <ModelPickerFlow
                     models={models}
                     modelsLoaded={modelsLoaded}
-                    onSelect={(id) => setSelectedModel(id)}
+                    onSelect={(id) => {
+                      setSelectedModel(id);
+                      applyKvQuantRecommendation(models.find((mo) => mo.id === id), kvQuantOptions, setKvCacheQuantK, setKvCacheQuantV);
+                    }}
                     onBack={() => setStep(2)}
                     onRefresh={handleRefreshModels}
                     refreshing={modelsRefreshing}

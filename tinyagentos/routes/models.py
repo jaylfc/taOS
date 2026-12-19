@@ -319,12 +319,12 @@ def _model_to_dict(
     return {
         "id": manifest.id,
         "name": manifest.name,
-        "version": manifest.version,
-        "description": manifest.description,
+        "version": manifest.version, "description": manifest.description,
         "capabilities": manifest.capabilities,
         "hardware_tiers": manifest.hardware_tiers,
         "variants": variants,
         "compatibility": best,
+        "recommended_kv_quant": manifest.recommended_kv_quant,
         "has_downloaded_variant": any(v["downloaded"] for v in variants),
     }
 
