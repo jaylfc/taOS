@@ -84,7 +84,7 @@ async def test_use_existing_writes_no_grant_when_a_concurrent_deny_wins(
 
         resp = await client.post(
             f"/api/agents/auth-requests/{record['id']}/use-existing",
-            json={"project_id": project_id, "granted_scopes": ["project_tasks"]},
+            json={"project_id": project_id, "granted_scopes": ["project_tasks"], "canonical_id": internal_cid},
         )
         assert resp.status_code == 409, resp.text
 

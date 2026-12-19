@@ -75,14 +75,28 @@ function HeldHandleCard({
   const display = held.display_name || held.handle || req.identity_claim;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [projectId, setProjectId] = useState(req.project_id ?? "");
+  const [projectId, setProjectId] = useState("");
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
+  // Always load projects, even when the request names one: a requested id must
+  // be validated against visible projects before it is adopted (an unknown id
+  // must not silently disable the picker), and the project name must be shown
+  // with the other grant terms before an operator clicks Add.
   useEffect(() => {
-    if (req.project_id) return;
     let alive = true;
+    setProjectsLoading(true);
+    setProjectsError(null);
     fetch("/api/projects?status=active", { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : { items: [] }))
+      .then(async (res) => {
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(serverErrorText(data, `Could not load projects (${res.status})`));
+        }
+        return res.json();
+      })
       .then((data) => {
         if (!alive) return;
         const items = Array.isArray(data?.items) ? data.items : [];
@@ -95,13 +109,18 @@ function HeldHandleCard({
             })),
         );
       })
-      .catch(() => {
-        if (alive) setProjects([]);
+      .catch((e) => {
+        if (!alive) return;
+        setProjects([]);
+        setProjectsError(e instanceof Error ? e.message : "Could not load projects");
+      })
+      .finally(() => {
+        if (alive) setProjectsLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [req.project_id]);
+  }, [reloadToken]);
 
   async function post(path: string, body?: Record<string, unknown>) {
     setError(null);
@@ -128,9 +147,18 @@ function HeldHandleCard({
     }
   }
 
-  const chosenProject = req.project_id || projectId;
-  const canAdd = held.actions.includes("add_to_project") && Boolean(chosenProject);
+  const requestedResolved = req.project_id
+    ? projects.find((project) => project.id === req.project_id)
+    : undefined;
+  const requestedInvalid = Boolean(req.project_id) && !projectsLoading && !projectsError && !requestedResolved;
+  const chosenProject = requestedResolved ? requestedResolved.id : projectId;
+  const canAdd =
+    held.actions.includes("add_to_project") &&
+    Boolean(chosenProject) &&
+    !projectsLoading &&
+    !projectsError;
   const canDeny = held.actions.includes("deny");
+  const durationText = req.human_duration || "no expiry";
 
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-shell-border bg-shell-bg-deep p-4">
@@ -144,25 +172,61 @@ function HeldHandleCard({
         </span>
       </div>
       <p className="text-sm font-medium text-shell-text break-all">{req.identity_claim}</p>
-      <p className="text-sm text-shell-text">{held.explanation}</p>
-      {!req.project_id && (
-        <label className="flex flex-col gap-1 text-xs text-shell-text-secondary">
-          Project
-          <select
-            aria-label="Project"
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            className="rounded-md border border-shell-border bg-shell-surface px-2 py-1 text-sm text-shell-text"
-          >
-            <option value="">Select a project</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
+      {req.reason && (
+        <p className="text-xs italic text-shell-text-secondary">"{req.reason}"</p>
       )}
+      <p className="text-sm text-shell-text">{held.explanation}</p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {req.requested_scopes.map((scope) => (
+          <span
+            key={scope}
+            className="rounded bg-shell-surface px-2 py-0.5 text-[11px] font-mono text-shell-text-secondary"
+          >
+            {scope}
+          </span>
+        ))}
+        <span className="inline-flex items-center gap-1 text-xs text-shell-text-secondary">
+          <Clock size={11} className="shrink-0" />
+          {durationText}
+        </span>
+      </div>
+      <div className="flex flex-col gap-1 text-xs text-shell-text-secondary">
+        <span className="text-shell-text-tertiary">Project</span>
+        {projectsLoading && <span>Loading projects…</span>}
+        {projectsError && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-red-400" role="alert">{projectsError}</span>
+            <Button type="button" variant="outline" onClick={() => setReloadToken((n) => n + 1)}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {!projectsLoading && !projectsError && requestedResolved && (
+          <span className="text-sm text-shell-text">{requestedResolved.name}</span>
+        )}
+        {!projectsLoading && !projectsError && !requestedResolved && (
+          <>
+            {requestedInvalid && (
+              <span className="text-amber-400" role="alert">
+                Requested project {req.project_id} was not found; select another project.
+              </span>
+            )}
+            <select
+              aria-label="Project"
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+              className="rounded-md border border-shell-border bg-shell-surface px-2 py-1 text-sm text-shell-text"
+            >
+              <option value="">Select a project</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+      </div>
       <div className="flex flex-wrap gap-2">
         {held.actions.includes("add_to_project") && (
           <Button
@@ -172,6 +236,7 @@ function HeldHandleCard({
               post(`/api/agents/auth-requests/${req.id}/use-existing`, {
                 project_id: chosenProject,
                 granted_scopes: req.requested_scopes,
+                canonical_id: held.canonical_id,
               })
             }
           >

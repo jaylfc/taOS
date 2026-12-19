@@ -21,7 +21,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from tinyagentos.auth_context import CurrentUser
+from tinyagentos.project_create_guard import (
+    closed_project_create_reason,
+    closed_project_create_response,
+)
 from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
+from tinyagentos import decision_events as _decision_events
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label
@@ -193,39 +198,13 @@ async def _route_note_to_agent(decision: dict, note_text: str, source: str) -> N
 
 
 async def _close_decision_notification(request: Request, decision: dict) -> None:
-    """On answer or withdrawal, archive the Decision's notification (found by
-    its Decision reference) and tell the owner's live channel so the bell, feed
-    and bar dot drop it at once. Idempotent and best-effort.
+    """Compatibility wrapper; implementation lives in tinyagentos.decision_events."""
+    await _decision_events._close_decision_notification(request, decision)
 
-    NOT withdrawn here: a web push already delivered to a device and a desktop
-    toast already on screen. Neither has a server-to-device recall path today
-    (the push payload carries a collapse tag, the service worker has no close
-    handler)."""
-    notifs = getattr(request.app.state, "notifications", None)
-    if notifs is None:
-        return
-    try:
-        hit = await notifs.archive_by_data_ref("decisions", "decision_id", decision.get("id"))
-    except Exception:
-        logger.warning("could not archive notification for decision %s", decision.get("id"), exc_info=True)
-        return
-    bus = getattr(request.app.state, "event_bus", None)
-    if bus is None or not hit:
-        return
-    for uid in sorted({h["user_id"] for h in hit if h.get("user_id")}):
-        try:
-            await bus.publish_to(f"user:{uid}", SystemEvent(
-                kind="notification.archived",
-                source="decisions",
-                targets=["user"],
-                payload={
-                    "decision_id": decision.get("id"),
-                    "source": "decisions",
-                    "ids": [h["id"] for h in hit if h.get("user_id") == uid],
-                },
-            ))
-        except Exception:
-            logger.warning("notification.archived broadcast failed for %s", decision.get("id"), exc_info=True)
+
+async def _publish_answer_event(request: Request, decision: dict) -> None:
+    """Compatibility wrapper; implementation lives in tinyagentos.decision_events."""
+    await _decision_events._publish_answer_event(request, decision)
 
 
 async def _keep_later_answer_as_note(
@@ -248,43 +227,6 @@ async def _keep_later_answer_as_note(
         if value != stored:
             await _route_note_to_agent(updated, text, source)
     return updated
-
-
-async def _publish_answer_event(request: Request, decision: dict) -> None:
-    """Best-effort: push a ``decision.answered`` event to SSE clients so every open
-    surface (the chat thread that rendered the block, plus the Decisions app)
-    updates live without a refresh.
-
-    Published to the owner's ``user:<id>`` channel, NOT broadcast: the payload is
-    the full decision record and the list/get routes scope decisions per user, so
-    a broadcast would hand every connected user (and, via the replay buffer,
-    every late connector) other users' decision content. An ownerless decision
-    is skipped -- live update is best-effort and the apps refetch on focus.
-    It never runs consent side effects and never breaks the answer if the
-    emitter is absent (e.g. on hosts where the event bus has not been started)
-    or fails.
-    """
-    bus = getattr(request.app.state, "event_bus", None)
-    if bus is None:
-        return
-    payload = dict(decision) if isinstance(decision, dict) else {"id": decision.get("id")}
-    payload["decision_id"] = payload.get("id")
-    owner = str(payload.get("user_id") or "").strip()
-    if not owner:
-        return
-    try:
-        await bus.publish_to(f"user:{owner}", SystemEvent(
-            kind="decision.answered",
-            source="decisions",
-            targets=["user"],
-            payload=payload,
-        ))
-    except Exception:
-        logger.warning(
-            "decision.answered SSE broadcast failed for %s",
-            decision.get("id"),
-            exc_info=True,
-        )
 
 
 async def _publish_note_event(request: Request, decision: dict) -> None:
@@ -967,6 +909,9 @@ async def apply_device_link_decision_answer(
                 {"error": "already_answered", "detail": "decision is already answered or not pending"},
                 "already_answered",
             )
+        _closed = await closed_project_create_reason(request, existing)
+        if _closed is not None:
+            return 409, {"error": "linked_request_closed", "detail": _closed[1]}, "linked_request_closed"
         try:
             stored_value, err = _validate_and_normalize_answer(
                 existing, answer, other_value, strict_approve_deny=True
@@ -1044,6 +989,11 @@ async def answer_decision(
                 {"error": "gate decisions cannot be answered by a device bearer"},
                 status_code=409,
             )
+
+    if existing.get("status") == "pending" and (
+        _closed := await closed_project_create_reason(request, existing)
+    ):
+        return closed_project_create_response(_closed)
 
     stored_value, err = _validate_and_normalize_answer(existing, body.value, body.other_value)
     if err is not None:
@@ -1643,6 +1593,11 @@ async def answer_decision_as_agent(
     if existing.get("from_agent") != canonical_id:
         return JSONResponse({"error": "not found"}, status_code=404)
 
+    if existing.get("status") == "pending" and (
+        _closed := await closed_project_create_reason(request, existing)
+    ):
+        return closed_project_create_response(_closed)
+
     # Gate-kind decisions must NOT be mirror-approvable by an agent.
     # An agent that creates a privileged gate decision (execution_gate,
     # delegation_gate, app_grant) and then mirrors "approve" through its
@@ -1815,9 +1770,10 @@ async def _apply_project_create_grant(request: Request, decision: dict, value) -
     if auth_store is None:
         return False
 
-    auth_record = await auth_store.get(auth_request_id)
-    if auth_record is None or auth_record.get("status") != "pending":
-        return False
+    _closed = await closed_project_create_reason(request, decision)
+    if _closed is not None:
+        await _route_answer_to_agent(decision, f"project creation request is {_closed[0]}; no project was created")
+        return True
 
     approved = value == "approve"
 

@@ -7,6 +7,9 @@ THAT existing agent to a project so the requester is not handed the agent's toke
 """
 from __future__ import annotations
 
+import asyncio
+import logging
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import Depends, HTTPException, Request
@@ -19,16 +22,23 @@ from tinyagentos.agent_request_duration import (
 )
 from tinyagentos.auth_context import CurrentUser, current_user
 
+logger = logging.getLogger(__name__)
+
 
 class UseExistingBody(BaseModel):
     """Add the active agent who already holds this request's name to a project.
 
     ``granted_scopes`` defaults to the scopes the request asked for. The list
-    may narrow that set. It may not widen it.
+    may narrow that set. It may not widen it. ``canonical_id`` is the active
+    agent the operator was shown; the route refuses if the holder of the name
+    has changed since the list was rendered. ``renew`` explicitly replaces an
+    expired grant bound when the new request carries no duration.
     """
 
     project_id: Optional[str] = None
     granted_scopes: Optional[list[str]] = None
+    canonical_id: str
+    renew: bool = False
 
 
 def _claim_handle(identity_claim: str, framework: str) -> str:
@@ -84,6 +94,32 @@ def _existing_agent_payload(claim: str, agent: dict) -> dict:
     }
 
 
+def _supported_reuse(req: dict, holder: dict | None) -> bool:
+    """True when /approve can legitimately reuse *holder* for this request.
+
+    An active external-selfjoin identity that proved it owns the request (the
+    bearer token it filed with matches its canonical id) may be approved for a
+    project-scoped grant: approve reuses that identity and mints a fresh
+    token, and ConsentActions lets the operator pick the project. Those
+    requests must keep the normal Allow/Deny card instead of being routed to
+    HeldHandleCard, whose only actions (add-to-project/deny) would consume the
+    request without delivering the token it was filed for.
+    """
+    if holder is None:
+        return False
+    if holder.get("origin") not in (None, "external-selfjoin"):
+        return False
+    from tinyagentos.routes.agent_auth_requests import _PROJECT_SCOPES
+
+    if not (set(req.get("requested_scopes") or []) & _PROJECT_SCOPES):
+        return False
+    if req.get("proven_canonical_id") != holder.get("canonical_id"):
+        return False
+    if (req.get("proven_token_iat") or 0) < (holder.get("token_min_iat") or 0):
+        return False
+    return True
+
+
 async def present_auth_requests(request: Request, pending: list[dict]) -> list[dict]:
     """Stamp duration text and, when the name is taken, how to proceed."""
     registry = getattr(request.app.state, "agent_registry", None)
@@ -99,49 +135,42 @@ async def present_auth_requests(request: Request, pending: list[dict]) -> list[d
         )
         row["existing_agent"] = (
             _existing_agent_payload(row.get("identity_claim") or "", holder)
-            if holder is not None
+            if holder is not None and not _supported_reuse(row, holder)
             else None
         )
         out.append(row)
     return out
 
 
-async def sweep_agent_requests(request: Request) -> None:
-    """Expire stale pending auth and scope requests and archive their bells.
+from tinyagentos.agent_request_sweep import (  # re-exported for callers/tests
+    sweep_agent_requests,
+    sweep_auth_requests,
+    sweep_scope_requests,
+)
 
-    Safe to call when a store is missing or not yet opened. Archiving is best
-    effort, matching approve and deny.
-    """
-    from tinyagentos.routes.agent_auth_requests import (
-        _retire_request_notification,
-        _retire_scope_request_notification,
-    )
-
-    auth = getattr(request.app.state, "auth_requests", None)
-    if auth is not None and getattr(auth, "_db", None) is not None:
-        for request_id in await auth.expire_stale():
-            await _retire_request_notification(request, request_id)
-
-    scope = getattr(request.app.state, "agent_scope_requests", None)
-    if scope is not None and getattr(scope, "_db", None) is not None:
-        for request_id in await scope.expire_stale():
-            await _retire_scope_request_notification(request, request_id)
+__all__ = ["sweep_agent_requests", "sweep_auth_requests", "sweep_scope_requests"]
 
 
 async def _assign_existing_under_lock(request, request_id, body, user, store):
-    """Validate, refuse the still-pending row, then add the existing agent.
+    """Validate, add the still-pending request's existing agent, then refuse it.
 
-    Called with the per-request approve lock held. ``set_decision`` runs
-    before any grant so a concurrent deny or expiry that wins the conditional
-    update cannot leave project access behind.
+    Called with the per-request approve lock held (and after the caller has
+    swept stale rows, so this row is still pending). The project grant is
+    written before ``set_decision`` so a failure leaves the request pending
+    and retryable instead of consuming it. If the decision update loses a race
+    with a concurrent deny, or the add raises after partial writes, the writes
+    are undone with the same machinery an approve uses before the error is
+    returned.
     """
     from tinyagentos.routes.agent_auth_requests import (
         VALID_SCOPES,
+        _PROJECT_SCOPES,
+        _await_cleanup,
         _retire_request_notification,
+        _undo_lost_approval,
         add_agent_to_project,
     )
 
-    await sweep_agent_requests(request)
     record = await store.get(request_id)
     if record is None:
         raise HTTPException(status_code=404, detail="request not found")
@@ -164,6 +193,16 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
             detail=(
                 f"The name {claim} is not held by an active agent. "
                 "Approve the request to create one, or deny it."
+            ),
+        )
+
+    canonical_id = holder["canonical_id"]
+    if (body.canonical_id or "").strip() != canonical_id:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "the active agent holding this name changed since the list was "
+                "loaded; reload the request and try again"
             ),
         )
 
@@ -192,19 +231,67 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
             ),
         )
 
-    canonical_id = holder["canonical_id"]
     display = _display_of(holder, record.get("identity_claim") or "")
-    decided = await store.set_decision(
-        request_id,
-        "refused",
-        decided_by=user.user_id,
-        granted_scopes=granted,
-    )
-    if decided is None:
-        raise HTTPException(
-            status_code=409,
-            detail="request was decided concurrently; check current status",
+    expires_at = _expires_at_from_duration(record.get("duration_secs"))
+    renew = bool(body.renew)
+    approval_started_ts = datetime.now(timezone.utc).isoformat()
+
+    # Snapshot the grants/membership before write so a failure or lost decision
+    # race can be rolled back without touching grants written by another admin.
+    grants_store = getattr(request.app.state, "agent_grants", None)
+    prior_grants: set[tuple[str, Optional[str]]] = set()
+    prior_grant_expiry: dict[tuple[str, Optional[str]], Optional[str]] = {}
+    prior_grant_tier: dict[tuple[str, Optional[str]], str] = {}
+    prior_grants_known = False
+    if grants_store is not None:
+        _snapshot = await grants_store.list_grants(canonical_id)
+        prior_grants = {(g["scope"], g.get("project_id")) for g in _snapshot}
+        prior_grant_expiry = {
+            (g["scope"], g.get("project_id")): g.get("expires_at") for g in _snapshot
+        }
+        prior_grant_tier = {
+            (g["scope"], g.get("project_id")): g.get("tier") or "once"
+            for g in _snapshot
+        }
+        prior_grants_known = True
+
+    added_member = False
+    if pstore is not None and (set(granted) & _PROJECT_SCOPES):
+        try:
+            added_member = await pstore.get_member(project_id, canonical_id) is None
+        except Exception:
+            added_member = False
+
+    async def _undo_writes() -> None:
+        await _undo_lost_approval(
+            request,
+            record_id=request_id,
+            canonical_id=canonical_id,
+            created_here=False,
+            granted_scopes=granted,
+            binding_project=project_id,
+            prior_grants=prior_grants,
+            prior_grants_known=prior_grants_known,
+            prior_grant_expiry=prior_grant_expiry,
+            prior_grant_tier=prior_grant_tier,
+            renew=renew,
+            added_member=added_member,
+            prior_lead=None,
+            lead_overwritten=False,
+            revert_identity=False,
+            approval_started_ts=approval_started_ts,
         )
+
+    async def _rollback() -> None:
+        try:
+            await _undo_writes()
+        except Exception:
+            logger.warning(
+                "use-existing: rollback after failed assignment failed for %s",
+                request_id,
+                exc_info=True,
+            )
+
     try:
         await add_agent_to_project(
             request,
@@ -213,12 +300,40 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
             granted_scopes=granted,
             decided_by=user.user_id,
             reconcile=False,
-            expires_at=_expires_at_from_duration(record.get("duration_secs")),
+            expires_at=expires_at,
+            renew=renew,
         )
-    finally:
-        # The row is no longer pending even if the add fails, so the bell
-        # must leave the active list.
-        await _retire_request_notification(request, request_id)
+    except asyncio.CancelledError:
+        await _await_cleanup(_rollback())
+        raise
+    except Exception:
+        # Leave the request pending so the operator can retry (e.g. with
+        # renew=true, or after fixing the project/grant state). Undo any grants
+        # or membership this call partially wrote before re-raising.
+        await _rollback()
+        raise
+
+    try:
+        decided = await store.set_decision(
+            request_id,
+            "refused",
+            decided_by=user.user_id,
+            granted_scopes=granted,
+        )
+    except asyncio.CancelledError:
+        await _await_cleanup(_rollback())
+        raise
+    except Exception:
+        await _rollback()
+        raise
+    if decided is None:
+        await _rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="request was decided concurrently; check current status",
+        )
+
+    await _retire_request_notification(request, request_id)
     return {
         "status": "assigned",
         "canonical_id": canonical_id,
@@ -240,10 +355,12 @@ async def use_existing_agent(
 ):
     """Add the active agent who already holds this name. Mint nothing.
 
-    The request is refused before any grant is written, so a deny or expiry
-    that wins that conditional update leaves no project access behind. The
-    external poller is not told the request was accepted and is not given the
-    existing agent's token. Approve of a foreign origin stays a 409.
+    The request is decided only after the assignment succeeds, and rolled back
+    if the decision update loses a race with a deny, so a failed assignment
+    leaves the request pending and retryable and a lost race leaves no project
+    access behind. The external poller is not told the request was accepted
+    and is not given the existing agent's token. Approve of a foreign origin
+    stays a 409.
     """
     from tinyagentos.routes.agent_auth_requests import (
         _get_approve_lock,
@@ -254,19 +371,24 @@ async def use_existing_agent(
         raise HTTPException(status_code=403, detail="forbidden")
 
     store = _get_auth_requests_store(request)
-    # Same per-request lock as approve, so this action cannot interleave with
-    # an approve of the same id. Deny and expiry do not take the lock; the
-    # conditional transition before the grant write closes that window.
+    # Sweep before taking the per-request lock: sweep itself locks each stale
+    # row, so calling it while holding this lock would risk lock-order
+    # inversion with a concurrent approval of another stale request.
+    await sweep_auth_requests(request)
     lock = _get_approve_lock(request, request_id)
-    async with lock:
-        try:
+    try:
+        async with lock:
             return await _assign_existing_under_lock(
                 request, request_id, body, user, store
             )
-        finally:
-            locks = getattr(request.app.state, "_approve_locks", None)
-            if locks is not None:
-                locks.pop(request_id, None)
+    finally:
+        # Pop only after the lock has been released, and only if this call
+        # still owns the dict entry: a waiter that already holds this lock
+        # keeps it; a fresh caller must not get a second lock object while
+        # the first is still held.
+        locks = getattr(request.app.state, "_approve_locks", None)
+        if locks is not None and locks.get(request_id) is lock:
+            locks.pop(request_id, None)
 
 
 def mount_agent_request_routes(router) -> None:

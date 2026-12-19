@@ -455,7 +455,7 @@ class TestHeldHandleExplainsItself:
 
             assigned = await client.post(
                 f"/api/agents/auth-requests/{record['id']}/use-existing",
-                json={"project_id": project_id, "granted_scopes": ["project_tasks"]},
+                json={"project_id": project_id, "granted_scopes": ["project_tasks"], "canonical_id": internal_cid},
             )
             assert assigned.status_code == 200, assigned.text
             body = assigned.json()

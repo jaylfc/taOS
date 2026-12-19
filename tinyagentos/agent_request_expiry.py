@@ -38,6 +38,14 @@ _EXPIRE_SQL = {
 }
 
 
+def _cutoff() -> datetime | None:
+    """Return the expiry cutoff, or None when the configured TTL is unrepresentable."""
+    try:
+        return datetime.now(timezone.utc) - pending_ttl()
+    except (OverflowError, ValueError):
+        return None
+
+
 def pending_ttl() -> timedelta:
     """TTL for a still-pending agent request. Read on each call."""
     raw = os.environ.get(ENV_TTL_DAYS, "")
@@ -50,7 +58,17 @@ def pending_ttl() -> timedelta:
         return timedelta(days=DEFAULT_TTL_DAYS)
     if not math.isfinite(days) or days <= 0:
         return timedelta(days=DEFAULT_TTL_DAYS)
-    return timedelta(days=days)
+    try:
+        ttl = timedelta(days=days)
+        # Also test the subtraction expire_pending() performs: a TTL that
+        # cannot be represented relative to *now* is as unusable as one that
+        # cannot be built as a timedelta (both used to raise OverflowError).
+        datetime.now(timezone.utc) - ttl
+    except (OverflowError, ValueError):
+        return timedelta(days=DEFAULT_TTL_DAYS)
+    if ttl <= timedelta(0):
+        return timedelta(days=DEFAULT_TTL_DAYS)
+    return ttl
 
 
 def _parse_created(value: object) -> datetime | None:
@@ -70,15 +88,19 @@ def _parse_created(value: object) -> datetime | None:
     return parsed
 
 
-async def expire_pending(db, table: str) -> list[str]:
-    """Flip pending rows in *table* that are at least one TTL old.
+async def stale_pending_ids(db, table: str) -> list[str]:
+    """Return the ids of pending rows in *table* that are at least one TTL old.
 
-    Returns the ids this call actually changed. *table* is one of the two
-    known request tables, never caller input.
+    Read-only: callers that expire rows should take a per-request lock between
+    this scan and expire_ids() so an in-flight approval/denial cannot race the
+    expiry write. *table* is one of the two known request tables, never caller
+    input.
     """
     if table not in _TABLES:
         raise ValueError(f"unknown request table {table!r}")
-    cutoff = datetime.now(timezone.utc) - pending_ttl()
+    cutoff = _cutoff()
+    if cutoff is None:
+        return []
     cursor = await db.execute(_PENDING_SQL[table])
     rows = await cursor.fetchall()
     stale: list[str] = []
@@ -86,14 +108,25 @@ async def expire_pending(db, table: str) -> list[str]:
         created = _parse_created(row["created_ts"])
         if created is not None and created <= cutoff:
             stale.append(row["id"])
-    if not stale:
-        return []
+    return stale
 
+
+async def expire_ids(db, table: str, ids: list[str]) -> list[str]:
+    """Flip the still-pending subset of *ids* in *table* to expired.
+
+    Conditional on ``status = 'pending'`` so a row already accepted, refused or
+    expired by another writer is untouched (not overwritten, not returned).
+    """
+    if table not in _TABLES:
+        raise ValueError(f"unknown request table {table!r}")
+    ids = [rid for rid in ids if rid]
+    if not ids:
+        return []
     now = datetime.now(timezone.utc).isoformat()
     flipped: list[str] = []
     expire_sql = _EXPIRE_SQL[table]
-    for start in range(0, len(stale), 400):
-        chunk = stale[start : start + 400]
+    for start in range(0, len(ids), 400):
+        chunk = ids[start : start + 400]
         placeholders = ",".join("?" * len(chunk))
         cur = await db.execute(
             expire_sql.format(placeholders=placeholders),
@@ -101,5 +134,18 @@ async def expire_pending(db, table: str) -> list[str]:
         )
         got = await cur.fetchall()
         flipped.extend(item["id"] for item in got)
-    await db.commit()
+    if flipped:
+        await db.commit()
     return flipped
+
+
+async def expire_pending(db, table: str) -> list[str]:
+    """Flip pending rows in *table* that are at least one TTL old.
+
+    Returns the ids this call actually changed. *table* is one of the two
+    known request tables, never caller input.
+    """
+    stale = await stale_pending_ids(db, table)
+    if not stale:
+        return []
+    return await expire_ids(db, table, stale)
