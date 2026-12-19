@@ -40,8 +40,8 @@ from tinyagentos.agent_registry_store import (
 )
 from tinyagentos.agent_request_duration import (
     MAX_GRANT_DURATION_SECS,
-    _expires_at_from_duration,
-    _human_duration,
+    _expires_at_from_duration as _expires_at_from_duration_impl,
+    _human_duration as _human_duration_impl,
 )
 from tinyagentos.agent_request_lifecycle import (
     mount_agent_request_routes,
@@ -64,6 +64,16 @@ router = APIRouter()
 # the store's create(), which compares it inside the INSERT — never counted
 # here first (see create_auth_request).
 _PENDING_CAP = 5
+
+
+def _human_duration(duration_secs: object) -> str:
+    """Compatibility wrapper; implementation lives in agent_request_duration."""
+    return _human_duration_impl(duration_secs)
+
+
+def _expires_at_from_duration(duration_secs: object) -> str | None:
+    """Compatibility wrapper; implementation lives in agent_request_duration."""
+    return _expires_at_from_duration_impl(duration_secs)
 
 # Closed vocabulary of grantable scopes — surfaced to the user in the
 # desktop consent actions (desktop/src/components/ConsentActions.tsx).
