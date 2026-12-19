@@ -28,7 +28,7 @@ class FakeSecretsStore:
     def __init__(self, secrets):
         self._secrets = secrets
 
-    async def get_agent_secrets(self, agent_name):
+    async def get_agent_secrets(self, agent_name, source="agent"):
         return list(self._secrets)
 
 
