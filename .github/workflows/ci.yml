@@ -60,20 +60,10 @@ jobs:
   shards:
     needs: [lock-check]
     runs-on: ubuntu-latest
-    # Measured 2026-07-26 over the last 12 job records: 3.13 runs 31-35 min and
-    # 3.12 runs 38-41 min. The previous comment claimed "~16 min", which had
-    # stopped being true, so the 45 min cap sat about 4 minutes above the slowest
-    # normal run and 3.12 kept crossing it.
-    #
-    # A cap that close to the median does not catch hangs, it manufactures red
-    # PRs: two of those 12 records were killed mid-suite with nothing wrong. That
-    # is worse than no cap, because a timeout kill looks exactly like a genuine
-    # failure until you check the clock.
-    #
-    # 75 leaves real headroom while still bounding a truly hung job. The suite
-    # growing from ~16 to ~40 min is a separate problem worth fixing on its own
-    # merits; raising this stops it corrupting merge decisions in the meantime.
-    timeout-minutes: 75
+    # Weighted 6-shard split (see matrix below and .test_durations) keeps
+    # shard wall times well under this ceiling; 60 minutes leaves headroom for
+    # scheduler hiccups while still bounding a truly hung job.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -82,13 +72,15 @@ jobs:
         python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.11", "3.12", "3.13"]') || fromJSON('["3.12", "3.13"]') }}
         # Shard the suite across parallel jobs. xdist parallelises WITHIN a job,
         # but a hosted runner is 2 vCPU, so -n auto caps at 2 workers however
-        # many tests exist -- and the suite has grown 4845 -> 10250 (#2135).
+        # many tests exist -- and the suite has grown past 20k collected items.
         # Cores per job were the bottleneck, not the tests.
         #
-        # A public repo gets ~20 concurrent jobs free and we were using 2, so
-        # this costs nothing. 2 versions x 4 shards = 8 jobs on PR/push, and
-        # 12 on the scheduled run that adds 3.11.
-        shard: [1, 2, 3, 4]
+        # With weighted splits pytest-split balances runtime using the
+        # committed .test_durations map rather than raw test count; 6 shards
+        # keep the slowest shard far below the old 30-70 min tail. A public
+        # repo gets ~20 concurrent jobs free, so 2 versions x 6 = 12 jobs on
+        # PR/push (18 on the scheduled run that adds 3.11) fits.
+        shard: [1, 2, 3, 4, 5, 6]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -127,20 +119,30 @@ jobs:
       # SPA bundle is stubbed by tests/conftest.py — see pytest_configure.
       # The real build is exercised in the spa-build job below.
 
-      - name: Run tests (shard ${{ matrix.shard }}/4)
+      - name: Expand test duration map
+        run: gzip -dc .test_durations.gz > .test_durations
+
+      - name: Run tests (shard ${{ matrix.shard }}/6)
         # --splits/--group partition the suite deterministically and exactly:
-        # verified that the 4 groups union to all 10250 collected tests with no
-        # duplicates and, critically, no drops. A sharding bug that silently
-        # skipped tests would leave CI green while testing less, which is the
-        # one failure mode worth checking rather than assuming.
+        # verify the 6 groups union to every collected test with no duplicates
+        # and, critically, no drops. A sharding bug that silently skipped tests
+        # would leave CI green while testing less, which is the one failure
+        # mode worth checking rather than assuming.
         #
-        # -n auto still uses both cores inside each shard.
+        # .test_durations.gz is the compressed pytest-split runtime map
+        # (regenerate with:
+        #   uv run --no-sync pytest tests/ --ignore=tests/e2e \
+        #     --store-durations --durations-path=.test_durations
+        #   gzip -9 -c .test_durations > .test_durations.gz
+        # ). Worksteal re-balances tests within each shard across the two xdist
+        # workers; --durations=25 surfaces slow-test regressions in the log.
         run: >-
           uv run --no-sync pytest tests/ --tb=short --ignore=tests/e2e
-          -n auto --splits 4 --group ${{ matrix.shard }}
+          -n auto --dist worksteal --splits 6 --group ${{ matrix.shard }}
+          --durations-path=.test_durations --durations=25
 
       # Import smoke check: identical in every shard, so run it once per Python
-      # version (shard 1 only) rather than in all 4 shards.
+      # version (shard 1 only) rather than in all 6 shards.
       - name: Verify app starts
         if: matrix.shard == 1
         run: uv run --no-sync python -c "from tinyagentos.app import create_app; print('OK')"
