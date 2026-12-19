@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote
 
+from tinyagentos.library_cap import enforce_source_cap
 from tinyagentos.library_store import LibraryStore
 
 logger = logging.getLogger(__name__)
@@ -1582,26 +1583,23 @@ async def run_heavy_pipeline(
             await store.get_settings()
         )["preferred_quality"]
 
-    # Storage cap (#2060): when the library is at its configured cap,
-    # pause instead of downloading. The pause is surfaced on the
-    # heavy_download job and in the return value - never silent.
+    # Storage cap (#2060, #2057): the global cap pauses the whole library;
+    # the per-source cap pauses only the item's source. Either pause is
+    # surfaced on the heavy_download job and the return value - never silent.
     cap_status = await store.storage_cap_status()
     if cap_status["paused_at_cap"]:
         job_id = await store.create_job(item_id, "heavy_download")
         await store.update_job(
-            job_id,
-            state="paused",
-            error=(
-                f"Storage cap reached: {cap_status['total_bytes']} of "
-                f"{cap_status['cap_bytes']} bytes used; download paused."
-            ),
+            job_id, state="paused",
+            error=(f"Storage cap reached: {cap_status['total_bytes']} of "
+                   f"{cap_status['cap_bytes']} bytes used; download paused."),
         )
-        return {
-            "status": "paused",
-            "reason": "storage_cap",
-            "cap_bytes": cap_status["cap_bytes"],
-            "total_bytes": cap_status["total_bytes"],
-        }
+        return {"status": "paused", "reason": "storage_cap",
+                "cap_bytes": cap_status["cap_bytes"],
+                "total_bytes": cap_status["total_bytes"]}
+    source_pause = await enforce_source_cap(store, item)
+    if source_pause is not None:
+        return source_pause
 
     # Create a job entry. Keep its ID: every outcome below updates THIS
     # job, never "the latest job for the item" - a second trigger (or a
