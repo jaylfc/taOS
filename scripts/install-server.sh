@@ -182,7 +182,7 @@ log "install_dir=$INSTALL_DIR branch=$BRANCH port=$TAOS_PORT proxy_port=$TAOS_BR
 
 ensure_linux_deps() {
     if command -v apt-get >/dev/null 2>&1; then
-        log "installing apt deps (python3, venv, git, curl, libtorrent, sqlite3, sqlcipher)"
+        log "installing apt deps (python3, venv, git, curl, libtorrent, sqlite3, sqlcipher, gnupg)"
         # nodejs/npm are intentionally excluded here: ensure_node22() installs
         # Node 22 via NodeSource immediately after. Including apt's nodejs/npm
         # causes "held broken packages" when NodeSource's nodejs is already
@@ -191,12 +191,14 @@ ensure_linux_deps() {
         # vulkan-tools provides vulkaninfo, which the runtime hardware
         # probe shells out to for iGPU detection. Without it, taOS
         # silently reports vulkan: false on Intel / AMD iGPUs (#354).
+        # gnupg is needed to verify the NodeSource/Docker/Zabbly repo keys;
+        # without it the NodeSource step exited silently under set -euo pipefail.
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             python3 python3-venv python3-pip git curl ca-certificates \
             libtorrent-rasterbar-dev libboost-python-dev sqlite3 libsqlcipher-dev \
-            vulkan-tools
+            vulkan-tools gnupg
     elif command -v dnf >/dev/null 2>&1; then
-        log "installing dnf deps (python3, git, curl, libtorrent, nodejs, sqlcipher, vulkan-tools)"
+        log "installing dnf deps (python3, git, curl, libtorrent, nodejs, sqlcipher, vulkan-tools, gnupg)"
         # rb_libtorrent: Fedora's libtorrent-rasterbar is split into the C++
         # library (rb_libtorrent), its devel headers (rb_libtorrent-devel), and
         # the Python bindings (rb_libtorrent-python3). The bindings are NOT on
@@ -207,14 +209,14 @@ ensure_linux_deps() {
         # across recent Fedora releases.
         sudo dnf install -y -q python3 python3-pip git curl \
             rb_libtorrent-devel rb_libtorrent-python3 boost-python3 \
-            sqlite nodejs npm sqlcipher-devel vulkan-tools
+            sqlite nodejs npm sqlcipher-devel vulkan-tools gnupg2
     elif command -v pacman >/dev/null 2>&1; then
         log "installing pacman deps"
         sudo pacman -Sy --noconfirm --needed python python-pip git curl \
-            libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools
+            libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools gnupg
     elif command -v apk >/dev/null 2>&1; then
         log "installing apk deps"
-        sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools py3-onnxruntime
+        sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools py3-onnxruntime gnupg
     else
         warn "unrecognised package manager — assuming python3/git/curl/libtorrent/nodejs already present"
     fi
@@ -270,6 +272,10 @@ ensure_node22() {
     log "node ${node_major:-not found} is too old (need >=22) — upgrading to Node 22 LTS via NodeSource"
 
     if command -v apt-get >/dev/null 2>&1; then
+        # Ensure gpg is available for key verification (installed by ensure_linux_deps)
+        if ! command -v gpg >/dev/null 2>&1; then
+            die "gpg (gnupg) is required for NodeSource key verification but not found — ensure_linux_deps should have installed it; install gnupg manually and re-run"
+        fi
         # Install Node 22 via NodeSource's GPG-signed apt repository.
         # This mirrors how Zabbly/Caddy keys are handled in this file: download
         # the key, verify its fingerprint against a known-good value, import to a
@@ -310,6 +316,10 @@ ensure_node22() {
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs \
             || die "apt-get install nodejs (22) failed"
     elif command -v dnf >/dev/null 2>&1; then
+        # Ensure gpg is available for key verification (installed by ensure_linux_deps)
+        if ! command -v gpg >/dev/null 2>&1; then
+            die "gpg (gnupg) is required for NodeSource RPM key verification but not found — ensure_linux_deps should have installed it; install gnupg2 manually and re-run"
+        fi
         # Install Node 22 via NodeSource's GPG-signed dnf repository.
         # Key fingerprint verified 2026-06-08 against
         # https://rpm.nodesource.com/gpgkey/ns-operations-public.key
@@ -967,6 +977,12 @@ ensure_container_runtime() {
                 warn "  otherwise: https://github.com/zabbly/incus"
             else
                 log "incus not in default repos — using Zabbly for codename '$codename'"
+                # Ensure gpg is available for key verification (installed by ensure_linux_deps)
+                if ! command -v gpg >/dev/null 2>&1; then
+                    warn "gpg (gnupg) is required for Zabbly key verification but not found — skipping Incus install via Zabbly"
+                    warn "  install gnupg manually and re-run"
+                    return 0
+                fi
                 sudo install -d -m 0755 /etc/apt/keyrings
 
                 # Fetch and verify Zabbly GPG key before importing.
@@ -1315,6 +1331,13 @@ _apt_install_docker_official_repo() {
     fi
 
     sudo install -d -m 0755 /etc/apt/keyrings
+
+    # Ensure gpg is available for key verification (installed by ensure_linux_deps)
+    if ! command -v gpg >/dev/null 2>&1; then
+        warn "gpg (gnupg) is required for Docker apt key verification but not found — skipping Docker official-repo fallback"
+        warn "  install gnupg manually and re-run"
+        return 1
+    fi
 
     local _docker_key_tmp _docker_bak_dir
     _docker_key_tmp="$(mktemp /tmp/docker-key.XXXXXX)"
@@ -1885,11 +1908,64 @@ if [[ "$_prebuilt_done" == "0" ]]; then
     if command -v npm >/dev/null 2>&1; then
         log "building desktop SPA locally (no matching prebuilt bundle for this source)"
         log "  note: the vite build needs roughly 2-4GB of free memory; on small boards close other services first"
-        if ! (cd "$INSTALL_DIR/desktop" && npm install --silent && npm run build); then
-            die "desktop SPA build failed. This almost always means the machine ran out of memory: the vite build needs roughly 2-4GB free. On WSL the Linux VM is capped at about half of Windows RAM by default, so add to C:\\Users\\<you>\\.wslconfig:
+        _spa_deps_ok=1
+        if ! (cd "$INSTALL_DIR/desktop" && npm ci --silent); then
+            warn "npm ci failed — falling back to npm install (the lockfile will be restored afterwards)"
+            if ! (cd "$INSTALL_DIR/desktop" && npm install --silent); then
+                _spa_deps_ok=0
+            else
+                # npm install can rewrite desktop/package-lock.json (npm-version
+                # differences); restore the committed copy so the tree stays
+                # clean and the post-install rebuild service skips instead of
+                # rebuilding the SPA on every start.
+                git -C "$INSTALL_DIR" checkout -- desktop/package-lock.json >/dev/null 2>&1 \
+                    || warn "could not restore desktop/package-lock.json after npm install"
+            fi
+        fi
+        if [[ "$_spa_deps_ok" == "0" ]]; then
+            die "desktop dependencies could not be installed (npm ci and npm install both failed) — see the npm output above. No UI bundle was built; on an upgrade the previous bundle keeps being served."
+        fi
+        # Build into a staging directory, then swap it in: vite empties --outDir
+        # at the start of a build, so building in place destroys an existing
+        # static/desktop before the new bundle is written.
+        mkdir -p "$INSTALL_DIR/static" 2>/dev/null || true
+        _spa_stage="$(mktemp -d "$INSTALL_DIR/static/.desktop-build-XXXXXX" 2>/dev/null || true)"
+        _spa_build_ok=1
+        if [[ -n "$_spa_stage" ]]; then
+            _spa_out="$(cd "$_spa_stage" && pwd)"
+            if ! (cd "$INSTALL_DIR/desktop" && npm run build -- --outDir "$_spa_out"); then
+                _spa_build_ok=0
+            elif [[ ! -f "$_spa_stage/index.html" ]]; then
+                _spa_build_ok=0
+                warn "the desktop build finished but produced no index.html in the staging directory"
+            fi
+        else
+            warn "could not create a staging directory under $INSTALL_DIR/static — building in place"
+            (cd "$INSTALL_DIR/desktop" && npm run build) || _spa_build_ok=0
+        fi
+        if [[ "$_spa_build_ok" == "1" && -n "$_spa_stage" ]]; then
+            _spa_trash="$INSTALL_DIR/static/desktop.trash-$$"
+            rm -rf "$_spa_trash"
+            if [[ -d "$INSTALL_DIR/static/desktop" ]] && ! mv "$INSTALL_DIR/static/desktop" "$_spa_trash"; then
+                _spa_build_ok=0
+                warn "could not move the existing static/desktop aside — previous bundle kept"
+            elif [[ "$_spa_build_ok" == "1" ]]; then
+                if mv "$_spa_stage" "$INSTALL_DIR/static/desktop"; then
+                    _spa_stage=""
+                    rm -rf "$_spa_trash"
+                else
+                    [[ -d "$_spa_trash" ]] && mv "$_spa_trash" "$INSTALL_DIR/static/desktop" 2>/dev/null || true
+                    _spa_build_ok=0
+                    warn "could not swap the built desktop bundle into static/desktop — previous bundle restored"
+                fi
+            fi
+        fi
+        [[ -n "${_spa_stage:-}" ]] && rm -rf "$_spa_stage"
+        if [[ "$_spa_build_ok" != "1" ]]; then
+            die "desktop SPA build failed — see the build output above. A TypeScript/compile error is just as likely as the machine running out of memory: the vite build needs roughly 2-4GB free. On WSL the Linux VM is capped at about half of Windows RAM by default, so add to C:\\Users\\<you>\\.wslconfig:
     [wsl2]
     memory=12GB
-then run 'wsl --shutdown' in PowerShell, reopen, and re-run this installer. IMPORTANT: your UI was NOT updated -- the previous version keeps being served until the build succeeds."
+then run 'wsl --shutdown' in PowerShell, reopen, and re-run this installer. IMPORTANT: on an upgrade the previous UI bundle keeps being served until a build succeeds; on a fresh install no UI was built."
         fi
         log "desktop bundle built into static/desktop/"
     else
@@ -2895,10 +2971,42 @@ fi
 
 # --- success summary -----------------------------------------------------
 
-host_ip=""
-if command -v hostname >/dev/null 2>&1; then
-    host_ip="$(hostname -I 2>/dev/null | awk '{print $1}')" || host_ip="$(hostname)"
-fi
+# Print the IPv4 address other machines should use to reach the Web UI.
+# `hostname -I` lists every up interface in kernel order, so with Docker or
+# Incus installed it can print a bridge address (docker0 / incusbr0) first and
+# hand the user a URL that is unreachable from the LAN. Prefer the source
+# address of the default route, then the first non-bridge interface address,
+# then hostname -I, then the hostname.
+_detect_primary_ip() {
+    local ip="" cand dev
+    if command -v ip >/dev/null 2>&1; then
+        ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+        case "$ip" in
+            127.*|169.254.*) ip="" ;;
+        esac
+    fi
+    if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+        for cand in $(hostname -I 2>/dev/null); do
+            case "$cand" in
+                127.*|169.254.*|*:*) continue ;;
+            esac
+            if command -v ip >/dev/null 2>&1; then
+                dev="$(ip -o -4 addr show 2>/dev/null | awk -v a="$cand" 'index($4, a "/") == 1 {print $2; exit}')"
+                case "$dev" in
+                    docker*|incusbr*|lxcbr*|lxc*|veth*|virbr*|br-*|cni*|flannel*|podman*|weave*) continue ;;
+                esac
+            fi
+            ip="$cand"
+            break
+        done
+    fi
+    if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+        ip="$(hostname 2>/dev/null || true)"
+    fi
+    printf '%s\n' "$ip"
+}
+
+host_ip="$(_detect_primary_ip)"
 [[ -z "$host_ip" ]] && host_ip="<host-ip>"
 
 log ""

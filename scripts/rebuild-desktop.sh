@@ -98,7 +98,100 @@ if [ ! -f desktop/package.json ]; then
     exit 0
 fi
 
-if (cd desktop && npm install && npm run build); then
+# Dependencies: install only when node_modules is missing or package-lock.json
+# changed since the last install. `npm ci` installs exactly from the committed
+# lockfile and never rewrites it. `npm install` did rewrite
+# desktop/package-lock.json (npm 10 strips fields a newer npm wrote), leaving
+# the tree dirty and making this service rebuild the SPA on every start.
+# Mirrors _deps_install_needed() in tinyagentos/desktop_rebuild.py.
+_lock_hash() {
+    if [ -f desktop/package-lock.json ]; then
+        if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum desktop/package-lock.json | awk '{print $1}'
+        elif command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 desktop/package-lock.json | awk '{print $1}'
+        fi
+    fi
+}
+
+_stage=""
+trap 'rm -rf "${_stage:-}"' EXIT
+
+_deps_needed=1
+if [ -d desktop/node_modules ]; then
+    _cur_lock_hash="$(_lock_hash || true)"
+    if [ -n "$_cur_lock_hash" ] \
+        && [ "$(cat desktop/node_modules/.taos-deps-lock 2>/dev/null || true)" = "$_cur_lock_hash" ]; then
+        _deps_needed=0
+    fi
+fi
+
+_build_ok=1
+if [ "$_deps_needed" = 1 ]; then
+    if ! (cd desktop && npm ci --silent); then
+        echo "[taos-rebuild-desktop] npm ci failed; falling back to npm install" >&2
+        if ! (cd desktop && npm install --silent); then
+            _build_ok=0
+        else
+            # Discard any lockfile rewrite so the tree stays clean for the
+            # next git-pull update (double-covered by apply_update()).
+            if ! (cd desktop && git checkout -- package-lock.json >/dev/null 2>&1); then
+                echo "[taos-rebuild-desktop] warning: could not restore desktop/package-lock.json after npm install" >&2
+            fi
+        fi
+    fi
+    if [ "$_build_ok" = 1 ]; then
+        _cur_lock_hash="$(_lock_hash || true)"
+        if [ -n "$_cur_lock_hash" ] && [ -d desktop/node_modules ]; then
+            printf '%s' "$_cur_lock_hash" > desktop/node_modules/.taos-deps-lock 2>/dev/null || true
+        fi
+    fi
+else
+    echo "[taos-rebuild-desktop] dependencies unchanged — skipping install"
+fi
+
+if [ "$_build_ok" = 1 ]; then
+    # Build into a staging directory on the same filesystem and swap it into
+    # place afterwards. Building directly into static/desktop emptied the live
+    # directory for the length of the vite build, so every rebuild served a 404
+    # on /desktop until it finished.
+    mkdir -p static 2>/dev/null || true
+    if _stage="$(mktemp -d "static/.desktop-build-$$.XXXXXX" 2>/dev/null)"; then
+        _stage_abs="$(cd "$_stage" && pwd)"
+        if ! (cd desktop && npm run build -- --outDir "$_stage_abs"); then
+            _build_ok=0
+        elif [ ! -f "$_stage/index.html" ]; then
+            echo "[taos-rebuild-desktop] build produced no index.html in staging — keeping the existing bundle" >&2
+            _build_ok=0
+        fi
+        if [ "$_build_ok" = 1 ]; then
+            _trash="static/desktop.trash-$$"
+            rm -rf "$_trash"
+            if [ -d static/desktop ] && ! mv static/desktop "$_trash"; then
+                echo "[taos-rebuild-desktop] could not move the live bundle aside — keeping it" >&2
+                _build_ok=0
+            elif [ "$_build_ok" = 1 ]; then
+                if ! mv "$_stage" static/desktop; then
+                    [ -d "$_trash" ] && mv "$_trash" static/desktop 2>/dev/null || true
+                    echo "[taos-rebuild-desktop] could not install the staged bundle — restored the previous bundle" >&2
+                    _build_ok=0
+                else
+                    _stage=""
+                    rm -rf "$_trash"
+                fi
+            fi
+        fi
+        if [ -n "$_stage" ]; then
+            rm -rf "$_stage"
+            _stage=""
+        fi
+    else
+        echo "[taos-rebuild-desktop] could not create a staging directory under static/ — building in place" >&2
+        (cd desktop && npm run build) || _build_ok=0
+    fi
+fi
+
+if [ "$_build_ok" = 1 ]; then
     echo "[taos-rebuild-desktop] desktop rebuild succeeded"
     # The marker names HEAD:desktop, so it only describes what we just built
     # when the tree that was built is clean.  After a build from a dirty tree we

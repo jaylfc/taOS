@@ -8672,6 +8672,7 @@ def _login_page(
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Sign in — taOS</title>
+<link rel="icon" type="image/x-icon" href="/static/favicon.ico" />
 <style>{_AUTH_BASE_STYLE}</style>
 <style>{_PIN_PANEL_STYLE}</style>
 {lock_style}
@@ -8730,6 +8731,7 @@ def _setup_page(error: str = "", pin_offered: bool = False) -> str:
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Welcome — taOS</title>
+<link rel="icon" type="image/x-icon" href="/static/favicon.ico" />
 <style>{_AUTH_BASE_STYLE}</style>
 </head>
 <body>
