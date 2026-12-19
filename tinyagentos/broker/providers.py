@@ -63,6 +63,16 @@ _PROVIDER_LIST: list[Provider] = [
         notes="Web search and page fetch (clean markdown) for agents.",
     ),
     Provider(
+        id="specstream",
+        display_name="SpecStream",
+        kind="mcp",
+        base_url="https://api.specstream.ai",
+        auth_style="bearer",
+        secret_ref="SPECSTREAM_API_KEY",
+        default_scopes=["search", "extract"],
+        notes="Web search with a source URL, snippet and publish date on every result; page extract.",
+    ),
+    Provider(
         id="github",
         display_name="GitHub",
         kind="mcp",
