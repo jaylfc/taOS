@@ -450,3 +450,38 @@ def test_script_keeps_old_bundle_when_build_fails(tmp_path):
     assert not list((tmp_path / "static").glob(".desktop-shell-trash-*"))
 
 
+def test_script_keeps_backup_when_competing_bundle_is_incomplete(tmp_path):
+    """A competing dir without index.html must not discard the complete backup."""
+    src_dir = tmp_path / "desktop" / "src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "App.tsx").write_text("// app")
+    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
+    static_dir = tmp_path / "static" / "desktop"
+    static_dir.mkdir(parents=True)
+    index = static_dir / "index.html"
+    index.write_text("<html>OLD</html>")
+    old = time.time() - 600
+    os.utime(src_dir / "App.tsx", (old, old))
+    os.utime(index, (old, old))
+    bin_dir = tmp_path / "bin"
+    _git_shim(bin_dir, status_rc=0)
+    _npm_shim(bin_dir)
+    # Simulate a competing publisher creating a provenance-only directory in
+    # the gap: rename then fails because the destination is non-empty.
+    py = bin_dir / "python3"
+    py.write_text(
+        "#!/bin/bash\n"
+        "mkdir -p static/desktop\n"
+        "printf 'sha' > static/desktop/.taos-bundle-provenance\n"
+        "exit 1\n"
+    )
+    py.chmod(0o755)
+
+    proc = _run_rebuild_script(tmp_path, bin_dir)
+    assert proc.returncode == 1
+    assert "incomplete competing directory" in proc.stderr, proc.stderr
+    trash = list((tmp_path / "static").glob(".desktop-shell-trash-*"))
+    assert len(trash) == 1 and (trash[0] / "index.html").read_text() == "<html>OLD</html>"
+    assert not list((tmp_path / "static").glob(".desktop-shell-build-*"))
+
+

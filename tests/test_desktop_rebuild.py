@@ -987,3 +987,44 @@ async def test_mtime_skip_is_kept_when_git_cannot_verify_the_tree(tmp_path, monk
     assert result.rebuilt is False
     assert result.success is True
     assert "current" in result.message
+
+
+def test_record_provenance_does_not_create_missing_bundle_dir(tmp_path):
+    desktop_rebuild._record_bundle_provenance(tmp_path, "SHA")
+    assert not (tmp_path / "static" / "desktop").exists()
+
+
+@pytest.mark.asyncio
+async def test_python_rebuild_clears_shell_deps_marker_after_npm_ci(tmp_path, monkeypatch):
+    (tmp_path / "desktop" / "src").mkdir(parents=True)
+    (tmp_path / "desktop" / "src" / "App.tsx").write_text("// app")
+    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
+    (tmp_path / "desktop" / "package-lock.json").write_text('{"lockfileVersion":3}')
+    nm = tmp_path / "desktop" / "node_modules"
+    nm.mkdir()
+    shell_marker = nm / ".taos-deps-shell-lock"
+    shell_marker.write_text("stale")
+
+    class _Proc:
+        def __init__(self, rc, out=b"", err=b""):
+            self.returncode = rc
+            self._out = out
+            self._err = err
+
+        async def communicate(self):
+            return self._out, self._err
+
+    async def fake_exec(*args, **kwargs):
+        if args[0] == "git":
+            sub = args[3] if len(args) > 3 else ""
+            if sub == "rev-parse":
+                return _Proc(0, b"SHA\n")
+            return _Proc(0)
+        return _Proc(0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    _no_prebuilt_bundle(monkeypatch)
+
+    result = await rebuild_desktop_bundle_if_stale(tmp_path)
+    assert result.success is True, result.message
+    assert not shell_marker.exists()

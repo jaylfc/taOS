@@ -24,9 +24,23 @@ _publish_rename() {
     # fails instead of nesting the source inside it (which plain `mv` would do).
     if command -v python3 >/dev/null 2>&1; then
         python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2"
-    elif ! mv -T "$1" "$2" 2>/dev/null; then
-        [ ! -e "$2" ] && mv "$1" "$2"
+    else
+        mv -T "$1" "$2" 2>/dev/null
     fi
+}
+
+_deps_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p static 2>/dev/null || return 0
+    : >> static/.taos-deps-op.lock 2>/dev/null || return 0
+    chmod 0666 static/.taos-deps-op.lock 2>/dev/null || true
+    exec 9>>static/.taos-deps-op.lock || return 0
+    flock 9 2>/dev/null || true
+}
+
+_deps_unlock() {
+    if command -v flock >/dev/null 2>&1; then flock -u 9 2>/dev/null || true; fi
+    exec 9>&- || true
 }
 
 # If an interrupted swap moved the live bundle aside but the staged
@@ -128,10 +142,12 @@ fi
 # Dependencies: install only when node_modules is missing or either
 # package.json or package-lock.json changed since the last successful `npm ci`.
 # The shell keeps its own marker (.taos-deps-shell-lock) so the Python rebuild
-# only accepts records it wrote itself, and this record is written ONLY after
-# `npm ci` succeeded and the bundle built. If npm ci rejects an out-of-sync
-# manifest/lockfile, the npm-install fallback resolves a dependency tree this
-# lockfile does not describe; its marker is removed and never rewritten.
+# only accepts records it wrote itself. The marker is written under the shared
+# dependency lock immediately after `npm ci` succeeds, before any other
+# rebuild path can replace node_modules; Python clears it after its own install.
+# If npm ci rejects an out-of-sync manifest/lockfile, the npm-install fallback
+# resolves a dependency tree this lockfile does not describe; its marker is
+# removed and never rewritten.
 _deps_hash() {
     if [ ! -f desktop/package.json ] && [ ! -f desktop/package-lock.json ]; then
         return 0
@@ -147,6 +163,8 @@ _stage=""
 trap 'rm -rf "${_stage:-}"' EXIT
 
 _deps_marker="desktop/node_modules/.taos-deps-shell-lock"
+_build_ok=1
+_deps_lock
 _deps_needed=1
 if [ -d desktop/node_modules ]; then
     _cur_deps_hash="$(_deps_hash || true)"
@@ -156,18 +174,15 @@ if [ -d desktop/node_modules ]; then
     fi
 fi
 
-_build_ok=1
-_deps_verified=0
-_verified_deps_hash=""
 if [ "$_deps_needed" = 1 ]; then
     rm -f "$_deps_marker" 2>/dev/null || true
     if (cd desktop && npm ci --silent); then
-        _deps_verified=1
-        # Capture the inputs npm ci actually installed BEFORE compiling: if a
-        # concurrent checkout update changes package.json/lockfile during the
-        # build, the recorded hash must reflect the old inputs so the next run
-        # sees a mismatch and reinstalls instead of skipping.
+        # Record the inputs npm ci installed while still holding the lock, so
+        # no other rebuild path can change node_modules before the write.
         _verified_deps_hash="$(_deps_hash || true)"
+        if [ -n "$_verified_deps_hash" ] && [ -d desktop/node_modules ]; then
+            printf '%s' "$_verified_deps_hash" > "$_deps_marker" 2>/dev/null || true
+        fi
     else
         echo "[taos-rebuild-desktop] npm ci failed; falling back to npm install (dependency marker cleared)" >&2
         if ! (cd desktop && npm install --silent); then
@@ -183,6 +198,7 @@ if [ "$_deps_needed" = 1 ]; then
 else
     echo "[taos-rebuild-desktop] dependencies unchanged — skipping install"
 fi
+_deps_unlock
 
 if [ "$_build_ok" = 1 ]; then
     # Build into a staging directory on the same filesystem and swap it into
@@ -207,11 +223,17 @@ if [ "$_build_ok" = 1 ]; then
                 echo "[taos-rebuild-desktop] could not move the live bundle aside — keeping it" >&2
                 _build_ok=0
             elif ! _publish_rename "$_stage" static/desktop; then
-                if [ -e static/desktop ]; then
-                    # Another publisher committed a live bundle during the gap;
-                    # our old backup is superseded and must not be left behind.
+                if [ -f static/desktop/index.html ]; then
+                    # Another publisher committed a complete bundle during the
+                    # gap; our old backup is superseded and can be discarded.
                     rm -rf "$_trash"
-                    echo "[taos-rebuild-desktop] another rebuild published static/desktop during the swap — staged bundle and superseded backup discarded" >&2
+                    echo "[taos-rebuild-desktop] another rebuild published a complete static/desktop during the swap — staged bundle and superseded backup discarded" >&2
+                elif [ -e static/desktop ]; then
+                    if [ -d "$_trash" ]; then
+                        echo "[taos-rebuild-desktop] could not install the staged bundle — an incomplete competing directory (no index.html) exists; previous bundle kept at $_trash — remove the incomplete directory and restore it manually" >&2
+                    else
+                        echo "[taos-rebuild-desktop] could not install the staged bundle — an incomplete competing directory (no index.html) exists and no previous bundle remained" >&2
+                    fi
                 elif [ -d "$_trash" ] && _publish_rename "$_trash" static/desktop; then
                     echo "[taos-rebuild-desktop] could not install the staged bundle — restored the previous bundle" >&2
                 elif [ -d "$_trash" ]; then
@@ -239,9 +261,6 @@ if [ "$_build_ok" = 1 ]; then
 fi
 
 if [ "$_build_ok" = 1 ]; then
-    if [ "$_deps_verified" = 1 ] && [ -n "$_verified_deps_hash" ] && [ -d desktop/node_modules ]; then
-        printf '%s' "$_verified_deps_hash" > "$_deps_marker" 2>/dev/null || true
-    fi
     echo "[taos-rebuild-desktop] desktop rebuild succeeded"
     # The marker names HEAD:desktop, so it only describes what we just built
     # when the tree that was built is clean.  After a build from a dirty tree we
@@ -255,7 +274,10 @@ if [ "$_build_ok" = 1 ]; then
         rm -f static/desktop/.taos-bundle-provenance || true
         echo "[taos-rebuild-desktop] desktop tree is dirty (or git unavailable) -- provenance marker cleared"
     elif [ -n "$_current_tree" ]; then
-        mkdir -p static/desktop || { echo "[taos-rebuild-desktop] could not create static/desktop -- bundle provenance marker NOT written; next update may fall through to the mtime path" >&2; exit 0; }
+        if [ ! -d static/desktop ]; then
+            echo "[taos-rebuild-desktop] static/desktop disappeared before provenance marker write -- marker NOT written; next update may fall through to the mtime path" >&2
+            exit 0
+        fi
         # Per-invocation scratch file: two rebuilds racing (systemd Restart=, or a
         # manual `systemctl start` over an in-flight run) must not read or delete
         # each other's stderr capture and swallow a real write failure.

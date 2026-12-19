@@ -1811,9 +1811,23 @@ _publish_rename() {
     # fails instead of nesting the source inside it (which plain `mv` would do).
     if command -v python3 >/dev/null 2>&1; then
         python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2"
-    elif ! mv -T "$1" "$2" 2>/dev/null; then
-        [ ! -e "$2" ] && mv "$1" "$2"
+    else
+        mv -T "$1" "$2" 2>/dev/null
     fi
+}
+
+_spa_deps_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p "$INSTALL_DIR/static" 2>/dev/null || return 0
+    : >> "$INSTALL_DIR/static/.taos-deps-op.lock" 2>/dev/null || return 0
+    chmod 0666 "$INSTALL_DIR/static/.taos-deps-op.lock" 2>/dev/null || true
+    exec 8>>"$INSTALL_DIR/static/.taos-deps-op.lock" || return 0
+    flock 8 2>/dev/null || true
+}
+
+_spa_deps_unlock() {
+    if command -v flock >/dev/null 2>&1; then flock -u 8 2>/dev/null || true; fi
+    exec 8>&- || true
 }
 
 _try_prebuilt_bundle() {
@@ -1862,7 +1876,8 @@ _try_prebuilt_bundle() {
         # desktop at all, which is what delete-then-move risked.
         _old=""
         if [[ -d "$INSTALL_DIR/static/desktop" ]]; then
-            _old="$_stage/desktop.old"
+            _old="$INSTALL_DIR/static/.desktop-shell-trash-$$"
+            rm -rf "$_old"
             if ! mv "$INSTALL_DIR/static/desktop" "$_old"; then
                 warn "could not move the current desktop aside — leaving it in place"
                 rm -rf "$_stage" "$_tarball"
@@ -1870,18 +1885,28 @@ _try_prebuilt_bundle() {
             fi
         fi
         if ! _publish_rename "$_stage/desktop" "$INSTALL_DIR/static/desktop"; then
-            # Do not claim the restore worked unless it actually did: a failed
-            # rename-back would otherwise leave no desktop while saying otherwise.
-            if [[ -z "$_old" ]]; then
-                warn "installing the prebuilt bundle failed during the swap — no previous desktop existed; the local build below (or a re-run) will create static/desktop"
-            elif _publish_rename "$_old" "$INSTALL_DIR/static/desktop"; then
+            # Report the real state of static/desktop and never delete the only
+            # remaining copy of the previous bundle when restore fails.
+            if [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
+                [[ -n "$_old" ]] && rm -rf "$_old"
+                warn "installing the prebuilt bundle failed during the swap — another desktop bundle was published during the swap; prebuilt bundle discarded"
+            elif [[ -e "$INSTALL_DIR/static/desktop" ]]; then
+                if [[ -n "$_old" && -d "$_old" ]]; then
+                    warn "installing the prebuilt bundle failed during the swap — static/desktop exists without index.html (incomplete competing directory); previous desktop kept at $_old — remove the incomplete directory and restore it manually"
+                else
+                    warn "installing the prebuilt bundle failed during the swap — static/desktop exists without index.html (incomplete competing directory); no previous desktop existed"
+                fi
+            elif [[ -n "$_old" ]] && _publish_rename "$_old" "$INSTALL_DIR/static/desktop"; then
                 warn "installing the prebuilt bundle failed during the swap — previous desktop restored"
+            elif [[ -n "$_old" && -d "$_old" ]]; then
+                warn "installing the prebuilt bundle failed during the swap AND the previous desktop could not be restored — static/desktop is missing; previous desktop kept at $_old — restore it manually"
             else
-                warn "installing the prebuilt bundle failed during the swap AND the previous desktop could not be restored — static/desktop is missing; the local build below (or a re-run) will recreate it"
+                warn "installing the prebuilt bundle failed during the swap — no previous desktop existed; the local build below (or a re-run) will create static/desktop"
             fi
             rm -rf "$_stage" "$_tarball"
             return 1
         fi
+        [[ -n "$_old" ]] && rm -rf "$_old"
         # Match the repo owner so a later in-app rebuild (run as that user) can
         # still write here; only meaningful when installing as root. Trailing
         # colon sets the owner's primary group (do not assume a group named
@@ -1934,6 +1959,7 @@ if [[ "$_prebuilt_done" == "0" ]]; then
             fi
         fi
         _spa_deps_ok=1
+        _spa_deps_lock
         if ! (cd "$INSTALL_DIR/desktop" && npm ci --silent); then
             warn "npm ci failed — falling back to npm install (the lockfile will be restored afterwards)"
             rm -f "$INSTALL_DIR/desktop/node_modules/.taos-deps-shell-lock" 2>/dev/null || true
@@ -1950,6 +1976,10 @@ if [[ "$_prebuilt_done" == "0" ]]; then
                     || warn "could not restore desktop/package-lock.json after npm install"
             fi
         fi
+        # Either install replaced node_modules; drop the shell marker so the
+        # next rebuild records a hash for what is actually installed.
+        rm -f "$INSTALL_DIR/desktop/node_modules/.taos-deps-shell-lock" 2>/dev/null || true
+        _spa_deps_unlock
         if [[ "$_spa_deps_ok" == "0" ]]; then
             die "desktop dependencies could not be installed (npm ci and npm install both failed) — see the npm output above. No UI bundle was built; on an upgrade the previous bundle keeps being served."
         fi
@@ -1990,9 +2020,15 @@ if [[ "$_prebuilt_done" == "0" ]]; then
                 _spa_build_ok=0
                 warn "could not move the existing static/desktop aside — previous bundle kept"
             elif ! _publish_rename "$_spa_stage" "$INSTALL_DIR/static/desktop"; then
-                if [[ -e "$INSTALL_DIR/static/desktop" ]]; then
+                if [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
                     rm -rf "$_spa_trash"
-                    warn "another rebuild published static/desktop during the swap — staged bundle and superseded backup discarded"
+                    warn "another rebuild published a complete static/desktop during the swap — staged bundle and superseded backup discarded"
+                elif [[ -e "$INSTALL_DIR/static/desktop" ]]; then
+                    if [[ -d "$_spa_trash" ]]; then
+                        warn "could not swap the built desktop bundle into static/desktop — an incomplete competing directory (no index.html) exists; previous bundle kept at $_spa_trash — remove the incomplete directory and restore it manually"
+                    else
+                        warn "could not swap the built desktop bundle into static/desktop — an incomplete competing directory (no index.html) exists and no previous bundle remained"
+                    fi
                 elif [[ -d "$_spa_trash" ]] && _publish_rename "$_spa_trash" "$INSTALL_DIR/static/desktop"; then
                     warn "could not swap the built desktop bundle into static/desktop — previous bundle restored"
                 elif [[ -d "$_spa_trash" ]]; then
