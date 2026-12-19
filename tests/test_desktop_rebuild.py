@@ -313,7 +313,6 @@ async def test_rebuild_skips_when_provenance_matches_despite_mtime(tmp_path, mon
     async def fake_exec(*args, **kwargs):
         called.append(args)
         if args[0] == "git":
-            cmd = args[1] if isinstance(args[1], str) else ""
             sub = args[3] if len(args) > 3 else ""
 
             class Proc:
@@ -1487,13 +1486,8 @@ def test_script_ignores_node_modules_package_json_mtimes(tmp_path):
 # broken state. They would FAIL on the old code (which emptied the live
 # directory before building) and PASS with the atomic-staging fix.
 
-import asyncio
-import os
-import signal
-import tempfile
-import time
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -1847,7 +1841,7 @@ async def test_apply_update_preserves_static_desktop_assets_during_ff_merge(clie
     monkeypatch.setattr(gpg_verify_mod, "resolve_gpg_prefs", AsyncMock(return_value=MagicMock(enabled=False)))
 
     # Call the apply_update endpoint
-    resp = await client.post("/api/settings/update")
+    await client.post("/api/settings/update")
 
     # The key assertion: no git clean -fd static/desktop/assets should be called
     clean_assets_calls = [
