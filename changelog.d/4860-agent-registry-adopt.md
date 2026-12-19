@@ -1,0 +1,3 @@
+### Added
+
+- Adopt a moved agent on the controller: `taosctl agent-registry adopt <canonical_id>` (admin only) turns a registry row brought over by `agent-registry import` into a working agent with its canonical id unchanged. In one step it writes the config entry (so the Agents app and Messages list it, and a controller restart keeps the id), creates its Messages DM channel, mints a registry token signed by this controller, the agent's local token and an LLM key, and adds the memory grants a deploy adds. The secrets are shown once or written to a new 0600 file with `--result-out`. Unknown ids, rows not imported or not deployed agents, already adopted or not active, and name or handle clashes are refused with nothing written, and each adoption is audited.

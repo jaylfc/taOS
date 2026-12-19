@@ -871,8 +871,17 @@ the host local token; agent tokens get 403):
   on the source: those rows get status `moved`, stop being served (token
   checks and handle lookups need `active`), and `GET
   /api/agents/registry/{id}` answers 410 with `moved_to`.
+- `POST /api/agents/registry/adopt` with `{"canonical_id", "name", "model",
+  ...}` on the controller: an imported, active, not yet adopted row becomes a
+  config agent with `registry_canonical_id` set (the id is kept across
+  restarts), gets a controller-signed registry JWT (`token`), a per-agent
+  local token (`local_token`), an LLM key (`llm_key`) and the deploy memory
+  grants. The secrets appear in this answer only (`Cache-Control: no-store`).
+  404 for an unknown id; 409 for a row not imported, not `taos-deployed`, not active, already
+  adopted or held by a config entry, or a name or handle clash; 422 for a
+  name that is not a slug. Audited as `adopt-moved`.
 
-taosctl: `agent-registry export|import|mark-moved`. Operator steps:
+taosctl: `agent-registry export|import|mark-moved|adopt`. Operator steps:
 [docs/runbooks/agent-registry-move.md](runbooks/agent-registry-move.md).
 
 ## Agent API surface (scoped registry JWT)
