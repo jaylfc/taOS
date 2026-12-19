@@ -80,6 +80,9 @@ class TestSecurityHeaders:
         # responses keep no-referrer.
         html = await client.get("/auth/login")
         assert html.headers.get("referrer-policy") == "same-origin"
+        # Declare the icon so browsers do not fall back to /favicon.ico, which
+        # is not an exempt auth path and would answer 401 on the public page.
+        assert '/static/favicon.ico' in html.text
         api = await client.get("/api/health")
         assert api.headers.get("referrer-policy") == "no-referrer"
 

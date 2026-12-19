@@ -339,7 +339,9 @@ instead of becoming `Origin: null` under `no-referrer` (JSON/API responses keep
 `no-referrer`). An `Origin: null` is still refused unless the browser also sends
 `Sec-Fetch-Site: same-origin`: that header is set by the browser itself and proves
 the submit came from our own page (privacy settings or extensions can still null
-the Origin on a same-origin form post).
+the Origin on a same-origin form post). Both server-rendered auth pages also
+declare `/static/favicon.ico` so a browser does not fall back to the
+auth-gated `/favicon.ico` and log a 401.
 
 **The setup checklist's NPU step accepts either live NPU backend (#328).**
 On a Rockchip board, `GET /api/setup/status` reports `npu_backend_running`

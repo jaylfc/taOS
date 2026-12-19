@@ -5,3 +5,4 @@
 - Desktop rebuilds: the systemd rebuild path now builds into a staging directory and swaps it into `static/desktop` atomically, so `/desktop` no longer returns 404 while vite runs.
 - Desktop dependencies: the installer and rebuild script use `npm ci` (with a lockfile-restoring fallback) and record the lockfile hash, so `package-lock.json` is not left dirty and the SPA is not rebuilt on every service restart.
 - Installer: a failed desktop build now points at the build output (compiler error or OOM) instead of assuming it was always out of memory.
+- Login/setup pages declare `/static/favicon.ico` so browsers stop requesting the auth-gated `/favicon.ico` and logging a 401.
