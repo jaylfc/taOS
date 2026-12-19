@@ -555,9 +555,8 @@ async def rebuild_desktop_bundle_if_stale(
             )
             _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
             if proc.returncode != 0:
-                # `npm ci` fails if package.json and the lockfile are out of sync
-                # (rare). Fall back to `npm install`, then restore the lockfile so
-                # the tree stays clean for the next update.
+                # `npm ci` fails if package.json and the lockfile are out of sync — fall back to npm install.
+                (desktop_dir / "node_modules" / ".taos-deps-shell-lock").unlink(missing_ok=True)
                 logger.warning(
                     "npm ci failed (rc=%s), falling back to npm install: %s",
                     proc.returncode, stderr.decode(errors="replace")[-300:],
