@@ -61,8 +61,6 @@
   list. The Qt Decisions app already showed that controller sentence and is
   not changed here.
 
-Further review hardening:
-
 - Request/approval locks are reference-counted across holders and waiters, so a
   cancelled expiry waiter can never unregister a lock an approval still holds.
   Project assignment writes are serialised per canonical identity across
