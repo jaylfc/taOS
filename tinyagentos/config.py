@@ -587,6 +587,25 @@ def auto_register_from_manifest(
     return True
 
 
+def _validate_nonnegative_int(errors: list[str], where: str, value) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        errors.append(f"{where} must be an integer")
+    elif value < 0:
+        errors.append(f"{where} must be >= 0")
+
+
+def _validate_nonnegative_int_mapping(
+    errors: list[str], where: str, value,
+) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append(f"{where} must be a mapping")
+        return
+    for key, val in value.items():
+        _validate_nonnegative_int(errors, f"{where}[{key!r}]", val)
+
+
 def validate_config(config: AppConfig) -> list[str]:
     errors = []
     for i, b in enumerate(config.backends):
@@ -636,4 +655,24 @@ def validate_config(config: AppConfig) -> list[str]:
                 continue
             if val < 0:
                 errors.append(f"wake_budget.{section}[{key!r}] must be >= 0")
+    cp = config.container_provisioning
+    if cp is None:
+        pass
+    elif not isinstance(cp, dict):
+        errors.append("container_provisioning must be a mapping")
+    else:
+        _validate_nonnegative_int(
+            errors, "container_provisioning.quota", cp.get("quota", 2)
+        )
+        _validate_nonnegative_int(
+            errors, "container_provisioning.threshold", cp.get("threshold", 5)
+        )
+        _validate_nonnegative_int_mapping(
+            errors, "container_provisioning.per_agent_quota",
+            cp.get("per_agent_quota", {}),
+        )
+        _validate_nonnegative_int_mapping(
+            errors, "container_provisioning.per_agent_threshold",
+            cp.get("per_agent_threshold", {}),
+        )
     return errors

@@ -58,6 +58,36 @@ def app_config_from_mapping(
     """
     if not isinstance(data, dict):
         raise ValueError("Invalid YAML: expected a mapping at top level")
+
+    # A wrong top-level type would otherwise escape as TypeError or
+    # AttributeError deep in the migrations below (for example a list item
+    # has no .get, and a null/str/list server is written into AppConfig).
+    # Reject it here, before any migration or default is applied, so the
+    # caller sees one plain ValueError and PUT /api/config answers 400.
+    # ``server`` must be a mapping, ``backends`` and ``agents`` must be lists.
+    # None is rejected for all three: a null key is not a usable value, and
+    # would otherwise escape as a TypeError deep in the migrations.
+    for key in ("server", "backends", "agents"):
+        if key not in data:
+            continue
+        if key == "server":
+            if not isinstance(data[key], dict):
+                raise ValueError(
+                    f"config.yaml: 'server' must be a mapping, "
+                    f"got {type(data[key]).__name__}"
+                )
+        else:
+            if not isinstance(data[key], list):
+                raise ValueError(
+                    f"config.yaml: '{key}' must be a list, "
+                    f"got {type(data[key]).__name__}"
+                )
+            for i, item in enumerate(data[key]):
+                if not isinstance(item, dict):
+                    raise ValueError(
+                        f"config.yaml: '{key}[{i}]' must be a mapping, "
+                        f"got {type(item).__name__}"
+                    )
     # Detach before any in-place migration and before a field is stored.
     # A shallow copy is not enough: wake_budget.per_agent and similar
     # nested dicts and lists must not stay shared with the caller.

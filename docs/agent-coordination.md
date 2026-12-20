@@ -2596,6 +2596,16 @@ Removing a field from `to_dict()` makes that setting unpersistable.
 `tests/test_config_put_roundtrip.py` writes a non-default for every
 `AppConfig` field and fails if a GET then PUT of that yaml resets one.
 `test_save_config_preserves_all_to_dict_keys` still checks the key set.
+`container_provisioning.quota` / `.threshold` must be integers `>= 0`
+(a bool is not an integer) and `per_agent_quota` / `per_agent_threshold`
+must be mappings of integers `>= 0`; `validate_config` names each bad key.
+A bad value that is already in `config.yaml` does not stop startup:
+`PolicyConfig.from_app_config` substitutes the default (quota 2, threshold 5)
+or drops a bad per-agent entry and logs one warning naming the key.
+`app_config_from_mapping` raises one plain `ValueError` before any migration
+when `server` is not a mapping, `backends`/`agents` are not lists, or a list
+item is not a mapping; `PUT /api/config` answers `400` for it, with or without
+`?validate_only=true`.
 ## Agent memory mode (deploy + `PATCH /api/agents/{slug}/memory`, session-only)
 
 Route module `tinyagentos/routes/agents.py`. Owner routes behind the session

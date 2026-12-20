@@ -242,11 +242,14 @@ async def save_config_endpoint(request: Request, body: ConfigUpdate, validate_on
     # Same builder as load_config, including migrations and defaults. The
     # legacy port pin is not written here; validate_only must not touch disk,
     # and a real save persists the built config below.
-    new_config, _pin_applied = app_config_from_mapping(
-        data,
-        config_path=request.app.state.config_path,
-        wallhaven_api_key=os.environ.get("WALLHAVEN_API_KEY") or None,
-    )
+    try:
+        new_config, _pin_applied = app_config_from_mapping(
+            data,
+            config_path=request.app.state.config_path,
+            wallhaven_api_key=os.environ.get("WALLHAVEN_API_KEY") or None,
+        )
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
     errors = validate_config(new_config)
     if errors:
         return JSONResponse({"error": "Validation failed", "details": errors}, status_code=400)
