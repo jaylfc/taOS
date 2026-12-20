@@ -71,7 +71,11 @@ def _host_of(url: str) -> str:
     return urlparse(url).hostname or "127.0.0.1"
 
 
-def build_lazy_proxies(backends: list[dict]) -> dict[str, LazyBackendProxy]:
+def build_lazy_proxies(
+    backends: list[dict],
+    *,
+    controller_port: int | None = None,
+) -> dict[str, LazyBackendProxy]:
     """Construct (but do not start) a proxy per opted-in backend entry.
 
     Malformed entries are logged and skipped — one bad lazy block must
@@ -79,6 +83,36 @@ def build_lazy_proxies(backends: list[dict]) -> dict[str, LazyBackendProxy]:
     """
     proxies: dict[str, LazyBackendProxy] = {}
     taken: set[int] = set()
+    # Reserve every port another part of taOS needs before allocating any
+    # proxy port. This includes each enabled backend's public URL port and
+    # its lazy private port (the real server), plus the controller listen
+    # port, regardless of backend ordering.
+    reserved: set[int] = set()
+    if controller_port is not None:
+        reserved.add(int(controller_port))
+    for backend in backends:
+        if not backend.get("enabled", True):
+            continue
+        public_port = _port_of(str(backend.get("url") or ""))
+        if public_port is not None:
+            reserved.add(public_port)
+        lazy = backend.get("lazy")
+        if isinstance(lazy, dict):
+            private_port = _port_of(str(lazy.get("backend_url") or ""))
+            if private_port is not None:
+                reserved.add(private_port)
+
+    # Private ports of other backends are never valid proxy listen ports.
+    other_private_ports: set[int] = set()
+    for backend in backends:
+        if not backend.get("enabled", True):
+            continue
+        lazy = backend.get("lazy")
+        if isinstance(lazy, dict):
+            private_port = _port_of(str(lazy.get("backend_url") or ""))
+            if private_port is not None:
+                other_private_ports.add(private_port)
+
     for backend in backends:
         if not backend.get("enabled", True):
             continue
@@ -89,7 +123,22 @@ def build_lazy_proxies(backends: list[dict]) -> dict[str, LazyBackendProxy]:
         if not name:
             logger.warning("lazy wiring: skipping lazy block on a nameless backend entry")
             continue
-        proxy = _build_one(name, backend, lazy, taken)
+        own_public = _port_of(str(backend.get("url") or ""))
+        own_private = _port_of(str(lazy.get("backend_url") or ""))
+        avoid = set(taken) | set(reserved) | set(other_private_ports)
+        # A backend may keep its own public port preference when it does not
+        # collide with the controller or another backend's private port.
+        if (
+            own_public is not None
+            and own_public != controller_port
+            and own_public not in (other_private_ports - ({own_private} if own_private is not None else set()))
+        ):
+            avoid.discard(own_public)
+        if own_private is not None:
+            avoid.add(own_private)
+        if controller_port is not None:
+            avoid.add(int(controller_port))
+        proxy = _build_one(name, backend, lazy, avoid)
         if proxy is not None:
             taken.add(proxy._proxy_port)
             proxies[name] = proxy
@@ -147,7 +196,7 @@ def _build_one(
     name: str,
     backend: dict,
     lazy: dict,
-    taken: set[int],
+    avoid: set[int],
 ) -> LazyBackendProxy | None:
     fields, reason = _parse_lazy_entry(backend, lazy)
     if fields is None:
@@ -156,8 +205,6 @@ def _build_one(
     # The manifest port is a preference. Bind a free port in the safe range
     # and point the backend entry at it so callers do not keep using a
     # hardcoded low port such as whisper's 9000.
-    avoid = set(taken)
-    avoid.add(fields["backend_port"])
     port = allocate_lazy_proxy_port(name, fields["proxy_port"], avoid=avoid)
     if port is None:
         return None

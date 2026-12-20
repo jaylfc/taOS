@@ -119,6 +119,56 @@ def test_project_dir_placeholder_expands_in_start_cmd():
     assert "{project_dir}" not in proxy._start_cmd
     assert proxy._start_cmd == f"{PROJECT_DIR}/services/stable-diffusion-cpp/run.sh"
 
+def test_two_lazy_backends_do_not_take_each_others_private_port_either_order():
+    """A proxy must not bind another backend's private (real server) port."""
+    a_public, a_private = 9000, 9001
+    b_public, b_private = 30450, 30451
+    a = {
+        "name": "a1969",
+        "type": "sd-cpp",
+        "url": f"http://127.0.0.1:{a_public}",
+        "enabled": True,
+        "keep_alive_minutes": 5,
+        "lazy": {
+            "start_cmd": f"{sys.executable} -m http.server {a_private} --bind 127.0.0.1",
+            "backend_url": f"http://127.0.0.1:{a_private}",
+        },
+    }
+    b = {
+        "name": "second",
+        "type": "sd-cpp",
+        "url": f"http://127.0.0.1:{b_public}",
+        "enabled": True,
+        "keep_alive_minutes": 5,
+        "lazy": {
+            "start_cmd": f"{sys.executable} -m http.server {b_private} --bind 127.0.0.1",
+            "backend_url": f"http://127.0.0.1:{b_private}",
+        },
+    }
+    for entries in ([a, b], [b, a]):
+        import copy
+        entries = copy.deepcopy(entries)
+        proxies = build_lazy_proxies(entries)
+        assert set(proxies) == {"a1969", "second"}
+        ports = {name: p._proxy_port for name, p in proxies.items()}
+        private_ports = {a_private, b_private}
+        for name, port in ports.items():
+            assert port not in private_ports, (name, port, private_ports)
+        assert len(set(ports.values())) == 2
+        assert ports["a1969"] != b_private
+        assert ports["second"] != a_private
+
+
+def test_controller_port_is_never_allocated_to_proxy():
+    """The controller listen port is reserved even if it is in the safe range."""
+    controller_port = 30450
+    entry = _lazy_entry()
+    entry["url"] = f"http://127.0.0.1:{controller_port}"
+    proxies = build_lazy_proxies([entry], controller_port=controller_port)
+    assert "local-stable-diffusion-cpp" in proxies
+    proxy = proxies["local-stable-diffusion-cpp"]
+    assert proxy._proxy_port != controller_port
+
 
 # -- probe targeting ------------------------------------------------------------
 

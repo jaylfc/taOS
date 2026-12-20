@@ -62,7 +62,7 @@ async def test_unwritable_stop_refresh_logs_once_and_does_not_raise(
             assert len(records) == 1, [r.getMessage() for r in records]
             text = records[0].getMessage()
             assert "install-server.sh" in text
-            assert "/api/settings/update" in text
+            assert "/api/settings/update" not in text
             assert "Permission denied" not in text
             assert records[0].exc_info is None
             assert records[0].levelno < logging.ERROR
@@ -71,3 +71,135 @@ async def test_unwritable_stop_refresh_logs_once_and_does_not_raise(
     finally:
         script.parent.chmod(0o755)
         unit.parent.chmod(0o755)
+
+
+def _write_installed(tmp_path, monkeypatch, *, script=OLD_SCRIPT, dropin_text=None):
+    root = tmp_path / "isolated-install"
+    unit = root / "etc" / "systemd" / "system" / "tinyagentos.service"
+    script_path = root / "usr" / "local" / "bin" / "taos-graceful-stop"
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(
+        "[Service]\n"
+        f"WorkingDirectory={PROJECT_DIR}\n"
+        f"ExecStart={PROJECT_DIR}/.venv/bin/python -m tinyagentos\n"
+        "ExecStop=/usr/local/bin/taos-graceful-stop\n"
+    )
+    script_path.write_bytes(script)
+    monkeypatch.setattr(settings_mod, "_SYSTEM_UNIT", unit)
+    monkeypatch.setattr(settings_mod, "_SYSTEM_STOP_SCRIPT", script_path)
+    if dropin_text is not None:
+        dropin = unit.parent / (unit.name + ".d") / settings_mod._DROPIN_NAME
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text(dropin_text)
+    return root, unit, script_path
+
+
+@pytest.mark.asyncio
+async def test_up_to_date_files_in_read_only_dirs_no_log_no_notification(tmp_path, monkeypatch, caplog):
+    """Up-to-date installed files: no write, no log, no notification."""
+    shipped = (PROJECT_DIR / "scripts" / "taos-graceful-stop.sh").read_bytes()
+    root, unit, script = _write_installed(tmp_path, monkeypatch, script=shipped)
+    from tinyagentos.routes.settings import _dropin_text
+    dropin = unit.parent / (unit.name + ".d") / settings_mod._DROPIN_NAME
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    dropin.write_text(_dropin_text(unit.read_text()))
+
+    async def _no_systemctl(*args):
+        raise AssertionError(f"systemctl must not run when nothing changed: {args}")
+
+    monkeypatch.setattr(settings_mod, "_systemctl", _no_systemctl)
+    script.parent.chmod(0o555)
+    dropin.parent.chmod(0o555)
+    unit.parent.chmod(0o555)
+
+    notifications = []
+    class DummyNotifications:
+        async def add(self, **kw):
+            notifications.append(kw)
+
+    caplog.set_level(logging.INFO)
+    try:
+        from tinyagentos.startup_graceful_stop import refresh_installed_stop_files
+        result = await refresh_installed_stop_files(PROJECT_DIR, notifications=DummyNotifications())
+        records = [r for r in caplog.records if "graceful-stop" in r.getMessage().lower()]
+        assert records == []
+        assert notifications == []
+        assert result["problems"] == []
+        assert result["changed"] == []
+    finally:
+        script.parent.chmod(0o755)
+        dropin.parent.chmod(0o755)
+        unit.parent.chmod(0o755)
+
+
+@pytest.mark.asyncio
+async def test_outdated_files_in_read_only_dirs_log_once_and_notify(tmp_path, monkeypatch, caplog):
+    """Outdated installed files that cannot be written: one log line and one notification."""
+    root, unit, script = _write_installed(tmp_path, monkeypatch, script=OLD_SCRIPT)
+
+    async def _no_systemctl(*args):
+        raise AssertionError(f"systemctl must not run without write access: {args}")
+
+    monkeypatch.setattr(settings_mod, "_systemctl", _no_systemctl)
+    script.parent.chmod(0o555)
+    unit.parent.chmod(0o555)
+
+    notifications = []
+    class DummyNotifications:
+        async def add(self, **kw):
+            notifications.append(kw)
+
+    caplog.set_level(logging.INFO)
+    try:
+        from tinyagentos.startup_graceful_stop import refresh_installed_stop_files
+        result = await refresh_installed_stop_files(PROJECT_DIR, notifications=DummyNotifications())
+        records = [r for r in caplog.records if "graceful-stop" in r.getMessage().lower()]
+        assert len(records) == 1
+        msg = records[0].getMessage()
+        assert "install-server.sh" in msg
+        assert "/api/settings/update" not in msg
+        assert len(notifications) == 1
+        note = notifications[0]
+        combined = (note.get("title") or "") + " " + (note.get("message") or "")
+        assert "install-server.sh" in combined.lower()
+        assert "/api/settings/update" not in combined
+        assert script.read_bytes() == OLD_SCRIPT
+    finally:
+        script.parent.chmod(0o755)
+        unit.parent.chmod(0o755)
+
+
+@pytest.mark.asyncio
+async def test_writable_dropin_in_read_only_dir_is_refreshed(tmp_path, monkeypatch, caplog):
+    """Existing writable drop-in in read-only dir should be refreshed."""
+    shipped = (PROJECT_DIR / "scripts" / "taos-graceful-stop.sh").read_bytes()
+    root, unit, script = _write_installed(tmp_path, monkeypatch, script=shipped)
+    dropin = unit.parent / (unit.name + ".d") / settings_mod._DROPIN_NAME
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    dropin.write_text("old\n")
+    script.parent.chmod(0o555)
+    dropin.parent.chmod(0o555)  # dir read-only, file writable
+
+    calls = []
+    async def _fake_systemctl(*args):
+        calls.append(args)
+        return 0, ""
+
+    monkeypatch.setattr(settings_mod, "_systemctl", _fake_systemctl)
+    notifications = []
+    class DummyNotifications:
+        async def add(self, **kw):
+            notifications.append(kw)
+
+    caplog.set_level(logging.INFO)
+    try:
+        from tinyagentos.startup_graceful_stop import refresh_installed_stop_files
+        result = await refresh_installed_stop_files(PROJECT_DIR, notifications=DummyNotifications())
+        from tinyagentos.routes.settings import _dropin_text
+        assert dropin.read_text() == _dropin_text(unit.read_text())
+        assert notifications == []
+        assert result["problems"] == []
+    finally:
+        script.parent.chmod(0o755)
+        dropin.parent.chmod(0o755)

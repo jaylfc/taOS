@@ -1370,7 +1370,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # A held or out-of-range port is replaced from the safe range and
         # written onto the backend entry. Binding stays the last startup
         # step so a cancelled startup cannot strand a listener.
-        lazy_proxies = build_lazy_proxies(config.backends)
+        lazy_proxies = build_lazy_proxies(config.backends, controller_port=controller_port)
         app.state.lazy_backend_proxies = lazy_proxies
 
         # Start the live backend catalog — everything that asks "what's
