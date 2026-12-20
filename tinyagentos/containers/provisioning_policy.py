@@ -64,6 +64,10 @@ class PolicyConfig:
         def _per_agent(name: str, default: dict) -> dict:
             raw = cp.get(name, default)
             if raw is None:
+                log.warning(
+                    "container_provisioning.%s is invalid (null); skipping it",
+                    name,
+                )
                 return dict(default)
             if not isinstance(raw, dict):
                 log.warning(

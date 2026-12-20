@@ -380,6 +380,23 @@ async def test_put_config_rejects_bad_per_agent_threshold(app, client, tmp_data_
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize("block", [
+    {"per_agent_quota": None},
+    {"per_agent_threshold": None},
+])
+@pytest.mark.asyncio
+async def test_put_config_rejects_null_per_agent(app, client, tmp_data_dir, block):
+    path = tmp_data_dir / "config.yaml"
+    before = path.read_bytes()
+    running = copy.deepcopy(app.state.config.container_provisioning)
+    resp = await client.put(
+        "/api/config", json={"yaml": _put_yaml(block)}
+    )
+    assert resp.status_code == 400, resp.text
+    assert path.read_bytes() == before
+    assert app.state.config.container_provisioning == running
+
+
 def test_validate_config_names_quota_key():
     config = AppConfig()
     config.container_provisioning = {"quota": "abc"}
@@ -454,8 +471,8 @@ def test_policy_config_skips_bad_per_agent_entry(caplog):
     assert any("per_agent_quota" in r.message for r in caplog.records)
 
 
-def _make_app_with_bad_provisioning(tmp_path):
-    """create_app with a config.yaml that holds a bad quota."""
+def _make_app_with_bad_provisioning(tmp_path, provisioning):
+    """create_app with a config.yaml that holds the given bad provisioning block."""
     from tinyagentos.app import create_app
 
     data_dir = tmp_path / "data"
@@ -467,23 +484,31 @@ def _make_app_with_bad_provisioning(tmp_path):
             "qmd": {"url": "http://127.0.0.1:7833"},
             "agents": [],
             "metrics": {"poll_interval": 30, "retention_days": 30},
-            "container_provisioning": {"quota": "abc", "threshold": 7},
+            "container_provisioning": provisioning,
         }, sort_keys=False)
     )
     return create_app(data_dir=data_dir)
 
 
-def test_create_app_survives_bad_quota(tmp_path, caplog):
+@pytest.mark.parametrize("provisioning,quota,threshold,warn_key", [
+    ({"quota": "abc", "threshold": 7}, 2, 7, "container_provisioning.quota"),
+    ({"quota": None, "threshold": 7}, 2, 7, "container_provisioning.quota"),
+    ({"quota": -1, "threshold": 7}, 2, 7, "container_provisioning.quota"),
+    ({"quota": True, "threshold": 7}, 2, 7, "container_provisioning.quota"),
+    ({"quota": 3, "per_agent_quota": None}, 3, 5, "container_provisioning.per_agent_quota"),
+])
+def test_create_app_survives_bad_quota(tmp_path, caplog, provisioning, quota, threshold, warn_key):
     import logging
 
-    app = _make_app_with_bad_provisioning(tmp_path)
-    assert app.state.provisioning_policy.config.quota == 2
-    assert app.state.provisioning_policy.config.threshold == 7
+    app = _make_app_with_bad_provisioning(tmp_path, provisioning)
+    assert app.state.provisioning_policy.config.quota == quota
+    assert app.state.provisioning_policy.config.threshold == threshold
     assert any(
-        "container_provisioning.quota" in r.getMessage()
+        warn_key in r.getMessage()
         for r in caplog.records
         if r.levelno >= logging.WARNING
     )
+
 
 
 @pytest.mark.parametrize("body", [

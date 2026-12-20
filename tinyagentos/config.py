@@ -598,6 +598,7 @@ def _validate_nonnegative_int_mapping(
     errors: list[str], where: str, value,
 ) -> None:
     if value is None:
+        errors.append(f"{where} must be a mapping")
         return
     if not isinstance(value, dict):
         errors.append(f"{where} must be a mapping")
