@@ -6,7 +6,7 @@
 #include <algorithm>
 
 // The shipped themes, in the order the picker shows them.
-static const char *const kShippedOrder[] = {"graphite", "graphite-ice", "graphite-warm"};
+static const char *const kShippedOrder[] = {"graphite", "graphite-ice", "graphite-mono", "graphite-warm"};
 
 static void initThemeResources() { Q_INIT_RESOURCE(taos_themes); }
 

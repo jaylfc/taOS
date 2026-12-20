@@ -98,7 +98,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(1)
             .thread_name("taos-net")
             .enable_all()
             .build()
@@ -566,6 +566,48 @@ pub unsafe extern "C" fn taos_set_bearer(c: *mut TaosClient, token: *const c_cha
     r.unwrap_or(TAOS_ERR_INTERNAL)
 }
 
+/// Re-point every request at another controller (the Switch controller
+/// flow). The session cookie, bearer token and `User-Agent` travel with the
+/// client. Returns `TAOS_ERR_ARGS` for a null client, a null or malformed
+/// url, or one that is not http/https; the client keeps its old base then.
+///
+/// # Safety
+/// `c` must be a live client; `url` null or NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn taos_set_base_url(c: *mut TaosClient, url: *const c_char) -> c_int {
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let Some(c) = (unsafe { c.as_ref() }) else {
+            return TAOS_ERR_ARGS;
+        };
+        let Some(url) = (unsafe { cstr(url) }) else {
+            return TAOS_ERR_ARGS;
+        };
+        match c.client.set_base_url(url) {
+            Ok(()) => TAOS_OK,
+            Err(taos_client::Error::InvalidInput(_)) => TAOS_ERR_ARGS,
+            Err(_) => TAOS_ERR_INTERNAL,
+        }
+    }));
+    r.unwrap_or(TAOS_ERR_INTERNAL)
+}
+
+/// The controller base url every request goes to (no trailing slash), or null
+/// for a null client. Free the result with `taos_string_free`.
+///
+/// # Safety
+/// `c` must be a live client.
+#[no_mangle]
+pub unsafe extern "C" fn taos_base_url(c: *mut TaosClient) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(c) = (unsafe { c.as_ref() }) else {
+            return std::ptr::null_mut();
+        };
+        CString::new(c.client.base_url())
+            .map_or(std::ptr::null_mut(), CString::into_raw)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// 1 when the client holds a session cookie or bearer token, else 0.
 ///
 /// # Safety
@@ -633,6 +675,23 @@ pub unsafe extern "C" fn taos_string_free(s: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_uses_one_worker_thread() {
+        // Each native shell component and Qt app links this crate separately,
+        // so the runtime is per process: one worker thread is the budget
+        // (tsk-f6qsob). The metrics call is the discriminator; the spawned
+        // task proves the runtime still schedules work on that one worker.
+        let rt = runtime();
+        assert_eq!(
+            rt.metrics().num_workers(),
+            1,
+            "the taos-net runtime must use exactly 1 worker thread"
+        );
+        rt.block_on(async {
+            tokio::task::spawn(async {}).await.unwrap();
+        });
+    }
 
     #[test]
     fn emit_passes_stripped_cstring_len_when_payload_contains_nul() {

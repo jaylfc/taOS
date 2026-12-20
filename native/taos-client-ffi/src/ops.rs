@@ -216,6 +216,15 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
         "models.delete" => to_value(&c.models().delete(arg_str(&args, "model_id")?).await?),
 
         chat if chat.starts_with("chat.") => c.chat().run(chat, args).await,
+        prj if prj.starts_with("projects.")
+            || prj.starts_with("tasks.")
+            || prj.starts_with("comments.")
+            || prj.starts_with("checklist.")
+            || prj.starts_with("relationships.")
+            || prj.starts_with("activity.") =>
+        {
+            c.projects().run(prj, args).await
+        }
 
         other => Err(Error::InvalidInput(format!("unknown operation `{other}`"))),
     }

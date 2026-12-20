@@ -13,7 +13,7 @@ C.Button {
     property string glyph: ""
     property string accessibleName: ""
     property bool compact: false
-    implicitHeight: compact ? 26 : 32
+    implicitHeight: compact ? 26 : 34
     implicitWidth: Math.max(compact ? 30 : 36, row.implicitWidth + (compact ? 18 : 24))
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus

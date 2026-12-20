@@ -3,6 +3,7 @@
 
 #include "providers_more.h"
 #include "runner.h"
+#include "location.h"
 
 using namespace taos::search;
 
@@ -385,6 +386,35 @@ private slots:
         QCOMPARE(broken.boost("app:a"), 0.0);
         broken.record("app:c");
         QVERIFY(broken.boost("app:c") > 0);
+    }
+    void resultCarriesLocationAndSearchMatchesIt() {
+        // A writable apps dir with a host and an app-group copy of the same program.
+        QTemporaryDir dir;
+        const QString apps = dir.path() + "/applications";
+        QDir().mkpath(apps);
+        auto put = [&](const QString &id, const QString &body) {
+            QFile f(apps + "/" + id);
+            f.open(QIODevice::WriteOnly);
+            f.write(body.toUtf8());
+            f.close();
+        };
+        put("chromium.desktop", "[Desktop Entry]\nType=Application\nName=Chromium\nExec=chromium\nX-taOS-Location=host\n");
+        put("chromium-group.desktop", "[Desktop Entry]\nType=Application\nName=Chromium\nExec=taos-appgroups run chromium\nX-taOS-Location=app-group:My apps\n");
+        auto a = std::make_shared<AppsProvider>(frec(), QStringList{ apps }, "C", QStringList{});
+        // Both copies survive: never folded by app id alone.
+        QCOMPARE(a->query("chromium", kNoCancel).size(), 2);
+        // A result carries its location kind and label.
+        bool sawHost = false, sawGroup = false;
+        for (const Result &r : a->query("chromium", kNoCancel)) {
+            if (r.locationKind == QString::fromLatin1(taos::locationKindName(taos::LocationKind::Host)) && r.locationLabel == "This computer") sawHost = true;
+            if (r.locationKind == QString::fromLatin1(taos::locationKindName(taos::LocationKind::Group)) && r.locationLabel == "My apps") sawGroup = true;
+        }
+        QVERIFY(sawHost);
+        QVERIFY(sawGroup);
+        // Searching by a location label finds only that location's app.
+        const QList<Result> mine = a->query("My apps", kNoCancel);
+        QCOMPARE(mine.size(), 1);
+        QCOMPARE(mine.first().locationLabel, QString("My apps"));
     }
 };
 QTEST_MAIN(TestProviders)

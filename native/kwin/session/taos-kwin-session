@@ -41,16 +41,41 @@ inner)
         systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-kde.service 2>/dev/null
     fi
     "$PREFIX/bin/taos-kwin-display" apply || log "display setup failed (see above)"
+    # App group session sockets: a reboot moved the runtime dirs, so any group whose Wayland or audio socket is
+    # gone gets its device re-applied here, before the shell starts (best effort; never blocks the session).
+    if command -v taos-appgroups >/dev/null 2>&1; then
+        taos-appgroups health >/dev/null 2>&1 || log "app group health check did not finish (see taos-appgroups health)"
+    fi
     TAOS_SHELL_ENV_FILE="$PREFIX/shell.env"
     TAOS_SHELL_SESSION_PID=$PPID
     export TAOS_SHELL_ENV_FILE TAOS_SHELL_SESSION_PID
     taos-shell-session start
     if [ "$TEST" != 1 ]; then
-        # Display sleep (15 min, any input wakes): the same user service as on sway, pointed at this session.
+        # Display sleep, lock and sleep are the taos-power component (a shell component, supervised with the rest). The
+        # hand-placed swayidle service that did this before is stopped here so the two can never race.
         systemctl --user unset-environment SWAYSOCK 2>/dev/null
-        systemctl --user restart taos-display-sleep-stopgap.service 2>/dev/null || log "display sleep service did not start"
+        systemctl --user stop taos-display-sleep-stopgap.service 2>/dev/null
     fi
-    trap 'log "logging out"; taos-shell-session stop; exit 0' TERM INT HUP
+    close_windows() {
+        command -v taos-window >/dev/null 2>&1 || return 0
+        ids=$(taos-window list --json 2>/dev/null | grep -o '"id"[[:space:]]*:[[:space:]]*[0-9][0-9]*' | sed 's/.*:[[:space:]]*//')
+        [ -n "$ids" ] || return 0
+        for wid in $ids; do
+            taos-window close "$wid" >/dev/null 2>&1 || true
+        done
+        # Give Chromium site apps and other windows up to ~3s to flush state and exit cleanly
+        # before KWin exits and drops the Wayland socket.
+        ticks=0
+        while [ "$ticks" -lt 15 ]; do
+            rem=$(taos-window list --json 2>/dev/null || printf '[]')
+            case "$rem" in
+                '[]'|'') break ;;
+            esac
+            sleep 0.2
+            ticks=$((ticks + 1))
+        done
+    }
+    trap 'log "logging out"; close_windows; taos-shell-session stop; exit 0' TERM INT HUP
     while :; do sleep 3600 & wait $!; done ;;
 start) ;;
 *) echo "usage: taos-kwin-session [start|logout]" >&2; exit 2 ;;
@@ -116,7 +141,6 @@ rc=$?
 elapsed=$(( $(date +%s) - start ))
 log "kwin_wayland ended with status $rc after ${elapsed}s"
 TAOS_SHELL_ENV_FILE="$PREFIX/shell.env" taos-shell-session stop >/dev/null 2>&1
-[ "$TEST" != 1 ] && systemctl --user stop taos-display-sleep-stopgap.service 2>/dev/null
 rm -f "$STATE/kwin.pid" "$STATE/inner.pid"
 
 FALLBACK=${TAOS_KWIN_FALLBACK_CMD:-none}  # sway is removed from the taOS desktop: no fallback unless a test sets one

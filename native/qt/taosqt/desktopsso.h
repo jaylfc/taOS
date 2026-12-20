@@ -15,12 +15,17 @@ namespace Taos {
 /// who we are), stores it as the desktop session ($XDG_RUNTIME_DIR/taos/session, 0600), and renews it
 /// before it expires. Never overwrites a session someone else put there (a password sign-in), never signs a
 /// person back in after a sign-out (logout revokes it at the controller and removes the file). When the socket is absent or the account is not linked it does nothing: the shared
-/// sign-in form is the fallback.
+/// sign-in form is the fallback. On a paired worker node (no local controller) the socket is served by the
+/// node sign-in service and its answer names the hub the session belongs to (`base_url`); that is stored.
 class TAOSQT_EXPORT DesktopSso : public QObject
 {
     Q_OBJECT
 public:
-    enum Result { Issued, Unlinked, NoSocket, Failed, SignedOut, NotOurs };
+    /// Pending: a paired worker node is waiting for the hub owner's approval of this account;
+    /// Refused: the hub said no for good (approval denied, approved by the wrong person, or this person
+    /// turned sign-in from this machine off); Unpaired: the node is not (or no longer) paired with a hub.
+    /// None of them stores a session.
+    enum Result { Issued, Unlinked, NoSocket, Failed, SignedOut, NotOurs, Pending, Unpaired, Refused };
     Q_ENUM(Result)
     static QString defaultSocketPath();
 

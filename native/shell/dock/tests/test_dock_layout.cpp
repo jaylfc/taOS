@@ -29,6 +29,26 @@ private slots:
         in.attached = true;
         QCOMPARE(DockLayout::compute(in).gap, 0);
     }
+    void reservedAreaClearsTheGapOnBothSides() {
+        // The exclusive zone reserves the strip PLUS the gap, and the compositor adds the anchored
+        // margin on top: the reserved area is the dock's whole floating footprint, so windows keep
+        // the gap clear above a bottom dock (or beside a side one) instead of sitting flush on it.
+        LayoutInput in;
+        in.items = 8; in.gap = 4;
+        Layout l = DockLayout::compute(in);
+        QCOMPARE(l.exclusiveZone, l.stripCross + 4);
+        QCOMPARE(l.reserved(), l.stripCross + 4 + 4);   // zone + anchored margin
+        // Attached sits flush on its edge: the zone is the strip alone and there is no margin.
+        LayoutInput att = in;
+        att.attached = true;
+        Layout a = DockLayout::compute(att);
+        QCOMPARE(a.exclusiveZone, a.stripCross);
+        QCOMPARE(a.reserved(), a.stripCross);
+        // Auto-hiding reserves nothing at all.
+        LayoutInput ah = in;
+        ah.autohide = true;
+        QCOMPARE(DockLayout::compute(ah).exclusiveZone, 0);
+    }
     void iconSizes() {
         QCOMPARE(DockLayout::iconFor(QStringLiteral("small")), 36);
         QCOMPARE(DockLayout::iconFor(QStringLiteral("medium")), 48);
@@ -40,12 +60,12 @@ private slots:
         QTest::addColumn<QString>("size");
         QTest::addColumn<bool>("attached");
         QTest::addColumn<bool>("autohide");
-        QTest::addColumn<int>("zone");   // what is reserved in total: the exclusive zone plus the layer margin
-        // strip thickness is icon + 22; a floating dock also keeps its 8 px gap clear
+        QTest::addColumn<int>("zone");   // what is reserved in total: the exclusive zone plus both layer margins (the gap clears on each side of the dock)
+        // strip thickness is icon + 22; a floating dock keeps its 8 px gap clear above AND below (or beside) it
         for (const QString &p : {QStringLiteral("bottom"), QStringLiteral("left"), QStringLiteral("right")}) {
-            QTest::newRow(qPrintable(p + "-small-floating")) << p << "small" << false << false << 58 + 8;
-            QTest::newRow(qPrintable(p + "-medium-floating")) << p << "medium" << false << false << 70 + 8;
-            QTest::newRow(qPrintable(p + "-large-floating")) << p << "large" << false << false << 86 + 8;
+            QTest::newRow(qPrintable(p + "-small-floating")) << p << "small" << false << false << 58 + 8 + 8;
+            QTest::newRow(qPrintable(p + "-medium-floating")) << p << "medium" << false << false << 70 + 8 + 8;
+            QTest::newRow(qPrintable(p + "-large-floating")) << p << "large" << false << false << 86 + 8 + 8;
             QTest::newRow(qPrintable(p + "-medium-attached")) << p << "medium" << true << false << 70;
             QTest::newRow(qPrintable(p + "-medium-autohide")) << p << "medium" << false << true << 0;
         }
@@ -56,7 +76,7 @@ private slots:
         in.position = pos; in.size = size; in.attached = attached; in.autohide = autohide; in.items = 8;
         const Layout l = DockLayout::compute(in);
         QCOMPARE(l.reserved(), zone);
-        QCOMPARE(l.exclusiveZone, autohide ? 0 : l.stripCross);   // the compositor adds the margin itself
+        QCOMPARE(l.exclusiveZone, autohide ? 0 : l.stripCross + (attached ? 0 : 8));   // the zone carries the gap; the compositor adds the anchored margin on top
         QCOMPARE(l.margin, attached ? 0 : 8);
         QCOMPARE(l.anchorBottom, pos == QLatin1String("bottom"));
         QCOMPARE(l.anchorLeft, pos == QLatin1String("left"));
@@ -67,10 +87,10 @@ private slots:
         LayoutInput in;
         in.items = 8;
         const Layout l = DockLayout::compute(in);
-        QCOMPARE(l.reserved(), 78);                          // logical: does not depend on the output scale
-        QCOMPARE(l.physicalExclusive(1.0), 78);
-        QCOMPARE(l.physicalExclusive(2.0), 156);
-        QCOMPARE(l.physicalExclusive(1.25), 98);             // 97.5 rounds up: never reserve too little
+        QCOMPARE(l.reserved(), 86);                          // 70 strip + 8 gap on each side; logical: does not depend on the output scale
+        QCOMPARE(l.physicalExclusive(1.0), 86);
+        QCOMPARE(l.physicalExclusive(2.0), 172);
+        QCOMPARE(l.physicalExclusive(1.25), 108);            // 107.5 rounds up: never reserve too little
         QCOMPARE(l.physical(1.5).width(), int(std::ceil(l.surface.width() * 1.5)));
     }
     void surfaceIsExactlyTheStrip() {

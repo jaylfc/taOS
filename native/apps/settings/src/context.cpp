@@ -14,6 +14,7 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
     : QObject(parent), m_catalog(), m_nav(&m_catalog), m_style(&m_theme),
       m_dock(o.dockPath.isEmpty() ? DockSettings::defaultPath() : o.dockPath, o.watch),
       m_desktop(o.desktopPath.isEmpty() ? DesktopSettings::defaultPath() : o.desktopPath, o.watch),
+      m_power(o.powerPath.isEmpty() ? PowerSettings::defaultPath() : o.powerPath, o.watch, o.supplyRoot, o.lockCommand),
       m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_dbus(o.useDbus)
 {
     // Catalog: the first-party sections and settings.
@@ -25,6 +26,7 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
             m_catalog.addSetting(s);
     }
     m_nav.navigate(m_catalog.sectionList().first().id);
+    connect(&m_nav, &Navigator::subjectRequested, &m_gpu, &GpuPage::selectToken);
 
     m_themes = std::make_unique<ThemeManager>(&m_theme, o.theme);
     QString err;

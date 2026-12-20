@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The Projects engine against the fake controller (REST and the project event stream through the Rust client).
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QTemporaryDir>
+
+#include "apphost.h"
+#include "boardcache.h"
+#include "boardengine.h"
+
+using namespace Qt::StringLiterals;
+using namespace Taos::ProjectsApp;
+
+namespace {
+QByteArray httpRaw(quint16 port, const char *method, const QByteArray &path, const QByteArray &body)
+{
+    QTcpSocket s;
+    s.connectToHost(u"127.0.0.1"_s, port);
+    if (!s.waitForConnected(3000))
+        return {};
+    s.write(QByteArray(method) + " " + path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: "
+            + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+    s.waitForBytesWritten(3000);
+    QByteArray all;
+    while (s.waitForReadyRead(3000))
+        all += s.readAll();
+    all += s.readAll();
+    return all.mid(all.indexOf("\r\n\r\n") + 4);
+}
+} // namespace
+
+class TstProjectsEngine : public QObject
+{
+    Q_OBJECT
+    FakeHost *m_fake = nullptr;
+    quint16 m_port = 0;
+    AppHost *m_host = nullptr;
+    QTemporaryDir m_cache;
+
+    QJsonObject control(const QJsonObject &o)
+    {
+        return QJsonDocument::fromJson(httpRaw(m_port, "POST", "/__fake/projects", QJsonDocument(o).toJson(QJsonDocument::Compact))).object();
+    }
+    QJsonArray reqs() { return QJsonDocument::fromJson(httpRaw(m_port, "GET", "/__fake/projects", {})).object().value(u"reqs"_s).toArray(); }
+    int countReqs(const QString &method, const QString &pathEnd)
+    {
+        int n = 0;
+        for (const QJsonValue &v : reqs()) {
+            const QJsonObject o = v.toObject();
+            if (o.value(u"method"_s).toString() == method && o.value(u"path"_s).toString().endsWith(pathEnd))
+                ++n;
+        }
+        return n;
+    }
+    int streamTotal() { return QJsonDocument::fromJson(httpRaw(m_port, "GET", "/__fake/projects", {})).object().value(u"stream_total"_s).toInt(); }
+    bool loaded(BoardEngine &e) { return e.state() == u"ready"_s && !e.loading() && e.readyCount() > 0 && e.live(); }
+    QString firstId(CardModel *m) { return m->idAt(0); }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        qputenv("TAOS_PROJECTS_CACHE", m_cache.path().toUtf8());
+        m_fake = new FakeHost;
+        QVERIFY2(m_fake->ok(), "fake projects controller did not start");
+        m_port = m_fake->url().port();
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.projects"_s);
+        QVERIFY(m_host->waitSignedIn());
+    }
+    void cleanupTestCase()
+    {
+        delete m_host;
+        delete m_fake;
+    }
+    void init()
+    {
+        control({{u"seed"_s, true}, {u"unreachable"_s, false}, {u"delay_ms"_s, 0}, {u"forbid"_s, QJsonArray()}});
+        BoardCache::clear();
+    }
+
+    void initial_load_counts_order_and_budget()
+    {
+        BoardEngine e;
+        QElapsedTimer t;
+        t.start();
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.state() == u"ready"_s && e.totalCount() == 2822; }));
+        QVERIFY2(t.elapsed() < 3000, qPrintable(u"first usable board took %1 ms"_s.arg(t.elapsed())));
+        QCOMPARE(e.selectedProjectId(), u"prj-taos"_s); // the first project opens
+        QCOMPARE(e.readyCount(), 257);
+        QCOMPARE(e.progressCount(), 5);
+        QCOMPARE(e.doneCount(), 2518);   // the true total, not the loaded window
+        QCOMPARE(e.doneShown(), 50);     // Done shows the newest 50
+        QCOMPARE(e.trayCount(), 42);
+        QCOMPARE(e.quarantinedCount(), 42);
+        // Ready is ordered by priority then age
+        auto *r = e.readyModelPtr();
+        int last = 99;
+        for (int i = 0; i < r->count(); ++i) {
+            const int p = r->data(r->index(i), CardModel::PriorityRole).toInt();
+            QVERIFY(p <= last);
+            last = p;
+        }
+        e.loadMoreDone();
+        QCOMPARE(e.doneShown(), 100);
+        QVERIFY(e.currentUserId() == u"usr_1"_s || waitFor([&] { return e.currentUserId() == u"usr_1"_s; }));
+        // the sidebar counts of the other project come from the aggregate route
+        QVERIFY(waitFor([&] {
+            for (const auto &row : e.projectModel()->rows())
+                if (row.id == u"prj-site"_s && row.ready == 6 && row.progress == 2) return true;
+            return false;
+        }));
+    }
+    void sse_taskClaimedMovesCard_withNoRefetch()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e); }));
+        QTest::qWait(300);
+        const int fetches = countReqs(u"GET"_s, u"/prj-taos/tasks"_s);
+        const QString id = firstId(e.readyModelPtr());
+        const int ready = e.readyCount(), prog = e.progressCount();
+        control({{u"act"_s, u"claim"_s}, {u"task_id"_s, id}, {u"actor"_s, u"newcomer-dev"_s}});
+        QVERIFY(waitFor([&] { return e.progressCount() == prog + 1 && e.readyCount() == ready - 1; }));
+        QCOMPARE(e.progressModelPtr()->indexOfId(id) >= 0, true);
+        QCOMPARE(e.cardInfo(id).value(u"holder"_s).toString(), u"newcomer-dev"_s);
+        QCOMPARE(countReqs(u"GET"_s, u"/prj-taos/tasks"_s), fetches); // the move came from the event alone
+        // a card created elsewhere appears, marked new
+        control({{u"act"_s, u"create"_s}, {u"title"_s, u"Fresh from elsewhere"_s}});
+        QVERIFY(waitFor([&] { return e.readyCount() == ready; }));
+        // a close elsewhere
+        const QString inprog = firstId(e.progressModelPtr());
+        control({{u"act"_s, u"close"_s}, {u"task_id"_s, inprog}, {u"actor"_s, u"hognek"_s}});
+        QVERIFY(waitFor([&] { return e.doneModelPtr()->indexOfId(inprog) == 0; })); // newest done is first
+    }
+    void stream_drop_then_reconnect_refetches_and_reports_changes()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e); }));
+        QTest::qWait(300);
+        const int fetches = countReqs(u"GET"_s, u"/prj-taos/tasks"_s);
+        const int streams = streamTotal();
+        const QString id = firstId(e.readyModelPtr());
+        control({{u"drop"_s, true}});
+        control({{u"act"_s, u"close"_s}, {u"task_id"_s, id}, {u"actor"_s, u"hognek"_s}, {u"silent"_s, true}}); // missed by the stream: no event
+        QVERIFY(waitFor([&] { return streamTotal() > streams && e.live(); }));
+        QVERIFY(waitFor([&] { return countReqs(u"GET"_s, u"/prj-taos/tasks"_s) > fetches; }));
+        QVERIFY(waitFor([&] { return e.doneModelPtr()->indexOfId(id) >= 0; }));
+        QVERIFY(e.changedAway() >= 1);
+        e.dismissChangedAway();
+        QCOMPARE(e.changedAway(), 0);
+    }
+    void optimistic_claim_moves_at_once_and_rolls_back_with_words()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); }));
+        const QString id = firstId(e.readyModelPtr());
+        QSignalSpy refused(&e, &BoardEngine::actionRefused);
+        control({{u"fail_next"_s, QJsonObject{{u"status"_s, 409}, {u"error"_s, u"already claimed"_s}, {u"path"_s, u"/claim"_s}}}});
+        e.claim(id);
+        // the tile moved at once, with a pending mark
+        QVERIFY(e.progressModelPtr()->indexOfId(id) >= 0);
+        QCOMPARE(e.cardInfo(id).value(u"pending"_s).toBool(), true);
+        QVERIFY(waitFor([&] { return refused.count() == 1; }));
+        QVERIFY(waitFor([&] { return e.readyModelPtr()->indexOfId(id) >= 0; }));      // put back
+        QVERIFY(e.progressModelPtr()->indexOfId(id) < 0);
+        QVERIFY(e.cardInfo(id).value(u"error"_s).toString().contains(u"already"_s, Qt::CaseInsensitive));
+        QCOMPARE(e.cardInfo(id).value(u"pending"_s).toBool(), false);
+        // and a real claim sticks, as the person
+        const QString id2 = firstId(e.readyModelPtr());
+        e.claim(id2);
+        QVERIFY(waitFor([&] { return e.cardInfo(id2).value(u"holder"_s).toString() == u"usr_1"_s && !e.cardInfo(id2).value(u"pending"_s).toBool(); }));
+        QVERIFY(waitFor([&] { return e.progressModelPtr()->indexOfId(id2) >= 0; }));
+    }
+    void moves_close_reopen_and_unquarantine_call_the_right_routes()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); }));
+        const QString done = firstId(e.doneModelPtr());
+        e.moveCard(done, u"ready"_s); // reopen: allowed (the web board blocks it)
+        QVERIFY(waitFor([&] { return e.readyModelPtr()->indexOfId(done) >= 0 && !e.cardInfo(done).value(u"pending"_s).toBool(); }));
+        QVERIFY(countReqs(u"POST"_s, u"/reopen"_s) >= 1);
+        e.close(done);
+        QVERIFY(waitFor([&] { return e.doneModelPtr()->indexOfId(done) == 0 && !e.cardInfo(done).value(u"pending"_s).toBool(); }));
+        const QString q = firstId(e.trayModelPtr());
+        e.moveCard(q, u"ready"_s);
+        QVERIFY(waitFor([&] { return e.readyModelPtr()->indexOfId(q) >= 0 && !e.cardInfo(q).value(u"pending"_s).toBool(); }));
+        QVERIFY(countReqs(u"POST"_s, u"/unquarantine"_s) >= 1);
+        // a refused move: quarantined cards do not go straight to In progress
+        const QString q2 = firstId(e.trayModelPtr());
+        e.moveCard(q2, u"inprogress"_s);
+        QVERIFY(e.cardInfo(q2).value(u"error"_s).toString().contains(u"quarantine"_s));
+        QCOMPARE(countReqs(u"POST"_s, u"/claim"_s), 0);
+    }
+    void create_update_comment_and_detail()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); }));
+        QSignalSpy created(&e, &BoardEngine::cardCreated);
+        e.createCard(u"A brand new card"_s, u"With a body"_s, {u"ui"_s}, 2);
+        QVERIFY(waitFor([&] { return created.count() == 1; }));
+        const QString id = created.first().first().toString();
+        QCOMPARE(e.cardInfo(id).value(u"title"_s).toString(), u"A brand new card"_s);
+        QVERIFY(e.readyModelPtr()->indexOfId(id) >= 0);
+        e.updateCard(id, {{u"title"_s, u"Renamed"_s}, {u"priority"_s, 3}});
+        QCOMPARE(e.cardInfo(id).value(u"title"_s).toString(), u"Renamed"_s); // at once
+        QVERIFY(waitFor([&] { return countReqs(u"PATCH"_s, id) >= 1; }));
+        // an empty title is refused in the controller's words and nothing changes
+        e.updateCard(id, {{u"title"_s, u""_s}});
+        QVERIFY(waitFor([&] { return !e.actionError().isEmpty(); }));
+        QCOMPARE(e.cardInfo(id).value(u"title"_s).toString(), u"Renamed"_s);
+        e.clearActionError();
+        // the seeded card with comments and a checklist
+        const QString seeded = [&] {
+            const QJsonObject st = QJsonDocument::fromJson(httpRaw(m_port, "GET", "/__fake/projects", {})).object();
+            Q_UNUSED(st)
+            for (int i = 0; i < e.readyModelPtr()->count(); ++i)
+                if (e.readyModelPtr()->data(e.readyModelPtr()->index(i), CardModel::CommentsRole).toInt() >= 0)
+                    return e.readyModelPtr()->idAt(i);
+            return QString();
+        }();
+        Q_UNUSED(seeded)
+        e.selectCard(id);
+        e.addComment(u"First thoughts"_s);
+        QVERIFY(waitFor([&] { return e.comments().size() == 1; }));
+        QCOMPARE(e.comments().first().toMap().value(u"body"_s).toString(), u"First thoughts"_s);
+        QCOMPARE(e.comments().first().toMap().value(u"mine"_s).toBool(), true);
+        e.addChecklistItem(u"Write the test"_s);
+        QVERIFY(waitFor([&] { return e.checklist().size() == 1; }));
+        QVERIFY(waitFor([&] { return !e.activity().isEmpty(); }));
+        // a comment from another actor arrives through the stream
+        control({{u"act"_s, u"comment"_s}, {u"task_id"_s, id}, {u"actor"_s, u"taos-dev"_s}, {u"body"_s, u"Looks right"_s}});
+        QVERIFY(waitFor([&] { return e.comments().size() == 2; }));
+    }
+    void edited_elsewhere_is_reported_while_editing()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e); }));
+        const QString id = firstId(e.readyModelPtr());
+        e.selectCard(id);
+        e.setEditingCardId(id);
+        QSignalSpy sp(&e, &BoardEngine::editedElsewhere);
+        control({{u"act"_s, u"update"_s}, {u"task_id"_s, id}, {u"actor"_s, u"taos-dev"_s}, {u"patch"_s, QJsonObject{{u"title"_s, u"Theirs"_s}}}});
+        QVERIFY(waitFor([&] { return sp.count() == 1; }));
+        QCOMPARE(sp.first().at(1).toString(), u"Theirs"_s);
+    }
+    void filters_search_and_clear()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e); }));
+        const int all = e.readyCount();
+        e.toggleLabel(u"ui"_s);
+        QVERIFY(e.readyCount() < all && e.readyCount() > 0);
+        QCOMPARE(e.activeFilterCount(), 1);
+        e.clearFilters();
+        QCOMPARE(e.readyCount(), all);
+        e.setSearch(u"zzz-nothing-matches"_s);
+        QVERIFY(waitFor([&] { return e.readyCount() == 0 && e.progressCount() == 0; }));
+        e.clearFilters();
+        QVERIFY(waitFor([&] { return e.readyCount() == all; }));
+        // lanes by assignee: the three columns inside each lane
+        e.setViewMode(u"lanes"_s);
+        e.setGroupBy(u"assignee"_s);
+        QVERIFY(e.laneModel()->count() > 1);
+        e.setViewMode(u"kanban"_s);
+        QCOMPARE(e.laneModel()->count(), 0);
+    }
+    void my_work_forbidden_and_empty_project()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); }));
+        e.selectProject(u"__mine__"_s);
+        QVERIFY(waitFor([&] { return e.myWork() && e.state() == u"ready"_s && e.totalCount() == 5; })); // 4 assigned + 1 held, across projects
+        e.selectProject(u"prj-empty"_s);
+        QVERIFY(waitFor([&] { return e.state() == u"empty"_s; }));
+        QVERIFY(e.actionsEnabled());
+        e.selectProject(u"prj-locked"_s);
+        QVERIFY(waitFor([&] { return e.state() == u"forbidden"_s; }));
+        QVERIFY(e.errorText().contains(u"not a member"_s));
+    }
+    void unreachable_showsCacheReadOnly()
+    {
+        {
+            BoardEngine warm; // the first run writes the cache
+            warm.setRunning(true);
+            QVERIFY(waitFor([&] { return loaded(warm); }));
+            QVERIFY(waitFor([&] { return QDir(BoardCache::directory()).entryList({u"*.json"_s}).size() >= 1; }));
+        }
+        const QFileInfo fi(BoardCache::directory() + u"/prj-taos.json"_s);
+        QVERIFY(fi.exists());
+        QCOMPARE(int(fi.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther | QFileDevice::WriteOther)), 0);
+        control({{u"unreachable"_s, true}});
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.stale() && e.readyCount() == 257; }, 20000));
+        QCOMPARE(e.state(), u"ready"_s);
+        QVERIFY(!e.staleSince().isEmpty());
+        QVERIFY(!e.actionsEnabled());
+        const QString id = firstId(e.readyModelPtr());
+        e.claim(id);                                       // refused, with the reason
+        QVERIFY(!e.actionError().isEmpty());
+        QVERIFY(e.readyModelPtr()->indexOfId(id) >= 0);
+        QCOMPARE(e.cardInfo(id).value(u"body"_s).toString().isNull(), false); // bodies stay readable
+        e.setSearch(u"Wire"_s);                            // search works over the cache
+        QVERIFY(waitFor([&] { return e.readyCount() < 257; }));
+        e.clearFilters();
+        control({{u"unreachable"_s, false}});
+        QVERIFY(waitFor([&] { return !e.stale() && e.live(); }, 40000));
+        QVERIFY(e.actionsEnabled());
+    }
+    void unreachable_without_cache_shows_the_state_card()
+    {
+        control({{u"unreachable"_s, true}});
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.state() == u"unreachable"_s || e.state() == u"noprojects"_s; }, 20000));
+        control({{u"unreachable"_s, false}});
+    }
+
+    void switching_project_in_flight_never_lands_cards_on_the_new_board()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); }));
+        const QString id = firstId(e.readyModelPtr());
+        control({{u"delay_ms"_s, 1200}});
+        e.claim(id);
+        e.createCard(u"Made on the old board"_s);
+        QTest::qWait(150); // both requests are at the controller, held back
+        control({{u"delay_ms"_s, 0}});
+        e.selectProject(u"prj-site"_s);
+        QVERIFY(waitFor([&] { return e.state() == u"ready"_s && e.selectedProjectId() == u"prj-site"_s && e.totalCount() == 17; }));
+        QTest::qWait(2000); // the replies of the old project arrive now
+        QCOMPARE(e.totalCount(), 17);
+        QVERIFY(e.cardInfo(id).isEmpty());
+    }
+    void multistep_move_failure_rolls_back_to_the_confirmed_state()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); }));
+        const QString done = firstId(e.doneModelPtr());
+        QString statusAtRefusal;
+        connect(&e, &BoardEngine::actionRefused, this, [&](const QString &id, const QString &) { statusAtRefusal = e.cardInfo(id).value(u"status"_s).toString(); });
+        control({{u"fail_next"_s, QJsonObject{{u"status"_s, 409}, {u"error"_s, u"already claimed"_s}, {u"path"_s, u"/claim"_s}}}});
+        e.moveCard(done, u"inprogress"_s); // reopen works, claim is refused
+        QVERIFY(waitFor([&] { return !statusAtRefusal.isEmpty(); }));
+        QCOMPARE(statusAtRefusal, u"open"_s); // the reopen is on the controller: not shown as Done again
+    }
+    void an_edit_is_refused_while_a_move_of_the_same_card_is_pending()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); }));
+        const QString id = firstId(e.readyModelPtr());
+        const QString title = e.cardInfo(id).value(u"title"_s).toString();
+        control({{u"delay_ms"_s, 400}});
+        e.claim(id);
+        e.updateCard(id, {{u"title"_s, u"Raced"_s}});
+        QVERIFY(!e.actionError().isEmpty());
+        QCOMPARE(e.cardInfo(id).value(u"title"_s).toString(), title);
+        control({{u"delay_ms"_s, 0}});
+        QVERIFY(waitFor([&] { return !e.cardInfo(id).value(u"pending"_s).toBool(); }));
+        QCOMPARE(countReqs(u"PATCH"_s, id), 0);
+    }
+    void switching_cards_ends_editing_and_says_so()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e); }));
+        const QString a = firstId(e.readyModelPtr()), b = e.readyModelPtr()->idAt(1);
+        e.selectCard(a);
+        e.setEditingCardId(a);
+        QSignalSpy sp(&e, &BoardEngine::editingChanged);
+        e.selectCard(b);
+        QVERIFY(e.editingCardId().isEmpty());
+        QVERIFY(sp.count() >= 1);
+    }
+    void edited_elsewhere_is_reported_after_a_reconnect_and_after_an_empty_patch()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e); }));
+        QTest::qWait(300);
+        const QString id = firstId(e.readyModelPtr());
+        e.selectCard(id);
+        e.setEditingCardId(id);
+        QSignalSpy sp(&e, &BoardEngine::editedElsewhere);
+        const int streams = streamTotal();
+        control({{u"drop"_s, true}});
+        control({{u"act"_s, u"update"_s}, {u"task_id"_s, id}, {u"actor"_s, u"taos-dev"_s}, {u"silent"_s, true},
+                 {u"patch"_s, QJsonObject{{u"title"_s, u"Changed while away"_s}}}});
+        QVERIFY(waitFor([&] { return streamTotal() > streams && sp.count() >= 1; }));
+        QCOMPARE(sp.last().at(1).toString(), u"Changed while away"_s);
+        sp.clear();
+        control({{u"act"_s, u"update"_s}, {u"task_id"_s, id}, {u"actor"_s, u"taos-dev"_s}, {u"silent"_s, true},
+                 {u"patch"_s, QJsonObject{{u"body"_s, u"New body"_s}}}});
+        control({{u"event"_s, QJsonObject{{u"kind"_s, u"task.updated"_s}, {u"payload"_s, QJsonObject{{u"id"_s, id}}}}}}); // no patch: refetch
+        QVERIFY(waitFor([&] {
+            for (const QList<QVariant> &a : sp)
+                if (a.at(2).toString() == u"New body"_s) return true;
+            return false;
+        }));
+    }
+    void cached_board_is_read_only_until_the_first_live_fetch_lands()
+    {
+        {
+            BoardEngine warm;
+            warm.setRunning(true);
+            QVERIFY(waitFor([&] { return loaded(warm); }));
+            QVERIFY(waitFor([&] { return QFileInfo::exists(BoardCache::directory() + u"/_last.json"_s); }));
+        }
+        control({{u"delay_ms"_s, 1500}});
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.readyCount() == 257; }));
+        QVERIFY(e.loading());
+        QVERIFY(!e.actionsEnabled()); // cached cards are readable, not yet actionable
+        control({{u"delay_ms"_s, 0}});
+        QVERIFY(waitFor([&] { return !e.loading() && e.actionsEnabled(); }, 15000));
+    }
+    void zz_signed_out_discards_the_cache_and_never_shows_a_form()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e); }));
+        QVERIFY(waitFor([&] { return QDir(BoardCache::directory()).entryList({u"*.json"_s}).size() >= 1; }));
+        m_fake->config({{u"expire"_s, true}}); // the session is gone: the next call is a 401
+        e.refresh();
+        QVERIFY(waitFor([&] { return e.state() == u"signedout"_s; }));
+        QCOMPARE(QDir(BoardCache::directory()).entryList({u"*.json"_s}).size(), 0);
+        QCOMPARE(e.totalCount(), 0);
+    }
+};
+
+QTEST_MAIN(TstProjectsEngine)
+#include "tst_projects_engine.moc"

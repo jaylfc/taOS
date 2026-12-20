@@ -40,7 +40,7 @@ QtObject {
     // A card that sits on the window: translucent surface so the backdrop shows through.
     readonly property color card: TaosStyle.surface
     readonly property color cardUnread: TaosStyle.raised
-    readonly property color field: Qt.rgba(text.r, text.g, text.b, 0.06)
+    readonly property color field: dark ? "#14161B" : Qt.rgba(text.r, text.g, text.b, 0.06)
     readonly property color accentText: TaosStyle.accentText
     readonly property color scrim: TaosStyle.scrim
 
@@ -64,7 +64,7 @@ QtObject {
     // type scale (px)
     readonly property int caption: 11
     readonly property int small: 12
-    readonly property int body: 13
+    readonly property int body: 14
     readonly property int bodyMedium: 14
     readonly property int bodyLarge: 15
     readonly property int title: 15
@@ -84,11 +84,15 @@ QtObject {
     readonly property int pad: 16
     readonly property int radiusCard: 14
     readonly property int radiusControl: 8
+    readonly property int radius8: 8
+    readonly property int radius10: 10
+    readonly property int radius12: 12
 
     // motion: zero when the user asked for reduced motion
     readonly property bool reduceMotion: TaosStyle.reduceMotion
     readonly property int fast: reduceMotion ? 0 : 120
     readonly property int base: reduceMotion ? 0 : 200
     readonly property int slow: reduceMotion ? 0 : 320
+    readonly property int pulse: reduceMotion ? 0 : 1100
     readonly property int ease: Easing.OutCubic
 }

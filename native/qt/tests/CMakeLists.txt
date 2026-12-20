@@ -11,7 +11,7 @@ function(taos_qt_test name)
   set_tests_properties(${name} PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endfunction()
 
-foreach(t tst_client tst_stream tst_session tst_jsonmodel tst_livequery tst_app tst_real)
+foreach(t tst_client tst_stream tst_session tst_jsonmodel tst_livequery tst_app tst_shellenv tst_real)
   taos_qt_test(${t})
 endforeach()
 
@@ -48,4 +48,17 @@ if(Qt6Quick_FOUND AND Qt6QuickControls2_FOUND AND TARGET taos_common)
            COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE:taos-render-titlebar> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/titlebar-shots
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_titlebar.cmake)
   set_tests_properties(titlebar-renders PROPERTIES TIMEOUT 120)
+
+  # phone chrome: TAOS_PHONE_CHROME=1 turns a TaosWindow's title bar off (runQmlApp applies it)
+  add_executable(tst_phonechrome tst_phonechrome.cpp)
+  target_link_libraries(tst_phonechrome PRIVATE taosqt taos_common Qt6::Quick Qt6::Qml Qt6::Test)
+  set_target_properties(tst_phonechrome PROPERTIES AUTOMOC ON)
+  add_test(NAME tst_phonechrome COMMAND tst_phonechrome)
+  set_tests_properties(tst_phonechrome PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+# ---- no app entry point may keep the shell's layer-shell integration ----------
+add_test(NAME apps-drop-shell-env
+         COMMAND ${CMAKE_COMMAND}
+                 "-DFILES=${CMAKE_CURRENT_SOURCE_DIR}/../taosqt/qmlapp.cpp;${CMAKE_CURRENT_SOURCE_DIR}/../../apps/settings/src/main.cpp"
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_apps_drop_shell_env.cmake)

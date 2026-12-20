@@ -1,0 +1,22 @@
+Package: taos-desktop-session
+Version: 0.2.0
+Architecture: all
+Maintainer: jaylfc <jaylfc25@gmail.com>
+Priority: optional
+Section: x11
+Depends: greetd, gtkgreet, cage, xwayland, kwin-wayland, kwin-common, kwin-data, kwin-style-breeze, kwin-addons, libkscreen-bin, libkf6service-bin, xdg-desktop-portal-kde, kde-spectacle, milou, qt6-wayland, layer-shell-qt, dbus-bin, python3, taos-wallpapers, taos-gpu
+Description: taOS graphical login screen and the taOS desktop session on KWin
+ A greetd login screen on VT 7 (the native taOS greeter in a cage kiosk when it is
+ installed, gtkgreet in cage until then) and the taOS session it starts: KWin with
+ the taOS window bridge, title bar, lock screen and defaults, installed under
+ /opt/taos/kwin, then the taOS shell. There is no other desktop and no fallback
+ session. The package depends on no terminal and no other compositor, so removing
+ one of those can never take the session package, and the login, with it. Both the
+ greeter and the session are limited to the display GPU chosen by taos-gpu
+ (/dev/dri/taos-display), so a compute-only NVIDIA card never drives the screen.
+ Installing or upgrading the package does not start greetd, does not switch the
+ default target and never touches the greetd drop-in: the taOS login config only
+ becomes active with 'taos-desktop enable' and is turned off with
+ 'taos-desktop disable' (run that before removing this package). The text consoles
+ on VT 1 to 6 are never touched. The compiled wallpaper layer is built separately
+ (native/kwin/swaybg/build.sh) and is not part of this package.

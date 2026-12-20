@@ -170,7 +170,7 @@ class LXCInstaller(AppInstaller):
                     "bash", "-c",
                     "apt-get update -qq && "
                     "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
-                    "--no-install-recommends git sqlite3 wget ca-certificates && "
+                    "--no-install-recommends git sqlite3 wget ca-certificates ncurses-term && "
                     "useradd --system --create-home --shell /bin/bash git",
                 ],
                 timeout=300,

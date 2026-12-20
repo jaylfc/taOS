@@ -129,6 +129,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation")});
     sec(u"display", tr("Displays"), u"display", u"DisplayPage.qml",
         {tr("screen"), tr("monitor"), tr("resolution"), tr("refresh"), tr("scale"), tr("size")});
+    sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
+        {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
     sec(u"dock", tr("Dock"), u"dock", u"DockPage.qml", {tr("launcher"), tr("taskbar"), tr("icons")});
     sec(u"desktop", tr("Desktop and windows"), u"desktop", u"DesktopPage.qml",
         {tr("tiling"), tr("windows"), tr("workspace"), tr("keyboard"), tr("shortcuts"), tr("keys")});
@@ -136,8 +138,12 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("audio"), tr("volume"), tr("speaker"), tr("microphone"), tr("headphones"), tr("mute")});
     sec(u"network", tr("Network and Bluetooth"), u"network", u"NetworkPage.qml",
         {tr("wifi"), tr("wi-fi"), tr("internet"), tr("wireless"), tr("bluetooth"), tr("ethernet")});
+    sec(u"controller", tr("Controller"), u"controller", u"ControllerPage.qml",
+        {tr("main controller"), tr("server"), tr("switch"), tr("sign in"), tr("address"), tr("pi")});
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
+    sec(u"gpu", tr("Graphics & memory"), u"gpu", u"GpuPage.qml",
+        {tr("gpu"), tr("graphics card"), tr("vram"), tr("ram"), tr("memory limit"), tr("engine"), tr("model"), tr("app group"), tr("placement")});
     sec(u"about", tr("About"), u"about", u"AboutPage.qml",
         {tr("version"), tr("device"), tr("name"), tr("storage"), tr("memory"), tr("processor"), tr("hardware")});
 
@@ -160,6 +166,19 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("hz"), tr("hertz"), tr("fps"), tr("smooth")});
     set(u"display.recommended", u"display", tr("Use recommended settings"), tr("The screen's own resolution and a comfortable size."),
         {tr("native"), tr("reset"), tr("default")});
+    set(u"lock.displayOff", u"lock", tr("Turn display off after"), tr("How long without use before the screen turns off."),
+        {tr("screen"), tr("monitor"), tr("blank"), tr("timeout"), tr("idle")});
+    set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the display turns off a password is needed again."),
+        {tr("lock"), tr("unlock"), tr("sign in"), tr("secure")});
+    set(u"lock.lockNow", u"lock", tr("Lock now"), tr("Lock the screen right away."), {tr("lock screen"), tr("secure")});
+    set(u"lock.sleep", u"lock", tr("Sleep the computer after"), tr("How long without use before the computer goes to sleep."),
+        {tr("suspend"), tr("power"), tr("hibernate"), tr("battery"), tr("adapter")});
+    set(u"lock.sleepBattery", u"lock", tr("Sleep on battery after"), tr("Used while the computer runs on its battery."),
+        {tr("suspend"), tr("power"), tr("battery")});
+    set(u"lock.keepOnMedia", u"lock", tr("Keep display on while media plays"), tr("A playing video or a call stops the screen from turning off."),
+        {tr("video"), tr("inhibit"), tr("movie"), tr("stream"), tr("presentation")});
+    set(u"lock.dim", u"lock", tr("Dim before turning off"), tr("The screen gets darker for a moment before it turns off."),
+        {tr("brightness"), tr("dimming")});
     set(u"dock.position", u"dock", tr("Position on screen"), tr("Bottom, left or right edge."), {tr("edge"), tr("side"), tr("bottom")});
     set(u"dock.attached", u"dock", tr("Attached to the edge"), tr("Off: the dock floats a little away from the edge."), {tr("floating"), tr("margin")});
     set(u"dock.autohide", u"dock", tr("Hide automatically"), tr("The dock slides away until you move to the edge."), {tr("auto-hide"), tr("autohide"), tr("hidden")});
@@ -178,12 +197,21 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});
+    set(u"controller.current", u"controller", tr("Main controller"), tr("The controller this device is signed in to."), {tr("address"), tr("server"), tr("signed in")});
+    set(u"controller.switch", u"controller", tr("Switch controller"), tr("Sign in to another controller and move every app to it."), {tr("switch"), tr("sign in"), tr("address"), tr("move"), tr("pi")});
     set(u"apps.web", u"apps", tr("Web apps"), tr("Open, rename, clone, clear the data of or remove a web app."),
         {tr("youtube"), tr("website"), tr("clone"), tr("account"), tr("sign out"), tr("clear data")});
     set(u"apps.containers", u"apps", tr("Container apps"), tr("Apps installed on the controller."), {tr("docker"), tr("service"), tr("remove")});
     set(u"apps.native", u"apps", tr("taOS apps"), tr("The apps that come with taOS."), {tr("open"), tr("launch")});
     set(u"apps.plugins", u"apps", tr("Plugins"), tr("Switch off or remove the plugins you installed."), {tr("plugin"), tr("extension"), tr("add-on"), tr("airpods")});
+    set(u"gpu.cards", u"gpu", tr("Graphics cards"), tr("The cards taOS can use, with how much memory each has in use."),
+        {tr("gpu"), tr("vram"), tr("nvidia"), tr("amd"), tr("intel")});
+    set(u"gpu.runsOn", u"gpu", tr("Runs on"), tr("Limit an app, engine or model to certain graphics cards."),
+        {tr("gpu"), tr("card"), tr("placement"), tr("pin")});
+    set(u"gpu.memory", u"gpu", tr("Memory limit"), tr("Cap how much memory a model or an app's app group may use."),
+        {tr("ram"), tr("limit"), tr("cap"), tr("vram budget")});
     set(u"about.device", u"about", tr("Device name"), tr("The name this device has on your network."), {tr("hostname")});
+    set(u"about.controller", u"about", tr("Controller"), tr("The controller this device's apps are signed in to."), {tr("server"), tr("address"), tr("signed in")});
     set(u"about.version", u"about", tr("taOS version"), tr("The version of taOS that is running."), {tr("update"), tr("release")});
     set(u"about.hardware", u"about", tr("Hardware"), tr("Processor, memory and storage."), {tr("cpu"), tr("ram"), tr("disk"), tr("gpu")});
     set(u"about.activity", u"about", tr("Activity"), tr("Open live system activity."), {tr("monitor"), tr("usage"), tr("load")});

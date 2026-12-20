@@ -17,7 +17,10 @@ Item {
     required property bool pinned
     required property string accessibleText
     required property string tooltip
+    required property string tooltipDetail   // the tip's second line: where the app runs ("" for none)
     required property int minimisedCount
+    required property string location
+    required property bool showLocationMark   // the model says the corner mark disambiguates this item
     property Item host
     property Item flowItem
 
@@ -28,6 +31,19 @@ Item {
     readonly property bool isSep: kind === "separator"
     readonly property bool isMin: kind === "minimised"
     readonly property bool isApps: kind === "apps"        // the leading cell that opens the app menu (not a dock item; index -2)
+
+    // The corner mark's letter for an item's location kind: H host, G app group, C container,
+    // V vm, R remote, W web. Empty for a host item or when there is no location.
+    readonly property string locationLetter: {
+        if (location === "" || location === "unknown") return ""
+        if (location.startsWith("app-group:")) return "G"
+        if (location.startsWith("container:")) return "C"
+        if (location.startsWith("vm:")) return "V"
+        if (location.startsWith("remote:")) return "R"
+        if (location.startsWith("web")) return "W"
+        return "H"
+    }
+    readonly property bool showLocation: !isSep && !isMin && !isApps && locationLetter !== "" && showLocationMark
     width: Dock.vertical ? flowItem.width : (isSep ? (cells ? 10 : Dock.separatorWidth) : (cells ? cellW + 6 : Dock.cell))
     height: Dock.vertical ? (isSep ? Dock.separatorWidth : Dock.cell) : flowItem.height
 
@@ -190,6 +206,25 @@ Item {
                 border.color: Theme.hairline
                 Rectangle { anchors.centerIn: parent; width: 8; height: 2; radius: 1; color: Theme.text }
             }
+            Rectangle {   // location corner mark: a small letter badge, bottom corner, when the app runs somewhere
+                visible: slot.showLocation
+                width: 16
+                height: 16
+                radius: 8
+                x: parent.width - 12
+                y: parent.height - 12
+                color: slot.locationLetter === "H" ? Theme.accentDim : Theme.accent
+                border.width: 1
+                border.color: Theme.ground
+                Text {
+                    anchors.centerIn: parent
+                    text: slot.locationLetter
+                    color: slot.locationLetter === "H" ? Theme.text : Theme.accentText
+                    font.family: slot.host.fontFamily
+                    font.pixelSize: 9
+                    font.weight: Font.DemiBold
+                }
+            }
         }
         Rectangle {   // cells: a small tick under a running app's cell
             visible: slot.cells && slot.running && !slot.isMin
@@ -249,7 +284,7 @@ Item {
         Timer {
             id: tipTimer
             interval: 450
-            onTriggered: { var c = slot.centre(); Dock.showTip(slot.tooltip, c.x, c.y) }
+            onTriggered: { var c = slot.centre(); Dock.showTip(slot.tooltip, c.x, c.y, slot.tooltipDetail) }
         }
     }
     property bool longPressed: false

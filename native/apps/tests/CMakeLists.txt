@@ -23,9 +23,16 @@ function(taos_apps_test name)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()
 
-foreach(t tst_apps_logic tst_apps_ui tst_apps_real)
+foreach(t tst_apps_logic tst_apps_ui tst_apps_real tst_scrollbar tst_taosbutton)
   taos_apps_test(${t})
 endforeach()
 
 add_executable(taos-apps-seed-session seed_session.cpp)
 target_link_libraries(taos-apps-seed-session PRIVATE taosqt)
+
+# install-apps.sh --runpath: an installed binary must not point into a build directory.
+add_test(NAME install-apps-runpath COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-install-runpath.sh ${CMAKE_CURRENT_SOURCE_DIR}/../install-apps.sh)
+add_test(NAME set-runpath COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-set-runpath.sh ${CMAKE_CURRENT_SOURCE_DIR}/../../set-runpath.cmake)
+add_test(NAME retire-interim-signin COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-retire-interim.sh ${CMAKE_CURRENT_SOURCE_DIR}/../../retire-interim-signin.sh)
+add_test(NAME installer-rollback COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-installer-rollback.sh ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+set_tests_properties(installer-rollback PROPERTIES TIMEOUT 240)

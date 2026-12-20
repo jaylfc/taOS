@@ -6,6 +6,19 @@ f	755	session/taos-kwin-seed	bin/taos-kwin-seed
 f	755	session/taos-kwin-display	bin/taos-kwin-display
 f	755	session/taos-display-wake	bin/taos-display-wake
 f	644	session/taos-kwin.desktop	taos-kwin.desktop
+f	755	power/taos-power	bin/taos-power
+f	644	power/taos_power/__init__.py	lib/taos_power/__init__.py
+f	644	power/taos_power/actions.py	lib/taos_power/actions.py
+f	644	power/taos_power/cli.py	lib/taos_power/cli.py
+f	644	power/taos_power/daemon.py	lib/taos_power/daemon.py
+f	644	power/taos_power/dbus_service.py	lib/taos_power/dbus_service.py
+f	644	power/taos_power/engine.py	lib/taos_power/engine.py
+f	644	power/taos_power/inhibit.py	lib/taos_power/inhibit.py
+f	644	power/taos_power/schedule.py	lib/taos_power/schedule.py
+f	644	power/taos_power/settings.py	lib/taos_power/settings.py
+f	644	power/taos_power/state.py	lib/taos_power/state.py
+f	644	power/taos_power/supply.py	lib/taos_power/supply.py
+f	644	power/taos_power/wlidle.py	lib/taos_power/wlidle.py
 f	755	bridge/taos-kwin-bridge	bin/taos-kwin-bridge
 f	755	bridge/swaymsg-shim	bin/swaymsg-shim
 f	644	bridge/bridge.js	share/kwin-scripts/bridge.js
@@ -13,6 +26,7 @@ f	755	wallpaper/taos-kwin-wallpaper	bin/taos-kwin-wallpaper
 f	644	profiles/desktop/kdeglobals	share/defaults/kdeglobals
 f	644	profiles/desktop/kglobalshortcutsrc	share/defaults/kglobalshortcutsrc
 f	644	profiles/desktop/kwinrc	share/defaults/kwinrc
+f	644	profiles/desktop/kscreenlockerrc	share/defaults/kscreenlockerrc
 f	644	profiles/desktop/kxkbrc	share/defaults/kxkbrc
 f	644	profiles/desktop/plasmarc	share/defaults/plasmarc
 f	644	profiles/desktop/shell.env	shell.env
@@ -37,3 +51,4 @@ l	-	session-bin/taos-kwin-bridge	../bin/taos-kwin-bridge
 l	-	session-bin/taos-kwin-session	../bin/taos-kwin-session
 l	-	session-bin/taos-kwin-wallpaper	../bin/taos-kwin-wallpaper
 l	-	session-bin/taos-window	../bin/taos-kwin-bridge
+l	-	session-bin/taos-power	../bin/taos-power

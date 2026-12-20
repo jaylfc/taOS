@@ -35,7 +35,7 @@ Item {
             SequentialAnimation on x {
                 running: root.indeterminate && root.visible && !Look.reduceMotion
                 loops: Animation.Infinite
-                NumberAnimation { from: -block.width; to: root.width; duration: 1100; easing.type: Easing.InOutSine }
+                NumberAnimation { from: -block.width; to: root.width; duration: Look.pulse; easing.type: Easing.InOutSine }
             }
         }
     }

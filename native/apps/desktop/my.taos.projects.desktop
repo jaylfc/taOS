@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Projects
+Comment=The live board of your team's work
+Exec=taos-projects %U
+Icon=my.taos.projects
+Terminal=false
+Categories=Office;ProjectManagement;
+StartupWMClass=my.taos.projects
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.projects

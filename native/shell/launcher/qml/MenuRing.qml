@@ -36,6 +36,7 @@ Item {
                 required property var model
                 readonly property int index: model.index
                 appId: model.appId; name: model.name; icon: model.icon; hasIcon: model.hasIcon; group: model.group
+                locationLabel: model.locationLabel; locationKind: model.locationKind
                 readonly property real ang: -Math.PI / 2 + index * 2 * Math.PI / Math.max(1, m.n)
                 width: Style.space(80); height: Style.space(80)
                 x: m.cx + m.radius * Math.cos(ang) - width / 2

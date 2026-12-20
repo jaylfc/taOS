@@ -147,3 +147,90 @@ def test_main_old_gateway_off_flag_still_serves_the_listener(monkeypatch):
     assert "uvicorn_run" not in served
     assert served["multi"]["gateway_port"] == 7838
     assert app.state.llm_gateway_agent_port == 7838
+
+
+# ---------------------------------------------------------------------------
+# Setup mode must win on the module-entrypoint (systemd) path too.
+#
+# The systemd unit (scripts/systemd/tinyagentos.service) runs
+# `python -m tinyagentos`, and install-server.sh injects TAOS_HOST=0.0.0.0
+# into its Environment block. A fresh install's first boot (lead msg 10052/
+# 10059) installs a drop-in that sets TAOS_SETUP_MODE=local BEFORE the unit
+# starts, so the controller must bind 127.0.0.1 only even though TAOS_HOST
+# says 0.0.0.0 - otherwise the fresh install is LAN-reachable during setup,
+# the exact hijack the setup mode exists to close.
+# ---------------------------------------------------------------------------
+
+
+def test_main_binds_loopback_in_setup_mode_despite_taos_host(monkeypatch):
+    """TAOS_SETUP_MODE=local collapses the bind to 127.0.0.1 even when
+    TAOS_HOST=0.0.0.0 (the value install-server.sh injects into the unit)."""
+    monkeypatch.setenv("TAOS_SETUP_MODE", "local")
+    monkeypatch.setenv("TAOS_HOST", "0.0.0.0")
+    monkeypatch.setenv("TAOS_PORT", "6969")
+    monkeypatch.setenv("TAOS_BROWSER_PROXY_PORT", "0")
+    monkeypatch.setenv("TAOS_LLM_GATEWAY_PORT", "0")
+    monkeypatch.setenv("TAOS_AGENT_CONTROLLER_PORT", "0")
+    from tinyagentos import __main__ as m
+
+    _disable_tls_device_listener(monkeypatch, m)
+
+    captured = {}
+
+    def fake_run(app, host, port, **kwargs):
+        captured["host"] = host
+        captured["port"] = port
+
+    with patch("uvicorn.run", side_effect=fake_run), \
+         patch.object(m, "create_app", return_value=object()):
+        m.main()
+
+    assert captured["host"] == "127.0.0.1", (
+        "setup mode (TAOS_SETUP_MODE=local) must bind 127.0.0.1 only, even "
+        "with TAOS_HOST=0.0.0.0 from the injected unit environment"
+    )
+
+
+def test_main_setup_mode_also_collapses_the_dual_port_bind(monkeypatch):
+    """The dual-port path must honour setup mode too: the main origin binds
+    127.0.0.1 while TAOS_SETUP_MODE=local (the proxy/gateway/agent listeners
+    are already loopback-only)."""
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("TAOS_SETUP_MODE", "local")
+    monkeypatch.setenv("TAOS_HOST", "0.0.0.0")
+    monkeypatch.setenv("TAOS_PORT", "6969")
+    monkeypatch.setenv("TAOS_BROWSER_PROXY_PORT", "6970")
+    monkeypatch.delenv("TAOS_LLM_GATEWAY_PORT", raising=False)
+    from tinyagentos import __main__ as m
+
+    served = {}
+    with patch.object(m, "_serve_dual_port", side_effect=lambda *a, **k: served.setdefault("multi", k)), \
+         patch.object(m, "create_app", return_value=SimpleNamespace(state=SimpleNamespace())):
+        m.main()
+
+    assert served["multi"]["host"] == "127.0.0.1", (
+        "the dual-port main bind must collapse to 127.0.0.1 in setup mode"
+    )
+
+
+def test_main_routes_module_bind_host_through_setup_mode():
+    """Source-structure pin: __main__.main() must route its bind host through
+    setup_mode.server_bind_host (the same helper app.main() uses), so the
+    systemd path cannot drift back to a direct TAOS_HOST bind."""
+    import ast
+    from pathlib import Path
+
+    src_path = Path(__file__).resolve().parent.parent / "tinyagentos" / "__main__.py"
+    source = src_path.read_text()
+    tree = ast.parse(source)
+    main_src = ""
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "main":
+            main_src = ast.get_source_segment(source, node) or ""
+    assert main_src, "main() not found in tinyagentos/__main__.py"
+    assert "server_bind_host" in main_src, (
+        "__main__.main() must route the bind host through "
+        "setup_mode.server_bind_host so setup mode binds 127.0.0.1 only on "
+        "the systemd path (python -m tinyagentos)"
+    )

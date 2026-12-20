@@ -49,10 +49,15 @@ public:
     /// Linux account is not linked to a person; removed when a session is issued.
     bool accountUnlinked() const override;
     void setAccountUnlinked(bool on);
+    /// `<runtime dir>/taos/sso-pending`: written while a paired worker node waits for the hub owner's
+    /// approval (or the person's opt-in) for this account; removed when a session is issued.
+    bool signInPending() const override;
+    void setSignInPending(bool on);
     void clearSignedOut();
 
 private:
     QByteArray read() const;
+    void setMark(const QString &name, bool on);
     void changed();
 
     QString m_path;

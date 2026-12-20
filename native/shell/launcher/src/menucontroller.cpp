@@ -23,7 +23,7 @@ namespace taos::launcher {
 QHash<int, QByteArray> AppListModel::roleNames() const {
     return { { IdRole, "appId" }, { NameRole, "name" }, { IconRole, "icon" }, { HasIconRole, "hasIcon" }, { GroupRole, "group" }, { CategoryRole, "category" },
              { SectionRole, "section" }, { FirstInSectionRole, "firstInSection" }, { PinnedRole, "pinned" }, { KindRole, "kind" }, { SubtitleRole, "subtitle" },
-             { AccessibleRole, "accessibleText" } };
+             { AccessibleRole, "accessibleText" }, { LocationLabelRole, "locationLabel" }, { LocationKindRole, "locationKind" } };
 }
 
 QVariant AppListModel::data(const QModelIndex &i, int role) const {
@@ -43,6 +43,8 @@ QVariant AppListModel::data(const QModelIndex &i, int role) const {
     case KindRole: return a.kind;
     case SubtitleRole: return !a.group.isEmpty() ? a.group : a.genericName;
     case AccessibleRole: return a.group.isEmpty() ? a.name : QStringLiteral("%1, in %2").arg(a.name, a.group);
+    case LocationLabelRole: return a.locationLabel;
+    case LocationKindRole: return QString::fromLatin1(taos::locationKindName(a.locationKind));
     }
     return {};
 }

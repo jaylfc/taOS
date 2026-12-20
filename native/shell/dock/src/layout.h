@@ -38,7 +38,9 @@ struct Layout {
     QRect strip;                  // the strip inside the surface
     int margin = 8;               // layer-shell margin on the anchored edge (= gap)
     bool anchorTop = false, anchorBottom = false, anchorLeft = false, anchorRight = false;
-    int exclusiveZone = 0;        // 0 when auto-hiding. The compositor adds the margin: the cleared space is reserved()
+    int exclusiveZone = 0;        // 0 when auto-hiding; otherwise the strip plus the gap. The compositor adds the
+                                  // anchored margin, so the reserved area clears the gap on BOTH sides of the dock:
+                                  // windows keep the gap clear above (or beside) it, not just at the screen edge.
     int reserved() const { return exclusiveZone > 0 ? exclusiveZone + margin : 0; }
     // Surface position in the output's logical coordinates.
     QPoint surfacePos(const QSize &output) const;

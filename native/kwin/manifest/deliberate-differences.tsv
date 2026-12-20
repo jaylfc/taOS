@@ -1,6 +1,7 @@
 # path	kind	reason
 # kinds: omitted (host file not installed), built (made by a recipe, never committed), changed (content differs on purpose), link (host copy installed as a symlink to the one repo copy), added
-bin/taos-kwin-session	changed	one comment line reworded (it named a person); no code change
+bin/taos-kwin-session	changed	tsk-maaqnm: session start runs `taos-appgroups health` so app-group sockets lost to a reboot are re-applied; tsk-apzyiv: logout closes open windows via `taos-window close` before stopping KWin so site apps flush cookies cleanly; the display sleep stopgap service is stopped at session start, not restarted (taos-power replaces it); one comment line reworded earlier (it named a person)
+bin/taos-kwin-bridge	changed	tsk-um3td6: the screenshot verbs refuse a locked session (screen_locked/locked_refusal before the spectacle call); no other behaviour change
 bin/taos-kwin-swaybg	built	compiled binary, never committed: swaybg/build.sh builds it from the upstream tarball plus swaybg/taos-swaybg-namespace.patch
 bin/taos-session-select	omitted	chose between sway and KWin; the greeter wrapper starts taos-kwin-session directly (spec 4)
 session-bin/taos-session-select	omitted	link to the omitted selector
@@ -11,3 +12,20 @@ share/plasma/shells/org.taos.mobileshell/contents/lockscreen/Keypad.qml	added	ph
 share/plasma/shells/org.taos.mobileshell/contents/lockscreen/Glyph.qml	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
 share/plasma/shells/org.taos.mobileshell/contents/lockscreen/icons.js	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
 share/profiles/mobile/plasmashellrc	added	mobile profile: selects the phone lock package; kept out of share/defaults so the desktop seeder never applies it
+share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml	changed	tsk-zt652n: the Plasma 6 unlock order (PAM starts on Enter, the secret is sent only when asked for, a watchdog gives the field back); the fixed screen was verified with a real lock and unlock on the desktop machine before this commit
+bin/taos-power	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/__init__.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/actions.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/cli.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/daemon.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/dbus_service.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/engine.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/inhibit.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/schedule.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/settings.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/state.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/supply.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/wlidle.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+session-bin/taos-power	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+shell.env	changed	the component list starts taos-power (display sleep, lock and sleep) and its argument
+share/defaults/kscreenlockerrc	added	kscreenlocker locks by itself after 5 minutes by default; the taOS power settings own locking, so its own autolock and lock on resume start off (missing keys only, a person's own choice is kept)
