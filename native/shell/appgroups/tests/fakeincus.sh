@@ -24,8 +24,11 @@ case "$1" in
     if [ "$2" = pull ]; then printf '\211PNG\r\n\032\nfake-%s' "$3" > "$4"; fi ;;
   init)
     # a created container shows up in the next `list`, owned by the caller ($FAKE_OWNER)
+    # with the settings given as `-c key=value`
     name="$3"; grp="${name#appgroup-}"; [ "$name" = user-apps ] && grp=default
-    sed -i "s/]\$/,{\"name\":\"$name\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"$grp\",\"user.taos.owner\":\"$FAKE_OWNER\"},\"devices\":{}}]/" "$FAKE_DIR/list.json" ;;
+    cfg=""; prev=""
+    for a in "$@"; do [ "$prev" = -c ] && cfg="$cfg,\"${a%%=*}\":\"${a#*=}\""; prev="$a"; done
+    sed -i "s/]\$/,{\"name\":\"$name\",\"status\":\"Running\",\"config\":{\"user.taos.kind\":\"app-group\",\"user.taos.group\":\"$grp\",\"user.taos.owner\":\"$FAKE_OWNER\"$cfg},\"devices\":{}}]/" "$FAKE_DIR/list.json" ;;
   profile) case "$2" in device) echo incusbr0 ;; esac ;;
   exec)
     ct="$2"

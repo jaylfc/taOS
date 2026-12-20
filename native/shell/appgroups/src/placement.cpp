@@ -268,6 +268,8 @@ QString largerMemory(const QString &a, const QString &b)
         return b;
     if (b.isEmpty())
         return a;
+    if (a == u"none"_s || b == u"none"_s)
+        return u"none"_s;
     return memoryMiB(b) > memoryMiB(a) ? b : a;
 }
 

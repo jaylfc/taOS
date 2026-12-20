@@ -157,7 +157,9 @@ Column {
     }
     Group {
         visible: ed.advancedOpen
-        footnote: qsTr("None is the default: no limit beyond what the computer has.")
+        footnote: ed.subj.ramDefaultMib > 0
+            ? qsTr("%1 GB is the default. Switch the limit off to let the app group use all the memory the computer has.").arg(Math.round(ed.subj.ramDefaultMib / 1024 * 10) / 10)
+            : qsTr("None is the default: no limit beyond what the computer has.")
         SRow {
             settingId: "gpu.memory"
             unavailable: !ed.subj.ramCapApplies
@@ -167,7 +169,11 @@ Column {
             Toggle {
                 label: qsTr("Limit memory")
                 checked: ed.limitOn
-                onFlipped: (on) => { ed.limitOn = on; ed.localError = "" }
+                onFlipped: (on) => {
+                    ed.limitOn = on
+                    ed.localError = ""
+                    if (on && ed.ramGb === "" && ed.subj.ramDefaultMib > 0) ed.ramGb = String(Math.round(ed.subj.ramDefaultMib / 1024 * 10) / 10)
+                }
             }
             GpuField {
                 visible: ed.limitOn
@@ -211,7 +217,7 @@ Column {
         }
         Btn {
             text: qsTr("Reset to any card")
-            enabled: !ed.gpu.busy && (ed.subj.anyCard === false || (ed.subj.ramLimitMib || -1) > 0)
+            enabled: !ed.gpu.busy && (ed.subj.anyCard === false || ed.subj.ramIsSet === true)
             onClicked: ed.confirmRequested("reset", ed.gpu.resetEffect())
         }
     }

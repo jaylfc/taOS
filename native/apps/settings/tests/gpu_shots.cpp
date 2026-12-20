@@ -117,6 +117,11 @@ int main(int argc, char *argv[])
             gpu->select(u"groupapp"_s, u"firefox"_s);
             QTest::qWait(200);
             shot(u"gpu-appgroup-memoryonly-%1-%2"_s.arg(size, mode));
+            // its group's default limit, shown as the limit that holds (Advanced is still open from the engine)
+            w->resize(w->width(), phone ? 1400 : 900);
+            QTest::qWait(200);
+            shot(u"gpu-appgroup-defaultlimit-%1-%2"_s.arg(size, mode));
+            w->resize(w->width(), phone ? 844 : 640);
             // this computer's driver names no card: not available, never a guess
             qputenv("FAKE_APPGROUPS_NO_CARDS", "1");
             load(u"two_mixed"_s, phone ? 390 : 900, phone ? 844 : 640);

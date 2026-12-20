@@ -3,7 +3,7 @@
 # Fake taos-appgroups for the Graphics cards & memory tests. It records every argv line in $FAKE_APPGROUPS_LOG and
 # answers only the forms the real CLI takes (native/shell/appgroups/src/main.cpp):
 #   groups --json | list --json | placement get --json
-#   placement set <app-id> [--gpu <pci> ...|--gpu auto] [--memory <n>MiB|<n>GiB|none] --json
+#   placement set <app-id> [--gpu <pci> ...|--gpu auto] [--memory <n>MiB|<n>GiB|none|default] --json
 #   placement clear <app-id> --json
 # Any other form fails like the real CLI does with a form it does not know: usage on stderr, exit 2, no JSON line.
 # FAKE_APPGROUPS_NO_PLACEMENT: a CLI from before the placement verb (every placement form is unknown).
@@ -19,7 +19,7 @@ known_app() { case "$1" in comfy|firefox|notes) return 0 ;; esac; return 1; }
 case "$1" in
   groups)
     [ "$*" = "groups --json" ] || usage
-    printf '%s\n' '{"event":"done","ok":true,"groups":[{"name":"user-apps","display_name":"My apps","state":"running","apps":["firefox","notes"]},{"name":"studio","display_name":"Studio","state":"stopped","apps":["comfy"]}]}'
+    printf '%s\n' '{"event":"done","ok":true,"groups":[{"name":"user-apps","display_name":"My apps","state":"running","default_memory":"8GiB","apps":["firefox","notes"]},{"name":"studio","display_name":"Studio","state":"stopped","default_memory":"","apps":["comfy"]}]}'
     exit 0 ;;
   list)
     [ "$*" = "list --json" ] || usage
@@ -51,7 +51,7 @@ case "$1" in
                    if [ "$2" = auto ]; then auto=1; else pci_ok "$2" || usage; gpus="$gpus $2"; fi
                    shift 2 ;;
             --memory) [ $# -ge 2 ] || usage
-                      printf '%s' "$2" | grep -Eq '^(none|[1-9][0-9]{0,6}(MiB|GiB))$' || usage
+                      printf '%s' "$2" | grep -Eq '^(none|default|[1-9][0-9]{0,6}(MiB|GiB))$' || usage
                       mem="$2"; shift 2 ;;
             --json) json=1; shift ;;
             *) usage ;;

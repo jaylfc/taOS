@@ -62,7 +62,8 @@ QJsonObject allPlacements();   // {appId: {gpus, memory}}, only what is set
 // NVIDIA card on this computer and the app must ask for gpu-compute. One bad card refuses the whole change.
 Result chooseCards(const Manifest &m, const QStringList &gpus, QStringList *cards);
 
-// The cap a group gets: the largest of its apps' caps (a container has one limit), empty when none asks for one.
+// The larger of two caps (a container has one limit for all its apps): "none", no cap, is the largest, and empty, nothing
+// asked, is the smallest.
 QString largerMemory(const QString &a, const QString &b);
 
 } // namespace TaosAppGroups

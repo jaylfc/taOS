@@ -399,6 +399,7 @@ QString displayNameOf(const QJsonObject &c, const QString &g)
 }
 
 // The person's own groups only: containers this person created (owner uid) and tagged as app groups.
+QString defaultMemoryOf(const QJsonObject &cfg);
 bool ownedGroup(const QJsonObject &c)
 {
     const QJsonObject cfg = c.value(u"config"_s).toObject();
@@ -429,6 +430,7 @@ Result Engine::groups()
                                {u"display_name"_s, displayNameOf(c, g)},
                                {u"container"_s, c.value(u"name"_s)},
                                {u"state"_s, c.value(u"status"_s).toString().toLower()},
+                               {u"default_memory"_s, defaultMemoryOf(c.value(u"config"_s).toObject())},
                                {u"apps"_s, apps}});
     }
     Result r;
@@ -564,13 +566,15 @@ struct AppLock {
 // default card": the probe for that only runs when the devices are applied.
 struct GroupGrants : Grants {
     QStringList computeRequests;
-    QString memory;
+    QString memory;           // the largest cap an app asks for; "none" (the largest of all) when one asks for no cap
+    bool memoryUnsaid = true; // an app says nothing about memory, or there is no app: the group's default counts too
 };
 
 GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const Manifest *extra = nullptr)
 {
     GroupGrants g;
     const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
+    bool any = false, unsaid = false;
     auto merge = [&](const Manifest &m) {
         const Grants &x = m.grants;
         g.network |= x.network; g.gpu |= x.gpu; g.audio |= x.audio; g.documents |= x.documents;
@@ -580,8 +584,11 @@ GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const
         for (const QString &req : pl.gpus.isEmpty() ? QStringList{QString()} : pl.gpus)
             if (x.gpuCompute && !g.computeRequests.contains(req))
                 g.computeRequests << req;
-        // a placement of "none" lifts the manifest's cap for this app; a group holds the largest cap of its apps
-        g.memory = largerMemory(g.memory, pl.memory == u"none"_s ? QString() : (pl.memory.isEmpty() ? m.limitsMemory : pl.memory));
+        // the placement wins over the manifest; a group holds the largest cap of its apps
+        const QString asks = pl.memory.isEmpty() ? m.limitsMemory : pl.memory;
+        any = true;
+        unsaid |= asks.isEmpty();
+        g.memory = largerMemory(g.memory, asks);
     };
     for (auto it = apps.begin(); it != apps.end(); ++it) {
         const QJsonObject rec = it.value().toObject();
@@ -594,11 +601,39 @@ GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const
     }
     if (extra)
         merge(*extra);
+    g.memoryUnsaid = unsaid || !any;
     return g;
 }
 
 QString docsHost() { return hostHome() + u"/Documents for apps"_s; }
 QString downloadsHost() { return hostHome() + u"/Downloads for apps"_s; }
+
+// The cap a group has when no app asks for one ("" = none): what it has now, or what it had before an app's ask
+// replaced it (user.taos.limits_memory=1 marks that, kDefaultMemoryKey keeps the earlier cap).
+QString defaultMemoryOf(const QJsonObject &cfg)
+{
+    const bool replaced = cfg.value(u"user.taos.limits_memory"_s).toString() == u"1"_s;
+    return cfg.value(replaced ? QLatin1String(kDefaultMemoryKey) : QLatin1String("limits.memory")).toString();
+}
+
+// The group's cap: the largest its apps ask for, where an app that says nothing counts as the group's default. A cap
+// that replaces the default remembers it, so it comes back when nobody asks any more.
+bool applyMemory(const Engine::Impl *d, const QString &ct, const QJsonObject &cfg, const GroupGrants &g)
+{
+    const QString replacedKey = u"user.taos.limits_memory"_s, defaultKey = QLatin1String(kDefaultMemoryKey);
+    const QString normal = defaultMemoryOf(cfg);
+    const bool replaced = cfg.value(replacedKey).toString() == u"1"_s;
+    const QString want = g.memory == u"none"_s ? QString() : (g.memoryUnsaid ? largerMemory(g.memory, normal) : g.memory);
+    auto put = [&](const QString &key, const QString &value) {
+        if (cfg.value(key).toString() == value)
+            return true;
+        return value.isEmpty() ? d->incusRun({u"config"_s, u"unset"_s, ct, key}).ok()
+                               : d->incusRun({u"config"_s, u"set"_s, ct, key + u"="_s + value}).ok();
+    };
+    if (want != normal)   // the default is written down before it is replaced
+        return (replaced || (put(defaultKey, normal) && put(replacedKey, u"1"_s))) && put(u"limits.memory"_s, want);
+    return put(u"limits.memory"_s, want) && put(replacedKey, {}) && put(defaultKey, {});
+}
 
 // Make the container's devices match the grants. forceNetwork keeps the NIC while an install needs to download.
 Result applyGrants(const Engine::Impl *d, const QString &ct, const GroupGrants &g, bool forceNetwork)
@@ -671,15 +706,8 @@ Result applyGrants(const Engine::Impl *d, const QString &ct, const GroupGrants &
             d->incusRun({u"config"_s, u"unset"_s, ct, QString::fromLatin1(k)});
         restartNeeded = running;
     }
-    // The memory cap exists only when someone asked for one; a cap this program set is taken off when nobody asks.
-    if (!g.memory.isEmpty() && cfg.value(u"limits.memory"_s).toString() != g.memory) {
-        if (!d->incusRun({u"config"_s, u"set"_s, ct, u"limits.memory="_s + g.memory}).ok()
-            || !d->incusRun({u"config"_s, u"set"_s, ct, u"user.taos.limits_memory=1"_s}).ok())
-            return Result::fail(ExitIncus, u"cannot set the memory limit on %1"_s.arg(ct));
-    } else if (g.memory.isEmpty() && cfg.value(u"user.taos.limits_memory"_s).toString() == u"1"_s) {
-        d->incusRun({u"config"_s, u"unset"_s, ct, u"limits.memory"_s});
-        d->incusRun({u"config"_s, u"unset"_s, ct, u"user.taos.limits_memory"_s});
-    }
+    if (!applyMemory(d, ct, cfg, g))
+        return Result::fail(ExitIncus, u"cannot set the memory limit on %1"_s.arg(ct));
     const QString nest = c.value(u"config"_s).toObject().value(u"security.nesting"_s).toString();
     if ((nest == u"true"_s) != g.nesting) {
         if (!d->incusRun({u"config"_s, u"set"_s, ct, u"security.nesting="_s + (g.nesting ? u"true"_s : u"false"_s)}).ok())
@@ -770,7 +798,8 @@ Result ensureGroupImpl(Engine::Impl *d, const QString &group, bool *created)
         if (Result r = ensureProfile(d); !r.ok)
             return r;
         d->step(u"Creating the %1 container"_s.arg(ct));
-        const Proc r = d->incusRun({u"init"_s, d->image, ct, u"-p"_s, QString::fromLatin1(kProfile)}, {}, 900000);
+        const Proc r = d->incusRun({u"init"_s, d->image, ct, u"-p"_s, QString::fromLatin1(kProfile),
+                                       u"-c"_s, u"limits.memory="_s + QLatin1String(kDefaultMemory)}, {}, 900000);
         if (!r.ok())
             return Result::fail(ExitIncus, u"cannot create container %1: %2"_s.arg(ct, r.err.trimmed()));
         *created = true;
@@ -1398,9 +1427,9 @@ Result Engine::placementSet(const QString &appId, const QStringList &gpus, const
     if (Result c = chooseCards(m, gpus, &pl.gpus); !c.ok)
         return c;
     if (!memory.isEmpty()) {
-        if (memory != u"none"_s && !validMemoryLimit(memory))
-            return Result::fail(ExitUsage, u"--memory takes a whole number of MiB or GiB such as 12GiB, or none"_s);
-        pl.memory = memory;
+        if (memory != u"none"_s && memory != u"default"_s && !validMemoryLimit(memory))
+            return Result::fail(ExitUsage, u"--memory takes a whole number of MiB or GiB such as 12GiB, none or default"_s);
+        pl.memory = memory == u"default"_s ? QString() : memory;
     }
     if (!setPlacement(appId, pl, &err))
         return Result::fail(ExitFailed, err);
