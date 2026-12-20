@@ -29,6 +29,8 @@ QString trimmedFile(const QString &path)
     return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString();
 }
 
+constexpr int kPlacementVersion = 2;   // 2: "memory": "none" is a choice (see readPlacementFile)
+
 QString placementPath() { return Engine::dataRoot() + u"/placement.json"_s; }
 
 QJsonObject readPlacementFile()
@@ -36,7 +38,20 @@ QJsonObject readPlacementFile()
     QFile f(placementPath());
     if (!f.open(QIODevice::ReadOnly))
         return {};
-    return QJsonDocument::fromJson(f.readAll()).object().value(u"apps"_s).toObject();
+    const QJsonObject doc = QJsonDocument::fromJson(f.readAll()).object();
+    QJsonObject apps = doc.value(u"apps"_s).toObject();
+    if (doc.value(u"version"_s).toInt() >= kPlacementVersion)
+        return apps;
+    // Before version 2 the Settings page stored "none" on every apply, also when only the card was changed, and no app
+    // in the catalogue had a limit to lift: that "none" meant "nothing set".
+    for (auto it = apps.begin(); it != apps.end(); ++it) {
+        QJsonObject o = it.value().toObject();
+        if (o.value(u"memory"_s).toString() == u"none"_s) {
+            o.remove(u"memory"_s);
+            it.value() = o;
+        }
+    }
+    return apps;
 }
 
 bool writePlacementFile(const QJsonObject &apps, QString *err)
@@ -49,7 +64,7 @@ bool writePlacementFile(const QJsonObject &apps, QString *err)
         return false;
     }
     QSaveFile f(placementPath());
-    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(QJsonObject{{u"apps"_s, apps}}).toJson()) < 0 || !f.commit()) {
+    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(QJsonObject{{u"version"_s, kPlacementVersion}, {u"apps"_s, apps}}).toJson()) < 0 || !f.commit()) {
         *err = u"cannot write %1"_s.arg(placementPath());
         return false;
     }
@@ -70,12 +85,35 @@ bool validMemoryLimit(const QString &s)
     return re.match(s).hasMatch();
 }
 
-qint64 memoryMiB(const QString &limit)
+// Incus's own table (shared/units ParseByteSizeString), and its share of the computer's memory ("50%").
+qint64 memoryBytes(const QString &limit)
 {
-    if (!validMemoryLimit(limit))
+    static const QRegularExpression re(u"\\A([0-9]{1,19})(| bytes|B|[kMGTPE]B|[KMGTPE]iB|%)\\z"_s);
+    const QRegularExpressionMatch m = re.match(limit);
+    bool ok = false;
+    qint64 n = m.captured(1).toLongLong(&ok);
+    if (!m.hasMatch() || !ok || n <= 0)
         return -1;
-    const qint64 n = limit.chopped(3).toLongLong();
-    return limit.endsWith(u"GiB"_s) ? n * 1024 : n;
+    const QString unit = m.captured(2);
+    if (unit == u"%"_s) {
+        const QString path = qEnvironmentVariable("TAOS_APPGROUPS_MEMINFO", u"/proc/meminfo"_s);
+        static const QRegularExpression total(u"(?:\\A|\\n)MemTotal:\\s+([0-9]+) kB"_s);
+        const qint64 kib = total.match(trimmedFile(path)).captured(1).toLongLong();
+        return kib > 0 && n <= 100 ? kib * 1024 / 100 * n : -1;
+    }
+    const int power = unit.size() < 2 || unit == u" bytes"_s ? 0 : int(u"KMGTPE"_s.indexOf(unit.at(0).toUpper())) + 1;
+    for (int i = 0; i < power; ++i)
+        if (__builtin_mul_overflow(n, qint64(unit.endsWith(u"iB"_s) ? 1024 : 1000), &n))
+            return -1;
+    return n;
+}
+
+QJsonValue memoryMibJson(const QString &limit)
+{
+    if (limit.isEmpty())
+        return QJsonValue(QJsonValue::Null);
+    const qint64 bytes = memoryBytes(limit);
+    return bytes < 0 ? qint64(-1) : qMax<qint64>(1, qRound64(double(bytes) / (1024 * 1024)));
 }
 
 QString computeDeviceName(const QString &pci)
@@ -270,7 +308,8 @@ QString largerMemory(const QString &a, const QString &b)
         return a;
     if (a == u"none"_s || b == u"none"_s)
         return u"none"_s;
-    return memoryMiB(b) > memoryMiB(a) ? b : a;
+    const qint64 x = memoryBytes(a), y = memoryBytes(b);
+    return x >= 0 && (y < 0 || y > x) ? b : a;
 }
 
 } // namespace TaosAppGroups

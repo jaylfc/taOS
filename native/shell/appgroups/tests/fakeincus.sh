@@ -4,7 +4,15 @@
 # Knobs (environment): FAKE_RUNNING (non-empty: the app has a running process), FAKE_TARGET_HAS_DATA (the destination
 # home is not empty), FAKE_COUNT_MISMATCH (the copy has fewer files than the source), FAKE_LDD_MISSING (a library
 # the binary needs is missing), FAKE_FEED (JSON text served for a vendor update feed), FAKE_VERSION (dpkg version).
+# FAKE_STATEFUL: `config set|unset` change list.json, all keys of one call or none (an empty value removes the key, as
+# Incus does). FAKE_FAIL_SET=<text>: a `config set` whose arguments contain the text is refused and changes nothing.
+# FAKE_FAIL_EXEC=<text>: an `exec` whose arguments contain the text fails.
 echo "$*" >> "$FAKE_DIR/calls.log"
+if [ "$1" = config ] && { [ "$2" = set ] || [ "$2" = unset ]; }; then
+  if [ -n "$FAKE_FAIL_SET" ]; then case "$*" in *"$FAKE_FAIL_SET"*) echo "Error: refused" >&2; exit 1 ;; esac; fi
+  [ -n "$FAKE_STATEFUL" ] && { python3 -I "$(dirname "$0")/fakeincus_config.py" "$FAKE_DIR/list.json" "$@" || exit 1; }
+fi
+if [ "$1" = exec ] && [ -n "$FAKE_FAIL_EXEC" ]; then case "$*" in *"$FAKE_FAIL_EXEC"*) exit 1 ;; esac; fi
 # FAKE_ETAG_FAILS=<n>: the first n `config device` calls fail like a concurrent edit does; FAKE_SERIALIZE_CHECK: two
 # `config device` calls at the same time conflict (and leave a note in $FAKE_DIR/conflicts)
 if [ "$1" = config ] && [ "$2" = device ]; then

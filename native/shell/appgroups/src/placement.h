@@ -23,8 +23,10 @@ struct AppPlacement {
 bool validPci(const QString &s);
 // A positive whole number of MiB or GiB, as Incus's limits.memory takes it.
 bool validMemoryLimit(const QString &s);
-// Memory in MiB for a validated limit; -1 when it is not one.
-qint64 memoryMiB(const QString &limit);
+// Bytes for every form Incus takes as limits.memory ("8GiB", "16GB", "8589934592", "50%"); -1 when it cannot be read.
+qint64 memoryBytes(const QString &limit);
+// The same in whole MiB for --json: null for no limit, -1 for one that cannot be read.
+QJsonValue memoryMibJson(const QString &limit);
 // The Incus device name for a compute card: gpu-compute-0000-01-00-0.
 QString computeDeviceName(const QString &pci);
 bool isComputeDeviceName(const QString &name);
@@ -63,7 +65,7 @@ QJsonObject allPlacements();   // {appId: {gpus, memory}}, only what is set
 Result chooseCards(const Manifest &m, const QStringList &gpus, QStringList *cards);
 
 // The larger of two caps (a container has one limit for all its apps): "none", no cap, is the largest, and empty, nothing
-// asked, is the smallest.
+// asked, is the smallest. Of two equal caps the first is returned, and one that cannot be read is never replaced by a number.
 QString largerMemory(const QString &a, const QString &b);
 
 } // namespace TaosAppGroups

@@ -63,9 +63,15 @@ A new group is made with a memory cap of 8GiB (Incus `limits.memory`). The cap a
 default: those 8GiB, what was set by hand with `incus config set`, or none for a group made before there was a default.
 `--memory 12GiB` (or `limits.memory` in a manifest) asks for another cap, `none` asks for no cap (ComfyUI does, in its
 manifest), and `--memory default` withdraws the setting but keeps the cards. A setting wins over the manifest. The group gets the largest
-of what its apps ask for: an app that says nothing counts as the default, and no cap is the largest of all. While an ask
-replaces the default, the default is kept in `user.taos.default_memory` and comes back when nobody asks any more.
-`groups --json` names each group's `default_memory` (empty: none).
+of what its apps ask for: an app that says nothing counts as the default, and no cap is the largest of all. In a group with no
+default an app that says nothing asks for nothing, so `4GiB` beside it gives the group 4GiB. Caps set by hand are compared in
+every form Incus takes (`16GB`, bytes, `50%`). While an ask replaces the default, the default is kept in
+`user.taos.default_memory` and comes back when nobody asks any more; `user.taos.limits_memory` holds the cap that replaced it.
+A cap set by hand during that time is the default from then on: the ask still wins while it lasts.
+`groups --json` gives each group's `default_memory` (empty: none), the same as `default_memory_mib`, and the cap in force as
+`memory_mib` (null: none, -1: it cannot be read). `placement set|clear --json` answers with the new `group_memory_mib`.
+An app that moves takes its ask along; a failed install or move takes it back. In `placement.json` files from before version
+2 a stored `none` is read as "nothing set": the Settings page of that time wrote it on every apply.
 
 ## Suggested group
 
