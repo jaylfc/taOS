@@ -617,7 +617,8 @@ runs it at start (`taos-kwin-session`), so a reboot heals the groups without a p
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
-small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all) and a running dock follows the file live.
+small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all, `gap`, `zones`,
+`zoneStyle`) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
 belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
 four X-taOS keys exactly as the launcher does (`taos::locationRawFrom` in `common/location.h`: X-taOS-Location, else
@@ -658,6 +659,67 @@ the menu of the focused item; Up and Down move, Right or Enter on a row with a c
 closes it, Escape from the first panel closes the menu), Enter runs a row. Labels match the title bar buttons and the
 frame's window menu: Maximise, Full screen. `dockshot` (`--scene menu|taskbar-menu`, `--windows single|several`, `--sub`, `--light`)
 renders them offscreen.
+
+**Zones.** The dock is four zones on one layer surface per output, in an order the person chooses:
+
+| Zone | Holds | Items |
+| --- | --- | --- |
+| `system` | the desktop's own controls | `apps` (the app menu, `taos-launcher toggle`), `search` (`taos-launcher show`), `overview` (KWin's Overview through kglobalaccel, else `taos-overview overview`; `TAOS_DOCK_OVERVIEW_CMD` overrides), `notifications` (opens Notifications, with an unread badge) |
+| `pinned` | the pinned apps (`taos-dock pin`/`unpin`) | the `pinned` list |
+| `open` | running apps that are not pinned, then minimised windows | the window list |
+| `custom` | widgets | `downloads` (opens the Downloads folder; the tooltip shows the count and the newest file, no badge: a count of every file would sit there for good), `clock` |
+
+`dock.json` keeps them as `"zones": [{"id": "system", "show": true, "items": [...]}, ...]`. With no `zones` key the
+dock shows the four defaults (System with all four items, Custom with Downloads) and writes nothing; the first zone edit
+writes the key. A hidden zone is not drawn, and an empty zone (Custom with no items, Open with nothing running) is not
+drawn either. A hidden Pinned zone sends running pinned apps to Open, so no window loses its icon. A pinned
+Notifications app (`my.taos.notifications`) is the bell: it carries the unread badge and count, and the System zone's
+Notifications item steps aside, so there are never two bells (with the Pinned zone hidden the System item returns).
+
+`zoneStyle` is how the zones look: `pills` (each zone its own glass pill, the default), `dividers` (one strip, a
+hairline between zones) or `gaps` (one strip, a gap). `theme` (the default value) means the theme's
+`layout.dockZones` decides (THEME-FORMAT.md), and pills when the theme says nothing; a value of the person's own wins.
+A theme's cells mode keeps its cells and splits the zones by a gap. On a left or right dock the pills stack.
+
+Agent and terminal paths, one per action:
+
+```
+taos-dock zones [--json]              # each zone: id, on/off, items (JSON adds labels and the items it can take)
+taos-dock zone show|hide <zone>
+taos-dock zone move <zone> <position>  # 0 = first
+taos-dock zone add <zone> <item> [position]   # system: apps search overview notifications; custom: downloads clock
+taos-dock zone remove <zone> <item>
+taos-dock set zoneStyle theme|pills|dividers|gaps
+taos-dock set zones "system pinned -open custom"   # order and on/off in one line, what `get zones` prints (- hides)
+taos-dock activate <key>               # runs an item: system:search, custom:downloads, my.taos.files, ...
+taos-dock menu                         # opens the dock's own menu (below)
+```
+
+Pinned and Open take no `zone add`: pin and unpin apps instead. `activate` and `menu` go to the running dock through
+its socket (`$XDG_RUNTIME_DIR/taos-shell/dock.sock`, which also takes `reveal`, `hide`, `toggle`, `focus`).
+
+**Two menus.** A right click on an app icon gives that app's menu: its windows, window controls, New window, Pin or
+Unpin, Quit. It never carries dock options. The dock's own menu is on a right click of empty dock space or the gap
+between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on `taos-dock menu`: Zones
+(a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock settings. A System or Custom
+item's own menu is Open and Remove from Dock.
+
+**Keyboard.** Super+D gives the dock the keyboard (`taos-dock focus` over the socket). Left and Right (Up and Down on a
+side dock) move through every item and cross zones; Ctrl with an arrow, or Page Up and Page Down, jumps to the first
+item of the previous or next zone; Home and End go to the ends; Enter or Space runs the item; Menu or Shift+F10 opens
+its menu; Escape gives the keyboard back. Every item has an accessible name ("Notifications, 3 unread", "Downloads,
+4 items, newest report.pdf", "Overview, show all windows and desktops"), the button role (the clock is static text
+with the time), its zone as the description, and a stable `objectName` (`dock-item:<key>`; pills are
+`dock-zone:<id>`).
+
+**Live readouts.** The Downloads item watches the XDG download folder (QFileSystemWatcher, debounced). The
+notification badge polls `GET /api/notifications/count` on the controller every 30 s with the desktop's session file
+(`$XDG_RUNTIME_DIR/taos/session`, owner-only, never a symlink); with no session the count is unknown and no badge shows.
+`TAOS_DOCK_NOTIFY_COUNT=off` turns the poll off.
+
+**Fit.** A dock longer than its screen shrinks its icons two pixels at a time until it fits (never below 28 px).
+`dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--downloads N`,
+`--pinned-from <dock.json>`, `--scene strip-menu [--sub]`.
 
 The dock follows the desktop/tiling mode: `~/.config/taos/desktop.json` (written by the window engine) and the
 focused sway workspace decide it. On a tiling workspace the dock behaves as auto-hide (no reserved space)

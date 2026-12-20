@@ -53,6 +53,12 @@ bool read(const QString &path, DockConfig *out, QString *error) {
     const QString outs = o.value(QStringLiteral("outputs")).toString();
     if (validOutputs(outs)) out->outputs = outs;
     if (o.value(QStringLiteral("gap")).isDouble()) out->gap = qBound(0, o.value(QStringLiteral("gap")).toInt(), 24);
+    if (o.contains(QStringLiteral("zones"))) {
+        out->zonesSet = true;
+        out->zones = DockZones::fromJson(o.value(QStringLiteral("zones")));
+    }
+    const QString style = o.value(QStringLiteral("zoneStyle")).toString();
+    if (DockZones::validStyle(style)) out->zoneStyle = style;
     if (o.value(QStringLiteral("pinned")).isArray()) {
         out->pinnedSet = true;
         for (const QJsonValue &v : o.value(QStringLiteral("pinned")).toArray()) {
@@ -75,6 +81,8 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     if (c.pinnedSet) o[QStringLiteral("pinned")] = QJsonArray::fromStringList(c.pinned);
     o[QStringLiteral("outputs")] = c.outputs;
     if (c.gap >= 0) o[QStringLiteral("gap")] = c.gap;
+    if (c.zonesSet) o[QStringLiteral("zones")] = DockZones::toJson(c.zones);
+    if (c.zoneStyle != QLatin1String("theme")) o[QStringLiteral("zoneStyle")] = c.zoneStyle;
     QSaveFile f(path);   // temp file next to the target, renamed over it on commit
     if (!f.open(QIODevice::WriteOnly)) { if (error) *error = f.errorString(); return false; }
     f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
@@ -106,8 +114,30 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
         if (value == QLatin1String("default")) c->gap = -1;
         else if (!num || g < 0 || g > 24) return fail(QStringLiteral("gap must be 0 to 24 (pixels) or default"));
         else c->gap = g;
+    } else if (key == QLatin1String("zoneStyle")) {
+        if (!DockZones::validStyle(value)) return fail(QStringLiteral("zoneStyle must be theme, pills, dividers or gaps"));
+        c->zoneStyle = value;
+    } else if (key == QLatin1String("zones")) {
+        // the line `get zones` prints: every zone once, in order, a leading minus for a hidden one; items are kept
+        const QStringList words = value.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        QVector<DockZone> next;
+        for (const QString &w : words) {
+            const bool hidden = w.startsWith(QLatin1Char('-'));
+            const QString id = hidden ? w.mid(1) : w;
+            const int at = DockZones::indexOf(c->zones, id);
+            if (at < 0 || DockZones::indexOf(next, id) >= 0) { next.clear(); break; }
+            DockZone z = c->zones[at];
+            z.show = !hidden;
+            next << z;
+        }
+        if (next.size() != DockZones::zoneIds().size())
+            return fail(QStringLiteral("zones must name system, pinned, open and custom once each, in order, "
+                                       "a leading - to hide one (for example \"system pinned -open custom\")"));
+        c->zones = next;
+        c->zonesSet = true;
     } else {
-        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, outputs, gap; use pin/unpin for the pinned list)").arg(key));
+        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, outputs, gap, zoneStyle, "
+                                   "zones; use pin/unpin for the pinned list and `zone` for the zones' items)").arg(key));
     }
     return true;
 }
@@ -123,6 +153,8 @@ QString getKey(const DockConfig &c, const QString &key, bool *ok) {
     if (key == QLatin1String("magnify")) return c.magnify ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("pinned")) return c.pinned.join(QLatin1Char(' '));
     if (key == QLatin1String("gap")) return c.gap < 0 ? QStringLiteral("default") : QString::number(c.gap);
+    if (key == QLatin1String("zoneStyle")) return c.zoneStyle;
+    if (key == QLatin1String("zones")) return DockZones::summary(c.zones);
     if (ok) *ok = false;
     return {};
 }
@@ -188,5 +220,19 @@ bool DockSettings::setPinned(const QStringList &ids) {
     DockConfig c = m_c;
     c.pinned = ids;
     c.pinnedSet = true;
+    return commit(c);
+}
+
+QVariantMap DockSettings::zonesShown() const {
+    QVariantMap m;
+    for (const DockZone &z : m_c.zones) m[z.id] = z.show;
+    return m;
+}
+
+bool DockSettings::setZoneShown(const QString &zone, bool show) {
+    DockConfig c = m_c;
+    m_err.clear();
+    if (!DockZones::setShown(&c.zones, zone, show, &m_err)) return false;
+    c.zonesSet = true;
     return commit(c);
 }

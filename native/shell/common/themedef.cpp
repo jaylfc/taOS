@@ -191,7 +191,8 @@ void parseLayout(const QJsonObject &o, ThemeDef *d, QStringList &errors) {
     Section s{o, QStringLiteral("layout"), errors};
     s.rejectUnknown({QStringLiteral("topBar"), QStringLiteral("barHeight"), QStringLiteral("barEdge"), QStringLiteral("clock"),
                      QStringLiteral("dock"), QStringLiteral("taskbarHeight"), QStringLiteral("dockEdge"),
-                     QStringLiteral("launcher"), QStringLiteral("startLabel"), QStringLiteral("barStyle"), QStringLiteral("cellShape")});
+                     QStringLiteral("launcher"), QStringLiteral("startLabel"), QStringLiteral("barStyle"), QStringLiteral("cellShape"),
+                     QStringLiteral("dockZones")});
     LayoutSpec &l = d->layout;
     s.boolKey(QStringLiteral("topBar"), &l.topBar);
     s.intKey(QStringLiteral("barHeight"), 24, 64, &l.barHeight);
@@ -200,6 +201,7 @@ void parseLayout(const QJsonObject &o, ThemeDef *d, QStringList &errors) {
     s.enumKey(QStringLiteral("dock"), {QStringLiteral("dock"), QStringLiteral("taskbar"), QStringLiteral("cells")}, &l.dock);
     s.enumKey(QStringLiteral("barStyle"), {QStringLiteral("bar"), QStringLiteral("strip")}, &l.barStyle);
     s.enumKey(QStringLiteral("cellShape"), {QStringLiteral("hex"), QStringLiteral("square")}, &l.cellShape);
+    s.enumKey(QStringLiteral("dockZones"), {QStringLiteral("pills"), QStringLiteral("dividers"), QStringLiteral("gaps")}, &l.dockZones);
     s.intKey(QStringLiteral("taskbarHeight"), 28, 64, &l.taskbarHeight);
     s.enumKey(QStringLiteral("dockEdge"), {QStringLiteral("top"), QStringLiteral("bottom")}, &l.dockEdge);
     s.enumKey(QStringLiteral("launcher"), {QStringLiteral("centered"), QStringLiteral("anchored"), QStringLiteral("ring"), QStringLiteral("text")}, &l.launcher);

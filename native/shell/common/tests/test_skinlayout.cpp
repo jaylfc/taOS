@@ -76,6 +76,19 @@ private slots:
         QVERIFY(!bad.ok);
         QVERIFY2(bad.message().contains("centered, anchored, ring, text"), qPrintable(bad.message()));   // the refusal names every style
     }
+    void dockZoneLookIsAThemeChoice() {
+        // each theme defines its own zone look for the split dock; absent is pills (the default theme's look)
+        QCOMPARE(LayoutSpec().dockZones, QStringLiteral("pills"));
+        for (const char *look : {"pills", "dividers", "gaps"}) {
+            const ThemeParse p = parse(goodTheme("mine"), {}, {{"dockZones", look}});
+            QVERIFY2(p.ok, qPrintable(p.message()));
+            QCOMPARE(p.def.layout.dockZones, QString(look));
+        }
+        const ThemeParse bad = parse(goodTheme("mine"), {}, {{"dockZones", "bubbles"}});
+        QVERIFY(!bad.ok);
+        QVERIFY2(bad.message().contains("layout.dockZones must be one of"), qPrintable(bad.message()));
+        QVERIFY(!(LayoutSpec() == [] { LayoutSpec l; l.dockZones = QStringLiteral("gaps"); return l; }()));
+    }
     void unknownKeysAreRefusedByName() {
         ThemeParse p = parse(goodTheme("mine"), {{"radiusScal", 1}});
         QVERIFY(!p.ok);
