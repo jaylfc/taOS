@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_routes_projects_agent_tasks import (  # noqa: F401 - ctx is a fixture
+from test_routes_projects_agent_tasks import (  # noqa: F401 - ctx is a fixture
     _bare,
     _hdr,
     _mint_agent,

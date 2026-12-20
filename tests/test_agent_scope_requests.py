@@ -13,7 +13,6 @@ import asyncio
 import time
 
 import pytest
-import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.agent_registry_store import (
