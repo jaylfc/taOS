@@ -135,7 +135,7 @@ Item {
             font.weight: Font.DemiBold
         }
     }
-    Rectangle {   // count badge (notifications): top corner, only for a known count above zero
+    Rectangle {   // count badge: top corner, notifications only (Downloads says its count in the tooltip), for a known count above zero
         visible: slot.itemId === "notifications" && slot.badge > 0
         height: 16
         width: Math.max(16, badgeText.implicitWidth + 8)

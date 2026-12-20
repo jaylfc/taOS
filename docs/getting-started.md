@@ -160,7 +160,7 @@ On the native taOS desktop the dock is split into four zones, each in its own ro
 - **System**: the app menu, search, Overview (every window and desktop at once) and Notifications, with a badge for unread notifications.
 - **Pinned**: the apps you keep in the dock.
 - **Open**: apps that are running but not pinned, then minimised windows.
-- **Custom**: your Downloads folder (it shows how many files are there and the newest one), and a clock if you add it.
+- **Custom**: your Downloads folder (point at it to see how many files are there and the newest one), and a clock if you add it.
 
 Right-click an empty part of the dock, or the space between two pills, for the dock's own menu: turn zones on or off, pick how they look (Pills, Dividers or Gaps), move the dock to the left or right, change its size. Right-clicking an app only ever shows that app's options. With the keyboard, press Super+D, then use the arrow keys; Ctrl with an arrow jumps to the next zone, Enter opens the item and Escape leaves the dock.
 

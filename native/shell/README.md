@@ -665,7 +665,7 @@ renders them offscreen.
 | `system` | the desktop's own controls | `apps` (the app menu, `taos-launcher toggle`), `search` (`taos-launcher show`), `overview` (KWin's Overview through kglobalaccel, else `taos-overview overview`; `TAOS_DOCK_OVERVIEW_CMD` overrides), `notifications` (opens Notifications, with an unread badge) |
 | `pinned` | the pinned apps (`taos-dock pin`/`unpin`) | the `pinned` list |
 | `open` | running apps that are not pinned, then minimised windows | the window list |
-| `custom` | widgets | `downloads` (opens the Downloads folder, badge and tooltip show the count and the newest file), `clock` |
+| `custom` | widgets | `downloads` (opens the Downloads folder; the tooltip shows the count and the newest file, no badge: a count of every file would sit there for good), `clock` |
 
 `dock.json` keeps them as `"zones": [{"id": "system", "show": true, "items": [...]}, ...]`. With no `zones` key the
 dock shows the four defaults (System with all four items, Custom with Downloads) and writes nothing; the first zone edit
