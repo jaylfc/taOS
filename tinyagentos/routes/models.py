@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from tinyagentos import license_gate
 from tinyagentos.auth_context import require_admin
+from tinyagentos.events import SystemEvent, emit_event
 from tinyagentos.installers.model_paths import models_root
 from tinyagentos.model_sources import (
     estimate_ram_mb,
@@ -973,5 +974,18 @@ async def delete_model(request: Request, model_id: str):
 
     if deleted:
         registry.mark_uninstalled(model_id)
+
+    # Publish model change event so UI can refresh live
+    user_id = getattr(request.state, "user_id", None)
+    if user_id:
+        try:
+            await emit_event(request.app.state, SystemEvent(
+                kind="models.changed",
+                source="models",
+                targets=["user"],
+                payload={"model_id": model_id, "deleted": bool(deleted)},
+            ))
+        except Exception:
+            logger.warning("models.changed SSE broadcast failed for %s", model_id, exc_info=True)
 
     return {"status": "deleted", "model_id": model_id, "deleted_files": deleted}
