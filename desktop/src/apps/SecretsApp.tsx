@@ -7,6 +7,7 @@ import {
   Switch,
 } from "@/components/ui";
 import { GitHubConnect } from "./secrets/GitHubConnect";
+import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { AddEditDialog, MASKED } from "./secrets/AddEditDialog";
 
 /* ------------------------------------------------------------------ */
@@ -62,6 +63,15 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
   const [auditOpenFor, setAuditOpenFor] = useState<string | null>(null);
   const [auditEntries, setAuditEntries] = useState<Record<string, AuditEntry[]>>({});
   const [auditLoading, setAuditLoading] = useState<string | null>(null);
+  const [auditErrorFor, setAuditErrorFor] = useState<string | null>(null);
+  // Per-secret request generation: only the latest audit fetch for a
+  // secret may apply its result or clear its loading state.
+  const auditGenRef = useRef<Record<string, number>>({});
+  // Cached entries only count when the name is an OWN key of the cache:
+  // a secret named e.g. "constructor" must not read Object.prototype
+  // members as if they were audit rows.
+  const auditFor = (name: string): AuditEntry[] =>
+    Object.hasOwn(auditEntries, name) ? (auditEntries[name] ?? []) : [];
   const [keenablePublicFallback, setKeenablePublicFallback] = useState(false);
   const [keenableLoading, setKeenableLoading] = useState(true);
   const [keenableError, setKeenableError] = useState<string | null>(null);
@@ -178,29 +188,51 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
     }
   }, [keenableSaving]);
 
+  const fetchAudit = async (secret: Secret) => {
+    if (!secret.id) return;
+    const gen = (auditGenRef.current[secret.name] ?? 0) + 1;
+    auditGenRef.current[secret.name] = gen;
+    const isCurrent = () => auditGenRef.current[secret.name] === gen;
+    setAuditLoading(secret.name);
+    setAuditErrorFor((cur) => (cur === secret.name ? null : cur));
+    try {
+      const res = await fetch(`/api/secrets/${secret.id}/audit`, {
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) throw new Error(`audit fetch failed: ${res.status}`);
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error("audit fetch: unexpected response");
+      if (isCurrent()) {
+        setAuditEntries((prev) => ({ ...prev, [secret.name]: data as AuditEntry[] }));
+      }
+    } catch {
+      // A failed fetch is NOT an empty log: surface an error with a
+      // retry instead of showing "No reads recorded yet."
+      if (isCurrent()) setAuditErrorFor(secret.name);
+    } finally {
+      if (isCurrent()) {
+        setAuditLoading((cur) => (cur === secret.name ? null : cur));
+      }
+    }
+  };
+
   const toggleAudit = async (secret: Secret) => {
     if (auditOpenFor === secret.name) {
       setAuditOpenFor(null);
       return;
     }
     setAuditOpenFor(secret.name);
-    if (!secret.id) return;
-    setAuditLoading(secret.name);
-    try {
-      const res = await fetch(`/api/secrets/${secret.id}/audit`, {
-        headers: { Accept: "application/json" },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setAuditEntries((prev) => ({ ...prev, [secret.name]: data as AuditEntry[] }));
-        }
-      }
-    } catch { /* leave the panel on its empty state */ }
-    finally {
-      setAuditLoading((cur) => (cur === secret.name ? null : cur));
-    }
+    await fetchAudit(secret);
   };
+
+  // Refetch the open panel's log when the window regains focus, so reads
+  // made by agents in the meantime show up without closing the panel.
+  const openAuditSecret = secrets.find((s) => s.name === auditOpenFor) ?? null;
+  useRefreshOnFocus(
+    useCallback(() => {
+      if (openAuditSecret) void fetchAudit(openAuditSecret);
+    }, [openAuditSecret]),
+  );
 
   const handleReveal = async (name: string) => {
     const secret = secrets.find((s) => s.name === name);
@@ -487,11 +519,22 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
                       </p>
                       {auditLoading === secret.name ? (
                         <p className="text-sm text-shell-text-tertiary">Loading access log...</p>
-                      ) : (auditEntries[secret.name] ?? []).length === 0 ? (
+                      ) : auditErrorFor === secret.name ? (
+                        <p className="text-sm text-shell-text-tertiary">
+                          Could not load the access log.{" "}
+                          <button
+                            type="button"
+                            className="underline text-shell-text-secondary"
+                            onClick={() => void fetchAudit(secret)}
+                          >
+                            Retry
+                          </button>
+                        </p>
+                      ) : auditFor(secret.name).length === 0 ? (
                         <p className="text-sm text-shell-text-tertiary">No reads recorded yet.</p>
                       ) : (
                         <ul className="space-y-1">
-                          {(auditEntries[secret.name] ?? []).map((entry) => (
+                          {auditFor(secret.name).map((entry) => (
                             <li
                               key={entry.id}
                               className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm"

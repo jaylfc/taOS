@@ -322,13 +322,14 @@ class SecretsStore(BaseStore):
         if not row:
             return None
         agents = await self._get_agents(row[0])
+        plaintext = await self._dec(row[3], name=row[1], secret_id=row[0])
         if source is not None:
             await self._record_read(row[0], agent_name, source)
         return {
             "id": row[0],
             "name": row[1],
             "category": row[2],
-            "value": await self._dec(row[3], name=row[1], secret_id=row[0]),
+            "value": plaintext,
             "description": row[4],
             "write_once": bool(row[5]),
             "created_at": row[6],
@@ -495,9 +496,14 @@ class SecretsStore(BaseStore):
         Access events only: the secret id, who read it, when, and through
         which path (``source``).  Secret values are never written here.
         """
+        # INSERT ... SELECT with an existence check: a secret deleted
+        # between selection and this insert leaves no row instead of
+        # FK-failing the whole read (the audit table cascades on delete,
+        # so a row for a gone secret would be meaningless anyway).
         await self._db.execute(
-            "INSERT INTO secret_read_audit (secret_id, agent_name, read_at, source) VALUES (?, ?, ?, ?)",
-            (secret_id, agent_name, int(time.time()), source),
+            "INSERT INTO secret_read_audit (secret_id, agent_name, read_at, source) "
+            "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM secrets WHERE id = ?)",
+            (secret_id, agent_name, int(time.time()), source, secret_id),
         )
         await self._db.commit()
 

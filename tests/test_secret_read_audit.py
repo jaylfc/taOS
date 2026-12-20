@@ -99,3 +99,26 @@ class TestSecretReadAudit:
     async def test_audit_endpoint_unknown_secret_404(self, client):
         resp = await client.get("/api/secrets/999999/audit")
         assert resp.status_code == 404
+
+    async def test_failed_decrypt_is_not_audited(self, store):
+        """A read whose decryption fails delivered no plaintext, so it
+        must not leave an audit row."""
+        secret_id = await store.add("BROKEN_KEY", "v")
+        await store._db.execute(
+            "UPDATE secrets SET value = ? WHERE id = ?",
+            ("fernet:not-a-valid-token", secret_id),
+        )
+        await store._db.commit()
+        with pytest.raises(Exception):
+            await store.get("BROKEN_KEY", source="admin")
+        assert await store.get_read_audit(secret_id) == []
+
+    async def test_record_read_for_deleted_secret_is_skipped(self, store):
+        """A secret deleted between selection and the audit insert must
+        not FK-fail the whole read: the audit row is skipped instead."""
+        await store._record_read(999999, "agent-a", "agent")
+        async with store._db.execute(
+            "SELECT COUNT(*) FROM secret_read_audit"
+        ) as cursor:
+            (count,) = await cursor.fetchone()
+        assert count == 0
