@@ -10,6 +10,10 @@ Agents authenticate with their registry JWT (`Authorization: Bearer`) and reach 
 
 Granting `project_tasks` also makes the agent a project member.
 
+### project_tasks_read
+
+Look at one project's board: the `GET` task routes (list, ready, one card, comments, checklist items, context) and the cross-project aggregate. Every write is refused 403. Does NOT make the agent a project member.
+
 ### project_tasks_create
 
 `POST /api/projects/{pid}/tasks` — author new cards. SEPARATE scope from `project_tasks`; off by default.

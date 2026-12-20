@@ -944,6 +944,13 @@ The registry-JWT surface, by scope:
   the sole per-project gate, so an agent granted board A can never receive
   board B in the aggregate. Optional `?status=open|claimed|closed` filters
   tasks and is validated up front (400 on anything else).
+- **project_tasks_read**: LOOK at one project's board and nothing else. Opens
+  the `GET` task routes listed under project_tasks (list, ready, one card,
+  comments, checklist items, context) and includes the project in the
+  cross-project aggregate. Every write is refused 403: claim, release, close,
+  reopen, comment, create and edit. It does NOT make the agent a project member
+  and does not add it to the project's channel. Use it for agents that audit or
+  report, so they can check whether something is already carded.
 - **project_tasks_create**: `POST /api/projects/{pid}/tasks` (author new cards).
   This is a SEPARATE scope from project_tasks and is off by default; grant it
   explicitly when an agent needs to create cards.

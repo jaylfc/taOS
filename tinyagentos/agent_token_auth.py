@@ -107,10 +107,12 @@ async def _active_project_grants_by_project(
     registry,
     grants_store,
     canonical_id: str,
-    scope: str,
+    scope: str | tuple[str, ...],
     now: datetime | None = None,
 ) -> dict[str, dict]:
     """Internal helper returning active grants keyed by project_id.
+
+    ``scope`` may be a tuple: a grant of ANY of them counts.
 
     Same logic as ``active_project_grants`` but preserves the full grant dict
     for each project. Used by ``check_agent_project_grants`` to avoid
@@ -123,10 +125,11 @@ async def _active_project_grants_by_project(
     if now is None:
         now = datetime.now(timezone.utc)
 
+    wanted = (scope,) if isinstance(scope, str) else scope
     grants = await grants_store.list_grants(canonical_id)
     by_project: dict[str, dict] = {}
     for g in grants:
-        if g.get("scope") != scope:
+        if g.get("scope") not in wanted:
             continue
         pid = g.get("project_id")
         if not pid:
@@ -507,15 +510,39 @@ async def check_agent_scope_for_project(
     return canonical_id
 
 
+async def check_agent_any_scope_for_project(
+    request: Request, scopes: tuple[str, ...], project_id: str
+) -> Optional[str]:
+    """``check_agent_scope_for_project`` where ANY ONE of *scopes* is enough.
+
+    Each scope is checked in full against *project_id*, so a grant of one scope
+    on project A never combines with a grant of another on project B. When none
+    passes, the project-mismatch refusal wins over "missing scope", so a caller
+    that hides other projects behind a 404 keeps doing so.
+    """
+    refusal: Optional[HTTPException] = None
+    for scope in scopes:
+        try:
+            return await check_agent_scope_for_project(request, scope, project_id)
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+            if refusal is None or exc.detail == PROJECT_SCOPE_MISMATCH_DETAIL:
+                refusal = exc
+    if refusal is None:
+        raise ValueError("scopes must not be empty")
+    raise refusal
+
+
 async def check_agent_project_grants(
-    request: Request, required_scope: str
+    request: Request, required_scope: str | tuple[str, ...]
 ) -> tuple[Optional[str], dict[str, dict]]:
     """Resolve an agent's project-bound grants with ONE grant-store read.
 
     This is the cross-project sibling of ``check_agent_scope_for_project``: it
     performs the SAME full identity chain (EdDSA signature, active registry
     record, rotation cutoff) exactly once, then returns every ACTIVE grant of
-    ``required_scope`` keyed by ``project_id`` so a caller can authorize many
+    ``required_scope`` (any one of them, for a tuple) keyed by ``project_id`` so a caller can authorize many
     projects in O(1) per project instead of re-fetching ``list_grants`` and
     re-verifying the token for each one (the N+1 that a multi-project aggregate
     would otherwise pay).

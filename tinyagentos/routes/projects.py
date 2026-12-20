@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from tinyagentos.agent_token_auth import (
     PROJECT_SCOPE_MISMATCH_DETAIL,
+    check_agent_any_scope_for_project,
     check_agent_project_grants,
     check_agent_scope_for_project,
 )
@@ -732,11 +733,17 @@ async def _require_task_in_project(
     return task
 
 
+# Either grant lets an agent LOOK at a board. Only the read routes pass this;
+# every other task route keeps the default (project_tasks) or a narrower scope,
+# so a project_tasks_read token can never change anything.
+_TASK_READ_SCOPES = ("project_tasks", "project_tasks_read")
+
+
 async def _authorize_task_actor(
     request: Request,
     pstore,
     project_id: str,
-    scope: str = "project_tasks",
+    scope: "str | tuple[str, ...]" = "project_tasks",
     agent_grants: "dict[str, dict] | None" = None,
     agent_canonical_id: "str | None" = None,
 ) -> "tuple[str, bool, dict] | JSONResponse":
@@ -746,7 +753,8 @@ async def _authorize_task_actor(
 
     ``scope`` is a parameter because authoring uses a SEPARATE, narrower grant
     (``project_tasks_create``): project_tasks is documented and tested as read
-    plus lifecycle plus comments, so creation must not ride on it.
+    plus lifecycle plus comments, so creation must not ride on it. A tuple means
+    any one of them is enough (``_TASK_READ_SCOPES``, read routes only).
 
     ``agent_grants`` / ``agent_canonical_id`` are an optional fast path for the
     cross-project aggregate: the caller resolves the agent's identity + grant
@@ -796,8 +804,8 @@ async def _authorize_task_actor(
         return (agent_canonical_id, True, project)
 
     try:
-        caller = await check_agent_scope_for_project(
-            request, scope, project_id
+        caller = await check_agent_any_scope_for_project(
+            request, (scope,) if isinstance(scope, str) else scope, project_id
         )
     except HTTPException as exc:
         if exc.status_code == 403 and exc.detail == PROJECT_SCOPE_MISMATCH_DETAIL:
@@ -1021,7 +1029,9 @@ async def list_tasks(
     updated_since: float | None = None,
 ):
     pstore = request.app.state.project_store
-    auth = await _authorize_task_actor(request, pstore, project_id)
+    auth = await _authorize_task_actor(
+        request, pstore, project_id, scope=_TASK_READ_SCOPES
+    )
     if isinstance(auth, JSONResponse):
         return auth
     store = request.app.state.project_task_store
@@ -1066,7 +1076,8 @@ async def _caller_project_candidates(
 
       * session owner/admin -> own projects (``list_for_user``) or all (admin);
       * registry-JWT agent   -> only projects it holds an active
-        ``project_tasks`` grant for (grant-gated, taOS #1862).
+        ``project_tasks`` or ``project_tasks_read`` grant for (grant-gated,
+        taOS #1862).
 
     A caller with neither a session nor a Bearer never reaches this helper (the
     auth middleware 401s first), so the empty fallbacks below are belt-and-braces
@@ -1090,9 +1101,9 @@ async def _caller_project_candidates(
 
     # No session: a registry-JWT agent (the middleware only passes a Bearer
     # through on the allowlist and leaves user_id=None).  Resolve WHO the agent
-    # is AND its active project_tasks grants in one grant-store read.
+    # is AND its active board-read grants in one grant-store read.
     canonical_id, grants_by_project = await check_agent_project_grants(
-        request, "project_tasks"
+        request, _TASK_READ_SCOPES
     )
     if not canonical_id:
         return [], None, None
@@ -1141,7 +1152,7 @@ async def list_tasks_aggregate(
                 request,
                 pstore,
                 project["id"],
-                scope="project_tasks",
+                scope=_TASK_READ_SCOPES,
                 agent_grants=agent_grants,
                 agent_canonical_id=agent_canonical_id,
             )
@@ -1194,7 +1205,9 @@ async def ready_tasks(
     alongside ``task_relationships`` edges (defect tsk-wkah3z).
     """
     pstore = request.app.state.project_store
-    auth = await _authorize_task_actor(request, pstore, project_id)
+    auth = await _authorize_task_actor(
+        request, pstore, project_id, scope=_TASK_READ_SCOPES
+    )
     if isinstance(auth, JSONResponse):
         return auth
     store = request.app.state.project_task_store
@@ -1210,7 +1223,9 @@ async def get_task(
     request: Request,
 ):
     pstore = request.app.state.project_store
-    auth = await _authorize_task_actor(request, pstore, project_id)
+    auth = await _authorize_task_actor(
+        request, pstore, project_id, scope=_TASK_READ_SCOPES
+    )
     if isinstance(auth, JSONResponse):
         return auth
     store = request.app.state.project_task_store
@@ -1629,7 +1644,9 @@ async def task_context(
     if task is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     pstore = request.app.state.project_store
-    auth = await _authorize_task_actor(request, pstore, task["project_id"])
+    auth = await _authorize_task_actor(
+        request, pstore, task["project_id"], scope=_TASK_READ_SCOPES
+    )
     if isinstance(auth, JSONResponse):
         return auth
     return await store.get_task_context(task_id)
@@ -1729,7 +1746,9 @@ async def list_checklist_items(
     to see all items including archived ones.
     """
     pstore = request.app.state.project_store
-    auth = await _authorize_task_actor(request, pstore, project_id)
+    auth = await _authorize_task_actor(
+        request, pstore, project_id, scope=_TASK_READ_SCOPES
+    )
     if isinstance(auth, JSONResponse):
         return auth
     store = request.app.state.project_task_store
@@ -1787,7 +1806,9 @@ async def list_comments(
     request: Request,
 ):
     pstore = request.app.state.project_store
-    auth = await _authorize_task_actor(request, pstore, project_id)
+    auth = await _authorize_task_actor(
+        request, pstore, project_id, scope=_TASK_READ_SCOPES
+    )
     if isinstance(auth, JSONResponse):
         return auth
     store = request.app.state.project_task_store
