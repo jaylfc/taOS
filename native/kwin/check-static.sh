@@ -81,17 +81,17 @@ for f in $(grep -rlE '^X-KDE-(Wayland-Interfaces|DBUS-Restricted-Interfaces)=' "
 done
 
 # 4. the shell components the profile starts are installed by something
-env_file=$tree/profiles/desktop/shell.env
-if [ -r "$env_file" ]; then
+for env_file in "$tree"/profiles/*/shell.env; do
+    [ -r "$env_file" ] || continue
     comps=$(sed -n 's/^TAOS_SHELL_COMPONENTS="\(.*\)"/\1/p' "$env_file" | tail -n 1)
     for c in $comps; do
         known=0
         grep -q "[ /]bin/$c\$\|[ /]bin/$c[[:space:]]" "$tree/layout.tsv" && known=1
         grep -q "^\(pieces\|optional_pieces\)=\".*\b$c\b" "$installer" 2>/dev/null && known=1
         [ "$c" = taos-window-session-hook ] && known=1
-        [ "$known" -eq 1 ] || fail "profiles/desktop/shell.env starts $c, which nothing installs"
+        [ "$known" -eq 1 ] || fail "${env_file#"$tree"/} starts $c, which nothing installs"
     done
-fi
+done
 
 [ "$bad" -eq 0 ] && echo "check-static: ok"
 exit "$bad"

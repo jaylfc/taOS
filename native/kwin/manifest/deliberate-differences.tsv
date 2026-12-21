@@ -1,6 +1,6 @@
 # path	kind	reason
 # kinds: omitted (host file not installed), built (made by a recipe, never committed), changed (content differs on purpose), link (host copy installed as a symlink to the one repo copy), added
-bin/taos-kwin-session	changed	tsk-maaqnm: session start runs `taos-appgroups health` so app-group sockets lost to a reboot are re-applied; tsk-apzyiv: logout closes open windows via `taos-window close` before stopping KWin so site apps flush cookies cleanly; the display sleep stopgap service is stopped at session start, not restarted (taos-power replaces it); one comment line reworded earlier (it named a person)
+bin/taos-kwin-session	changed	tsk-maaqnm: session start runs `taos-appgroups health` so app-group sockets lost to a reboot are re-applied; tsk-apzyiv: logout closes open windows via `taos-window close` before stopping KWin so site apps flush cookies cleanly; the display sleep stopgap service is stopped at session start, not restarted (taos-power replaces it); `--profile mobile` starts the phone session (locked, overlay defaults, screen guard required); one comment line reworded earlier (it named a person)
 bin/taos-kwin-bridge	changed	tsk-um3td6: the screenshot verbs refuse a locked session (screen_locked/locked_refusal before the spectacle call); no other behaviour change
 bin/taos-kwin-swaybg	built	compiled binary, never committed: swaybg/build.sh builds it from the upstream tarball plus swaybg/taos-swaybg-namespace.patch
 bin/taos-session-select	omitted	chose between sway and KWin; the greeter wrapper starts taos-kwin-session directly (spec 4)
@@ -23,3 +23,8 @@ lib/taos_power/wlidle.py	added	display sleep, lock and inhibit service replacing
 session-bin/taos-power	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 shell.env	changed	the component list starts taos-power (display sleep, lock and sleep) and its argument
 share/defaults/kscreenlockerrc	added	kscreenlocker locks by itself after 5 minutes by default; the taOS power settings own locking, so its own autolock and lock on resume start off (missing keys only, a person's own choice is kept)
+bin/taos-home	added	the phone's home button
+session-bin/taos-home	added	the phone's home button, on the session PATH
+share/profiles/mobile/kwinrc	added	phone defaults for KWin, read only by the phone session
+share/profiles/mobile/kscreenlockerrc	added	phone lock timing, read only by the phone session
+share/profiles/mobile/shell.env	added	phone shell component list

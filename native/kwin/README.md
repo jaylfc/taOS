@@ -19,6 +19,14 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `layout.tsv`, `install.sh`, `check-static.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin`; `check-static.sh` is the check `native/install-desktop.sh` runs before installing |
 | `tests/` | the manifest test, the grants test, the hygiene test |
 
+## Phone session (`--profile mobile`)
+
+`taos-kwin-session --profile mobile` is the phone's session. It starts locked, opens every app maximised with no title
+bar, and shows the launcher as the home screen (`taos-home`, the bar's taOS button). Its KDE defaults
+(`profiles/mobile/`) are read through `XDG_CONFIG_DIRS` and never copied into `~/.config`, because Plasma Mobile uses
+the same account. `taos-screen-guard.service` owns screen off: if it is not running the session ends. Any end nobody
+asked for exits with a failure, so the unit that runs it can bring the previous shell back.
+
 ## Display sleep, lock and sleep (`power/`)
 
 `taos-power daemon` is a shell component (see `profiles/desktop/shell.env`), so the session supervisor restarts it
