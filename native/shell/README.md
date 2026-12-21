@@ -463,6 +463,9 @@ pipewire-pulse in a temporary runtime directory and is skipped when those
 tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
+A screen that reports no physical size (a phone panel) has no recommended scale: `taos-bar` and `taos-display` keep the
+scale the compositor chose.
+
 ## Bluetooth headphones and speakers (`shell/bluetooth`)
 
 The sound menu has a "Bluetooth devices" part under the wired outputs: the
