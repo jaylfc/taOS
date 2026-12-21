@@ -82,16 +82,20 @@ async def test_npm_pins_latest_and_confines_the_prefix(tmp_path):
     assert result["version"] == "1.2.3"
     assert result["sandbox"] == "prefix"
     app_dir = tmp_path / "apps" / "cloudflare-mcp"
+    apps = tmp_path / "apps"
     cmd = runner.await_args.args[0]
     assert cmd[0] == "/usr/bin/npm"
     assert "--ignore-scripts" in cmd
     assert "--prefix" in cmd
-    assert str(app_dir) in cmd
+    # The npm prefix is confined to apps/ (it is the per-attempt staging dir,
+    # renamed into app_dir on success).
+    prefix = Path(cmd[cmd.index("--prefix") + 1])
+    assert prefix.is_relative_to(apps)
     assert "-g" not in cmd
     env = runner.await_args.kwargs["env"]
-    assert env["HOME"] == str(app_dir)
-    assert env["npm_config_prefix"] == str(app_dir)
-    assert env["npm_config_cache"] == str(app_dir / ".npm-cache")
+    assert Path(env["HOME"]).is_relative_to(apps)
+    assert Path(env["npm_config_prefix"]).is_relative_to(apps)
+    assert Path(env["npm_config_cache"]).is_relative_to(apps)
     assert env["npm_config_ignore_scripts"] == "true"
     pin = json.loads((app_dir / "taos-npm-pin.json").read_text())
     assert pin["version"] == "1.2.3"
@@ -132,7 +136,13 @@ async def test_npm_bwrap_binds_only_the_app_dir(tmp_path):
     for index, arg in enumerate(cmd):
         if arg == "--bind":
             binds.append((cmd[index + 1], cmd[index + 2]))
-    assert binds == [(str(app_dir), str(app_dir))]
+    # The bwrap bind is confined to apps/ (it is the per-attempt staging dir,
+    # renamed into app_dir on success).
+    apps = tmp_path / "apps"
+    assert len(binds) == 1
+    bind_src, bind_dst = binds[0]
+    assert bind_src == bind_dst
+    assert Path(bind_src).is_relative_to(apps)
 
 
 @pytest.mark.asyncio
@@ -248,3 +258,64 @@ async def test_remote_rejects_unsafe_urls(url):
     result = await RemoteInstaller().install("hosted-mcp", {"url": url})
     assert result["success"] is False
     assert result["status_code"] == 400
+
+
+@pytest.mark.asyncio
+async def test_npm_failed_attempt_does_not_remove_a_successful_install(tmp_path):
+    """CodeRabbit PR #4878 npm_installer.py:223.
+
+    Two requests for the same app can pass the installed check before either
+    finishes. If request A succeeds and request B's download then fails, B's
+    cleanup must not delete A's completed installation. The installer works in a
+    per-attempt staging directory and only renames it into place on success, so
+    a failed attempt cleans up its own staging dir and leaves the app dir alone.
+    """
+    apps = tmp_path / "apps"
+    apps.mkdir()
+    app_dir = apps / "cloudflare-mcp"
+    # A successful install already in place (request A).
+    app_dir.mkdir()
+    (app_dir / "marker").write_text("A succeeded")
+
+    installer = _installer(tmp_path)
+
+    # Request B: the registry resolves, but the tarball download fails.
+    async def failing_download(url, dest):
+        raise OSError("download exploded")
+
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", failing_download),
+    ):
+        result = await installer.install("cloudflare-mcp", {"package": _PACKAGE})
+
+    assert result["success"] is False
+    # A's completed installation survives B's failed attempt.
+    assert (app_dir / "marker").read_text() == "A succeeded"
+
+
+@pytest.mark.asyncio
+async def test_npm_success_renames_staging_into_place(tmp_path):
+    """The successful install lands in the app dir, not left in a staging dir."""
+    installer = _installer(tmp_path)
+    app_dir = tmp_path / "apps" / "cloudflare-mcp"
+
+    async def download(url, dest):
+        dest.write_bytes(_TARBALL)
+        return _TARBALL
+
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+        patch("tinyagentos.installers.npm_installer.run_cmd", AsyncMock(return_value=(0, ""))),
+        patch("tinyagentos.installers.npm_installer.resolve_npm", return_value="/usr/bin/npm"),
+        patch("tinyagentos.installers.npm_installer.resolve_bwrap", return_value=None),
+    ):
+        result = await installer.install("cloudflare-mcp", {"package": _PACKAGE})
+
+    assert result["success"] is True
+    assert app_dir.is_dir()
+    assert (app_dir / "taos-npm-pin.json").exists()
+    # No leftover staging directory under apps/.
+    leftovers = [p for p in (tmp_path / "apps").iterdir() if p.name != "cloudflare-mcp"]
+    assert leftovers == []

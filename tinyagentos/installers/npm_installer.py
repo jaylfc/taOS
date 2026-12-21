@@ -7,6 +7,7 @@ When bubblewrap is on PATH the npm process can write only that app directory.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import uuid
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -113,6 +115,19 @@ def _exact_version(version: str) -> str | None:
     if not text or not _EXACT_VERSION.fullmatch(text):
         return "npm version must be an exact semver, not a range or tag"
     return None
+
+
+_APP_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _app_lock(app_dir: Path) -> asyncio.Lock:
+    """One install transaction at a time per app dir. Module-level so it is
+    shared even when the store builds a fresh installer per request."""
+    key = str(app_dir)
+    lock = _APP_LOCKS.get(key)
+    if lock is None:
+        lock = _APP_LOCKS[key] = asyncio.Lock()
+    return lock
 
 
 class NpmInstaller(AppInstaller):
@@ -215,78 +230,114 @@ class NpmInstaller(AppInstaller):
         return {"version": version, "integrity": integrity, "tarball": tarball}, None
 
     async def _materialize(self, app_id: str, app_dir: Path, name: str, resolved: dict) -> dict:
-        app_dir.mkdir(parents=True, exist_ok=True)
-        tarball_path = app_dir / "package.tgz"
+        # One transaction at a time per app dir, so a second install for the same
+        # app cannot race the first one's files (CodeRabbit npm_installer.py:223).
+        async with _app_lock(app_dir):
+            return await self._materialize_locked(app_id, app_dir, name, resolved)
+
+    async def _materialize_locked(self, app_id: str, app_dir: Path, name: str, resolved: dict) -> dict:
+        # Work in a per-attempt staging directory and rename it into place only
+        # on success. A failed attempt removes its OWN staging dir and never
+        # touches an installation a concurrent or earlier request completed.
+        staging = app_dir.parent / f".{app_dir.name}.staging-{os.getpid()}-{uuid.uuid4().hex}"
+        staging.mkdir(parents=True, exist_ok=True)
         try:
-            data = await download_tarball(resolved["tarball"], tarball_path)
-        except Exception as exc:
-            self._remove(app_id)
-            return {"success": False, "error": f"npm tarball download failed: {exc}"}
-        actual = _integrity_of(data)
-        if not _same_integrity(actual, resolved["integrity"]):
-            self._remove(app_id)
-            return {
-                "success": False,
-                "error": "tarball integrity does not match the registry pin",
-                "status_code": 400,
-            }
-        npm_bin = resolve_npm()
-        if not npm_bin:
-            self._remove(app_id)
-            return {"success": False, "error": "npm is not available on this controller"}
-        bwrap = resolve_bwrap()
-        npm_args = [
-            "install",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "--no-update-notifier",
-            "--prefix",
-            str(app_dir),
-            str(tarball_path),
-        ]
-        cmd = _npm_command(bwrap, app_dir, npm_bin, npm_args)
-        env = _npm_env(app_dir)
-        code, output = await run_cmd(cmd, cwd=str(app_dir), env=env)
-        if code != 0:
-            self._remove(app_id)
-            detail = (output or "").strip()[:500]
-            return {"success": False, "error": f"npm install failed: {detail or 'npm exited non-zero'}"}
-        sandbox = "bwrap" if bwrap else "prefix"
-        pin = {
-            "package": name,
-            "version": resolved["version"],
-            "integrity": resolved["integrity"],
-            "sandbox": sandbox,
-            "tarball": tarball_path.name,
-        }
-        (app_dir / "taos-npm-pin.json").write_text(json.dumps(pin, indent=2) + "\n")
-        launch = [
-            npm_bin,
-            "exec",
-            "--prefix",
-            str(app_dir),
-            "--offline",
-            "--ignore-scripts",
-            "--",
-            name,
-        ]
-        return {
-            "success": True,
-            "path": str(app_dir),
-            "version": resolved["version"],
-            "integrity": resolved["integrity"],
-            "transport": "stdio",
-            "sandbox": sandbox,
-            "mcp_config": {
-                "source": "store",
-                "cmd": launch,
+            tarball_path = staging / "package.tgz"
+            try:
+                data = await download_tarball(resolved["tarball"], tarball_path)
+            except Exception as exc:
+                self._remove_dir(staging)
+                return {"success": False, "error": f"npm tarball download failed: {exc}"}
+            actual = _integrity_of(data)
+            if not _same_integrity(actual, resolved["integrity"]):
+                self._remove_dir(staging)
+                return {
+                    "success": False,
+                    "error": "tarball integrity does not match the registry pin",
+                    "status_code": 400,
+                }
+            npm_bin = resolve_npm()
+            if not npm_bin:
+                self._remove_dir(staging)
+                return {"success": False, "error": "npm is not available on this controller"}
+            bwrap = resolve_bwrap()
+            npm_args = [
+                "install",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--no-update-notifier",
+                "--prefix",
+                str(staging),
+                str(tarball_path),
+            ]
+            cmd = _npm_command(bwrap, staging, npm_bin, npm_args)
+            env = _npm_env(staging)
+            code, output = await run_cmd(cmd, cwd=str(staging), env=env)
+            if code != 0:
+                self._remove_dir(staging)
+                detail = (output or "").strip()[:500]
+                return {"success": False, "error": f"npm install failed: {detail or 'npm exited non-zero'}"}
+            sandbox = "bwrap" if bwrap else "prefix"
+            pin = {
+                "package": name,
                 "version": resolved["version"],
                 "integrity": resolved["integrity"],
-                "package": name,
-                "prefix": str(app_dir),
-            },
-        }
+                "sandbox": sandbox,
+                "tarball": tarball_path.name,
+            }
+            (staging / "taos-npm-pin.json").write_text(json.dumps(pin, indent=2) + "\n")
+            # Move into place. If an earlier install already occupies the app dir,
+            # take it aside first; it is only discarded once the rename succeeds.
+            if app_dir.exists():
+                app_dir.rename(app_dir.with_name(app_dir.name + ".old"))
+            try:
+                staging.rename(app_dir)
+            except OSError:
+                # The move failed; put the previous installation back.
+                old = app_dir.with_name(app_dir.name + ".old")
+                if old.exists():
+                    old.rename(app_dir)
+                raise
+            old = app_dir.with_name(app_dir.name + ".old")
+            if old.exists():
+                shutil.rmtree(old)
+            launch = [
+                npm_bin,
+                "exec",
+                "--prefix",
+                str(app_dir),
+                "--offline",
+                "--ignore-scripts",
+                "--",
+                name,
+            ]
+            return {
+                "success": True,
+                "path": str(app_dir),
+                "version": resolved["version"],
+                "integrity": resolved["integrity"],
+                "transport": "stdio",
+                "sandbox": sandbox,
+                "mcp_config": {
+                    "source": "store",
+                    "cmd": launch,
+                    "version": resolved["version"],
+                    "integrity": resolved["integrity"],
+                    "package": name,
+                    "prefix": str(app_dir),
+                },
+            }
+        except Exception as exc:
+            self._remove_dir(staging)
+            return {"success": False, "error": f"npm install failed: {exc}"}
+
+    @staticmethod
+    def _remove_dir(path: Path) -> None:
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            pass
 
     async def uninstall(self, app_id: str) -> dict:
         if self._app_dir(app_id) is None:

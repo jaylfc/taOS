@@ -21,8 +21,43 @@ async def run_cmd(
         cwd=cwd,
         env=env,
     )
-    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        # The caller removes the files this process worked in, so stop and reap
+        # the child before returning; --die-with-parent does not help because
+        # the controller that runs us stays alive.
+        await _terminate_and_reap(proc)
+        raise
+    except asyncio.CancelledError:
+        _terminate(proc)
+        raise
     return proc.returncode, stdout.decode() if stdout else ""
+
+
+def _terminate(proc) -> None:
+    if proc.returncode is None:
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            pass
+
+
+async def _terminate_and_reap(proc) -> None:
+    _terminate(proc)
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=10)
+        return
+    except asyncio.TimeoutError:
+        pass
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        return
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=10)
+    except asyncio.TimeoutError:
+        pass
 
 
 class AppInstaller(ABC):
