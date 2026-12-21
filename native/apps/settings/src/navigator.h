@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <QJsonObject>
 #include <QObject>
 #include <QStringList>
 
@@ -20,6 +21,14 @@ public:
     QString setting() const { return m_setting; }
     QString query() const { return m_query; }
     void setQuery(const QString &q);
+
+    // The app's resume value as taos-app-state: an opaque JSON document (4 KB cap,
+    // UTF-8 JSON, untrusted by the receiver). Empty when there is nothing to resume.
+    Q_INVOKABLE QJsonObject taosAppState() const;
+    // Resume from a taos-app-state value produced by this app: navigate to the
+    // section and setting it records. False (and no change) for an unknown section
+    // or setting.
+    bool applyTaosAppState(const QJsonObject &state);
 
     // False (and no change) for an unknown section or setting. A setting alone implies its section.
     Q_INVOKABLE bool navigate(const QString &section, const QString &setting = QString());
