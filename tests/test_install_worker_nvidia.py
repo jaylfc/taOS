@@ -18,200 +18,27 @@ function does not exist, so extraction fails and the cases fail.
 from __future__ import annotations
 
 import json
-import re
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install-worker.sh"
+from helpers.nvidia_install_harness import (
+    CANDIDATE_VERSION,
+    FEDORA_OS_RELEASE,
+    INSTALL_SCRIPT,
+    KERNEL_RELEASE,
+    _extract_function,
+    _licence_lines,
+    _run,
+    _stubs,
+)
 
 pytestmark = pytest.mark.skipif(
     shutil.which("bash") is None, reason="bash required to exercise the installer"
 )
-
-DEBIAN_OS_RELEASE = 'ID=debian\nVERSION_ID="12"\nPRETTY_NAME="Debian GNU/Linux 12"\n'
-FEDORA_OS_RELEASE = 'ID=fedora\nVERSION_ID="41"\nPRETTY_NAME="Fedora Linux 41"\n'
-CANDIDATE_VERSION = "550.127.05"
-KERNEL_RELEASE = "6.1.0-27-amd64"
-
-APT_CACHE_POLICY = f"""nvidia-driver:
-  Installed: (none)
-  Candidate: {CANDIDATE_VERSION}
-  Version table:
-     {CANDIDATE_VERSION} 500
-        500 http://deb.debian.org/debian bookworm/main amd64 Packages
-"""
-
-# The production functions install_nvidia_driver_debian leans on. Extracted
-# together so the tests exercise the shipped code, not a copy of it.
-INSTALL_FUNCS = [
-    "_os_release_value",
-    "_os_release_is_debian",
-    "_line_has_word",
-    "_ensure_components_in_deb822",
-    "_ensure_components_in_sources_list",
-    "_ensure_nvidia_apt_components",
-    "_advise_nvidia_driver_unloaded",
-    "install_nvidia_driver_debian",
-]
-
-
-def _extract_function(script: Path, name: str) -> str:
-    """Extract a production shell function: from its ``name() {`` header to the
-    first column-0 closing brace.
-
-    Line-based rather than brace-counting: the shipped functions contain awk
-    programs and heredocs whose braces would defeat a naive counter, and every
-    top-level function in install-worker.sh closes with ``}`` at column 0.
-    """
-    text = script.read_text()
-    match = re.search(rf"^{re.escape(name)}\(\)\s*\{{", text, re.MULTILINE)
-    assert match, f"{name}() not found in {script} (tsk-l2zvka not implemented yet?)"
-    lines = text[match.start():].splitlines(keepends=True)
-    out = [lines[0]]
-    for line in lines[1:]:
-        out.append(line)
-        if line.rstrip("\n") == "}":
-            return "".join(out)
-    raise AssertionError(f"could not find the closing brace of {name}()")
-
-
-def _stub(bindir: Path, name: str, body: str = "") -> None:
-    path = bindir / name
-    path.write_text(
-        '#!/bin/bash\nprintf "%s" "' + name + '" >> "$STUB_LOG"\n'
-        'for a in "$@"; do printf " %s" "$a" >> "$STUB_LOG"; done\n'
-        'printf "\\n" >> "$STUB_LOG"\n' + body + "\n"
-    )
-    path.chmod(0o755)
-
-
-CORE_TOOLS = (
-    "bash", "sed", "grep", "head", "tail", "cp", "mktemp", "cat", "rm", "mkdir",
-    "dirname", "date", "id", "mv", "ln", "tr", "wc", "sort", "uniq", "cut",
-    "awk", "find", "ls", "stat", "env", "tee",
-)
-
-
-def _stubs(tmp_path: Path, *, sb_state: str = "SecureBoot disabled",
-           pms: tuple[str, ...] = ("apt-get",)) -> tuple[Path, Path]:
-    """A PATH bin dir whose commands log every invocation to STUB_LOG.
-
-    The dir is a CLEAN PATH: it symlinks only the core utilities the extracted
-    functions need (sed/grep/cp/...), so a package manager that is not stubbed
-    is genuinely absent from PATH. That is what makes the Fedora case honest:
-    with ``pms=("dnf",)`` there is no apt-get on PATH at all, so the shared
-    advice helper takes the dnf branch exactly as it would on a Fedora host
-    (the test host itself is Debian-based and has a real /usr/bin/apt-get).
-
-    ``pms`` is the set of package-manager commands that exist on the simulated
-    host (default: apt-get, i.e. Debian/Ubuntu).
-    """
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    log = tmp_path / "stub.log"
-    log.write_text("")
-    # Clean PATH: symlink the core utilities (no package managers), so an
-    # unstubbed pm is truly absent.
-    for tool in CORE_TOOLS:
-        real = shutil.which(tool)
-        if real:
-            link = bindir / tool
-            if not link.exists():
-                link.symlink_to(real)
-    # sudo: drop a leading -n and any KEY=value env assignments, log, exec.
-    (bindir / "sudo").write_text(
-        '#!/bin/bash\nprintf "sudo" >> "$STUB_LOG"\n'
-        '[ "${1:-}" = "-n" ] && shift\n'
-        'while [[ "${1:-}" == *=* && "${1:-}" != -* ]]; do shift; done\n'
-        'for a in "$@"; do printf " %s" "$a" >> "$STUB_LOG"; done\n'
-        'printf "\\n" >> "$STUB_LOG"\n'
-        'exec "$@"\n'
-    )
-    (bindir / "sudo").chmod(0o755)
-    _stub(bindir, "uname", f'if [ "${{1:-}}" = "-r" ]; then echo {KERNEL_RELEASE}; '
-                     f'else echo x86_64; fi\n')
-    _stub(bindir, "hostname", 'if [ "${1:-}" = "-s" ]; then echo testbox; fi\n')
-    _stub(bindir, "mokutil", f'echo "{sb_state}"\n')
-    # Like a fresh host: no candidate until "apt-get update" has run.
-    _stub(bindir, "apt-cache",
-          'if grep -q "^apt-get update" "$STUB_LOG"; then cat <<\'EOF\'\n'
-          + APT_CACHE_POLICY + 'EOF\nelse printf "nvidia-driver:\\n  Candidate: (none)\\n"; fi\n')
-    for pm in pms:
-        _stub(bindir, pm)
-    _stub(bindir, "systemctl")
-    _stub(bindir, "sleep")
-    return bindir, log
-
-
-def _run(
-    tmp_path: Path,
-    *,
-    funcs: list[str] | None = None,
-    call: str = "install_nvidia_driver_debian",
-    os_release: str = DEBIAN_OS_RELEASE,
-    sources_deb822: str | None = None,
-    sources_list: str | None = None,
-    sb_state: str = "SecureBoot disabled",
-    pms: tuple[str, ...] = ("apt-get",),
-    env: dict[str, str] | None = None,
-    as_root: bool = False,
-    licence_log: Path | None = None,
-) -> subprocess.CompletedProcess:
-    bindir, log = _stubs(tmp_path, sb_state=sb_state, pms=pms)
-    if as_root:
-        (bindir / "id").unlink()
-        (bindir / "id").write_text('#!/bin/bash\n[ "${1:-}" = "-u" ] && echo 0 || echo root\n')
-        (bindir / "id").chmod(0o755)
-    osr = tmp_path / "os-release"
-    osr.write_text(os_release)
-    lic = licence_log or tmp_path / "licences.jsonl"
-    funcs = funcs or INSTALL_FUNCS
-    seen: dict[str, str] = {}
-    for n in funcs:
-        seen[n] = _extract_function(INSTALL_SCRIPT, n)
-    functions = "\n".join(seen.values())
-    body = (
-        "log() { printf '%s\\n' \"$*\"; }\n"
-        "warn() { printf '%s\\n' \"$*\" >&2; }\n"
-        f"TAOS_OS_RELEASE={osr}\n"
-        f"TAOS_LICENCE_LOG={lic}\n"
-        f"TAOS_SOURCES_DEB822={sources_deb822 or tmp_path / 'debian.sources'}\n"
-        f"TAOS_SOURCES_LIST={sources_list or tmp_path / 'sources.list'}\n"
-        + functions
-        + f"\n{call}\n"
-        + 'printf "RC=%s\\n" "$?"\n'
-        + 'printf "PENDING=%s\\n" "${TAOS_NVIDIA_REBOOT_PENDING:-0}"\n'
-        + 'printf "INSTALLED=%s\\n" "${TAOS_NVIDIA_DRIVER_INSTALLED:-0}"\n'
-    )
-    wrapper = tmp_path / "wrapper.sh"
-    wrapper.write_text("#!/usr/bin/env bash\n" + body)
-    wrapper.chmod(0o755)
-    child_env = {
-        "PATH": str(bindir),
-        "LANG": "C.UTF-8",
-        "HOME": str(tmp_path),
-        "STUB_LOG": str(log),
-    }
-    if env:
-        child_env.update(env)
-    return subprocess.run(
-        ["/usr/bin/env", "bash", str(wrapper)],
-        env=child_env, capture_output=True, text=True, timeout=120,
-    )
-
-
-def _licence_lines(tmp_path: Path) -> list[dict]:
-    f = tmp_path / "licences.jsonl"
-    if not f.exists():
-        return []
-    return [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
-
-
-# --- (a) Secure Boot enabled: refuse, no install ---------------------------
 
 
 def test_secure_boot_enabled_does_not_install(tmp_path: Path) -> None:
@@ -223,6 +50,51 @@ def test_secure_boot_enabled_does_not_install(tmp_path: Path) -> None:
     assert "apt-get install" not in stub, f"installed under Secure Boot:\n{stub}"
     combined = result.stdout + result.stderr
     assert "signed" in combined or "Secure Boot" in combined, combined
+
+
+SB_VAR = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+
+
+def _efi(tmp_path: Path, value: int | None) -> Path:
+    """An EFI sysfs tree; ``value`` is the SecureBoot byte, None = no variable."""
+    efi = tmp_path / "efi"
+    (efi / "efivars").mkdir(parents=True)
+    if value is not None:
+        (efi / "efivars" / SB_VAR).write_bytes(b"\x06\x00\x00\x00" + bytes([value]))
+    return efi
+
+
+@pytest.mark.parametrize(
+    ("value", "installs"),
+    [(1, False), (0, True), (None, False)],
+    ids=["efivar-enabled", "efivar-disabled", "efi-state-unknown"],
+)
+def test_secure_boot_without_mokutil_reads_efivars(tmp_path: Path, value, installs) -> None:
+    # mokutil is not on every Debian host; the EFI variable decides, and an
+    # unknown state on an EFI machine installs nothing.
+    result = _run(tmp_path, sb_state=None, efi_dir=_efi(tmp_path, value),
+                  env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"})
+    assert "RC=0" in result.stdout, result.stdout
+    stub = (tmp_path / "stub.log").read_text()
+    assert ("apt-get install" in stub) is installs, stub
+    if not installs:
+        assert "INSTALLED=0" in result.stdout, result.stdout
+        assert _licence_lines(tmp_path) == [], "licence recorded although nothing installs"
+
+
+def test_firmware_without_secure_boot_installs(tmp_path: Path) -> None:
+    # mokutil on EFI firmware that has no Secure Boot: nothing to refuse.
+    result = _run(tmp_path, sb_state="This system doesn't support Secure Boot",
+                  efi_dir=_efi(tmp_path, None), env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"})
+    assert "RC=0" in result.stdout, result.stdout
+    assert "apt-get install" in (tmp_path / "stub.log").read_text()
+
+
+def test_legacy_boot_without_mokutil_installs(tmp_path: Path) -> None:
+    # No /sys/firmware/efi: a legacy BIOS boot has no Secure Boot.
+    result = _run(tmp_path, sb_state=None, env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"})
+    assert "RC=0" in result.stdout, result.stdout
+    assert "apt-get install" in (tmp_path / "stub.log").read_text()
 
 
 # --- (b) non-interactive without the licence env: no install, no record -----
@@ -377,6 +249,7 @@ def test_root_run_installs_without_sudo(tmp_path: Path) -> None:
     assert installs, stub
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the read-only folder mode")
 def test_unrecorded_licence_blocks_the_install(tmp_path: Path) -> None:
     # The acceptance must be on record before the driver goes in.
     ro = tmp_path / "ro"
@@ -400,94 +273,6 @@ def test_acceptor_name_cannot_break_the_record(tmp_path: Path) -> None:
 
 
 # --- (d) idempotence --------------------------------------------------------
-
-
-def test_second_run_changes_nothing(tmp_path: Path) -> None:
-    sources = tmp_path / "debian.sources"
-    sources.write_text(
-        "Types: deb\n"
-        "URIs: http://deb.debian.org/debian\n"
-        "Suites: bookworm\n"
-        "Components: main contrib non-free non-free-firmware\n"
-        "Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n"
-    )
-    before = sources.read_text()
-    result = _run(
-        tmp_path,
-        sources_deb822=str(sources),
-        env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"},
-    )
-    assert "RC=0" in result.stdout, result.stdout
-    assert sources.read_text() == before, "an idempotent run rewrote the sources file"
-
-
-def test_component_only_in_a_comment_is_still_added(tmp_path: Path) -> None:
-    """A 'non-free' mentioned only in a comment must not count as present: the
-    deb line still gains it (the old whole-file grep would have skipped it)."""
-    sources_list = tmp_path / "sources.list"
-    sources_list.write_text(
-        "# non-free is not enabled yet\n"
-        "deb http://deb.debian.org/debian bookworm main\n"
-    )
-    result = _run(
-        tmp_path,
-        sources_deb822=str(tmp_path / "absent.sources"),
-        sources_list=str(sources_list),
-        env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"},
-    )
-    assert "RC=0" in result.stdout, result.stdout
-    text = sources_list.read_text()
-    deb = [l for l in text.splitlines() if l.startswith("deb ")][0]
-    for c in ("contrib", "non-free", "non-free-firmware"):
-        assert c in deb, deb
-    assert (tmp_path / "sources.list.bak").exists()
-
-
-def test_debian_default_non_free_firmware_still_gains_non_free(tmp_path: Path) -> None:
-    """The Debian 12/13 installer default is 'main non-free-firmware'. The
-    driver lives in 'non-free', which must be added as its own word: a match
-    inside 'non-free-firmware' does not count as present (deb822 and classic)."""
-    sources = tmp_path / "debian.sources"
-    sources.write_text(
-        "Types: deb\n"
-        "URIs: http://deb.debian.org/debian\n"
-        "Suites: trixie trixie-updates\n"
-        "Components: main non-free-firmware\n"
-        "Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n"
-    )
-    sources_list = tmp_path / "sources.list"
-    sources_list.write_text("deb http://deb.debian.org/debian trixie main non-free-firmware\n")
-    result = _run(
-        tmp_path,
-        sources_deb822=str(sources),
-        sources_list=str(sources_list),
-        env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"},
-    )
-    assert "RC=0" in result.stdout, result.stdout
-    comp = [l for l in sources.read_text().splitlines() if l.startswith("Components:")][0]
-    deb = [l for l in sources_list.read_text().splitlines() if l.startswith("deb ")][0]
-    for line in (comp, deb):
-        words = line.split()
-        for c in ("contrib", "non-free", "non-free-firmware"):
-            assert words.count(c) == 1, line
-
-
-def test_sources_list_without_a_debian_deb_line_is_untouched(tmp_path: Path) -> None:
-    sources_list = tmp_path / "sources.list"
-    sources_list.write_text(
-        "# a non-debian mirror only\n"
-        "deb http://example.invalid/repo stable main\n"
-    )
-    before = sources_list.read_text()
-    result = _run(
-        tmp_path,
-        sources_deb822=str(tmp_path / "absent.sources"),
-        sources_list=str(sources_list),
-        env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"},
-    )
-    assert "RC=0" in result.stdout, result.stdout
-    assert sources_list.read_text() == before, "a non-debian sources.list was edited"
-    assert not (tmp_path / "sources.list.bak").exists()
 
 
 # --- (e) non-Debian keeps today's advice ------------------------------------

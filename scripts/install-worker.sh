@@ -1439,6 +1439,30 @@ _ensure_nvidia_apt_components() {
     _ensure_components_in_sources_list "${TAOS_SOURCES_LIST:-/etc/apt/sources.list}" || return 1
 }
 
+# Prints enabled, disabled or unknown. mokutil answers first when it is
+# installed; otherwise the SecureBoot EFI variable decides (4 attribute bytes,
+# then the value byte). No EFI folder means a legacy BIOS boot: no Secure Boot.
+# TAOS_EFI_DIR is a test seam for /sys/firmware/efi.
+_secure_boot_state() {
+    local sb efi var byte
+    if command -v mokutil >/dev/null 2>&1; then
+        sb="$(mokutil --sb-state 2>/dev/null || true)"
+        if [[ "$sb" == *"SecureBoot enabled"* ]]; then echo enabled; return 0; fi
+        if [[ "$sb" == *"SecureBoot disabled"* || "$sb" == *"doesn't support Secure Boot"* ]]; then
+            echo disabled; return 0
+        fi
+    fi
+    efi="${TAOS_EFI_DIR:-/sys/firmware/efi}"
+    if [[ ! -d "$efi" ]]; then echo disabled; return 0; fi
+    var="$efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    byte="$(od -An -tu1 -j4 -N1 "$var" 2>/dev/null | tr -d '[:space:]')"
+    case "$byte" in
+        1) echo enabled ;;
+        0) echo disabled ;;
+        *) echo unknown ;;
+    esac
+}
+
 # Install the NVIDIA proprietary driver on Debian (tsk-l2zvka). Called from
 # the NVIDIA branch of detect_and_advise_accelerators when a card is on the
 # bus but the module is not loaded. Returns 0 in every outcome (the worker
@@ -1458,16 +1482,19 @@ install_nvidia_driver_debian() {
     fi
 
     # 1. Secure Boot: the driver needs a signed module. Refuse, keep the
-    #    printed advice.
-    if command -v mokutil >/dev/null 2>&1; then
-        local sb
-        sb="$(mokutil --sb-state 2>/dev/null || true)"
-        if [[ "$sb" == *"SecureBoot enabled"* ]]; then
+    #    printed advice. An EFI machine whose state cannot be read is
+    #    refused too: nothing on the host changes on a guess.
+    local sb
+    sb="$(_secure_boot_state)"
+    if [[ "$sb" != "disabled" ]]; then
+        if [[ "$sb" == "enabled" ]]; then
             warn "Secure Boot is enabled: the NVIDIA driver needs a signed kernel module"
-            warn "  enroll a MOK / sign the module first, then re-run this installer"
-            warn "  advice (as today): sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
-            return 0
+        else
+            warn "could not read the Secure Boot state (no mokutil answer, no readable EFI variable): not installing the NVIDIA driver"
         fi
+        warn "  enroll a MOK / sign the module first, then re-run this installer"
+        warn "  advice (as today): sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+        return 0
     fi
 
     # 1. Licence first: proprietary driver, never bundled, fetched on first use.

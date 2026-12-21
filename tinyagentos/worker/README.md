@@ -135,10 +135,15 @@ views, built in `heartbeat_gpu.py`:
 
 When `scripts/install-worker.sh` detects an NVIDIA card on the PCIe bus with
 the kernel module not loaded, on Debian it installs the proprietary driver
-itself (the owner's rule: the user never types a command). The installer:
+itself (the owner's rule: the user never types a command). This step runs on
+in-place installs (`TAOS_WORKER_MODE=in-place`); the default LXC worker install
+does not reach it yet (card tsk-f5njbo). The installer:
 
 - refuses when Secure Boot is enabled (the driver needs a signed module), and
-  prints the manual advice instead;
+  prints the manual advice instead. The state comes from `mokutil --sb-state`
+  when mokutil is installed, otherwise from the `SecureBoot` EFI variable; an
+  EFI machine whose state cannot be read is refused the same way, and a legacy
+  BIOS boot (no `/sys/firmware/efi`) has no Secure Boot;
 - asks for the licence first: on an interactive run it shows the licence URL
   and asks y/N; on a non-interactive run it proceeds only with
   `TAOS_ACCEPT_NVIDIA_LICENCE=1` (`TAOS_LICENCE_ACCEPTED_BY` records an owner
