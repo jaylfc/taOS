@@ -72,6 +72,34 @@ the machine still pairs and advertises engines. On hosts without incus
 (macOS, Windows) the enrollment step is skipped and reported, and pairing +
 engine advertisement still work.
 
+Flags added for the installer path (tsk-4dfk6e):
+
+- `--pair-only` pairs in the foreground (prints the PIN), then exits 0
+  without registering or starting the daemon. A machine that already holds a
+  signing key in its state dir exits 0 at once.
+- `--no-incus-enroll` registers and heartbeats and advertises engines, but
+  leaves this host's incus configuration alone (no listener change, no
+  enrollment) and logs that it was skipped.
+
+#### Installer: `TAOS_WORKER_MODE=in-place` (Linux)
+
+```bash
+TAOS_WORKER_MODE=in-place bash install-worker.sh http://your-server:6969
+```
+
+Installs the join-in-place daemon as a systemd service running as the
+`taos` system user (no password, no login shell, no group grants). No worker
+LXC, no new storage pool, no `incus admin init` / `incus launch`, no
+nftables rule and no bundled Ollama; existing incus pools and containers are
+left alone. Defaults: install dir `/opt/tinyagentos`, state dir
+`/var/lib/taos-cluster-worker/state`. The controller URL is required. Pairing
+runs in the foreground as `taos` (the PIN shows on the installer's terminal)
+before the service starts. The unit passes `--no-incus-enroll` unless
+`TAOS_INCUS_ENROLL=1`. `TAOS_INCUS_PORT` (30000-32767 only) adds
+`--incus-port` and a line in `/etc/taos/ports.tsv`. The only sudo `taos`
+gets is the one deploy helper. Rollback: `systemctl disable --now
+tinyagentos-worker`, remove `/etc/sudoers.d/taos-worker`.
+
 Design note: `docs/design/join-in-place-worker-mode.md`.
 
 ### GPU memory in the heartbeat

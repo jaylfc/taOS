@@ -284,6 +284,7 @@ async def join_in_place(
     advertise_ip: str | None = None,
     agent=None,
     print_fn=print,
+    configure_listener: bool = True,
 ) -> dict:
     """Pair this machine, put the incus listener up, and report the engines.
 
@@ -314,9 +315,13 @@ async def join_in_place(
     )
     result["pair"] = pair
 
-    listener = await ensure_incus_listener(
-        incus_port, incus_address, replace=replace_incus_listener,
-    )
+    if configure_listener:
+        listener = await ensure_incus_listener(
+            incus_port, incus_address, replace=replace_incus_listener,
+        )
+    else:
+        # --no-incus-enroll: leave this host's incus configuration alone.
+        listener = {"ok": False, "detail": "skipped (--no-incus-enroll)"}
     result["incus_listener"] = listener
     result["incus_port"] = incus_port
 
@@ -335,6 +340,7 @@ async def run_join_in_place_daemon(
     replace_incus_listener: bool = False,
     advertise_ip: str | None = None,
     extra_capabilities: list[str] | None = None,
+    enroll_incus: bool = True,
 ) -> None:
     """Run the join-in-place host service until interrupted.
 
@@ -365,6 +371,7 @@ async def run_join_in_place_daemon(
             incus_address=incus_address,
             replace_incus_listener=replace_incus_listener,
             advertise_ip=advertise_ip,
+            configure_listener=enroll_incus,
         )
     print(f"[join] paired as '{name}' -> {controller_url}")
     print(f"[join] worker url: {result['worker_url']}")
@@ -401,7 +408,9 @@ async def run_join_in_place_daemon(
     # listener is available (incus absent, refused address, existing listener):
     # the machine still pairs and advertises engines.
     listener = result.get("incus_listener", {})
-    if listener.get("ok"):
+    if not enroll_incus:
+        print("[join] incus enrollment skipped (--no-incus-enroll)")
+    elif listener.get("ok"):
         incus_url = f"https://{result['incus_address']}:{result['incus_port']}"
         async with httpx.AsyncClient(timeout=15) as client:
             enroll = await enroll_incus_remote(
@@ -418,6 +427,33 @@ async def run_join_in_place_daemon(
         await agent.run()
     except KeyboardInterrupt:
         agent.stop()
+
+
+async def run_pair_only(
+    controller_url: str,
+    name: str | None = None,
+    state_dir: Path | None = None,
+    *,
+    advertise_ip: str | None = None,
+) -> dict:
+    """Pair this machine in the foreground and return; never registers.
+
+    The installer runs this before the service starts so the PIN shows on its
+    terminal. Already paired (a signing key in the state dir) returns at once.
+    """
+    import httpx
+
+    from tinyagentos.worker.pairing import default_state_dir
+
+    state_dir = state_dir or default_state_dir()
+    name = name or _default_name()
+    advertise_ip = advertise_ip or _lan_ip_for(controller_url)
+    async with httpx.AsyncClient(timeout=15) as client:
+        result = await pair_join_controller(
+            client, controller_url, name, f"http://{advertise_ip}", state_dir,
+        )
+    print(f"[join] paired as '{name}' -> {controller_url}")
+    return result
 
 
 def _default_name() -> str:

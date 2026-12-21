@@ -39,6 +39,26 @@
 #                             overriding the macOS detection. Set automatically
 #                             on macOS: "gpu-metal,cpu-inference" on Apple
 #                             Silicon, "cpu-inference" on Intel.
+#     TAOS_WORKER_MODE        lxc (default): today's two-phase install into a
+#                             privileged worker LXC. in-place (Linux only):
+#                             join this host through the join-in-place daemon
+#                             as the unprivileged `taos` system user. No worker
+#                             LXC, no new storage pool, no incus init/launch,
+#                             no nftables rule, no bundled Ollama; existing
+#                             incus pools and containers are left alone.
+#                             In-place defaults: TAOS_INSTALL_DIR=/opt/tinyagentos,
+#                             state dir /var/lib/taos-cluster-worker/state. The
+#                             controller URL is required; pairing runs in the
+#                             foreground (PIN on this terminal) before the
+#                             service starts. The only root action granted to
+#                             `taos` is the one deploy helper (sudoers).
+#     TAOS_INCUS_ENROLL       in-place only: 1 enrols this host's incus daemon
+#                             as a controller remote. Default off (the daemon
+#                             runs with --no-incus-enroll) until incus token
+#                             generation moves to a root helper (tsk-yqnv6q).
+#     TAOS_INCUS_PORT         in-place only: incus listener port for
+#                             --incus-port; must be inside 30000-32767 and is
+#                             recorded in /etc/taos/ports.tsv.
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
@@ -90,7 +110,19 @@ _default_worker_name() {
     fi
 }
 WORKER_NAME="${TAOS_WORKER_NAME:-$(_default_worker_name)}"
-INSTALL_DIR="${TAOS_INSTALL_DIR:-$HOME/.local/share/tinyagentos-worker}"
+WORKER_MODE="${TAOS_WORKER_MODE:-lxc}"
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    INSTALL_DIR="${TAOS_INSTALL_DIR:-/opt/tinyagentos}"
+    WORKER_USER="taos"
+else
+    INSTALL_DIR="${TAOS_INSTALL_DIR:-$HOME/.local/share/tinyagentos-worker}"
+    WORKER_USER="${USER:-$(id -un)}"
+fi
+WORKER_STATE_DIR="${TAOS_WORKER_STATE_DIR:-/var/lib/taos-cluster-worker/state}"
+WORKER_UNIT_PATH="/etc/systemd/system/tinyagentos-worker.service"
+SUDOERS_FILE="/etc/sudoers.d/taos-worker"
+HELPER_DST="/usr/local/bin/taos-deploy-helper"
+PORTS_TSV="/etc/taos/ports.tsv"
 BRANCH="${TAOS_BRANCH:-master}"
 REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS}"
 SERVICE_MODE="${TAOS_SERVICE:-auto}"
@@ -101,6 +133,12 @@ arch="$(uname -m)"
 log() { printf '\033[1;34m[worker-install]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[worker-install]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[worker-install]\033[0m %s\n' "$*" >&2; exit 1; }
+
+case "$WORKER_MODE" in
+    lxc) ;;
+    in-place) [[ "$os_name" == "Linux" ]] || die "TAOS_WORKER_MODE=in-place is Linux only" ;;
+    *) die "TAOS_WORKER_MODE must be lxc or in-place (got: $WORKER_MODE)" ;;
+esac
 
 log "os=$os_name arch=$arch controller=$CONTROLLER_URL name=$WORKER_NAME"
 log "install_dir=$INSTALL_DIR branch=$BRANCH"
@@ -487,6 +525,10 @@ pair_worker() {
 # it is already done before acting.
 
 install_and_enroll_incus() {
+    if [[ "$WORKER_MODE" == "in-place" ]]; then
+        log "in-place mode: not installing or enrolling incus"
+        return 0
+    fi
     # ── 1. Install incus if absent ──────────────────────────────────────
     if command -v incus >/dev/null 2>&1; then
         log "incus already installed at $(command -v incus)"
@@ -869,23 +911,53 @@ BEESEOF
     install_worker_service_root
 }
 
+# --- in-place host setup --------------------------------------------------
+# TAOS_WORKER_MODE=in-place: touch nothing in incus. Existing pools and
+# containers stay as they are; only the install + state dirs are prepared.
+
+in_place_host_setup() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    have_root_or_sudo || die "in-place mode needs root or passwordless sudo to create the taos user and its service"
+
+    if command -v incus >/dev/null 2>&1 \
+        && [[ -n "$(incus storage list --format=csv 2>/dev/null)" ]]; then
+        log "incus already initialised: leaving existing pools and containers alone"
+    fi
+
+    # The installing user clones + builds the venv; ensure_taos_user hands the
+    # tree to taos afterwards. Reclaim it first so a re-run can git-update.
+    $sudo_cmd mkdir -p "$INSTALL_DIR" "$WORKER_STATE_DIR"
+    $sudo_cmd chown -R "$(id -un)" "$INSTALL_DIR"
+}
+
 # --- phase 1 entry-point --------------------------------------------------
-# On a bare host (PHASE=host, Linux only) run host prep and exit.
+# On a bare host (PHASE=host, Linux only) run host prep and exit (lxc mode),
+# or prepare the in-place dirs and fall through (in-place mode).
 # Phase 2 (inside the worker LXC) falls through to the rest of the script.
 
-if [[ "$os_name" == "Linux" && "$PHASE" == "host" ]]; then
-    phase1_host_prep
-    setup_port_forward
-    reexec_into_worker_lxc
-    log "install complete (phase 1 + phase 2)"
-    exit 0
-fi
+dispatch_phase() {
+    if [[ "$os_name" == "Linux" && "$PHASE" == "host" ]]; then
+        if [[ "$WORKER_MODE" == "in-place" ]]; then
+            in_place_host_setup
+            return 0
+        fi
+        phase1_host_prep
+        setup_port_forward
+        reexec_into_worker_lxc
+        log "install complete (phase 1 + phase 2)"
+        exit 0
+    fi
 
-if [[ "$os_name" == "Linux" && "$PHASE" == "inside" ]]; then
-    phase2_inside_lxc
-    log "phase 2 complete; worker LXC registered with controller"
-    exit 0
-fi
+    if [[ "$os_name" == "Linux" && "$PHASE" == "inside" ]]; then
+        phase2_inside_lxc
+        log "phase 2 complete; worker LXC registered with controller"
+        exit 0
+    fi
+    return 0
+}
+
+dispatch_phase
 
 # --- system dependencies --------------------------------------------------
 
@@ -1317,6 +1389,10 @@ fi
 # this worker only does image gen via the NPU).
 
 install_taos_ollama() {
+    if [[ "$WORKER_MODE" == "in-place" ]]; then
+        log "in-place mode: skipping bundled Ollama install"
+        return 0
+    fi
     if [[ "${TAOS_NO_OLLAMA:-}" == "1" || "${TAOS_NO_OLLAMA:-}" == "true" ]]; then
         log "TAOS_NO_OLLAMA=1 — skipping bundled Ollama install"
         return 0
@@ -1485,12 +1561,18 @@ if [[ -z "${TAOS_SKIP_BENCHMARK:-}" ]]; then
     || warn "benchmark runner not available yet — skipping (worker will run without baseline scores)"
 fi
 
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    ensure_taos_user
+fi
+
 # --- incus enrollment (after worker registration) ------------------------
 # The controller's /incus-enroll endpoint returns 404 for unknown workers.
 # The benchmark runner above registers the worker, so enrollment must come
 # after it completes.
 
-if [[ "${TAOS_SKIP_INCUS:-}" == "1" || "${TAOS_SKIP_INCUS:-}" == "true" ]]; then
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    log "in-place mode: incus install and enrollment skipped"
+elif [[ "${TAOS_SKIP_INCUS:-}" == "1" || "${TAOS_SKIP_INCUS:-}" == "true" ]]; then
     log "TAOS_SKIP_INCUS=1 — skipping incus install and enrollment"
 else
     if [[ "$os_name" == "Linux" ]]; then
@@ -1527,7 +1609,7 @@ install_deploy_helper() {
     if [[ "$(id -u)" != "0" ]]; then sudo_cmd="sudo"; fi
 
     local helper_src="$INSTALL_DIR/scripts/taos-deploy-helper.sh"
-    local helper_dst="/usr/local/bin/taos-deploy-helper"
+    local helper_dst="$HELPER_DST"
 
     if [[ -f "$helper_src" ]]; then
         $sudo_cmd cp "$helper_src" "$helper_dst"
@@ -1541,19 +1623,114 @@ install_deploy_helper() {
     # Sudoers drop-in: let the worker user run the deploy helper without a
     # password. Only this one script is allowed — the worker cannot execute
     # arbitrary commands as root.
-    local sudoers="/etc/sudoers.d/taos-worker"
+    local sudoers="$SUDOERS_FILE"
     $sudo_cmd tee "$sudoers" > /dev/null <<SUDOERS
 # TinyAgentOS worker — passwordless backend deployment
 # Allows the controller to install/update backends on this worker
 # without SSH or interactive password prompts.
-$USER ALL=(ALL) NOPASSWD: $helper_dst
+$WORKER_USER ALL=(ALL) NOPASSWD: $helper_dst
 SUDOERS
     $sudo_cmd chmod 440 "$sudoers"
-    log "sudoers drop-in installed at $sudoers — $USER can run $helper_dst without password"
+    log "sudoers drop-in installed at $sudoers - $WORKER_USER can run $helper_dst without password"
+}
+
+# --- in-place worker (TAOS_WORKER_MODE=in-place) ---------------------------
+
+# The taos system user: no password, no login shell, no group grants. It owns
+# the install and state dirs; its only root action is the one deploy helper.
+ensure_taos_user() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    if getent passwd taos >/dev/null 2>&1; then
+        log "user taos already exists"
+    else
+        $sudo_cmd useradd --system --home-dir /var/lib/taos-cluster-worker \
+            --shell /usr/sbin/nologin taos
+        log "created system user taos (no password, no login shell)"
+    fi
+    $sudo_cmd mkdir -p "$WORKER_STATE_DIR"
+    $sudo_cmd chown taos "$(dirname "$WORKER_STATE_DIR")"
+    $sudo_cmd chown -R taos "$INSTALL_DIR" "$WORKER_STATE_DIR"
+}
+
+validate_incus_port() {
+    local port="${TAOS_INCUS_PORT:-}"
+    [[ -z "$port" ]] && return 0
+    if ! [[ "$port" =~ ^[0-9]+$ ]] || (( port < 30000 || port > 32767 )); then
+        die "TAOS_INCUS_PORT=$port is outside the taOS safe port range 30000-32767"
+    fi
+}
+
+# Append the port to the machine registry unless it is already listed.
+record_incus_port() {
+    local port="${TAOS_INCUS_PORT:-}"
+    [[ -z "$port" ]] && return 0
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    if [[ -f "$PORTS_TSV" ]] && awk -F'\t' -v p="$port" '$1 == p {f=1} END {exit !f}' "$PORTS_TSV"; then
+        log "port $port already listed in $PORTS_TSV"
+        return 0
+    fi
+    $sudo_cmd mkdir -p "$(dirname "$PORTS_TSV")"
+    printf '%s\ttaos-incus\tworker incus listener\n' "$port" | $sudo_cmd tee -a "$PORTS_TSV" > /dev/null
+    log "recorded port $port in $PORTS_TSV"
+}
+
+# Foreground pairing as taos so the PIN prints on this terminal.
+pair_in_place() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    [[ -n "$CONTROLLER_URL" ]] || die "in-place mode needs the controller URL: install-worker.sh http://<controller-ip>:6969"
+    log "pairing with $CONTROLLER_URL as taos (enter the PIN in taOS > Cluster > Add worker)"
+    $sudo_cmd runuser -u taos -- env TAOS_WORKER_STATE_DIR="$WORKER_STATE_DIR" \
+        "$INSTALL_DIR/.venv/bin/python" -m tinyagentos.worker "$CONTROLLER_URL" \
+        --name "$WORKER_NAME" --pair-only
+}
+
+install_linux_systemd_in_place() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    validate_incus_port
+
+    local flags="--headless --join-in-place"
+    if [[ "${TAOS_INCUS_ENROLL:-}" != "1" ]]; then
+        flags="$flags --no-incus-enroll"
+    fi
+    if [[ -n "${TAOS_INCUS_PORT:-}" ]]; then
+        flags="$flags --incus-port $TAOS_INCUS_PORT"
+    fi
+
+    install_deploy_helper
+
+    $sudo_cmd tee "$WORKER_UNIT_PATH" > /dev/null <<UNIT
+[Unit]
+Description=TinyAgentOS Worker (join-in-place)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=taos
+WorkingDirectory=$INSTALL_DIR
+ExecStart=$INSTALL_DIR/.venv/bin/python -m tinyagentos.worker $CONTROLLER_URL --name $WORKER_NAME $flags
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+Environment=TAOS_WORKER_STATE_DIR=$WORKER_STATE_DIR
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    log "installed $WORKER_UNIT_PATH (runs as taos)"
+    record_incus_port
+    $sudo_cmd systemctl daemon-reload
+    $sudo_cmd systemctl enable --now tinyagentos-worker
+    log "worker running as system service (join-in-place)"
+    log "logs:  journalctl -u tinyagentos-worker -f"
 }
 
 install_linux_systemd_system() {
-    local unit="/etc/systemd/system/tinyagentos-worker.service"
+    local unit="$WORKER_UNIT_PATH"
     local sudo_cmd=""
     if [[ "$(id -u)" != "0" ]]; then
         sudo_cmd="sudo"
@@ -1640,7 +1817,9 @@ EOF
 }
 
 install_linux_systemd() {
-    if have_root_or_sudo; then
+    if [[ "$WORKER_MODE" == "in-place" ]]; then
+        install_linux_systemd_in_place
+    elif have_root_or_sudo; then
         install_linux_systemd_system
     else
         install_linux_systemd_user
@@ -1703,6 +1882,10 @@ EOF
 
 if [[ "$os_name" == "Darwin" && "$SERVICE_MODE" != "skip" ]]; then
     pair_worker
+fi
+
+if [[ "${WORKER_MODE:-lxc}" == "in-place" && "$SERVICE_MODE" != "skip" ]]; then
+    pair_in_place
 fi
 
 if [[ "$SERVICE_MODE" == "skip" ]]; then

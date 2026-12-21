@@ -137,6 +137,29 @@ live rollout, not hardcoded here.
    clean. This is exactly the "without the privileged worker LXC" property the
    card asks for.
 
+## Installer path (tsk-4dfk6e)
+
+`scripts/install-worker.sh` with `TAOS_WORKER_MODE=in-place` (Linux) installs
+this daemon on a host as a dedicated `taos` system user, the shape already
+running by hand on the reference host: install dir `/opt/tinyagentos`, state
+dir `/var/lib/taos-cluster-worker/state`.
+
+- No worker LXC, storage pool, `incus admin init|storage|launch`, nftables rule
+  or bundled Ollama. If incus already has a pool the installer logs
+  `incus already initialised: leaving existing pools and containers alone`.
+- `taos` has no password and `/usr/sbin/nologin`, and is NOT added to
+  `incus-admin` (that group is root in practice) nor given
+  `SupplementaryGroups=`. Its only root action is the one deploy helper, via a
+  sudoers line naming `taos` and the single helper path.
+- Pairing runs in the foreground (`--pair-only`, as `taos`) so the PIN prints
+  on the installer's terminal; the service then starts with a key in place.
+- The unit runs `... --headless --join-in-place --no-incus-enroll`. Enrolment
+  needs incus token generation, which needs root-equivalent incus access; it
+  moves to a root-helper action (tsk-yqnv6q) before enrolment is turned on
+  (`TAOS_INCUS_ENROLL=1` is the opt-in until then).
+- `TAOS_INCUS_PORT` must be 30000-32767 and is recorded once in
+  `/etc/taos/ports.tsv`.
+
 ## Rollback
 
 - Stop + disable the `taos-join` service. The engines keep running standalone

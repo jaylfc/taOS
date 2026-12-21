@@ -391,3 +391,91 @@ async def test_join_in_place_reports_listener_unavailable(tmp_path):
     assert result["incus_listener"]["detail"] == "incus not installed"
     assert result["engines"] == []  # no agent passed: nothing to probe
     assert client.calls == []
+
+# ======================================================================
+# tsk-4dfk6e: --pair-only and --no-incus-enroll
+# ======================================================================
+def _run_main(argv):
+    import sys
+    from tinyagentos.worker import __main__ as wmain
+
+    with patch.object(sys, "argv", ["tinyagentos.worker", *argv]):
+        wmain.main()
+
+
+def test_pair_only_pairs_then_exits_without_registering(tmp_path, monkeypatch):
+    """--pair-only runs only pair_join_controller with the given state dir:
+    no agent, no registration, no incus, no daemon."""
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    pair = AsyncMock(return_value={"status": "paired", "signing_key": b"k"})
+    daemon = AsyncMock()
+
+    class _NoAgent:
+        def __init__(self, *a, **k):
+            raise AssertionError("--pair-only must not build a WorkerAgent")
+
+    with patch.object(jip, "pair_join_controller", pair), \
+         patch.object(jip, "run_join_in_place_daemon", daemon), \
+         patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"), \
+         patch("tinyagentos.worker.agent.WorkerAgent", _NoAgent):
+        _run_main(["http://pi:6969", "--name", "box", "--pair-only"])
+
+    assert pair.await_count == 1
+    assert pair.call_args.args[1:3] == ("http://pi:6969", "box")
+    assert pair.call_args.args[4] == tmp_path
+    daemon.assert_not_called()
+
+
+def test_pair_only_already_paired_exits_at_once(tmp_path, monkeypatch):
+    """A signing key already in the state dir: exit 0 with no round-trip."""
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    save_signing_key(tmp_path, b"\x77" * 32)
+
+    async def never(*a, **k):
+        raise AssertionError("must not poll when already paired")
+
+    with patch.object(jip, "run_manual_pairing", never), \
+         patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        _run_main(["http://pi:6969", "--name", "box", "--pair-only"])
+
+
+@pytest.mark.asyncio
+async def test_no_incus_enroll_skips_listener_and_enroll(tmp_path):
+    """enroll_incus=False: pairs, registers, advertises, but never touches the
+    incus listener or enroll_incus_remote; the skip is logged."""
+    save_signing_key(tmp_path, b"\x88" * 32)
+    events = []
+
+    class _Agent:
+        def __init__(self, *a, **k):
+            pass
+
+        async def register(self):
+            events.append("register")
+            return True
+
+        async def detect_backends(self):
+            return []
+
+        async def run(self):
+            events.append("run")
+
+    listener = AsyncMock()
+    enroll = AsyncMock()
+    with patch("tinyagentos.worker.agent.WorkerAgent", _Agent), \
+         patch.object(jip, "ensure_incus_listener", listener), \
+         patch.object(jip, "enroll_incus_remote", enroll), \
+         patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        await jip.run_join_in_place_daemon(
+            "http://pi:6969", "box", tmp_path, enroll_incus=False,
+        )
+    assert events == ["register", "run"]
+    listener.assert_not_called()
+    enroll.assert_not_called()
+
+
+def test_cli_passes_no_incus_enroll_through():
+    daemon = AsyncMock()
+    with patch.object(jip, "run_join_in_place_daemon", daemon):
+        _run_main(["http://pi:6969", "--join-in-place", "--no-incus-enroll"])
+    assert daemon.call_args.kwargs["enroll_incus"] is False
