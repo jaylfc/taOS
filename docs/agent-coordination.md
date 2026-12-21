@@ -948,7 +948,8 @@ The registry-JWT surface, by scope:
   the `GET` task routes listed under project_tasks (list, ready, one card,
   comments, checklist items, context) and includes the project in the
   cross-project aggregate. Every write is refused 403: claim, release, close,
-  reopen, comment, create and edit. It does NOT make the agent a project member
+  reopen, comment, create and edit. (An agent whose write grant is on another
+  project gets that project's usual 404 instead.) It does NOT make the agent a project member
   and does not add it to the project's channel. Use it for agents that audit or
   report, so they can check whether something is already carded.
 - **project_tasks_create**: `POST /api/projects/{pid}/tasks` (author new cards).

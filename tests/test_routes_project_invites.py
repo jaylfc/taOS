@@ -468,11 +468,13 @@ async def _mint_os_invite(client, *, approval_mode="auto", scopes=None, display_
 
 @pytest.mark.asyncio
 async def test_os_invite_strips_project_scoped_grants(client, app):
+    from tinyagentos.routes.agent_auth_requests import _PROJECT_SCOPES
+
     # An OS-level (project-less) invite must not carry project-bound scopes.
     resp = await client.post(
         "/api/agents/invites",
         json={
-            "scopes": ["a2a_send", "project_tasks", "canvas_read", "canvas_write"],
+            "scopes": ["a2a_send", *sorted(_PROJECT_SCOPES)],
             "approval_mode": "auto",
             "check_interval_secs": 1800,
         },

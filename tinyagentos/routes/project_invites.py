@@ -36,7 +36,7 @@ from tinyagentos.projects.invite_store import (
 )
 from tinyagentos.rate_limit import rate_limited_response
 from tinyagentos.routes.a2a_bus import _is_url_safe_for_credential
-from tinyagentos.routes.agent_auth_requests import VALID_SCOPES
+from tinyagentos.routes.agent_auth_requests import _PROJECT_SCOPES, VALID_SCOPES
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -105,7 +105,7 @@ class RedeemInviteIn(BaseModel):
 # (project-less) invite has no project to bind them to, so they are stripped
 # before minting rather than granted verbatim: an OS invite must never hand out
 # project-scoped authority that resolves to no project.
-_PROJECT_SCOPED = {"project_tasks", "project_tasks_create", "project_tasks_update", "canvas_read", "canvas_write", "notifications_write"}
+_PROJECT_SCOPED = _PROJECT_SCOPES | {"notifications_write"}
 
 
 def _strip_reserved_project_prefix(slug: str) -> str:
