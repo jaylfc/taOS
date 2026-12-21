@@ -131,6 +131,43 @@ views, built in `heartbeat_gpu.py`:
   card's own free memory. A card whose memory cannot be read is sent with
   `measured: false` and null figures, never as 0.
 
+### NVIDIA driver install (Debian)
+
+When `scripts/install-worker.sh` detects an NVIDIA card on the PCIe bus with
+the kernel module not loaded, on Debian it installs the proprietary driver
+itself (the owner's rule: the user never types a command). This step runs on
+in-place installs (`TAOS_WORKER_MODE=in-place`); the default LXC worker install
+does not reach it yet (card tsk-f5njbo). The installer:
+
+- refuses when Secure Boot is enabled (the driver needs a signed module), and
+  prints the manual advice instead. The state comes from `mokutil --sb-state`
+  when mokutil is installed, otherwise from the `SecureBoot` EFI variable; an
+  EFI machine whose state cannot be read is refused the same way, and a legacy
+  BIOS boot (no `/sys/firmware/efi`) has no Secure Boot;
+- asks for the licence first: on an interactive run it shows the licence URL
+  and asks y/N; on a non-interactive run it proceeds only with
+  `TAOS_ACCEPT_NVIDIA_LICENCE=1` (`TAOS_LICENCE_ACCEPTED_BY` records an owner
+  who accepted elsewhere). Without acceptance nothing on the host changes;
+- enables the `contrib non-free non-free-firmware` apt components (the
+  proprietary driver lives in non-free), editing the deb822 or classic sources
+  file as root, idempotently, keeping a `.bak`, then runs `apt-get update`.
+  Each component is matched as a whole word, so the Debian installer default
+  `main non-free-firmware` still gains `non-free`;
+- records the acceptance (who, licence + driver version, when) as one JSON
+  line in `/var/lib/tinyagentos-worker/licences.jsonl`, written as root; if the
+  record cannot be written the driver is not installed;
+- installs `linux-headers-$(uname -r) nvidia-driver firmware-misc-nonfree` and,
+  on failure, warns with the apt output tail and continues (the worker still
+  installs on CPU);
+- reboots only when allowed: `TAOS_ALLOW_REBOOT=1`, or an interactive yes. The
+  reboot runs at the very end of the install, after the service unit is in
+  place, so the worker service (enabled, restarts at boot) re-probes the GPU on
+  the next start. No resume unit is needed.
+
+Other distros (and a Debian host where the module is already loaded) keep the
+printed advice. The licence-acceptance records are forwarded to the controller's
+`LicenseAcceptancesStore` by a follow-up card, not here.
+
 ### Finding the controller (mDNS discovery)
 
 The controller advertises itself on the LAN as `_tinyagentos._tcp.local.`
