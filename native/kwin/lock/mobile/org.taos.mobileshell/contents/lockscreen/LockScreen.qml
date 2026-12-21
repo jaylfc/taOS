@@ -27,12 +27,19 @@ Item {
     // The battery has no source the lock may read in L1 (it is limited to the controller GETs below), so
     // it stays hidden until a later slice gives it one.
     property int batteryPercent: -1
+    // Unlock timing. PAM names its own delay after a wrong PIN; the fallback is for an authenticator that does not.
+    property int retryFallbackMs: 3000
+    property int retryMarginMs: 300
+    property int idleCloseMs: 15000
+    property int answerTimeoutMs: 20000
 
     // ---- state ----------------------------------------------------------------------------------------
     property bool _unlocked: false
     readonly property bool unlocked: _unlocked
     property bool keypadOpen: false
-    property bool authBusy: false
+    property bool authBusy: false          // a PIN was handed to PAM and it has not answered yet
+    property int _failDelayMs: 0
+    readonly property bool retryWait: retryTimer.running
     property string pinMessage: ""
     property string currentView: "agents"
     property var weather: null
@@ -171,31 +178,50 @@ Item {
     }
 
     // ---- unlock ----------------------------------------------------------------------------------------
+    // An attempt is started when the keypad opens and when the delay after a failure is over, never from the failure
+    // itself: kscreenlocker answers an attempt made during the delay with another failure at once, so restarting there
+    // spins until the delay ends and refuses the right PIN meanwhile.
     function openKeypad() {
         if (root._unlocked || root.keypadOpen) return
         root.pinMessage = ""
         pad.clear()
         root.keypadOpen = true
         root.noKeyboard()
-        if (root.auth) root.auth.startAuthenticating()
+        if (root.auth && !root.retryWait) root.auth.startAuthenticating()
     }
+    // authBusy stays as it is: PAM still owes an answer to a PIN that was sent before the keypad closed.
     function closeKeypad() {
         root.keypadOpen = false
         root.noKeyboard()
-        root.authBusy = false
         root.pinMessage = ""
         pad.clear()
     }
     function submitPin(pin) {
-        if (!root.auth || root.authBusy || pin.length === 0) return
+        if (!root.auth || root.authBusy || root.retryWait || pin.length === 0) return
         root.authBusy = true
         root.pinMessage = ""
         pad.clear()                               // the digits leave the pad as they go to respond()
         root.auth.startAuthenticating()
         root.auth.respond(pin)
     }
-    // Every exit from an attempt other than success and failure (those clear the pad in their handlers):
-    // the greeter hiding or the screen turning off. The PIN is dropped and the keypad closed.
+    // Typed digits must not wait for the next person. KWin tells the lock nothing when the panel turns off, so the
+    // keypad closes by itself when no key was pressed for a while (well before the panel turns off).
+    Timer {
+        id: idleTimer
+        interval: root.idleCloseMs
+        running: root.keypadOpen && !root.authBusy
+        onTriggered: root.closeKeypad()
+    }
+    Timer {
+        id: retryTimer
+        onTriggered: { if (root.keypadOpen && root.auth) root.auth.startAuthenticating() }
+    }
+    Timer {
+        interval: root.answerTimeoutMs
+        running: root.authBusy
+        onTriggered: { root.authBusy = false; root.pinMessage = "Unlock did not respond. Try again." }
+    }
+    // The greeter hiding or leaving the foreground also drops the PIN and closes the keypad.
     property int appState: Qt.application.state
     onAppStateChanged: { if (appState !== Qt.ApplicationActive) root.closeKeypad() }
     onVisibleChanged: { if (!visible) root.closeKeypad() }
@@ -208,15 +234,24 @@ Item {
             root._unlocked = true
             if (root.quitOnUnlock) Qt.quit()
         }
+        // Arrives just before failed(): how long PAM refuses the next attempt.
+        function onLoginFailedDelayStarted(kind, authenticator, usec) {
+            if (kind === 0) root._failDelayMs = Math.ceil(usec / 1000)
+        }
         function onFailed(kind) {
             // Only the interactive (PIN) authenticator reports kind 0; the others are not ours to show.
             if (kind !== undefined && kind !== 0) return
+            var tried = root.authBusy             // a cancelled attempt (suspend) fails too, with no PIN sent
             root.authBusy = false
-            root.pinMessage = "Wrong PIN. Try again."
             pad.clear()
-            pad.shake()
+            if (tried && root.keypadOpen) {
+                root.pinMessage = "Wrong PIN. Try again."
+                pad.shake()
+            }
             root.noKeyboard()
-            if (root.auth) root.auth.startAuthenticating()
+            retryTimer.interval = (root._failDelayMs > 0 ? root._failDelayMs : root.retryFallbackMs) + root.retryMarginMs
+            root._failDelayMs = 0
+            retryTimer.restart()
         }
         function onInfoMessageChanged() { if (root.auth.infoMessage) root.pinMessage = root.auth.infoMessage }
         function onErrorMessageChanged() { if (root.auth.errorMessage) root.pinMessage = root.auth.errorMessage }
@@ -679,6 +714,8 @@ Item {
         u: root.u
         message: root.pinMessage
         busy: root.authBusy
+        waiting: root.retryWait
+        onPinChanged: { if (idleTimer.running) idleTimer.restart() }   // each key press starts the wait again
         onSubmitted: function (pin) { root.submitPin(pin) }
         onCancelled: root.closeKeypad()
     }
@@ -692,7 +729,6 @@ Item {
     Component.onCompleted: {
         root.noKeyboard()
         root.logFocus()
-        if (root.auth) root.auth.startAuthenticating()
         if (root.autoFetch) root.refreshAll()
     }
 }

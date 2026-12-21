@@ -29,6 +29,46 @@ TestCase {
         }
     }
 
+    // Behaves as kscreenlocker 6.7.5 (greeter/pamauthenticator.cpp): signals arrive queued; a wrong PIN names a delay and
+    // then fails; an attempt started inside that delay fails at once; a PIN sent with no attempt open is lost.
+    Component {
+        id: pamComp
+        QtObject {
+            id: pam
+            signal succeeded()
+            signal failed(int kind)
+            signal loginFailedDelayStarted(int kind, var authenticator, int usec)
+            property string infoMessage: ""
+            property string errorMessage: ""
+            property string right: "4826"
+            property int delayMs: 600
+            property bool namesDelay: true
+            property bool open: false
+            property real allowedAt: 0
+            property int starts: 0
+            property int fails: 0
+            property int tooSoon: 0
+            property var queue: []
+            property Timer pump: Timer { interval: 1; repeat: true; running: pam.queue.length > 0; onTriggered: { var f = pam.queue[0]; pam.queue = pam.queue.slice(1); f() } }
+            function later(f) { queue = queue.concat([f]) }
+            function fail() { fails++; failed(0) }
+            function reject() {
+                open = false
+                allowedAt = Date.now() + delayMs
+                if (namesDelay) loginFailedDelayStarted(0, null, delayMs * 1000)
+                fail()
+            }
+            function startAuthenticating() {
+                if (open) return
+                starts++
+                if (Date.now() < allowedAt) { tooSoon++; later(fail); return }
+                open = true
+            }
+            function respond(p) { if (open) later(function () { if (String(p) === right) { open = false; succeeded() } else reject() }) }
+            function cancel() { if (open) later(reject) }
+        }
+    }
+
     // ---- helpers --------------------------------------------------------------------------------------
     function ctl(path) {
         var x = new XMLHttpRequest()
@@ -162,9 +202,108 @@ TestCase {
         compare(l.keypadOpen, true)
         compare(l.unlocked, false)
         compare(one(l, "keypad").pin, "")
-        var starts = 0
-        for (var i = 0; i < l.auth.calls.length; i++) if (l.auth.calls[i][0] === "start") starts++
-        verify(starts >= 2, "a new authentication round was started after the failure")
+    }
+
+    // ---- against an authenticator that delays after a wrong PIN, as the real one does ------------------------------
+    function pamLock(authProps, props) {
+        var l = make(props || {})
+        l.auth = createTemporaryObject(pamComp, tc, authProps || {})
+        return l
+    }
+    function test_after_a_wrong_pin_one_new_attempt_starts_once_the_delay_is_over() {
+        var l = pamLock({}, {retryMarginMs: 50})
+        l.openKeypad(); press(l, "1111"); mouseClick(one(l, "key-submit"))
+        tryCompare(l, "pinMessage", "Wrong PIN. Try again.", 500)
+        var before = l.auth.starts
+        wait(300)
+        compare(l.auth.starts, before, "nothing is started during the delay")
+        wait(700)
+        compare(l.auth.tooSoon, 0)
+        compare(l.auth.fails, 1)
+        compare(l.auth.starts, before + 1)
+        compare(l.auth.open, true)
+    }
+    function test_the_right_pin_typed_during_the_delay_is_kept_and_unlocks() {
+        var l = pamLock({}, {retryMarginMs: 50})
+        l.openKeypad(); press(l, "1111"); mouseClick(one(l, "key-submit"))
+        tryCompare(l, "pinMessage", "Wrong PIN. Try again.", 500)
+        press(l, "4826")
+        mouseClick(one(l, "key-submit"))          // too early: nothing is sent and nothing is lost
+        compare(one(l, "keypad").pin, "4826")
+        compare(l.authBusy, false)
+        tryCompare(l, "retryWait", false, 1500)
+        mouseClick(one(l, "key-submit"))
+        tryCompare(l, "unlocked", true, 500)
+        compare(l.auth.fails, 1)
+    }
+    function test_closing_and_reopening_during_the_delay_does_not_start_early() {
+        var l = pamLock({}, {retryMarginMs: 50})
+        l.openKeypad(); press(l, "1111"); mouseClick(one(l, "key-submit"))
+        tryCompare(l.auth, "fails", 1, 500)
+        mouseClick(one(l, "key-cancel")); l.openKeypad()
+        wait(200)
+        compare(l.auth.tooSoon, 0)
+        tryCompare(l.auth, "open", true, 1500)
+        compare(l.auth.fails, 1)
+    }
+    function test_an_authenticator_that_names_no_delay_gets_the_fallback() {
+        var l = pamLock({namesDelay: false}, {retryFallbackMs: 700, retryMarginMs: 50})
+        l.openKeypad(); press(l, "1111"); mouseClick(one(l, "key-submit"))
+        tryCompare(l.auth, "fails", 1, 500)
+        wait(400); compare(l.auth.open, false)
+        tryCompare(l.auth, "open", true, 1000)
+        compare(l.auth.tooSoon, 0)
+    }
+    function test_suspend_drops_the_digits_and_does_not_say_wrong_pin() {
+        var l = pamLock({}, {retryMarginMs: 50})
+        l.openKeypad(); press(l, "48")
+        l.auth.cancel()                           // what the greeter does before sleep
+        tryCompare(l.auth, "fails", 1, 500)
+        compare(one(l, "keypad").pin, "")
+        compare(l.pinMessage, "")
+        wait(900)
+        compare(l.auth.fails, 1)
+    }
+    function test_no_attempt_is_open_until_the_keypad_is() {
+        var l = pamLock()
+        compare(l.auth.starts, 0)
+        l.openKeypad()
+        compare(l.auth.starts, 1)
+    }
+    function test_typed_digits_are_dropped_after_a_while_without_a_key() {
+        var l = pamLock({}, {idleCloseMs: 400})
+        l.openKeypad(); press(l, "48")
+        wait(250); press(l, "26"); wait(250)
+        compare(one(l, "keypad").pin, "4826", "a key press starts the wait again")
+        tryCompare(l, "keypadOpen", false, 600)
+        compare(one(l, "keypad").pin, "")
+        one(l, "keypad").submit()
+        wait(50)
+        compare(l.unlocked, false)
+    }
+    function test_an_old_idle_wait_does_not_close_a_reopened_keypad() {
+        var l = pamLock({}, {idleCloseMs: 500})
+        l.openKeypad(); press(l, "48"); mouseClick(one(l, "key-cancel"))
+        wait(300); l.openKeypad(); wait(300)
+        compare(l.keypadOpen, true)
+        tryCompare(l, "keypadOpen", false, 600)
+    }
+    function test_the_idle_wait_is_shorter_than_the_screen_off_time() {
+        verify(make({}).idleCloseMs < 30000, "taos-screen-guard turns the panel off after 30 s on the lock")
+    }
+    function test_no_answer_ends_the_wait_with_a_message() {
+        var l = make({answerTimeoutMs: 200})
+        l.openKeypad(); press(l, "4826"); mouseClick(one(l, "key-submit"))
+        compare(l.authBusy, true)
+        tryCompare(l, "authBusy", false, 1000)
+        compare(l.pinMessage, "Unlock did not respond. Try again.")
+        compare(l.unlocked, false)
+    }
+    function test_pam_text_is_not_read_as_markup() {
+        var l = make({}); l.openKeypad()
+        l.auth.errorMessage = "<b>x</b>"
+        compare(one(l, "pin-message").textFormat, Text.PlainText)
+        compare(one(l, "pin-message").text, "<b>x</b>")
     }
     function test_a_noninteractive_failure_is_not_a_wrong_pin() {
         var l = make({})
@@ -248,8 +387,11 @@ TestCase {
         l.visible = false
         compare(one(l, "keypad").pin, "")
         compare(l.keypadOpen, false)
-        compare(l.authBusy, false)
+        compare(l.authBusy, true)                // PAM still has to answer for the PIN already sent
         compare(l.unlocked, false)
+        l.auth.failed(0)
+        compare(l.authBusy, false)
+        compare(l.pinMessage, "")
         l.visible = true
         l.openKeypad(); press(l, "12")           // a fresh attempt works after the reset
         compare(one(l, "keypad").pin, "12")
@@ -266,7 +408,7 @@ TestCase {
         compare(l.unlocked, false)
     }
     function test_a_second_unlock_tap_while_busy_does_not_call_respond_again() {
-        var l = make({})
+        var l = make({retryFallbackMs: 50, retryMarginMs: 0})
         l.openKeypad(); press(l, "4826")
         mouseClick(one(l, "key-submit"))
         mouseClick(one(l, "key-submit"))
@@ -274,7 +416,8 @@ TestCase {
         l.submitPin("4826")                       // and the root guard on its own, past the pad's
         l.submitPin("4826")
         compare(l.auth.responds().length, 1)
-        l.auth.failed(0)                          // control: once the attempt ends a new one is accepted
+        l.auth.failed(0)                          // control: once the attempt and its delay end a new one is accepted
+        tryCompare(l, "retryWait", false, 1000)
         l.submitPin("1111")
         compare(l.auth.responds().length, 2)
         compare(l.auth.responds()[1], "1111")
@@ -441,7 +584,7 @@ TestCase {
         compare(l.currentView, "agents")
     }
     function test_alerts_and_system_panels_render_and_other_tabs_are_empty() {
-        var l = make({})
+        var l = make({fetchTimeoutMs: 4000})      // one request each, never repeated: a busy machine must not time it out
         mouseClick(one(l, "tab-alerts"))
         compare(l.currentView, "alerts")
         tryVerify(function () { return byName(l, "alert-row").length === 0 }, 100)

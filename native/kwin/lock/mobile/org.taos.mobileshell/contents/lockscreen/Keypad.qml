@@ -10,6 +10,7 @@ Item {
     property string pin: ""
     property string message: ""
     property bool busy: false
+    property bool waiting: false      // the delay after a wrong PIN: digits can be typed, Unlock waits
     readonly property int maxDigits: 32
     signal submitted(string pin)
     signal cancelled()
@@ -22,7 +23,7 @@ Item {
     function shake() { shakeAnim.restart() }
     function press(d) { if (!busy && pin.length < maxDigits) pin = pin + d }
     function erase() { if (!busy && pin.length > 0) pin = pin.slice(0, -1) }
-    function submit() { if (!busy && pin.length > 0) pad.submitted(pin) }
+    function submit() { if (!busy && !waiting && pin.length > 0) pad.submitted(pin) }
 
     // The sheet itself. It swallows touches so nothing underneath can be reached while it is open.
     MouseArea { anchors.fill: parent }
@@ -56,6 +57,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 color: pad.message.length ? pad.danger : pad.inkDim
                 font.pixelSize: 14 * pad.u
+                textFormat: Text.PlainText        // PAM can put its own text here
                 text: pad.message.length ? pad.message : "Enter your PIN"
             }
             Row {
@@ -118,11 +120,12 @@ Item {
                 objectName: "key-submit"
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 3 * 66 * pad.u + 2 * 14 * pad.u; height: 48 * pad.u; radius: height / 2
-                color: (pad.pin.length > 0 && !pad.busy) ? "#EDEDEE" : "#26FFFFFF"
+                readonly property bool ready: pad.pin.length > 0 && !pad.busy && !pad.waiting
+                color: ready ? "#EDEDEE" : "#26FFFFFF"
                 Text {
                     anchors.centerIn: parent
                     text: "Unlock"
-                    color: (pad.pin.length > 0 && !pad.busy) ? "#111113" : pad.inkDim
+                    color: parent.ready ? "#111113" : pad.inkDim
                     font.pixelSize: 16 * pad.u; font.weight: Font.Medium
                 }
                 MouseArea { anchors.fill: parent; onClicked: pad.submit() }

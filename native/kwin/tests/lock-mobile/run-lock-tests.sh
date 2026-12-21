@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # run-lock-tests.sh: run tst_lock.qml against the phone lock package with the stub controller.
 # Needs qmltestrunner (Qt 6 declarative tools) and python3; the PR runs it in a Debian 13 container.
-#   LOCK_MUTATE=latch_end|weather_stale|weather_status   run against a deliberately broken copy (must FAIL)
+#   LOCK_MUTATE=latch_end|weather_stale|weather_status|retry_at_once|idle_never   run against a deliberately broken copy (must FAIL)
 #   LOCK_SKELETON=1                                      run against an empty LockScreen (the red run)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -31,6 +31,8 @@ case "${LOCK_MUTATE:-}" in
                mutate "var dy = y1 - y0, dx = x1 - x0" "var dy = point.scenePosition.y - y0, dx = point.scenePosition.x - x0" || exit 3 ;;
     weather_stale) mutate "}, function () { root.weather = null })" "}, function () { })" || exit 3 ;;
     weather_status) mutate "if (xhr.status !== 200) { fail(); return }" "" || exit 3 ;;
+    retry_at_once) mutate "            retryTimer.restart()" "            root.auth.startAuthenticating()" || exit 3 ;;
+    idle_never) mutate "running: root.keypadOpen && !root.authBusy" "running: false" || exit 3 ;;
     *) echo "unknown LOCK_MUTATE" >&2; exit 3 ;;
 esac
 if [ "${LOCK_SKELETON:-}" = 1 ]; then
