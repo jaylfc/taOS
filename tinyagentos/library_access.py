@@ -44,7 +44,7 @@ def _without_locations(value, roots: tuple[str, ...]):
         return [_without_locations(v, roots) for v in value]
     if isinstance(value, str):
         for root in roots:
-            value = re.sub(re.escape(root) + r"[^\s'\"]*", "[file]", value)
+            value = re.sub(re.escape(root) + r"/[^\s'\"]*", "[file]", value)
     return value
 
 
