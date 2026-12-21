@@ -2,7 +2,8 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Gui)
 
 set(MESSAGES_QML Main.qml ChannelList.qml Conversation.qml MessageRow.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml)
-set(MESSAGES_CPP chatlogic.cpp chatlogic.h chatmodels.cpp chatmodels.h chatengine.cpp chatengine.h)
+set(MESSAGES_CPP chatlogic.cpp chatlogic.h chatmodels.cpp chatmodels.h chatengine.cpp chatengine.h
+    chathistory.cpp)
 
 # The engine and its models, linked into the app and into the tests.
 add_library(taos_messages_engine OBJECT ${MESSAGES_CPP})
