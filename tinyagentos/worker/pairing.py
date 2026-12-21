@@ -323,6 +323,19 @@ def _print_manual_instructions(url: str, code: str, print_fn) -> None:
     print_fn("  Enter both, then this worker joins automatically.")
     print_fn("=" * 56)
     print_fn("")
+    # Flush so the PIN reaches the terminal (or a redirected file / pipe) BEFORE
+    # the poll loop blocks waiting for the admin. Without this, a non-tty run
+    # (file / pipe / ssh without a tty) keeps the PIN in Python's stdio buffer
+    # and the admin never sees it (fix round item F3).
+    try:
+        if hasattr(print_fn, "flush"):
+            print_fn.flush()
+        else:
+            import sys
+
+            sys.stdout.flush()
+    except Exception:  # noqa: BLE001 -- a flush failure must not break pairing
+        pass
 
 
 async def _announce(

@@ -730,9 +730,18 @@ clone_or_update_repo() {
         log "cloning $REPO into $INSTALL_DIR"
         mkdir -p "$(dirname "$INSTALL_DIR")"
         # If INSTALL_DIR already exists but isn't a git repo (e.g. a previous
-        # partial install), move it aside so the clone can proceed.
-        if [[ -d "$INSTALL_DIR" ]]; then
-            mv "$INSTALL_DIR" "${INSTALL_DIR}.old.$(date +%s)"
+        # partial install, or the in-place host prep that pre-created it), move
+        # it aside so the clone can proceed. An EMPTY dir needs no move (git
+        # clone accepts it). The move can fail when the dir is root-owned (the
+        # in-place prep chowns it to root before the taos user exists), so fall
+        # back to a sudo move there.
+        if [[ -d "$INSTALL_DIR" ]] && [[ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]]; then
+            if ! mv "$INSTALL_DIR" "${INSTALL_DIR}.old.$(date +%s)" 2>/dev/null; then
+                local sudo_cmd=""
+                [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+                log "moving existing $INSTALL_DIR aside needs root; retrying with sudo"
+                $sudo_cmd mv "$INSTALL_DIR" "${INSTALL_DIR}.old.$(date +%s)"
+            fi
         fi
         git clone --depth 1 --branch "$BRANCH" "$REPO" "$INSTALL_DIR"
     else
@@ -1537,6 +1546,84 @@ EOF
     fi
 }
 
+# --- in-place worker (TAOS_WORKER_MODE=in-place) ---------------------------
+
+# Safety (fix round item D): the state dir holds the worker signing key and is
+# chowned to taos, so an override may only point inside the documented roots
+# (/var/lib/taos-cluster-worker or an /opt subpath). Anything else is refused
+# rather than silently installed into an arbitrary path. The default
+# (/var/lib/taos-cluster-worker/state) passes.
+validate_worker_state_dir() {
+    local dir="${TAOS_WORKER_STATE_DIR:-}"
+    [[ -z "$dir" ]] && return 0
+    # TAOS_WORKER_STATE_DIR_ROOTS is a test-only override of the allowed roots
+    # (the full-script tests run under a temp dir, not real /opt). Defaults to
+    # the production roots; nothing sets it outside the test suite.
+    local roots="${TAOS_WORKER_STATE_DIR_ROOTS:-/var/lib/taos-cluster-worker/ /opt/}"
+    local root
+    local IFS=' '
+    for root in $roots; do
+        case "$dir" in
+            "$root"*) return 0 ;;
+        esac
+    done
+    die "TAOS_WORKER_STATE_DIR=$dir is outside the allowed roots ($roots); refusing"
+}
+
+# The taos system user: no password, no login shell, no group grants. It owns
+# the install and state dirs; its only root action is the one deploy helper.
+ensure_taos_user() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    if getent passwd taos >/dev/null 2>&1; then
+        log "user taos already exists"
+    else
+        $sudo_cmd useradd --system --home-dir /var/lib/taos-cluster-worker \
+            --shell /usr/sbin/nologin taos
+        log "created system user taos (no password, no login shell)"
+    fi
+    $sudo_cmd mkdir -p "$WORKER_STATE_DIR"
+    $sudo_cmd chown taos "$(dirname "$WORKER_STATE_DIR")"
+    $sudo_cmd chown -R taos "$INSTALL_DIR" "$WORKER_STATE_DIR"
+}
+
+validate_incus_port() {
+    local port="${TAOS_INCUS_PORT:-}"
+    [[ -z "$port" ]] && return 0
+    if ! [[ "$port" =~ ^[0-9]+$ ]] || (( port < 30000 || port > 32767 )); then
+        die "TAOS_INCUS_PORT=$port is outside the taOS safe port range 30000-32767"
+    fi
+}
+
+# Append the port to the machine registry unless it is already listed.
+record_incus_port() {
+    local port="${TAOS_INCUS_PORT:-}"
+    [[ -z "$port" ]] && return 0
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    if [[ -f "$PORTS_TSV" ]] && awk -F'\t' -v p="$port" '$1 == p {f=1} END {exit !f}' "$PORTS_TSV"; then
+        log "port $port already listed in $PORTS_TSV"
+        return 0
+    fi
+    $sudo_cmd mkdir -p "$(dirname "$PORTS_TSV")"
+    printf '%s\ttaos-incus\tworker incus listener\n' "$port" | $sudo_cmd tee -a "$PORTS_TSV" > /dev/null
+    log "recorded port $port in $PORTS_TSV"
+}
+
+# Foreground pairing as taos so the PIN prints on this terminal.
+pair_in_place() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    [[ -n "$CONTROLLER_URL" ]] || die "in-place mode needs the controller URL: install-worker.sh http://<controller-ip>:6969"
+    log "pairing with $CONTROLLER_URL as taos (enter the PIN in taOS > Cluster > Add worker)"
+    # PYTHONUNBUFFERED so the PIN is not lost in Python's stdio buffer when
+    # this run has no tty (output to a file / pipe / ssh without a tty); the
+    # pairing step otherwise blocks waiting for the admin to type the PIN.
+    $sudo_cmd runuser -u taos -- env TAOS_WORKER_STATE_DIR="$WORKER_STATE_DIR" PYTHONUNBUFFERED=1 \
+        "$INSTALL_DIR/.venv/bin/python" -m tinyagentos.worker "$CONTROLLER_URL" \
+        --name "$WORKER_NAME" --pair-only
+}
+
 # --- clone / update the repo ---------------------------------------------
 # Must happen BEFORE install_taos_ollama so git clone gets an empty
 # directory to work with. install_taos_ollama then drops its bundled
@@ -1552,7 +1639,14 @@ setup_python_venv
 
 # --- first-boot benchmark -----------------------------------------------
 
-if [[ -z "${TAOS_SKIP_BENCHMARK:-}" ]]; then
+# The benchmark runner does NOT register the worker: it POSTs an unsigned
+# report to /api/workers/{id}/benchmark/results using the worker name /
+# hostname as the id (tinyagentos/benchmark/runner.py). In-place pairing
+# registers the worker properly, so the first-boot benchmark is skipped there
+# and runs later from the Cluster app instead.
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    log "benchmark runs after pairing from the Cluster app"
+elif [[ -z "${TAOS_SKIP_BENCHMARK:-}" ]]; then
     log "running initial worker benchmark (first-join only — subsequent runs are manual)"
     ./.venv/bin/python -m tinyagentos.benchmark.runner \
         --report-to "$CONTROLLER_URL" \
@@ -1562,6 +1656,7 @@ if [[ -z "${TAOS_SKIP_BENCHMARK:-}" ]]; then
 fi
 
 if [[ "$WORKER_MODE" == "in-place" ]]; then
+    validate_worker_state_dir
     ensure_taos_user
 fi
 
@@ -1634,59 +1729,6 @@ SUDOERS
     log "sudoers drop-in installed at $sudoers - $WORKER_USER can run $helper_dst without password"
 }
 
-# --- in-place worker (TAOS_WORKER_MODE=in-place) ---------------------------
-
-# The taos system user: no password, no login shell, no group grants. It owns
-# the install and state dirs; its only root action is the one deploy helper.
-ensure_taos_user() {
-    local sudo_cmd=""
-    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
-    if getent passwd taos >/dev/null 2>&1; then
-        log "user taos already exists"
-    else
-        $sudo_cmd useradd --system --home-dir /var/lib/taos-cluster-worker \
-            --shell /usr/sbin/nologin taos
-        log "created system user taos (no password, no login shell)"
-    fi
-    $sudo_cmd mkdir -p "$WORKER_STATE_DIR"
-    $sudo_cmd chown taos "$(dirname "$WORKER_STATE_DIR")"
-    $sudo_cmd chown -R taos "$INSTALL_DIR" "$WORKER_STATE_DIR"
-}
-
-validate_incus_port() {
-    local port="${TAOS_INCUS_PORT:-}"
-    [[ -z "$port" ]] && return 0
-    if ! [[ "$port" =~ ^[0-9]+$ ]] || (( port < 30000 || port > 32767 )); then
-        die "TAOS_INCUS_PORT=$port is outside the taOS safe port range 30000-32767"
-    fi
-}
-
-# Append the port to the machine registry unless it is already listed.
-record_incus_port() {
-    local port="${TAOS_INCUS_PORT:-}"
-    [[ -z "$port" ]] && return 0
-    local sudo_cmd=""
-    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
-    if [[ -f "$PORTS_TSV" ]] && awk -F'\t' -v p="$port" '$1 == p {f=1} END {exit !f}' "$PORTS_TSV"; then
-        log "port $port already listed in $PORTS_TSV"
-        return 0
-    fi
-    $sudo_cmd mkdir -p "$(dirname "$PORTS_TSV")"
-    printf '%s\ttaos-incus\tworker incus listener\n' "$port" | $sudo_cmd tee -a "$PORTS_TSV" > /dev/null
-    log "recorded port $port in $PORTS_TSV"
-}
-
-# Foreground pairing as taos so the PIN prints on this terminal.
-pair_in_place() {
-    local sudo_cmd=""
-    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
-    [[ -n "$CONTROLLER_URL" ]] || die "in-place mode needs the controller URL: install-worker.sh http://<controller-ip>:6969"
-    log "pairing with $CONTROLLER_URL as taos (enter the PIN in taOS > Cluster > Add worker)"
-    $sudo_cmd runuser -u taos -- env TAOS_WORKER_STATE_DIR="$WORKER_STATE_DIR" \
-        "$INSTALL_DIR/.venv/bin/python" -m tinyagentos.worker "$CONTROLLER_URL" \
-        --name "$WORKER_NAME" --pair-only
-}
-
 install_linux_systemd_in_place() {
     local sudo_cmd=""
     [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
@@ -1700,7 +1742,10 @@ install_linux_systemd_in_place() {
         flags="$flags --incus-port $TAOS_INCUS_PORT"
     fi
 
-    install_deploy_helper
+    # No deploy helper / sudoers drop-in in in-place mode (Jay ruling, fix
+    # round): the narrow helper allow-list (tsk-yqnv6q) is not built yet, so
+    # remote engine installs do not arrive. Do NOT write /etc/sudoers.d here.
+    log "remote engine installs arrive with the helper allow-list (not installed in-place yet)"
 
     $sudo_cmd tee "$WORKER_UNIT_PATH" > /dev/null <<UNIT
 [Unit]

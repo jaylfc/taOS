@@ -453,6 +453,14 @@ async def run_pair_only(
             client, controller_url, name, f"http://{advertise_ip}", state_dir,
         )
     print(f"[join] paired as '{name}' -> {controller_url}")
+    # Flush before returning so the pairing output (PIN + result) reaches a
+    # redirected file / pipe before the process exits (fix round item F3).
+    try:
+        import sys
+
+        sys.stdout.flush()
+    except Exception:  # noqa: BLE001
+        pass
     return result
 
 

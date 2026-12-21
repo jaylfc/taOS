@@ -479,3 +479,63 @@ def test_cli_passes_no_incus_enroll_through():
     with patch.object(jip, "run_join_in_place_daemon", daemon):
         _run_main(["http://pi:6969", "--join-in-place", "--no-incus-enroll"])
     assert daemon.call_args.kwargs["enroll_incus"] is False
+
+
+@pytest.mark.asyncio
+async def test_pair_only_flushes_pin_before_waiting(tmp_path, monkeypatch, capsys):
+    """(F3) The PIN must reach stdout (a redirected file / pipe / ssh-no-tty)
+    BEFORE run_manual_pairing blocks polling for the admin. run_pair_only
+    flushes stdout after pairing so the output is not stranded in the buffer."""
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    flushed = {"count": 0}
+
+    class _CountingStdout:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def write(self, s):
+            return self._inner.write(s)
+
+        def flush(self):
+            flushed["count"] += 1
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    import sys
+
+    async def fake_pair(client, controller_url, name, url, state_dir, **kw):
+        # The PIN is printed by the real flow; here we just confirm the
+        # surrounding run_pair_only flushes before returning.
+        print("    Pairing PIN    : 123456")
+        return {"status": "paired", "signing_key": b"k"}
+
+    monkeypatch.setattr(sys, "stdout", _CountingStdout(sys.stdout))
+    with patch.object(jip, "pair_join_controller", fake_pair), \
+         patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        await jip.run_pair_only("http://pi:6969", "box", tmp_path)
+
+    captured = capsys.readouterr()
+    assert "Pairing PIN" in captured.out
+    assert flushed["count"] >= 1
+
+
+def test_manual_pairing_flushes_after_printing_pin(tmp_path):
+    """(F3) _print_manual_instructions flushes so the PIN is not stranded in
+    the stdio buffer when the process has no tty."""
+    from tinyagentos.worker import pairing as pairing_mod
+
+    flushed = {"count": 0}
+
+    class _CountingPrint:
+        def __call__(self, *a, **k):
+            pass
+
+        def flush(self):
+            flushed["count"] += 1
+
+    # print_fn is a bound-ish callable with a flush attribute; the production
+    # code flushes print_fn's owner when it has one, else sys.stdout.
+    cp = _CountingPrint()
+    pairing_mod._print_manual_instructions("http://10.0.0.5:30900", "123456", cp)
+    assert flushed["count"] >= 1
