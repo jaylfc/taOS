@@ -309,3 +309,28 @@ async def archive_smoke_check(request: Request, unique_slug: str, framework: str
             logger.exception("archive smoke-check failed for %s", unique_slug)
             smoke_ok = False
     return smoke_ok
+
+
+async def announce_listed(registry, canonical_id: "str | None") -> None:
+    """Re-announce a deployed agent. Best effort: it must not fail the deploy."""
+    if not canonical_id:
+        return
+    try:
+        await registry.announce_created(canonical_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("could not announce deployed agent", exc_info=True)
+
+
+def save_persona_to_library(request: Request, body: "DeployAgentRequest") -> None:
+    """Write the deploy's persona to the user persona library if requested."""
+    if not body.save_to_library:
+        return
+    store = getattr(request.app.state, "user_personas", None)
+    if store is None:
+        return
+    store.create(
+        name=body.save_to_library.get("name") or body.name,
+        description=body.save_to_library.get("description"),
+        soul_md=body.soul_md,
+        agent_md=body.agent_md,
+    )

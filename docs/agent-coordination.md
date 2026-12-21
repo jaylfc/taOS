@@ -2263,20 +2263,24 @@ The desktop side is `desktop/src/hooks/use-os-events.ts`:
 in the same window, returns `connected` / `stale`, dedupes by event id, and
 reconnects with exponential backoff.
 
-Change events emitted from the store layer (not just the route layer), so
-agent-driven transitions announce too (parity law, jaylfc/taOS#2094):
-`tinyagentos/agents_events.py` publishes `agent.status_changed` (every
-lifecycle transition: approve/reject/suspend/reactivate/revoke),
-`agent.created` (a membership addition), and `agent.deleted` (a membership
-removal) from `AgentRegistryStore.set_status` / `register` / `delete`, after
-the commit and best-effort (an emit never breaks the mutation). A status or
-membership change through the store publishes regardless of which path drove
-it. The frame carries `canonical_id` (the entity id) in the payload, never the
-entity body. The desktop Agents app subscribes to these kinds plus
-`agent.archived` / `agent.restored`; those two are container-level lifecycle
-events served by `routes/agents.py` (a different, baselined file), so the
-registry store does not emit them yet -- a subscriber to them simply will not
-see a registry-driven archive/restore until that layer publishes too.
+Agent registry changes are emitted from the store layer (not the route layer),
+so agent-driven changes announce too (parity law, jaylfc/taOS#2094):
+`tinyagentos/agents_events.py` publishes `agent.status_changed` (every status
+change made through `AgentRegistryStore.set_status` or `revert_activation`),
+`agent.created` (`register` / `adopt`, and once more when a deploy has added the
+agent to the config that `GET /api/agents` reads) and `agent.deleted`
+(`delete`, only when a row was removed). Emits happen after the commit and are
+best effort.
+
+These frames go only to the `user:<id>` channel of the agent's owner and of each
+admin, never to `broadcast`, so other users learn nothing, live or from replay.
+The payload is empty: a subscriber refetches through the permission-checked
+routes (`GET /api/agents`, `GET /api/agents/registry`) to see what changed. An
+agent with no owner is announced to admins only.
+
+The desktop Agents app also subscribes to `agent.archived` / `agent.restored`;
+those are container-level lifecycle events served by `routes/agents.py` and are
+not emitted yet.
 
 The stream is opened with `?kinds=` set to the UNION of every live
 subscriber's list, and each subscriber's own list is applied again in the

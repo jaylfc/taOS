@@ -883,11 +883,7 @@ class AgentRegistryStore(AgentEventBusMixin, BaseStore):
                     (canonical_id,),
                 )
             ).fetchone()
-            # tsk-g4ad2b (#2094): announce the new membership (parity law), post-commit.
-            from tinyagentos.agents_events import publish_agent_created
-            await publish_agent_created(
-                self._event_bus, canonical_id, row["status"] if row else "active", row["framework"] if row else "",
-            )
+            await self._announce("agent.created", user_id)
             return _row_to_dict(row)
 
     async def adopt(
@@ -1031,6 +1027,7 @@ class AgentRegistryStore(AgentEventBusMixin, BaseStore):
                 raise ValueError(
                     f"adopt: could not persist canonical_id {canonical_id!r}"
                 ) from exc
+            await self._announce("agent.created", user_id)
 
             row = await (
                 await self._db.execute(
@@ -1061,13 +1058,13 @@ class AgentRegistryStore(AgentEventBusMixin, BaseStore):
         if self._db is None:
             raise RuntimeError("AgentRegistryStore not initialised")
         async with self._write_lock:
-            cur = await self._db.execute(
-                "DELETE FROM agent_registry WHERE canonical_id = ?", (canonical_id,)
+            gone = await self._db.execute_fetchall(
+                "DELETE FROM agent_registry WHERE canonical_id = ? RETURNING user_id",
+                (canonical_id,),
             )
             await self._db.commit()
-            # tsk-g4ad2b (#2094): announce the membership removal (parity law), post-commit, rowcount-gated.
-            from tinyagentos.agents_events import announce_agent_deleted
-            await announce_agent_deleted(self._event_bus, canonical_id, cur.rowcount)
+            for row in gone:  # empty for an unknown id: nothing changed, say nothing
+                await self._announce("agent.deleted", row[0])
 
     async def get(self, canonical_id: str) -> Optional[dict]:
         """Return the record for *canonical_id*, or ``None``."""
@@ -1495,9 +1492,7 @@ class AgentRegistryStore(AgentEventBusMixin, BaseStore):
                     f"lifecycle transition conflict: {canonical_id!r} is no longer "
                     f"in state {before_status!r}"
                 )
-            # tsk-g4ad2b (#2094): announce the transition (parity law), post-commit, actor forwarded.
-            from tinyagentos.agents_events import publish_agent_status_changed
-            await publish_agent_status_changed(self._event_bus, canonical_id, new_status, actor=actor)
+            await self._announce("agent.status_changed", record.get("user_id"))
             return await self.get(canonical_id)  # type: ignore[return-value]
 
     async def revert_activation(self, canonical_id: str) -> bool:
@@ -1510,13 +1505,15 @@ class AgentRegistryStore(AgentEventBusMixin, BaseStore):
         if self._db is None:
             raise RuntimeError("AgentRegistryStore not initialised")
         async with self._write_lock:
-            cur = await self._db.execute(
+            reverted = await self._db.execute_fetchall(
                 "UPDATE agent_registry SET status = 'pending' "
-                "WHERE canonical_id = ? AND status = 'active'",
+                "WHERE canonical_id = ? AND status = 'active' RETURNING user_id",
                 (canonical_id,),
             )
             await self._db.commit()
-            return cur.rowcount > 0
+            for row in reverted:
+                await self._announce("agent.status_changed", row[0])
+            return bool(reverted)
 
     # ------------------------------------------------------------------
     # Revoke
