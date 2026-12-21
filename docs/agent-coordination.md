@@ -951,7 +951,9 @@ The registry-JWT surface, by scope:
   reopen, comment, create and edit. (An agent whose write grant is on another
   project gets that project's usual 404 instead.) It does NOT make the agent a project member
   and does not add it to the project's channel. Use it for agents that audit or
-  report, so they can check whether something is already carded.
+  report, so they can check whether something is already carded. It is given by
+  approving a permission request: a project invite always adds project_tasks, so
+  an invite that asks for read only is refused with 400.
 - **project_tasks_create**: `POST /api/projects/{pid}/tasks` (author new cards).
   This is a SEPARATE scope from project_tasks and is off by default; grant it
   explicitly when an agent needs to create cards.

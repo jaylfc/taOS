@@ -33,3 +33,20 @@ async def check_agent_any_scope_for_project(
     if refusal is None:
         raise ValueError("scopes must not be empty")
     raise refusal
+
+
+def project_invite_scope_error(scopes: list[str], valid: frozenset[str]) -> Optional[str]:
+    """Why a project invite with these scopes must not be made, or None.
+
+    Redeeming a project invite always adds ``project_tasks`` (it makes the agent a
+    member), so a read-only invite would hand out write access without saying so.
+    """
+    unknown = sorted(set(scopes) - valid)
+    if unknown:
+        return f"unknown scopes: {unknown}; valid: {sorted(valid)}"
+    if "project_tasks_read" in scopes and "project_tasks" not in scopes:
+        return (
+            "a project invite always gives project_tasks (read and write), so it cannot be "
+            "read only; approve a permission request for project_tasks_read instead"
+        )
+    return None

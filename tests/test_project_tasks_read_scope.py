@@ -144,3 +144,15 @@ async def test_invite_without_a_project_drops_every_project_permission(client, a
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["scopes"] == ["a2a_send"]
+
+
+@pytest.mark.asyncio
+async def test_project_invite_cannot_be_read_only(ctx):  # noqa: F811
+    """Redeeming adds project_tasks, so a read-only invite would silently give write access."""
+    pid = await _new_project(ctx, "alpha")
+    refused = await ctx.client.post(f"/api/projects/{pid}/invites", json={"scopes": ["project_tasks_read"]})
+    both = await ctx.client.post(
+        f"/api/projects/{pid}/invites", json={"scopes": ["project_tasks", "project_tasks_read"]}
+    )
+    assert refused.status_code == 400 and "read only" in refused.json()["error"], refused.text
+    assert both.status_code == 200, both.text
