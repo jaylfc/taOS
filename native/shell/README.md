@@ -699,7 +699,9 @@ Pinned and Open take no `zone add`: pin and unpin apps instead. `activate` and `
 its socket (`$XDG_RUNTIME_DIR/taos-shell/dock.sock`, which also takes `reveal`, `hide`, `toggle`, `focus`).
 
 **Two menus.** A right click on an app icon gives that app's menu: its windows, window controls, New window, Pin or
-Unpin, Quit. It never carries dock options. The dock's own menu is on a right click of empty dock space or the gap
+Unpin, Quit. New window shows when the app's launcher file has a New Window action, or when the app is running and
+allows several windows (kitty, foot: the dock starts it again from its launcher line); an app marked
+SingleMainWindow never gets it. It never carries dock options. The dock's own menu is on a right click of empty dock space or the gap
 between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on `taos-dock menu`: Zones
 (a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock settings. A System or Custom
 item's own menu is Open and Remove from Dock.
