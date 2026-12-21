@@ -42,7 +42,7 @@ import socket
 from pathlib import Path
 
 from tinyagentos import containers
-from tinyagentos.containers import remote_generate_token
+from tinyagentos.containers import ensure_project, remote_generate_token
 from tinyagentos.worker.pairing import (
     load_signing_key,
     run_manual_pairing,
@@ -60,6 +60,10 @@ INCUS_ENROLL_PATH = "/api/cluster/workers/{name}/incus-enroll"
 SAFE_PORT_MIN = 30000
 SAFE_PORT_MAX = 32767
 DEFAULT_INCUS_PORT = 30900
+
+# The incus project the controller's trust key is limited to. Containers in
+# other projects (notably ``default``) are invisible to the controller.
+DEFAULT_INCUS_PROJECT = "taos"
 
 
 async def pair_join_controller(
@@ -127,6 +131,8 @@ async def enroll_incus_remote(
     state_dir: Path,
     *,
     client_name: str = "taos-controller-enroll",
+    incus_project: str | None = DEFAULT_INCUS_PROJECT,
+    incus_disk_paths: list[str] | None = None,
 ) -> dict:
     """Enroll this machine's incus daemon as a controller remote.
 
@@ -135,6 +141,12 @@ async def enroll_incus_remote(
     ``/api/cluster/workers/{name}/incus-enroll`` with the incus HTTPS URL +
     token. The controller pins this machine's certificate when it runs
     ``incus remote add --accept-certificate``.
+
+    The token is always restricted to ``incus_project`` (default ``taos``,
+    created here when missing): the controller can act only inside that
+    project and cannot see or touch other containers on this machine. There
+    is no unrestricted path: an empty project, ``default``, or a failure to
+    create the project refuses the enrollment.
 
     Fail closed: no signing key means no enrollment (nothing is sent). A
     non-2xx controller answer raises, so the caller sees the rejection.
@@ -147,7 +159,23 @@ async def enroll_incus_remote(
         )
         return {"enrolled": False, "error": "not_paired"}
 
-    token_result = await remote_generate_token(client_name)
+    project = (incus_project or "").strip()
+    if not project or project == "default":
+        return {
+            "enrolled": False,
+            "error": "refusing an unrestricted incus trust key: "
+            f"project {incus_project!r} is not a dedicated taOS project",
+        }
+    ensured = await ensure_project(project, disk_paths=incus_disk_paths)
+    if not ensured.get("success"):
+        return {
+            "enrolled": False,
+            "error": f"incus project {project!r} unavailable: {ensured.get('output', '')}",
+        }
+
+    token_result = await remote_generate_token(
+        client_name, restricted=True, projects=[project],
+    )
     if not token_result.get("success") or not token_result.get("token"):
         return {
             "enrolled": False,
@@ -156,7 +184,9 @@ async def enroll_incus_remote(
     token = token_result["token"]
 
     path = INCUS_ENROLL_PATH.format(name=name)
-    body = _json.dumps({"incus_url": incus_url, "token": token}).encode()
+    body = _json.dumps(
+        {"incus_url": incus_url, "token": token, "incus_project": project}
+    ).encode()
     headers = sign_request_headers(key, name, "POST", path, body)
     headers["content-type"] = "application/json"
 
@@ -338,6 +368,8 @@ async def run_join_in_place_daemon(
     incus_port: int = DEFAULT_INCUS_PORT,
     incus_address: str | None = None,
     replace_incus_listener: bool = False,
+    incus_project: str = DEFAULT_INCUS_PROJECT,
+    incus_disk_paths: list[str] | None = None,
     advertise_ip: str | None = None,
     extra_capabilities: list[str] | None = None,
     enroll_incus: bool = True,
@@ -415,6 +447,8 @@ async def run_join_in_place_daemon(
         async with httpx.AsyncClient(timeout=15) as client:
             enroll = await enroll_incus_remote(
                 client, controller_url, name, incus_url, state_dir,
+                incus_project=incus_project,
+                incus_disk_paths=incus_disk_paths,
             )
         if enroll.get("enrolled"):
             print("[join] incus remote enrolled (pinned certificate)")

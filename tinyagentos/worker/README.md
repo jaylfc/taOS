@@ -66,6 +66,13 @@ manage this machine's incus containers. An existing `core.https_address`
 pointing elsewhere is not clobbered (pass `--replace-incus-listener` to
 replace it). No root, no LXC, no `install-worker.sh`.
 
+The controller's incus trust key is restricted: the machine creates an incus
+project (`--incus-project`, default `taos`) if it is missing and issues the
+token with `--restricted --projects <project>`, so the controller manages only
+containers inside that project and cannot see anything else on the machine.
+The project is `restricted=true` (unprivileged only, no host path mounts unless `--incus-disk-path <prefix>` allow-lists them, proxy and GPU devices allowed). Containers in the `default` project are not visible to it. There is no
+unrestricted fallback; a failure to create the project refuses enrollment.
+
 Enrollment needs the worker registered first, so the daemon registers
 before it enrolls; if the controller's incus-enroll route rejects the call
 the machine still pairs and advertises engines. On hosts without incus

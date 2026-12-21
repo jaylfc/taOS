@@ -1147,6 +1147,9 @@ async def move_model(request: Request, body: MoveRequest):
 class IncusEnrollRequest(BaseModel):
     incus_url: str
     token: str
+    # Project the worker's restricted trust key is limited to. Optional so
+    # older workers (unrestricted key, default project) still enrol.
+    incus_project: str | None = None
 
 
 @router.post("/api/cluster/workers/{name}/incus-enroll")
@@ -1203,7 +1206,13 @@ async def incus_enroll(request: Request, name: str, body: IncusEnrollRequest):
         return JSONResponse({"error": f"invalid incus_url: {exc}"}, status_code=400)
 
     try:
-        result = await containers.remote_add(name, body.incus_url, token=body.token)
+        if body.incus_project:
+            result = await containers.remote_add(
+                name, body.incus_url, token=body.token,
+                project=body.incus_project,
+            )
+        else:
+            result = await containers.remote_add(name, body.incus_url, token=body.token)
     except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
