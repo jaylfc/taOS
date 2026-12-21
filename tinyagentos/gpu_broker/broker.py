@@ -24,6 +24,7 @@ from tinyagentos.gpu_broker.ledger import DeviceLedger
 from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
 from tinyagentos.gpu_broker.placement_resolve import PlacementRefused
 from tinyagentos.gpu_broker.workflow import default_txt2img
+from tinyagentos.gpu_probe import compute_apps_on
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,11 @@ def _matches(dev, token: str) -> bool:
 
 class GpuBroker:
     def __init__(self, *, store, placement, adapters: dict, probe, image_engine: str, default_engine: str | None,
-                 poster, timings: BrokerTimings | None = None, results_dir: Path | None = None):
+                 poster, timings: BrokerTimings | None = None, results_dir: Path | None = None,
+                 notifier=None):
         self.store, self.placement, self.adapters, self._probe = store, placement, adapters, probe
         self.image_engine, self.default_engine, self.poster = image_engine, default_engine, poster
+        self._gpu_notifier = notifier  # channel -> message alarm post to #gpu, optional
         self.t = timings or BrokerTimings()
         self.results_dir = Path(results_dir) if results_dir else store.db_path.parent / "gpu-queue-results"
         self._queue: asyncio.Queue[str] = asyncio.Queue()
@@ -227,7 +230,7 @@ class GpuBroker:
                 image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw)
             finally:
                 try:
-                    error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
+                    error = await self._give_back(job_id, comfy, dev, unloaded, renewers, sw)
                 finally:
                     self.ledger.release(dev.uuid, job_id)
                     self.lock_for(dev.uuid).release()
@@ -241,6 +244,9 @@ class GpuBroker:
         except Exception as exc:  # noqa: BLE001 - recorded on the job, never swallowed
             logger.exception("job %s failed", job_id)
             await self._fail(job_id, f"{type(exc).__name__}: {exc}")
+            return
+        # reload_blocked is terminal: the card is still occupied, an admin must clear it
+        if (await self.store.get_job(job_id))["status"] == "reload_blocked":
             return
         await self._finish(job, image, error)
 

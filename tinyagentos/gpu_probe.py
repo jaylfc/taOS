@@ -120,3 +120,54 @@ def aggregate_free_total(devices: list[GpuDevice]) -> tuple[int, int]:
         sum(d.free_mb for d in devices),
         sum(d.total_mb for d in devices),
     )
+
+
+COMPUTE_QUERY_FIELDS = "pid,used_memory"
+
+
+def parse_compute_apps(output: str) -> list[dict]:
+    """Parse ``nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader``.
+
+    Returns ``[{"pid": int, "used_memory_mb": int}]`` for every compute app row.
+    Unparseable rows are skipped, never read as zero. Empty output means no
+    compute apps.
+    """
+    apps: list[dict] = []
+    for line in output.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) != 2:
+            continue
+        try:
+            apps.append({"pid": int(parts[0]), "used_memory_mb": int(parts[1])})
+        except ValueError:
+            continue
+    return apps
+
+
+def compute_apps_on(gpu_uuid: str, *, timeout: float = 3.0) -> list[dict] | None:
+    """Compute apps running on *gpu_uuid*.
+
+    Runs ``nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader
+    -i <gpu_uuid>`` and returns ``[{"pid", "used_memory_mb"}]``, or ``None`` when
+    nvidia-smi cannot be read. An empty list means the card has no compute apps.
+    """
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        out = subprocess.run(
+            [
+                "nvidia-smi",
+                f"--query-compute-apps={COMPUTE_QUERY_FIELDS}",
+                "--format=csv,noheader",
+                "-i",
+                gpu_uuid,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (subprocess.SubprocessError, FileNotFoundError):
+        return None
+    if out.returncode != 0:
+        return None
+    return parse_compute_apps(out.stdout)

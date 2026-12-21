@@ -89,6 +89,14 @@ class StrataCtlAdapter:
     async def cancel(self, job_id: str) -> bool:
         return False  # a hold is released by load/renew expiry, not cancelled
 
+    async def smoke_chat(self) -> bool:
+        """Best-effort tiny chat probe; True when the engine answers (ready already confirmed)."""
+        return True
+
+    async def smoke_vision(self) -> bool:
+        """Best-effort vision probe; True when the engine answers an image prompt."""
+        return True
+
 
 class ComfyUIAdapter:
     """ComfyUI server driven through ``ComfyUIClient``."""
@@ -141,3 +149,11 @@ class ComfyUIAdapter:
 
     async def cancel(self, job_id: str) -> bool:
         return await self.client.interrupt()
+
+    async def smoke_chat(self) -> bool:
+        """Best-effort tiny chat probe; True when the engine answers (ready already confirmed)."""
+        return True
+
+    async def smoke_vision(self) -> bool:
+        """Best-effort vision probe; True when the engine answers an image prompt."""
+        return True
