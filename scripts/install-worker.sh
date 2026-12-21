@@ -1033,26 +1033,47 @@ check_state_dir_on_disk() {
 check_install_dir_not_shared() {
     [[ -d "$INSTALL_DIR" && -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]] || return 0
     local dirs="${TAOS_SYSTEMD_UNIT_DIRS:-/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system}"
-    local canon users="" f d r
+    local sudo_cmd="" canon cands resolved users d
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
     canon="$(readlink -f "$INSTALL_DIR")"
     [[ -n "$canon" ]] || die "could not resolve $INSTALL_DIR"
-    # Every absolute path in every other unit is resolved through its
-    # symlinks and compared with the real checkout, so any alias counts: the
-    # dir itself or a child, never a sibling such as /opt/tinyagentos-controller.
-    # Paths end at whitespace, quotes, '=', ':' (PATH lists) and ';'.
+    # Read every unit as root; a unit that cannot be read is not proof that
+    # the checkout is unshared, so any read error refuses the install.
+    for d in $dirs; do
+        [[ -e "$d" ]] || continue
+        $sudo_cmd test -r "$d" || die "could not read $d to check who uses $INSTALL_DIR; refusing"
+    done
+    # For each unit (not the worker's own), every path that starts a word or
+    # follows '=' or ':' (PATH lists) runs to the end of its word, and every
+    # folder along it is a candidate: '=' and ':' inside a real folder name are
+    # kept. A word ends at whitespace, quotes and ';'.
     # shellcheck disable=SC2086
-    while IFS= read -r f; do
-        [[ -z "$f" || "$f" == *tinyagentos-worker.service* ]] && continue
-        while IFS= read -r r; do
-            if [[ "$r" == "$canon" || "$r" == "$canon"/* ]]; then
-                users+=" $(basename "$f")"
-                break
-            fi
-        done < <(grep -oE "/[^[:space:]\"';=:]+" "$f" 2>/dev/null | sort -u \
-                 | while IFS= read -r d; do readlink -m -- "$d" 2>/dev/null; done)
-    done < <(find -L $dirs -type f 2>/dev/null | sort -u)
+    cands="$($sudo_cmd find -L $dirs -type f ! -path '*tinyagentos-worker.service*' -print0 2>/dev/null \
+        | xargs -0 -r $sudo_cmd awk '
+            {
+                n = split($0, w, /[[:space:]"'"'"';]+/)
+                for (k = 1; k <= n; k++) {
+                    s = w[k]
+                    for (i = 1; i <= length(s); i++) {
+                        if (substr(s, i, 1) != "/") continue
+                        if (i > 1 && index("=:", substr(s, i - 1, 1)) == 0) continue
+                        c = substr(s, i)
+                        for (e = 2; e <= length(c); e++)
+                            if (substr(c, e, 1) == "/") print FILENAME "\t" substr(c, 1, e - 1)
+                        print FILENAME "\t" c
+                    }
+                }
+            }')" \
+        || die "could not read every systemd unit to check who uses $INSTALL_DIR; refusing"
+    [[ -n "$cands" ]] || return 0
+    # Resolve every candidate through its symlinks in one call, in order, and
+    # name each unit with a candidate that is the checkout or inside it.
+    resolved="$(printf '%s\n' "$cands" | cut -f2- | xargs -d '\n' readlink -m -- 2>/dev/null)"
+    users="$(paste -d '\t' <(printf '%s\n' "$cands" | cut -f1) <(printf '%s\n' "$resolved") \
+        | awk -F '\t' -v c="$canon" '$2 == c || index($2, c "/") == 1 { print $1 }' \
+        | xargs -r -n1 basename | sort -u | tr '\n' ' ')"
     if [[ -n "$users" ]]; then
-        die "$INSTALL_DIR is used by other services:$users; set TAOS_INSTALL_DIR to a folder of its own for the worker"
+        die "$INSTALL_DIR is used by other services: ${users% }; set TAOS_INSTALL_DIR to a folder of its own for the worker"
     fi
     return 0
 }

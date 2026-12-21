@@ -276,3 +276,59 @@ def test_install_dir_check_catches_a_unit_using_another_symlink_alias(tmp_path):
 def test_install_dir_check_catches_a_path_list_entry(tmp_path):
     proc, _ = _install_dir_check(tmp_path, "[Service]\nEnvironment=PYTHONPATH=/usr/lib:@INST@/lib\n")
     assert proc.returncode != 0, f"PYTHONPATH entry not caught:\n{proc.stdout}"
+
+
+# Round 8 (review of 3d397ddae).
+
+def _shared_check(tmp_path, inst, unit_text, mode=None):
+    inst.mkdir(parents=True, exist_ok=True)
+    (inst / "README.md").write_text("x\n")
+    units = tmp_path / "units"
+    units.mkdir(exist_ok=True)
+    unit = units / "taos-firewall.service"
+    unit.write_text(unit_text)
+    if mode is not None:
+        unit.chmod(mode)
+    try:
+        return _run(
+            tmp_path,
+            ["log", "warn", "die", "check_install_dir_not_shared"],
+            f'INSTALL_DIR="{inst}"\nTAOS_SYSTEMD_UNIT_DIRS="{units}"\n'
+            "check_install_dir_not_shared\n",
+        )
+    finally:
+        unit.chmod(0o644)
+
+
+def test_install_dir_check_keeps_an_equals_sign_in_the_path(tmp_path):
+    inst = tmp_path / "worker=prod"
+    proc, _ = _shared_check(tmp_path, inst, f"[Service]\nExecStart={inst}/run\n")
+    assert proc.returncode != 0, f"path with '=' not matched:\n{proc.stdout}"
+
+
+def test_install_dir_check_catches_a_symlink_pointing_out_of_the_checkout(tmp_path):
+    """The root unit runs <checkout>/.venv/bin/python, a link to /usr/bin/env:
+    taos owns the link once the checkout is handed over and can repoint it."""
+    inst = tmp_path / "opt-tinyagentos"
+    (inst / ".venv" / "bin").mkdir(parents=True)
+    (inst / ".venv" / "bin" / "python").symlink_to("/usr/bin/env")
+    proc, _ = _shared_check(tmp_path, inst, f"[Service]\nExecStart={inst}/.venv/bin/python -m x\n")
+    assert proc.returncode != 0, f"outward symlink in the checkout not caught:\n{proc.stdout}"
+
+
+def test_install_dir_check_catches_an_alias_through_an_outward_symlink(tmp_path):
+    inst = tmp_path / "opt-tinyagentos"
+    (inst / "bin").mkdir(parents=True)
+    (inst / "bin" / "python").symlink_to("/usr/bin/env")
+    alias = tmp_path / "alias"
+    alias.symlink_to(inst)
+    proc, _ = _shared_check(tmp_path, inst, f"[Service]\nExecStart={alias}/bin/python\n")
+    assert proc.returncode != 0, f"alias + outward symlink not caught:\n{proc.stdout}"
+
+
+@pytest.mark.skipif(__import__("os").geteuid() == 0, reason="root reads a 0000 file")
+def test_install_dir_check_refuses_when_a_unit_cannot_be_read(tmp_path):
+    inst = tmp_path / "opt-tinyagentos"
+    proc, _ = _shared_check(tmp_path, inst, f"[Service]\nExecStart={inst}/x\n", mode=0o000)
+    assert proc.returncode != 0, f"unreadable unit treated as unshared:\n{proc.stdout}"
+    assert "could not read" in proc.stderr, proc.stderr
