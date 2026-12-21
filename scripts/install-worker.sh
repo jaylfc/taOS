@@ -1006,6 +1006,7 @@ check_state_dir_on_disk() {
         && [[ -n "$($sudo_cmd find "$dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
         die "state dir $dir already holds files not owned by taos; refusing to take it over"
     fi
+    [[ -L "$parent" ]] && die "the state dir's parent $parent is a symlink; refusing"
     if [[ -e "$parent" && "$(stat -c %u "$parent")" != "0" ]]; then
         die "the state dir's parent $parent is not owned by root; refusing"
     fi
@@ -1014,6 +1015,7 @@ check_state_dir_on_disk() {
     # check and the root chmod/chown in ensure_taos_user.
     local a="$parent" mode
     while :; do
+        [[ -L "$a" ]] && die "$a (above the state dir) is a symlink; refusing"
         if [[ -e "$a" ]]; then
             [[ "$(stat -c %u "$a")" == "0" ]] || die "$a (above the state dir) is not owned by root; refusing"
             mode="$(stat -L -c %a "$a")"
@@ -1031,12 +1033,18 @@ check_state_dir_on_disk() {
 check_install_dir_not_shared() {
     [[ -d "$INSTALL_DIR" && -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]] || return 0
     local dirs="${TAOS_SYSTEMD_UNIT_DIRS:-/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system}"
-    local users="" f
+    local users="" f p pat=""
+    # The path as given and as resolved, each matched whole: the dir itself
+    # or a child, never a sibling such as /opt/tinyagentos-controller.
+    for p in "$INSTALL_DIR" "$(readlink -f "$INSTALL_DIR")"; do
+        [[ -n "$p" ]] || continue
+        pat+="${pat:+|}$(printf '%s' "$p" | sed 's/[.[\*^$()+?{}|]/\\&/g')"
+    done
     # shellcheck disable=SC2086
     while IFS= read -r f; do
         [[ -z "$f" || "$f" == *tinyagentos-worker.service* ]] && continue
         users+=" $(basename "$f")"
-    done < <(grep -rlF -- "$INSTALL_DIR" $dirs 2>/dev/null || true)
+    done < <(grep -rlE -- "(${pat})([/\"' ]|\$)" $dirs 2>/dev/null || true)
     if [[ -n "$users" ]]; then
         die "$INSTALL_DIR is used by other services:$users; set TAOS_INSTALL_DIR to a folder of its own for the worker"
     fi
@@ -1725,7 +1733,7 @@ validate_incus_port() {
     [[ -z "$port" ]] && return 0
     # Plain decimal only: bash arithmetic reads a leading 0 as octal, so 077777
     # would pass here as 32767 while the worker parses it as 77777.
-    if ! [[ "$port" =~ ^[1-9][0-9]*$ ]] || (( 10#$port < 30000 || 10#$port > 32767 )); then
+    if ! [[ "$port" =~ ^[1-9][0-9]{4}$ ]] || (( 10#$port < 30000 || 10#$port > 32767 )); then
         die "TAOS_INCUS_PORT=$port is outside the taOS safe port range 30000-32767"
     fi
 }

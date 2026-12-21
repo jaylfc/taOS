@@ -217,3 +217,44 @@ def test_incus_port_must_be_plain_decimal(tmp_path, port):
         f'TAOS_INCUS_PORT="{port}"\nvalidate_incus_port\n',
     )
     assert proc.returncode != 0, f"port {port} accepted:\n{proc.stdout}"
+
+
+# Round 5 (review of 1fb6521ce).
+
+def test_state_dir_check_refuses_a_symlinked_ancestor(tmp_path):
+    """A root-owned symlink (here /proc/self/cwd style: any symlink above the
+    state dir) must not be trusted by its own owner bits."""
+    target = tmp_path / "real"
+    target.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    proc, _ = _run(
+        tmp_path,
+        ["log", "warn", "die", "check_state_dir_on_disk"],
+        f'WORKER_STATE_DIR="{link}/sub/state"\ncheck_state_dir_on_disk\n',
+    )
+    assert proc.returncode != 0
+    assert "symlink" in proc.stderr, proc.stderr
+
+
+def test_install_dir_check_ignores_a_sibling_with_the_same_prefix(tmp_path):
+    proc, _ = _install_dir_check(tmp_path, "[Service]\nExecStart=@INST@-controller/run.sh\n")
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_install_dir_check_matches_the_dir_itself_and_children(tmp_path):
+    for text in ("WorkingDirectory=@INST@\n", 'ExecStart="@INST@/x"\n', "ExecStart=@INST@ --a\n"):
+        sub = tmp_path / str(abs(hash(text)))
+        sub.mkdir()
+        proc, _ = _install_dir_check(sub, f"[Service]\n{text}")
+        assert proc.returncode != 0, f"{text!r} not matched"
+
+
+def test_incus_port_longer_than_five_digits_is_refused(tmp_path):
+    # 18446744073709582616 wraps to 31000 in bash arithmetic.
+    proc, _ = _run(
+        tmp_path,
+        ["log", "warn", "die", "validate_incus_port"],
+        'TAOS_INCUS_PORT="18446744073709582616"\nvalidate_incus_port\n',
+    )
+    assert proc.returncode != 0, proc.stdout
