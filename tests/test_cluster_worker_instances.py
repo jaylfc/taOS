@@ -1,0 +1,147 @@
+"""GET /api/cluster/workers/{name}/instances (tsk-kealrh).
+
+Read-only listing of the incus containers already running on an enrolled
+worker, marked managed (a taOS-deployed agent/app container) or not. The incus
+CLI is stubbed through ``tinyagentos.containers._run``; nothing here runs a
+write command.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from unittest.mock import patch
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from tinyagentos.cluster.worker_protocol import WorkerInfo
+
+
+def _instance(name: str, *, project: str = "default", status: str = "Running",
+              instance_type: str = "container", agent: str | None = None) -> dict:
+    config: dict = {}
+    if agent is not None:
+        config["user.taos.agent"] = agent
+    return {
+        "name": name,
+        "status": status,
+        "type": instance_type,
+        "project": project,
+        "created_at": "2026-12-21T00:00:00Z",
+        "config": config,
+    }
+
+
+def _run_stub(table: dict):
+    """Return an async _run that answers `incus list <remote>:` and `remote list`."""
+    calls: list[list[str]] = []
+
+    async def fake_run(cmd, timeout=120):
+        calls.append(list(cmd))
+        if cmd[:3] == ["incus", "remote", "list"]:
+            remote = table.get("__remotes__", "")
+            header = "NAME,URL,PROTOCOL,AUTH_TYPE,PUBLIC,STATIC,GLOBAL"
+            if not remote:
+                return (0, header)
+            return (0, f"{header}\n{remote},https://w:8443,incus,tls,true,false,false\n")
+        # incus list <remote>: --format=json
+        for key, payload in table.items():
+            if key == "__remotes__":
+                continue
+            if f"{key}:" in cmd[2]:
+                return (0, json.dumps(payload))
+        return (0, "[]")
+
+    return fake_run, calls
+
+
+@pytest.fixture
+def worker(app):
+    """Register one online worker on the cluster manager."""
+    mgr = app.state.cluster_manager
+    w = WorkerInfo(name="cw", url="http://10.0.0.5:6969", status="online")
+    asyncio.get_event_loop().run_until_complete(mgr.register_worker(w))
+    return w
+
+
+async def _member_client(app) -> AsyncClient:
+    """A cookie'd non-admin member session (403 on admin-only routes)."""
+    auth_mgr = app.state.auth
+    existing = auth_mgr.find_user("member")
+    if not existing:
+        code = auth_mgr.add_user_invite("member", "admin")
+        auth_mgr.complete_invite("member", code, "Test Member", "", "memberauthzpass123")
+        existing = auth_mgr.find_user("member")
+    token = auth_mgr.create_session(user_id=existing["id"], long_lived=True)
+    return AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        cookies={"taos_session": token},
+    )
+
+
+@pytest.mark.asyncio
+async def test_instances_unknown_worker_404(client, app):
+    resp = await client.get("/api/cluster/workers/nope/instances")
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_instances_no_remote_409(client, app, worker):
+    # Worker exists but has no enrolled incus remote.
+    fake_run, _ = _run_stub({})
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 409
+    assert "remote" in resp.json()["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_instances_managed_flags(client, app, worker):
+    # Register a live taOS agent named "alice"; its container is taos-agent-alice.
+    app.state.config.agents.append({"name": "alice"})
+    # Two instances on the worker remote: the known agent container, one not.
+    table = {
+        "__remotes__": "cw",
+        "cw": [
+            _instance("taos-agent-alice", project="user-999", agent="alice"),
+            _instance("mystery-box", project="default"),
+        ],
+    }
+    fake_run, _ = _run_stub(table)
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 200
+    body = resp.json()
+    by_name = {i["name"]: i for i in body["instances"]}
+    assert by_name["taos-agent-alice"]["managed"] is True
+    assert by_name["mystery-box"]["managed"] is False
+    # The listed fields arrive (flat: agent, not a nested config).
+    alice = by_name["taos-agent-alice"]
+    assert alice["status"] == "Running"
+    assert alice["project"] == "user-999"
+    assert alice["agent"] == "alice"
+
+
+@pytest.mark.asyncio
+async def test_instances_never_runs_a_write_command(client, app, worker):
+    table = {"__remotes__": "cw", "cw": [_instance("taos-agent-alice", agent="alice")]}
+    fake_run, calls = _run_stub(table)
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        await client.get("/api/cluster/workers/cw/instances")
+    # Every argv is a read: incus list or incus remote list.
+    for argv in calls:
+        assert argv[:2] in (["incus", "list"], ["incus", "remote"]), argv
+
+
+@pytest.mark.asyncio
+async def test_instances_member_refused(client, app, worker):
+    # A non-admin member session must not read another worker's containers.
+    member = await _member_client(app)
+    try:
+        fake_run, _ = _run_stub({"__remotes__": "cw", "cw": []})
+        with patch("tinyagentos.containers._run", side_effect=fake_run):
+            resp = await member.get("/api/cluster/workers/cw/instances")
+        assert resp.status_code == 403
+    finally:
+        await member.aclose()

@@ -72,6 +72,14 @@ the machine still pairs and advertises engines. On hosts without incus
 (macOS, Windows) the enrollment step is skipped and reported, and pairing +
 engine advertisement still work.
 
+Once enrolled, the controller can list the incus containers already running
+on this machine: `GET /api/cluster/workers/<name>/instances` (admin or local
+token) returns each instance with a `managed` flag: true when the name
+matches a taOS-deployed agent/app container record, false for everything
+else, so the owner can see the pre-existing containers and adopt them. The
+endpoint is read-only (only `incus list` is issued) and answers `409` when
+the worker has no enrolled incus remote.
+
 Flags added for the installer path (tsk-4dfk6e):
 
 - `--pair-only` pairs in the foreground (prints the PIN), then exits 0
