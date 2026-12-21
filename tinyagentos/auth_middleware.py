@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import ipaddress
-import json
 import logging
 import logging.handlers
 import re
 import secrets
 from datetime import UTC, datetime
-from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import HTTPException, Request
@@ -37,83 +35,11 @@ from tinyagentos.device_scopes import (
     VOICE_TTS,
     effective_scopes,
 )
+from tinyagentos.agent_token_route_log import call_and_record_bound_agent
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
 
 logger = logging.getLogger(__name__)
-
-
-class _RaisingRotatingFileHandler(logging.handlers.RotatingFileHandler):
-    def handleError(self, record):
-        raise
-
-
-def _get_agent_token_routes_logger(data_dir: Path) -> logging.Logger:
-    """Return the module-level logger for agent token route recording.
-
-    The logger writes JSON lines to {data_dir}/logs/agent-token-routes.jsonl
-    with a RotatingFileHandler (maxBytes=5MB, backupCount=3). The handler is
-    attached once, propagate=False so logs don't bubble to root.
-    """
-    log_logger = logging.getLogger("taos.agent_token_routes")
-    log_logger.propagate = False
-    log_logger.setLevel(logging.INFO)
-
-    log_dir = data_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / "agent-token-routes.jsonl"
-
-    # Attach handler only once if not already attached to this path
-    for handler in log_logger.handlers:
-        if isinstance(handler, logging.handlers.RotatingFileHandler):
-            if handler.baseFilename == str(log_path):
-                return log_logger
-    # Remove any existing handlers before attaching new one
-    for handler in log_logger.handlers[:]:
-        log_logger.removeHandler(handler)
-        handler.close()
-
-    handler = _RaisingRotatingFileHandler(
-        log_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
-    )
-    # JSON line formatter: just the message (we format as JSON in the caller)
-    handler.setFormatter(logging.Formatter("%(message)s"))
-    log_logger.addHandler(handler)
-
-    return log_logger
-
-
-async def _call_and_record_bound_agent(
-    request: Request, call_next, auth_mgr, bound_agent: str
-):
-    """Call the next handler and record the bound-agent local-token route.
-
-    Sets request.state.agent_name, calls call_next, writes the same JSON log
-    line as the non-exempt local-token path (inside the same try/except), and
-    returns the response.
-    """
-    request.state.agent_name = bound_agent
-    response = await call_next(request)
-    # Record the bound-agent local-token request (LOG ONLY)
-    try:
-        route_obj = request.scope.get("route")
-        route_template = getattr(route_obj, "path", None) or "<unmatched>"
-        log_entry = {
-            "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            "method": request.method,
-            "route": route_template,
-            "agent": bound_agent,
-            "status": response.status_code,
-        }
-        log_logger = _get_agent_token_routes_logger(auth_mgr.data_dir)
-        log_logger.info(json.dumps(log_entry, separators=(",", ":")))
-    except Exception:
-        # Warning must never raise into the request either
-        try:
-            logger.warning("Failed to record agent token route", exc_info=True)
-        except Exception:
-            pass
-    return response
 
 
 def _resolve_bound_local_token_agent(request: Request, auth_mgr, presented: str):
@@ -211,7 +137,7 @@ async def _stamp_local_token_identity(request: Request, auth_mgr, presented: str
 # password. See routes.auth.swipe_unlock.
 # Note /auth/pin (set/clear a PIN) is deliberately absent from this set: those
 # require a live session and must stay gated here.
-EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations", "/api/cluster/sso/issue"}
+EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations", "/api/cluster/sso/issue", "/api/cluster/sso/node-issue", "/api/cluster/sso/node-release", "/api/cluster/lock-feed"}
 
 # Registry feed endpoints accept EITHER an admin session OR a registry JWT.
 # When a Bearer token is present for these paths the request bypasses the
@@ -869,6 +795,12 @@ _LLM_GATEWAY_SPEECH = "/api/llm/v1/audio/speech"  # local text-to-speech
 # the client, not as "bad credentials".
 _LLM_GATEWAY_PREFIX = "/api/llm/"
 
+# taOS MCP server for deployed agents (routes/mcp_agent.py). The agent's own
+# gateway key is the credential and the ROUTE checks it (kind "agent" only,
+# 401 otherwise). One exact path; every method on it is exempt so an MCP
+# client's GET/DELETE probes get the route's answer, not a session redirect.
+_MCP_AGENT_PATH = "/mcp/agent"
+
 # Screencast media (routes/cast.py): a TV fetches the cast media URL ITSELF and
 # carries no session, cookie or bearer. The cast token in the URL IS the
 # credential and the ROUTE enforces it (401 unknown/expired/revoked, 403 wrong
@@ -884,7 +816,7 @@ _CAST_MEDIA_PREFIX = "/cast/media/"
 # request.state.is_admin and short-circuit the route's check. The agent-model
 # surface (/v1/models) is credential-owned too, but its dependency reads only the
 # consent key and ignores is_admin, so it needs no exclusion here.
-_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS})
+_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH, "/api/cluster/lock-feed"})
 
 
 def _unauthenticated(path: str, body: dict) -> JSONResponse:
@@ -1143,6 +1075,8 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     if method == "POST" and path == _LLM_GATEWAY_SPEECH:
         return True
+    if path == _MCP_AGENT_PATH:
+        return True
     # Cast media -- cast-token auth lives in the route (see the constants
     # block above). Read methods only.
     if method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX):
@@ -1262,7 +1196,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         if bound_agent is False:
                             return _unauthenticated(path, {"error": "Authentication required"})
                         if bound_agent:
-                            return await _call_and_record_bound_agent(
+                            return await call_and_record_bound_agent(
                                 request, call_next, auth_mgr, bound_agent
                             )
                         return await call_next(request)
@@ -1420,7 +1354,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 if bound_agent is False:
                     return _unauthenticated(path, {"error": "Authentication required"})
                 if bound_agent:
-                    return await _call_and_record_bound_agent(
+                    return await call_and_record_bound_agent(
                         request, call_next, auth_mgr, bound_agent
                     )
                 return await call_next(request)

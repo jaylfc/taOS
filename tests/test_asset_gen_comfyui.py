@@ -166,3 +166,128 @@ class TestBuildTextureWorkflow:
         b = build_texture_workflow(prompt="two")
         assert a["6"]["inputs"]["text"] == "one"
         assert b["6"]["inputs"]["text"] == "two"
+
+
+# --- control routes: /free (confirmed), /interrupt, /ws progress -------------
+
+import json as _json  # noqa: E402
+
+
+def _stats(free: int, total: int = 24 * 1024**3) -> dict:
+    return {"devices": [{"name": "cuda:0", "vram_total": total, "vram_free": free}]}
+
+
+def _mock_http(get_stats, post_status=200):
+    """Patch httpx.AsyncClient: GET /system_stats pops get_stats; POSTs record."""
+    posts = []
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.__aexit__.return_value = False
+
+    async def post(url, **kw):
+        posts.append((url, kw.get("json")))
+        return _resp(url, json={}) if post_status == 200 else Response(
+            post_status, request=HttpxRequest("POST", url))
+
+    async def get(url, **kw):
+        assert url.endswith("/system_stats"), url
+        return _resp(url, json=get_stats.pop(0) if len(get_stats) > 1 else get_stats[0])
+
+    client.post.side_effect = post
+    client.get.side_effect = get
+    return client, posts
+
+
+@pytest.mark.asyncio
+async def test_free_posts_flags_and_confirms_when_vram_drops():
+    gib = 1024**3
+    client, posts = _mock_http([_stats(2 * gib), _stats(2 * gib + 1024**2), _stats(20 * gib)])
+    with patch("tinyagentos.asset_gen.comfyui_client.httpx.AsyncClient", return_value=client):
+        c = ComfyUIClient("http://x:1", poll_interval=0)
+        res = await c.free(unload_models=True, free_memory=True, timeout=5)
+    assert posts == [("http://x:1/free", {"unload_models": True, "free_memory": True})]
+    assert res.confirmed is True
+    assert res.vram_free_before == 2 * gib and res.vram_free_after == 20 * gib
+
+
+@pytest.mark.asyncio
+async def test_free_keeps_polling_while_vram_stays_high_then_reports_failure():
+    gib = 1024**3
+    client, _ = _mock_http([_stats(2 * gib)])
+    with patch("tinyagentos.asset_gen.comfyui_client.httpx.AsyncClient", return_value=client):
+        c = ComfyUIClient("http://x:1", poll_interval=0.01)
+        res = await c.free(timeout=0.15)
+    assert res.confirmed is False
+    assert res.vram_free_after == 2 * gib
+    assert client.get.await_count >= 3  # polled repeatedly, not once
+
+
+@pytest.mark.asyncio
+async def test_free_unreachable_is_unknown_not_confirmed():
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.__aexit__.return_value = False
+    client.post.side_effect = ConnectError("down")
+    with patch("tinyagentos.asset_gen.comfyui_client.httpx.AsyncClient", return_value=client):
+        res = await ComfyUIClient("http://x:1").free(timeout=0.1)
+    assert res.confirmed is False and res.vram_free_after is None
+
+
+@pytest.mark.asyncio
+async def test_interrupt_hits_interrupt_route():
+    client, posts = _mock_http([_stats(1)])
+    with patch("tinyagentos.asset_gen.comfyui_client.httpx.AsyncClient", return_value=client):
+        assert await ComfyUIClient("http://x:1").interrupt() is True
+    assert [p[0] for p in posts] == ["http://x:1/interrupt"]
+
+
+@pytest.mark.asyncio
+async def test_interrupt_failure_returns_false():
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.__aexit__.return_value = False
+    client.post.side_effect = ConnectError("down")
+    with patch("tinyagentos.asset_gen.comfyui_client.httpx.AsyncClient", return_value=client):
+        assert await ComfyUIClient("http://x:1").interrupt() is False
+
+
+class _FakeWS:
+    def __init__(self, frames):
+        self._frames = list(frames)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self._frames:
+            raise StopAsyncIteration
+        return self._frames.pop(0)
+
+
+@pytest.mark.asyncio
+async def test_progress_yields_events_for_prompt_and_stops_when_done():
+    frames = [
+        b"\x00\x00\x00\x01binary-preview",
+        _json.dumps({"type": "status", "data": {}}),
+        _json.dumps({"type": "progress", "data": {"prompt_id": "p", "value": 3, "max": 20}}),
+        _json.dumps({"type": "progress", "data": {"prompt_id": "other", "value": 1, "max": 2}}),
+        _json.dumps({"type": "executing", "data": {"prompt_id": "p", "node": None}}),
+        _json.dumps({"type": "progress", "data": {"prompt_id": "p", "value": 99, "max": 99}}),
+    ]
+    seen = {}
+
+    def fake_connect(url, **kw):
+        seen["url"] = url
+        return _FakeWS(frames)
+
+    with patch("tinyagentos.asset_gen.comfyui_client.ws_connect", fake_connect):
+        events = [e async for e in ComfyUIClient("http://x:1").progress("p", client_id="cid")]
+    assert seen["url"] == "ws://x:1/ws?clientId=cid"
+    assert [(e.kind, e.value, e.max) for e in events] == [
+        ("progress", 3, 20), ("done", None, None)]

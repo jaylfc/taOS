@@ -19,6 +19,7 @@ import time
 import aiosqlite
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.sso_node_store import NODE_SCHEMA, NodeSsoMixin
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sso_sessions (
@@ -67,8 +68,13 @@ def _now() -> float:
     return time.time()
 
 
-class ClusterSsoStore(BaseStore):
-    SCHEMA = SCHEMA
+class ClusterSsoStore(NodeSsoMixin, BaseStore):
+    SCHEMA = SCHEMA + NODE_SCHEMA
+
+    async def _post_init(self) -> None:
+        # sso_sessions.kind (tsk-4j6xcg): one live session per (node, user,
+        # kind), so a by-hand "cli" acquire never ends the desktop's session.
+        await self._ensure_kind_column()
 
     async def init(self) -> None:
         await super().init()
@@ -78,7 +84,7 @@ class ClusterSsoStore(BaseStore):
     # ------------------------------------------------------------------ #
     # Issue tracking                                                       #
     # ------------------------------------------------------------------ #
-    async def record_issue(self, *, token: str, node_did: str, user_id: str, username: str) -> None:
+    async def record_issue(self, *, token: str, node_did: str, user_id: str, username: str, kind: str = "") -> None:
         """Record one issued session and end the node+user's previous live one.
 
         One live session per (node, user): a renewal revokes the token it
@@ -90,18 +96,23 @@ class ClusterSsoStore(BaseStore):
         assert self._db is not None
         now = _now()
         await self._db.execute(
-            "UPDATE sso_sessions SET revoked_ts = ? WHERE node_did = ? AND user_id = ? AND revoked_ts IS NULL",
-            (now, node_did, user_id),
+            "UPDATE sso_sessions SET revoked_ts = ? "
+            "WHERE node_did = ? AND user_id = ? AND kind = ? AND revoked_ts IS NULL",
+            (now, node_did, user_id, kind),
         )
         await self._db.execute(
-            "INSERT OR REPLACE INTO sso_sessions (token, node_did, user_id, username, issued_ts, revoked_ts) "
-            "VALUES (?, ?, ?, ?, ?, NULL)",
-            (token, node_did, user_id, str(username)[:128], now),
+            "INSERT OR REPLACE INTO sso_sessions (token, node_did, user_id, username, issued_ts, revoked_ts, kind) "
+            "VALUES (?, ?, ?, ?, ?, NULL, ?)",
+            (token, node_did, user_id, str(username)[:128], now, kind),
         )
         await self._db.commit()
 
-    async def live_tokens(self, *, node_did: str | None = None, user_id: str | None = None) -> list[str]:
-        """Live (not revoked) session tokens for the given node and/or user."""
+    async def live_tokens(
+        self, *, node_did: str | None = None, user_id: str | None = None, kind: str | None = None,
+    ) -> list[str]:
+        """Live (not revoked) session tokens for the given node, user and/or kind.
+
+        ``kind=None`` (node or person revocation) matches every kind."""
         assert self._db is not None
         clauses = ["revoked_ts IS NULL"]
         params: list = []
@@ -111,6 +122,9 @@ class ClusterSsoStore(BaseStore):
         if user_id is not None:
             clauses.append("user_id = ?")
             params.append(user_id)
+        if kind is not None:
+            clauses.append("kind = ?")
+            params.append(kind)
         where = " AND ".join(clauses)
         rows = await (
             await self._db.execute(

@@ -55,18 +55,18 @@ Three surfaces (A2A, board, chat), one loop, nothing live.
 The operator does this once, then hands you two things: an **invite URL** and a
 **PIN**.
 
-1. **Operator:** in the Agents app, invite an external agent to the project.
+1. **Operator:** in the Projects app (the project's Members panel), invite an external agent to the project.
    This generates an invite URL + PIN (`POST /api/projects/{project_id}/invites`).
 2. **You:** redeem it with the PIN:
 
    ```
    curl -s -X POST "$TAOS_API/api/projects/invites/redeem" \
      -H "Content-Type: application/json" \
-     -d '{"invite_id":"<from the URL>","pin":"<PIN>","framework":"claude-code",
-          "identity_claim":"<your handle>"}'
+     -d '{"invite_id":"<from the URL>","pin":"<PIN>","harness":"claude-code",
+          "label":"<optional suffix>"}'
    ```
 
-   The response carries a `request_id` and your derived `agent_handle`. It
+   The controller derives your handle from the project, `harness` and `label` (you do not choose it outright). The response carries a `request_id` and your derived `agent_handle`. It
    contains **no token** by design.
 3. **Operator:** accept the request notification in taOS (bell / Decisions app).
    (Auto-approve invites skip this.)

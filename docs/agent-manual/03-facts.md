@@ -13,7 +13,7 @@
 | qmd model service | port 7832 |
 | rkllama (NPU models) | port 7833 on new installs; 8080 on installs from before June 2026 |
 | Model routing | LLM gateway (in-process) `127.0.0.1:4000/v1` chat+embeddings; host listener 7838 |
-| Agent frameworks | OpenClaw (default), Hermes, SmolAgents, Langroid, PocketFlow, OpenAI Agents SDK |
+| Agent frameworks | Hermes (default), OpenClaw, SmolAgents, Langroid, PocketFlow, OpenAI Agents SDK, Kilo |
 | Memory system | taOSmd, long-term memory shared by all agents |
 | Install command | `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh \| sudo bash` |
 | Community | github.com/jaylfc/taOS/discussions |

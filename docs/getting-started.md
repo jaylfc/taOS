@@ -62,7 +62,8 @@ This script will:
 1. Install system dependencies (`python3`, `git`, `nodejs`, `avahi-daemon` for mDNS, and others)
 2. Clone taOS to `~/tinyagentos` (override with `TAOS_INSTALL_DIR`)
 3. Create a Python virtual environment and install all Python packages
-4. Register and start a `systemd` service so taOS runs automatically on boot
+4. Install a container runtime if none is present (Incus; an existing Docker or Podman is kept) and make sure Docker Compose v2 works when Docker is the runtime
+5. Register and start a `systemd` service so taOS runs automatically on boot
 
 At the end, it prints your device's IP address:
 
@@ -277,7 +278,7 @@ Here's a quick map of the apps available from the desktop dock and launchpad.
 | **Media Player** | Plyr-based audio/video player for files in your workspace. |
 | **Text Editor** | CodeMirror 6 editor with an Obsidian-style theme. Content written here can be captured into User Memory. |
 | **Image Viewer** | Zoom and rotate for images. |
-| **Terminal** | Real PTY terminal with xterm.js. Pick **Local Shell** for a shell on the host, or **SSH Connection** to connect to any remote host with host/port/user/password or key auth. Recent hosts are remembered. |
+| **Terminal** | Real PTY terminal with xterm.js. Pick **Local Shell** for a shell on the host (admin accounts only: a member session is refused), or **SSH Connection** to connect to any remote host with host/port/user/password or key auth. Recent hosts are remembered. |
 
 ### Games
 
