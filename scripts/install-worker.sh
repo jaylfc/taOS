@@ -819,6 +819,8 @@ setup_python_venv() {
     fi
 
     log "installing worker python deps into .venv"
+    # Every package the worker code imports must be listed here
+    # (tests/test_install_worker_venv_deps.py checks it).
     ./.venv/bin/pip install --quiet --upgrade pip
     ./.venv/bin/pip install --quiet \
         httpx \
@@ -827,7 +829,10 @@ setup_python_venv() {
         fastapi \
         uvicorn \
         pyyaml \
-        pillow
+        pillow \
+        packaging \
+        websockets \
+        zeroconf
 
     # libtorrent is optional (only used for model torrent mesh). It isn't on
     # PyPI as a wheel for most platforms — it ships as the distro's

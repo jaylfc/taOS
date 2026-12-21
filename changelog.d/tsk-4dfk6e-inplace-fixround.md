@@ -11,6 +11,7 @@
 
 - The worker state dir (it holds the signing key) is now private: the installer sets it to mode 0700, the join-in-place unit runs with `UMask=0077`, and the signing key file is created 0600 from the start instead of being written with the default umask and narrowed afterwards (it was briefly readable by every local account).
 - The worker root `/var/lib/taos-cluster-worker` now stays owned by root (earlier installs gave it to `taos`, which could then swap the state dir for a symlink that the next installer run would chmod as root); a re-run hands an old taos-owned root back to root. The installer also refuses a state dir that is a symlink, sits inside the install dir, has a parent not owned by root, or is an existing populated dir that `taos` does not own.
+- Fixed: a freshly installed worker crashed on start and restarted forever (`ModuleNotFoundError: No module named 'packaging.version'`). The installer builds the worker venv from its own package list, which never gained `packaging` when the worker update check started using it; `websockets` (the worker link) and `zeroconf` (controller discovery) were missing too. All three are installed now, and a test fails if the worker code imports a package the list lacks.
 - A re-run that stops the worker and then fails part way now says the worker is still stopped and how to start it again.
 - The signing key is written whole and durably (temp file created 0600, fsync, rename), and an empty key file left by a failed write counts as no key, so the worker pairs again instead of being stuck.
 
