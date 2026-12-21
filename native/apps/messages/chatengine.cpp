@@ -441,6 +441,7 @@ void ChatEngine::openChannel(const QString &id)
     m_messageModel.clear();
     m_typing.clear();
     m_hasOlder = false;
+    m_loadingOlder = false; // the reply for the conversation left behind is dropped
     m_messagesError.clear();
     m_watchAgent.clear();
     updateTyping();

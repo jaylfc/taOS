@@ -5,7 +5,8 @@ Shapes come from tinyagentos/routes/chat.py: channels, messages (ascending, `bef
 unread, mark-read, typing, POST /api/chat/messages (broadcast to joined sockets), agents,
 and the websocket (cookie auth, join/leave, frames fan out to joined sockets only).
 Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} | {"drop": true}
-         | {"unread": {"id": n}} | {"fail_send": "text"} ; GET /__fake/chat -> posts and joins.
+         | {"unread": {"id": n}} | {"fail_send": "text"}
+         | {"missed": n, "channel_id": "x"} ; GET /__fake/chat -> posts and joins.
 """
 import base64
 import hashlib
@@ -270,6 +271,14 @@ class H(fc.H):
             if "unread" in b:
                 with lk:
                     chat["unread"] = b["unread"]
+            if "missed" in b:  # messages that arrive while the client is not told
+                with lk:
+                    rows = chat["messages"][b["channel_id"]]
+                    for _ in range(b["missed"]):
+                        chat["seq"] += 1
+                        rows.append(dict(id="n%d" % chat["seq"], channel_id=b["channel_id"], author_id="alpha",
+                                         author_type="agent", content="missed", content_type="text",
+                                         created_at=time.time(), state="complete"))
             if "fail_send" in b:
                 chat["fail_send"] = b["fail_send"]
             if "channels" in b:

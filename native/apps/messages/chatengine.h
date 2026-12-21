@@ -178,7 +178,8 @@ private:
     QString m_sendError;
     QHash<QString, QString> m_drafts;
     QPointer<Taos::EventStream> m_stream;
-    int m_openSeq = 0;
+    int m_openSeq = 0;  // the conversation on screen: replies for another one are dropped
+    int m_fetchSeq = 0; // the newest-page fetch: only the latest one is applied
     int m_localSeq = 0;
     qint64 m_lastTypingSent = 0;
     QTimer m_clock;

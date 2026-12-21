@@ -50,6 +50,11 @@ public:
         config({{QStringLiteral("fail"), QJsonValue()}});
         config({{QStringLiteral("seed"), true}});
     }
+    /// Any other fake route (an app's own control endpoint).
+    QByteArray post(const char *path, const QJsonObject &o)
+    {
+        return request("POST", path, QJsonDocument(o).toJson(QJsonDocument::Compact));
+    }
     QJsonArray calls() { return QJsonDocument::fromJson(request("GET", "/__fake/calls", {})).array(); }
     /// The recorded POSTs to `path`.
     QJsonArray callsTo(const QString &path)
