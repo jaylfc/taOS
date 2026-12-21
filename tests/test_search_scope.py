@@ -8,9 +8,29 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 
-from tests.test_agent_route_ownership import _add_member, _bearer, _session
+from httpx import ASGITransport, AsyncClient
+from taos_test_csrf import csrf_event_hooks
 
 WORD = "zebrafish"
+
+
+def _add_member(app, name):
+    auth = app.state.auth
+    code = auth.add_user_invite(name, invited_by_username="admin")
+    auth.complete_invite(username=name, invite_code=code, full_name=name,
+                         email=f"{name}@t.local", password=f"{name}-pass-123")
+    return auth.find_user(name)["id"]
+
+
+def _session(app, uid):
+    token = app.state.auth.create_session(user_id=uid, long_lived=True)
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                       cookies={"taos_session": token}, event_hooks=csrf_event_hooks())
+
+
+def _bearer(app, token):
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                       headers={"Authorization": f"Bearer {token}"})
 
 
 @pytest_asyncio.fixture
