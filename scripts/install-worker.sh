@@ -1044,7 +1044,7 @@ check_install_dir_not_shared() {
     while IFS= read -r f; do
         [[ -z "$f" || "$f" == *tinyagentos-worker.service* ]] && continue
         users+=" $(basename "$f")"
-    done < <(grep -rlE -- "(${pat})([/\"' ]|\$)" $dirs 2>/dev/null || true)
+    done < <(grep -rlE -- "(${pat})([/\"'[:space:]]|\$)" $dirs 2>/dev/null || true)
     if [[ -n "$users" ]]; then
         die "$INSTALL_DIR is used by other services:$users; set TAOS_INSTALL_DIR to a folder of its own for the worker"
     fi

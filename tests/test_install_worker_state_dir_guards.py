@@ -243,7 +243,8 @@ def test_install_dir_check_ignores_a_sibling_with_the_same_prefix(tmp_path):
 
 
 def test_install_dir_check_matches_the_dir_itself_and_children(tmp_path):
-    for text in ("WorkingDirectory=@INST@\n", 'ExecStart="@INST@/x"\n', "ExecStart=@INST@ --a\n"):
+    for text in ("WorkingDirectory=@INST@\n", 'ExecStart="@INST@/x"\n', "ExecStart=@INST@ --a\n",
+                 "ExecStart=@INST@\t--a\n", "WorkingDirectory=@INST@\r\n"):
         sub = tmp_path / str(abs(hash(text)))
         sub.mkdir()
         proc, _ = _install_dir_check(sub, f"[Service]\n{text}")
