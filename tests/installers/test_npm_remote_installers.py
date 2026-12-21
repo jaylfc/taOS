@@ -321,3 +321,118 @@ async def test_npm_success_renames_staging_into_place(tmp_path):
     # No leftover staging directory under apps/.
     leftovers = [p for p in (tmp_path / "apps").iterdir() if p.name != "cloudflare-mcp"]
     assert leftovers == []
+
+
+@pytest.mark.asyncio
+async def test_npm_first_install_does_not_delete_a_dot_old_app(tmp_path):
+    """CodeRabbit PR #4878 npm_installer.py ~302-304 (lead 13080), data loss.
+
+    ``foo.old`` is a VALID app id (_APP_ID allows dots). A FIRST install of
+    ``foo`` must not touch it: pre-fix the unconditional
+    ``if old.exists(): shutil.rmtree(old)`` deleted the other app. The backup
+    must live at a unique path OUTSIDE the app-id namespace, and only the path
+    THIS attempt created may be removed.
+    """
+    apps = tmp_path / "apps"
+    apps.mkdir()
+    other = apps / "foo.old"
+    other.mkdir()
+    (other / "marker").write_text("another app")
+
+    installer = _installer(tmp_path)
+
+    async def download(url, dest):
+        dest.write_bytes(_TARBALL)
+        return _TARBALL
+
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+        patch("tinyagentos.installers.npm_installer.run_cmd", AsyncMock(return_value=(0, ""))),
+        patch("tinyagentos.installers.npm_installer.resolve_npm", return_value="/usr/bin/npm"),
+        patch("tinyagentos.installers.npm_installer.resolve_bwrap", return_value=None),
+    ):
+        result = await installer.install("foo", {"package": _PACKAGE})
+
+    assert result["success"] is True
+    assert (apps / "foo" / "taos-npm-pin.json").exists(), "the new app installed"
+    assert (other / "marker").read_text() == "another app", "the pre-existing foo.old app must be untouched"
+    # The only entries under apps/ are the new app and the untouched other app:
+    # no leftover backup directory inside the app-id namespace.
+    names = sorted(p.name for p in apps.iterdir())
+    assert names == ["foo", "foo.old"], names
+
+
+@pytest.mark.asyncio
+async def test_npm_leftover_backup_does_not_break_the_next_install(tmp_path):
+    """Lead 13080 item 2: a leftover backup dir from an earlier crash.
+
+    A stale ``foo.old`` (from a crash between the two renames, or any leftover
+    backup path) must not make the next install of ``foo`` fail, and must not
+    be deleted: the new attempt uses its OWN unique backup path.
+    """
+    apps = tmp_path / "apps"
+    apps.mkdir()
+    stale = apps / "foo.old"
+    stale.mkdir()
+    (stale / "leftover").write_text("stale backup from a crash")
+
+    installer = _installer(tmp_path)
+
+    async def download(url, dest):
+        dest.write_bytes(_TARBALL)
+        return _TARBALL
+
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+        patch("tinyagentos.installers.npm_installer.run_cmd", AsyncMock(return_value=(0, ""))),
+        patch("tinyagentos.installers.npm_installer.resolve_npm", return_value="/usr/bin/npm"),
+        patch("tinyagentos.installers.npm_installer.resolve_bwrap", return_value=None),
+    ):
+        result = await installer.install("foo", {"package": _PACKAGE})
+
+    assert result["success"] is True, f"install must succeed with a stale backup present: {result}"
+    assert (apps / "foo" / "taos-npm-pin.json").exists()
+    # The stale dir is left alone (it is not ours to remove) and no new backup
+    # path leaks into apps/.
+    assert (stale / "leftover").read_text() == "stale backup from a crash"
+    names = sorted(p.name for p in apps.iterdir())
+    assert names == ["foo", "foo.old"], names
+
+
+@pytest.mark.asyncio
+async def test_npm_reinstall_replaces_the_app_and_cleans_its_own_backup(tmp_path):
+    """A SECOND install of an existing app still replaces it and cleans up.
+
+    The round-1 behaviour (take the previous installation aside, discard it
+    once the rename succeeds) must keep working, now through a unique backup
+    path outside the app-id namespace: after a successful reinstall the old
+    installation is gone and only the new app remains.
+    """
+    apps = tmp_path / "apps"
+    apps.mkdir()
+    app_dir = apps / "cloudflare-mcp"
+    app_dir.mkdir()
+    (app_dir / "old-install").write_text("previous")
+
+    installer = _installer(tmp_path)
+
+    async def download(url, dest):
+        dest.write_bytes(_TARBALL)
+        return _TARBALL
+
+    with (
+        patch("tinyagentos.installers.npm_installer.fetch_packument", AsyncMock(return_value=_packument())),
+        patch("tinyagentos.installers.npm_installer.download_tarball", download),
+        patch("tinyagentos.installers.npm_installer.run_cmd", AsyncMock(return_value=(0, ""))),
+        patch("tinyagentos.installers.npm_installer.resolve_npm", return_value="/usr/bin/npm"),
+        patch("tinyagentos.installers.npm_installer.resolve_bwrap", return_value=None),
+    ):
+        result = await installer.install("cloudflare-mcp", {"package": _PACKAGE})
+
+    assert result["success"] is True
+    assert (app_dir / "taos-npm-pin.json").exists(), "the new install is in place"
+    assert not (app_dir / "old-install").exists(), "the previous installation was replaced"
+    names = sorted(p.name for p in apps.iterdir())
+    assert names == ["cloudflare-mcp"], f"the attempt's own backup must be cleaned up: {names}"

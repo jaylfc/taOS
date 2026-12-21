@@ -287,21 +287,27 @@ class NpmInstaller(AppInstaller):
                 "tarball": tarball_path.name,
             }
             (staging / "taos-npm-pin.json").write_text(json.dumps(pin, indent=2) + "\n")
-            # Move into place. If an earlier install already occupies the app dir,
-            # take it aside first; it is only discarded once the rename succeeds.
+            # Move into place. If an earlier install already occupies the app
+            # dir, take it aside at a UNIQUE path outside the app-id namespace:
+            # a leading dot can never be a valid app id (_APP_ID at the top of
+            # this file refuses one), so the backup can neither collide with
+            # nor delete another app such as 'foo.old' (CodeRabbit 6437823849,
+            # lead 13080: a first install of 'foo' used to rmtree 'foo.old').
+            # Only the path THIS attempt created is restored or removed, so a
+            # leftover backup from an earlier crash is left alone.
+            backup: Path | None = None
             if app_dir.exists():
-                app_dir.rename(app_dir.with_name(app_dir.name + ".old"))
+                backup = app_dir.parent / f".{app_dir.name}.backup-{os.getpid()}-{uuid.uuid4().hex}"
+                app_dir.rename(backup)
             try:
                 staging.rename(app_dir)
             except OSError:
                 # The move failed; put the previous installation back.
-                old = app_dir.with_name(app_dir.name + ".old")
-                if old.exists():
-                    old.rename(app_dir)
+                if backup is not None:
+                    backup.rename(app_dir)
                 raise
-            old = app_dir.with_name(app_dir.name + ".old")
-            if old.exists():
-                shutil.rmtree(old)
+            if backup is not None:
+                self._remove_dir(backup)
             launch = [
                 npm_bin,
                 "exec",
