@@ -43,8 +43,48 @@
   "hits": 1,
   "note": ""
  },
+ "apps/projects/Main.qml": {
+  "hits": 2,
+  "note": ""
+ },
  "apps/settings/qml/DesktopPage.qml": {
   "hits": 2,
+  "note": ""
+ },
+ "apps/settings/qml/Main.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/settings/qml/PluginPanel.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/settings/qml/SRow.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/setup/qml/AccountPage.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/setup/qml/DonePage.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/setup/qml/JoinPage.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/setup/qml/Main.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/setup/qml/SetupPage.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/setup/qml/WelcomePage.qml": {
+  "hits": 1,
   "note": ""
  },
  "apps/store/qml/CompactGrid.qml": {
@@ -71,7 +111,27 @@
   "hits": 3,
   "note": ""
  },
+ "apps/taostask/GpuLane.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "apps/taostask/Main.qml": {
+  "hits": 3,
+  "note": ""
+ },
+ "apps/taostask/VramMeter.qml": {
+  "hits": 3,
+  "note": ""
+ },
+ "shell/bar/qml/MenuFrame.qml": {
+  "hits": 1,
+  "note": ""
+ },
  "shell/bar/qml/Tray.qml": {
+  "hits": 1,
+  "note": ""
+ },
+ "shell/desktop-icons/qml/Desktop.qml": {
   "hits": 1,
   "note": ""
  },

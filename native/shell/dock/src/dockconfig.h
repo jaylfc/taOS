@@ -4,10 +4,14 @@
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantMap>
+
+#include "dockzones.h"
 
 // The per person dock setting: ~/.config/taos/dock.json
 //   {"position":"bottom|left|right","attached":false,"autohide":false,"size":"small|medium|large",
-//    "magnify":false,"hideInTiling":true,"pinned":["my.taos.dashboard.desktop-id", ...],"outputs":"primary|all"}
+//    "magnify":false,"hideInTiling":true,"pinned":["my.taos.dashboard.desktop-id", ...],"outputs":"primary|all",
+//    "zones":[...],"zoneStyle":"theme|pills|dividers|gaps"}   (zones: see dockzones.h)
 // `pinned` absent means "the defaults for this machine" (the dock computes them from the installed
 // entries); once the person pins or unpins something the list is written and wins.
 struct DockConfig {
@@ -21,10 +25,13 @@ struct DockConfig {
     bool pinnedSet = false;
     QString outputs = QStringLiteral("primary");
     int gap = -1;               // px between the strip and the screen edge (0..24); -1: the session default
+    QVector<DockZone> zones = DockZones::defaults();   // always the four zones, sanitised
+    bool zonesSet = false;      // written only after the person (or an agent) edits a zone
+    QString zoneStyle = QStringLiteral("theme");      // theme | pills | dividers | gaps
     bool operator==(const DockConfig &o) const {
         return position == o.position && attached == o.attached && autohide == o.autohide && size == o.size
             && magnify == o.magnify && hideInTiling == o.hideInTiling && pinned == o.pinned && pinnedSet == o.pinnedSet && outputs == o.outputs
-            && gap == o.gap;
+            && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && zoneStyle == o.zoneStyle;
     }
     bool operator!=(const DockConfig &o) const { return !(*this == o); }
 };
@@ -56,6 +63,8 @@ class DockSettings : public QObject {
     Q_PROPERTY(bool magnify READ magnify NOTIFY changed)
     Q_PROPERTY(bool hideInTiling READ hideInTiling NOTIFY changed)
     Q_PROPERTY(QString outputs READ outputs NOTIFY changed)
+    Q_PROPERTY(QString zoneStyle READ zoneStyle NOTIFY changed)
+    Q_PROPERTY(QVariantMap zonesShown READ zonesShown NOTIFY changed)
 public:
     explicit DockSettings(const QString &path = QString(), bool watch = true, QObject *parent = nullptr);
     QString path() const { return m_path; }
@@ -68,10 +77,15 @@ public:
     int gap() const { return m_c.gap; }
     bool hideInTiling() const { return m_c.hideInTiling; }
     QString outputs() const { return m_c.outputs; }
+    QString zoneStyle() const { return m_c.zoneStyle; }
+    QVariantMap zonesShown() const;   // {system: true, pinned: true, ...} for the settings popover
 
     // Writes the file first, then applies; false (and lastError) when the value is bad or the file cannot be written.
     Q_INVOKABLE bool set(const QString &key, const QString &value);
     bool setPinned(const QStringList &ids);
+    // A whole edited config (the dock's own menus); same write-then-apply rule as set().
+    bool replace(const DockConfig &c) { return commit(c); }
+    Q_INVOKABLE bool setZoneShown(const QString &zone, bool show);
     void reload();
     QString lastError() const { return m_err; }
 

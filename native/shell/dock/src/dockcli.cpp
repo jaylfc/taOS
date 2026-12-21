@@ -11,7 +11,8 @@
 namespace DockCli {
 
 bool isCommand(const QString &w) {
-    return w == QLatin1String("get") || w == QLatin1String("set") || w == QLatin1String("pin") || w == QLatin1String("unpin") || w == QLatin1String("list");
+    return w == QLatin1String("get") || w == QLatin1String("set") || w == QLatin1String("pin") || w == QLatin1String("unpin") || w == QLatin1String("list")
+        || isZoneCommand(w);
 }
 
 static QString normId(QString id) {
@@ -24,6 +25,7 @@ int run(const QStringList &a, const QString &configPath, QString *out, QString *
     DockConfig c;
     DockConfigFile::read(path, &c);   // missing file: defaults
     const QString cmd = a.value(0);
+    if (isZoneCommand(cmd)) return runZones(a, path, out, err);
     auto fail = [&](const QString &m) { *err += m + QLatin1Char('\n'); return 1; };
     if (cmd == QLatin1String("get")) {
         if (a.size() >= 2) {
@@ -33,7 +35,7 @@ int run(const QStringList &a, const QString &configPath, QString *out, QString *
             *out += v + QLatin1Char('\n');
             return 0;
         }
-        for (const char *k : {"position", "attached", "autohide", "size", "magnify", "hideInTiling", "outputs"})
+        for (const char *k : {"position", "attached", "autohide", "size", "magnify", "hideInTiling", "outputs", "gap", "zoneStyle", "zones"})
             *out += QStringLiteral("%1 %2\n").arg(QLatin1String(k), DockConfigFile::getKey(c, QLatin1String(k)));
         return 0;
     }
@@ -67,7 +69,7 @@ int run(const QStringList &a, const QString &configPath, QString *out, QString *
         }
         return 0;
     }
-    return fail(QStringLiteral("usage: taos-dock [run] | get [key] | set <key> <value> | pin <id> | unpin <id> | list"));
+    return fail(QStringLiteral("usage: taos-dock [run] | get [key] | set <key> <value> | pin <id> | unpin <id> | list | zones [--json] | zone <verb> ..."));
 }
 
 }  // namespace DockCli

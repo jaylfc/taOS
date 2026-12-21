@@ -16,6 +16,7 @@
 #include "dockcontroller.h"
 #include "dockmanager.h"
 #include "iconprovider.h"
+#include "livesources.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -27,8 +28,17 @@ int main(int argc, char **argv) {
     for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
     if (args.size() >= 2 && (args.at(1) == QLatin1String("--version"))) { printf("taos-dock %s\n", TAOS_DOCK_VERSION); return 0; }
     if (args.size() >= 2 && (args.at(1) == QLatin1String("--help") || args.at(1) == QLatin1String("-h"))) {
-        printf("usage: taos-dock [run]\n       taos-dock get [key] | set <key> <value> | pin <id> | unpin <id> | list\n       taos-dock reveal | hide | toggle | focus   (to the running dock; focus is for Super+D)\n"
-               "keys: position (bottom|left|right) attached autohide size (small|medium|large) magnify outputs (primary|all)\n"
+        printf("usage: taos-dock [run]\n"
+               "       taos-dock get [key] | set <key> <value> | pin <id> | unpin <id> | list\n"
+               "       taos-dock zones [--json]                       the four zones, in order, and their items\n"
+               "       taos-dock zone show|hide <zone>                zones: system pinned open custom\n"
+               "       taos-dock zone move <zone> <position>          0 is the first\n"
+               "       taos-dock zone add <zone> <item> [position]    system: apps search overview notifications; custom: downloads clock\n"
+               "       taos-dock zone remove <zone> <item>\n"
+               "       taos-dock reveal | hide | toggle | focus | menu   (to the running dock; focus is for Super+D, menu opens the dock's own menu)\n"
+               "       taos-dock activate <key>                       click an item: system:search, custom:downloads, a desktop id, win:<id>\n"
+               "keys: position (bottom|left|right) attached autohide size (small|medium|large) magnify hideInTiling outputs (primary|all)\n"
+               "      gap (0..24|default) zoneStyle (theme|pills|dividers|gaps)\n"
                "The setting is ~/.config/taos/dock.json; a running dock follows changes at once.\n");
         return 0;
     }
@@ -40,10 +50,10 @@ int main(int argc, char **argv) {
         fputs(qPrintable(err), stderr);
         return rc;
     }
-    if (args.size() >= 2 && DockIpc::isCommand(args.at(1))) {   // reveal | hide | toggle | focus
+    if (args.size() >= 2 && DockIpc::isCommand(args.mid(1).join(QLatin1Char(' ')))) {   // reveal | hide | toggle | focus | menu | activate <key>
         QCoreApplication cli(argc, argv);
         QString e;
-        if (!DockIpc::send(args.at(1), &e)) { fprintf(stderr, "taos-dock: %s\n", qPrintable(e)); return 1; }
+        if (!DockIpc::send(args.mid(1).join(QLatin1Char(' ')), &e)) { fprintf(stderr, "taos-dock: %s\n", qPrintable(e)); return 1; }
         return 0;
     }
     if (args.size() >= 2 && args.at(1) != QLatin1String("run")) {
@@ -78,6 +88,13 @@ int main(int argc, char **argv) {
     DockController::Options o;
     o.engine = qEnvironmentVariable("TAOS_DOCK_ENGINE", QStringLiteral("auto"));
     DockController dock(o);
+    // The zone items' live readouts (unknown is -1: no badge).
+    DownloadsWatch downloads;
+    dock.model()->setDownloads(downloads.count(), downloads.newest());
+    QObject::connect(&downloads, &DownloadsWatch::changed, dock.model(), &DockModel::setDownloads);
+    NotifyCountSource notifyCount;
+    QObject::connect(&notifyCount, &NotifyCountSource::changed, dock.model(), &DockModel::setNotificationCount);
+    if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) notifyCount.start();
 
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);

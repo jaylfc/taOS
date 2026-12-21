@@ -234,7 +234,9 @@ private Q_SLOTS:
         control({{u"act"_s, u"update"_s}, {u"task_id"_s, id}, {u"actor"_s, u"taos-dev"_s}, {u"patch"_s, QJsonObject{{u"title"_s, u"Their title"_s}}}});
         auto *banner = byName(w, u"conflictBanner"_s);
         QVERIFY(banner);
-        QVERIFY(waitFor([&] { return banner->property("shown").toBool(); }));
+        // wait for the banner to finish sliding in: it pushes "Keep mine" down while it grows, and a
+        // click whose press and release land either side of that move is not a click (flaky on CI)
+        QVERIFY(waitFor([&] { return banner->property("shown").toBool() && banner->height() >= banner->implicitHeight(); }));
         QCOMPARE(titleEdit->property("text").toString(), u"My own title"_s); // nothing is overwritten
         // keep mine: the notice goes, the text stays
         auto *keep = byName(w, u"keepMine"_s);

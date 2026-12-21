@@ -61,6 +61,10 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 - **Not covered**: an app inside an app group container (not a site app) talks to that container's own session bus
   (`appgroups.cpp` starts one per group), so its inhibit does not reach this service until that bus is bridged.
 
+## Display attach
+
+While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KWin virtual output that replaces a physical output, the holder writes $XDG_RUNTIME_DIR/taos/display-attached: one JSON object with the holder pid, the virtual output name and the physical output it replaces, removed on exit. Until the outputs engine has its own attached state, `session/taos-display-attached` reports whether that file exists, parses and names a live pid (exit 0 when attached, exit 1 otherwise; with -v it prints the replaced output, no side effects), and `session/taos-display-wake` skips powering the outputs off and on and logs one line to the journal when attached. A file whose pid is not alive, or whose JSON is unreadable, means not attached: a crashed holder never blocks sleep or wake. The host sleep stopgap and the outputs engine adopt the same file once the engine carries attached state (see native/specs/unified-kwin-platform-20261206.md).
+
 ## Tests
 
     native/kwin/tests/check-manifest.sh     install into an empty root; must equal the host listing minus the written differences

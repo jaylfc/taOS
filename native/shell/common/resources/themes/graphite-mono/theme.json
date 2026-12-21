@@ -1,0 +1,70 @@
+{
+  "id": "graphite-mono",
+  "name": "Graphite Mono",
+  "description": "Graphite with a monochrome accent for a restrained, neutral look.",
+  "variants": [
+    "dark",
+    "light"
+  ],
+  "swatches": {
+    "dark": [
+      "#181A1F",
+      "#21242B",
+      "#ECEEF2"
+    ],
+    "light": [
+      "#EBEBEC",
+      "#F5F5F6",
+      "#161617"
+    ]
+  },
+  "colors": {
+    "dark": {
+      "ground": "#181A1F",
+      "surface": "#21242B",
+      "raised": "#2A2E37",
+      "stroke": "#FFFFFF14",
+      "hairline": "#FFFFFF14",
+      "text": "#ECEEF2",
+      "textSecondary": "#A6ACB8",
+      "textTertiary": "#A0A7B5",
+      "accent": "#ECEEF2",
+      "accentText": "#111318",
+      "warning": "#E2B15B",
+      "danger": "#EB7B73",
+      "ok": "#62C58E",
+      "series1": "#ECEEF2B3",
+      "series2": "#ECEEF259",
+      "selection": "#FFFFFF1A",
+      "focusRing": "#ECEEF2",
+      "live": "#ECEEF2",
+      "track": "#FFFFFF14",
+      "scrollbar": "#FFFFFF38"
+    },
+    "light": {
+      "ground": "#EBEBEC",
+      "surface": "#F5F5F6",
+      "raised": "#FAFAFA",
+      "stroke": "#00000017",
+      "hairline": "#00000017",
+      "text": "#161617",
+      "textSecondary": "#55555A",
+      "textTertiary": "#606065",
+      "accent": "#161617",
+      "accentText": "#F5F5F6",
+      "warning": "#8A5E00",
+      "danger": "#B3392F",
+      "ok": "#2B7650",
+      "series1": "#161617B3",
+      "series2": "#16161759",
+      "selection": "#0000000F",
+      "focusRing": "#161617",
+      "live": "#161617",
+      "track": "#0000000F",
+      "scrollbar": "#00000038"
+    }
+  },
+  "motion": {
+    "reduce": false
+  }
+}
