@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 async def _ingest_task(app, item_id: str, store, storage_dir: Path) -> None:
     """Background task: run pipeline + collections handoff for an item.
 
-    Never raises — always leaves the item in a terminal status.
+    Never raises; always leaves the item in a terminal status.
     """
     try:
         await run_pipeline(store, item_id, storage_dir)
