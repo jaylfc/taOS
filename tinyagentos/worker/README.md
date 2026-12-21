@@ -131,6 +131,34 @@ views, built in `heartbeat_gpu.py`:
   card's own free memory. A card whose memory cannot be read is sent with
   `measured: false` and null figures, never as 0.
 
+### NVIDIA driver install (Debian)
+
+When `scripts/install-worker.sh` detects an NVIDIA card on the PCIe bus with
+the kernel module not loaded, on Debian it installs the proprietary driver
+itself (the owner's rule: the user never types a command). The installer:
+
+- refuses when Secure Boot is enabled (the driver needs a signed module), and
+  prints the manual advice instead;
+- enables the `contrib non-free non-free-firmware` apt components (the
+  proprietary driver lives in non-free), editing the deb822 or classic sources
+  file idempotently and keeping a `.bak`;
+- records the licence acceptance (who, licence + version, when) as one JSON
+  line in `/var/lib/tinyagentos-worker/licences.jsonl`. On an interactive run
+  it asks y/N after showing the licence URL; on a non-interactive run it
+  proceeds only with `TAOS_ACCEPT_NVIDIA_LICENCE=1` (or records an owner who
+  accepted elsewhere via `TAOS_LICENCE_ACCEPTED_BY`);
+- installs `linux-headers-$(uname -r) nvidia-driver firmware-misc-nonfree` and,
+  on failure, warns with the apt output tail and continues (the worker still
+  installs on CPU);
+- reboots only when allowed: `TAOS_ALLOW_REBOOT=1`, or an interactive yes. The
+  reboot runs at the very end of the install, after the service unit is in
+  place, so the worker service (enabled, restarts at boot) re-probes the GPU on
+  the next start. No resume unit is needed.
+
+Other distros (and a Debian host where the module is already loaded) keep the
+printed advice. The licence-acceptance records are forwarded to the controller's
+`LicenseAcceptancesStore` by a follow-up card, not here.
+
 ### Finding the controller (mDNS discovery)
 
 The controller advertises itself on the LAN as `_tinyagentos._tcp.local.`

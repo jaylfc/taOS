@@ -59,6 +59,16 @@
 #     TAOS_INCUS_PORT         in-place only: incus listener port for
 #                             --incus-port; must be inside 30000-32767 and is
 #                             recorded in /etc/taos/ports.tsv.
+#     TAOS_ACCEPT_NVIDIA_LICENCE  1/true to accept the NVIDIA proprietary
+#                             driver licence on a non-interactive run (the
+#                             acceptance is recorded); interactive runs are
+#                             asked y/N instead.
+#     TAOS_LICENCE_ACCEPTED_BY   record this name as the licence acceptor
+#                             (an owner who accepted on another channel),
+#                             instead of the local user.
+#     TAOS_ALLOW_REBOOT       1 to reboot after the NVIDIA driver install
+#                             loads the module (off by default: the installer
+#                             then only tells you to reboot).
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
@@ -1318,6 +1328,256 @@ chain_hailo_installer() {
 # clear advice if the hardware is on the bus but the driver isn't
 # loaded so the worker can use it. The user runs the install command
 # themselves.
+#
+# Exception (tsk-l2zvka, owner's rule): on Debian, an NVIDIA card on the
+# bus with the module unloaded gets the driver installed BY the installer
+# (licence acceptance recorded, Secure Boot refused, reboot only when
+# allowed). Every other distro keeps the printed advice.
+
+# --- NVIDIA driver install (Debian only, tsk-l2zvka) ------------------------
+
+# Licence acceptance log: one JSON line per acceptance. Overridable so the
+# tests redirect it (the production path is a root-owned system location).
+TAOS_LICENCE_LOG="${TAOS_LICENCE_LOG:-/var/lib/tinyagentos-worker/licences.jsonl}"
+
+_os_release_value() {
+    # Value of KEY in an os-release file (TEST seam: TAOS_OS_RELEASE).
+    local key="$1" file="${TAOS_OS_RELEASE:-/etc/os-release}"
+    [[ -r "$file" ]] || return 0
+    sed -n "s/^${key}=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$file" | head -n 1
+}
+
+_os_release_is_debian() {
+    local id
+    id="$(_os_release_value ID)"
+    [[ "$id" == "debian" ]]
+}
+
+# Ensure contrib non-free non-free-firmware are enabled for the main Debian
+# source (the proprietary driver lives in non-free). Handles the deb822
+# /etc/apt/sources.list.d/debian.sources form and the classic
+# /etc/apt/sources.list form; keeps a .bak of each edited file and is
+# idempotent: no change when the components are already present. Both file
+# paths are variables (TEST seam). Top-level helpers (not closures) so the
+# extractor-based tests can pull them out.
+_ensure_components_in_deb822() {
+    local file="$1"
+    [[ -f "$file" ]] || return 0
+    local want="contrib non-free non-free-firmware"
+    # debian.sources holds the main Debian stanza; append the missing
+    # components to its Components: line(s). Modify in memory and write only
+    # when something actually changed (idempotent: no rewrite, no stray .bak).
+    local line out="" changed=0 comp=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == Components:* ]]; then
+            for comp in $want; do
+                if ! printf '%s' "$line" | grep -Eq "\b${comp}\b"; then
+                    line="${line} ${comp}"
+                    changed=1
+                fi
+            done
+        fi
+        out+="$line"$'\n'
+    done < "$file"
+    (( changed )) || return 0
+    cp -p "$file" "$file.bak"
+    printf '%s' "$out" > "$file"
+    log "apt components updated in $file: $want"
+}
+
+_ensure_components_in_sources_list() {
+    local file="$1"
+    [[ -f "$file" ]] || return 0
+    local want="contrib non-free non-free-firmware"
+    # Only touch real (non-comment) deb lines pointing at a debian mirror.
+    if ! grep -Eq "^[[:space:]]*deb[[:space:]].*debian" "$file"; then
+        return 0
+    fi
+    # Modify in memory; write only when a deb line actually gained a component
+    # (a component named in a comment must not count as present).
+    local line tmpf changed=0 comp=""
+    tmpf="$(mktemp)"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" =~ ^[[:space:]]*deb[[:space:]] && "$line" == *debian* ]]; then
+            for comp in $want; do
+                if ! printf '%s' "$line" | grep -Eq "\b${comp}\b"; then
+                    line="${line} ${comp}"
+                    changed=1
+                fi
+            done
+        fi
+        printf '%s\n' "$line" >> "$tmpf"
+    done < "$file"
+    if (( changed )); then
+        cp -p "$file" "$file.bak"
+        cat "$tmpf" > "$file"
+        log "apt components updated in $file: $want"
+    fi
+    rm -f "$tmpf"
+}
+
+_ensure_nvidia_apt_components() {
+    _ensure_components_in_deb822 "${TAOS_SOURCES_DEB822:-/etc/apt/sources.list.d/debian.sources}"
+    _ensure_components_in_sources_list "${TAOS_SOURCES_LIST:-/etc/apt/sources.list}"
+}
+
+# Install the NVIDIA proprietary driver on Debian (tsk-l2zvka). Called from
+# the NVIDIA branch of detect_and_advise_accelerators when a card is on the
+# bus but the module is not loaded. Returns 0 in every outcome (the worker
+# still installs on CPU); sets TAOS_NVIDIA_DRIVER_INSTALLED=1 and
+# TAOS_NVIDIA_REBOOT_PENDING=1 when the driver went in and a reboot is
+# allowed (the reboot itself runs at the very end of the install, after the
+# service unit is in place).
+install_nvidia_driver_debian() {
+    TAOS_NVIDIA_DRIVER_INSTALLED=0
+    TAOS_NVIDIA_REBOOT_PENDING=0
+
+    if ! _os_release_is_debian; then
+        # Other distros keep today's printed advice (this function is the
+        # Debian installer; the advice path is the old behaviour).
+        _advise_nvidia_driver_unloaded
+        return 0
+    fi
+
+    # 1. Secure Boot: the driver needs a signed module. Refuse, keep the
+    #    printed advice.
+    if command -v mokutil >/dev/null 2>&1; then
+        local sb
+        sb="$(mokutil --sb-state 2>/dev/null || true)"
+        if [[ "$sb" == *"SecureBoot enabled"* ]]; then
+            warn "Secure Boot is enabled: the NVIDIA driver needs a signed kernel module"
+            warn "  enroll a MOK / sign the module first, then re-run this installer"
+            warn "  advice (as today): sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+            return 0
+        fi
+    fi
+
+    # 3. Apt components first: the proprietary driver lives in non-free, and
+    #    apt-cache policy reports (none) until contrib/non-free are enabled.
+    _ensure_nvidia_apt_components
+
+    # Candidate version for the licence record.
+    local candidate=""
+    if command -v apt-cache >/dev/null 2>&1; then
+        candidate="$(apt-cache policy nvidia-driver 2>/dev/null \
+            | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | head -n 1)"
+    fi
+
+    # 2. Licence: proprietary driver, never bundled, fetched on first use.
+    #    Interactive: show the URL and ask y/N. Non-interactive: proceed only
+    #    with TAOS_ACCEPT_NVIDIA_LICENCE=1.
+    local accept="${TAOS_ACCEPT_NVIDIA_LICENCE:-}"
+    if [[ "$accept" != "1" && "$accept" != "true" ]]; then
+        if [[ -t 0 ]]; then
+            log "The NVIDIA driver is proprietary. Licence: https://www.nvidia.com/en-us/drivers/nvidia-license/"
+            printf 'Accept the NVIDIA driver licence and install it? [y/N] ' >&2
+            local answer=""
+            read -r answer || answer=""
+            if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
+                warn "licence not accepted: skipping the NVIDIA driver install"
+                warn "  advice: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+                return 0
+            fi
+        else
+            warn "TAOS_ACCEPT_NVIDIA_LICENCE is not set: skipping the NVIDIA driver install"
+            warn "  the driver is proprietary: https://www.nvidia.com/en-us/drivers/nvidia-license/"
+            warn "  advice: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+            return 0
+        fi
+    fi
+
+    # Record the acceptance (who, licence + version, when). TAOS_LICENCE_-
+    # ACCEPTED_BY names an owner who accepted on another channel.
+    local who="${TAOS_LICENCE_ACCEPTED_BY:-${SUDO_USER:-${USER:-$(id -un 2>/dev/null || echo unknown)}}}"
+    local via_field=""
+    [[ -n "${TAOS_LICENCE_ACCEPTED_BY:-}" ]] && via_field=',"via":"owner-order"'
+    local ts host
+    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    host="$(hostname -s 2>/dev/null || echo unknown)"
+    local logdir
+    logdir="$(dirname "$TAOS_LICENCE_LOG")"
+    if mkdir -p "$logdir" 2>/dev/null && \
+       printf '{"ts":"%s","who":"%s","licence":"nvidia-proprietary","version":"%s","host":"%s"%s}\n' \
+           "$ts" "$who" "${candidate:-unknown}" "$host" "$via_field" >> "$TAOS_LICENCE_LOG" 2>/dev/null; then
+        log "licence acceptance recorded: $who accepted nvidia-proprietary ${candidate:-unknown} -> $TAOS_LICENCE_LOG"
+    else
+        warn "could not write the licence record to $TAOS_LICENCE_LOG (continuing)"
+    fi
+
+    # 4. apt-get update, then the driver packages. On failure: warn with the
+    #    apt output tail and return 0 (the worker still installs on CPU).
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    local out
+    if ! out="$($sudo_cmd apt-get update -qq 2>&1)"; then
+        warn "apt-get update failed; skipping the NVIDIA driver install"
+        warn "$(printf '%s\n' "$out" | tail -n 5)"
+        return 0
+    fi
+    local pkgs="nvidia-driver firmware-misc-nonfree"
+    local krel
+    krel="$(uname -r 2>/dev/null || true)"
+    [[ -n "$krel" ]] && pkgs="linux-headers-$krel $pkgs"
+    if ! out="$($sudo_cmd DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $pkgs 2>&1)"; then
+        warn "apt-get install of the NVIDIA driver failed; the worker will run on CPU"
+        warn "$(printf '%s\n' "$out" | tail -n 8)"
+        return 0
+    fi
+
+    TAOS_NVIDIA_DRIVER_INSTALLED=1
+    log "NVIDIA driver installed: a reboot is needed to load it"
+
+    # 5. Reboot only when allowed: TAOS_ALLOW_REBOOT=1, or an interactive
+    #    y/N yes. The actual reboot runs at the very end of the install (the
+    #    service unit must be in place first), via reboot_for_nvidia_if_pending.
+    if [[ "${TAOS_ALLOW_REBOOT:-}" == "1" || "${TAOS_ALLOW_REBOOT:-}" == "true" ]]; then
+        TAOS_NVIDIA_REBOOT_PENDING=1
+        log "rebooting in 60 s to load the NVIDIA driver (TAOS_ALLOW_REBOOT=1)"
+    elif [[ -t 0 ]]; then
+        printf 'Reboot now to load the NVIDIA driver? [y/N] ' >&2
+        local answer=""
+        read -r answer || answer=""
+        if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
+            TAOS_NVIDIA_REBOOT_PENDING=1
+            log "rebooting in 60 s to load the NVIDIA driver"
+        else
+            warn "reboot this machine to load the driver; nothing else to do"
+        fi
+    else
+        warn "reboot this machine to load the driver; nothing else to do"
+    fi
+    return 0
+}
+
+# Today's printed advice for an NVIDIA card on the bus with the module
+# unloaded, by distro. Kept byte-identical to the pre-tsk-l2zvka advice and
+# extracted so the non-Debian path (and the Debian skip paths) stay testable
+# without running the whole detector on a host that may have a driver loaded.
+_advise_nvidia_driver_unloaded() {
+    if command -v apt-get >/dev/null 2>&1; then
+        warn "  Debian / Ubuntu: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+    elif command -v dnf >/dev/null 2>&1; then
+        warn "  Fedora: enable RPM Fusion, then sudo dnf install akmod-nvidia xorg-x11-drv-nvidia-cuda && sudo reboot"
+    elif command -v pacman >/dev/null 2>&1; then
+        warn "  Arch: sudo pacman -S nvidia nvidia-utils && sudo reboot"
+    else
+        warn "  see your distro's NVIDIA driver documentation"
+    fi
+}
+
+# Run at the very end of the install (after the service unit is in place):
+# actually reboot when a driver install left a reboot pending. The worker
+# service is enabled and restarts at boot, so its heartbeat re-probes the GPU
+# after the reboot; no resume unit is needed. Never run a script from a home
+# folder as root at boot.
+reboot_for_nvidia_if_pending() {
+    if [[ "${TAOS_NVIDIA_DRIVER_INSTALLED:-0}" == "1" && "${TAOS_NVIDIA_REBOOT_PENDING:-0}" == "1" ]]; then
+        local sudo_cmd=""
+        [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+        log "rebooting in 60 s to load the NVIDIA driver"
+        $sudo_cmd systemctl reboot || warn "could not trigger the reboot; run: sudo systemctl reboot"
+    fi
+}
 
 detect_and_advise_accelerators() {
     [[ "$os_name" != "Linux" ]] && return 0  # macOS detection lives elsewhere
@@ -1380,14 +1640,13 @@ detect_and_advise_accelerators() {
         elif (( nv_on_bus )); then
             warn "NVIDIA GPU detected on the PCIe bus but the kernel module is not loaded"
             warn "  the worker will not be able to use it until the driver is installed"
-            if command -v apt-get >/dev/null 2>&1; then
-                warn "  Debian / Ubuntu: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
-            elif command -v dnf >/dev/null 2>&1; then
-                warn "  Fedora: enable RPM Fusion, then sudo dnf install akmod-nvidia xorg-x11-drv-nvidia-cuda && sudo reboot"
-            elif command -v pacman >/dev/null 2>&1; then
-                warn "  Arch: sudo pacman -S nvidia nvidia-utils && sudo reboot"
+            # tsk-l2zvka (owner's rule): on Debian the installer installs the
+            # driver itself (licence recorded, Secure Boot refused, reboot only
+            # when allowed). Other distros keep the printed advice.
+            if [[ "$os_name" == "Linux" ]] && _os_release_is_debian && command -v apt-get >/dev/null 2>&1; then
+                install_nvidia_driver_debian || true
             else
-                warn "  see your distro's NVIDIA driver documentation"
+                _advise_nvidia_driver_unloaded
             fi
         fi
     fi
@@ -2161,3 +2420,9 @@ case "$os_name" in
         fi
         ;;
 esac
+
+# tsk-l2zvka: the service unit is in place now, so a pending NVIDIA-driver
+# reboot (TAOS_ALLOW_REBOOT=1 or an interactive yes) is safe to run last. The
+# worker service is enabled and restarts at boot, so its heartbeat re-probes
+# the GPU; no resume unit is needed.
+reboot_for_nvidia_if_pending
