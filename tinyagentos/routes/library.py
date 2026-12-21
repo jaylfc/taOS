@@ -21,6 +21,13 @@ from fastapi.responses import JSONResponse
 
 from tinyagentos.auth_context import CurrentUser, require_admin
 from tinyagentos.device_auth import current_user_or_device
+from tinyagentos.library_access import (
+    get_visible_item,
+    owner_scope,
+    present_artifacts,
+    present_item,
+    present_jobs,
+)
 from tinyagentos.library_ingest import (
     _detect_kind_from_filename,
     _detect_kind_from_url,
@@ -159,6 +166,7 @@ async def ingest(
             storage_path=str(dest),
             size_bytes=size,
             source_url="",
+            user_id=user.user_id,
         )
     elif url:
         # URL reference
@@ -167,6 +175,7 @@ async def ingest(
             kind=kind,
             source_url=url,
             title=title or url,
+            user_id=user.user_id,
         )
     else:
         return JSONResponse(
@@ -200,7 +209,12 @@ async def list_items(
 ):
     """List library items, optionally filtered by kind or status."""
     store = await _get_library_store(request)
-    items = await store.list_items(kind=kind, status=status, limit=limit, offset=offset)
+    items = await store.list_items(
+        kind=kind, status=status, limit=limit, offset=offset,
+        user_id=owner_scope(request),
+    )
+    library_dir = _library_dir(request)
+    items = [present_item(request, i, library_dir) for i in items]
     return {"items": items, "count": len(items)}
 
 
@@ -208,20 +222,25 @@ async def list_items(
 async def get_item(request: Request, item_id: str):
     """Get a library item with its artifacts."""
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
     artifacts = await store.get_artifacts(item_id)
     jobs = await store.get_item_jobs(item_id)
-    return {"item": item, "artifacts": artifacts, "jobs": jobs}
+    library_dir = _library_dir(request)
+    return {
+        "item": present_item(request, item, library_dir),
+        "artifacts": present_artifacts(request, artifacts, library_dir),
+        "jobs": present_jobs(request, jobs, library_dir),
+    }
 
 
 @router.delete("/api/library/items/{item_id}")
 async def delete_item(request: Request, item_id: str):
     """Delete a library item and its associated files."""
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
@@ -268,7 +287,8 @@ async def list_jobs(
 ):
     """List processing jobs, optionally filtered by state."""
     store = await _get_library_store(request)
-    jobs = await store.list_jobs(state=state, limit=limit)
+    jobs = await store.list_jobs(state=state, limit=limit, user_id=owner_scope(request))
+    jobs = present_jobs(request, jobs, _library_dir(request))
     return {"jobs": jobs, "count": len(jobs)}
 
 
@@ -278,7 +298,7 @@ async def retry_job(request: Request, job_id: str):
     that are not in the error state."""
     store = await _get_library_store(request)
     job = await store.get_job(job_id)
-    if not job:
+    if not job or not await get_visible_item(request, store, job["item_id"]):
         return JSONResponse({"error": f"Job {job_id!r} not found"}, status_code=404)
 
     if job.get("state") != "error":
@@ -299,7 +319,7 @@ async def reprocess_item(request: Request, item_id: str):
     removed before the pipeline re-runs, so no duplicate rows or files accumulate.
     """
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
@@ -368,7 +388,7 @@ async def trigger_download(
     Runs the download asynchronously in a background task.
     """
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
@@ -455,7 +475,7 @@ async def _heavy_download_task(
 async def download_status(request: Request, item_id: str):
     """Check heavy download status for an item."""
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
@@ -468,9 +488,9 @@ async def download_status(request: Request, item_id: str):
     return {
         "item_id": item_id,
         "downloaded": bool(download_path),
-        "download_path": download_path,
+        "download_path": download_path if owner_scope(request) is None else "",
         "download_bytes": download_bytes,
-        "jobs": heavy_jobs,
+        "jobs": present_jobs(request, heavy_jobs, _library_dir(request)),
         "storage_cap_bytes": cap_status["cap_bytes"],
         "total_bytes": cap_status["total_bytes"],
         "paused_at_cap": cap_status["paused_at_cap"],
@@ -601,5 +621,5 @@ async def update_library_settings(request: Request):
 async def storage_usage(request: Request):
     """Return storage accounting summary for the library."""
     store = await _get_library_store(request)
-    summary = await store.get_storage_summary()
+    summary = await store.get_storage_summary(user_id=owner_scope(request))
     return summary

@@ -106,6 +106,8 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
             ("downloaded_at", "REAL"),
             ("download_path", "TEXT NOT NULL DEFAULT ''"),
             ("download_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            # Owner. Rows from before it stay empty: visible to admins only.
+            ("user_id", "TEXT NOT NULL DEFAULT ''"),
         ]:
             if col not in col_names:
                 await self._db.execute(
@@ -124,6 +126,7 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
         storage_path: str = "",
         size_bytes: int = 0,
         meta: dict | None = None,
+        user_id: str = "",
     ) -> str:
         """Create a new library item. Returns the item id."""
         item_id = uuid.uuid4().hex
@@ -131,8 +134,8 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
         await self._db.execute(
             """INSERT INTO library_items
                (id, kind, source_url, title, status, storage_path, bytes,
-                meta_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
+                meta_json, created_at, updated_at, user_id)
+               VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)""",
             (
                 item_id,
                 kind,
@@ -143,6 +146,7 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
                 json.dumps(meta or {}),
                 now,
                 now,
+                user_id,
             ),
         )
         await self._db.commit()
@@ -158,7 +162,7 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
 
     async def list_items(
         self, kind: str | None = None, status: str | None = None,
-        limit: int = 50, offset: int = 0,
+        limit: int = 50, offset: int = 0, user_id: str | None = None,
     ) -> list[dict]:
         self._db.row_factory = aiosqlite.Row
         where: list[str] = []
@@ -169,6 +173,9 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
         if status:
             where.append("status = ?")
             params.append(status)
+        if user_id is not None:
+            where.append("user_id = ?")
+            params.append(user_id)
 
         sql = "SELECT * FROM library_items"
         if where:
@@ -304,6 +311,7 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
 
     async def list_jobs(
         self, state: str | None = None, limit: int = 100,
+        user_id: str | None = None,
     ) -> list[dict]:
         self._db.row_factory = aiosqlite.Row
         where: list[str] = []
@@ -311,6 +319,9 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
         if state:
             where.append("state = ?")
             params.append(state)
+        if user_id is not None:
+            where.append("item_id IN (SELECT id FROM library_items WHERE user_id = ?)")
+            params.append(user_id)
 
         sql = "SELECT * FROM library_jobs"
         if where:
@@ -427,19 +438,25 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
 
     # -- storage accounting -----------------------------------------------
 
-    async def get_storage_summary(self) -> dict:
-        """Return total bytes, item count, and per-kind breakdown."""
+    async def get_storage_summary(self, user_id: str | None = None) -> dict:
+        """Return total bytes, item count, and per-kind breakdown.
+
+        With *user_id*, only that owner's items are counted and listed; the
+        cap and its paused state stay library-wide.
+        """
+        owned = "" if user_id is None else " WHERE user_id = ?"
+        args = () if user_id is None else (user_id,)
         self._db.row_factory = aiosqlite.Row
         rows = await self._db.execute_fetchall(
             "SELECT kind, COUNT(*) as count, "
             "COALESCE(SUM(bytes), 0) as total_bytes "
-            "FROM library_items GROUP BY kind"
+            f"FROM library_items{owned} GROUP BY kind", args
         )
         by_kind = {row["kind"]: {"count": row["count"], "bytes": row["total_bytes"]} for row in rows}
 
         total = await self._db.execute_fetchall(
             "SELECT COUNT(*) as total_count, COALESCE(SUM(bytes), 0) as total_bytes "
-            "FROM library_items"
+            f"FROM library_items{owned}", args
         )
         total_count = total[0]["total_count"] if total else 0
         total_bytes = total[0]["total_bytes"] if total else 0
@@ -448,8 +465,8 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
         # URL host for URL items, the item kind otherwise), plus the
         # largest items, so the UI can surface where the bytes live.
         item_rows = await self._db.execute_fetchall(
-            "SELECT id, kind, source_url, title, bytes FROM library_items "
-            "ORDER BY bytes DESC"
+            f"SELECT id, kind, source_url, title, bytes FROM library_items{owned} "
+            "ORDER BY bytes DESC", args
         )
         by_source: dict[str, dict] = {}
         top_items: list[dict] = []
@@ -472,10 +489,8 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
             )
         ]
 
-        # Derive the cap state from the total read above so the two
-        # fields always describe the same value, even under concurrent
-        # item writes.
-        cap_bytes = (await self.get_settings())["storage_cap_bytes"]
+        cap = await self.storage_cap_status()
+        cap_bytes = cap["cap_bytes"]
         return {
             "total_count": total_count,
             "total_bytes": total_bytes,
@@ -484,7 +499,7 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
             "sources": sources,
             "items": top_items,
             "cap_bytes": cap_bytes,
-            "paused_at_cap": bool(cap_bytes > 0 and total_bytes >= cap_bytes),
+            "paused_at_cap": cap["paused_at_cap"],
         }
 
     @staticmethod

@@ -39,6 +39,8 @@ class TestDeviceBearerLibraryIngest:
         body = resp.json()
         assert "item_id" in body
         assert body["status"] == "pending"
+        item = await app.state.library_store.get_item(body["item_id"])
+        assert item["user_id"] == "lib-user"
 
     async def test_device_cannot_ingest_without_token(self, app):
         transport = ASGITransport(app=app)
