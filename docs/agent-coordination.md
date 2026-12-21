@@ -2653,15 +2653,42 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
   multipart file part to temporary storage by the time it runs -- and answer
   `413`.
 
-**Both write paths REBUILD `AppConfig` field by field**, and a field missing
-from either rebuild is silently dropped on the next save, wiping whatever the
-user had set. This has now happened twice: `archive`, `archived_agents` and
-`github_app_id` (#2375) and `lora_ingest_proxy_url` (#2374). Adding a field to
-`AppConfig` means adding it at BOTH sites in this module.
-`test_save_config_preserves_all_to_dict_keys` compares the whole `to_dict()`
-key set against what survives a round trip and fails if one is forgotten.
-Never fix such a leak by removing the field from `to_dict()`: `save_config()`
-serialises from there, so that makes the setting unpersistable.
+Saving settings used to rebuild `AppConfig` from a fixed key list in two
+places (`PUT /api/config` and backup restore). A field missing from that list
+was silently reset on the next save. That wiped `archive`, `archived_agents`
+and `github_app_id` (#2375), then `lora_ingest_proxy_url` (#2374), then
+`wake_budget`, `container_provisioning`, `device`, `taos_agent`, `mdns`,
+`mdns_reflector`, `a2a`, `orb` and the in-memory `wallhaven_api_key`.
+`load_config`, `PUT /api/config` and the restore reload now call
+`tinyagentos.config_from_mapping.app_config_from_mapping`, which applies the
+parsed mapping, the migrations (agent defaults, the legacy LiteLLM port pin,
+rkllama provider rewrites) and the defaults in one place. A field this
+function does not special-case is still taken from the mapping when the key
+is present. The builder deep-copies that mapping before the legacy port pin,
+agent defaults and rkllama rewrites, and before it stores any field, so those
+steps and a later in-place edit of the running config do not change the
+mapping the caller still holds. `PUT /api/config?validate_only=true` still
+checks and does not
+write.
+`wallhaven_api_key` is still read only from the `WALLHAVEN_API_KEY`
+environment variable and is still left out of the yaml. The save path reads
+that variable again, so a save does not clear a key the process already has.
+`to_dict()` writes any other field that is not at its default, even when no
+explicit branch names it, and `save_config()` serialises from `to_dict()`.
+Removing a field from `to_dict()` makes that setting unpersistable.
+`tests/test_config_put_roundtrip.py` writes a non-default for every
+`AppConfig` field and fails if a GET then PUT of that yaml resets one.
+`test_save_config_preserves_all_to_dict_keys` still checks the key set.
+`container_provisioning.quota` / `.threshold` must be integers `>= 0`
+(a bool is not an integer) and `per_agent_quota` / `per_agent_threshold`
+must be mappings of integers `>= 0`; `validate_config` names each bad key.
+A bad value that is already in `config.yaml` does not stop startup:
+`PolicyConfig.from_app_config` substitutes the default (quota 2, threshold 5)
+or drops a bad per-agent entry and logs one warning naming the key.
+`app_config_from_mapping` raises one plain `ValueError` before any migration
+when `server` is not a mapping, `backends`/`agents` are not lists, or a list
+item is not a mapping; `PUT /api/config` answers `400` for it, with or without
+`?validate_only=true`.
 ## Agent memory mode (deploy + `PATCH /api/agents/{slug}/memory`, session-only)
 
 Route module `tinyagentos/routes/agents.py`. Owner routes behind the session
