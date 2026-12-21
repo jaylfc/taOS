@@ -15,3 +15,6 @@
   after local midnight, and mesh tests running at the same instant can no longer
   share one temporary data folder. Mesh access rules were checked and were not
   at fault.
+- Mesh: newly received Meshtastic positions are stored as the closest number to
+  the radio's value (51.45, not 51.449999999999996). Records already stored are
+  not rewritten.
