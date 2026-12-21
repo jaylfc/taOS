@@ -33,9 +33,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-KINDS = ("strata-ctl", "comfyui")
+KINDS = ("strata-ctl", "comfyui", "reviewer-ctl")  # reviewer-ctl speaks the same /engine/* hold contract as strata-ctl
 IMAGE_KINDS = ("comfyui",)  # kinds that can run an image job
-CTL_KINDS = ("strata-ctl",)  # kinds whose url IS an engine-ctl sidecar (unload, load, status)
+CTL_KINDS = ("strata-ctl", "reviewer-ctl")  # kinds whose url IS an engine-ctl sidecar (unload, load, status)
 
 
 class EngineConfigError(ValueError):

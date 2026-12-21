@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tinyagentos.gpu_broker.adapters import EngineError
+from tinyagentos.events.bus import SystemEvent
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.gpu_broker.admission import Cancelled, admit, choose_checkpoint
 from tinyagentos.gpu_broker.bands import default_band
@@ -52,9 +53,9 @@ def _matches(dev, token: str) -> bool:
 
 class GpuBroker:
     def __init__(self, *, store, placement, adapters: dict, probe, image_engine: str, default_engine: str | None,
-                 poster, timings: BrokerTimings | None = None, results_dir: Path | None = None):
+                 poster, bus=None, timings: BrokerTimings | None = None, results_dir: Path | None = None):
         self.store, self.placement, self.adapters, self._probe = store, placement, adapters, probe
-        self.image_engine, self.default_engine, self.poster = image_engine, default_engine, poster
+        self.image_engine, self.default_engine, self.poster, self.bus = image_engine, default_engine, poster, bus
         self.t = timings or BrokerTimings()
         self.results_dir = Path(results_dir) if results_dir else store.db_path.parent / "gpu-queue-results"
         self._queue: asyncio.Queue[str] = asyncio.Queue()
@@ -188,6 +189,15 @@ class GpuBroker:
             except EngineError as exc:
                 await self._event(job_id, "hold_renew_failed", {"engine": adapter.name, "error": str(exc)})
 
+    async def _gpu_announce(self, kind: str, payload: dict) -> None:
+        """Best-effort announcement to the #gpu A2A bus channel. Never fails a job."""
+        if self.bus is None:
+            return
+        try:
+            await self.bus.publish_to("#gpu", SystemEvent(kind=kind, source="gpu-broker", targets=[], payload=payload))
+        except Exception:  # noqa: BLE001 - a #gpu announcement must never take down a job
+            logger.exception("gpu announcement to #gpu failed")
+
     # -- the job --------------------------------------------------------
     async def run_job(self, job_id: str) -> None:
         job = await self.store.get_job(job_id)
@@ -249,6 +259,10 @@ class GpuBroker:
         est = await comfy.estimate(job)
         need_mb = await comfy.memory_needed(job)
         hold_s = int(est.load_s + est.run_s + self.t.hold_margin_s)
+        await self._gpu_announce("gpu.start", {
+            "gpu": dev.index, "gpu_uuid": dev.uuid, "holder": job_id, "job_id": job_id,
+            "eta_s": int(est.load_s + est.run_s),
+        })
         self.ledger.reserve(dev.uuid, need_mb)
         for b in blockers:
             st = await b.status()

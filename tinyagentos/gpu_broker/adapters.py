@@ -16,7 +16,7 @@ from tinyagentos.gpu_broker.comfy_ctl_client import ComfyCtlClient
 from tinyagentos.gpu_broker.errors import EngineError
 from tinyagentos.gpu_broker.registry import EngineSpec
 
-__all__ = ["ComfyUIAdapter", "EngineError", "Estimate", "StrataCtlAdapter"]
+__all__ = ["ComfyUIAdapter", "EngineError", "Estimate", "ReviewerCtlAdapter", "StrataCtlAdapter"]
 
 DEFAULT_COMFY_MEMORY_MIB = 8192
 
@@ -88,6 +88,10 @@ class StrataCtlAdapter:
 
     async def cancel(self, job_id: str) -> bool:
         return False  # a hold is released by load/renew expiry, not cancelled
+
+
+class ReviewerCtlAdapter(StrataCtlAdapter):
+    """reviewer-ctl (the resident reviewer engine on gpu-cuda-1): the same /engine/* hold contract as strata-ctl."""
 
 
 class ComfyUIAdapter:
