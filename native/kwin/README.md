@@ -21,10 +21,10 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 
 ## Phone session (`--profile mobile`)
 
-Home is `taos-launcher daemon --home`, a surface under the apps; `taos-home` minimises the apps to show it.
-
 `taos-kwin-session --profile mobile` is the phone's session. It starts locked, opens every app maximised with no title
-bar, and shows the launcher as the home screen (`taos-home`, the bar's taOS button). Its KDE defaults
+bar, and keeps the launcher on screen under the apps as the home screen (`taos-launcher daemon --home`). The bar's taOS
+button runs `taos-home`: `taos-window home` puts the open apps away (they keep running), then the launcher goes back to
+its start. A swipe up from the bottom edge opens KWin's overview. Its KDE defaults
 (`profiles/mobile/`) are read through `XDG_CONFIG_DIRS` and never copied into `~/.config`, because Plasma Mobile uses
 the same account. `taos-screen-guard.service` owns screen off: if it is not running the session ends. Any end nobody
 asked for exits with a failure, so the unit that runs it can bring the previous shell back.
@@ -83,6 +83,7 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     tests/session/test_taos_power.py        (python3 -m pytest) the power service: mapping, re-read, inhibit, never
     native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
     native/kwin/tests/test_mobile_session.sh the phone session end to end with stub programs: locked start, no guard no session, exit codes
+    tests/test_distro_kwin_bridge_home.py   (python3 -m pytest) the home button: which windows it puts away
     native/kwin/tests/test_session_close.sh verifies taos-kwin-session asks open windows to close before tearing down the session
 
 Not here yet (spec tasks T1 and T5): the headless KWin harness and the session smoke test that needs it.

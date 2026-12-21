@@ -44,7 +44,7 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Audio` | PipeWire through libpulse (`pipewire-pulse`), subscribed to server events; output picker lists live sinks and filters unplugged card ports/profiles | on events only, never on a timer |
 | `Battery` | `/sys/class/power_supply/BAT*`; hidden when none | every 30 s |
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
-| `Launcher` | the command of the taOS button | on click |
+| `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
 ### Theme
 
