@@ -25,8 +25,9 @@ TEST=${TAOS_KWIN_TEST:-0}
 STATE=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/taos-kwin
 GUARD=taos-screen-guard.service
 if [ "${1:-}" = --profile ]; then
-    TAOS_KWIN_PROFILE=${2:-}
-    [ $# -ge 2 ] && shift 2 || shift
+    [ -n "${2:-}" ] || { echo "taos-kwin-session: --profile needs a name (desktop, mobile)" >&2; exit 2; }
+    TAOS_KWIN_PROFILE=$2
+    shift 2
 fi
 # Exported: KWin starts the inner program with no arguments of its own.
 export TAOS_KWIN_PROFILE="${TAOS_KWIN_PROFILE:-desktop}"
