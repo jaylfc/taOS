@@ -146,31 +146,35 @@ Podman uses the DockerBackend with the binary name swapped (`podman` instead of 
 container_runtime: auto  # auto | lxc | docker | podman
 ```
 
-`auto` runs the detection logic. An explicit value skips detection. Stored in config and editable from the settings page.
+`auto` runs the detection logic. An explicit value skips detection. It can be changed from the settings page, which applies it at once. Known gap: the value is not yet a field of the config file schema, so it is not kept across a restart.
 
 ### Installer `--runtime` flag (jaylfc/taOS#122)
 
-`scripts/install-server.sh` accepts `--runtime lxc|docker` (LXC stays the default, per Jay's 2026-12-09 decision). The flag is capability-checked at install time: requesting a runtime whose CLI is absent is a hard, clear error naming the missing command, never a silent fallback. The choice is exported as `TAOS_CONTAINER_RUNTIME` and persisted into the systemd unit's `Environment=` block, so the controller's `configure_container_runtime()` honours it on every restart (the env pin wins over `config.container_runtime` and auto-detect).
+`scripts/install-server.sh` accepts `--runtime lxc|docker`, or `TAOS_CONTAINER_RUNTIME=lxc|docker` for unattended installs. LXC stays the default (Jay's 2026-12-09 decision).
+
+**Agent deploy does not work on Docker yet.** The deployer creates agents with incus (`containers/__init__.py:create_container`). `--runtime docker` installs Docker, does not install incus, and says this before installing anything.
+
+- The value is checked first: a missing or unknown value stops the install before any package is touched.
+- A runtime chosen on this run that is still absent after the install step is a hard error. The unchosen default only warns and continues. macOS ignores the choice.
+- Only a chosen runtime is persisted (`Environment=` in the system or user unit; `scripts/taos-run.sh` without systemd). A re-run without the flag keeps it. With no choice nothing is written.
+- A persisted pin wins over the Settings choice and auto-detection at every start. If its CLI is missing, the controller logs a capability error and does not switch runtimes.
 
 ### Capability matrix
 
-Which runtimes support which deploy features, per platform. "Yes" = supported; "No" = not available; "-" = not applicable.
+What works in taOS today. "Yes" = implemented; "No" = not implemented; "n/a" = not applicable.
 
-| Deploy feature            | LXC (incus) | Docker | Podman | Apple (macOS) | Native |
-|---------------------------|-------------|--------|--------|---------------|--------|
-| Agent container deploy    | Yes         | Yes    | Yes    | Yes           | Yes    |
-| Pre-built framework image | No¹         | Yes    | Yes    | No            | No     |
-| Volume bind mounts        | No²         | Yes    | Yes    | No            | n/a    |
-| systemd inside container  | Yes         | No³    | No³    | No            | n/a    |
-| GPU passthrough           | Yes⁴        | Yes    | Yes    | n/a           | Yes    |
-| Default on Linux SBC/bare | Yes         | No     | No     | No            | No     |
-| Default on VPS/cloud      | No⁵         | Yes    | Yes    | No            | No     |
+| Deploy feature                     | LXC (incus) | Docker | Podman | Apple (macOS) | Native |
+|------------------------------------|-------------|--------|--------|---------------|--------|
+| Agent deploy                       | Yes         | No¹    | No¹    | No¹           | No¹    |
+| Volume bind mounts in the backend  | Yes²        | Yes    | Yes    | Yes           | n/a    |
+| systemd inside container           | Yes         | No     | No     | No            | n/a    |
+| GPU passthrough requested by taOS  | Yes³        | No⁴    | No⁴    | n/a           | n/a    |
+| Installer default on Linux         | Yes         | No     | No     | n/a           | No     |
 
-¹ LXC deploys install deps via `apt-get` inside the container from a base image; the curated pre-built framework images are Docker-only today.
-² LXC containers store files internally; the Docker bind-mount pattern (`/workspace`, `/memory`, `/shared`) is Docker-only. LXC could adopt the same pattern but it is not required.
-³ Docker containers run a supervisor (supervisord) inside the image, not systemd; the LXC flow pushes a systemd unit and starts it with `systemctl`.
-⁴ GPU passthrough on LXC uses incus device passthrough (`nvidia.runtime`, etc.); on Docker it uses `--gpus`.
-⁵ LXC needs privileged host access or nested virtualisation; most VPS providers only offer Docker.
+¹ `deployer.py` calls the incus-only `create_container`, whatever backend is active.
+² Local containers only, attached as incus disk devices; skipped for remote creates.
+³ incus device passthrough (`nvidia.runtime`, etc.), local containers only.
+⁴ `containers/docker.py` accepts `devices` but ignores it and never passes `--gpus`.
 
 ### Settings page
 
