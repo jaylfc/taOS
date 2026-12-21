@@ -347,3 +347,38 @@ pair_in_place
     assert "re-run install-worker.sh with the same settings to get a new PIN" in out, (
         f"no re-run guidance:\n{out}"
     )
+
+
+# --------------------------------------------------------------------------
+# Local review 12915: the state dir holds the worker signing key, so neither
+# the dir nor anything the daemon writes may be group/world-readable.
+# --------------------------------------------------------------------------
+
+def test_state_dir_is_made_private_to_taos(tmp_path):
+    """ensure_taos_user leaves the state dir mode 0700 (it is created by root
+    with the default umask 0022, i.e. 0755)."""
+    state = str(tmp_path / "state")
+    proc, log = _run(
+        tmp_path,
+        ["log", "warn", "die", "ensure_taos_user"],
+        "ensure_taos_user\n",
+        getent_have_user=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert any(
+        line.split() == ["chmod", "700", state] for line in log.splitlines()
+    ), f"state dir not chmod 700:\n{log}"
+
+
+def test_unit_sets_umask_0077(tmp_path):
+    """The join-in-place unit runs the daemon with UMask=0077, so files it
+    creates in the state dir are private to taos."""
+    proc, _ = _run(
+        tmp_path,
+        ["log", "warn", "die", "validate_incus_port", "record_incus_port",
+         "install_linux_systemd_in_place"],
+        "install_linux_systemd_in_place\n",
+    )
+    assert proc.returncode == 0, proc.stderr
+    unit = (tmp_path / "tinyagentos-worker.service").read_text()
+    assert "UMask=0077" in unit.splitlines(), unit

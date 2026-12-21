@@ -1627,6 +1627,9 @@ ensure_taos_user() {
     # chown /opt). When the state dir's parent is the worker root itself, that
     # root is chowned so taos can create/own the state dir inside it.
     $sudo_cmd chown -R taos "$WORKER_STATE_DIR"
+    # The state dir holds the worker signing key: private to taos (root made
+    # it with the default umask, 0755).
+    $sudo_cmd chmod 700 "$WORKER_STATE_DIR"
     local state_parent
     state_parent="$(dirname "$WORKER_STATE_DIR")"
     if [[ "$state_parent" == "/var/lib/taos-cluster-worker" ]]; then
@@ -1814,6 +1817,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=taos
+UMask=0077
 WorkingDirectory=$INSTALL_DIR
 ExecStart=$INSTALL_DIR/.venv/bin/python -m tinyagentos.worker $CONTROLLER_URL --name $WORKER_NAME $flags
 Restart=always

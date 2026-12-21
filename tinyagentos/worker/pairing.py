@@ -61,9 +61,20 @@ def save_signing_key(state_dir: Path, key: bytes) -> None:
     """Persist the signing key with restricted permissions (0600 on POSIX)."""
     state_dir.mkdir(parents=True, exist_ok=True)
     p = key_path(state_dir)
-    p.write_bytes(key)
-    if sys.platform != "win32":
-        p.chmod(0o600)
+    if sys.platform == "win32":
+        p.write_bytes(key)
+        return
+    # Create the file 0600 from the start: writing with the process umask and
+    # chmod-ing afterwards left the key readable by every local account for a
+    # moment (0644 under the default umask 0022).
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        # An existing file keeps its old mode through O_CREAT, so narrow it
+        # before writing the new key into it.
+        os.fchmod(fd, 0o600)
+        os.write(fd, key)
+    finally:
+        os.close(fd)
 
 
 def generate_pairing_code() -> str:

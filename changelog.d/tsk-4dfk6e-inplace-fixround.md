@@ -9,12 +9,17 @@
 - **install-worker in-place: re-run restart is conditional and the unit is verified (#4901 round 2).** The worker unit is restarted at the end only when the re-run stop actually ran (`IN_PLACE_UNIT_STOPPED`); a fresh install is no longer restarted (the old `is-enabled` check was true straight after `enable --now`). The restart no longer swallows failures with `|| true`, and the installer ends with `systemctl is-active`, failing loudly with a `journalctl` hint if the unit is not active.
 - **install-worker in-place: failed pairing gives re-run guidance (#4901 round 2).** A failed foreground pairing (the 600 s `TimeoutError`, whose message names the wrong user and state dir) is caught in the script: it prints "re-run install-worker.sh with the same settings to get a new PIN" and exits non-zero, leaving nothing half-started.
 
+- The worker state dir (it holds the signing key) is now private: the installer sets it to mode 0700, the join-in-place unit runs with `UMask=0077`, and the signing key file is created 0600 from the start instead of being written with the default umask and narrowed afterwards (it was briefly readable by every local account).
+
 ### Tests
 
 - `tests/test_install_worker_in_place.py` gains full-script top-to-bottom runs (real `install-worker.sh`, every host command stubbed on PATH) that reproduce all three rehearsal bugs and prove the fixes; plus unit tests for the state-dir guard, the benchmark skip, the no-sudoers rule, the clone move-aside, and the re-run stop/restart.
 - `tests/test_join_in_place.py` gains a test that the pairing PIN is flushed before the poll loop (not stranded in a non-tty buffer).
 - Round 2 splits the installer tests by concern under the 500-line cap and adds red-first hardening tests: `tests/test_install_worker_in_place_hardening.py` (canonical path guards, guard-before-disk ordering, conditional re-run restart, fail-loud inactive unit, pairing re-run guidance) and `tests/test_install_worker_full_script.py` (hostile-override refusal before any disk write, gated default-dir completion run); `tests/test_join_in_place_pair_only.py` covers the `--pair-only` CLI and the already-paired no-HTTP/no-PIN path.
 
+- `tests/test_install_worker_in_place_hardening.py` asserts the 0700 state dir and `UMask=0077`; `tests/worker/test_pairing_key_mode.py` proves the key is 0600 even when no later chmod runs, and that overwriting a wider existing key file ends 0600.
+
 ### Docs
 
 - `tinyagentos/worker/README.md`, `README.md` (join-in-place section) and `docs/agent-coordination.md` updated for the in-place installer: the state dir guard, the no-sudoers rule (remote engine installs wait for the helper allow-list), the re-run stop/restart, and the benchmark skip.
+- `tinyagentos/worker/README.md` now states the round-2 path rules (install dir `/opt/<name>`, state dir under `/var/lib/taos-cluster-worker/<x>` or `/opt/<x>/<y>`) and the private state dir.

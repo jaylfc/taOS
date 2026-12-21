@@ -92,8 +92,11 @@ Installs the join-in-place daemon as a systemd service running as the
 LXC, no new storage pool, no `incus admin init` / `incus launch`, no
 nftables rule and no bundled Ollama; existing incus pools and containers are
 left alone. Defaults: install dir `/opt/tinyagentos`, state dir
-`/var/lib/taos-cluster-worker/state` (both overridable, but the state dir is
-refused outside `/var/lib/taos-cluster-worker/` or an `/opt` subpath). The
+`/var/lib/taos-cluster-worker/state` (both overridable: the install dir must
+resolve to `/opt/<name>`, the state dir to `/var/lib/taos-cluster-worker/<x>` or
+`/opt/<x>/<y>`; `..` and anything else is refused before the installer touches
+disk). The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
+signing key is created 0600, so nothing in it is readable by other accounts. The
 controller URL is required. Pairing runs in the foreground as `taos` (the PIN
 shows on the installer's terminal) before the service starts. The unit passes
 `--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`. `TAOS_INCUS_PORT`
