@@ -135,7 +135,10 @@ def _stubs(tmp_path: Path, *, sb_state: str = "SecureBoot disabled",
                      f'else echo x86_64; fi\n')
     _stub(bindir, "hostname", 'if [ "${1:-}" = "-s" ]; then echo testbox; fi\n')
     _stub(bindir, "mokutil", f'echo "{sb_state}"\n')
-    _stub(bindir, "apt-cache", 'cat <<\'EOF\'\n' + APT_CACHE_POLICY + 'EOF\n')
+    # Like a fresh host: no candidate until "apt-get update" has run.
+    _stub(bindir, "apt-cache",
+          'if grep -q "^apt-get update" "$STUB_LOG"; then cat <<\'EOF\'\n'
+          + APT_CACHE_POLICY + 'EOF\nelse printf "nvidia-driver:\\n  Candidate: (none)\\n"; fi\n')
     for pm in pms:
         _stub(bindir, pm)
     _stub(bindir, "systemctl")
@@ -230,6 +233,23 @@ def test_noninteractive_without_licence_env_does_nothing(tmp_path: Path) -> None
     stub = (tmp_path / "stub.log").read_text()
     assert "apt-get install" not in stub, stub
     assert _licence_lines(tmp_path) == [], "a licence was recorded without acceptance"
+
+
+def test_without_acceptance_the_apt_sources_are_untouched(tmp_path: Path) -> None:
+    sources = tmp_path / "debian.sources"
+    sources.write_text("Types: deb\nURIs: http://deb.debian.org/debian\nComponents: main\n")
+    _run(tmp_path, sources_deb822=str(sources), env={"TAOS_ACCEPT_NVIDIA_LICENCE": "0"})
+    assert sources.read_text().endswith("Components: main\n"), sources.read_text()
+    assert not (tmp_path / "debian.sources.bak").exists()
+
+
+def test_apt_sources_are_written_with_sudo(tmp_path: Path) -> None:
+    # /etc/apt is root's: a non-root installing user must go through sudo.
+    sources = tmp_path / "debian.sources"
+    sources.write_text("Types: deb\nURIs: http://deb.debian.org/debian\nComponents: main\n")
+    _run(tmp_path, sources_deb822=str(sources), env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"})
+    stub = (tmp_path / "stub.log").read_text()
+    assert any(l.startswith("sudo tee") and "debian.sources" in l for l in stub.splitlines()), stub
 
 
 # --- (c) accepted: licence recorded, components added, packages installed ----

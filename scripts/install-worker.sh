@@ -1380,8 +1380,10 @@ _ensure_components_in_deb822() {
         out+="$line"$'\n'
     done < "$file"
     (( changed )) || return 0
-    cp -p "$file" "$file.bak"
-    printf '%s' "$out" > "$file"
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    $sudo_cmd cp -p "$file" "$file.bak" || { warn "could not back up $file"; return 1; }
+    printf '%s' "$out" | $sudo_cmd tee "$file" >/dev/null || { warn "could not write $file"; return 1; }
     log "apt components updated in $file: $want"
 }
 
@@ -1408,17 +1410,24 @@ _ensure_components_in_sources_list() {
         fi
         printf '%s\n' "$line" >> "$tmpf"
     done < "$file"
+    local rc=0
     if (( changed )); then
-        cp -p "$file" "$file.bak"
-        cat "$tmpf" > "$file"
-        log "apt components updated in $file: $want"
+        local sudo_cmd=""
+        [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+        if $sudo_cmd cp -p "$file" "$file.bak" && $sudo_cmd tee "$file" < "$tmpf" >/dev/null; then
+            log "apt components updated in $file: $want"
+        else
+            warn "could not write $file"
+            rc=1
+        fi
     fi
     rm -f "$tmpf"
+    return "$rc"
 }
 
 _ensure_nvidia_apt_components() {
-    _ensure_components_in_deb822 "${TAOS_SOURCES_DEB822:-/etc/apt/sources.list.d/debian.sources}"
-    _ensure_components_in_sources_list "${TAOS_SOURCES_LIST:-/etc/apt/sources.list}"
+    _ensure_components_in_deb822 "${TAOS_SOURCES_DEB822:-/etc/apt/sources.list.d/debian.sources}" || return 1
+    _ensure_components_in_sources_list "${TAOS_SOURCES_LIST:-/etc/apt/sources.list}" || return 1
 }
 
 # Install the NVIDIA proprietary driver on Debian (tsk-l2zvka). Called from
@@ -1452,18 +1461,7 @@ install_nvidia_driver_debian() {
         fi
     fi
 
-    # 3. Apt components first: the proprietary driver lives in non-free, and
-    #    apt-cache policy reports (none) until contrib/non-free are enabled.
-    _ensure_nvidia_apt_components
-
-    # Candidate version for the licence record.
-    local candidate=""
-    if command -v apt-cache >/dev/null 2>&1; then
-        candidate="$(apt-cache policy nvidia-driver 2>/dev/null \
-            | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | head -n 1)"
-    fi
-
-    # 2. Licence: proprietary driver, never bundled, fetched on first use.
+    # 1. Licence first: proprietary driver, never bundled, fetched on first use.
     #    Interactive: show the URL and ask y/N. Non-interactive: proceed only
     #    with TAOS_ACCEPT_NVIDIA_LICENCE=1.
     local accept="${TAOS_ACCEPT_NVIDIA_LICENCE:-}"
@@ -1486,12 +1484,36 @@ install_nvidia_driver_debian() {
         fi
     fi
 
+    # 2. Apt components (non-free holds the driver), then a fresh package
+    #    list, then the candidate version for the licence record. Nothing on
+    #    the host changes before the licence is accepted.
+    if ! _ensure_nvidia_apt_components; then
+        warn "could not enable the non-free apt components; skipping the NVIDIA driver install"
+        _advise_nvidia_driver_unloaded
+        return 0
+    fi
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    # apt-get update before reading the candidate: on a fresh host apt-cache
+    # reports (none) until the non-free lists are fetched. On failure: warn
+    # and return 0 (the worker still installs on CPU).
+    local out
+    if ! out="$($sudo_cmd apt-get update -qq 2>&1)"; then
+        warn "apt-get update failed; skipping the NVIDIA driver install"
+        warn "$(printf '%s\n' "$out" | tail -n 5)"
+        return 0
+    fi
+    local candidate=""
+    if command -v apt-cache >/dev/null 2>&1; then
+        candidate="$(apt-cache policy nvidia-driver 2>/dev/null \
+            | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | head -n 1)"
+    fi
+    [[ "$candidate" == "(none)" ]] && candidate=""
+
     # Record the acceptance (who, licence + version, when). TAOS_LICENCE_-
     # ACCEPTED_BY names an owner who accepted on another channel. The record
     # must exist before the driver goes in: no record, no install. The name is
     # reduced to plain characters so it cannot break the JSON line.
-    local sudo_cmd=""
-    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
     local who="${TAOS_LICENCE_ACCEPTED_BY:-${SUDO_USER:-${USER:-$(id -un 2>/dev/null || echo unknown)}}}"
     who="$(printf '%s' "$who" | tr -cd 'A-Za-z0-9._@ -')"
     local via_field=""
@@ -1512,14 +1534,6 @@ install_nvidia_driver_debian() {
         return 0
     fi
 
-    # 4. apt-get update, then the driver packages. On failure: warn with the
-    #    apt output tail and return 0 (the worker still installs on CPU).
-    local out
-    if ! out="$($sudo_cmd apt-get update -qq 2>&1)"; then
-        warn "apt-get update failed; skipping the NVIDIA driver install"
-        warn "$(printf '%s\n' "$out" | tail -n 5)"
-        return 0
-    fi
     local pkgs="nvidia-driver firmware-misc-nonfree"
     local krel
     krel="$(uname -r 2>/dev/null || true)"
