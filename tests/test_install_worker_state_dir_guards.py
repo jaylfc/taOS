@@ -259,3 +259,20 @@ def test_incus_port_longer_than_five_digits_is_refused(tmp_path):
         'TAOS_INCUS_PORT="18446744073709582616"\nvalidate_incus_port\n',
     )
     assert proc.returncode != 0, proc.stdout
+
+
+# Round 7 (review of 7d7aa6d31).
+
+def test_install_dir_check_catches_a_unit_using_another_symlink_alias(tmp_path):
+    """A unit that reaches the checkout through some other symlink still uses
+    it: chown -R taos would hand a root service files taos can write."""
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path / "opt-tinyagentos")
+    proc, _ = _install_dir_check(tmp_path, f"[Service]\nExecStart={alias}/scripts/fw.sh\n")
+    assert proc.returncode != 0, f"symlink alias not caught:\n{proc.stdout}"
+    assert "taos-firewall.service" in proc.stderr, proc.stderr
+
+
+def test_install_dir_check_catches_a_path_list_entry(tmp_path):
+    proc, _ = _install_dir_check(tmp_path, "[Service]\nEnvironment=PYTHONPATH=/usr/lib:@INST@/lib\n")
+    assert proc.returncode != 0, f"PYTHONPATH entry not caught:\n{proc.stdout}"

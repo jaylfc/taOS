@@ -1033,18 +1033,24 @@ check_state_dir_on_disk() {
 check_install_dir_not_shared() {
     [[ -d "$INSTALL_DIR" && -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]] || return 0
     local dirs="${TAOS_SYSTEMD_UNIT_DIRS:-/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system}"
-    local users="" f p pat=""
-    # The path as given and as resolved, each matched whole: the dir itself
-    # or a child, never a sibling such as /opt/tinyagentos-controller.
-    for p in "$INSTALL_DIR" "$(readlink -f "$INSTALL_DIR")"; do
-        [[ -n "$p" ]] || continue
-        pat+="${pat:+|}$(printf '%s' "$p" | sed 's/[.[\*^$()+?{}|]/\\&/g')"
-    done
+    local canon users="" f d r
+    canon="$(readlink -f "$INSTALL_DIR")"
+    [[ -n "$canon" ]] || die "could not resolve $INSTALL_DIR"
+    # Every absolute path in every other unit is resolved through its
+    # symlinks and compared with the real checkout, so any alias counts: the
+    # dir itself or a child, never a sibling such as /opt/tinyagentos-controller.
+    # Paths end at whitespace, quotes, '=', ':' (PATH lists) and ';'.
     # shellcheck disable=SC2086
     while IFS= read -r f; do
         [[ -z "$f" || "$f" == *tinyagentos-worker.service* ]] && continue
-        users+=" $(basename "$f")"
-    done < <(grep -rlE -- "(${pat})([/\"'[:space:]]|\$)" $dirs 2>/dev/null || true)
+        while IFS= read -r r; do
+            if [[ "$r" == "$canon" || "$r" == "$canon"/* ]]; then
+                users+=" $(basename "$f")"
+                break
+            fi
+        done < <(grep -oE "/[^[:space:]\"';=:]+" "$f" 2>/dev/null | sort -u \
+                 | while IFS= read -r d; do readlink -m -- "$d" 2>/dev/null; done)
+    done < <(find -L $dirs -type f 2>/dev/null | sort -u)
     if [[ -n "$users" ]]; then
         die "$INSTALL_DIR is used by other services:$users; set TAOS_INSTALL_DIR to a folder of its own for the worker"
     fi

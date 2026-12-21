@@ -100,7 +100,7 @@ parent stays owned by root, every folder above it must be a real folder (not a
 symlink), root-owned and not writable by other users, and an existing populated dir that `taos` does not
 own is refused rather than taken over. An install dir that another service's
 unit points at (a taOS server checkout on the same host, its firewall or quota
-units) is refused too: set `TAOS_INSTALL_DIR` to a folder of its own. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
+units), by its own path or through any symlink to it, is refused too: set `TAOS_INSTALL_DIR` to a folder of its own. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
 signing key is created 0600, so nothing in it is readable by other accounts. The
 controller URL is required. Pairing runs in the foreground as `taos` (the PIN
 shows on the installer's terminal) before the service starts. The unit passes
