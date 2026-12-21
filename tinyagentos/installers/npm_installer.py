@@ -326,6 +326,7 @@ class NpmInstaller(AppInstaller):
                     "integrity": resolved["integrity"],
                     "package": name,
                     "prefix": str(app_dir),
+                    "cwd": str(app_dir),
                 },
             }
         except Exception as exc:

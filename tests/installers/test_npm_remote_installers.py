@@ -112,7 +112,6 @@ async def test_npm_pins_latest_and_confines_the_prefix(tmp_path):
 async def test_npm_bwrap_binds_only_the_app_dir(tmp_path):
     installer = _installer(tmp_path)
     runner = AsyncMock(return_value=(0, ""))
-    app_dir = tmp_path / "apps" / "cloudflare-mcp"
 
     async def download(url, dest):
         dest.write_bytes(_TARBALL)
