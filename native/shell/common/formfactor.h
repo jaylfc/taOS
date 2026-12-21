@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <QInputDevice>
 #include <QMarginsF>
 #include <QObject>
 #include <QSet>
@@ -67,6 +68,8 @@ public:
     // The input flags the running session actually has (QGuiApplication), for
     // shell mains to pass to the constructor. No real devices offscreen.
     static InputFlags inputsFromDevices();
+    // The flag one device type counts as; a touchpad is a pointer, not touch.
+    static InputFlags inputFlagsFor(QInputDevice::DeviceType type);
 
 signals:
     void changed();
@@ -88,3 +91,5 @@ private:
     static QString m_override;
     static QSet<FormFactor *> m_instances;
 };
+
+Q_DECLARE_OPERATORS_FOR_FLAGS(FormFactor::InputFlags)

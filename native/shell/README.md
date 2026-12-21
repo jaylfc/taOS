@@ -349,7 +349,9 @@ unit tests are `common/tests/test_formfactor.cpp` and `common/tests/test_skinlay
 
 `inputsFromDevices()` enumerates the live input devices via the static `QInputDevice::devices()` and
 maps each device's `type()` (`QInputDevice::DeviceType`) to the touch/pointer flags, so a shell main
-can seed the constructor without guessing device classes.
+can seed the constructor without guessing device classes. `inputFlagsFor()` is that mapping for one
+type: a touch screen is touch; a mouse, a keyboard and a touchpad are pointer, so a laptop never gets the
+touch layout from its touchpad.
 
 ## Building against a Qt prefix
 

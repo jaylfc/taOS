@@ -65,22 +65,22 @@ void FormFactor::setOverride(const QString &name) {
     for (FormFactor *f : m_instances) f->recompute();
 }
 
+FormFactor::InputFlags FormFactor::inputFlagsFor(QInputDevice::DeviceType type) {
+    switch (type) {
+    case QInputDevice::DeviceType::TouchScreen:
+        return Touch;
+    case QInputDevice::DeviceType::TouchPad:   // moves a pointer: a laptop is not a touch device
+    case QInputDevice::DeviceType::Mouse:
+    case QInputDevice::DeviceType::Keyboard:
+        return Pointer;
+    default:
+        return NoInput;
+    }
+}
+
 FormFactor::InputFlags FormFactor::inputsFromDevices() {
     InputFlags flags = NoInput;
-    for (QInputDevice *dev : QInputDevice::devices()) {
-        switch (dev->type()) {
-        case QInputDevice::DeviceType::TouchScreen:
-        case QInputDevice::DeviceType::TouchPad:
-            flags |= Touch;
-            break;
-        case QInputDevice::DeviceType::Mouse:
-        case QInputDevice::DeviceType::Keyboard:
-            flags |= Pointer;
-            break;
-        default:
-            break;
-        }
-    }
+    for (const QInputDevice *dev : QInputDevice::devices()) flags |= inputFlagsFor(dev->type());
     return flags;
 }
 

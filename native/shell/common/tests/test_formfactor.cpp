@@ -79,10 +79,10 @@ private slots:
         FormFactor ff(QSize(412, 915), 1, FormFactor::Touch);
         QCOMPARE(ff.safeAreas(), (QVariantList{0.0, 0.0, 0.0, 0.0}));
         QSignalSpy spy(&ff, &FormFactor::changed);
-        ff.setSafeAreas(QMarginsF(8, 12, 4, 4));
-        QCOMPARE(ff.safeAreas(), (QVariantList{8.0, 12.0, 4.0, 4.0}));
+        ff.setSafeAreas(QMarginsF(8, 12, 5, 20));                // QMarginsF is left, top, right, bottom
+        QCOMPARE(ff.safeAreas(), (QVariantList{12.0, 20.0, 8.0, 5.0}));   // ours: top, bottom, left, right
         QCOMPARE(spy.count(), 1);
-        ff.setSafeAreas(QMarginsF(8, 12, 4, 4));                 // no change, no notify
+        ff.setSafeAreas(QMarginsF(8, 12, 5, 20));                // no change, no notify
         QCOMPARE(spy.count(), 1);
     }
     void envOverride() {
@@ -125,6 +125,14 @@ private slots:
         FormFactor::setOverride(QString());
         QCOMPARE(spy.count(), 2);
         FormFactor::setOverride(QString());
+    }
+    // A laptop's touchpad must not switch the shell to its touch layout.
+    void touchpadIsAPointer() {
+        using T = QInputDevice::DeviceType;
+        QCOMPARE(FormFactor::inputFlagsFor(T::TouchPad), FormFactor::InputFlags(FormFactor::Pointer));
+        QCOMPARE(FormFactor::inputFlagsFor(T::TouchScreen), FormFactor::InputFlags(FormFactor::Touch));
+        QCOMPARE(FormFactor::inputFlagsFor(T::Mouse), FormFactor::InputFlags(FormFactor::Pointer));
+        QCOMPARE(FormFactor::inputFlagsFor(T::Unknown), FormFactor::InputFlags(FormFactor::NoInput));
     }
 };
 
