@@ -7,6 +7,8 @@
 #include <QSize>
 #include <QVariantList>
 
+class QScreen;
+
 // FormFactor: what a single output/surface is and how it is used. One instance
 // per QQuickWindow/screen (a phone driving an external monitor reports desktop
 // on that output). Every property NOTIFYs `changed`, so QML bindings follow a
@@ -42,6 +44,10 @@ public:
     FormFactor(const QSize &logicalSizeDp, qreal devicePixelRatio, InputFlags inputs,
                QObject *parent = nullptr);
     ~FormFactor() override;
+    // The one way a shell program makes one: sized from the screen and following its geometry.
+    // Qt screen geometry is already in dp, so it is never divided by the pixel ratio again.
+    // With no screen it reports a 1920x1080 desktop. The caller's parent must outlive the QML engine.
+    static FormFactor *forScreen(QScreen *screen, QObject *parent);
 
     // The output's logical size in dp; recomputes sizeClass, orientation, surface.
     void setSize(const QSize &logicalSizeDp);

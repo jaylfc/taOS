@@ -138,18 +138,8 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Overview", 1, 0, "Style", &style);
     qmlRegisterSingletonInstance("Taos.Overview", 1, 0, "Overview", &controller);
     qmlRegisterType<ThumbnailItem>("Taos.Overview", 1, 0, "ThumbnailItem");
-    // FormFactor: one form-factor source the overview QML reads instead of its own width.
-    {
-        QScreen *screen = QGuiApplication::primaryScreen();
-        QSize logicalDp(1920, 1080);
-        qreal dpr = 1.0;
-        if (screen) {
-            dpr = screen->devicePixelRatio();
-            logicalDp = QSize(qRound(screen->size().width() / dpr), qRound(screen->size().height() / dpr));
-        }
-        FormFactor formFactor(logicalDp, dpr, FormFactor::inputsFromDevices());
-        qmlRegisterSingletonInstance("Taos.Overview", 1, 0, "FormFactor", &formFactor);
-    }
+    // FormFactor: one form-factor source the overview QML reads instead of its own width. Owned by app, so it outlives the engine.
+    qmlRegisterSingletonInstance("Taos.Overview", 1, 0, "FormFactor", FormFactor::forScreen(QGuiApplication::primaryScreen(), &app));
 
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider(&apps));

@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QInputDevice>
+#include <QScreen>
 #include <cmath>
 
 const char *FormFactor::kCompact = "compact";
@@ -35,6 +36,17 @@ FormFactor::FormFactor(const QSize &logicalSizeDp, qreal devicePixelRatio, Input
 
 FormFactor::~FormFactor() {
     m_instances.remove(this);
+}
+
+FormFactor *FormFactor::forScreen(QScreen *screen, QObject *parent) {
+    if (!screen) return new FormFactor(QSize(1920, 1080), 1.0, inputsFromDevices(), parent);
+    auto *ff = new FormFactor(screen->geometry().size(), screen->devicePixelRatio(), inputsFromDevices(), parent);
+    connect(screen, &QScreen::geometryChanged, ff, [ff, screen] {
+        ff->m_devicePixelRatio = screen->devicePixelRatio();
+        ff->setSize(screen->geometry().size());
+        ff->setInputs(inputsFromDevices());   // docking a phone usually brings a keyboard or mouse too
+    });
+    return ff;
 }
 
 void FormFactor::setSize(const QSize &logicalSizeDp) {

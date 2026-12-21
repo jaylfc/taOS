@@ -130,18 +130,8 @@ int main(int argc, char **argv) {
     QQmlEngine::setObjectOwnership(&controller, QQmlEngine::CppOwnership);
     qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "Style", &style);
     qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "Launcher", &controller);
-    // FormFactor: one form-factor source the launcher QML reads instead of its own width.
-    {
-        QScreen *screen = QGuiApplication::primaryScreen();
-        qreal dpr = 1.0;
-        QSize logicalDp(1920, 1080);
-        if (screen) {
-            dpr = screen->devicePixelRatio();
-            logicalDp = QSize(qRound(screen->size().width() / dpr), qRound(screen->size().height() / dpr));
-        }
-        FormFactor formFactor(logicalDp, dpr, FormFactor::inputsFromDevices());
-        qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "FormFactor", &formFactor);
-    }
+    // FormFactor: one form-factor source the launcher QML reads instead of its own width. Owned by app, so it outlives the engine.
+    qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "FormFactor", FormFactor::forScreen(QGuiApplication::primaryScreen(), &app));
 
     QQmlEngine qml;
     qml.addImageProvider(QStringLiteral("icon"), new launcher::IconProvider());

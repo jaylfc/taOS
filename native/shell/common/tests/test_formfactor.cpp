@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <QScreen>
 #include <QtTest>
 
 #include "formfactor.h"
@@ -126,6 +127,29 @@ private slots:
         QCOMPARE(spy.count(), 2);
         FormFactor::setOverride(QString());
     }
+    // main() runs this at scale 2, as on a phone: the screen's geometry is already in dp.
+    void forScreenUsesLogicalSize() {
+        QScreen *s = QGuiApplication::primaryScreen();
+        QVERIFY(s);
+        QCOMPARE(s->devicePixelRatio(), 2.0);   // control: at 1 a double division would not show
+        QObject owner;
+        FormFactor *ff = FormFactor::forScreen(s, &owner);
+        QCOMPARE(ff->parent(), &owner);
+        QCOMPARE(ff->size(), s->geometry().size());
+        QCOMPARE(ff->devicePixelRatio(), 2.0);
+    }
+    void forScreenFollowsGeometry() {
+        QScreen *s = QGuiApplication::primaryScreen();
+        QObject owner;
+        FormFactor *ff = FormFactor::forScreen(s, &owner);
+        ff->setSize(QSize(1, 1));
+        emit s->geometryChanged(s->geometry());
+        QCOMPARE(ff->size(), s->geometry().size());
+    }
+    void forScreenWithoutAScreen() {
+        QObject owner;
+        QCOMPARE(FormFactor::forScreen(nullptr, &owner)->surface(), QStringLiteral("desktop"));
+    }
     // A laptop's touchpad must not switch the shell to its touch layout.
     void touchpadIsAPointer() {
         using T = QInputDevice::DeviceType;
@@ -136,5 +160,10 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestFormFactor)
+int main(int argc, char **argv) {
+    qputenv("QT_SCALE_FACTOR", "2");
+    QGuiApplication app(argc, argv);
+    TestFormFactor t;
+    return QTest::qExec(&t, argc, argv);
+}
 #include "test_formfactor.moc"

@@ -3,6 +3,8 @@
 
 #include <LayerShellQt/Window>
 #include <QGuiApplication>
+#include <QQmlComponent>
+#include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QScreen>
@@ -11,8 +13,8 @@
 #include "formfactor.h"
 #include "theme.h"
 
-DockManager::DockManager(DockController *c, Theme *theme, QObject *parent)
-    : QObject(parent), m_c(c), m_theme(theme) {}
+DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent)
+    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme) {}
 
 bool DockManager::taskbar() const { return m_theme && m_theme->dockMode() == QLatin1String("taskbar"); }   // "cells" is the floating dock, drawn differently
 
@@ -68,7 +70,6 @@ void DockManager::start() {
     });
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &DockManager::addScreen);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &DockManager::removeScreen);
-    connect(qGuiApp, &QGuiApplication::screenGeometryChanged, this, &DockManager::updateFormFactor);
     connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, [this] {
         for (QScreen *s : QGuiApplication::screens())
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
@@ -76,21 +77,25 @@ void DockManager::start() {
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
 }
 
+// The Theme, Dock and DockSettings singletons are instances, which QML allows in one engine only, so the
+// outputs share the engine and each window gets a child context holding its own FormFactor.
+bool DockManager::load(QQuickView *v, QScreen *s, const QUrl &qml, const char *what, const QVariantMap &props) {
+    auto *ctx = new QQmlContext(m_engine->rootContext(), v);
+    ctx->setContextProperty(QStringLiteral("FormFactor"), FormFactor::forScreen(s, v));
+    auto *component = new QQmlComponent(m_engine, qml, v);
+    QObject *root = component->createWithInitialProperties(props, ctx);
+    if (!qobject_cast<QQuickItem *>(root)) {
+        for (const auto &e : component->errors()) fprintf(stderr, "taos-dock: %s: %s\n", what, qPrintable(e.toString()));
+        delete root;
+        return false;
+    }
+    v->setContent(qml, component, root);
+    return true;
+}
+
 void DockManager::addScreen(QScreen *s) {
     if (m_views.contains(s) || !wanted(s)) return;
-    // One QQuickView (and its own QQmlEngine) per output, so each output gets its own FormFactor
-    // singleton exposed to that output's QML. A phone driving an external monitor reports desktop
-    // on the external output and phone on its built-in screen.
-    auto *v = new QQuickView(nullptr, nullptr);
-    QQmlEngine *engine = v->engine();
-    engine->addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
-    const QSize screenPx = s->geometry().size();
-    const qreal dpr = s->devicePixelRatio();
-    const QSize logicalDp(dpr > 0.0 ? screenPx.width() / dpr : screenPx.width(),
-                          dpr > 0.0 ? screenPx.height() / dpr : screenPx.height());
-    auto *ff = new FormFactor(logicalDp, dpr, FormFactor::inputsFromDevices(), this);
-    engine->rootContext()->setContextProperty(QStringLiteral("FormFactor"), ff);
-    m_formFactors.insert(s, ff);
+    auto *v = new QQuickView(m_engine, nullptr);
     v->setScreen(s);
     v->setColor(Qt::transparent);
     v->setFlag(Qt::FramelessWindowHint);
@@ -98,11 +103,7 @@ void DockManager::addScreen(QScreen *s) {
     v->setTitle(QStringLiteral("taos-dock"));
     m_c->setOutputSize(s->geometry().size());
     v->resize(taskbar() ? taskbarRect(s->geometry().size()).size() : m_c->layout().surface);
-    v->setSource(QUrl(taskbar() ? QStringLiteral("qrc:/taos/dock/qml/Taskbar.qml") : QStringLiteral("qrc:/taos/dock/qml/Dock.qml")));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: qml: %s\n", qPrintable(e.toString()));
-        m_formFactors.remove(s);
-        delete ff;
+    if (!load(v, s, QUrl(taskbar() ? QStringLiteral("qrc:/taos/dock/qml/Taskbar.qml") : QStringLiteral("qrc:/taos/dock/qml/Dock.qml")), "qml")) {
         delete v;
         return;
     }
@@ -117,7 +118,6 @@ void DockManager::removeScreen(QScreen *s) {
     if (s == m_menuScreen) closeMenu();
     QQuickView *v = m_views.take(s);
     if (!v) return;
-    delete m_formFactors.take(s);
     v->destroy();
     delete v;
 }
@@ -179,16 +179,6 @@ void DockManager::apply() {
     for (auto it = m_views.begin(); it != m_views.end(); ++it) configure(it.value(), it.key());
 }
 
-void DockManager::updateFormFactor(QScreen *s) {
-    FormFactor *ff = m_formFactors.value(s);
-    if (!ff) return;
-    const QSize screenPx = s->geometry().size();
-    const qreal dpr = s->devicePixelRatio();
-    const QSize logicalDp(dpr > 0.0 ? screenPx.width() / dpr : screenPx.width(),
-                          dpr > 0.0 ? screenPx.height() / dpr : screenPx.height());
-    ff->setSize(logicalDp);
-}
-
 void DockManager::openMenu(qreal x, qreal y, int) { openOverlay(QStringLiteral("DockMenu.qml"), QPointF(x, y)); }
 
 void DockManager::openSettings() {
@@ -214,11 +204,8 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
         props[QStringLiteral("edge")] = m_theme->dockEdge();
         props[QStringLiteral("clearance")] = m_theme->taskbarHeight() / 2 + 6;
     }
-    v->setInitialProperties(props);
     v->resize(s->geometry().size());
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: overlay qml: %s\n", qPrintable(e.toString()));
+    if (!load(v, s, QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml), "overlay qml", props)) {
         delete v;
         m_c->closeMenu();
         return;
@@ -264,10 +251,8 @@ void DockManager::showTip(const QString &text, qreal x, qreal y, const QString &
     v->setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
     v->setResizeMode(QQuickView::SizeViewToRootObject);
     v->setTitle(QStringLiteral("taos-dock-tip"));
-    v->setInitialProperties({{QStringLiteral("text"), text}, {QStringLiteral("detail"), detail}});
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/Tip.qml")));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: tip qml: %s\n", qPrintable(e.toString()));
+    if (!load(v, s, QUrl(QStringLiteral("qrc:/taos/dock/qml/Tip.qml")), "tip qml",
+              {{QStringLiteral("text"), text}, {QStringLiteral("detail"), detail}})) {
         delete v;
         return;
     }

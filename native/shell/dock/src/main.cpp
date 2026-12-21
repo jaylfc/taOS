@@ -99,7 +99,9 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
-    DockManager mgr(&dock, &theme);
+    QQmlEngine engine;
+    engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
+    DockManager mgr(&dock, &engine, &theme);
     DockIpc ipc;
     if (!ipc.listen()) fprintf(stderr, "taos-dock: cannot listen on %s: Super+D will not work\n", qPrintable(DockIpc::socketPath()));
     QObject::connect(&ipc, &DockIpc::command, &dock, &DockController::handleCommand);

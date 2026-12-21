@@ -334,10 +334,12 @@ header); the unit tests (`test_swaytree`, `test_windowlist`, `test_packing`, `te
 external monitor reports desktop on that output. It is the single source every shell component reads
 instead of checking its own width: `sizeClass` (compact < 600 dp, regular 600-1023 dp, expanded
 1024 dp and up, from the output's logical width in dp), `orientation` (portrait when height > width),
-`inputType` (live: touch, pointer or both; attaching a keyboard or mouse to a touch device flips it on
-that output), `safeAreas` (top/bottom/left/right insets in dp) and `surface` (phone/tablet/desktop,
-derived from sizeClass). Every property NOTIFYs `changed`, so QML bindings follow a resize or a device
-attach/detach without anything restarting.
+`inputType` (touch, pointer or both; read at start and again when the output's geometry changes, because
+Qt has no public signal for a device being attached on its own), `safeAreas` (top/bottom/left/right insets in dp) and `surface` (phone/tablet/desktop,
+derived from sizeClass). Every property NOTIFYs `changed`, so QML bindings follow a resize
+without anything restarting. Programs make one with `FormFactor::forScreen(screen, parent)`: it takes the
+size from the screen (already in dp) and follows its geometry; `parent` must outlive the QML engine. The
+dock has a window per output, so it puts a FormFactor in each window's own QML context instead.
 
 `TAOS_FORM_FACTOR=phone-portrait|phone-landscape|desktop` overrides every property for tests and
 screenshots. The theme v2 `layout` piece lists (`THEME-FORMAT.md`) are selected by this sizeClass, not
