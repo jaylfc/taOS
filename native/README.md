@@ -255,6 +255,27 @@ for reuse across apps, as is the shared smooth `TaosScrollBar` (themed handle,
 eased fade that honours reduced motion) for any list or flickable. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
 to replay bundled sample scenarios without a controller.
 
+### Projects tabs
+
+In `native/apps/projects`, with one folder per tab. A project has tabs: a row under the project's name on a desktop (what does not fit goes into **More**), a row of pills
+that scrolls sideways on a phone. **Board** is always there and first, unless **Overview** is ready. A tab shows only
+once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
+
+- Keys: `Ctrl+PageUp` / `Ctrl+PageDown` move between tabs, `Ctrl+1` to `Ctrl+9` pick one, Left and Right move along the row.
+- Flags: `--tab <id>`, `--file <path>` (opens Files), `--members` (the Members dialog). With `--card` or `--view` the
+  default is Board. An unknown or unready tab opens the default tab and logs one line. A second launch forwards the
+  same flags to the running window. The tab last chosen is remembered per project (`tabs.ini` beside the board cache).
+- **One folder per tab.** `projects/<tab>/` holds `TabInfo.qml`, `<Tab>Tab.qml`, `tab.cmake`, `README.md`, and later
+  `src/` (the engine) and `tests/` (`tst_projects_<tab>.cpp`, `fake_<name>.py`). `tab.cmake` appends to `PROJECTS_QML`
+  and `PROJECTS_TAB_SOURCES` and calls `taos_projects_tab_test(<tab> tests/...)`, which builds `tst_projects_<tab>`
+  (`apps_tst_projects_<tab>`). A card that builds a tab edits nothing outside its folder.
+- A page is loaded the first time it is shown and gets `context` (`ProjectContext`: `projectId`, `slug`, `name`,
+  `description`, `status`, `createdAt`, `leadMemberId`, `elementId`, `state`, `errorText`, `refresh()`), `board`,
+  `narrow`, `mid`, `active` (false while another tab shows: stop polling) and `startupArgs`. A page may declare
+  `signal tabRequested(string id)` to move to another tab.
+- The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
+  `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots.
+
 ### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
 
 The Members button (a people icon on a phone) opens the project's members and open agent invites. Rows show

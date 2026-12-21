@@ -10,6 +10,10 @@ import Taos.Apps 1.0
 Item {
     id: root
     required property var engine
+    required property var registry
+    readonly property bool inProject: !engine.myWork && engine.selectedProjectId !== ""
+    readonly property bool onBoard: registry.currentId === "board"
+    property alias pageSlot: pageArea
     objectName: "phoneLayout"
     signal membersRequested()
     property string tab: "board"
@@ -26,6 +30,7 @@ Item {
     }
     function showTab(t) {
         root.tab = t
+        if (t === "board") registry.show("board")
         if (t === "mine") engine.selectProject("__mine__")
         else if (t === "board" && engine.myWork) engine.selectProject(projectPick.lastReal)
     }
@@ -89,6 +94,7 @@ Item {
             C.AbstractButton {
                 id: filterBtn
                 objectName: "phoneFilterButton"
+                visible: root.onBoard
                 implicitWidth: 44; implicitHeight: 44
                 hoverEnabled: true
                 Accessible.role: Accessible.Button
@@ -122,7 +128,7 @@ Item {
             TaosButton {
                 id: addBtn
                 objectName: "phoneNewCard"
-                visible: !root.engine.myWork
+                visible: !root.engine.myWork && root.onBoard
                 implicitWidth: 44; implicitHeight: 44
                 variant: "primary"
                 glyph: "plus"
@@ -132,22 +138,29 @@ Item {
             }
         }
 
+        TabStrip {
+            Layout.fillWidth: true
+            pills: true
+            visible: root.tab === "board" && root.inProject
+            registry: root.registry
+        }
+
         StatusBanner {
             Layout.fillWidth: true
             tone: "warning"; glyph: "wifi-off"
-            text: root.engine.stale ? qsTr("Home is out of reach. Showing the board as of %1.").arg(root.engine.staleSince) : ""
+            text: root.onBoard && root.engine.stale ? qsTr("Home is out of reach. Showing the board as of %1.").arg(root.engine.staleSince) : ""
             actionText: qsTr("Retry"); onAction: root.engine.refresh()
         }
         StatusBanner {
             Layout.fillWidth: true
             tone: "accent"; glyph: "info"
-            text: root.engine.changedAway > 0 ? qsTr("%n card(s) changed while you were away.", "", root.engine.changedAway) : ""
+            text: root.onBoard && root.engine.changedAway > 0 ? qsTr("%n card(s) changed while you were away.", "", root.engine.changedAway) : ""
             actionText: qsTr("Dismiss"); onAction: root.engine.dismissChangedAway()
         }
         StatusBanner {
             Layout.fillWidth: true
             tone: "danger"; glyph: "alert"
-            text: root.engine.actionError
+            text: root.onBoard ? root.engine.actionError : ""
             actionText: qsTr("Dismiss"); onAction: root.engine.clearActionError()
         }
 
@@ -155,7 +168,7 @@ Item {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: root.tab === "search" ? 1 : 0
+            currentIndex: root.tab === "search" ? 1 : root.inProject && !root.onBoard ? 2 : 0
 
             ColumnLayout {
                 spacing: 8
@@ -163,7 +176,7 @@ Item {
                     id: seg
                     visible: root.hasBoard
                     Layout.fillWidth: true
-                    Layout.leftMargin: 12; Layout.rightMargin: 12
+                    Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: root.inProject ? Look.space2 : 0
                     implicitHeight: 40
                     accessibleName: qsTr("Column")
                     model: [{id: "0", text: qsTr("Ready") + " " + root.engine.readyCount},
@@ -310,6 +323,8 @@ Item {
                     EmptyState { anchors.centerIn: parent; visible: searchField.text !== "" && searchField.hits.length === 0; glyph: "search"; title: qsTr("No card matches") }
                 }
             }
+
+            Item { id: pageArea }   // another tab's page
         }
 
         BottomTabBar {
@@ -329,7 +344,7 @@ Item {
         anchors.fill: parent
         phone: true
         engine: root.engine
-        visible: root.engine.selectedCardId !== ""
+        visible: root.engine.selectedCardId !== "" && (root.onBoard || root.tab === "search")
         onMoveMenuRequested: (id, item) => root.openMenu(id)
         onOpenCard: (id) => root.engine.selectCard(id)
     }
