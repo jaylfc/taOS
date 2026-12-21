@@ -6,10 +6,17 @@ argv (the ``lsblk`` below) and nothing else, so it can never mutate the host.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 import subprocess
+import time
 from typing import Any, Callable
+
+from tinyagentos.cluster.worker_protocol import MAX_DISK_INVENTORY_ENTRIES
+
+logger = logging.getLogger(__name__)
 
 # One lsblk call: JSON, byte sizes, the fields the Cluster app shows.
 _LSBLK_ARGV = [
@@ -85,6 +92,74 @@ def _rotational(rota_raw: Any) -> bool:
     if isinstance(rota_raw, str):
         return rota_raw.strip() == "1"
     return False
+
+
+# Whether the over-cap log line has already been written (CR 4999710109): the
+# cut is logged once, not on every refresh.
+_cap_logged = False
+
+
+def cap_disk_inventory(disks: list) -> list:
+    """Cut the inventory at the controller limit before sending (CR 4999710109).
+
+    A worker with more than ``MAX_DISK_INVENTORY_ENTRIES`` rows used to send
+    them all and be rejected with a 400 (failed registration + every heartbeat).
+    Cut at the SHARED constant (worker_protocol) so the two cannot drift; the
+    cut is logged once.
+    """
+    global _cap_logged
+    if len(disks) > MAX_DISK_INVENTORY_ENTRIES:
+        if not _cap_logged:
+            _cap_logged = True
+            logger.info(
+                "disk inventory cut from %d to %d entries (controller limit)",
+                len(disks),
+                MAX_DISK_INVENTORY_ENTRIES,
+            )
+        return disks[:MAX_DISK_INVENTORY_ENTRIES]
+    return disks
+
+
+# Disk inventory refresh interval (tsk-bguwkt). The heartbeat runs every 5 s;
+# lsblk is a host syscall, so the list is refreshed at most every 60 s.
+_REFRESH_INTERVAL_S = 60
+# Module-level cache: (monotonic deadline, list). None until first probe.
+_disks_cache: tuple[float, list] | None = None
+
+
+def _reset_disk_cache() -> None:
+    """Clear the cached inventory (test seam)."""
+    global _disks_cache
+    _disks_cache = None
+
+
+def cached_disk_inventory() -> list:
+    """The disk list, refreshed at most every ``_REFRESH_INTERVAL_S``.
+
+    Never raises: a failure degrades to the previous (or empty) list so a stuck
+    lsblk cannot break registration or the heartbeat. Async callers go through
+    ``cached_disk_inventory_async`` so a slow lsblk never blocks the loop.
+    """
+    global _disks_cache
+    now = time.monotonic()
+    if _disks_cache is not None and now < _disks_cache[0]:
+        return _disks_cache[1]
+    try:
+        _disks_cache = (now + _REFRESH_INTERVAL_S, cap_disk_inventory(disk_inventory()))
+    except Exception:  # noqa: BLE001
+        _disks_cache = (now + _REFRESH_INTERVAL_S, _disks_cache[1] if _disks_cache is not None else [])
+    return _disks_cache[1]
+
+
+async def cached_disk_inventory_async() -> list:
+    """The disk list without blocking the event loop (CR 4999710097).
+
+    A cache hit returns immediately; only a real refresh (the lsblk call) runs
+    in a worker thread via ``asyncio.to_thread``.
+    """
+    if _disks_cache is not None and time.monotonic() < _disks_cache[0]:
+        return _disks_cache[1]
+    return await asyncio.to_thread(cached_disk_inventory)
 
 
 def disk_inventory(run: Callable[..., Any] = subprocess.run) -> list[dict]:

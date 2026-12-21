@@ -18,10 +18,7 @@ import psutil
 from tinyagentos.cluster.gpu_device_probe import (
     enumerated_gpu_resources as _enumerated_gpu_resources,
 )
-from tinyagentos.cluster.worker_protocol import (
-    MAX_DISK_INVENTORY_ENTRIES,
-    WORKER_HEARTBEAT_INTERVAL_S,
-)
+from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.hardware import METAL_RESOURCE_NAME
 
 if TYPE_CHECKING:
@@ -113,70 +110,6 @@ def _is_repair_rejection(resp) -> bool:
 # between claiming the trigger and writing the update marker resumes the update,
 # so one that kills the worker every time must not loop forever.
 UPDATE_TRIGGER_MAX_ATTEMPTS = 3
-
-
-# Disk inventory refresh interval (tsk-bguwkt). The heartbeat runs every 5 s;
-# lsblk is a host syscall, so the list is refreshed at most every 60 s.
-_DISK_REFRESH_INTERVAL_S = 60
-# Module-level cache: (monotonic deadline, list). None until first probe.
-_disks_cache: tuple[float, list] | None = None
-# Whether the over-cap log line has already been written (CR 4999710109): the
-# cut is logged once, not on every refresh.
-_disks_cap_logged = False
-
-
-def _cap_disk_inventory(disks: list) -> list:
-    """Cut the inventory at the controller limit before sending (CR 4999710109).
-
-    A worker with more than ``MAX_DISK_INVENTORY_ENTRIES`` rows used to send
-    them all and be rejected with a 400 (failed registration + every heartbeat).
-    Cut at the SHARED constant (worker_protocol) so the two cannot drift; the
-    cut is logged once.
-    """
-    global _disks_cap_logged
-    if len(disks) > MAX_DISK_INVENTORY_ENTRIES:
-        if not _disks_cap_logged:
-            _disks_cap_logged = True
-            logger.info(
-                "disk inventory cut from %d to %d entries (controller limit)",
-                len(disks),
-                MAX_DISK_INVENTORY_ENTRIES,
-            )
-        return disks[:MAX_DISK_INVENTORY_ENTRIES]
-    return disks
-
-
-def _cached_disk_inventory() -> list:
-    """The disk list, refreshed at most every ``_DISK_REFRESH_INTERVAL_S``.
-
-    Never raises: a failure degrades to the previous (or empty) list so a stuck
-    lsblk cannot break registration or the heartbeat. Async callers go through
-    ``_cached_disk_inventory_async`` so a slow lsblk never blocks the loop.
-    """
-    global _disks_cache
-    now = time.monotonic()
-    if _disks_cache is not None and now < _disks_cache[0]:
-        return _disks_cache[1]
-    try:
-        from tinyagentos.worker.disk_inventory import disk_inventory
-
-        disks = disk_inventory()
-    except Exception:  # noqa: BLE001
-        disks = _disks_cache[1] if _disks_cache is not None else []
-    disks = _cap_disk_inventory(disks)
-    _disks_cache = (now + _DISK_REFRESH_INTERVAL_S, disks)
-    return disks
-
-
-async def _cached_disk_inventory_async() -> list:
-    """The disk list without blocking the event loop (CR 4999710097).
-
-    A cache hit returns immediately; only a real refresh (the lsblk call) runs
-    in a worker thread via ``asyncio.to_thread``.
-    """
-    if _disks_cache is not None and time.monotonic() < _disks_cache[0]:
-        return _disks_cache[1]
-    return await asyncio.to_thread(_cached_disk_inventory)
 
 
 def _gpu_type(hardware: dict) -> str | None:
@@ -1066,7 +999,9 @@ class WorkerAgent:
         # Disk inventory rides inside the hardware dict (tsk-bguwkt); an older
         # controller ignores the unknown key, so registration still works. The
         # refresh runs off the event loop (CR 4999710097).
-        hw_dict["disks"] = await _cached_disk_inventory_async()
+        from tinyagentos.worker.disk_inventory import cached_disk_inventory_async
+
+        hw_dict["disks"] = await cached_disk_inventory_async()
         platform_name = platform.system().lower()
         backends = await self.detect_backends()
         caps = sorted(set(self.detect_capabilities(backends)) | set(self.extra_capabilities))
@@ -1265,7 +1200,9 @@ class WorkerAgent:
             # Disk inventory refreshes at most every 60 s (tsk-bguwkt); it rides
             # inside the hardware dict so an older controller ignores it. The
             # refresh runs off the event loop (CR 4999710097).
-            live_hardware["disks"] = await _cached_disk_inventory_async()
+            from tinyagentos.worker.disk_inventory import cached_disk_inventory_async
+
+            live_hardware["disks"] = await cached_disk_inventory_async()
             kv_quant = self.detect_kv_quant_support(backends)
             resources = _collect_resources(
                 backends, live_hardware, platform.system().lower()

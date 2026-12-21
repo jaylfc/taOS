@@ -382,22 +382,20 @@ def test_worker_caps_the_inventory_at_the_shared_controller_limit():
     the SAME constant the controller validates against (worker_protocol), so
     the register body passes _bad_disks. RED on the pre-fix code (65 sent).
 
-    The stub replaces the module-level ``disk_inventory`` that agent.py imports
-    at call time (``from ... import disk_inventory``), because disk_inventory's
-    ``run`` default is bound at def time and patching subprocess.run alone would
-    not take effect.
+    The stub replaces the module-level ``disk_inventory`` that cached_disk_
+    inventory calls, because disk_inventory's ``run`` default is bound at def
+    time and patching subprocess.run alone would not take effect.
     """
     from tinyagentos.routes import cluster_body_checks
-    from tinyagentos.worker import agent
     from tinyagentos.worker import disk_inventory as di_module
 
-    agent._disks_cache = None
-    agent._disks_cap_logged = False
+    di_module._reset_disk_cache()
+    di_module._cap_logged = False
     fake_run, _ = _lsblk_run(_sixty_five_disk_json(65))
     real_di = di_module.disk_inventory
     # 65 fake lsblk disks come back whole from the stubbed inventory.
     with patch.object(di_module, "disk_inventory", lambda: real_di(run=fake_run)):
-        disks = agent._cached_disk_inventory()
+        disks = di_module.cached_disk_inventory()
     # Behavioural RED: pre-fix all 65 were sent whole and the controller 400s.
     assert len(disks) == 64, f"the list must be cut at the controller limit, got {len(disks)}"
     # The cut list passes the controller's own validation.
@@ -408,23 +406,22 @@ def test_worker_caps_the_inventory_at_the_shared_controller_limit():
     assert MAX_DISK_INVENTORY_ENTRIES == 64
     assert cluster_body_checks._MAX_DISKS == MAX_DISK_INVENTORY_ENTRIES
     # And the cap is logged once, not on every refresh.
-    assert agent._disks_cap_logged is True
+    assert di_module._cap_logged is True
 
 
 def test_slow_lsblk_does_not_block_the_event_loop():
     """CR 4999710097: a slow stub lsblk must not block another coroutine.
 
-    Pre-fix, register/heartbeat called the synchronous _cached_disk_inventory()
+    Pre-fix, register/heartbeat called the synchronous cached_disk_inventory()
     on the event loop, so on cache expiry the lsblk subprocess.run(timeout=10)
     froze every other coroutine for up to 10 s. The async path runs the refresh
     via asyncio.to_thread. RED on the pre-fix code: the refresh call blocks the
     loop for the whole stub sleep.
 
     The stub replaces the module-level ``disk_inventory`` attribute (the one
-    agent.py imports at call time) with a slow function, for the same def-time
+    cached_disk_inventory calls) with a slow function, for the same def-time
     binding reason as the cap test.
     """
-    from tinyagentos.worker import agent
     from tinyagentos.worker import disk_inventory as di_module
 
     def slow_inventory():
@@ -433,9 +430,9 @@ def test_slow_lsblk_does_not_block_the_event_loop():
 
     async def main():
         with patch.object(di_module, "disk_inventory", slow_inventory):
-            agent._disks_cache = None  # force a refresh (cache miss)
+            di_module._reset_disk_cache()  # force a refresh (cache miss)
             started = time.monotonic()
-            result = await agent._cached_disk_inventory_async()
+            result = await di_module.cached_disk_inventory_async()
             return time.monotonic() - started, result
 
     # With the fix the refresh runs in a worker thread: the loop keeps running
@@ -448,7 +445,7 @@ def test_slow_lsblk_does_not_block_the_event_loop():
     # blocked): a sibling ticker coroutine keeps running while it sleeps.
     async def main_ticker():
         with patch.object(di_module, "disk_inventory", slow_inventory):
-            agent._disks_cache = None
+            di_module._reset_disk_cache()
             ticks = 0
 
             async def ticker():
@@ -458,7 +455,7 @@ def test_slow_lsblk_does_not_block_the_event_loop():
                     ticks += 1
 
             tick_task = asyncio.create_task(ticker())
-            await agent._cached_disk_inventory_async()
+            await di_module.cached_disk_inventory_async()
             await asyncio.sleep(0.1)
             await tick_task
             return ticks
