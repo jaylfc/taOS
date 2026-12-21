@@ -145,3 +145,84 @@ async def test_instances_member_refused(client, app, worker):
         assert resp.status_code == 403
     finally:
         await member.aclose()
+
+
+# --- tsk-kealrh fix round (lead 13120) -------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_instances_failed_incus_list_is_502_not_empty(client, app, worker):
+    """A failed `incus list` must surface as 502 with an error, not 200 [].
+
+    RED on 3a7d58245: `remote_list_instances` returned `[]` on a nonzero exit,
+    so the route answered 200 with an empty list, a failure that looks like
+    "no instances" (lead 13120 item 2).
+    """
+    async def fake_run(cmd, timeout=120):
+        if cmd[:3] == ["incus", "remote", "list"]:
+            header = "NAME,URL,PROTOCOL,AUTH_TYPE,PUBLIC,STATIC,GLOBAL"
+            return (0, f"{header}\ncw,https://w:8443,incus,tls,true,false,false\n")
+        # incus list <remote>: fails (nonzero exit)
+        return (1, "incus list: error: remote not found")
+
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["error"], "a 502 must carry an error string"
+
+
+@pytest.mark.asyncio
+async def test_instances_unparseable_incus_list_is_502_not_empty(client, app, worker):
+    """Unparseable `incus list` output must surface as 502, not 200 [].
+
+    RED on 3a7d58245: a JSONDecodeError was swallowed into `[]`.
+    """
+    async def fake_run(cmd, timeout=120):
+        if cmd[:3] == ["incus", "remote", "list"]:
+            header = "NAME,URL,PROTOCOL,AUTH_TYPE,PUBLIC,STATIC,GLOBAL"
+            return (0, f"{header}\ncw,https://w:8443,incus,tls,true,false,false\n")
+        return (0, "not json at all {")
+
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_instances_failed_remote_list_is_502_not_409(client, app, worker):
+    """A failed `incus remote list` must be 502, not the "no remote" 409.
+
+    RED on 3a7d58245: `list_worker_instances` used `containers.remote_list()`,
+    which swallows a nonzero exit into `[]`, so a FAILED remote list looked
+    exactly like "no enrolled remote" and answered 409 (lead 13120 item 2).
+    The remote list must run through `containers._run` so the exit code is seen.
+    """
+    async def fake_run(cmd, timeout=120):
+        if cmd[:3] == ["incus", "remote", "list"]:
+            return (1, "incus remote list: error: cannot connect")
+        return (0, "[]")
+
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 502, resp.text
+    assert "remote" not in resp.json()["error"].lower() or "fail" in resp.json()["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_instances_list_argv_has_all_projects(client, app, worker):
+    """`incus list` must carry --all-projects (lead 13120 item 3).
+
+    Measured on the Pi controller: incus 7.7, `incus list local: --all-projects`
+    exits 0, and taOS agents live in project user-999, so without it they are
+    missed. RED on 3a7d58245: the argv lacked --all-projects.
+    """
+    table = {"__remotes__": "cw", "cw": [_instance("taos-agent-alice", project="user-999", agent="alice")]}
+    fake_run, calls = _run_stub(table)
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 200
+    list_cmds = [c for c in calls if c[:2] == ["incus", "list"]]
+    assert list_cmds, "incus list must have been called"
+    for argv in list_cmds:
+        assert "--all-projects" in argv, f"incus list argv must carry --all-projects: {argv}"

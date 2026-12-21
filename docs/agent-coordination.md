@@ -2781,6 +2781,34 @@ A machine that already runs its own engines can join a controller as a worker wi
 
 For a one-shot host install there is also `TAOS_WORKER_MODE=in-place bash scripts/install-worker.sh <controller-url>`, which installs the join-in-place daemon as a systemd service running as the unprivileged `taos` system user (no password, no login shell, no group grants) instead of building the worker LXC: no new storage pool, no `incus admin init` / `incus launch`, no nftables rule, no bundled Ollama, and existing incus pools and containers are left alone. Defaults: install dir `/opt/tinyagentos`, state dir `/var/lib/taos-cluster-worker/state` (the state dir is refused outside `/var/lib/taos-cluster-worker/` or an `/opt` subpath). Pairing runs in the foreground as `taos` so the PIN shows on the installer's terminal before the service starts; the unit passes `--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`. In-place writes no sudoers drop-in and installs no deploy helper yet (remote engine installs arrive with the narrow helper allow-list, tsk-yqnv6q). On a re-run the unit is stopped before the install dir is reclaimed and restarted at the end.
 
+## Cluster worker instances (`GET /api/cluster/workers/{name}/instances`)
+
+Admin-only (`_ADMIN`). Read-only listing of the incus instances already
+running on an enrolled worker, so a join-in-place worker's containers can be
+shown without a privileged worker LXC. Returns `{"worker", "instances"}` with
+`status: 200`; each instance is `{name, status, type, project, created_at,
+agent, managed}` (`agent` is the `user.taos.agent` config key when set).
+
+The listing runs `incus list <remote>: --all-projects --format=json` through
+`containers._run`, so the exit code is seen. `--all-projects` is required:
+taOS agents live in the per-user project (e.g. `user-999`), and without the
+flag `incus list` only shows `default`, missing every agent container.
+
+Statuses:
+
+- `404` unknown worker.
+- `409` the worker has no enrolled incus remote. A worker that joined in place
+  has no incus remote until tsk-yqnv6q (root helper) lands, so it answers 409
+  today (measured: taoscw1 runs `--no-incus-enroll` by design).
+- `502` the incus CLI failed or returned unparseable output. A failure is
+  never reported as an empty (but successful) listing: a failed or
+  unparseable `incus list`, or a failed `incus remote list`, answers 502 with
+  an error string, not `200 []` and not the `409` "no remote".
+
+`managed` is an ADVISORY name match against the taOS container records, not
+proof of ownership: verify before adopting an instance. (Stale-alias vs
+current-registration and real per-instance ownership are follow-up cards.)
+
 ## Cluster worker link (`/api/cluster/workers/{name}/link`)
 
 One websocket a paired worker opens to its controller; the controller reaches
