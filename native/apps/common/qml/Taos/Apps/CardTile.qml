@@ -110,6 +110,7 @@ Item {
             }
             C.AbstractButton {
                 id: more
+                TouchTarget {}
                 visible: hover.hovered || root.compact || root.cursor
                 implicitWidth: root.compact ? 32 : 22; implicitHeight: root.compact ? 32 : 22
                 Layout.alignment: Qt.AlignTop
