@@ -18,7 +18,7 @@ from tinyagentos.catalog.resolver import (
     resolve,
 )
 from tinyagentos.installers.base import get_installer
-from tinyagentos.installers.packaged import installer_kwargs, register_store_plugin
+from tinyagentos.installers.packaged import installer_kwargs, installer_kwargs_for_uninstall, register_store_plugin_with_rollback
 from tinyagentos.routes.store_install import forget_install_location, get_device_capability
 from tinyagentos.store_popularity import (
     parse_repo,
@@ -427,9 +427,9 @@ async def install_app(request: Request, body: InstallRequest):
     result = await installer.install(body.app_id, manifest.install, **kwargs)
     if result["success"]:
         if manifest.type == "plugin":
-            reg_err = await register_store_plugin(request, manifest, result)
-            if reg_err:
-                return JSONResponse({"error": reg_err}, status_code=500)
+            refused = await register_store_plugin_with_rollback(request, manifest, result, installer)
+            if refused is not None:
+                return refused
         registry.mark_installed(body.app_id, manifest.version)
         return {"status": "installed", "app_id": body.app_id}
     status = result.get("status_code", 500)
@@ -562,7 +562,7 @@ async def uninstall_app(request: Request, body: UninstallRequest):
     manifest = registry.get(body.app_id)
     method = manifest.install.get("method", "") if manifest else "pip"
     try:
-        installer = get_installer(method, **installer_kwargs(request, method))
+        installer = get_installer(method, **installer_kwargs_for_uninstall(request, method, body.app_id))
     except ValueError:
         pass  # best effort uninstall
     else:

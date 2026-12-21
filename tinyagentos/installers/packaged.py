@@ -41,6 +41,70 @@ def installer_kwargs(request, method: str) -> dict:
     return {"apps_dir": apps_dir}
 
 
+def _legacy_apps_dir() -> Path:
+    """The pre-migration install folder.
+
+    Before installers took an ``apps_dir`` kwarg, v1 docker/pip installs went
+    to ``<install root>/apps`` (the installer default, e.g.
+    ``Path(__file__).parents[2] / "apps"`` inside ``tinyagentos/installers/``).
+    New installs use ``<data_dir>/apps``; the documented update procedure does
+    not migrate the old folder, so an existing v1 install still lives there.
+    """
+    import tinyagentos.installers.docker_installer as docker_installer
+
+    return Path(docker_installer.__file__).resolve().parents[2] / "apps"
+
+
+def resolve_uninstall_apps_dir(request, app_id: str) -> Path | None:
+    """The apps folder that actually holds *app_id*, for uninstall.
+
+    Prefers the current ``<data_dir>/apps``; falls back to the legacy
+    ``<install root>/apps`` so a v1 install is stopped and removed instead of
+    being reported uninstalled while its container keeps running (CodeRabbit
+    PR #4878 store.py:565). Returns None when neither holds the app.
+    """
+    apps_dir = apps_dir_for(request)
+    if apps_dir is not None and (apps_dir / app_id).exists():
+        return apps_dir
+    legacy = _legacy_apps_dir()
+    if (legacy / app_id).exists():
+        return legacy
+    return None
+
+
+def installer_kwargs_for_uninstall(request, method: str, app_id: str) -> dict:
+    """``installer_kwargs`` for uninstall, preferring the folder that holds the app.
+
+    A v1 install lives in the legacy ``<install root>/apps``, not the current
+    ``<data_dir>/apps``; without this the uninstall builds an installer pointed
+    at the empty new folder, finds no compose file, skips ``docker compose
+    down`` and reports success while the container keeps running (CodeRabbit
+    PR #4878 store.py:565).
+    """
+    resolved = resolve_uninstall_apps_dir(request, app_id)
+    if resolved is not None:
+        return {"apps_dir": resolved}
+    return installer_kwargs(request, method)
+
+
+async def register_store_plugin_with_rollback(request, manifest, result, installer):
+    """Register a Store plugin, rolling the installed files back on failure.
+
+    Returns a 500 JSONResponse when registration fails, else None. The
+    rollback removes an orphaned install that later installs would otherwise
+    refuse with "already installed" (CodeRabbit PR #4878 store.py:432).
+    Best-effort: a failed rollback never masks the registration error.
+    """
+    reg_err = await register_store_plugin(request, manifest, result)
+    if not reg_err:
+        return None
+    try:
+        await installer.uninstall(manifest.id)
+    except Exception:  # noqa: BLE001
+        logger.warning("rollback failed for %s", manifest.id, exc_info=True)
+    return JSONResponse({"error": reg_err}, status_code=500)
+
+
 async def run_packaged_install(request, app_id: str, backend: str, install_config: dict):
     """Run a packaged installer.
 

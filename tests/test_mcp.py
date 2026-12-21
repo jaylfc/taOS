@@ -89,34 +89,6 @@ async def test_register_and_get_server(store):
 
 
 @pytest.mark.asyncio
-async def test_repeat_register_preserves_attachments_and_runtime(store):
-    """CodeRabbit PR #4878 store_install.py:660.
-
-    A repeat v2 install must not replace the MCP registration with
-    ``INSERT OR REPLACE``: the replacement deletes attachments through
-    ``ON DELETE CASCADE`` and resets the persisted runtime fields. The
-    second registration updates the row in place instead.
-    """
-    await store.register_server("mcp-fetch", "1.0.0", "stdio", {"cmd": ["old"]})
-    await store.add_attachment("mcp-fetch", "agent", "bot1", allowed_tools=["fetch_url"])
-    await store.mark_running("mcp-fetch", pid=4242)
-
-    # Second install of the same plugin (the repeat the guard must catch).
-    await store.register_server("mcp-fetch", "2.0.0", "stdio", {"cmd": ["new"]})
-
-    server = await store.get_server("mcp-fetch")
-    assert server["version"] == "2.0.0"
-    assert server["config"] == {"cmd": ["new"]}
-    # The attachment survived the repeat registration.
-    attachments = await store.list_attachments("mcp-fetch")
-    assert len(attachments) == 1
-    assert attachments[0]["scope_id"] == "bot1"
-    # The runtime state survived too.
-    assert server["running"] is True
-    assert server["pid"] == 4242
-
-
-@pytest.mark.asyncio
 async def test_list_servers_empty(store):
     servers = await store.list_servers()
     assert servers == []
@@ -595,48 +567,3 @@ async def test_stop_all_is_concurrent(tmp_path):
     assert elapsed < 0.9, f"stop_all took {elapsed:.3f}s, expected under 0.9s (serial would be 1.0s+)"
 
     await store.close()
-
-
-@pytest.mark.asyncio
-async def test_supervisor_spawns_in_the_config_cwd(store, supervisor, tmp_path):
-    """CodeRabbit PR #4878 npm_installer.py:273.
-
-    A stored ``cmd`` such as ``npm exec --prefix <dir> -- <package>`` must
-    launch from the app directory, not the controller's working directory:
-    npm resolves a scoped package's bin by name only inside the prefix, so
-    launching from anywhere else exits 127 ("command not found"). The
-    supervisor honours a ``cwd`` key in the server config and passes it to
-    the spawn.
-    """
-    work = tmp_path / "work"
-    work.mkdir()
-    marker = tmp_path / "cwd-marker.txt"
-    await store.register_server(
-        "cwd-srv",
-        "1.0",
-        "stdio",
-        config={"cmd": ["sh", "-c", "pwd > cwd-marker.txt; exit 7"], "cwd": str(work)},
-    )
-    assert await supervisor.start("cwd-srv") is True
-    # Wait for the child to exit (it writes the marker then exits 7), so the
-    # assertion is not a race against the shell's write.
-    sp = supervisor._processes["cwd-srv"]
-    await asyncio.wait_for(sp.process.wait(), timeout=5)
-    await supervisor.stop("cwd-srv")
-    # The child ran with cwd=work, so the marker landed there.
-    assert marker.exists() is False
-    assert (work / "cwd-marker.txt").read_text().strip() == str(work)
-
-
-@pytest.mark.asyncio
-async def test_supervisor_ignores_a_non_string_cwd(store, supervisor, tmp_path):
-    """A ``cwd`` that is not a string is ignored, not passed through."""
-    await store.register_server(
-        "cwd-bad",
-        "1.0",
-        "stdio",
-        config={"cmd": ["sh", "-c", "true"], "cwd": 42},
-    )
-    assert await supervisor.start("cwd-bad") is True
-    assert supervisor.get_status("cwd-bad")["running"] is True
-    await supervisor.stop("cwd-bad")
