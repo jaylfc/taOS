@@ -2542,16 +2542,19 @@ row the marketplace did not write.
 ### Id namespace: the marketplace shares one table with the Store
 
 `mcp_servers` is a single namespace that every installer on the platform writes
-to. The app Store registers a bundled `app-catalog/plugins/mcp-*` manifest under
-its **app id** with an empty config and relies on `MCPSupervisor._resolve_cmd`'s
-app-catalog fallback; the marketplace registers a curated entry under its
-**manifest id** with an explicit `cmd`. Two installers writing the same id means
-each destroys the other's row:
+to. The app Store registers a bundled plugin under its **app id**. An npm
+plugin stores the pinned launch `cmd` (plus the version and integrity) in that
+config. A remote plugin stores the hosted `url` and transport and does not
+download anything. Other Store methods still register an empty config and rely
+on `MCPSupervisor._resolve_cmd`'s app-catalog fallback. The marketplace
+registers a curated entry under its **manifest id** with an explicit `cmd`.
+Two installers writing the same id means each destroys the other's row:
 
 - a Store install of that app replaces the marketplace's config (`source:
-  marketplace`, `cmd`, `permissions`) with `{}` and drops the version — with the
-  real catalog registered, `_resolve_cmd` then returns `None` and `start()`
-  returns `False`, so the server the marketplace provisioned quietly stops being
+  marketplace`, `cmd`, `permissions`) with the Store config (an npm `cmd`, a
+  remote `url`, or `{}` for other methods) and drops the marketplace version.
+  A row left with `{}` makes `_resolve_cmd` return `None` and `start()` return
+  `False`, so the server the marketplace provisioned quietly stops being
   launchable;
 - a marketplace `DELETE` removes the shared row while the Store's
   `installed.json` still reports the app installed — the two surfaces disagree
