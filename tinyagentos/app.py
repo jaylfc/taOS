@@ -443,6 +443,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     council_role_registry = RoleRegistry(data_dir / "council.db")
     council_member_store = MemberStore(data_dir / "council.db")
 
+    # Choose lazy-proxy ports before anything copies a backend URL (knowledge
+    # ingest, the catalog). A held or out-of-range port is replaced from the
+    # safe range. Binding stays the last startup step.
+    lazy_proxies = build_lazy_proxies(config.backends, controller_port=controller_port)
+
     async def _probe_backend(backend: dict) -> dict:
         # Lazy-wrapped backends (#63) are probed at their real server URL,
         # not the public proxy URL — probing the proxy would cold-start the
@@ -1366,6 +1371,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 if _b_conf.get("auto_manage") and _entry.status != "ok":
                     backend_catalog.set_lifecycle_state(_entry.name, "stopped")
 
+        app.state.lazy_backend_proxies = lazy_proxies
+
         # Start the live backend catalog — everything that asks "what's
         # available?" reads from this rather than the filesystem.
         # tsk-xjwolt: start() does NOT block on the first probe anymore.
@@ -1882,47 +1889,24 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         _create_supervised_task(run_qmd_service_check(app.state), app.state._background_tasks)
 
         app.state._startup_complete = True
-        # Repair the installed graceful-stop script and drop-in on start-up:
-        # a machine that updated onto this code before the in-app refresh
-        # existed is repaired before its next update. It only writes files and
-        # reloads systemd, never restarts anything. A problem is logged and
-        # raised as a notification, not hidden.
-        from tinyagentos.routes.settings import _refresh_stop_artifacts_for_update
+        # Repair the installed stop script when this process can write it.
+        # A service user cannot write /usr/local/bin or /etc; that case logs
+        # once and names the install step that owns the write.
+        from tinyagentos.startup_graceful_stop import refresh_installed_stop_files
 
-        _stop_refresh = await _refresh_stop_artifacts_for_update(PROJECT_DIR)
-        app.state.graceful_stop_refresh = _stop_refresh.as_dict()
-        if _stop_refresh.problems:
-            logger.warning(
-                "startup graceful-stop refresh: %s", " | ".join(_stop_refresh.problems)
-            )
-            _notifs = getattr(app.state, "notifications", None)
-            if _notifs is not None:
-                await _notifs.add(
-                    title="Could not refresh the graceful-stop files",
-                    message=" | ".join(_stop_refresh.problems),
-                    level="warning",
-                    source="system.lifecycle",
-                )
+        app.state.graceful_stop_refresh = await refresh_installed_stop_files(
+            PROJECT_DIR,
+            notifications=getattr(app.state, "notifications", None),
+        )
         logger.info("startup complete — accepting requests")
 
         # Desktop single sign-on socket. Never fatal. The cluster-SSO remote
         # issuer is wired inside the helper (file-size ratchet, tsk-fmz7xa).
         _sso = await start_desktop_sso_socket(app, auth_manager)
 
-        # Lazy lifecycle wrappers (#63) — one LazyBackendProxy per backend
-        # entry that opts in with a `lazy` block. Starting a proxy only
-        # binds its public port; the real backend subprocess starts on the
-        # first inbound connection and stops after the entry's keep-alive
-        # TTL. This runs as the LAST startup step, immediately before the
-        # yield: a startup that fails or is cancelled earlier can then
-        # never strand a bound proxy listener (the shutdown stop below
-        # only runs once the yield is reached). app.state is populated
-        # before the start await so the shutdown path always sees the
-        # proxies, and start_lazy_proxies never raises (a failed bind is
-        # logged).
-        lazy_proxies = build_lazy_proxies(config.backends)
-        app.state.lazy_backend_proxies = lazy_proxies
-        await start_lazy_proxies(lazy_proxies)
+        # Bind lazy proxies last. Ports were chosen earlier so callers
+        # already use them. start_lazy_proxies never raises.
+        await start_lazy_proxies(getattr(app.state, "lazy_backend_proxies", {}))
 
         yield
         if _sso is not None:
