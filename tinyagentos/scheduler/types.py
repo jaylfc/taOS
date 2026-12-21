@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Optional
 
 if TYPE_CHECKING:
     from tinyagentos.scheduler.resource import Resource
+
 class Capability(str, enum.Enum):
     """Stable capability identifiers for routing."""
     IMAGE_GENERATION = "image-generation"
@@ -29,6 +30,14 @@ class Priority(enum.IntEnum):
     INTERACTIVE_AGENT = 20
     BACKGROUND = 30
     BATCH = 40
+
+
+class GpuTenantPriority(enum.IntEnum):
+    """GPU tenant priority classes. Lower integer wins (urgent > high > medium > low)."""
+    URGENT = 0
+    HIGH = 10
+    MEDIUM = 20  # DEFAULT
+    LOW = 30
 
 
 class TaskStatus(str, enum.Enum):
@@ -85,6 +94,7 @@ class Task:
     payload: Callable[["Resource"], Awaitable[Any]]
     preferred_resources: list[ResourceRef]
     priority: Priority = Priority.INTERACTIVE_AGENT
+    gpu_tenant_priority: GpuTenantPriority = GpuTenantPriority.MEDIUM
     submitter: str = "unknown"
     estimated_seconds: float = 1.0
     estimated_memory_mb: int = 0
