@@ -72,6 +72,48 @@ the machine still pairs and advertises engines. On hosts without incus
 (macOS, Windows) the enrollment step is skipped and reported, and pairing +
 engine advertisement still work.
 
+Flags added for the installer path (tsk-4dfk6e):
+
+- `--pair-only` pairs in the foreground (prints the PIN), then exits 0
+  without registering or starting the daemon. A machine that already holds a
+  signing key in its state dir exits 0 at once.
+- `--no-incus-enroll` registers and heartbeats and advertises engines, but
+  leaves this host's incus configuration alone (no listener change, no
+  enrollment) and logs that it was skipped.
+
+#### Installer: `TAOS_WORKER_MODE=in-place` (Linux)
+
+```bash
+TAOS_WORKER_MODE=in-place bash scripts/install-worker.sh http://your-server:6969
+```
+
+Installs the join-in-place daemon as a systemd service running as the
+`taos` system user (no password, no login shell, no group grants). No worker
+LXC, no new storage pool, no `incus admin init` / `incus launch`, no
+nftables rule and no bundled Ollama; existing incus pools and containers are
+left alone. Defaults: install dir `/opt/tinyagentos`, state dir
+`/var/lib/taos-cluster-worker/state` (both overridable: the install dir must
+resolve to `/opt/<name>`, the state dir to `/var/lib/taos-cluster-worker/<x>` or
+`/opt/<x>/<y>`, never inside the install dir; `..` and anything else is refused
+before the installer touches disk). The state dir must not be a symlink, its
+parent stays owned by root, every folder above it must be a real folder (not a
+symlink), root-owned and not writable by other users, and an existing populated dir that `taos` does not
+own is refused rather than taken over. An install dir that another service's
+unit points at (a taOS server checkout on the same host, its firewall or quota
+units), by its own path, through any symlink to it, or through a link inside it, is refused too
+(the installer reads every unit file in /etc/systemd/system, /lib/systemd/system and
+/usr/lib/systemd/system as root and refuses if one cannot be read; this is a best-effort scan
+that does not see /run, user units or cron, so use a folder of its own): set `TAOS_INSTALL_DIR` to a folder of its own. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
+signing key is created 0600, so nothing in it is readable by other accounts. The
+controller URL is required. Pairing runs in the foreground as `taos` (the PIN
+shows on the installer's terminal) before the service starts. The unit passes
+`--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`. `TAOS_INCUS_PORT`
+(30000-32767 only) adds `--incus-port` and a line in `/etc/taos/ports.tsv`.
+In-place writes no sudoers drop-in and installs no deploy helper yet: remote
+engine installs arrive with the narrow helper allow-list (tsk-yqnv6q). On a
+re-run the unit is stopped before the install dir is reclaimed and restarted
+at the end. Rollback: `systemctl disable --now tinyagentos-worker`.
+
 Design note: `docs/design/join-in-place-worker-mode.md`.
 
 ### GPU memory in the heartbeat
