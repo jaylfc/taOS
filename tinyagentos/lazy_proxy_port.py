@@ -23,12 +23,14 @@ def _safe_range() -> tuple[int, int]:
 
 
 def _port_free(port: int) -> bool:
-    """True when nothing is accepting on 127.0.0.1:port.
+    """True when the proxy can listen on 127.0.0.1:port.
 
     The proxy binds that address. A listener on 0.0.0.0 (docker-proxy) makes
     this bind fail too, which is the collision we are avoiding.
     """
     with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as sock:
+        # As asyncio.start_server does: a port in TIME_WAIT is not busy.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("127.0.0.1", port))
         except OSError:
@@ -42,7 +44,8 @@ def url_with_port(url: str, port: int) -> str:
     host = parsed.hostname or "127.0.0.1"
     if ":" in host:
         host = f"[{host}]"
-    return urlunparse(parsed._replace(netloc=f"{host}:{port}"))
+    userinfo, at, _ = parsed.netloc.rpartition("@")
+    return urlunparse(parsed._replace(netloc=f"{userinfo}{at}{host}:{port}"))
 
 
 def allocate_lazy_proxy_port(

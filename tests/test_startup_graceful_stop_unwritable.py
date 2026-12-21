@@ -1,8 +1,8 @@
 """Startup must not try to rewrite system stop files it cannot write.
 
 The service user cannot write /usr/local/bin or /etc. The refresh belongs to
-the privileged install (scripts/install-server.sh) and the update route
-(/api/settings/update). This drives the real app lifespan.
+the privileged install (scripts/install-server.sh). This drives the real app
+lifespan.
 """
 from __future__ import annotations
 
@@ -153,7 +153,7 @@ async def test_outdated_files_in_read_only_dirs_log_once_and_notify(tmp_path, mo
     caplog.set_level(logging.INFO)
     try:
         from tinyagentos.startup_graceful_stop import refresh_installed_stop_files
-        result = await refresh_installed_stop_files(PROJECT_DIR, notifications=DummyNotifications())
+        await refresh_installed_stop_files(PROJECT_DIR, notifications=DummyNotifications())
         records = [r for r in caplog.records if "graceful-stop" in r.getMessage().lower()]
         assert len(records) == 1
         msg = records[0].getMessage()
@@ -203,3 +203,77 @@ async def test_writable_dropin_in_read_only_dir_is_refreshed(tmp_path, monkeypat
     finally:
         script.parent.chmod(0o755)
         dropin.parent.chmod(0o755)
+
+
+class _Notes:
+    def __init__(self):
+        self.items = []
+
+    async def add(self, **kw):
+        self.items.append(kw)
+
+
+async def _ok_systemctl(*args):
+    return 0, ""
+
+
+async def _refresh(project_dir, caplog):
+    from tinyagentos.startup_graceful_stop import refresh_installed_stop_files
+
+    notes = _Notes()
+    caplog.set_level(logging.INFO)
+    result = await refresh_installed_stop_files(project_dir, notifications=notes)
+    return result, notes.items
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_file", ["unit", "dropin"])
+async def test_undecodable_file_is_reported_and_does_not_raise(
+    tmp_path, monkeypatch, caplog, bad_file,
+):
+    _root, unit, _script = _write_installed(tmp_path, monkeypatch, dropin_text="old\n")
+    monkeypatch.setattr(settings_mod, "_systemctl", _ok_systemctl)
+    dropin = unit.parent / (unit.name + ".d") / settings_mod._DROPIN_NAME
+    target = unit if bad_file == "unit" else dropin
+    target.write_bytes(target.read_bytes() + b"# caf\xe9\n")
+
+    result, notes = await _refresh(PROJECT_DIR, caplog)
+
+    assert "UnicodeDecodeError" in " ".join(result["problems"])
+    assert len(notes) == 1
+
+
+@pytest.mark.asyncio
+async def test_blocked_script_does_not_stop_the_dropin_refresh(tmp_path, monkeypatch, caplog):
+    _root, unit, script = _write_installed(tmp_path, monkeypatch, dropin_text="old\n")
+    monkeypatch.setattr(settings_mod, "_systemctl", _ok_systemctl)
+    dropin = unit.parent / (unit.name + ".d") / settings_mod._DROPIN_NAME
+    script.chmod(0o444)
+    try:
+        result, notes = await _refresh(PROJECT_DIR, caplog)
+    finally:
+        script.chmod(0o644)
+
+    assert dropin.read_text() == settings_mod._dropin_text(unit.read_text())
+    assert result["changed"] == [str(dropin)]
+    assert result["problems"] == []
+    assert script.read_bytes() == OLD_SCRIPT
+    assert not script.with_name(script.name + ".bak").exists()
+    assert len(notes) == 1
+    assert str(script) in notes[0]["message"]
+    skips = [r for r in caplog.records if "refresh skipped" in r.getMessage()]
+    assert len(skips) == 1
+
+
+@pytest.mark.asyncio
+async def test_unreadable_shipped_script_is_reported(tmp_path, monkeypatch, caplog):
+    _root, unit, _script = _write_installed(tmp_path, monkeypatch)
+    checkout = tmp_path / "checkout-without-scripts"
+    checkout.mkdir()
+    unit.write_text(f"[Service]\nWorkingDirectory={checkout}\n")
+    monkeypatch.setattr(settings_mod, "_systemctl", _ok_systemctl)
+
+    result, notes = await _refresh(checkout, caplog)
+
+    assert "cannot read the shipped stop script" in " ".join(result["problems"])
+    assert len(notes) == 1

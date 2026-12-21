@@ -443,6 +443,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     council_role_registry = RoleRegistry(data_dir / "council.db")
     council_member_store = MemberStore(data_dir / "council.db")
 
+    # Choose lazy-proxy ports before anything copies a backend URL (knowledge
+    # ingest, the catalog). A held or out-of-range port is replaced from the
+    # safe range. Binding stays the last startup step.
+    lazy_proxies = build_lazy_proxies(config.backends, controller_port=controller_port)
+
     async def _probe_backend(backend: dict) -> dict:
         # Lazy-wrapped backends (#63) are probed at their real server URL,
         # not the public proxy URL — probing the proxy would cold-start the
@@ -1366,11 +1371,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 if _b_conf.get("auto_manage") and _entry.status != "ok":
                     backend_catalog.set_lifecycle_state(_entry.name, "stopped")
 
-        # Choose lazy-proxy ports before the catalog copies backend URLs.
-        # A held or out-of-range port is replaced from the safe range and
-        # written onto the backend entry. Binding stays the last startup
-        # step so a cancelled startup cannot strand a listener.
-        lazy_proxies = build_lazy_proxies(config.backends, controller_port=controller_port)
         app.state.lazy_backend_proxies = lazy_proxies
 
         # Start the live backend catalog — everything that asks "what's
@@ -1891,7 +1891,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state._startup_complete = True
         # Repair the installed stop script when this process can write it.
         # A service user cannot write /usr/local/bin or /etc; that case logs
-        # once and names the install and update steps that own the write.
+        # once and names the install step that owns the write.
         from tinyagentos.startup_graceful_stop import refresh_installed_stop_files
 
         app.state.graceful_stop_refresh = await refresh_installed_stop_files(

@@ -1353,8 +1353,11 @@ async def _systemctl(*args: str) -> tuple[int | None, str]:
     return proc.returncode, err.decode(errors="replace").strip()
 
 
-async def _refresh_graceful_stop_artifacts(project_dir: Path) -> StopRefresh:
+async def _refresh_graceful_stop_artifacts(
+    project_dir: Path, skip: frozenset[str] = frozenset()
+) -> StopRefresh:
     """Refresh the installed stop script and drop-in; idempotent.
+    ``skip`` ("script", "dropin") names artifacts known to be unwritable.
 
     A failure (a read-only /etc, a missing script, systemctl refusing) is
     returned in ``problems`` so the update result can tell the person; it is
@@ -1383,7 +1386,7 @@ async def _refresh_graceful_stop_artifacts(project_dir: Path) -> StopRefresh:
         except OSError as exc:
             result.problems.append(f"cannot read the installed stop script {script_dest}: {exc}")
             current = shipped  # unknown: leave it alone
-        if current != shipped:
+        if current != shipped and "script" not in skip:
             try:
                 script_dest.parent.mkdir(parents=True, exist_ok=True)
                 if current is not None:
@@ -1411,7 +1414,7 @@ async def _refresh_graceful_stop_artifacts(project_dir: Path) -> StopRefresh:
         except OSError as exc:
             result.problems.append(f"cannot read {dropin_path}: {exc}")
             existing = dropin
-        if existing != dropin:
+        if existing != dropin and "dropin" not in skip:
             try:
                 dropin_path.parent.mkdir(parents=True, exist_ok=True)
                 dropin_path.write_text(dropin)
@@ -1434,11 +1437,13 @@ async def _refresh_graceful_stop_artifacts(project_dir: Path) -> StopRefresh:
     return result
 
 
-async def _refresh_stop_artifacts_for_update(project_dir: Path) -> StopRefresh:
+async def _refresh_stop_artifacts_for_update(
+    project_dir: Path, skip: frozenset[str] = frozenset()
+) -> StopRefresh:
     """The update routes' entry: a bug in the refresh must be REPORTED in the
     update result and must not stop the restart that follows a merge."""
     try:
-        return await _refresh_graceful_stop_artifacts(project_dir)
+        return await _refresh_graceful_stop_artifacts(project_dir, skip)
     except Exception as exc:  # noqa: BLE001 - reported, not hidden: see the result's problems
         logger.exception("graceful-stop refresh crashed")
         return StopRefresh(problems=[f"the refresh itself failed: {type(exc).__name__}: {exc}"])

@@ -4,7 +4,7 @@ A process that can write the installed stop script and the systemd drop-in
 refreshes them, same as before. The service user cannot write
 ``/usr/local/bin`` or ``/etc``, so that attempt can never succeed there and
 must not raise or dump a traceback. The write belongs to the privileged
-install (``scripts/install-server.sh``) and to ``/api/settings/update``.
+install (``scripts/install-server.sh``).
 """
 from __future__ import annotations
 
@@ -94,75 +94,77 @@ def _dropin_needs_refresh(unit_text: str, unit: Path) -> tuple[bool, Path | None
     return True, None
 
 
-def _refresh_plan(project_dir: Path) -> tuple[bool, Path | None]:
-    """(needs_refresh, blocked_path).
+def _refresh_plan(project_dir: Path) -> tuple[bool, dict[str, Path]]:
+    """(needs_refresh, blocked).
 
-    Decides whether the installed script/drop-in differ from what would be
-    written, reusing the comparison logic from settings.py.
+    ``blocked`` maps "script"/"dropin" to the path that cannot be written.
+    ``needs_refresh`` covers the rest: something to write, or to report.
     """
     from tinyagentos.routes.settings import _installed_scope
 
     found = _installed_scope(project_dir)
     if found is None:
-        return False, None
+        return False, {}
     _scope, unit, script_dest = found
-    shipped_path = project_dir / "scripts" / "taos-graceful-stop.sh"
-    try:
-        shipped = shipped_path.read_bytes()
-    except OSError:
-        # cannot compare script; let refresh report
-        shipped = None
 
     needs = False
-    blocked: Path | None = None
-    if shipped is not None:
+    blocked: dict[str, Path] = {}
+    try:
+        shipped = (project_dir / "scripts" / "taos-graceful-stop.sh").read_bytes()
+    except OSError:
+        needs = True  # cannot compare: the refresh reports it
+    else:
         script_needs, script_blocked = _script_needs_refresh(script_dest, shipped)
-        needs = needs or script_needs
         if script_blocked is not None:
-            blocked = blocked or script_blocked
+            blocked["script"] = script_blocked
+        else:
+            needs = script_needs
 
     try:
         unit_text = unit.read_text()
     except OSError:
-        # unreadable unit: let refresh report
-        return True, blocked
+        return True, blocked  # unreadable unit: the refresh reports it
 
     dropin_needs, dropin_blocked = _dropin_needs_refresh(unit_text, unit)
-    needs = needs or dropin_needs
     if dropin_blocked is not None:
-        blocked = blocked or dropin_blocked
+        blocked["dropin"] = dropin_blocked
+    else:
+        needs = needs or dropin_needs
     return needs, blocked
 
 
 async def refresh_installed_stop_files(project_dir: Path, notifications=None) -> dict:
-    """Refresh the stop script and drop-in, or log once and return.
+    """Refresh the stop script and drop-in. Never raises for a file problem.
 
-    Never raises for a permissions failure. When this process cannot write
-    the destinations, one info line names the install step that does the
-    write. Other failures (a daemon-reload the service manager refused) are
-    still reported, as they were before.
+    A destination this process cannot write gets one info line and one
+    notification naming the install step that does the write; the other
+    file is still refreshed. Anything else (an undecodable file, a refused
+    daemon-reload) is returned in ``problems`` and reported.
     """
     project_dir = Path(project_dir)
-    needs_refresh, blocked = _refresh_plan(project_dir)
-    if not needs_refresh:
-        return {"scope": None, "changed": [], "problems": []}
-    if blocked is not None:
-        logger.info(_SKIP_LOG, blocked)
+    try:
+        needs_refresh, blocked = _refresh_plan(project_dir)
+    except Exception:  # noqa: BLE001 - the refresh below hits it again and reports it
+        needs_refresh, blocked = True, {}
+    if blocked:
+        paths = " and ".join(str(path) for path in blocked.values())
+        logger.info(_SKIP_LOG, paths)
         if notifications is not None:
             await notifications.add(
                 title="Graceful-stop files need refresh",
                 message=(
-                    f"Cannot write {blocked}. Run scripts/install-server.sh again "
+                    f"Cannot write {paths}. Run scripts/install-server.sh again "
                     "to refresh the stop script and the systemd drop-in."
                 ),
                 level="warning",
                 source="system.lifecycle",
             )
+    if not needs_refresh:
         return {"scope": None, "changed": [], "problems": []}
 
     from tinyagentos.routes.settings import _refresh_stop_artifacts_for_update
 
-    result = await _refresh_stop_artifacts_for_update(project_dir)
+    result = await _refresh_stop_artifacts_for_update(project_dir, frozenset(blocked))
     if result.problems:
         logger.warning(
             "startup graceful-stop refresh: %s", " | ".join(result.problems)
