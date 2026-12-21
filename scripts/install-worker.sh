@@ -1039,10 +1039,13 @@ check_install_dir_not_shared() {
     [[ -n "$canon" ]] || die "could not resolve $INSTALL_DIR"
     # Read every unit as root; a unit that cannot be read is not proof that
     # the checkout is unshared, so any read error refuses the install.
+    local -a have=()
     for d in $dirs; do
         [[ -e "$d" ]] || continue
         $sudo_cmd test -r "$d" || die "could not read $d to check who uses $INSTALL_DIR; refusing"
+        have+=("$d")
     done
+    (( ${#have[@]} )) || return 0
     # For each unit (not the worker's own), every '/' in a word starts a path
     # that runs to the end of the word, and every folder along it is a
     # candidate. So systemd prefixes (-/, +/, !/, @/, |/), PATH lists and '='
@@ -1050,8 +1053,7 @@ check_install_dir_not_shared() {
     # (fails closed). A word ends at whitespace, quotes and ';'. This is a
     # best-effort scan of unit files in the folders above: it does not see
     # /run, user units or cron.
-    # shellcheck disable=SC2086
-    cands="$($sudo_cmd find -L $dirs -type f ! -path '*tinyagentos-worker.service*' -print0 2>/dev/null \
+    cands="$($sudo_cmd find -L "${have[@]}" -type f ! -path '*tinyagentos-worker.service*' -print0 2>/dev/null \
         | xargs -0 -r $sudo_cmd awk '
             {
                 n = split($0, w, /[[:space:]"'"'"';]+/)

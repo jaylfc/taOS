@@ -34,3 +34,5 @@
 - **In-place worker install, review round 7:** the shared-install-dir check resolves every path in every other systemd unit through its symlinks, so a unit that reaches the checkout through any other symlink is caught before the checkout is handed to the taos user.
 - **In-place worker install, review round 8:** the shared-install-dir check reads every systemd unit as root and refuses when one cannot be read, checks every folder along each path (so a unit that runs a link inside the checkout, such as its .venv python, is caught), and keeps '=' and ':' inside folder names.
 - **In-place worker install, review round 8 follow-up:** paths behind systemd prefixes (`-/`, `+/`, `!/`, `@/`, `|/`) are seen again by the shared-install-dir check, and a path that cannot be resolved refuses the install with a message instead of ending it silently.
+- **In-place worker install, round 9:** a systemd unit folder missing on the host is skipped by the shared-install-dir check instead of refusing the install.
+

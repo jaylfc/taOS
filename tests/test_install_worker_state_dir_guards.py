@@ -342,3 +342,21 @@ def test_install_dir_check_refuses_when_a_unit_cannot_be_read(tmp_path):
 def test_install_dir_check_sees_paths_behind_systemd_prefixes(tmp_path, line):
     proc, _ = _install_dir_check(tmp_path, f"[Service]\n{line}\n")
     assert proc.returncode != 0, f"{line!r} not matched:\n{proc.stdout}"
+
+
+def test_install_dir_check_skips_a_missing_unit_folder(tmp_path):
+    """Not every host has all three systemd folders; a missing one is not a
+    read error and must not refuse an install whose checkout is unshared."""
+    inst = tmp_path / "opt-tinyagentos"
+    inst.mkdir()
+    (inst / "README.md").write_text("x\n")
+    units = tmp_path / "units"
+    units.mkdir()
+    (units / "other.service").write_text("[Service]\nExecStart=/usr/bin/true\n")
+    proc, _ = _run(
+        tmp_path,
+        ["log", "warn", "die", "check_install_dir_not_shared"],
+        f'INSTALL_DIR="{inst}"\nTAOS_SYSTEMD_UNIT_DIRS="{units} {tmp_path}/absent"\n'
+        "check_install_dir_not_shared\n",
+    )
+    assert proc.returncode == 0, proc.stderr
