@@ -1043,10 +1043,13 @@ check_install_dir_not_shared() {
         [[ -e "$d" ]] || continue
         $sudo_cmd test -r "$d" || die "could not read $d to check who uses $INSTALL_DIR; refusing"
     done
-    # For each unit (not the worker's own), every path that starts a word or
-    # follows '=' or ':' (PATH lists) runs to the end of its word, and every
-    # folder along it is a candidate: '=' and ':' inside a real folder name are
-    # kept. A word ends at whitespace, quotes and ';'.
+    # For each unit (not the worker's own), every '/' in a word starts a path
+    # that runs to the end of the word, and every folder along it is a
+    # candidate. So systemd prefixes (-/, +/, !/, @/, |/), PATH lists and '='
+    # or ':' inside a folder name are all seen; a stray match only refuses
+    # (fails closed). A word ends at whitespace, quotes and ';'. This is a
+    # best-effort scan of unit files in the folders above: it does not see
+    # /run, user units or cron.
     # shellcheck disable=SC2086
     cands="$($sudo_cmd find -L $dirs -type f ! -path '*tinyagentos-worker.service*' -print0 2>/dev/null \
         | xargs -0 -r $sudo_cmd awk '
@@ -1056,7 +1059,6 @@ check_install_dir_not_shared() {
                     s = w[k]
                     for (i = 1; i <= length(s); i++) {
                         if (substr(s, i, 1) != "/") continue
-                        if (i > 1 && index("=:", substr(s, i - 1, 1)) == 0) continue
                         c = substr(s, i)
                         for (e = 2; e <= length(c); e++)
                             if (substr(c, e, 1) == "/") print FILENAME "\t" substr(c, 1, e - 1)
@@ -1068,7 +1070,10 @@ check_install_dir_not_shared() {
     [[ -n "$cands" ]] || return 0
     # Resolve every candidate through its symlinks in one call, in order, and
     # name each unit with a candidate that is the checkout or inside it.
-    resolved="$(printf '%s\n' "$cands" | cut -f2- | xargs -d '\n' readlink -m -- 2>/dev/null)"
+    resolved="$(printf '%s\n' "$cands" | cut -f2- | xargs -d '\n' readlink -m -- 2>/dev/null)" \
+        || die "could not resolve the paths in the systemd units to check who uses $INSTALL_DIR; refusing"
+    [[ "$(printf '%s\n' "$cands" | wc -l)" == "$(printf '%s\n' "$resolved" | wc -l)" ]] \
+        || die "could not resolve every path in the systemd units to check who uses $INSTALL_DIR; refusing"
     users="$(paste -d '\t' <(printf '%s\n' "$cands" | cut -f1) <(printf '%s\n' "$resolved") \
         | awk -F '\t' -v c="$canon" '$2 == c || index($2, c "/") == 1 { print $1 }' \
         | xargs -r -n1 basename | sort -u | tr '\n' ' ')"

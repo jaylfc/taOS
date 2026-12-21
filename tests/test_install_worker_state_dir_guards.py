@@ -332,3 +332,13 @@ def test_install_dir_check_refuses_when_a_unit_cannot_be_read(tmp_path):
     proc, _ = _shared_check(tmp_path, inst, f"[Service]\nExecStart={inst}/x\n", mode=0o000)
     assert proc.returncode != 0, f"unreadable unit treated as unshared:\n{proc.stdout}"
     assert "could not read" in proc.stderr, proc.stderr
+
+
+@pytest.mark.parametrize("line", [
+    "ExecStart=-@INST@/x", "ExecStartPre=+@INST@/x", "ExecStart=!@INST@/x",
+    "ExecStart=!!@INST@/x", "ExecStart=@@INST@/x arg0", "EnvironmentFile=-@INST@/env",
+    "ConditionPathExists=!@INST@/x", "ConditionPathExists=|@INST@/x",
+])
+def test_install_dir_check_sees_paths_behind_systemd_prefixes(tmp_path, line):
+    proc, _ = _install_dir_check(tmp_path, f"[Service]\n{line}\n")
+    assert proc.returncode != 0, f"{line!r} not matched:\n{proc.stdout}"

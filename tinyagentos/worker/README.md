@@ -101,7 +101,9 @@ symlink), root-owned and not writable by other users, and an existing populated 
 own is refused rather than taken over. An install dir that another service's
 unit points at (a taOS server checkout on the same host, its firewall or quota
 units), by its own path, through any symlink to it, or through a link inside it, is refused too
-(the installer reads every unit as root and refuses if one cannot be read): set `TAOS_INSTALL_DIR` to a folder of its own. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
+(the installer reads every unit file in /etc/systemd/system, /lib/systemd/system and
+/usr/lib/systemd/system as root and refuses if one cannot be read; this is a best-effort scan
+that does not see /run, user units or cron, so use a folder of its own): set `TAOS_INSTALL_DIR` to a folder of its own. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
 signing key is created 0600, so nothing in it is readable by other accounts. The
 controller URL is required. Pairing runs in the foreground as `taos` (the PIN
 shows on the installer's terminal) before the service starts. The unit passes
