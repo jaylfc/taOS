@@ -15,6 +15,7 @@ exists (root-owned /opt is the normal case; CI runs the real install as root).
 from __future__ import annotations
 
 import shutil
+import os
 import subprocess
 from pathlib import Path
 
@@ -154,9 +155,11 @@ def _writable_opt_name() -> str | None:
 
 
 @pytest.mark.skipif(
-    _writable_opt_name() is None,
-    reason="no writable /opt/<name> on this host (root-owned /opt is normal); "
-           "the completion run needs root or a writable /opt",
+    os.environ.get("TAOS_TEST_HOST_WRITES") != "1" or _writable_opt_name() is None,
+    reason="opt-in only (TAOS_TEST_HOST_WRITES=1): this run creates "
+           "/opt/taos-worker-inplace-test and /var/lib/taos-cluster-worker/state "
+           "on the host, so it never runs in CI or a normal local run; it also "
+           "needs root or a writable /opt",
 )
 def test_full_script_default_dirs_run_top_to_bottom(tmp_path):
     """(1, lead item 3) The REAL script with the production default state dir

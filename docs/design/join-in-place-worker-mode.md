@@ -162,8 +162,12 @@ dir `/var/lib/taos-cluster-worker/state`.
 
 ## Rollback
 
-- Stop + disable the `taos-join` service. The engines keep running standalone
-  exactly as before; nothing on the host is modified or deleted by the join.
+- A worker joined by the installer (`TAOS_WORKER_MODE=in-place`): run
+  `sudo systemctl disable --now tinyagentos-worker` and remove
+  `/etc/systemd/system/tinyagentos-worker.service`. A manually configured
+  `taos-join` service: stop and disable it. Either way the engines keep running
+  standalone exactly as before; nothing on the host is modified or deleted by
+  the join.
 - Controller side: remove the remote (`DELETE /api/cluster/remotes/<name>` or
   `incus remote remove`) and unregister the worker
   (`DELETE /api/cluster/workers/<name>`, which revokes the signing key and ends

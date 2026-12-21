@@ -154,6 +154,14 @@ validate_worker_state_dir() {
     # At least one level below a documented root: /var/lib/taos-cluster-worker/<x>
     # or /opt/<x>/<y>. Never the root itself, and never directly under /opt
     # (/opt/<x>, whose dirname is /opt).
+    # Never the install dir or inside it: that tree is moved aside and
+    # re-cloned, and the state (with the signing key) would go with it.
+    local install_canonical
+    install_canonical="$(realpath -m "${TAOS_INSTALL_DIR:-/opt/tinyagentos}" 2>/dev/null)" || true
+    if [[ -n "$install_canonical" ]] \
+        && [[ "$canonical" == "$install_canonical" || "$canonical" == "$install_canonical"/* ]]; then
+        die "TAOS_WORKER_STATE_DIR=$dir is inside the install dir $install_canonical; refusing"
+    fi
     if [[ "$canonical" =~ ^/var/lib/taos-cluster-worker/[^/]+ ]] \
         || [[ "$canonical" =~ ^/opt/[^/]+/ ]]; then
         return 0
@@ -972,6 +980,43 @@ BEESEOF
 # TAOS_WORKER_MODE=in-place: touch nothing in incus. Existing pools and
 # containers stay as they are; only the install + state dirs are prepared.
 
+# The state dir holds the worker signing key and is owned by taos. Before the
+# installer touches it: its parent must be root-owned (else taos, or whoever owns
+# the parent, could swap the state dir for a symlink after this check and the
+# root chmod/chown below would follow it), it must not be a symlink, and a
+# populated dir that taos does not own belongs to something else and is never
+# taken over. Installs from before this check left the worker root owned by
+# taos; it goes back to root first.
+check_state_dir_on_disk() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    local dir="$WORKER_STATE_DIR" parent
+    parent="$(dirname "$dir")"
+    if [[ "$parent" == "/var/lib/taos-cluster-worker" && -d "$parent" && ! -L "$parent" ]]; then
+        $sudo_cmd chown root:root "$parent"
+        $sudo_cmd chmod 755 "$parent"
+    fi
+    [[ -L "$dir" ]] && die "state dir $dir is a symlink; refusing"
+    if [[ -d "$dir" && "$(stat -c %U "$dir")" != "taos" ]] \
+        && [[ -n "$($sudo_cmd find "$dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+        die "state dir $dir already holds files not owned by taos; refusing to take it over"
+    fi
+    if [[ -e "$parent" && "$(stat -c %u "$parent")" != "0" ]]; then
+        die "the state dir's parent $parent is not owned by root; refusing"
+    fi
+    return 0
+}
+
+# A re-run stops the worker before reclaiming the tree and starts it again at
+# the very end. If a step in between fails, say so: the worker stays stopped
+# until a re-run succeeds. A finished install sets IN_PLACE_DONE and is silent.
+in_place_exit_warning() {
+    if [[ "${IN_PLACE_UNIT_STOPPED:-0}" == "1" && "${IN_PLACE_DONE:-0}" != "1" ]]; then
+        warn "the install stopped early and tinyagentos-worker is still stopped;"
+        warn "fix the error above and re-run install-worker.sh to start it again"
+    fi
+}
+
 in_place_host_setup() {
     local sudo_cmd=""
     [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
@@ -993,10 +1038,12 @@ in_place_host_setup() {
         log "stopping tinyagentos-worker before reclaiming $INSTALL_DIR (re-run)"
         $sudo_cmd systemctl stop tinyagentos-worker 2>/dev/null || true
         IN_PLACE_UNIT_STOPPED=1
+        trap in_place_exit_warning EXIT
     fi
 
     # The installing user clones + builds the venv; ensure_taos_user hands the
     # tree to taos afterwards. Reclaim it first so a re-run can git-update.
+    check_state_dir_on_disk
     $sudo_cmd mkdir -p "$INSTALL_DIR" "$WORKER_STATE_DIR"
     $sudo_cmd chown -R "$(id -un)" "$INSTALL_DIR"
 }
@@ -1624,17 +1671,15 @@ ensure_taos_user() {
     $sudo_cmd mkdir -p "$WORKER_STATE_DIR"
     # Round 2 item 2: chown ONLY the state dir itself, never its dirname (a
     # /opt/<x>/<y> state dir would chown /opt/<x>, and a dirname of /opt would
-    # chown /opt). When the state dir's parent is the worker root itself, that
-    # root is chowned so taos can create/own the state dir inside it.
+    # chown /opt). The worker root itself stays root-owned too (see
+    # check_state_dir_on_disk).
+    # Re-checked here (the parent is root-owned by now, so taos cannot swap
+    # the entry between this test and the chown/chmod below).
+    [[ -L "$WORKER_STATE_DIR" ]] && die "state dir $WORKER_STATE_DIR is a symlink; refusing"
     $sudo_cmd chown -R taos "$WORKER_STATE_DIR"
     # The state dir holds the worker signing key: private to taos (root made
-    # it with the default umask, 0755).
+    # it with the default umask, 0755). Its parent stays root-owned.
     $sudo_cmd chmod 700 "$WORKER_STATE_DIR"
-    local state_parent
-    state_parent="$(dirname "$WORKER_STATE_DIR")"
-    if [[ "$state_parent" == "/var/lib/taos-cluster-worker" ]]; then
-        $sudo_cmd chown taos "/var/lib/taos-cluster-worker"
-    fi
     $sudo_cmd chown -R taos "$INSTALL_DIR"
 }
 
@@ -1844,6 +1889,7 @@ UNIT
         die "tinyagentos-worker is not active after install; check: journalctl -u tinyagentos-worker -n 50"
     fi
     log "worker running as system service (join-in-place)"
+    IN_PLACE_DONE=1
     log "logs:  journalctl -u tinyagentos-worker -f"
 }
 

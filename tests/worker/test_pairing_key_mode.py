@@ -18,8 +18,11 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes onl
 def test_key_is_created_0600_without_relying_on_a_later_chmod(tmp_path, monkeypatch):
     from tinyagentos.worker import pairing
 
-    # Simulate the window between create and chmod: any chmod is a no-op.
+    # Any later permission change is a no-op, so the mode must come from the
+    # file's creation.
     monkeypatch.setattr(Path, "chmod", lambda self, mode, **kw: None)
+    monkeypatch.setattr(os, "chmod", lambda *a, **kw: None)
+    monkeypatch.setattr(os, "fchmod", lambda *a, **kw: None)
     old = os.umask(0o022)
     try:
         pairing.save_signing_key(tmp_path, b"\x01" * 32)
@@ -39,3 +42,13 @@ def test_overwriting_a_wider_existing_key_file_ends_0600(tmp_path):
     pairing.save_signing_key(tmp_path, b"\x02" * 32)
     assert p.read_bytes() == b"\x02" * 32
     assert p.stat().st_mode & 0o777 == 0o600
+
+
+def test_an_empty_stored_key_counts_as_no_key(tmp_path):
+    """An empty key file (a failed earlier write) must not block re-pairing."""
+    from tinyagentos.worker import pairing
+
+    p = pairing.key_path(tmp_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"")
+    assert pairing.load_signing_key(tmp_path) is None

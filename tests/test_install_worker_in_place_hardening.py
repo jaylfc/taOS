@@ -281,7 +281,9 @@ def test_rerun_restarts_because_it_stopped(tmp_path):
     proc, log = _run(
         tmp_path,
         ["log", "warn", "die", "have_root_or_sudo", "in_place_host_setup",
-         "validate_incus_port", "record_incus_port", "install_linux_systemd_in_place"],
+         "validate_incus_port", "record_incus_port", "install_linux_systemd_in_place",
+         "in_place_exit_warning"],
+        "check_state_dir_on_disk() { :; }  # stubbed: it has its own tests below\n"
         "in_place_host_setup\ninstall_linux_systemd_in_place\n",
         unit=str(unit),
         pre_unit_text="[Unit]\nDescription=old\n",
@@ -382,3 +384,4 @@ def test_unit_sets_umask_0077(tmp_path):
     assert proc.returncode == 0, proc.stderr
     unit = (tmp_path / "tinyagentos-worker.service").read_text()
     assert "UMask=0077" in unit.splitlines(), unit
+

@@ -84,7 +84,7 @@ Flags added for the installer path (tsk-4dfk6e):
 #### Installer: `TAOS_WORKER_MODE=in-place` (Linux)
 
 ```bash
-TAOS_WORKER_MODE=in-place bash install-worker.sh http://your-server:6969
+TAOS_WORKER_MODE=in-place bash scripts/install-worker.sh http://your-server:6969
 ```
 
 Installs the join-in-place daemon as a systemd service running as the
@@ -94,8 +94,10 @@ nftables rule and no bundled Ollama; existing incus pools and containers are
 left alone. Defaults: install dir `/opt/tinyagentos`, state dir
 `/var/lib/taos-cluster-worker/state` (both overridable: the install dir must
 resolve to `/opt/<name>`, the state dir to `/var/lib/taos-cluster-worker/<x>` or
-`/opt/<x>/<y>`; `..` and anything else is refused before the installer touches
-disk). The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
+`/opt/<x>/<y>`, never inside the install dir; `..` and anything else is refused
+before the installer touches disk). The state dir must not be a symlink, its
+parent stays owned by root, and an existing populated dir that `taos` does not
+own is refused rather than taken over. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
 signing key is created 0600, so nothing in it is readable by other accounts. The
 controller URL is required. Pairing runs in the foreground as `taos` (the PIN
 shows on the installer's terminal) before the service starts. The unit passes

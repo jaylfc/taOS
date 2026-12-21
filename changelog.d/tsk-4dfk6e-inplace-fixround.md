@@ -10,6 +10,9 @@
 - **install-worker in-place: failed pairing gives re-run guidance (#4901 round 2).** A failed foreground pairing (the 600 s `TimeoutError`, whose message names the wrong user and state dir) is caught in the script: it prints "re-run install-worker.sh with the same settings to get a new PIN" and exits non-zero, leaving nothing half-started.
 
 - The worker state dir (it holds the signing key) is now private: the installer sets it to mode 0700, the join-in-place unit runs with `UMask=0077`, and the signing key file is created 0600 from the start instead of being written with the default umask and narrowed afterwards (it was briefly readable by every local account).
+- The worker root `/var/lib/taos-cluster-worker` now stays owned by root (earlier installs gave it to `taos`, which could then swap the state dir for a symlink that the next installer run would chmod as root); a re-run hands an old taos-owned root back to root. The installer also refuses a state dir that is a symlink, sits inside the install dir, has a parent not owned by root, or is an existing populated dir that `taos` does not own.
+- A re-run that stops the worker and then fails part way now says the worker is still stopped and how to start it again.
+- The signing key is written whole and durably (temp file created 0600, fsync, rename), and an empty key file left by a failed write counts as no key, so the worker pairs again instead of being stuck.
 
 ### Tests
 
@@ -18,8 +21,10 @@
 - Round 2 splits the installer tests by concern under the 500-line cap and adds red-first hardening tests: `tests/test_install_worker_in_place_hardening.py` (canonical path guards, guard-before-disk ordering, conditional re-run restart, fail-loud inactive unit, pairing re-run guidance) and `tests/test_install_worker_full_script.py` (hostile-override refusal before any disk write, gated default-dir completion run); `tests/test_join_in_place_pair_only.py` covers the `--pair-only` CLI and the already-paired no-HTTP/no-PIN path.
 
 - `tests/test_install_worker_in_place_hardening.py` asserts the 0700 state dir and `UMask=0077`; `tests/worker/test_pairing_key_mode.py` proves the key is 0600 even when no later chmod runs, and that overwriting a wider existing key file ends 0600.
+- Round 3 tests: the worker root is never chowned to taos and an old taos-owned root is handed back; symlinked, foreign-populated, inside-install-dir and non-root-parent state dirs are refused; a failed re-run warns the worker is still stopped; every in-place setup helper is defined above the top-level `dispatch_phase` call; an empty key file counts as no key. The full-script completion run, which writes real host paths, is now opt-in only (`TAOS_TEST_HOST_WRITES=1`).
 
 ### Docs
 
 - `tinyagentos/worker/README.md`, `README.md` (join-in-place section) and `docs/agent-coordination.md` updated for the in-place installer: the state dir guard, the no-sudoers rule (remote engine installs wait for the helper allow-list), the re-run stop/restart, and the benchmark skip.
 - `tinyagentos/worker/README.md` now states the round-2 path rules (install dir `/opt/<name>`, state dir under `/var/lib/taos-cluster-worker/<x>` or `/opt/<x>/<y>`) and the private state dir.
+- Round 3: `tinyagentos/worker/README.md` adds the new state dir refusals and the root-owned worker root, and its install command uses `scripts/install-worker.sh`; `docs/design/join-in-place-worker-mode.md` rollback names the installer's `tinyagentos-worker` unit.

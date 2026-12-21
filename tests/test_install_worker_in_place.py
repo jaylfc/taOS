@@ -34,6 +34,7 @@ FUNCTIONS = [
     "die",
     "have_root_or_sudo",
     "in_place_host_setup",
+    "in_place_exit_warning",
     "dispatch_phase",
     "validate_worker_state_dir",
     "ensure_taos_user",
@@ -91,7 +92,7 @@ def _run(tmp_path: Path, body: str, *, mode="in-place", pools="team,btrfs,,1",
     ) % (0 if have_user else 2)
     _stub(bindir, "getent", getent_body)
 
-    funcs = "\n".join(_extract_function(INSTALL_SCRIPT, n) for n in FUNCTIONS)
+    funcs = "\n".join(_extract_function(INSTALL_SCRIPT, n) for n in FUNCTIONS) + "\ncheck_state_dir_on_disk() { :; }  # stubbed: it has its own tests (hardening file)\n"
     inst = tmp_path / "opt" / "tinyagentos"
     (inst / "scripts").mkdir(parents=True)
     (inst / "scripts" / "taos-deploy-helper.sh").write_text("#!/bin/sh\n")
@@ -299,9 +300,7 @@ def test_in_place_unit_install_writes_no_sudoers_drop_in(tmp_path):
     proc, log = _run(tmp_path, "install_linux_systemd_in_place\n")
     assert proc.returncode == 0, proc.stderr
     assert not (tmp_path / "sudoers-taos-worker").exists()
-    assert "install_deploy_helper" not in log.split("\n")[0] or True
-    # the deploy helper stub must never have been invoked
-    assert "cp " not in log or "taos-deploy-helper" not in log
+    assert not (tmp_path / "taos-deploy-helper").exists()
     assert "remote engine installs arrive with the helper allow-list" in proc.stdout
     # and the unit itself is still written, runs as taos
     assert (tmp_path / "tinyagentos-worker.service").exists()
@@ -347,7 +346,8 @@ def test_in_place_rerun_stops_unit_before_reclaim_and_restarts(tmp_path):
     funcs = "\n".join(_extract_function(INSTALL_SCRIPT, n)
                       for n in ("log", "warn", "die", "have_root_or_sudo",
                                 "in_place_host_setup", "install_linux_systemd_in_place",
-                                "validate_incus_port", "record_incus_port"))
+                                "validate_incus_port", "record_incus_port",
+                                "in_place_exit_warning")) + "\ncheck_state_dir_on_disk() { :; }  # stubbed: it has its own tests (hardening file)\n"
     script = f"""#!/usr/bin/env bash
 set -euo pipefail
 export STUB_LOG="{log}"
