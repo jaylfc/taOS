@@ -180,3 +180,166 @@ def test_default_run_is_subprocess_run():
 
     sig = inspect.signature(disk_inventory)
     assert sig.parameters["run"].default is subprocess.run
+
+
+# tsk-bguwkt fix round (lead 13069): taoscw1's util-linux 2.41.5 reports ROTA
+# as a JSON bool ("rota": true / false), and a whole-disk filesystem (sdc:
+# btrfs, no children) carries fstype/fsavail/fsuse% on the disk row itself.
+
+
+def test_rota_json_bool_is_accepted():
+    """A) util-linux 2.41 reports ROTA as a JSON bool, not a "1"/"0" string.
+
+    Pre-fix, ``str(rota_raw) == "1"`` was the only true shape, so a JSON bool
+    ``true`` became ``"True" != "1"`` and EVERY HDD read rotational=False.
+    Accept bool, "1"/"0" and 1/0. RED on the pre-fix code.
+    """
+    data = json.dumps(
+        {
+            "blockdevices": [
+                {
+                    "name": "sdb",
+                    "type": "disk",
+                    "size": 18000000000000,
+                    "model": "HDD-bool",
+                    "serial": "HDD-BOOL-1",
+                    "rota": True,  # JSON bool, the taoscw1 2.41 shape
+                    "tran": "sas",
+                    "children": [],
+                },
+                {
+                    "name": "sda",
+                    "type": "disk",
+                    "size": 512110190592,
+                    "model": "SSD-bool",
+                    "serial": "SSD-BOOL-1",
+                    "rota": False,
+                    "tran": "sata",
+                    "children": [],
+                },
+                {
+                    "name": "sdd",
+                    "type": "disk",
+                    "size": 1000000000,
+                    "model": "HDD-str1",
+                    "serial": "",
+                    "rota": "1",  # the older string shape still works
+                    "tran": "sata",
+                    "children": [],
+                },
+                {
+                    "name": "sde",
+                    "type": "disk",
+                    "size": 1000000000,
+                    "model": "SSD-int0",
+                    "serial": "",
+                    "rota": 0,  # int 0
+                    "tran": "sata",
+                    "children": [],
+                },
+            ]
+        }
+    )
+    fake_run, _ = _lsblk_run(data)
+    disks = {d["model"]: d for d in disk_inventory(run=fake_run)}
+    assert disks["HDD-bool"]["rotational"] is True, "JSON bool true must be rotational"
+    assert disks["SSD-bool"]["rotational"] is False, "JSON bool false must not be"
+    assert disks["HDD-str1"]["rotational"] is True, '"1" string must still be rotational'
+    assert disks["SSD-int0"]["rotational"] is False, "int 0 must not be rotational"
+
+
+def test_whole_disk_filesystem_is_reported_as_one_partition():
+    """B) A filesystem on the whole disk has no children.
+
+    taoscw1's sdc is whole-disk btrfs, mounted, with fstype, fsavail and
+    fsuse% on the disk row itself. Pre-fix the disk reported partitions []
+    and lost its usage. When the disk row has an fstype or mountpoints, the
+    row itself is included as one partition entry. RED on the pre-fix code.
+    """
+    data = json.dumps(
+        {
+            "blockdevices": [
+                {
+                    "name": "sdc",
+                    "type": "disk",
+                    "size": 2000000000000,
+                    "model": "WholeBtrfs",
+                    "serial": "",
+                    "rota": 1,
+                    "tran": "sata",
+                    "fstype": "btrfs",
+                    "mountpoints": ["/data"],
+                    "fsavail": 1200000000000,
+                    "fsuse%": "40%",
+                    "children": [],
+                },
+            ]
+        }
+    )
+    fake_run, _ = _lsblk_run(data)
+    disks = disk_inventory(run=fake_run)
+    assert len(disks) == 1
+    parts = disks[0]["partitions"]
+    assert len(parts) == 1, f"whole-disk fs must report itself, got {parts}"
+    assert parts[0]["fstype"] == "btrfs"
+    assert parts[0]["mountpoints"] == ["/data"]
+    assert parts[0]["avail_bytes"] == 1200000000000
+    assert parts[0]["use_pct"] == "40%"
+
+
+def test_nested_mountpoints_are_walked_to_the_leaves():
+    """C) mountpoints nested deeper (part -> crypt -> lvm) are not dropped.
+
+    Walk children recursively for the mounted leaves. Pre-fix only direct
+    children were listed, so an lvm leaf under a crypt under a part was lost.
+    """
+    data = json.dumps(
+        {
+            "blockdevices": [
+                {
+                    "name": "nvme0n1",
+                    "type": "disk",
+                    "size": 1000000000000,
+                    "model": "Nested",
+                    "serial": "NEST-1",
+                    "rota": 0,
+                    "tran": "nvme",
+                    "children": [
+                        {
+                            "name": "nvme0n1p3",
+                            "type": "part",
+                            "fstype": None,
+                            "mountpoints": [None],
+                            "children": [
+                                {
+                                    "name": "crypt",
+                                    "type": "crypt",
+                                    "fstype": None,
+                                    "mountpoints": [None],
+                                    "children": [
+                                        {
+                                            "name": "root",
+                                            "type": "lvm",
+                                            "fstype": "xfs",
+                                            "mountpoints": ["/"],
+                                            "fsavail": 50000000000,
+                                            "fsuse%": "25%",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            ]
+        }
+    )
+    fake_run, _ = _lsblk_run(data)
+    disks = disk_inventory(run=fake_run)
+    assert len(disks) == 1
+    parts = disks[0]["partitions"]
+    fstypes = {p["fstype"] for p in parts}
+    assert "xfs" in fstypes, f"the nested lvm leaf must be walked to, got {fstypes}"
+    leaf = next(p for p in parts if p["fstype"] == "xfs")
+    assert leaf["mountpoints"] == ["/"]
+    assert leaf["avail_bytes"] == 50000000000

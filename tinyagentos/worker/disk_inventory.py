@@ -29,21 +29,62 @@ def _disk_id(serial: str, name: str) -> str:
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:12]
 
 
+def _partition_row(node: dict) -> dict:
+    mountpoints = node.get("mountpoints") or []
+    return {
+        "fstype": node.get("fstype") or "",
+        "mountpoints": [m for m in mountpoints if m],
+        "avail_bytes": int(node.get("fsavail") or 0),
+        "use_pct": node.get("fsuse%") or "",
+    }
+
+
+def _nested_rows(children: list[dict]) -> list[dict]:
+    """Rows for descendants deeper than a direct child (lead 13069 item C).
+
+    A nested layer (part -> crypt -> lvm) is walked recursively; a node is
+    listed when it carries a filesystem or a mountpoint, so the mounted leaf
+    is not dropped, and container layers without either are skipped.
+    """
+    rows: list[dict] = []
+    for child in children:
+        if not isinstance(child, dict):
+            continue
+        mounts = [m for m in (child.get("mountpoints") or []) if m]
+        if child.get("fstype") or mounts:
+            rows.append(_partition_row(child))
+        rows.extend(_nested_rows(child.get("children") or []))
+    return rows
+
+
 def _partition_rows(children: list[dict]) -> list[dict]:
     rows: list[dict] = []
     for child in children:
         if not isinstance(child, dict):
             continue
-        mountpoints = child.get("mountpoints") or []
-        rows.append(
-            {
-                "fstype": child.get("fstype") or "",
-                "mountpoints": [m for m in mountpoints if m],
-                "avail_bytes": int(child.get("fsavail") or 0),
-                "use_pct": child.get("fsuse%") or "",
-            }
-        )
+        rows.append(_partition_row(child))
+        rows.extend(_nested_rows(child.get("children") or []))
     return rows
+
+
+def _rotational(rota_raw: Any) -> bool:
+    """ROTA in every shape lsblk has produced (lead 13069 item A).
+
+    util-linux 2.41 on taoscw1 reports it as a JSON bool (``"rota": true``);
+    older versions used "1"/"0" strings or ints. Pre-fix, only the string
+    ``"1"`` counted, so a JSON bool ``true`` became ``"True"`` and every HDD
+    read ``rotational=False``. bool is checked before int (bool subclasses
+    it in Python); anything unrecognised reads as not rotational.
+    """
+    if rota_raw is None:
+        return False
+    if isinstance(rota_raw, bool):
+        return rota_raw
+    if isinstance(rota_raw, int):
+        return rota_raw != 0
+    if isinstance(rota_raw, str):
+        return rota_raw.strip() == "1"
+    return False
 
 
 def disk_inventory(run: Callable[..., Any] = subprocess.run) -> list[dict]:
@@ -75,7 +116,17 @@ def disk_inventory(run: Callable[..., Any] = subprocess.run) -> list[dict]:
         except (TypeError, ValueError):
             size_bytes = 0
         rota_raw = row.get("rota")
-        rotational = str(rota_raw) == "1" if rota_raw is not None else False
+        rotational = _rotational(rota_raw)
+        children = row.get("children") or []
+        # A filesystem on the WHOLE disk has no children (lead 13069 item B):
+        # lsblk puts fstype/mountpoints/fsavail/fsuse% on the disk row itself.
+        # When the disk row carries one, it is reported as a single partition
+        # entry so its usage is not lost (taoscw1's sdc: whole-disk btrfs).
+        disk_mounts = [m for m in (row.get("mountpoints") or []) if m]
+        if row.get("fstype") or disk_mounts:
+            partitions = [_partition_row(row)] + _partition_rows(children)
+        else:
+            partitions = _partition_rows(children)
         disks.append(
             {
                 "id": _disk_id(serial, name),
@@ -83,7 +134,7 @@ def disk_inventory(run: Callable[..., Any] = subprocess.run) -> list[dict]:
                 "size_bytes": size_bytes,
                 "rotational": rotational,
                 "transport": row.get("tran") or "",
-                "partitions": _partition_rows(row.get("children") or []),
+                "partitions": partitions,
             }
         )
     return disks
