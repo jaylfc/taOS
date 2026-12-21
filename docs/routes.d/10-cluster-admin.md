@@ -25,10 +25,7 @@
 
 ### GET /api/cluster/workers/{name}/instances
 
-- Read-only listing of the incus instances already running on an enrolled worker; admin session or the local token (same gate as the other `.../{name}/` routes)
-- `404` when the worker is absent, `409` when it has no enrolled incus remote, `502` when `incus list` or `incus remote list` fails or returns output that does not parse (never an empty list in its place)
-- Each instance arrives as `{name, status, type, project, created_at, agent, managed}`; `managed` is `true` when the name matches a taOS-deployed agent/app container record, so the owner can tell adoptable containers from foreign ones
-- Issues only `incus list <remote>: --all-projects --format=json` and `incus remote list`; never a write command
+Read-only `incus list <remote>: --all-projects` on an enrolled worker (admin or local token): `{name, status, type, project, created_at, agent, managed}`, `managed` = a taOS container record. `404` no worker, `409` no incus remote, `502` incus failed or unparseable.
 
 ## Common behaviour
 

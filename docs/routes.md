@@ -259,10 +259,7 @@ See docs/project-invite-api.md (link + PIN redeem, auth-exempt endpoints).
 
 ### GET /api/cluster/workers/{name}/instances
 
-- Read-only listing of the incus instances already running on an enrolled worker; admin session or the local token (same gate as the other `.../{name}/` routes)
-- `404` when the worker is absent, `409` when it has no enrolled incus remote, `502` when `incus list` or `incus remote list` fails or returns output that does not parse (never an empty list in its place)
-- Each instance arrives as `{name, status, type, project, created_at, agent, managed}`; `managed` is `true` when the name matches a taOS-deployed agent/app container record, so the owner can tell adoptable containers from foreign ones
-- Issues only `incus list <remote>: --all-projects --format=json` and `incus remote list`; never a write command
+Read-only `incus list <remote>: --all-projects` on an enrolled worker (admin or local token): `{name, status, type, project, created_at, agent, managed}`, `managed` = a taOS container record. `404` no worker, `409` no incus remote, `502` incus failed or unparseable.
 
 ## Common behaviour
 
@@ -371,7 +368,7 @@ Under `/api/agents/{agent_name}/desktop/`:
 
 ## Compile order
 
-Run `python3 scripts/build-routes-doc.py` to compile these into `docs/routes.md`. Source files, in order: `01-project-tasks.md`, `02-agent-api.md`, `03-device-bearer.md`, `04-project-invite.md`, `05-os-events.md`, `06-lora-studio.md`, `07-decisions-return.md`, `08-config-save-restore.md`, `09-agent-memory.md`, `10-cluster-admin.md`, `11-select-decision.md`, `12-share-routes.md`, `13-admin-gates.md`, `14-agent-desktop.md`, `15-decision-note.md`, `16-agent-notifications.md`, `16-device-v1.md`. Device API v1 is now its own file, `docs/device-api-v1.md`.
+Run `python3 scripts/build-routes-doc.py` to compile `docs/routes.d/*.md`, in file-name order, into `docs/routes.md`. Device API v1 is its own file, `docs/device-api-v1.md`.
 
 ---
 
