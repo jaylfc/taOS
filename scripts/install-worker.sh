@@ -39,6 +39,36 @@
 #                             overriding the macOS detection. Set automatically
 #                             on macOS: "gpu-metal,cpu-inference" on Apple
 #                             Silicon, "cpu-inference" on Intel.
+#     TAOS_WORKER_MODE        lxc (default): today's two-phase install into a
+#                             privileged worker LXC. in-place (Linux only):
+#                             join this host through the join-in-place daemon
+#                             as the unprivileged `taos` system user. No worker
+#                             LXC, no new storage pool, no incus init/launch,
+#                             no nftables rule, no bundled Ollama; existing
+#                             incus pools and containers are left alone.
+#                             In-place defaults: TAOS_INSTALL_DIR=/opt/tinyagentos,
+#                             state dir /var/lib/taos-cluster-worker/state. The
+#                             controller URL is required; pairing runs in the
+#                             foreground (PIN on this terminal) before the
+#                             service starts. The only root action granted to
+#                             `taos` is the one deploy helper (sudoers).
+#     TAOS_INCUS_ENROLL       in-place only: 1 enrols this host's incus daemon
+#                             as a controller remote. Default off (the daemon
+#                             runs with --no-incus-enroll) until incus token
+#                             generation moves to a root helper (tsk-yqnv6q).
+#     TAOS_INCUS_PORT         in-place only: incus listener port for
+#                             --incus-port; must be inside 30000-32767 and is
+#                             recorded in /etc/taos/ports.tsv.
+#     TAOS_ACCEPT_NVIDIA_LICENCE  1/true to accept the NVIDIA proprietary
+#                             driver licence on a non-interactive run (the
+#                             acceptance is recorded); interactive runs are
+#                             asked y/N instead.
+#     TAOS_LICENCE_ACCEPTED_BY   record this name as the licence acceptor
+#                             (an owner who accepted on another channel),
+#                             instead of the local user.
+#     TAOS_ALLOW_REBOOT       1 to reboot after the NVIDIA driver install
+#                             loads the module (off by default: the installer
+#                             then only tells you to reboot).
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
@@ -90,7 +120,19 @@ _default_worker_name() {
     fi
 }
 WORKER_NAME="${TAOS_WORKER_NAME:-$(_default_worker_name)}"
-INSTALL_DIR="${TAOS_INSTALL_DIR:-$HOME/.local/share/tinyagentos-worker}"
+WORKER_MODE="${TAOS_WORKER_MODE:-lxc}"
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    INSTALL_DIR="${TAOS_INSTALL_DIR:-/opt/tinyagentos}"
+    WORKER_USER="taos"
+else
+    INSTALL_DIR="${TAOS_INSTALL_DIR:-$HOME/.local/share/tinyagentos-worker}"
+    WORKER_USER="${USER:-$(id -un)}"
+fi
+WORKER_STATE_DIR="${TAOS_WORKER_STATE_DIR:-/var/lib/taos-cluster-worker/state}"
+WORKER_UNIT_PATH="/etc/systemd/system/tinyagentos-worker.service"
+SUDOERS_FILE="/etc/sudoers.d/taos-worker"
+HELPER_DST="/usr/local/bin/taos-deploy-helper"
+PORTS_TSV="/etc/taos/ports.tsv"
 BRANCH="${TAOS_BRANCH:-master}"
 REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS}"
 SERVICE_MODE="${TAOS_SERVICE:-auto}"
@@ -101,6 +143,68 @@ arch="$(uname -m)"
 log() { printf '\033[1;34m[worker-install]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[worker-install]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[worker-install]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# --- in-place path guards (fix round round 2, items 1/2/4) ----------------
+# Defined and called right after the variable setup, BEFORE anything touches
+# disk: in-place mode sudo-mv's + chowns the install dir and mkdir/chowns the
+# state dir, so a hostile override must be refused before the first mkdir.
+# Both overrides are canonicalised (realpath -m, so a symlink escape resolves
+# to its real target) and must point at a real subdirectory of a documented
+# root: refuse a path containing "..", the root itself, or anything outside the
+# roots. The roots are fixed constants: a root installer must not carry an env
+# switch that turns its own guard off (round 2 item 3 removed
+# TAOS_WORKER_STATE_DIR_ROOTS). These are pure path checks (realpath -m needs
+# no existence), so they run before the clone or any host command.
+validate_worker_state_dir() {
+    local dir="${TAOS_WORKER_STATE_DIR:-}"
+    [[ -z "$dir" ]] && return 0
+    [[ "$dir" == *".."* ]] && die "TAOS_WORKER_STATE_DIR=$dir contains '..'; refusing"
+    local canonical
+    canonical="$(realpath -m "$dir" 2>/dev/null)" || die "TAOS_WORKER_STATE_DIR=$dir cannot be canonicalised; refusing"
+    # At least one level below a documented root: /var/lib/taos-cluster-worker/<x>
+    # or /opt/<x>/<y>. Never the root itself, and never directly under /opt
+    # (/opt/<x>, whose dirname is /opt).
+    # Never the install dir or inside it: that tree is moved aside and
+    # re-cloned, and the state (with the signing key) would go with it.
+    local install_canonical
+    install_canonical="$(realpath -m "${TAOS_INSTALL_DIR:-/opt/tinyagentos}" 2>/dev/null)" || true
+    if [[ -n "$install_canonical" ]] \
+        && [[ "$canonical" == "$install_canonical" || "$canonical" == "$install_canonical"/* ]]; then
+        die "TAOS_WORKER_STATE_DIR=$dir is inside the install dir $install_canonical; refusing"
+    fi
+    if [[ "$canonical" =~ ^/var/lib/taos-cluster-worker/[^/]+ ]] \
+        || [[ "$canonical" =~ ^/opt/[^/]+/ ]]; then
+        return 0
+    fi
+    die "TAOS_WORKER_STATE_DIR=$dir is not /var/lib/taos-cluster-worker/<x> or /opt/<x>/<y>; refusing"
+}
+
+validate_install_dir() {
+    # In-place only: INSTALL_DIR is sudo-mv'd aside and chowned -R to taos, so
+    # it must canonicalise to /opt/<name> - never /opt itself, never /, no "..",
+    # no symlink escape, no arbitrary path.
+    local dir="${TAOS_INSTALL_DIR:-/opt/tinyagentos}"
+    [[ "$dir" == *".."* ]] && die "TAOS_INSTALL_DIR=$dir contains '..'; refusing"
+    local canonical
+    canonical="$(realpath -m "$dir" 2>/dev/null)" || die "TAOS_INSTALL_DIR=$dir cannot be canonicalised; refusing"
+    if [[ "$canonical" =~ ^/opt/[^/]+$ ]]; then
+        return 0
+    fi
+    die "TAOS_INSTALL_DIR=$dir is not /opt/<name>; refusing"
+}
+
+case "$WORKER_MODE" in
+    lxc) ;;
+    in-place) [[ "$os_name" == "Linux" ]] || die "TAOS_WORKER_MODE=in-place is Linux only" ;;
+    *) die "TAOS_WORKER_MODE must be lxc or in-place (got: $WORKER_MODE)" ;;
+esac
+
+# Guard the in-place overrides before anything touches disk (item 1). lxc mode
+# installs into the user's home / the worker LXC and is not guarded here.
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    validate_install_dir
+    validate_worker_state_dir
+fi
 
 log "os=$os_name arch=$arch controller=$CONTROLLER_URL name=$WORKER_NAME"
 log "install_dir=$INSTALL_DIR branch=$BRANCH"
@@ -487,6 +591,10 @@ pair_worker() {
 # it is already done before acting.
 
 install_and_enroll_incus() {
+    if [[ "$WORKER_MODE" == "in-place" ]]; then
+        log "in-place mode: not installing or enrolling incus"
+        return 0
+    fi
     # ── 1. Install incus if absent ──────────────────────────────────────
     if command -v incus >/dev/null 2>&1; then
         log "incus already installed at $(command -v incus)"
@@ -688,9 +796,18 @@ clone_or_update_repo() {
         log "cloning $REPO into $INSTALL_DIR"
         mkdir -p "$(dirname "$INSTALL_DIR")"
         # If INSTALL_DIR already exists but isn't a git repo (e.g. a previous
-        # partial install), move it aside so the clone can proceed.
-        if [[ -d "$INSTALL_DIR" ]]; then
-            mv "$INSTALL_DIR" "${INSTALL_DIR}.old.$(date +%s)"
+        # partial install, or the in-place host prep that pre-created it), move
+        # it aside so the clone can proceed. An EMPTY dir needs no move (git
+        # clone accepts it). The move can fail when the dir is root-owned (the
+        # in-place prep chowns it to root before the taos user exists), so fall
+        # back to a sudo move there.
+        if [[ -d "$INSTALL_DIR" ]] && [[ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]]; then
+            if ! mv "$INSTALL_DIR" "${INSTALL_DIR}.old.$(date +%s)" 2>/dev/null; then
+                local sudo_cmd=""
+                [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+                log "moving existing $INSTALL_DIR aside needs root; retrying with sudo"
+                $sudo_cmd mv "$INSTALL_DIR" "${INSTALL_DIR}.old.$(date +%s)"
+            fi
         fi
         git clone --depth 1 --branch "$BRANCH" "$REPO" "$INSTALL_DIR"
     else
@@ -712,6 +829,8 @@ setup_python_venv() {
     fi
 
     log "installing worker python deps into .venv"
+    # Every package the worker code imports must be listed here
+    # (tests/test_install_worker_venv_deps.py checks it).
     ./.venv/bin/pip install --quiet --upgrade pip
     ./.venv/bin/pip install --quiet \
         httpx \
@@ -720,7 +839,10 @@ setup_python_venv() {
         fastapi \
         uvicorn \
         pyyaml \
-        pillow
+        pillow \
+        packaging \
+        websockets \
+        zeroconf
 
     # libtorrent is optional (only used for model torrent mesh). It isn't on
     # PyPI as a wheel for most platforms — it ships as the distro's
@@ -869,23 +991,179 @@ BEESEOF
     install_worker_service_root
 }
 
+# --- in-place host setup --------------------------------------------------
+# TAOS_WORKER_MODE=in-place: touch nothing in incus. Existing pools and
+# containers stay as they are; only the install + state dirs are prepared.
+
+# The state dir holds the worker signing key and is owned by taos. Before the
+# installer touches it: its parent must be root-owned (else taos, or whoever owns
+# the parent, could swap the state dir for a symlink after this check and the
+# root chmod/chown below would follow it), it must not be a symlink, and a
+# populated dir that taos does not own belongs to something else and is never
+# taken over. Installs from before this check left the worker root owned by
+# taos; it goes back to root first.
+check_state_dir_on_disk() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    local dir="$WORKER_STATE_DIR" parent
+    parent="$(dirname "$dir")"
+    if [[ "$parent" == "/var/lib/taos-cluster-worker" && -d "$parent" && ! -L "$parent" ]]; then
+        $sudo_cmd chown root:root "$parent"
+        $sudo_cmd chmod 755 "$parent"
+    fi
+    [[ -L "$dir" ]] && die "state dir $dir is a symlink; refusing"
+    if [[ -d "$dir" && "$(stat -c %U "$dir")" != "taos" ]] \
+        && [[ -n "$($sudo_cmd find "$dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+        die "state dir $dir already holds files not owned by taos; refusing to take it over"
+    fi
+    [[ -L "$parent" ]] && die "the state dir's parent $parent is a symlink; refusing"
+    if [[ -e "$parent" && "$(stat -c %u "$parent")" != "0" ]]; then
+        die "the state dir's parent $parent is not owned by root; refusing"
+    fi
+    # Every existing ancestor must be root-owned and closed to group/other
+    # writes, or another account could swap a path component between this
+    # check and the root chmod/chown in ensure_taos_user.
+    local a="$parent" mode
+    while :; do
+        [[ -L "$a" ]] && die "$a (above the state dir) is a symlink; refusing"
+        if [[ -e "$a" ]]; then
+            [[ "$(stat -c %u "$a")" == "0" ]] || die "$a (above the state dir) is not owned by root; refusing"
+            mode="$(stat -L -c %a "$a")"
+            (( 8#$mode & 8#022 )) && die "other users can write $a (above the state dir); refusing"
+        fi
+        [[ "$a" == "/" ]] && break
+        a="$(dirname "$a")"
+    done
+    return 0
+}
+
+# A checkout at INSTALL_DIR that another service uses (a taOS server on the
+# same host, its firewall or quota units) is never handed to taos: those units
+# run its files as root. Only the worker's own unit may point at it.
+check_install_dir_not_shared() {
+    [[ -d "$INSTALL_DIR" && -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]] || return 0
+    local dirs="${TAOS_SYSTEMD_UNIT_DIRS:-/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system}"
+    local sudo_cmd="" canon cands resolved users d
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    canon="$(readlink -f "$INSTALL_DIR")"
+    [[ -n "$canon" ]] || die "could not resolve $INSTALL_DIR"
+    # Read every unit as root; a unit that cannot be read is not proof that
+    # the checkout is unshared, so any read error refuses the install.
+    local -a have=()
+    for d in $dirs; do
+        [[ -e "$d" ]] || continue
+        $sudo_cmd test -r "$d" || die "could not read $d to check who uses $INSTALL_DIR; refusing"
+        have+=("$d")
+    done
+    (( ${#have[@]} )) || return 0
+    # For each unit (not the worker's own), every '/' in a word starts a path
+    # that runs to the end of the word, and every folder along it is a
+    # candidate. So systemd prefixes (-/, +/, !/, @/, |/), PATH lists and '='
+    # or ':' inside a folder name are all seen; a stray match only refuses
+    # (fails closed). A word ends at whitespace, quotes and ';'. This is a
+    # best-effort scan of unit files in the folders above: it does not see
+    # /run, user units or cron.
+    cands="$($sudo_cmd find -L "${have[@]}" -type f ! -path '*tinyagentos-worker.service*' -print0 2>/dev/null \
+        | xargs -0 -r $sudo_cmd awk '
+            {
+                n = split($0, w, /[[:space:]"'"'"';]+/)
+                for (k = 1; k <= n; k++) {
+                    s = w[k]
+                    for (i = 1; i <= length(s); i++) {
+                        if (substr(s, i, 1) != "/") continue
+                        c = substr(s, i)
+                        for (e = 2; e <= length(c); e++)
+                            if (substr(c, e, 1) == "/") print FILENAME "\t" substr(c, 1, e - 1)
+                        print FILENAME "\t" c
+                    }
+                }
+            }')" \
+        || die "could not read every systemd unit to check who uses $INSTALL_DIR; refusing"
+    [[ -n "$cands" ]] || return 0
+    # Resolve every candidate through its symlinks in one call, in order, and
+    # name each unit with a candidate that is the checkout or inside it.
+    resolved="$(printf '%s\n' "$cands" | cut -f2- | xargs -d '\n' readlink -m -- 2>/dev/null)" \
+        || die "could not resolve the paths in the systemd units to check who uses $INSTALL_DIR; refusing"
+    [[ "$(printf '%s\n' "$cands" | wc -l)" == "$(printf '%s\n' "$resolved" | wc -l)" ]] \
+        || die "could not resolve every path in the systemd units to check who uses $INSTALL_DIR; refusing"
+    users="$(paste -d '\t' <(printf '%s\n' "$cands" | cut -f1) <(printf '%s\n' "$resolved") \
+        | awk -F '\t' -v c="$canon" '$2 == c || index($2, c "/") == 1 { print $1 }' \
+        | xargs -r -n1 basename | sort -u | tr '\n' ' ')"
+    if [[ -n "$users" ]]; then
+        die "$INSTALL_DIR is used by other services: ${users% }; set TAOS_INSTALL_DIR to a folder of its own for the worker"
+    fi
+    return 0
+}
+
+# A re-run stops the worker before reclaiming the tree and starts it again at
+# the very end. If a step in between fails, say so: the worker stays stopped
+# until a re-run succeeds. A finished install sets IN_PLACE_DONE and is silent.
+in_place_exit_warning() {
+    if [[ "${IN_PLACE_UNIT_STOPPED:-0}" == "1" && "${IN_PLACE_DONE:-0}" != "1" ]]; then
+        warn "the install stopped early and tinyagentos-worker is still stopped;"
+        warn "fix the error above and re-run install-worker.sh to start it again"
+    fi
+}
+
+in_place_host_setup() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    have_root_or_sudo || die "in-place mode needs root or passwordless sudo to create the taos user and its service"
+
+    if command -v incus >/dev/null 2>&1 \
+        && [[ -n "$(incus storage list --format=csv 2>/dev/null)" ]]; then
+        log "incus already initialised: leaving existing pools and containers alone"
+    fi
+
+    # Re-run (fix round item 6, round 2): if the worker unit is already installed
+    # and running, stop it BEFORE reclaiming INSTALL_DIR, so the daemon is not
+    # running out of a tree we are about to git-reset / chown. Record that the
+    # stop actually ran (IN_PLACE_UNIT_STOPPED) so install_linux_systemd_in_place
+    # restarts ONLY in that case - a fresh install has no prior stop and must not
+    # be restarted.
+    IN_PLACE_UNIT_STOPPED=0
+    if [[ -f "$WORKER_UNIT_PATH" ]] && $sudo_cmd systemctl is-active --quiet tinyagentos-worker 2>/dev/null; then
+        log "stopping tinyagentos-worker before reclaiming $INSTALL_DIR (re-run)"
+        $sudo_cmd systemctl stop tinyagentos-worker 2>/dev/null || true
+        IN_PLACE_UNIT_STOPPED=1
+        trap in_place_exit_warning EXIT
+    fi
+
+    # The installing user clones + builds the venv; ensure_taos_user hands the
+    # tree to taos afterwards. Reclaim it first so a re-run can git-update.
+    check_state_dir_on_disk
+    check_install_dir_not_shared
+    $sudo_cmd mkdir -p "$INSTALL_DIR" "$WORKER_STATE_DIR"
+    $sudo_cmd chown -R "$(id -un)" "$INSTALL_DIR"
+}
+
 # --- phase 1 entry-point --------------------------------------------------
-# On a bare host (PHASE=host, Linux only) run host prep and exit.
+# On a bare host (PHASE=host, Linux only) run host prep and exit (lxc mode),
+# or prepare the in-place dirs and fall through (in-place mode).
 # Phase 2 (inside the worker LXC) falls through to the rest of the script.
 
-if [[ "$os_name" == "Linux" && "$PHASE" == "host" ]]; then
-    phase1_host_prep
-    setup_port_forward
-    reexec_into_worker_lxc
-    log "install complete (phase 1 + phase 2)"
-    exit 0
-fi
+dispatch_phase() {
+    if [[ "$os_name" == "Linux" && "$PHASE" == "host" ]]; then
+        if [[ "$WORKER_MODE" == "in-place" ]]; then
+            in_place_host_setup
+            return 0
+        fi
+        phase1_host_prep
+        setup_port_forward
+        reexec_into_worker_lxc
+        log "install complete (phase 1 + phase 2)"
+        exit 0
+    fi
 
-if [[ "$os_name" == "Linux" && "$PHASE" == "inside" ]]; then
-    phase2_inside_lxc
-    log "phase 2 complete; worker LXC registered with controller"
-    exit 0
-fi
+    if [[ "$os_name" == "Linux" && "$PHASE" == "inside" ]]; then
+        phase2_inside_lxc
+        log "phase 2 complete; worker LXC registered with controller"
+        exit 0
+    fi
+    return 0
+}
+
+dispatch_phase
 
 # --- system dependencies --------------------------------------------------
 
@@ -1050,6 +1328,312 @@ chain_hailo_installer() {
 # clear advice if the hardware is on the bus but the driver isn't
 # loaded so the worker can use it. The user runs the install command
 # themselves.
+#
+# Exception (tsk-l2zvka, owner's rule): on Debian, an NVIDIA card on the
+# bus with the module unloaded gets the driver installed BY the installer
+# (licence acceptance recorded, Secure Boot refused, reboot only when
+# allowed). Every other distro keeps the printed advice.
+
+# --- NVIDIA driver install (Debian only, tsk-l2zvka) ------------------------
+
+# Licence acceptance log: one JSON line per acceptance. Overridable so the
+# tests redirect it (the production path is a root-owned system location).
+TAOS_LICENCE_LOG="${TAOS_LICENCE_LOG:-/var/lib/tinyagentos-worker/licences.jsonl}"
+
+_os_release_value() {
+    # Value of KEY in an os-release file (TEST seam: TAOS_OS_RELEASE).
+    local key="$1" file="${TAOS_OS_RELEASE:-/etc/os-release}"
+    [[ -r "$file" ]] || return 0
+    sed -n "s/^${key}=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$file" | head -n 1
+}
+
+_os_release_is_debian() {
+    local id
+    id="$(_os_release_value ID)"
+    [[ "$id" == "debian" ]]
+}
+
+# Ensure contrib non-free non-free-firmware are enabled for the main Debian
+# source (the proprietary driver lives in non-free). Handles the deb822
+# /etc/apt/sources.list.d/debian.sources form and the classic
+# /etc/apt/sources.list form; keeps a .bak of each edited file and is
+# idempotent: no change when the components are already present. Both file
+# paths are variables (TEST seam). Top-level helpers (not closures) so the
+# extractor-based tests can pull them out.
+# True when LINE holds WORD as a whole whitespace-separated word. A regex
+# word boundary is not enough: "\bnon-free\b" matches inside
+# "non-free-firmware" (the Debian installer default), so non-free would never
+# be added.
+_line_has_word() {
+    local padded=" ${1//[[:space:]]/ } "
+    [[ "$padded" == *" $2 "* ]]
+}
+
+_ensure_components_in_deb822() {
+    local file="$1"
+    [[ -f "$file" ]] || return 0
+    local want="contrib non-free non-free-firmware"
+    # debian.sources holds the main Debian stanza; append the missing
+    # components to its Components: line(s). Modify in memory and write only
+    # when something actually changed (idempotent: no rewrite, no stray .bak).
+    local line out="" changed=0 comp=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == Components:* ]]; then
+            for comp in $want; do
+                if ! _line_has_word "$line" "$comp"; then
+                    line="${line} ${comp}"
+                    changed=1
+                fi
+            done
+        fi
+        out+="$line"$'\n'
+    done < "$file"
+    (( changed )) || return 0
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    $sudo_cmd cp -p "$file" "$file.bak" || { warn "could not back up $file"; return 1; }
+    printf '%s' "$out" | $sudo_cmd tee "$file" >/dev/null || { warn "could not write $file"; return 1; }
+    log "apt components updated in $file: $want"
+}
+
+_ensure_components_in_sources_list() {
+    local file="$1"
+    [[ -f "$file" ]] || return 0
+    local want="contrib non-free non-free-firmware"
+    # Only touch real (non-comment) deb lines pointing at a debian mirror.
+    if ! grep -Eq "^[[:space:]]*deb[[:space:]].*debian" "$file"; then
+        return 0
+    fi
+    # Modify in memory; write only when a deb line actually gained a component
+    # (a component named in a comment must not count as present).
+    local line tmpf changed=0 comp=""
+    tmpf="$(mktemp)"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" =~ ^[[:space:]]*deb[[:space:]] && "$line" == *debian* ]]; then
+            for comp in $want; do
+                if ! _line_has_word "$line" "$comp"; then
+                    line="${line} ${comp}"
+                    changed=1
+                fi
+            done
+        fi
+        printf '%s\n' "$line" >> "$tmpf"
+    done < "$file"
+    local rc=0
+    if (( changed )); then
+        local sudo_cmd=""
+        [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+        if $sudo_cmd cp -p "$file" "$file.bak" && $sudo_cmd tee "$file" < "$tmpf" >/dev/null; then
+            log "apt components updated in $file: $want"
+        else
+            warn "could not write $file"
+            rc=1
+        fi
+    fi
+    rm -f "$tmpf"
+    return "$rc"
+}
+
+_ensure_nvidia_apt_components() {
+    _ensure_components_in_deb822 "${TAOS_SOURCES_DEB822:-/etc/apt/sources.list.d/debian.sources}" || return 1
+    _ensure_components_in_sources_list "${TAOS_SOURCES_LIST:-/etc/apt/sources.list}" || return 1
+}
+
+# Prints enabled, disabled or unknown. mokutil answers first when it is
+# installed; otherwise the SecureBoot EFI variable decides (4 attribute bytes,
+# then the value byte). No EFI folder means a legacy BIOS boot: no Secure Boot.
+# TAOS_EFI_DIR is a test seam for /sys/firmware/efi.
+_secure_boot_state() {
+    local sb efi var byte
+    if command -v mokutil >/dev/null 2>&1; then
+        sb="$(mokutil --sb-state 2>/dev/null || true)"
+        if [[ "$sb" == *"SecureBoot enabled"* ]]; then echo enabled; return 0; fi
+        if [[ "$sb" == *"SecureBoot disabled"* || "$sb" == *"doesn't support Secure Boot"* ]]; then
+            echo disabled; return 0
+        fi
+    fi
+    efi="${TAOS_EFI_DIR:-/sys/firmware/efi}"
+    if [[ ! -d "$efi" ]]; then echo disabled; return 0; fi
+    var="$efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    byte="$(od -An -tu1 -j4 -N1 "$var" 2>/dev/null | tr -d '[:space:]')"
+    case "$byte" in
+        1) echo enabled ;;
+        0) echo disabled ;;
+        *) echo unknown ;;
+    esac
+}
+
+# Install the NVIDIA proprietary driver on Debian (tsk-l2zvka). Called from
+# the NVIDIA branch of detect_and_advise_accelerators when a card is on the
+# bus but the module is not loaded. Returns 0 in every outcome (the worker
+# still installs on CPU); sets TAOS_NVIDIA_DRIVER_INSTALLED=1 and
+# TAOS_NVIDIA_REBOOT_PENDING=1 when the driver went in and a reboot is
+# allowed (the reboot itself runs at the very end of the install, after the
+# service unit is in place).
+install_nvidia_driver_debian() {
+    TAOS_NVIDIA_DRIVER_INSTALLED=0
+    TAOS_NVIDIA_REBOOT_PENDING=0
+
+    if ! _os_release_is_debian; then
+        # Other distros keep today's printed advice (this function is the
+        # Debian installer; the advice path is the old behaviour).
+        _advise_nvidia_driver_unloaded
+        return 0
+    fi
+
+    # 1. Secure Boot: the driver needs a signed module. Refuse, keep the
+    #    printed advice. An EFI machine whose state cannot be read is
+    #    refused too: nothing on the host changes on a guess.
+    local sb
+    sb="$(_secure_boot_state)"
+    if [[ "$sb" != "disabled" ]]; then
+        if [[ "$sb" == "enabled" ]]; then
+            warn "Secure Boot is enabled: the NVIDIA driver needs a signed kernel module"
+        else
+            warn "could not read the Secure Boot state (no mokutil answer, no readable EFI variable): not installing the NVIDIA driver"
+        fi
+        warn "  enroll a MOK / sign the module first, then re-run this installer"
+        warn "  advice (as today): sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+        return 0
+    fi
+
+    # 1. Licence first: proprietary driver, never bundled, fetched on first use.
+    #    Interactive: show the URL and ask y/N. Non-interactive: proceed only
+    #    with TAOS_ACCEPT_NVIDIA_LICENCE=1.
+    local accept="${TAOS_ACCEPT_NVIDIA_LICENCE:-}"
+    if [[ "$accept" != "1" && "$accept" != "true" ]]; then
+        if [[ -t 0 ]]; then
+            log "The NVIDIA driver is proprietary. Licence: https://www.nvidia.com/en-us/drivers/nvidia-license/"
+            printf 'Accept the NVIDIA driver licence and install it? [y/N] ' >&2
+            local answer=""
+            read -r answer || answer=""
+            if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
+                warn "licence not accepted: skipping the NVIDIA driver install"
+                warn "  advice: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+                return 0
+            fi
+        else
+            warn "TAOS_ACCEPT_NVIDIA_LICENCE is not set: skipping the NVIDIA driver install"
+            warn "  the driver is proprietary: https://www.nvidia.com/en-us/drivers/nvidia-license/"
+            warn "  advice: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+            return 0
+        fi
+    fi
+
+    # 2. Apt components (non-free holds the driver), then a fresh package
+    #    list, then the candidate version for the licence record. Nothing on
+    #    the host changes before the licence is accepted.
+    if ! _ensure_nvidia_apt_components; then
+        warn "could not enable the non-free apt components; skipping the NVIDIA driver install"
+        _advise_nvidia_driver_unloaded
+        return 0
+    fi
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    # apt-get update before reading the candidate: on a fresh host apt-cache
+    # reports (none) until the non-free lists are fetched. On failure: warn
+    # and return 0 (the worker still installs on CPU).
+    local out
+    if ! out="$($sudo_cmd apt-get update -qq 2>&1)"; then
+        warn "apt-get update failed; skipping the NVIDIA driver install"
+        warn "$(printf '%s\n' "$out" | tail -n 5)"
+        return 0
+    fi
+    local candidate=""
+    if command -v apt-cache >/dev/null 2>&1; then
+        candidate="$(apt-cache policy nvidia-driver 2>/dev/null \
+            | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | head -n 1)"
+    fi
+    [[ "$candidate" == "(none)" ]] && candidate=""
+
+    # Record the acceptance (who, licence + version, when). TAOS_LICENCE_-
+    # ACCEPTED_BY names an owner who accepted on another channel. The record
+    # must exist before the driver goes in: no record, no install. The name is
+    # reduced to plain characters so it cannot break the JSON line.
+    local who="${TAOS_LICENCE_ACCEPTED_BY:-${SUDO_USER:-${USER:-$(id -un 2>/dev/null || echo unknown)}}}"
+    who="$(printf '%s' "$who" | tr -cd 'A-Za-z0-9._@ -')"
+    local via_field=""
+    [[ -n "${TAOS_LICENCE_ACCEPTED_BY:-}" ]] && via_field=',"via":"owner-order"'
+    local ts host
+    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    host="$(hostname -s 2>/dev/null || echo unknown)"
+    local logdir
+    logdir="$(dirname "$TAOS_LICENCE_LOG")"
+    if $sudo_cmd mkdir -p "$logdir" 2>/dev/null && \
+       printf '{"ts":"%s","who":"%s","licence":"nvidia-proprietary","version":"%s","host":"%s"%s}\n' \
+           "$ts" "$who" "${candidate:-unknown}" "$host" "$via_field" \
+           | $sudo_cmd tee -a "$TAOS_LICENCE_LOG" >/dev/null 2>&1; then
+        log "licence acceptance recorded: $who accepted nvidia-proprietary ${candidate:-unknown} -> $TAOS_LICENCE_LOG"
+    else
+        warn "could not write the licence record to $TAOS_LICENCE_LOG: skipping the NVIDIA driver install"
+        warn "  advice: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+        return 0
+    fi
+
+    local pkgs="nvidia-driver firmware-misc-nonfree"
+    local krel
+    krel="$(uname -r 2>/dev/null || true)"
+    [[ -n "$krel" ]] && pkgs="linux-headers-$krel $pkgs"
+    if ! out="$($sudo_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $pkgs 2>&1)"; then
+        warn "apt-get install of the NVIDIA driver failed; the worker will run on CPU"
+        warn "$(printf '%s\n' "$out" | tail -n 8)"
+        return 0
+    fi
+
+    TAOS_NVIDIA_DRIVER_INSTALLED=1
+    log "NVIDIA driver installed: a reboot is needed to load it"
+
+    # 5. Reboot only when allowed: TAOS_ALLOW_REBOOT=1, or an interactive
+    #    y/N yes. The actual reboot runs at the very end of the install (the
+    #    service unit must be in place first), via reboot_for_nvidia_if_pending.
+    if [[ "${TAOS_ALLOW_REBOOT:-}" == "1" || "${TAOS_ALLOW_REBOOT:-}" == "true" ]]; then
+        TAOS_NVIDIA_REBOOT_PENDING=1
+        log "the machine reboots at the end of this install to load the NVIDIA driver (TAOS_ALLOW_REBOOT=1)"
+    elif [[ -t 0 ]]; then
+        printf 'Reboot now to load the NVIDIA driver? [y/N] ' >&2
+        local answer=""
+        read -r answer || answer=""
+        if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
+            TAOS_NVIDIA_REBOOT_PENDING=1
+            log "the machine reboots at the end of this install to load the NVIDIA driver"
+        else
+            warn "reboot this machine to load the driver; nothing else to do"
+        fi
+    else
+        warn "reboot this machine to load the driver; nothing else to do"
+    fi
+    return 0
+}
+
+# Today's printed advice for an NVIDIA card on the bus with the module
+# unloaded, by distro. Kept byte-identical to the pre-tsk-l2zvka advice and
+# extracted so the non-Debian path (and the Debian skip paths) stay testable
+# without running the whole detector on a host that may have a driver loaded.
+_advise_nvidia_driver_unloaded() {
+    if command -v apt-get >/dev/null 2>&1; then
+        warn "  Debian / Ubuntu: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+    elif command -v dnf >/dev/null 2>&1; then
+        warn "  Fedora: enable RPM Fusion, then sudo dnf install akmod-nvidia xorg-x11-drv-nvidia-cuda && sudo reboot"
+    elif command -v pacman >/dev/null 2>&1; then
+        warn "  Arch: sudo pacman -S nvidia nvidia-utils && sudo reboot"
+    else
+        warn "  see your distro's NVIDIA driver documentation"
+    fi
+}
+
+# Run at the very end of the install (after the service unit is in place):
+# actually reboot when a driver install left a reboot pending. The worker
+# service is enabled and restarts at boot, so its heartbeat re-probes the GPU
+# after the reboot; no resume unit is needed. Never run a script from a home
+# folder as root at boot.
+reboot_for_nvidia_if_pending() {
+    if [[ "${TAOS_NVIDIA_DRIVER_INSTALLED:-0}" == "1" && "${TAOS_NVIDIA_REBOOT_PENDING:-0}" == "1" ]]; then
+        local sudo_cmd=""
+        [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+        log "rebooting now to load the NVIDIA driver"
+        $sudo_cmd systemctl reboot || warn "could not trigger the reboot; run: sudo systemctl reboot"
+    fi
+}
 
 detect_and_advise_accelerators() {
     [[ "$os_name" != "Linux" ]] && return 0  # macOS detection lives elsewhere
@@ -1112,14 +1696,13 @@ detect_and_advise_accelerators() {
         elif (( nv_on_bus )); then
             warn "NVIDIA GPU detected on the PCIe bus but the kernel module is not loaded"
             warn "  the worker will not be able to use it until the driver is installed"
-            if command -v apt-get >/dev/null 2>&1; then
-                warn "  Debian / Ubuntu: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
-            elif command -v dnf >/dev/null 2>&1; then
-                warn "  Fedora: enable RPM Fusion, then sudo dnf install akmod-nvidia xorg-x11-drv-nvidia-cuda && sudo reboot"
-            elif command -v pacman >/dev/null 2>&1; then
-                warn "  Arch: sudo pacman -S nvidia nvidia-utils && sudo reboot"
+            # tsk-l2zvka (owner's rule): on Debian the installer installs the
+            # driver itself (licence recorded, Secure Boot refused, reboot only
+            # when allowed). Other distros keep the printed advice.
+            if [[ "$os_name" == "Linux" ]] && _os_release_is_debian && command -v apt-get >/dev/null 2>&1; then
+                install_nvidia_driver_debian || true
             else
-                warn "  see your distro's NVIDIA driver documentation"
+                _advise_nvidia_driver_unloaded
             fi
         fi
     fi
@@ -1317,6 +1900,10 @@ fi
 # this worker only does image gen via the NPU).
 
 install_taos_ollama() {
+    if [[ "$WORKER_MODE" == "in-place" ]]; then
+        log "in-place mode: skipping bundled Ollama install"
+        return 0
+    fi
     if [[ "${TAOS_NO_OLLAMA:-}" == "1" || "${TAOS_NO_OLLAMA:-}" == "true" ]]; then
         log "TAOS_NO_OLLAMA=1 — skipping bundled Ollama install"
         return 0
@@ -1461,6 +2048,81 @@ EOF
     fi
 }
 
+# --- in-place worker (TAOS_WORKER_MODE=in-place) ---------------------------
+
+# The taos system user: no password, no login shell, no group grants. It owns
+# the install and state dirs; its only root action is the one deploy helper.
+ensure_taos_user() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    if getent passwd taos >/dev/null 2>&1; then
+        log "user taos already exists"
+    else
+        $sudo_cmd useradd --system --home-dir /var/lib/taos-cluster-worker \
+            --shell /usr/sbin/nologin taos
+        log "created system user taos (no password, no login shell)"
+    fi
+    $sudo_cmd mkdir -p "$WORKER_STATE_DIR"
+    # Round 2 item 2: chown ONLY the state dir itself, never its dirname (a
+    # /opt/<x>/<y> state dir would chown /opt/<x>, and a dirname of /opt would
+    # chown /opt). The worker root itself stays root-owned too (see
+    # check_state_dir_on_disk).
+    # Re-checked here (the parent is root-owned by now, so taos cannot swap
+    # the entry between this test and the chown/chmod below).
+    [[ -L "$WORKER_STATE_DIR" ]] && die "state dir $WORKER_STATE_DIR is a symlink; refusing"
+    $sudo_cmd chown -R taos "$WORKER_STATE_DIR"
+    # The state dir holds the worker signing key: private to taos (root made
+    # it with the default umask, 0755). Its parent stays root-owned.
+    $sudo_cmd chmod 700 "$WORKER_STATE_DIR"
+    $sudo_cmd chown -R taos "$INSTALL_DIR"
+}
+
+validate_incus_port() {
+    local port="${TAOS_INCUS_PORT:-}"
+    [[ -z "$port" ]] && return 0
+    # Plain decimal only: bash arithmetic reads a leading 0 as octal, so 077777
+    # would pass here as 32767 while the worker parses it as 77777.
+    if ! [[ "$port" =~ ^[1-9][0-9]{4}$ ]] || (( 10#$port < 30000 || 10#$port > 32767 )); then
+        die "TAOS_INCUS_PORT=$port is outside the taOS safe port range 30000-32767"
+    fi
+}
+
+# Append the port to the machine registry unless it is already listed.
+record_incus_port() {
+    local port="${TAOS_INCUS_PORT:-}"
+    [[ -z "$port" ]] && return 0
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    if [[ -f "$PORTS_TSV" ]] && awk -F'\t' -v p="$port" '$1 == p {f=1} END {exit !f}' "$PORTS_TSV"; then
+        log "port $port already listed in $PORTS_TSV"
+        return 0
+    fi
+    $sudo_cmd mkdir -p "$(dirname "$PORTS_TSV")"
+    printf '%s\ttaos-incus\tworker incus listener\n' "$port" | $sudo_cmd tee -a "$PORTS_TSV" > /dev/null
+    log "recorded port $port in $PORTS_TSV"
+}
+
+# Foreground pairing as taos so the PIN prints on this terminal.
+pair_in_place() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    [[ -n "$CONTROLLER_URL" ]] || die "in-place mode needs the controller URL: install-worker.sh http://<controller-ip>:6969"
+    log "pairing with $CONTROLLER_URL as taos (enter the PIN in taOS > Cluster > Add worker)"
+    # PYTHONUNBUFFERED so the PIN is not lost in Python's stdio buffer when
+    # this run has no tty (output to a file / pipe / ssh without a tty); the
+    # pairing step otherwise blocks waiting for the admin to type the PIN.
+    # Round 2 item 7: run_manual_pairing raises TimeoutError after 600 s with a
+    # message that names the wrong user and state dir. Catch the failed
+    # foreground pairing here, tell the user to re-run the installer (which
+    # re-derives the right user + state dir and mints a fresh PIN), and exit
+    # non-zero so nothing is left half-started.
+    if ! $sudo_cmd runuser -u taos -- env TAOS_WORKER_STATE_DIR="$WORKER_STATE_DIR" PYTHONUNBUFFERED=1 \
+        "$INSTALL_DIR/.venv/bin/python" -m tinyagentos.worker "$CONTROLLER_URL" \
+        --name "$WORKER_NAME" --pair-only; then
+        die "pairing with $CONTROLLER_URL did not complete; re-run install-worker.sh with the same settings to get a new PIN"
+    fi
+}
+
 # --- clone / update the repo ---------------------------------------------
 # Must happen BEFORE install_taos_ollama so git clone gets an empty
 # directory to work with. install_taos_ollama then drops its bundled
@@ -1476,7 +2138,14 @@ setup_python_venv
 
 # --- first-boot benchmark -----------------------------------------------
 
-if [[ -z "${TAOS_SKIP_BENCHMARK:-}" ]]; then
+# The benchmark runner does NOT register the worker: it POSTs an unsigned
+# report to /api/workers/{id}/benchmark/results using the worker name /
+# hostname as the id (tinyagentos/benchmark/runner.py). In-place pairing
+# registers the worker properly, so the first-boot benchmark is skipped there
+# and runs later from the Cluster app instead.
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    log "benchmark runs after pairing from the Cluster app"
+elif [[ -z "${TAOS_SKIP_BENCHMARK:-}" ]]; then
     log "running initial worker benchmark (first-join only — subsequent runs are manual)"
     ./.venv/bin/python -m tinyagentos.benchmark.runner \
         --report-to "$CONTROLLER_URL" \
@@ -1485,12 +2154,22 @@ if [[ -z "${TAOS_SKIP_BENCHMARK:-}" ]]; then
     || warn "benchmark runner not available yet — skipping (worker will run without baseline scores)"
 fi
 
-# --- incus enrollment (after worker registration) ------------------------
-# The controller's /incus-enroll endpoint returns 404 for unknown workers.
-# The benchmark runner above registers the worker, so enrollment must come
-# after it completes.
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    # The state-dir / install-dir guards ran at the top of the script, before
+    # anything touched disk (round 2 item 1); here we only create the taos user
+    # and hand it the dirs.
+    ensure_taos_user
+fi
 
-if [[ "${TAOS_SKIP_INCUS:-}" == "1" || "${TAOS_SKIP_INCUS:-}" == "true" ]]; then
+# --- incus enrollment (after worker registration) ------------------------
+# The controller's /incus-enroll endpoint returns 404 for unknown workers, so
+# enrollment must come after the worker is registered. In lxc mode the pairing
+# step (pair_worker, inside install_and_enroll_incus) registers it; in in-place
+# mode pairing registers it and enrollment is skipped entirely below.
+
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    log "in-place mode: incus install and enrollment skipped"
+elif [[ "${TAOS_SKIP_INCUS:-}" == "1" || "${TAOS_SKIP_INCUS:-}" == "true" ]]; then
     log "TAOS_SKIP_INCUS=1 — skipping incus install and enrollment"
 else
     if [[ "$os_name" == "Linux" ]]; then
@@ -1527,7 +2206,7 @@ install_deploy_helper() {
     if [[ "$(id -u)" != "0" ]]; then sudo_cmd="sudo"; fi
 
     local helper_src="$INSTALL_DIR/scripts/taos-deploy-helper.sh"
-    local helper_dst="/usr/local/bin/taos-deploy-helper"
+    local helper_dst="$HELPER_DST"
 
     if [[ -f "$helper_src" ]]; then
         $sudo_cmd cp "$helper_src" "$helper_dst"
@@ -1541,19 +2220,77 @@ install_deploy_helper() {
     # Sudoers drop-in: let the worker user run the deploy helper without a
     # password. Only this one script is allowed — the worker cannot execute
     # arbitrary commands as root.
-    local sudoers="/etc/sudoers.d/taos-worker"
+    local sudoers="$SUDOERS_FILE"
     $sudo_cmd tee "$sudoers" > /dev/null <<SUDOERS
 # TinyAgentOS worker — passwordless backend deployment
 # Allows the controller to install/update backends on this worker
 # without SSH or interactive password prompts.
-$USER ALL=(ALL) NOPASSWD: $helper_dst
+$WORKER_USER ALL=(ALL) NOPASSWD: $helper_dst
 SUDOERS
     $sudo_cmd chmod 440 "$sudoers"
-    log "sudoers drop-in installed at $sudoers — $USER can run $helper_dst without password"
+    log "sudoers drop-in installed at $sudoers - $WORKER_USER can run $helper_dst without password"
+}
+
+install_linux_systemd_in_place() {
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    validate_incus_port
+
+    local flags="--headless --join-in-place"
+    if [[ "${TAOS_INCUS_ENROLL:-}" != "1" ]]; then
+        flags="$flags --no-incus-enroll"
+    fi
+    if [[ -n "${TAOS_INCUS_PORT:-}" ]]; then
+        flags="$flags --incus-port $TAOS_INCUS_PORT"
+    fi
+
+    # No deploy helper / sudoers drop-in in in-place mode (Jay ruling, fix
+    # round): the narrow helper allow-list (tsk-yqnv6q) is not built yet, so
+    # remote engine installs do not arrive. Do NOT write /etc/sudoers.d here.
+    log "remote engine installs arrive with the helper allow-list (not installed in-place yet)"
+
+    $sudo_cmd tee "$WORKER_UNIT_PATH" > /dev/null <<UNIT
+[Unit]
+Description=TinyAgentOS Worker (join-in-place)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=taos
+UMask=0077
+WorkingDirectory=$INSTALL_DIR
+ExecStart=$INSTALL_DIR/.venv/bin/python -m tinyagentos.worker $CONTROLLER_URL --name $WORKER_NAME $flags
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+Environment=TAOS_WORKER_STATE_DIR=$WORKER_STATE_DIR
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    log "installed $WORKER_UNIT_PATH (runs as taos)"
+    record_incus_port
+    $sudo_cmd systemctl daemon-reload
+    $sudo_cmd systemctl enable --now tinyagentos-worker
+    # Re-run (fix round item 6, round 2): restart ONLY when in_place_host_setup
+    # actually stopped the unit (IN_PLACE_UNIT_STOPPED). A fresh install has no
+    # prior stop, and `is-enabled` is true straight after `enable --now`, so the
+    # old is-enabled check restarted fresh installs too. No `|| true`: if the
+    # unit is not active after the restart, fail loudly.
+    if [[ "${IN_PLACE_UNIT_STOPPED:-0}" == "1" ]]; then
+        $sudo_cmd systemctl restart tinyagentos-worker
+    fi
+    if ! $sudo_cmd systemctl is-active --quiet tinyagentos-worker 2>/dev/null; then
+        die "tinyagentos-worker is not active after install; check: journalctl -u tinyagentos-worker -n 50"
+    fi
+    log "worker running as system service (join-in-place)"
+    IN_PLACE_DONE=1
+    log "logs:  journalctl -u tinyagentos-worker -f"
 }
 
 install_linux_systemd_system() {
-    local unit="/etc/systemd/system/tinyagentos-worker.service"
+    local unit="$WORKER_UNIT_PATH"
     local sudo_cmd=""
     if [[ "$(id -u)" != "0" ]]; then
         sudo_cmd="sudo"
@@ -1646,7 +2383,9 @@ EOF
 }
 
 install_linux_systemd() {
-    if have_root_or_sudo; then
+    if [[ "$WORKER_MODE" == "in-place" ]]; then
+        install_linux_systemd_in_place
+    elif have_root_or_sudo; then
         install_linux_systemd_system
     else
         install_linux_systemd_user
@@ -1711,6 +2450,10 @@ if [[ "$os_name" == "Darwin" && "$SERVICE_MODE" != "skip" ]]; then
     pair_worker
 fi
 
+if [[ "${WORKER_MODE:-lxc}" == "in-place" && "$SERVICE_MODE" != "skip" ]]; then
+    pair_in_place
+fi
+
 if [[ "$SERVICE_MODE" == "skip" ]]; then
     log "TAOS_SERVICE=skip — not installing a service unit"
     log "run manually: cd $INSTALL_DIR && ./.venv/bin/python -m tinyagentos.worker $CONTROLLER_URL --name $WORKER_NAME"
@@ -1739,3 +2482,9 @@ case "$os_name" in
         fi
         ;;
 esac
+
+# tsk-l2zvka: the service unit is in place now, so a pending NVIDIA-driver
+# reboot (TAOS_ALLOW_REBOOT=1 or an interactive yes) is safe to run last. The
+# worker service is enabled and restarts at boot, so its heartbeat re-probes
+# the GPU; no resume unit is needed.
+reboot_for_nvidia_if_pending

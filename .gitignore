@@ -116,6 +116,9 @@ desktop/node_modules
 /package-lock.json
 /vitest.config.ts
 /vitest.config.js
+# JSON reporter output from a vitest run at the repo root. The gate runs
+# vitest from desktop/, where @testing-library/react is installed.
+/.vitest/
 # Local-only operational playbook (contains LAN IP + ops detail; agents read it from the working tree)
 docs/AGENT_HANDOFF.md
 docs/audit/

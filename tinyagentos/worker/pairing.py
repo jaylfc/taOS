@@ -18,6 +18,8 @@ import sys
 import time
 from pathlib import Path
 
+from tinyagentos.atomic_io import atomic_write_bytes
+
 # Unambiguous alphabet: strips 0/O/1/I/l to reduce transcription errors.
 _ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz"
 
@@ -52,19 +54,25 @@ def load_signing_key(state_dir: Path) -> bytes | None:
     """Return the persisted signing key, or None if absent."""
     p = key_path(state_dir)
     try:
-        return p.read_bytes()
+        key = p.read_bytes()
     except FileNotFoundError:
         return None
+    # An empty file is what a failed earlier write leaves: treat it as no key,
+    # so the worker pairs again instead of being stuck.
+    return key or None
 
 
 def save_signing_key(state_dir: Path, key: bytes) -> None:
     """Persist the signing key with restricted permissions (0600 on POSIX)."""
     state_dir.mkdir(parents=True, exist_ok=True)
     p = key_path(state_dir)
-    p.write_bytes(key)
-    if sys.platform != "win32":
-        p.chmod(0o600)
-
+    if sys.platform == "win32":
+        p.write_bytes(key)
+        return
+    # Written whole and durably to a temp file created 0600, then renamed over
+    # the key: never readable by other accounts, and never a short or empty
+    # key left behind by a failed write.
+    atomic_write_bytes(p, key, mode=0o600)
 
 def generate_pairing_code() -> str:
     """Return an 8-character code using an unambiguous alphabet."""
@@ -248,7 +256,7 @@ async def run_pairing(
             continue
         if resp.status_code == 200:
             key = bytes.fromhex(resp.json()["signing_key"])
-            save_signing_key(state_dir, key)
+            await asyncio.to_thread(save_signing_key, state_dir, key)
             await pin_controller_after_pairing(client, controller_url, state_dir)
             return key
         # 404 or any other error
@@ -305,7 +313,7 @@ async def run_manual_pairing(
             continue
         if resp.status_code == 200:
             key = bytes.fromhex(resp.json()["signing_key"])
-            save_signing_key(state_dir, key)
+            await asyncio.to_thread(save_signing_key, state_dir, key)
             await pin_controller_after_pairing(client, controller_url, state_dir)
             return key
         raise RuntimeError(
@@ -323,6 +331,19 @@ def _print_manual_instructions(url: str, code: str, print_fn) -> None:
     print_fn("  Enter both, then this worker joins automatically.")
     print_fn("=" * 56)
     print_fn("")
+    # Flush so the PIN reaches the terminal (or a redirected file / pipe) BEFORE
+    # the poll loop blocks waiting for the admin. Without this, a non-tty run
+    # (file / pipe / ssh without a tty) keeps the PIN in Python's stdio buffer
+    # and the admin never sees it (fix round item F3).
+    try:
+        if hasattr(print_fn, "flush"):
+            print_fn.flush()
+        else:
+            import sys
+
+            sys.stdout.flush()
+    except Exception:  # noqa: BLE001 -- a flush failure must not break pairing
+        pass
 
 
 async def _announce(

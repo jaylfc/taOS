@@ -18,15 +18,13 @@ from .backend import ContainerInfo, _parse_memory, detect_runtime, get_backend, 
 from .docker import DockerBackend
 from .lxc import LXCBackend
 from .native import NativeBackend as NativeBackend
+from .remote_instances import remote_list_instances
 
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
 # Backward-compatible module-level _run so existing tests that patch
 # ``tinyagentos.containers._run`` continue to work.
-# ---------------------------------------------------------------------------
-
 async def _run(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
     """Run a command and return (returncode, output)."""
     proc = await asyncio.create_subprocess_exec(
@@ -1037,6 +1035,7 @@ __all__ = [
     "remote_add",
     "remote_generate_token",
     "remote_list",
+    "remote_list_instances",
     "remote_remove",
     "migrate_container",
     "get_container_ip",
