@@ -131,6 +131,19 @@ views, built in `heartbeat_gpu.py`:
   card's own free memory. A card whose memory cannot be read is sent with
   `measured: false` and null figures, never as 0.
 
+### Disk inventory in the heartbeat
+
+Every heartbeat also carries `hardware.disks`, a read-only inventory of the
+machine's drives built by `worker/disk_inventory.py` from a single
+`lsblk -J -b` call (refreshed at most every 60 s). Each entry has `id` (a
+sha256 of the disk's serial, or of its name when there is no serial, first 12
+hex characters), `model`, `size_bytes`, `rotational`, `transport`, and
+`partitions` (each with `fstype`, `mountpoints`, `avail_bytes`, `use_pct`).
+The raw serial and device name are never sent, so the inventory cannot leak
+drive identities; older controllers ignore the unknown `disks` key, so
+registration keeps working against them. The controller rejects a `disks`
+list over 64 entries or with malformed rows (400).
+
 ### NVIDIA driver install (Debian)
 
 When `scripts/install-worker.sh` detects an NVIDIA card on the PCIe bus with

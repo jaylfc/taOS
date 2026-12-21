@@ -108,3 +108,64 @@ async def test_worker_register_accepts_lxc_capacity_fields(client, app, pair_and
     assert me["storage_used_bytes"] == 12_345_678
     assert me["bytes_deduped_total"] == 0
     assert me["worker_lxc_image_version"] == "ubuntu/24.04/amd64"
+
+
+# --- disk inventory (tsk-bguwkt) ------------------------------------------
+
+_GOOD_DISK = {
+    "id": "abc123def456",
+    "model": "Samsung SSD 860",
+    "size_bytes": 512_110_190_592,
+    "rotational": False,
+    "transport": "sata",
+    "partitions": [
+        {"fstype": "ext4", "mountpoints": ["/"], "avail_bytes": 240_000_000_000, "use_pct": "53%"}
+    ],
+}
+
+
+def _reg_payload(name: str, hardware: dict) -> dict:
+    return {
+        "name": name,
+        "url": "http://192.168.1.60:6971",
+        "host_lan_ip": "192.168.1.60",
+        "hardware": hardware,
+    }
+
+
+@pytest.mark.asyncio
+async def test_register_with_disks_round_trips_into_workers(
+    client, app, pair_and_register_worker
+):
+    hw = {"ram_mb": 8192, "disks": [_GOOD_DISK]}
+    resp = await pair_and_register_worker(client, app, _reg_payload("disk-worker", hw))
+    assert resp.status_code == 200
+    workers = (await client.get("/api/cluster/workers")).json()
+    me = next(w for w in workers if w["name"] == "disk-worker")
+    assert me["hardware"]["disks"] == [_GOOD_DISK]
+
+
+@pytest.mark.asyncio
+async def test_register_rejects_too_many_disks(client, app, pair_and_register_worker):
+    hw = {"ram_mb": 8192, "disks": [_GOOD_DISK] * 65}
+    resp = await pair_and_register_worker(client, app, _reg_payload("disk-flood", hw))
+    assert resp.status_code == 400
+    assert "disks" in resp.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_register_rejects_non_list_disks(client, app, pair_and_register_worker):
+    hw = {"ram_mb": 8192, "disks": "not-a-list"}
+    resp = await pair_and_register_worker(client, app, _reg_payload("disk-bad", hw))
+    assert resp.status_code == 400
+    assert "disks" in resp.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_register_without_disks_still_works(client, app, pair_and_register_worker):
+    hw = {"ram_mb": 8192}
+    resp = await pair_and_register_worker(client, app, _reg_payload("disk-none", hw))
+    assert resp.status_code == 200
+    workers = (await client.get("/api/cluster/workers")).json()
+    me = next(w for w in workers if w["name"] == "disk-none")
+    assert "disks" not in me["hardware"]

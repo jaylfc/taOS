@@ -1,0 +1,2 @@
+### Added
+- Worker heartbeat and registration now carry `hardware.disks`, a read-only inventory of every physical drive (id, model, size_bytes, rotational, transport, partitions) built from a single `lsblk -J -b` call and refreshed at most every 60 s. The raw serial and device name are never sent (the id is a hash), so the Cluster app can show a machine's drives without leaking drive identities. The controller validates the list (max 64 entries, sane types) and older controllers ignore the new key, so registration keeps working against them.

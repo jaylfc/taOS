@@ -112,6 +112,33 @@ def _is_repair_rejection(resp) -> bool:
 UPDATE_TRIGGER_MAX_ATTEMPTS = 3
 
 
+# Disk inventory refresh interval (tsk-bguwkt). The heartbeat runs every 5 s;
+# lsblk is a host syscall, so the list is refreshed at most every 60 s.
+_DISK_REFRESH_INTERVAL_S = 60
+# Module-level cache: (monotonic deadline, list). None until first probe.
+_disks_cache: tuple[float, list] | None = None
+
+
+def _cached_disk_inventory() -> list:
+    """The disk list, refreshed at most every ``_DISK_REFRESH_INTERVAL_S``.
+
+    Never raises: an inventory failure degrades to the previous (or empty) list
+    so a stuck lsblk cannot break registration or the heartbeat.
+    """
+    global _disks_cache
+    now = time.monotonic()
+    if _disks_cache is not None and now < _disks_cache[0]:
+        return _disks_cache[1]
+    try:
+        from tinyagentos.worker.disk_inventory import disk_inventory
+
+        disks = disk_inventory()
+    except Exception:  # noqa: BLE001
+        disks = _disks_cache[1] if _disks_cache is not None else []
+    _disks_cache = (now + _DISK_REFRESH_INTERVAL_S, disks)
+    return disks
+
+
 def _gpu_type(hardware: dict) -> str | None:
     """Return ``hardware.gpu.type`` from a serialised HardwareProfile.
 
@@ -996,6 +1023,9 @@ class WorkerAgent:
 
         hw = detect_hardware()
         hw_dict = asdict(hw)
+        # Disk inventory rides inside the hardware dict (tsk-bguwkt); an older
+        # controller ignores the unknown key, so registration still works.
+        hw_dict["disks"] = _cached_disk_inventory()
         platform_name = platform.system().lower()
         backends = await self.detect_backends()
         caps = sorted(set(self.detect_capabilities(backends)) | set(self.extra_capabilities))
@@ -1191,6 +1221,9 @@ class WorkerAgent:
             backends = await self.detect_backends()
             caps = sorted(set(self.detect_capabilities(backends)) | set(self.extra_capabilities))
             live_hardware = asdict(detect_hardware())
+            # Disk inventory refreshes at most every 60 s (tsk-bguwkt); it rides
+            # inside the hardware dict so an older controller ignores it.
+            live_hardware["disks"] = _cached_disk_inventory()
             kv_quant = self.detect_kv_quant_support(backends)
             resources = _collect_resources(
                 backends, live_hardware, platform.system().lower()
