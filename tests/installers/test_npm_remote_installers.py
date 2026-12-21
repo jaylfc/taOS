@@ -97,6 +97,9 @@ async def test_npm_pins_latest_and_confines_the_prefix(tmp_path):
     assert Path(env["npm_config_prefix"]).is_relative_to(apps)
     assert Path(env["npm_config_cache"]).is_relative_to(apps)
     assert env["npm_config_ignore_scripts"] == "true"
+    # The registry is pinned so a hostile or misconfigured npmrc cannot
+    # redirect dependency fetches (CodeRabbit PR #4878).
+    assert env["npm_config_registry"] == "https://registry.npmjs.org/"
     pin = json.loads((app_dir / "taos-npm-pin.json").read_text())
     assert pin["version"] == "1.2.3"
     assert pin["integrity"] == _INTEGRITY

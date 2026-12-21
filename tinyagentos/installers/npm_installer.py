@@ -357,6 +357,10 @@ def _npm_env(app_dir: Path) -> dict[str, str]:
         "npm_config_fund": "false",
         "npm_config_audit": "false",
         "npm_config_prefix": str(app_dir),
+        # Pin the registry so a hostile or misconfigured npmrc cannot redirect
+        # dependency fetches (CodeRabbit PR #4878). The installer itself always
+        # fetches from the official registry; this also covers transitive deps.
+        "npm_config_registry": "https://registry.npmjs.org/",
         "LANG": os.environ.get("LANG", "C.UTF-8"),
     }
     for key in ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE"):
