@@ -8,14 +8,40 @@ intercepts it in tests. Only read commands are ever issued.
 """
 from __future__ import annotations
 
+import asyncio
+import json
+
 
 class RemoteInstancesError(RuntimeError):
-    """The incus CLI failed or returned unparseable output (tsk-kealrh 13120).
+    """The incus CLI failed, timed out, or returned unparseable output
+    (tsk-kealrh 13120, hardened 13175).
 
     A failure must NOT look like "no instances": the route turns this into a
     502 with the error string, so a broken ``incus list`` is never reported as
-    an empty (but successful) listing.
+    an empty (but successful) listing. ``containers._run`` re-raises
+    ``asyncio.TimeoutError`` after killing the child, so both ``_run`` call
+    sites convert it here; a timeout must also surface as 502, not a 500.
     """
+
+
+async def _run_readonly(cmd: list[str]) -> tuple[int, str]:
+    """Run a read-only incus command, converting a timeout to a 502 error.
+
+    ``containers._run`` re-raises ``asyncio.TimeoutError`` after killing the
+    child (it only kills orphans; it does not turn the timeout into a value).
+    13175 item 2: a timeout must surface as 502 like any other incus failure,
+    not escape the handler as a 500. ``CancelledError`` is left alone: that is
+    a cooperative shutdown, not a failure of the incus call. Both ``_run`` call
+    sites go through here so the conversion is defined once.
+    """
+    from tinyagentos import containers
+
+    try:
+        return await containers._run(cmd)
+    except asyncio.TimeoutError as exc:
+        raise RemoteInstancesError(
+            f"{cmd[0]} {' '.join(cmd[1:3])} timed out"
+        ) from exc
 
 
 async def _incus_remote_list() -> list[str]:
@@ -27,9 +53,7 @@ async def _incus_remote_list() -> list[str]:
     ``containers._run`` directly so the exit code is seen: a failure raises
     ``RemoteInstancesError`` (-> 502), never the "no remote" 409.
     """
-    from tinyagentos import containers
-
-    code, output = await containers._run(["incus", "remote", "list", "--format=csv"])
+    code, output = await _run_readonly(["incus", "remote", "list", "--format=csv"])
     if code != 0:
         raise RemoteInstancesError(f"incus remote list failed: {output[:200]}")
     names: list[str] = []
@@ -59,11 +83,7 @@ async def remote_list_instances(remote: str) -> list[dict]:
     A failed or unparseable ``incus list`` raises ``RemoteInstancesError`` (the
     route answers 502), so a failure is never reported as an empty listing.
     """
-    import json
-
-    from tinyagentos import containers
-
-    code, output = await containers._run([
+    code, output = await _run_readonly([
         "incus", "list", f"{remote}:", "--all-projects", "--format=json",
     ])
     if code != 0:
@@ -72,11 +92,25 @@ async def remote_list_instances(remote: str) -> list[dict]:
         rows = json.loads(output)
     except (json.JSONDecodeError, TypeError) as exc:
         raise RemoteInstancesError(f"incus list {remote}: unparseable output: {exc}") from exc
+    if not isinstance(rows, list):
+        # 13175 item 1: valid JSON that is not a list (e.g. an incus error
+        # body) must not read as "no instances": that was a silent 200 [].
+        raise RemoteInstancesError(
+            f"incus list {remote}: expected a JSON list, got {type(rows).__name__}"
+        )
     instances: list[dict] = []
-    for row in rows if isinstance(rows, list) else []:
+    for row in rows:
         if not isinstance(row, dict):
             continue
         config = row.get("config") or {}
+        if not isinstance(config, dict):
+            # 13175 item 3: a truthy non-dict config (string, list, ...) would
+            # reach config.get() below and raise AttributeError -> 500. Reject
+            # the row instead; a falsy config keeps the `or {}` default.
+            raise RemoteInstancesError(
+                f"incus list {remote}: instance {row.get('name', '?')!r} has a "
+                f"non-dict config ({type(config).__name__})"
+            )
         instances.append({
             "name": row.get("name", ""),
             "status": row.get("status", ""),
@@ -101,8 +135,10 @@ async def list_worker_instances(cluster, config, name: str) -> dict:
 
     ``managed`` is an ADVISORY name match against the taOS container records,
     not proof of ownership: verify before adopting an instance (tsk-kealrh
-    13120 item 4). A worker that joined in place has no incus remote until
-    tsk-yqnv6q (root helper) lands, so it answers 409 today.
+    13120 item 4). 409 means only "no enrolled remote", not "join-in-place":
+    the join-in-place installer skips incus enrolment by default
+    (``--no-incus-enroll`` unless ``TAOS_INCUS_ENROLL=1``), so such a worker
+    has no remote until tsk-yqnv6q (root helper) lands.
     """
     if not cluster.get_worker(name):
         return {"error": f"Worker '{name}' not found", "status": 404}

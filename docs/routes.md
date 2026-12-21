@@ -263,7 +263,7 @@ Read-only `incus list <remote>: --all-projects` on an enrolled worker (admin or 
 
 ## Common behaviour
 
-- `404` when the node is absent from the PAIRING store; `503` when the pairing store is unavailable
+- `404`/`503` pairing-store lines apply to the mutation routes; the instances route 404s from the cluster manager, never reads the pairing store
 - Revoke and block mark the in-memory worker **offline immediately** so the scheduler stops routing to it
 - Blocked devices keep consuming a per-user slot (`list_for_user` returns `revoked=0 OR blocked=1`) until unblocked
 
@@ -368,7 +368,7 @@ Under `/api/agents/{agent_name}/desktop/`:
 
 ## Compile order
 
-Run `python3 scripts/build-routes-doc.py` to compile `docs/routes.d/*.md`, in file-name order, into `docs/routes.md`. Device API v1 is its own file, `docs/device-api-v1.md`.
+Run `python3 scripts/build-routes-doc.py` to compile `docs/routes.d/[0-9]*.md`, in file-name order, into `docs/routes.md`. Device API v1 is its own file, `docs/device-api-v1.md`.
 
 ---
 

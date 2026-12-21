@@ -2797,9 +2797,7 @@ flag `incus list` only shows `default`, missing every agent container.
 Statuses:
 
 - `404` unknown worker.
-- `409` the worker has no enrolled incus remote. A worker that joined in place
-  has no incus remote until tsk-yqnv6q (root helper) lands, so it answers 409
-  today (measured: taoscw1 runs `--no-incus-enroll` by design).
+- `409` the worker has no enrolled incus remote. 409 means only "no enrolled remote", not "join-in-place": the join-in-place installer skips incus enrolment by default (`--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`), so such a worker has no remote until tsk-yqnv6q (root helper) lands (measured: taoscw1 runs `--no-incus-enroll` by design).
 - `502` the incus CLI failed or returned unparseable output. A failure is
   never reported as an empty (but successful) listing: a failed or
   unparseable `incus list`, or a failed `incus remote list`, answers 502 with

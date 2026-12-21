@@ -226,3 +226,112 @@ async def test_instances_list_argv_has_all_projects(client, app, worker):
     assert list_cmds, "incus list must have been called"
     for argv in list_cmds:
         assert "--all-projects" in argv, f"incus list argv must carry --all-projects: {argv}"
+
+
+# --- tsk-kealrh fix round 2 (lead 13175) ------------------------------------
+# Each of these breaks the route's own 502 promise; all must surface as 502.
+
+
+def _remotes_ok(cmd, timeout=120):
+    """Shared remote-list answer for the round-2 stubs (cw is enrolled)."""
+    header = "NAME,URL,PROTOCOL,AUTH_TYPE,PUBLIC,STATIC,GLOBAL"
+    return (0, f"{header}\ncw,https://w:8443,incus,tls,true,false,false\n")
+
+
+@pytest.mark.asyncio
+async def test_instances_non_list_json_is_502_not_empty(client, app, worker):
+    """Valid JSON that is not a list must surface as 502, not 200 [].
+
+    RED on b38b4df96: `remote_list_instances` did `rows if isinstance(rows,
+    list) else []`, so a JSON object (e.g. an incus error body) was silently
+    treated as "no instances" and the route answered 200 [] (lead 13175 item 1).
+    """
+    async def fake_run(cmd, timeout=120):
+        if cmd[:3] == ["incus", "remote", "list"]:
+            return _remotes_ok(cmd, timeout)
+        return (0, json.dumps({"type": "error", "code": 404, "message": "no such remote"}))
+
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["error"], "a 502 must carry an error string"
+
+
+@pytest.mark.asyncio
+async def test_instances_remote_list_timeout_is_502_not_500(client, app, worker):
+    """A timeout on `incus remote list` must surface as 502, not escape as 500.
+
+    RED on b38b4df96: `containers._run` re-raises ``asyncio.TimeoutError`` after
+    killing the child, and `list_worker_instances` only caught
+    ``RemoteInstancesError``, so the timeout escaped the handler as a 500 (lead
+    13175 item 2). It must be converted to a 502.
+    """
+    async def fake_run(cmd, timeout=120):
+        if cmd[:3] == ["incus", "remote", "list"]:
+            raise asyncio.TimeoutError()
+        return (0, "[]")
+
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["error"], "a 502 must carry an error string"
+
+
+@pytest.mark.asyncio
+async def test_instances_incus_list_timeout_is_502_not_500(client, app, worker):
+    """A timeout on `incus list` must surface as 502, not escape as 500.
+
+    RED on b38b4df96: same escape as the remote-list timeout, on the second
+    `_run` call (lead 13175 item 2). Both calls must convert TimeoutError.
+    """
+    async def fake_run(cmd, timeout=120):
+        if cmd[:3] == ["incus", "remote", "list"]:
+            return _remotes_ok(cmd, timeout)
+        raise asyncio.TimeoutError()
+
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["error"], "a 502 must carry an error string"
+
+
+@pytest.mark.asyncio
+async def test_instances_non_dict_config_row_is_502_not_500(client, app, worker):
+    """A row whose `config` is a truthy non-dict must surface as 502, not 500.
+
+    RED on b38b4df96: `config = row.get("config") or {}` keeps a truthy non-dict
+    (a string or list), then `config.get("user.taos.agent")` raises AttributeError
+    -> a 500 (lead 13175 item 3). Such a row must be rejected with a 502; a falsy
+    config (None/{}) still defaults to {}.
+    """
+    async def fake_run(cmd, timeout=120):
+        if cmd[:3] == ["incus", "remote", "list"]:
+            return _remotes_ok(cmd, timeout)
+        return (0, json.dumps([{"name": "bad", "status": "Running", "type": "container",
+                                "project": "default", "created_at": "2026-12-21T00:00:00Z",
+                                "config": "not-a-dict"}]))
+
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["error"], "a 502 must carry an error string"
+
+
+@pytest.mark.asyncio
+async def test_instances_falsy_config_row_still_lists(client, app, worker):
+    """A falsy config (None) is not an error: the row still lists with agent None.
+
+    Guards the round-2 fix from over-reaching: only a TRUTHY non-dict config is
+    rejected; `None` / `{}` keeps the `or {}` default (lead 13175 item 3).
+    """
+    async def fake_run(cmd, timeout=120):
+        if cmd[:3] == ["incus", "remote", "list"]:
+            return _remotes_ok(cmd, timeout)
+        return (0, json.dumps([{"name": "ok", "status": "Running", "type": "container",
+                                "project": "default", "created_at": "2026-12-21T00:00:00Z",
+                                "config": None}]))
+
+    with patch("tinyagentos.containers._run", side_effect=fake_run):
+        resp = await client.get("/api/cluster/workers/cw/instances")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["instances"][0]["agent"] is None
