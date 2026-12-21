@@ -1487,8 +1487,13 @@ install_nvidia_driver_debian() {
     fi
 
     # Record the acceptance (who, licence + version, when). TAOS_LICENCE_-
-    # ACCEPTED_BY names an owner who accepted on another channel.
+    # ACCEPTED_BY names an owner who accepted on another channel. The record
+    # must exist before the driver goes in: no record, no install. The name is
+    # reduced to plain characters so it cannot break the JSON line.
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
     local who="${TAOS_LICENCE_ACCEPTED_BY:-${SUDO_USER:-${USER:-$(id -un 2>/dev/null || echo unknown)}}}"
+    who="$(printf '%s' "$who" | tr -cd 'A-Za-z0-9._@ -')"
     local via_field=""
     [[ -n "${TAOS_LICENCE_ACCEPTED_BY:-}" ]] && via_field=',"via":"owner-order"'
     local ts host
@@ -1496,18 +1501,19 @@ install_nvidia_driver_debian() {
     host="$(hostname -s 2>/dev/null || echo unknown)"
     local logdir
     logdir="$(dirname "$TAOS_LICENCE_LOG")"
-    if mkdir -p "$logdir" 2>/dev/null && \
+    if $sudo_cmd mkdir -p "$logdir" 2>/dev/null && \
        printf '{"ts":"%s","who":"%s","licence":"nvidia-proprietary","version":"%s","host":"%s"%s}\n' \
-           "$ts" "$who" "${candidate:-unknown}" "$host" "$via_field" >> "$TAOS_LICENCE_LOG" 2>/dev/null; then
+           "$ts" "$who" "${candidate:-unknown}" "$host" "$via_field" \
+           | $sudo_cmd tee -a "$TAOS_LICENCE_LOG" >/dev/null 2>&1; then
         log "licence acceptance recorded: $who accepted nvidia-proprietary ${candidate:-unknown} -> $TAOS_LICENCE_LOG"
     else
-        warn "could not write the licence record to $TAOS_LICENCE_LOG (continuing)"
+        warn "could not write the licence record to $TAOS_LICENCE_LOG: skipping the NVIDIA driver install"
+        warn "  advice: sudo apt install nvidia-driver firmware-misc-nonfree && sudo reboot"
+        return 0
     fi
 
     # 4. apt-get update, then the driver packages. On failure: warn with the
     #    apt output tail and return 0 (the worker still installs on CPU).
-    local sudo_cmd=""
-    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
     local out
     if ! out="$($sudo_cmd apt-get update -qq 2>&1)"; then
         warn "apt-get update failed; skipping the NVIDIA driver install"
@@ -1518,7 +1524,7 @@ install_nvidia_driver_debian() {
     local krel
     krel="$(uname -r 2>/dev/null || true)"
     [[ -n "$krel" ]] && pkgs="linux-headers-$krel $pkgs"
-    if ! out="$($sudo_cmd DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $pkgs 2>&1)"; then
+    if ! out="$($sudo_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $pkgs 2>&1)"; then
         warn "apt-get install of the NVIDIA driver failed; the worker will run on CPU"
         warn "$(printf '%s\n' "$out" | tail -n 8)"
         return 0
@@ -1532,14 +1538,14 @@ install_nvidia_driver_debian() {
     #    service unit must be in place first), via reboot_for_nvidia_if_pending.
     if [[ "${TAOS_ALLOW_REBOOT:-}" == "1" || "${TAOS_ALLOW_REBOOT:-}" == "true" ]]; then
         TAOS_NVIDIA_REBOOT_PENDING=1
-        log "rebooting in 60 s to load the NVIDIA driver (TAOS_ALLOW_REBOOT=1)"
+        log "the machine reboots at the end of this install to load the NVIDIA driver (TAOS_ALLOW_REBOOT=1)"
     elif [[ -t 0 ]]; then
         printf 'Reboot now to load the NVIDIA driver? [y/N] ' >&2
         local answer=""
         read -r answer || answer=""
         if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
             TAOS_NVIDIA_REBOOT_PENDING=1
-            log "rebooting in 60 s to load the NVIDIA driver"
+            log "the machine reboots at the end of this install to load the NVIDIA driver"
         else
             warn "reboot this machine to load the driver; nothing else to do"
         fi
@@ -1574,7 +1580,7 @@ reboot_for_nvidia_if_pending() {
     if [[ "${TAOS_NVIDIA_DRIVER_INSTALLED:-0}" == "1" && "${TAOS_NVIDIA_REBOOT_PENDING:-0}" == "1" ]]; then
         local sudo_cmd=""
         [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
-        log "rebooting in 60 s to load the NVIDIA driver"
+        log "rebooting now to load the NVIDIA driver"
         $sudo_cmd systemctl reboot || warn "could not trigger the reboot; run: sudo systemctl reboot"
     fi
 }

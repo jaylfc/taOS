@@ -91,7 +91,7 @@ def _stub(bindir: Path, name: str, body: str = "") -> None:
 CORE_TOOLS = (
     "bash", "sed", "grep", "head", "tail", "cp", "mktemp", "cat", "rm", "mkdir",
     "dirname", "date", "id", "mv", "ln", "tr", "wc", "sort", "uniq", "cut",
-    "awk", "find", "ls", "stat",
+    "awk", "find", "ls", "stat", "env", "tee",
 )
 
 
@@ -154,11 +154,17 @@ def _run(
     sb_state: str = "SecureBoot disabled",
     pms: tuple[str, ...] = ("apt-get",),
     env: dict[str, str] | None = None,
+    as_root: bool = False,
+    licence_log: Path | None = None,
 ) -> subprocess.CompletedProcess:
     bindir, log = _stubs(tmp_path, sb_state=sb_state, pms=pms)
+    if as_root:
+        (bindir / "id").unlink()
+        (bindir / "id").write_text('#!/bin/bash\n[ "${1:-}" = "-u" ] && echo 0 || echo root\n')
+        (bindir / "id").chmod(0o755)
     osr = tmp_path / "os-release"
     osr.write_text(os_release)
-    lic = tmp_path / "licences.jsonl"
+    lic = licence_log or tmp_path / "licences.jsonl"
     funcs = funcs or INSTALL_FUNCS
     seen: dict[str, str] = {}
     for n in funcs:
@@ -337,7 +343,39 @@ def test_end_helper_reboots_when_pending(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert "systemctl reboot" in log.read_text(), log.read_text()
-    assert "rebooting in 60 s to load the NVIDIA driver" in (proc.stdout + proc.stderr)
+    assert "rebooting now to load the NVIDIA driver" in (proc.stdout + proc.stderr)
+
+
+def test_root_run_installs_without_sudo(tmp_path: Path) -> None:
+    # As root sudo_cmd is empty: a bare "VAR=value apt-get" after an empty
+    # expansion is run as a command named DEBIAN_FRONTEND=..., so it failed.
+    result = _run(tmp_path, as_root=True, env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"})
+    assert "INSTALLED=1" in result.stdout, result.stdout + result.stderr
+    stub = (tmp_path / "stub.log").read_text()
+    installs = [l for l in stub.splitlines() if l.startswith("apt-get install")]
+    assert installs, stub
+
+
+def test_unrecorded_licence_blocks_the_install(tmp_path: Path) -> None:
+    # The acceptance must be on record before the driver goes in.
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        result = _run(tmp_path, licence_log=ro / "sub" / "licences.jsonl",
+                      env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1"})
+    finally:
+        ro.chmod(0o700)
+    assert "INSTALLED=0" in result.stdout, result.stdout
+    assert "apt-get install" not in (tmp_path / "stub.log").read_text()
+
+
+def test_acceptor_name_cannot_break_the_record(tmp_path: Path) -> None:
+    _run(tmp_path, env={"TAOS_ACCEPT_NVIDIA_LICENCE": "1",
+                        "TAOS_LICENCE_ACCEPTED_BY": 'Jay","licence":"x'})
+    raw = (tmp_path / "licences.jsonl").read_text()
+    assert raw.count('"licence":') == 1, raw
+    assert json.loads(raw)["licence"] == "nvidia-proprietary", raw
 
 
 # --- (d) idempotence --------------------------------------------------------

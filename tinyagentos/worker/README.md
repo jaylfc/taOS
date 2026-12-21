@@ -143,7 +143,8 @@ itself (the owner's rule: the user never types a command). The installer:
   proprietary driver lives in non-free), editing the deb822 or classic sources
   file idempotently and keeping a `.bak`;
 - records the licence acceptance (who, licence + version, when) as one JSON
-  line in `/var/lib/tinyagentos-worker/licences.jsonl`. On an interactive run
+  line in `/var/lib/tinyagentos-worker/licences.jsonl` (written as root; if the
+  record cannot be written the driver is not installed). On an interactive run
   it asks y/N after showing the licence URL; on a non-interactive run it
   proceeds only with `TAOS_ACCEPT_NVIDIA_LICENCE=1` (or records an owner who
   accepted elsewhere via `TAOS_LICENCE_ACCEPTED_BY`);
