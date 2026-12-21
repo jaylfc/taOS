@@ -1244,6 +1244,16 @@ async def incus_enroll(request: Request, name: str, body: IncusEnrollRequest):
     return JSONResponse({"ok": False, "error": result["output"]}, status_code=500)
 
 
+@router.get("/api/cluster/workers/{name}/instances", dependencies=_ADMIN)
+async def worker_instances(request: Request, name: str):
+    """Read-only list of the incus instances on an enrolled worker (404/409)."""
+    from tinyagentos.containers.remote_instances import list_worker_instances
+    result = await list_worker_instances(
+        request.app.state.cluster_manager, request.app.state.config, name)
+    status = result.pop("status")
+    return JSONResponse(result, status_code=status)
+
+
 class DeployRequest(BaseModel):
     command: str
 
