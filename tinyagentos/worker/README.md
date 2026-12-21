@@ -92,13 +92,16 @@ Installs the join-in-place daemon as a systemd service running as the
 LXC, no new storage pool, no `incus admin init` / `incus launch`, no
 nftables rule and no bundled Ollama; existing incus pools and containers are
 left alone. Defaults: install dir `/opt/tinyagentos`, state dir
-`/var/lib/taos-cluster-worker/state`. The controller URL is required. Pairing
-runs in the foreground as `taos` (the PIN shows on the installer's terminal)
-before the service starts. The unit passes `--no-incus-enroll` unless
-`TAOS_INCUS_ENROLL=1`. `TAOS_INCUS_PORT` (30000-32767 only) adds
-`--incus-port` and a line in `/etc/taos/ports.tsv`. The only sudo `taos`
-gets is the one deploy helper. Rollback: `systemctl disable --now
-tinyagentos-worker`, remove `/etc/sudoers.d/taos-worker`.
+`/var/lib/taos-cluster-worker/state` (both overridable, but the state dir is
+refused outside `/var/lib/taos-cluster-worker/` or an `/opt` subpath). The
+controller URL is required. Pairing runs in the foreground as `taos` (the PIN
+shows on the installer's terminal) before the service starts. The unit passes
+`--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`. `TAOS_INCUS_PORT`
+(30000-32767 only) adds `--incus-port` and a line in `/etc/taos/ports.tsv`.
+In-place writes no sudoers drop-in and installs no deploy helper yet: remote
+engine installs arrive with the narrow helper allow-list (tsk-yqnv6q). On a
+re-run the unit is stopped before the install dir is reclaimed and restarted
+at the end. Rollback: `systemctl disable --now tinyagentos-worker`.
 
 Design note: `docs/design/join-in-place-worker-mode.md`.
 

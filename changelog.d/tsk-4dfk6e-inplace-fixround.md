@@ -24,6 +24,10 @@
   only point inside `/var/lib/taos-cluster-worker/` or an `/opt` subpath;
   anything else is refused rather than silently installed into an arbitrary
   path. The state dir holds the worker signing key and is chowned to `taos`.
+- **install-worker in-place: re-run is safe** — on a re-run the worker unit is
+  stopped before `INSTALL_DIR` is reclaimed (so the daemon is not running out
+  of a tree about to be git-reset / chowned) and restarted at the end on the
+  new tree.
 - **install-worker in-place: benchmark skipped** — the first-boot benchmark
   runner does not register the worker (it posts an unsigned report); in-place
   pairing registers properly, so the benchmark is skipped there and runs
@@ -34,7 +38,14 @@
 - `tests/test_install_worker_in_place.py` gains full-script top-to-bottom
   runs (real `install-worker.sh`, every host command stubbed on PATH) that
   reproduce all three rehearsal bugs and prove the fixes; plus unit tests for
-  the state-dir guard, the benchmark skip, the no-sudoers rule, and the
-  clone move-aside.
+  the state-dir guard, the benchmark skip, the no-sudoers rule, the clone
+  move-aside, and the re-run stop/restart.
 - `tests/test_join_in_place.py` gains a test that the pairing PIN is flushed
   before the poll loop (not stranded in a non-tty buffer).
+
+### Docs
+
+- `tinyagentos/worker/README.md`, `README.md` (join-in-place section) and
+  `docs/agent-coordination.md` updated for the in-place installer: the state
+  dir guard, the no-sudoers rule (remote engine installs wait for the helper
+  allow-list), the re-run stop/restart, and the benchmark skip.

@@ -934,6 +934,15 @@ in_place_host_setup() {
         log "incus already initialised: leaving existing pools and containers alone"
     fi
 
+    # Re-run (fix round item 6): if the worker unit is already installed and
+    # running, stop it BEFORE reclaiming INSTALL_DIR, so the daemon is not
+    # running out of a tree we are about to git-reset / chown. install_linux_systemd_in_place
+    # restarts it at the end.
+    if [[ -f "$WORKER_UNIT_PATH" ]] && $sudo_cmd systemctl is-active --quiet tinyagentos-worker 2>/dev/null; then
+        log "stopping tinyagentos-worker before reclaiming $INSTALL_DIR (re-run)"
+        $sudo_cmd systemctl stop tinyagentos-worker 2>/dev/null || true
+    fi
+
     # The installing user clones + builds the venv; ensure_taos_user hands the
     # tree to taos afterwards. Reclaim it first so a re-run can git-update.
     $sudo_cmd mkdir -p "$INSTALL_DIR" "$WORKER_STATE_DIR"
@@ -1770,6 +1779,13 @@ UNIT
     record_incus_port
     $sudo_cmd systemctl daemon-reload
     $sudo_cmd systemctl enable --now tinyagentos-worker
+    # Re-run (fix round item 6): if we stopped the unit before reclaiming
+    # INSTALL_DIR, bring it back up on the new tree. enable --now is a no-op
+    # when the unit is already active, so a plain restart covers the re-run
+    # case without double-starting a fresh install.
+    if $sudo_cmd systemctl is-enabled --quiet tinyagentos-worker 2>/dev/null; then
+        $sudo_cmd systemctl restart tinyagentos-worker 2>/dev/null || true
+    fi
     log "worker running as system service (join-in-place)"
     log "logs:  journalctl -u tinyagentos-worker -f"
 }

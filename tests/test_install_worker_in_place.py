@@ -308,6 +308,85 @@ def test_in_place_unit_install_writes_no_sudoers_drop_in(tmp_path):
     assert (tmp_path / "tinyagentos-worker.service").exists()
 
 
+def test_in_place_rerun_stops_unit_before_reclaim_and_restarts(tmp_path):
+    """(6) Re-run: when the worker unit is already installed and active,
+    in_place_host_setup stops it BEFORE reclaiming INSTALL_DIR (so the daemon
+    is not running out of a tree about to be git-reset / chowned), and
+    install_linux_systemd_in_place restarts it at the end on the new tree."""
+    # Pre-create the unit file so the "already installed" branch is taken, and
+    # make the systemctl stub report the unit active + enabled.
+    unit = tmp_path / "tinyagentos-worker.service"
+    unit.write_text("[Unit]\nDescription=old\n")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "stub.log"
+    log.write_text("")
+    (bindir / "sudo").write_text(
+        '#!/bin/bash\n[ "${1:-}" = "-n" ] && shift\n'
+        'while [[ "${1:-}" == *=* ]]; do shift; done\nexec "$@"\n')
+    (bindir / "sudo").chmod(0o755)
+    _stub(bindir, "incus", 'if [ "$1 $2" = "storage list" ]; then echo "team,btrfs,,1"; fi')
+    # systemctl: is-active -> 0 (active), is-enabled -> 0 (enabled), rest log.
+    _stub(bindir, "systemctl",
+          'if [ "$1" = "is-active" ]; then exit 0; fi\n'
+          'if [ "$1" = "is-enabled" ]; then exit 0; fi')
+    for name in ("useradd", "usermod", "chown", "chmod", "runuser", "curl", "mkdir"):
+        _stub(bindir, name)
+    # tee must actually write stdin to the target file (the unit install uses it).
+    (bindir / "tee").write_text(
+        '#!/bin/bash\nprintf "tee" >> "$STUB_LOG"\nfor a in "$@"; do printf " %s" "$a" >> "$STUB_LOG"; done\n'
+        'printf "\\n" >> "$STUB_LOG"\n'
+        'if [ $# -ge 1 ] && [ -n "${1:-}" ]; then cat > "$1"; fi\n'
+    )
+    (bindir / "tee").chmod(0o755)
+    _stub(bindir, "getent", 'if [ "$1" = "passwd" ]; then exit 0; fi\nexit 2')
+
+    inst = tmp_path / "opt" / "tinyagentos"
+    inst.mkdir(parents=True)
+    (inst / "scripts").mkdir()
+    (inst / "scripts" / "taos-deploy-helper.sh").write_text("#!/bin/sh\n")
+    funcs = "\n".join(_extract_function(INSTALL_SCRIPT, n)
+                      for n in ("log", "warn", "die", "have_root_or_sudo",
+                                "in_place_host_setup", "install_linux_systemd_in_place",
+                                "validate_incus_port", "record_incus_port"))
+    script = f"""#!/usr/bin/env bash
+set -euo pipefail
+export STUB_LOG="{log}"
+os_name=Linux
+WORKER_MODE=in-place
+WORKER_USER=taos
+INSTALL_DIR="{inst}"
+WORKER_STATE_DIR="{tmp_path}/state"
+WORKER_UNIT_PATH="{unit}"
+SUDOERS_FILE="{tmp_path}/sudoers-taos-worker"
+HELPER_DST="{tmp_path}/taos-deploy-helper"
+PORTS_TSV="{tmp_path}/etc-taos/ports.tsv"
+CONTROLLER_URL="http://ctrl:6969"
+WORKER_NAME="box-worker"
+{funcs}
+in_place_host_setup
+install_linux_systemd_in_place
+"""
+    wrapper = tmp_path / "rerun.sh"
+    wrapper.write_text(script)
+    proc = subprocess.run(
+        ["/usr/bin/env", "bash", str(wrapper)],
+        env={"PATH": f"{bindir}:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(tmp_path)},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    stub_log = log.read_text()
+    # the unit was stopped before the reclaim, and restarted at the end
+    assert "stopping tinyagentos-worker before reclaiming" in proc.stdout
+    stop_idx = stub_log.find("systemctl stop tinyagentos-worker")
+    restart_idx = stub_log.find("systemctl restart tinyagentos-worker")
+    assert stop_idx != -1, f"unit not stopped on re-run:\n{stub_log}"
+    assert restart_idx != -1, f"unit not restarted on re-run:\n{stub_log}"
+    assert stop_idx < restart_idx, "restart must come after the stop"
+    # the unit file is rewritten (runs as taos)
+    assert "User=taos" in unit.read_text()
+
+
 def test_in_place_skips_the_first_boot_benchmark(tmp_path):
     """(1) The benchmark runner does NOT register the worker (it POSTs an
     unsigned report), so in-place skips it: pairing registers instead. The
