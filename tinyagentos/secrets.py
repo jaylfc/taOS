@@ -20,14 +20,16 @@ logger = logging.getLogger(__name__)
 
 SECRETS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS secrets (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    category TEXT NOT NULL DEFAULT 'general',
-    value TEXT NOT NULL,
-    description TEXT DEFAULT '',
-    write_once INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL UNIQUE,
+    category    TEXT    NOT NULL DEFAULT 'general',
+    value       TEXT    NOT NULL,
+    description TEXT    DEFAULT '',
+    account     TEXT    NOT NULL DEFAULT '',
+    service     TEXT    NOT NULL DEFAULT '',
+    write_once  INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS secret_access (
     secret_id INTEGER NOT NULL,
@@ -247,6 +249,18 @@ class SecretsStore(BaseStore):
                 "ALTER TABLE secrets ADD COLUMN write_once INTEGER NOT NULL DEFAULT 0"
             )
             await self._db.commit()
+        # `account` and `service` were added by tsk-ne6k45 (one key per account
+        # per service). Same guarded ALTER: existing databases gain both columns
+        # in place, pre-existing rows read back with ''/''.
+        if "account" not in cols:
+            await self._db.execute(
+                "ALTER TABLE secrets ADD COLUMN account TEXT NOT NULL DEFAULT ''"
+            )
+        if "service" not in cols:
+            await self._db.execute(
+                "ALTER TABLE secrets ADD COLUMN service TEXT NOT NULL DEFAULT ''"
+            )
+        await self._db.commit()
         # Seed default categories
         for cat in DEFAULT_CATEGORIES:
             await self._db.execute(
@@ -285,13 +299,15 @@ class SecretsStore(BaseStore):
         category: str = "general",
         description: str = "",
         agents: list[str] | None = None,
+        account: str = "",
+        service: str = "",
         write_once: bool = False,
     ) -> int:
         now = int(time.time())
         encrypted = self._enc(value)
         cursor = await self._db.execute(
-            "INSERT INTO secrets (name, category, value, description, write_once, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (name, category, encrypted, description, int(bool(write_once)), now, now),
+            "INSERT INTO secrets (name, category, value, description, account, service, write_once, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, category, encrypted, description, account, service, int(bool(write_once)), now, now),
         )
         secret_id = cursor.lastrowid
         if agents:
@@ -305,7 +321,7 @@ class SecretsStore(BaseStore):
 
     async def get(self, name: str) -> dict | None:
         async with self._db.execute(
-            "SELECT id, name, category, value, description, write_once, created_at, updated_at FROM secrets WHERE name = ?",
+            "SELECT id, name, category, value, description, account, service, write_once, created_at, updated_at FROM secrets WHERE name = ?",
             (name,),
         ) as cursor:
             row = await cursor.fetchone()
@@ -318,14 +334,16 @@ class SecretsStore(BaseStore):
             "category": row[2],
             "value": await self._dec(row[3], name=row[1], secret_id=row[0]),
             "description": row[4],
-            "write_once": bool(row[5]),
-            "created_at": row[6],
-            "updated_at": row[7],
+            "account": row[5],
+            "service": row[6],
+            "write_once": bool(row[7]),
+            "created_at": row[8],
+            "updated_at": row[9],
             "agents": agents,
         }
 
     async def list(self, category: str | None = None) -> list[dict]:
-        sql = "SELECT id, name, category, description, write_once, created_at, updated_at FROM secrets"
+        sql = "SELECT id, name, category, description, account, service, write_once, created_at, updated_at FROM secrets"
         params: list = []
         if category:
             sql += " WHERE category = ?"
@@ -342,9 +360,11 @@ class SecretsStore(BaseStore):
                     "name": r[1],
                     "category": r[2],
                     "description": r[3],
-                    "write_once": bool(r[4]),
-                    "created_at": r[5],
-                    "updated_at": r[6],
+                    "account": r[4],
+                    "service": r[5],
+                    "write_once": bool(r[6]),
+                    "created_at": r[7],
+                    "updated_at": r[8],
                     "agents": agents,
                 }
             )
@@ -357,6 +377,8 @@ class SecretsStore(BaseStore):
         category: str | None = None,
         description: str | None = None,
         agents: list[str] | None = None,
+        account: str | None = None,
+        service: str | None = None,
     ) -> bool:
         secret = await self.get(name)
         if not secret:
@@ -385,6 +407,16 @@ class SecretsStore(BaseStore):
             await self._db.execute(
                 "UPDATE secrets SET description = ?, updated_at = ? WHERE name = ?",
                 (description, now, name),
+            )
+        if account is not None:
+            await self._db.execute(
+                "UPDATE secrets SET account = ?, updated_at = ? WHERE name = ?",
+                (account, now, name),
+            )
+        if service is not None:
+            await self._db.execute(
+                "UPDATE secrets SET service = ?, updated_at = ? WHERE name = ?",
+                (service, now, name),
             )
         if agents is not None:
             await self._db.execute(

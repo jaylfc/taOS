@@ -4006,3 +4006,13 @@ A deployed agent reaches its assigned taOS skills as MCP tools: `POST /mcp/agent
 Bearer. The key's agent decides the tool list; calls run the same code as
 `POST /api/skill-exec/{skill}/call`. The controller fills `chat_ref` from the conversation the agent
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
+
+## Secrets: account and service fields (tsk-ne6k45)
+
+Every secret can now record which account it belongs to (`account`, e.g. the email or Kilo
+account) and which service it is for (`service`). Both are optional and default to empty, so
+existing secrets are untouched. `GET /api/secrets` and `GET /api/secrets/{id}` return them;
+`POST /api/secrets` and `PUT /api/secrets/{id}` accept them. Existing databases are upgraded
+in place on startup (a guarded `ALTER TABLE` in `secrets.py` `_post_init`), and the raw backup
+tarball already carries the new columns. The desktop Add-secret wizard (tsk-osux37) is the
+UI that fills these in.

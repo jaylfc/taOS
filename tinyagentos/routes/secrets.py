@@ -33,6 +33,8 @@ class SecretCreate(BaseModel):
     category: str = "general"
     description: str = ""
     agents: list[str] = []
+    account: str = ""
+    service: str = ""
     write_once: bool = False
 
 
@@ -41,6 +43,8 @@ class SecretUpdate(BaseModel):
     category: Optional[str] = None
     description: Optional[str] = None
     agents: Optional[list[str]] = None
+    account: Optional[str] = None
+    service: Optional[str] = None
 
 
 @router.get("/api/secrets/categories", dependencies=[Depends(require_admin)])
@@ -123,6 +127,8 @@ async def add_secret(request: Request, body: SecretCreate):
         category=body.category,
         description=body.description,
         agents=body.agents,
+        account=body.account,
+        service=body.service,
         write_once=body.write_once,
     )
     return {"id": secret_id, "status": "created"}
@@ -138,6 +144,8 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
             category=body.category,
             description=body.description,
             agents=body.agents,
+            account=body.account,
+            service=body.service,
         )
     except WriteOnceError:
         return JSONResponse(
