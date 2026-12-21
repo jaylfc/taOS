@@ -5,7 +5,7 @@ All tests mock the incus CLI helper — no real incus calls are made.
 from __future__ import annotations
 
 import pytest
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, patch
 
 from tinyagentos.containers import migrate_container, remote_add, remote_generate_token, remote_list, remote_remove
 
