@@ -2805,6 +2805,33 @@ Admin and full-view rows also carry `link: {state: "up"|"down", since}`, the
 worker link's state (below). It is separate from `status`, which follows the
 30 s heartbeat mark. The anonymous and `cluster_read` views do not include it.
 
+### Worker hardware disk inventory (`hardware.disks`)
+
+A worker's register and heartbeat bodies may carry `hardware.disks`, a
+read-only inventory of the machine's physical drives, built from one
+`lsblk -J -b` call and refreshed at most every 60 s. Each entry is an object
+with exactly these fields:
+
+| field | type | notes |
+|-------|------|-------|
+| `id` | string | non-empty; a sha256 of the disk's serial, or of its name when there is no serial, first 12 hex chars. The raw serial and device name are never sent. |
+| `model` | string | |
+| `size_bytes` | integer | |
+| `rotational` | boolean | `true` for a spinning disk. |
+| `transport` | string | e.g. `sata`, `sas`, `nvme`. |
+| `partitions` | list | one object per partition, each with exactly `fstype` (string), `mountpoints` (list of strings), `avail_bytes` (integer) and `use_pct` (string). |
+
+Validation (`_bad_hardware` -> `_bad_disks`, shared by `POST
+/api/cluster/workers` and `POST /api/cluster/heartbeat`): the list is optional
+(older workers omit it and registration keeps working); more than
+`MAX_DISK_INVENTORY_ENTRIES` (64, one shared constant in
+`tinyagentos/cluster/worker_protocol.py` that the worker also caps its list
+at before sending, so the two cannot drift) entries is refused with a 400; any
+entry whose fields break the shape above is refused with a 400 naming the
+offending field. The worker cuts an over-long inventory at the cap and logs
+once that it was cut, so a machine with many drives never fails registration.
+Older controllers ignore the unknown `disks` key.
+
 ## Join-in-place worker (no worker LXC)
 
 A machine that already runs its own engines can join a controller as a worker without the privileged worker LXC that `scripts/install-worker.sh` builds: `python -m tinyagentos.worker <controller-url> --join-in-place` (`tinyagentos/worker/join_in_place.py`; design note `docs/design/join-in-place-worker-mode.md`). It pairs over the existing manual-PIN flow (show address and PIN, the controller approves), registers with the engines the host's backend probe already sees, and enrolls this machine's incus HTTPS listener as a controller remote with a pinned certificate through the signed `POST /api/cluster/workers/{name}/incus-enroll`. The listener binds ONE address (default: the local address the controller reaches the machine on; `--incus-address` overrides; wildcards are refused) on a safe-range port (default 30900, `--incus-port`). An existing `core.https_address` is never clobbered: the join refuses and names it unless `--replace-incus-listener` is passed. The controller side is unchanged, and a machine with no worker LXC enrolls clean (not `degraded`).
