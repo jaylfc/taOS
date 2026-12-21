@@ -236,7 +236,7 @@ Item {
             root.authBusy = false
             pad.clear()
             // PAM can accept without asking for anything (a blank password under nullok): that is not an unlock.
-            if (root.auth.hadPrompt === false) { root.pinMessage = "No PIN is set."; return }
+            if (!root.auth.hadPrompt) { root.pinMessage = "No PIN is set."; return }
             root._unlocked = true
             if (root.quitOnUnlock) Qt.quit()
         }
@@ -268,7 +268,7 @@ Item {
     // it is latched at touch start and never read again, because over a long drag the finger ends far
     // from where it landed and the end point would misjudge exactly the drag that must be excluded.
     function pointInFeed(sx, sy) {
-        if (!feedFlick.visible) return false
+        if (feedFlick.height <= 0) return false
         var p = feedFlick.mapFromItem(null, sx, sy)
         return p.x >= 0 && p.y >= 0 && p.x <= feedFlick.width && p.y <= feedFlick.height
     }
@@ -463,7 +463,8 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
-        visible: contentHeight > 0
+        // Never hidden when empty: the panels below size themselves by `visible`, which is false inside a hidden
+        // parent, so the feed would never get a height again. Empty, it is 0 high.
 
         Column {
             id: feedColumn

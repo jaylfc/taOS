@@ -33,7 +33,7 @@ case "${LOCK_MUTATE:-}" in
     weather_status) mutate "if (xhr.status !== 200) { fail(); return }" "" || exit 3 ;;
     retry_at_once) mutate "            retryTimer.restart()" "            root.auth.startAuthenticating()" || exit 3 ;;
     idle_never) mutate "running: root.keypadOpen && !root.authBusy" "running: false" || exit 3 ;;
-    no_prompt) mutate "root.auth.hadPrompt === false" "false" || exit 3 ;;
+    no_prompt) mutate "!root.auth.hadPrompt" "false" || exit 3 ;;
     relock_ignored) mutate "if (locked) { root.closeKeypad(); root.locked = false }" "" || exit 3 ;;
     *) echo "unknown LOCK_MUTATE" >&2; exit 3 ;;
 esac
@@ -45,8 +45,14 @@ python3 -I "$here/stub_server.py" "$port" &
 srv=$!
 cleanup() { kill "$srv" 2>/dev/null; rm -rf "$work"; }
 trap cleanup EXIT
-for _ in $(seq 1 50); do
-    python3 -I -c "import socket,sys; s=socket.socket(); sys.exit(s.connect_ex(('127.0.0.1',$port)))" && break
-    sleep 0.1
-done
+python3 -I - "$port" <<'PY' || { echo "run-lock-tests.sh: the stub controller did not start" >&2; exit 3; }
+import socket, sys, time
+end = time.monotonic() + 60
+while time.monotonic() < end:
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0:
+            sys.exit(0)
+    time.sleep(0.1)
+sys.exit(1)
+PY
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$runner" -input "$work/tests/lock-mobile/tst_lock.qml"

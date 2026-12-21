@@ -84,7 +84,7 @@ the lock screen; every other shell file falls back to `org.kde.plasma.mobileshel
 - **Focus:** a plain item holds the focus so the on-screen keyboard does not open over the lock. Focus changes are logged
   as `taos-lock-focus:` in the greeter's journal.
 - **Tests:** `tests/lock-mobile/run-lock-tests.sh` (needs `qmltestrunner` and `python3`; not part of `ctest`).
-  `LOCK_SKELETON=1` and `LOCK_MUTATE=<name>` are runs that must fail.
+  `LOCK_SKELETON=1` and `LOCK_MUTATE=<name>` are runs that must fail. Exit 3 means the stub controller did not start.
 
 ## Display attach
 

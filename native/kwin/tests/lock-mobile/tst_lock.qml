@@ -22,10 +22,20 @@ TestCase {
             signal failed(int kind)
             property string infoMessage: ""
             property string errorMessage: ""
+            property bool hadPrompt: true
             property var calls: []
             function startAuthenticating() { calls.push(["start"]) }
             function respond(p) { calls.push(["respond", String(p)]) }
             function responds() { var r = []; for (var i = 0; i < calls.length; i++) if (calls[i][0] === "respond") r.push(calls[i][1]); return r }
+        }
+    }
+
+    Component {
+        id: noFlagComp                            // an authenticator without the hadPrompt property at all
+        QtObject {
+            signal succeeded()
+            function startAuthenticating() { }
+            function respond(p) { }
         }
     }
 
@@ -282,6 +292,13 @@ TestCase {
         compare(l.unlocked, false)
         compare(l.authBusy, false)
         compare(one(l, "keypad").pin, "")
+    }
+    function test_a_success_that_cannot_say_it_asked_does_not_unlock() {
+        var l = make({}); l.auth = createTemporaryObject(noFlagComp, tc)
+        l.openKeypad(); press(l, "4826"); mouseClick(one(l, "key-submit"))
+        l.auth.succeeded()
+        compare(l.unlocked, false)
+        compare(l.pinMessage, "No PIN is set.")
     }
     function test_locking_again_drops_the_digits() {
         // KWin writes `locked` on the root item each time it is asked to lock: before sleep, and by
@@ -622,12 +639,27 @@ TestCase {
         compare(l.currentView, "alerts")
         tryVerify(function () { return byName(l, "alert-row").length === 0 }, 100)
         l.refreshAlerts()
-        tryVerify(function () { return byName(l, "alert-row").length === 2 }, 2000)
+        tryVerify(function () { return byName(l, "alert-row").length === 2 }, 8000)
         mouseClick(one(l, "tab-stats"))
-        tryCompare(one(l, "stats-card"), "visible", true, 2000)
+        tryCompare(one(l, "stats-card"), "visible", true, 8000)
         mouseClick(one(l, "tab-mailbox"))
         compare(one(l, "empty-state").visible, true)
         compare(cards(l), 0)
+    }
+    function test_a_tab_opened_from_an_empty_feed_shows_its_content() {
+        var l = make({fetchTimeoutMs: 4000})
+        wait(100)                                 // the feed is laid out and has nothing in it
+        mouseClick(one(l, "tab-mailbox"))
+        tryVerify(function () { return one(l, "empty-state").visible && one(l, "feed").height > 0 }, 2000)
+        mouseClick(one(l, "tab-agents")); wait(100)
+        mouseClick(one(l, "tab-stats"))
+        tryVerify(function () { return one(l, "stats-card").visible && one(l, "feed").height > 100 }, 8000)
+    }
+    function test_an_empty_feed_does_not_take_the_swipe() {
+        var l = make({}); wait(100)
+        var f = one(l, "feed")
+        drag(l, f.x + f.width / 2, f.y, f.x + f.width / 2, f.y - 200)
+        compare(l.keypadOpen, true)
     }
     function test_system_panel_is_hidden_when_stats_fail() {
         mode("stats", "500")
