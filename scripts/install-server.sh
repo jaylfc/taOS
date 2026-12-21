@@ -13,7 +13,12 @@
 #     chmod +x install-server.sh
 #     sudo ./install-server.sh
 #
+# Options:
+#     --runtime lxc|docker      container runtime (default: lxc). Deploying agents does not work on Docker yet.
+#                               Piped: curl -fsSL <url> | sudo sh -s -- --runtime lxc
+#
 # Environment overrides:
+#     TAOS_CONTAINER_RUNTIME    same as --runtime, for unattended installs
 #     TAOS_INSTALL_DIR    where to install (default: ~/tinyagentos)
 #     TAOS_BRANCH         git branch or tag (default: master)
 #     TAOS_REPO           git remote (default: https://github.com/jaylfc/taOS)
@@ -284,7 +289,7 @@ resolve_container_runtime() {
     else
         unset TAOS_CONTAINER_RUNTIME
     fi
-    log "container runtime: $requested (pin=${pin:-none}; chosen on this run=$pinned)"
+    log "container runtime: $requested (pin=${pin:-none}; chosen on this run=$pinned)" >&2
 }
 
 # Parse and report the choice now, before the first package is touched.
