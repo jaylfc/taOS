@@ -154,3 +154,66 @@ def test_every_in_place_setup_helper_is_defined_before_dispatch(tmp_path):
         assert m, name
         defined = text[: m.start()].count("\n") + 1
         assert defined < dispatch, f"{name} defined at {defined}, after dispatch_phase at {dispatch}"
+
+
+# --------------------------------------------------------------------------
+# Round 4 (review of 59d68ef2d): writable ancestors, a shared install dir and
+# a leading-zero port are refused.
+# --------------------------------------------------------------------------
+
+def test_state_dir_check_refuses_a_parent_other_users_can_write(tmp_path):
+    """/tmp is root-owned but world-writable: any user could swap the state
+    dir there between the check and the root chmod. Nothing is created."""
+    proc, _ = _run(
+        tmp_path,
+        ["log", "warn", "die", "check_state_dir_on_disk"],
+        f'WORKER_STATE_DIR="/tmp/taos-guard-test-{tmp_path.name}"\ncheck_state_dir_on_disk\n',
+    )
+    assert proc.returncode != 0, f"world-writable parent accepted:\n{proc.stdout}"
+    assert "other users can write" in proc.stderr, proc.stderr
+
+
+def _install_dir_check(tmp_path, unit_text: str | None, unit_name="taos-firewall.service"):
+    inst = tmp_path / "opt-tinyagentos"
+    inst.mkdir()
+    (inst / "README.md").write_text("x\n")
+    units = tmp_path / "units"
+    units.mkdir()
+    if unit_text is not None:
+        (units / unit_name).write_text(unit_text.replace("@INST@", str(inst)))
+    return _run(
+        tmp_path,
+        ["log", "warn", "die", "check_install_dir_not_shared"],
+        f'INSTALL_DIR="{inst}"\nTAOS_SYSTEMD_UNIT_DIRS="{units}"\n'
+        "check_install_dir_not_shared\n",
+    )
+
+
+def test_install_dir_used_by_another_service_is_refused(tmp_path):
+    """A server checkout at the same path feeds other root services; the worker
+    install must not hand it to taos."""
+    proc, _ = _install_dir_check(tmp_path, "[Service]\nExecStart=@INST@/scripts/fw.sh\n")
+    assert proc.returncode != 0, f"shared install dir accepted:\n{proc.stdout}"
+    assert "taos-firewall.service" in proc.stderr, proc.stderr
+
+
+def test_install_dir_used_only_by_the_worker_unit_is_reused(tmp_path):
+    proc, _ = _install_dir_check(
+        tmp_path, "[Service]\nWorkingDirectory=@INST@\n", unit_name="tinyagentos-worker.service")
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_install_dir_check_runs_before_the_install_dir_is_claimed():
+    text = INSTALL_SCRIPT.read_text()
+    body = text[text.index("in_place_host_setup() {"):]
+    assert body.index("check_install_dir_not_shared") < body.index('chown -R "$(id -un)" "$INSTALL_DIR"')
+
+
+@pytest.mark.parametrize("port", ["077777", "08", "0x7531"])
+def test_incus_port_must_be_plain_decimal(tmp_path, port):
+    proc, _ = _run(
+        tmp_path,
+        ["log", "warn", "die", "validate_incus_port"],
+        f'TAOS_INCUS_PORT="{port}"\nvalidate_incus_port\n',
+    )
+    assert proc.returncode != 0, f"port {port} accepted:\n{proc.stdout}"

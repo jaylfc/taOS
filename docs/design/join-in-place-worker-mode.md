@@ -149,8 +149,9 @@ dir `/var/lib/taos-cluster-worker/state`.
   `incus already initialised: leaving existing pools and containers alone`.
 - `taos` has no password and `/usr/sbin/nologin`, and is NOT added to
   `incus-admin` (that group is root in practice) nor given
-  `SupplementaryGroups=`. Its only root action is the one deploy helper, via a
-  sudoers line naming `taos` and the single helper path.
+  `SupplementaryGroups=`. The in-place installer writes no deploy helper and
+  no sudoers line, so installing engines remotely is not available on this
+  path until the narrow root helper (fixed, logged action list) lands.
 - Pairing runs in the foreground (`--pair-only`, as `taos`) so the PIN prints
   on the installer's terminal; the service then starts with a key in place.
 - The unit runs `... --headless --join-in-place --no-incus-enroll`. Enrolment
@@ -163,11 +164,14 @@ dir `/var/lib/taos-cluster-worker/state`.
 ## Rollback
 
 - A worker joined by the installer (`TAOS_WORKER_MODE=in-place`): run
-  `sudo systemctl disable --now tinyagentos-worker` and remove
-  `/etc/systemd/system/tinyagentos-worker.service`. A manually configured
+  `sudo systemctl disable --now tinyagentos-worker`; keep
+  `/etc/systemd/system/tinyagentos-worker.service` disabled for seven days
+  (the retired-service rule below), then remove it. A manually configured
   `taos-join` service: stop and disable it. Either way the engines keep running
-  standalone exactly as before; nothing on the host is modified or deleted by
-  the join.
+  standalone exactly as before. What the install left stays until removed by
+  hand: the `taos` system user, the checkout in the install dir (owned by
+  `taos`), the state dir with the signing key, and the `/etc/taos/ports.tsv`
+  line. The installer never touches an install dir another service uses.
 - Controller side: remove the remote (`DELETE /api/cluster/remotes/<name>` or
   `incus remote remove`) and unregister the worker
   (`DELETE /api/cluster/workers/<name>`, which revokes the signing key and ends

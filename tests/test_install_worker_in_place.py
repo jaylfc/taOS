@@ -92,7 +92,7 @@ def _run(tmp_path: Path, body: str, *, mode="in-place", pools="team,btrfs,,1",
     ) % (0 if have_user else 2)
     _stub(bindir, "getent", getent_body)
 
-    funcs = "\n".join(_extract_function(INSTALL_SCRIPT, n) for n in FUNCTIONS) + "\ncheck_state_dir_on_disk() { :; }  # stubbed: it has its own tests (hardening file)\n"
+    funcs = "\n".join(_extract_function(INSTALL_SCRIPT, n) for n in FUNCTIONS) + "\ncheck_state_dir_on_disk() { :; }  # stubbed: it has its own tests (hardening file)\ncheck_install_dir_not_shared() { :; }  # stubbed: own tests in state_dir_guards\n"
     inst = tmp_path / "opt" / "tinyagentos"
     (inst / "scripts").mkdir(parents=True)
     (inst / "scripts" / "taos-deploy-helper.sh").write_text("#!/bin/sh\n")
@@ -347,7 +347,7 @@ def test_in_place_rerun_stops_unit_before_reclaim_and_restarts(tmp_path):
                       for n in ("log", "warn", "die", "have_root_or_sudo",
                                 "in_place_host_setup", "install_linux_systemd_in_place",
                                 "validate_incus_port", "record_incus_port",
-                                "in_place_exit_warning")) + "\ncheck_state_dir_on_disk() { :; }  # stubbed: it has its own tests (hardening file)\n"
+                                "in_place_exit_warning")) + "\ncheck_state_dir_on_disk() { :; }  # stubbed: it has its own tests (hardening file)\ncheck_install_dir_not_shared() { :; }  # stubbed: own tests in state_dir_guards\n"
     script = f"""#!/usr/bin/env bash
 set -euo pipefail
 export STUB_LOG="{log}"

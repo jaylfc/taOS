@@ -96,8 +96,11 @@ left alone. Defaults: install dir `/opt/tinyagentos`, state dir
 resolve to `/opt/<name>`, the state dir to `/var/lib/taos-cluster-worker/<x>` or
 `/opt/<x>/<y>`, never inside the install dir; `..` and anything else is refused
 before the installer touches disk). The state dir must not be a symlink, its
-parent stays owned by root, and an existing populated dir that `taos` does not
-own is refused rather than taken over. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
+parent stays owned by root, every folder above it must be root-owned and not
+writable by other users, and an existing populated dir that `taos` does not
+own is refused rather than taken over. An install dir that another service's
+unit points at (a taOS server checkout on the same host, its firewall or quota
+units) is refused too: set `TAOS_INSTALL_DIR` to a folder of its own. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
 signing key is created 0600, so nothing in it is readable by other accounts. The
 controller URL is required. Pairing runs in the foreground as `taos` (the PIN
 shows on the installer's terminal) before the service starts. The unit passes

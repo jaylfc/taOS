@@ -284,6 +284,7 @@ def test_rerun_restarts_because_it_stopped(tmp_path):
          "validate_incus_port", "record_incus_port", "install_linux_systemd_in_place",
          "in_place_exit_warning"],
         "check_state_dir_on_disk() { :; }  # stubbed: it has its own tests below\n"
+        "check_install_dir_not_shared() { :; }  # stubbed: own tests in state_dir_guards\n"
         "in_place_host_setup\ninstall_linux_systemd_in_place\n",
         unit=str(unit),
         pre_unit_text="[Unit]\nDescription=old\n",

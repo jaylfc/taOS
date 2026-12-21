@@ -1009,6 +1009,37 @@ check_state_dir_on_disk() {
     if [[ -e "$parent" && "$(stat -c %u "$parent")" != "0" ]]; then
         die "the state dir's parent $parent is not owned by root; refusing"
     fi
+    # Every existing ancestor must be root-owned and closed to group/other
+    # writes, or another account could swap a path component between this
+    # check and the root chmod/chown in ensure_taos_user.
+    local a="$parent" mode
+    while :; do
+        if [[ -e "$a" ]]; then
+            [[ "$(stat -c %u "$a")" == "0" ]] || die "$a (above the state dir) is not owned by root; refusing"
+            mode="$(stat -L -c %a "$a")"
+            (( 8#$mode & 8#022 )) && die "other users can write $a (above the state dir); refusing"
+        fi
+        [[ "$a" == "/" ]] && break
+        a="$(dirname "$a")"
+    done
+    return 0
+}
+
+# A checkout at INSTALL_DIR that another service uses (a taOS server on the
+# same host, its firewall or quota units) is never handed to taos: those units
+# run its files as root. Only the worker's own unit may point at it.
+check_install_dir_not_shared() {
+    [[ -d "$INSTALL_DIR" && -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]] || return 0
+    local dirs="${TAOS_SYSTEMD_UNIT_DIRS:-/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system}"
+    local users="" f
+    # shellcheck disable=SC2086
+    while IFS= read -r f; do
+        [[ -z "$f" || "$f" == *tinyagentos-worker.service* ]] && continue
+        users+=" $(basename "$f")"
+    done < <(grep -rlF -- "$INSTALL_DIR" $dirs 2>/dev/null || true)
+    if [[ -n "$users" ]]; then
+        die "$INSTALL_DIR is used by other services:$users; set TAOS_INSTALL_DIR to a folder of its own for the worker"
+    fi
     return 0
 }
 
@@ -1049,6 +1080,7 @@ in_place_host_setup() {
     # The installing user clones + builds the venv; ensure_taos_user hands the
     # tree to taos afterwards. Reclaim it first so a re-run can git-update.
     check_state_dir_on_disk
+    check_install_dir_not_shared
     $sudo_cmd mkdir -p "$INSTALL_DIR" "$WORKER_STATE_DIR"
     $sudo_cmd chown -R "$(id -un)" "$INSTALL_DIR"
 }
@@ -1691,7 +1723,9 @@ ensure_taos_user() {
 validate_incus_port() {
     local port="${TAOS_INCUS_PORT:-}"
     [[ -z "$port" ]] && return 0
-    if ! [[ "$port" =~ ^[0-9]+$ ]] || (( port < 30000 || port > 32767 )); then
+    # Plain decimal only: bash arithmetic reads a leading 0 as octal, so 077777
+    # would pass here as 32767 while the worker parses it as 77777.
+    if ! [[ "$port" =~ ^[1-9][0-9]*$ ]] || (( 10#$port < 30000 || 10#$port > 32767 )); then
         die "TAOS_INCUS_PORT=$port is outside the taOS safe port range 30000-32767"
     fi
 }

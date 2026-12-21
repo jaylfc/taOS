@@ -45,8 +45,10 @@ def _required_imports() -> dict[str, str]:
         guarded: set[int] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Try):
-                for inner in ast.walk(node):
-                    guarded.add(id(inner))
+                # Only the try body is optional; except/else/finally run.
+                for stmt in node.body:
+                    for inner in ast.walk(stmt):
+                        guarded.add(id(inner))
         for node in ast.walk(tree):
             if id(node) in guarded:
                 continue
@@ -81,3 +83,19 @@ def test_installer_venv_has_websockets_for_the_worker_link():
     """link_ws.py imports websockets inside try/except only to pick the client
     API version; the worker link cannot open without it."""
     assert "websockets" in _installer_packages()
+
+
+def test_imports_in_except_blocks_are_still_checked(monkeypatch, tmp_path):
+    """Only the try body is optional; an import in an except/else/finally
+    block runs on the normal path and must be in the venv list."""
+    pkg = tmp_path / "worker"
+    pkg.mkdir()
+    (pkg / "m.py").write_text(
+        "try:\n    import optional_mod\nexcept ImportError:\n    import fallback_mod\n"
+        "else:\n    import else_mod\nfinally:\n    import finally_mod\n"
+    )
+    monkeypatch.setattr(sys.modules[__name__], "WORKER_DIR", pkg)
+    monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
+    found = set(_required_imports())
+    assert "optional_mod" not in found
+    assert {"fallback_mod", "else_mod", "finally_mod"} <= found, found

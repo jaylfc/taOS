@@ -256,7 +256,7 @@ async def run_pairing(
             continue
         if resp.status_code == 200:
             key = bytes.fromhex(resp.json()["signing_key"])
-            save_signing_key(state_dir, key)
+            await asyncio.to_thread(save_signing_key, state_dir, key)
             await pin_controller_after_pairing(client, controller_url, state_dir)
             return key
         # 404 or any other error
@@ -313,7 +313,7 @@ async def run_manual_pairing(
             continue
         if resp.status_code == 200:
             key = bytes.fromhex(resp.json()["signing_key"])
-            save_signing_key(state_dir, key)
+            await asyncio.to_thread(save_signing_key, state_dir, key)
             await pin_controller_after_pairing(client, controller_url, state_dir)
             return key
         raise RuntimeError(
