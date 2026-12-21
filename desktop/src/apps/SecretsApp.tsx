@@ -63,10 +63,10 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
   const [auditOpenFor, setAuditOpenFor] = useState<string | null>(null);
   const [auditEntries, setAuditEntries] = useState<Record<string, AuditEntry[]>>({});
   const [auditLoading, setAuditLoading] = useState<string | null>(null);
-  const [auditErrorFor, setAuditErrorFor] = useState<string | null>(null);
+  const [auditErrors, setAuditErrors] = useState<ReadonlySet<string>>(new Set());
   // Per-secret request generation: only the latest audit fetch for a
   // secret may apply its result or clear its loading state.
-  const auditGenRef = useRef<Record<string, number>>({});
+  const auditGenRef = useRef<Map<string, number>>(new Map());
   // Cached entries only count when the name is an OWN key of the cache:
   // a secret named e.g. "constructor" must not read Object.prototype
   // members as if they were audit rows.
@@ -190,11 +190,16 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
 
   const fetchAudit = async (secret: Secret) => {
     if (!secret.id) return;
-    const gen = (auditGenRef.current[secret.name] ?? 0) + 1;
-    auditGenRef.current[secret.name] = gen;
-    const isCurrent = () => auditGenRef.current[secret.name] === gen;
+    const gen = (auditGenRef.current.get(secret.name) ?? 0) + 1;
+    auditGenRef.current.set(secret.name, gen);
+    const isCurrent = () => auditGenRef.current.get(secret.name) === gen;
     setAuditLoading(secret.name);
-    setAuditErrorFor((cur) => (cur === secret.name ? null : cur));
+    setAuditErrors((prev) => {
+      if (!prev.has(secret.name)) return prev;
+      const next = new Set(prev);
+      next.delete(secret.name);
+      return next;
+    });
     try {
       const res = await fetch(`/api/secrets/${secret.id}/audit`, {
         headers: { Accept: "application/json" },
@@ -208,7 +213,9 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
     } catch {
       // A failed fetch is NOT an empty log: surface an error with a
       // retry instead of showing "No reads recorded yet."
-      if (isCurrent()) setAuditErrorFor(secret.name);
+      if (isCurrent()) {
+        setAuditErrors((prev) => new Set(prev).add(secret.name));
+      }
     } finally {
       if (isCurrent()) {
         setAuditLoading((cur) => (cur === secret.name ? null : cur));
@@ -519,7 +526,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
                       </p>
                       {auditLoading === secret.name ? (
                         <p className="text-sm text-shell-text-tertiary">Loading access log...</p>
-                      ) : auditErrorFor === secret.name ? (
+                      ) : auditErrors.has(secret.name) ? (
                         <p className="text-sm text-shell-text-tertiary">
                           Could not load the access log.{" "}
                           <button
