@@ -158,6 +158,77 @@ private slots:
         QCOMPARE(FormFactor::inputFlagsFor(T::Mouse), FormFactor::InputFlags(FormFactor::Pointer));
         QCOMPARE(FormFactor::inputFlagsFor(T::Unknown), FormFactor::InputFlags(FormFactor::NoInput));
     }
+    void remoteOverrideSetAndRevert() {
+        FormFactor::setOverride(QString());
+        FormFactor ff(QSize(412, 915), 1, FormFactor::Touch);
+        ff.setSafeAreas(QMarginsF(1, 2, 3, 4));
+        QSignalSpy spy(&ff, &FormFactor::changed);
+        QVERIFY(!ff.hasRemoteOverride());
+        QVERIFY(ff.setRemoteOverride(QStringLiteral("stream-engine"), QStringLiteral("expanded"),
+                                     QStringLiteral("landscape"), QMarginsF(8, 12, 5, 20),
+                                     QStringLiteral("both")));
+        QVERIFY(ff.hasRemoteOverride());
+        QCOMPARE(ff.remoteOverrideOwner(), QStringLiteral("stream-engine"));
+        QCOMPARE(ff.sizeClass(), QStringLiteral("expanded"));
+        QCOMPARE(ff.surface(), QStringLiteral("desktop"));
+        QCOMPARE(ff.orientation(), QStringLiteral("landscape"));
+        QCOMPARE(ff.inputType(), QStringLiteral("both"));
+        QCOMPARE(ff.safeAreas(), (QVariantList{12.0, 20.0, 8.0, 5.0}));
+        QCOMPARE(spy.count(), 1);
+
+        ff.setSafeAreas(QMarginsF(6, 7, 9, 10));   // the output's own, hidden until revert
+        QCOMPARE(ff.safeAreas(), (QVariantList{12.0, 20.0, 8.0, 5.0}));
+        QCOMPARE(spy.count(), 1);
+
+        QVERIFY(ff.revertRemoteOverride(QStringLiteral("stream-engine")));
+        QVERIFY(!ff.hasRemoteOverride());
+        QCOMPARE(ff.sizeClass(), QStringLiteral("compact"));
+        QCOMPARE(ff.surface(), QStringLiteral("phone"));
+        QCOMPARE(ff.orientation(), QStringLiteral("portrait"));
+        QCOMPARE(ff.inputType(), QStringLiteral("touch"));
+        QCOMPARE(ff.safeAreas(), (QVariantList{7.0, 10.0, 6.0, 9.0}));
+        QCOMPARE(spy.count(), 2);
+    }
+    void remoteOverrideRefusesOtherCallers() {
+        FormFactor ff(QSize(412, 915), 1, FormFactor::Touch);
+        QVERIFY(!ff.setRemoteOverride(QString(), QStringLiteral("expanded"), QStringLiteral("landscape"),
+                                      QMarginsF(), QStringLiteral("touch")));
+        QVERIFY(!ff.hasRemoteOverride());
+        QVERIFY(ff.setRemoteOverride(QStringLiteral("engine-a"), QStringLiteral("expanded"),
+                                     QStringLiteral("landscape"), QMarginsF(), QStringLiteral("touch")));
+        QVERIFY(!ff.setRemoteOverride(QStringLiteral("engine-b"), QStringLiteral("regular"),
+                                      QStringLiteral("landscape"), QMarginsF(), QStringLiteral("touch")));
+        QVERIFY(!ff.revertRemoteOverride(QStringLiteral("engine-b")));
+        QCOMPARE(ff.sizeClass(), QStringLiteral("expanded"));
+        QVERIFY(ff.revertRemoteOverride(QStringLiteral("engine-a")));
+        QVERIFY(!ff.hasRemoteOverride());
+    }
+    void remoteOverrideScopedPerOutput() {
+        FormFactor phone(QSize(412, 915), 1, FormFactor::Touch);
+        FormFactor desktop(QSize(1920, 1080), 1, FormFactor::Pointer);
+        QVERIFY(phone.setRemoteOverride(QStringLiteral("engine-a"), QStringLiteral("regular"),
+                                        QStringLiteral("portrait"), QMarginsF(8, 12, 5, 20),
+                                        QStringLiteral("touch")));
+        QCOMPARE(phone.surface(), QStringLiteral("tablet"));
+        QCOMPARE(desktop.sizeClass(), QStringLiteral("expanded"));
+        QCOMPARE(desktop.surface(), QStringLiteral("desktop"));
+        QCOMPARE(desktop.orientation(), QStringLiteral("landscape"));
+        QCOMPARE(desktop.inputType(), QStringLiteral("pointer"));
+        QCOMPARE(desktop.safeAreas(), (QVariantList{0.0, 0.0, 0.0, 0.0}));
+    }
+    void namedOverrideBeatsRemoteOverride() {
+        FormFactor ff(QSize(412, 915), 1, FormFactor::Touch);
+        QVERIFY(ff.setRemoteOverride(QStringLiteral("engine-a"), QStringLiteral("regular"),
+                                     QStringLiteral("landscape"), QMarginsF(8, 12, 5, 20),
+                                     QStringLiteral("both")));
+        FormFactor::setOverride(QStringLiteral("desktop"));
+        QCOMPARE(ff.surface(), QStringLiteral("desktop"));
+        QCOMPARE(ff.inputType(), QStringLiteral("pointer"));
+        QCOMPARE(ff.safeAreas(), (QVariantList{0.0, 0.0, 0.0, 0.0}));
+        FormFactor::setOverride(QString());
+        QCOMPARE(ff.surface(), QStringLiteral("tablet"));
+        QCOMPARE(ff.safeAreas(), (QVariantList{12.0, 20.0, 8.0, 5.0}));
+    }
 };
 
 int main(int argc, char **argv) {

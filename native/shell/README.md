@@ -341,6 +341,13 @@ without anything restarting. Programs make one with `FormFactor::forScreen(scree
 size from the screen (already in dp) and follows its geometry; `parent` must outlive the QML engine. The
 dock has a window per output, so it puts a FormFactor in each window's own QML context instead.
 
+`setRemoteOverride(callerId, sizeClass, orientation, safeAreas, inputType)` lets an external engine
+(the iPhone mirror stream) override one output while a remote device is attached, and
+`revertRemoteOverride(callerId)` returns it to the output's own values, including any change to them
+made in the meantime. An empty `callerId` is refused, and while an override is set only its owner can
+change or revert it. The class does not authenticate `callerId` or notice a detach: whatever hosts
+the engine has to do both. Nothing calls it yet, and it acts on one instance in one process.
+
 `TAOS_FORM_FACTOR=phone-portrait|phone-landscape|desktop` overrides every property for tests and
 screenshots. The theme v2 `layout` piece lists (`THEME-FORMAT.md`) are selected by this sizeClass, not
 by the surface's own width. `native/ci/check_formfactor.py` lints the in-flight launcher, dock,

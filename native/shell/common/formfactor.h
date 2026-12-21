@@ -56,9 +56,10 @@ public:
     // Live input devices on this output; recomputes inputType.
     void setInputs(InputFlags inputs);
     InputFlags inputs() const { return m_inputs; }
-    // Top, bottom, left, right insets in dp.
+    // Top, bottom, left, right insets in dp. These are the output's own; a remote
+    // override reports its insets instead until it is reverted.
     void setSafeAreas(const QMarginsF &areas);
-    QMarginsF safeAreasMargins() const { return m_areas; }
+    QMarginsF safeAreasMargins() const { return m_shownAreas; }
 
     QString sizeClass() const { return m_sizeClass; }
     QString inputType() const { return m_inputType; }
@@ -77,6 +78,20 @@ public:
     // The flag one device type counts as; a touchpad is a pointer, not touch.
     static InputFlags inputFlagsFor(QInputDevice::DeviceType type);
 
+    // Override of this one output by an external engine (the iPhone mirror stream)
+    // while a remote device is attached: size class, orientation, safe areas (the
+    // iOS insets) and input type. `callerId` is a non-empty owner name that the
+    // host process has already authenticated; this class does not authenticate it.
+    // While an override is set, only that owner may change or revert it. The host
+    // must call revertRemoteOverride on detach or engine exit. TAOS_FORM_FACTOR
+    // takes precedence over a remote override.
+    bool setRemoteOverride(const QString &callerId, const QString &sizeClass,
+                           const QString &orientation, const QMarginsF &safeAreas,
+                           const QString &inputType);
+    bool revertRemoteOverride(const QString &callerId);
+    bool hasRemoteOverride() const { return !m_remoteOwner.isEmpty(); }
+    QString remoteOverrideOwner() const { return m_remoteOwner; }
+
 signals:
     void changed();
 
@@ -92,8 +107,11 @@ private:
     QSize m_size;
     qreal m_devicePixelRatio;
     InputFlags m_inputs;
-    QMarginsF m_areas;
+    QMarginsF m_areas, m_shownAreas;   // the output's own insets, and the ones reported
     QString m_sizeClass, m_inputType, m_orientation, m_surface;
+    QString m_remoteOwner;   // empty when there is no remote override
+    QString m_remoteSizeClass, m_remoteOrientation, m_remoteInputType;
+    QMarginsF m_remoteAreas;
     static QString m_override;
     static QSet<FormFactor *> m_instances;
 };

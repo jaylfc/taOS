@@ -64,11 +64,32 @@ void FormFactor::setInputs(InputFlags inputs) {
 void FormFactor::setSafeAreas(const QMarginsF &areas) {
     if (m_areas == areas) return;
     m_areas = areas;
-    emit changed();
+    recompute();
+}
+
+bool FormFactor::setRemoteOverride(const QString &callerId, const QString &sizeClass,
+                                   const QString &orientation, const QMarginsF &safeAreas,
+                                   const QString &inputType) {
+    if (callerId.isEmpty()) return false;
+    if (hasRemoteOverride() && m_remoteOwner != callerId) return false;
+    m_remoteOwner = callerId;
+    m_remoteSizeClass = sizeClass;
+    m_remoteOrientation = orientation;
+    m_remoteInputType = inputType;
+    m_remoteAreas = safeAreas;
+    recompute();
+    return true;
+}
+
+bool FormFactor::revertRemoteOverride(const QString &callerId) {
+    if (!hasRemoteOverride() || m_remoteOwner != callerId) return false;
+    m_remoteOwner.clear();
+    recompute();
+    return true;
 }
 
 QVariantList FormFactor::safeAreas() const {
-    return {m_areas.top(), m_areas.bottom(), m_areas.left(), m_areas.right()};
+    return {m_shownAreas.top(), m_shownAreas.bottom(), m_shownAreas.left(), m_shownAreas.right()};
 }
 
 void FormFactor::setOverride(const QString &name) {
@@ -98,6 +119,7 @@ FormFactor::InputFlags FormFactor::inputsFromDevices() {
 
 void FormFactor::recompute() {
     QString nextSizeClass, nextInputType, nextOrientation, nextSurface;
+    QMarginsF nextAreas = m_areas;
 
     if (m_override == QLatin1String("phone-portrait")) {
         nextSizeClass = QLatin1String(kCompact);
@@ -114,6 +136,12 @@ void FormFactor::recompute() {
         nextInputType = QLatin1String(kPointer);
         nextOrientation = QLatin1String(kLandscape);
         nextSurface = QLatin1String(kDesktop);
+    } else if (hasRemoteOverride()) {
+        nextSizeClass = m_remoteSizeClass;
+        nextInputType = m_remoteInputType;
+        nextOrientation = m_remoteOrientation;
+        nextSurface = surfaceForSizeClass(nextSizeClass);
+        nextAreas = m_remoteAreas;
     } else {
         nextSizeClass = sizeClassForWidth(m_size.width());
         if (m_inputs & Touch && m_inputs & Pointer) nextInputType = QLatin1String(kBoth);
@@ -129,6 +157,7 @@ void FormFactor::recompute() {
     if (m_inputType != nextInputType) { m_inputType = nextInputType; anythingChanged = true; }
     if (m_orientation != nextOrientation) { m_orientation = nextOrientation; anythingChanged = true; }
     if (m_surface != nextSurface) { m_surface = nextSurface; anythingChanged = true; }
+    if (m_shownAreas != nextAreas) { m_shownAreas = nextAreas; anythingChanged = true; }
     if (anythingChanged) emit changed();
 }
 
