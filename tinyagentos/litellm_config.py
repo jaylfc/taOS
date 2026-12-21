@@ -277,6 +277,7 @@ def build_model_list(
         prefix = CHAT_BACKEND_TYPE_MAP.get(backend_type, "openai")
         url = backend.get("url", "").rstrip("/")
         model_name = backend.get("model", "default")
+        first_entry = len(model_list)
 
         litellm_params = {
             "model": f"{prefix}/{model_name}",
@@ -470,5 +471,11 @@ def build_model_list(
                             },
                         })
                         aliased_embedding_claimed = True
+
+        # The serving engine, when the owner names it (``engine: strata``): the
+        # gateway sends engine-specific headers only to routes that carry it.
+        if backend.get("engine"):
+            for entry in model_list[first_entry:]:
+                entry["metadata"]["engine"] = backend["engine"]
 
     return model_list

@@ -3563,6 +3563,36 @@ and
   Upstream failures and timeouts are a 502; the backend's key and URL never
   appear in a response or a log line.
 
+**Strata priority and client name.** Strata, the local model engine, has one
+slot. A chat request (streaming or not) may carry
+`X-Strata-Priority: interactive` (only that value, in any case; anything else
+is ignored) to go ahead of normal requests in Strata's queue. Any caller
+permitted to use the model may ask: there is no separate permission for it yet,
+so set it only when a person is waiting for the answer. The gateway also sends
+`X-Client: <caller id>` (the agent id, `node:<id>`, `user:<id>` or `local`,
+reduced to `A-Z a-z 0-9 . _ : @ -` and 64 characters) for Strata's log; an
+`X-Client` sent by the caller is ignored. Both headers go ONLY to a backend
+whose config entry says `engine: strata`, decided per attempt, so a failover to
+another backend drops them. The other request headers are never passed on.
+Embeddings, images and speech are not affected.
+
+The owner sets this once on the Strata backend's entry under `backends:` in
+the controller config:
+
+```yaml
+backends:
+- name: <your Strata backend>
+  type: openai-compatible   # or another self-hosted type such as llama-cpp
+  url: <its URL>
+  engine: strata
+```
+
+Save it with `PUT /api/config` (session only; applies to the next request, no
+restart) or edit `config.yaml` and restart the controller. A hosted provider
+type (`openai`, `anthropic`, `openrouter`, `kilocode`, `deepseek`, `nous`)
+never gets the headers, marked or not. `openai-compatible` can be either, so
+mark it only when it really is your Strata.
+
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and
 are unchanged.
