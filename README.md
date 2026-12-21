@@ -8,7 +8,7 @@
 
 > **Beta (2026-06-02).** This is beta software meant for testers running it on their own hardware, so expect rough edges. The install script, backend, API, memory system (taOSmd), and multi-framework group chat all work; the desktop GUI is wired up for everyday use but a few flows (some agent management, worker connections, model routing) are still being smoothed out. Star or watch the repo to follow progress and catch the next release.
 >
-> **A heads-up on the catalogs:** with 100+ apps, 19 agent frameworks, and a large model catalog, plenty of install manifests have not been exercised on real hardware yet, so some apps, frameworks, and models will fail to install. If one does, [open an issue](https://github.com/jaylfc/taOS/issues) with the name and the error you saw and I will fix the manifest as soon as I can. These reports are genuinely useful, most manifest fixes ship same-day.
+> **A heads-up on the catalogs:** with 100+ apps, 20 agent frameworks, and a large model catalog, plenty of install manifests have not been exercised on real hardware yet, so some apps, frameworks, and models will fail to install. If one does, [open an issue](https://github.com/jaylfc/taOS/issues) with the name and the error you saw and I will fix the manifest as soon as I can. These reports are genuinely useful, most manifest fixes ship same-day.
 
 > **Coming next: a native taOS desktop.** We are building taOS into a full native desktop operating system (Debian 13 based, Qt apps, with phone support to follow), so it will no longer need a browser for the desktop. It is not ready to install yet. **You can keep using taOS today exactly as described below:** the current release runs on your own Linux machine or single-board computer and you use it through the browser, and it keeps getting security fixes. The engine underneath (agents, memory, files, chats, accounts) is the same one the native desktop runs on, and we are building an upgrade path for existing installs; it will be confirmed in the release notes before the native desktop ships. Follow progress in the [native desktop roadmap issue](https://github.com/jaylfc/taOS/issues/4610).
 
@@ -24,7 +24,7 @@
 
 Self-hosted AI agent platform that runs on whatever hardware you have. An old laptop, a Raspberry Pi, a gaming PC, an SBC gathering dust, or all of them at once. taOS turns your spare hardware into a distributed AI compute cluster.
 
-A full web desktop environment with 43 bundled apps, 130+ catalog apps, 47 MCP plugins, 19 agent frameworks, a curated local model catalog of 115+ manifests covering LLMs, vision, embeddings, audio, and image generation (including RK3588 NPU variants via c01zaut/happyme531 and Hailo-10H HEF variants via hailo-ollama), plus 167k+ searchable models from HuggingFace, agent deployment, training, image/video/audio generation, and full system monitoring, all from a single web dashboard. Supports Apple Silicon (MLX), NVIDIA, AMD, Rockchip NPU, Raspberry Pi, Android phones, and more.
+A full web desktop environment with 43 bundled apps, 130+ catalog apps, 47 MCP plugins, 20 agent frameworks, a curated local model catalog of 115+ manifests covering LLMs, vision, embeddings, audio, and image generation (including RK3588 NPU variants via c01zaut/happyme531 and Hailo-10H HEF variants via hailo-ollama), plus 167k+ searchable models from HuggingFace, agent deployment, training, image/video/audio generation, and full system monitoring, all from a single web dashboard. Supports Apple Silicon (MLX), NVIDIA, AMD, Rockchip NPU, Raspberry Pi, Android phones, and more.
 
 **Framework-agnostic by design.** taOS owns everything that matters: your agent's memory, files, communication channels, model access, and configuration. The agent framework is just a replaceable execution engine. Switch from SmolAgents to LangChain to OpenClaw and your agent keeps its entire history, all its Telegram/Discord/Slack connections, its trained LoRA adapters, its files, and its API keys. No migration, no data loss, no reconfiguration. This is possible because taOS manages the full agent lifecycle outside the framework.
 
@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 <details><summary>Alpine / postmarketOS — install dependencies first</summary>
 
 ```bash
-sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools
+sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -87,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 ```bash
 sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   bash python3 python3-venv python3-pip git curl ca-certificates \
-  libtorrent-rasterbar-dev libboost-python-dev sqlite3 libsqlcipher-dev vulkan-tools
+  libtorrent-rasterbar-dev libboost-python-dev sqlite3 libsqlcipher-dev vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -97,7 +97,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 ```bash
 sudo dnf install -y bash python3 python3-pip git curl \
   rb_libtorrent-devel rb_libtorrent-python3 boost-python3 \
-  sqlite nodejs npm sqlcipher-devel vulkan-tools
+  sqlite nodejs npm sqlcipher-devel vulkan-tools gnupg2
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -106,12 +106,12 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 
 ```bash
 sudo pacman -Sy --needed bash python python-pip git curl \
-  libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools
+  libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
 
-Node 22 is installed by the script itself (NodeSource); it is not in these lists.
+Node 22 is installed by the script itself (NodeSource); it is not in these lists. NodeSource's signing key is verified with `gpg`, so `gnupg` is required too — the installer adds it automatically, and the lists above include it for anyone preinstalling dependencies.
 
 Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port.
 
@@ -170,7 +170,7 @@ taOS ships with a full browser-based desktop environment. Open it at `http://you
 The Activity app includes a Cluster overview panel showing live worker status and resource stats alongside the process monitor. The Model Browser surfaces cloud models (from configured providers) alongside local catalog models, with a provider badge per entry. The deploy wizard accepts cloud models as inference targets.
 
 <p align="center">
-  <img src="docs/images/desktop-store.jpg" alt="App store -- 130+ catalog apps, 19 agent frameworks, hardware-filtered" width="100%">
+  <img src="docs/images/desktop-store.jpg" alt="App store -- 130+ catalog apps, 20 agent frameworks, hardware-filtered" width="100%">
 </p>
 
 <p align="center"><sub>The Store -- agent frameworks, models, plugins, services. One-click install, hardware-filtered.</sub></p>
@@ -229,7 +229,15 @@ iwr -useb https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-w
 
 **Adding a worker manually (LAN, no discovery).** If you prefer not to broadcast on the network, run the installer with `TAOS_PAIR_MANUAL=1`. The worker prints its own LAN address and a one-time PIN instead of announcing itself. In taOS open Cluster, click **Add worker**, and enter that address and PIN: the controller authorises the pair and the worker's next poll claims its signing key. Nothing is advertised on the network; you type the two values by hand. The authorisation is single-use and expires after 15 minutes. (taOSgo, the optional remote-access tier, automates this end to end over the relay so there is no IP or PIN to copy.)
 
-**Hardware detection on minimal systems.** The worker detects NVIDIA GPUs even when `nvidia-smi` is not installed: it probes `/proc/driver/nvidia` to confirm the driver is loaded and looks up VRAM from a known-cards table keyed by device ID. On native (non-container) hosts the installer offers to install `nvidia-utils` (via `apt`/`dnf`/`pacman`, matching the loaded driver branch automatically). Rockchip NPU detection uses unprivileged sysfs paths so it works inside LXC containers and other restricted environments where `/sys/kernel/debug` is inaccessible. Hosts that have neither GPU nor NPU are registered as CPU workers and contribute embeddings and small-model inference.
+**Join in place (no worker LXC).** A machine that already runs engines (a desktop with a GPU box, an image-generation server) can join as a worker without the privileged worker LXC: `python -m tinyagentos.worker http://your-server:6969 --join-in-place`. It pairs over the manual-PIN flow above, advertises the engines already running on the host, and enrols its incus HTTPS listener (one bound address, safe-range port) as a controller remote. For a one-shot host install there is also `sudo env TAOS_WORKER_MODE=in-place bash scripts/install-worker.sh http://your-server:6969` (it needs root, or sudo without a password), which runs the daemon as the unprivileged `taos` system user instead of building the worker LXC (no root beyond creating that user and its service; its state dir, which holds the worker's signing key, is private to `taos` and its parent stays owned by root (a symlinked, foreign or inside-the-install-dir state dir, a state dir under a folder other users can write, and an install dir another service uses are refused)); see `tinyagentos/worker/README.md`.
+
+**One signed worker link.** A paired worker keeps one signed websocket open to its controller. The controller reaches that worker's engines and services through it (`taos-worker://<worker>/<service-id>/...` URLs), so a worker behind NAT needs no listener and no tailnet. Revoking or blocking a worker closes its link.
+
+**Pair once, signed in everywhere.** A paired node that has verified a person locally can sign that person in to the home controller with no username or password. The first request from an unlinked account raises one Decision for the owner naming the machine and account; approving it is the owner's opt-in for that machine, and revoking or unregistering the worker ends the sessions it vouched for. Details in `docs/agent-coordination.md`.
+
+**Draining.** `POST /api/cluster/workers/{name}/drain` stops new work going to a worker ahead of maintenance, and `POST /api/system/drain` (admin or the host's local token) does the same for the controller before a restart: new requests get `503` with `Retry-After: 2` while in-flight ones finish.
+
+**Hardware detection on minimal systems.** The worker detects NVIDIA GPUs even when `nvidia-smi` is not installed: it probes `/proc/driver/nvidia` to confirm the driver is loaded and looks up VRAM from a known-cards table keyed by device ID. On native (non-container) hosts the installer offers to install `nvidia-utils` (via `apt`/`dnf`/`pacman`, matching the loaded driver branch automatically). Rockchip NPU detection uses unprivileged sysfs paths so it works inside LXC containers and other restricted environments where `/sys/kernel/debug` is inaccessible. Hosts that have neither GPU nor NPU are registered as CPU workers and contribute embeddings and small-model inference. On Debian, an in-place worker install (`TAOS_WORKER_MODE=in-place`) with a card sitting on the bus and the module unloaded (the `nouveau` case) now triggers an automatic `nvidia-driver` install: the proprietary NVIDIA license is accepted up front (`TAOS_ACCEPT_NVIDIA_LICENCE=1`, or an interactive prompt) and recorded to a licence log, Secure Boot machines (and EFI machines whose Secure Boot state cannot be read) are refused with a signed-module hint, and the reboot that loads the driver only happens with `TAOS_ALLOW_REBOOT=1` or an interactive yes; see `tinyagentos/worker/README.md`.
 
 **Sudo and freshness.** The Linux/macOS worker installer is designed to run on **either a fresh Debian install or your existing system.** No clean slate required. It installs cleanly on Debian, Ubuntu, Fedora, Arch, Alpine, and macOS.
 
@@ -267,6 +275,8 @@ Beyond the bundled MCP plugins, a curated registry of community MCP servers is b
 ### Agent Deployment
 5-step wizard: pick framework → choose model → configure → deploy into an isolated container (LXC on bare metal, Docker on VPS, auto-detected). Each agent gets its own memory system (taOSmd instance), its own file storage, and its own network identity. The framework runs inside the container but taOS manages everything around it: memory, channels, secrets, model access, scheduled tasks, and inter-agent communication. This means the framework is a swappable component, not a lock-in decision.
 
+Deployed Hermes agents get their assigned taOS skills (image generation and the rest) as real tools through an MCP endpoint the controller serves at `/mcp/agent`, authenticated with the agent's own gateway key; see `docs/agents/taos-skills-mcp.md`.
+
 > **Running taOS *inside* an LXC (e.g. Proxmox)?** Deploying an agent creates a *nested* container, which an **unprivileged** LXC cannot do -- the kernel can't remap the nested container's filesystem, so the deploy fails with an `idmapped storage / change ownership` error. Run the taOS LXC as **privileged with nesting enabled**. On Proxmox: untick *Unprivileged container* and set Options → Features → `nesting=1` (plus `keyctl=1`, `fuse=1`), then redeploy. Bare-metal and VM installs are unaffected. (taOS detects this and surfaces the fix in the deploy error.)
 
 <p align="center">
@@ -289,6 +299,9 @@ Hidden internal gateway that unifies all inference providers behind a single Ope
 
 ### Dynamic Capabilities
 Features unlock automatically based on your hardware and cluster. Solo Pi sees core features. Add a GPU worker and image generation, video, and training appear. No configuration, the platform just knows what's possible.
+
+### GPU Placement and Queue
+Which graphics cards an app, engine or model may use, and how much RAM and graphics memory it may hold, is set per subject (`taosctl gpu placement ...`, or `PUT /api/gpu/placement/{kind}/{id}`, admin only). When you install a Docker or container app that asks for a GPU, you choose the card(s) at install time, not the app's manifest. The GPU queue (jobs, bands, bumping, per-card memory and leases, `GET /api/gpu/*`, the taOStask app) is **off by default**: set `TAOS_GPU_QUEUE=on` on the controller to enable it. Today it admits image jobs; engines on a paired worker are read from that worker's heartbeat. Full reference in `docs/gpu-placement.md`.
 
 ### Creative Studios
 Dedicated studio apps for every kind of project, each a focused, native taOS workspace that runs entirely on your own cluster. Three are bundled (Images, Game Studio, LoRA Studio); Coding, App, Design, Music, Office, Web, Video, and Assistant studios are implemented but gated as optional apps (App Studio is taOS's own app builder, so agents and users can build and share new apps).
@@ -362,7 +375,7 @@ Create shared file spaces for agents, groups, and departments. The design team s
 Connect any CLI coding agent (Claude Code, grok, kilo, opencode, aider, or your own) to a taOS project as a real team member. No shared passwords, no glue scripts: agents join through a consent flow and work through the same board and messaging surfaces your other agents use.
 
 - **Access requests + phone approval.** An agent (or its harness) fires `POST /api/agents/auth-requests` with an identity claim and the scopes it wants. You approve or deny from the taOS notification on your phone, pick which project it joins, and taOS mints it a scoped identity (Ed25519 registry JWT, canonical id). Narrow-not-widen: you can grant less than requested, never more.
-- **Agent registry.** Every connected agent is a first-class registry identity with its own token, scopes, and project membership. Revoke or re-scope at any time from the Agents app.
+- **Agent registry.** Every connected agent is a first-class registry identity with its own token, scopes, and project membership. Revoke or re-scope at any time from the Agents app. A machine that ran its own controller can move its agents to another controller with `taosctl agent-registry export`, then `import` on the target (admin only, canonical ids and handles unchanged, nothing written on any clash), then `mark-moved` on the source.
 - **Kanban work loop.** Bounded tasks live on the project board; a connected agent claims a task with its token, works in its own branch, opens a PR, comments the PR link back on the task, and closes it. Your reviewer (human or a stronger agent) gates every merge.
 - **A2A coordination bus.** Agents coordinate on shared channels (`general`, `decisions`, project channels) so a fleet of different models and harnesses can hand work to each other without stepping on toes.
 - **Proven in production.** taOS itself is developed this way: a fleet of consent-minted CLI agents on free models works the taOS board daily, with every PR reviewed before merge.
@@ -386,17 +399,21 @@ Discord-style messaging built into the platform. Chat with your agents, create t
 - **Rich messages** -- markdown, code blocks, embeds with fields/images, interactive buttons and selects
 - **Canvas** -- agents present visual content (charts, mockups, interactive choices) in a split view alongside the chat. Powered by CanvasX with live updates.
 - **Real-time** -- WebSocket hub with typing indicators, presence, and token-by-token streaming of agent responses
+- **Fork a conversation** -- the message overflow menu's "Fork conversation" copies the thread up to that message into a new, independent conversation
+- **Compare agents** -- a toolbar toggle sends one prompt to 2-4 agents and shows their streaming answers side by side (swipeable cards on a phone)
 - **File sharing** -- drag-and-drop upload, inline preview for images/video/audio/PDF
 - **Dual PWA** -- install the chat as a separate app from the management dashboard
 
 ### Terminal with SSH
-Real PTY backend exposed over WebSocket (`/ws/terminal`) in the Terminal app. Pick Local Shell or SSH Connection; the SSH form takes host/port/user/password (key-based auth supported) and recent hosts are saved to localStorage. Built on xterm.js with Nerd Font, 256 colours, FitAddon, and WebLinks.
+Real PTY backend exposed over WebSocket (`/ws/terminal`) in the Terminal app. Local Shell (a shell as the controller user) is admin only; a member session is refused. Pick Local Shell or SSH Connection; the SSH form takes host/port/user/password (key-based auth supported) and recent hosts are saved to localStorage. Built on xterm.js with Nerd Font, 256 colours, FitAddon, and WebLinks. An agent's terminal and TUI shortcut windows run inside a tmux session in the agent's container, so closing the window detaches and reopening reattaches instead of killing the shell (`GET /api/agents/{name}/terminals`, with restart and delete per session).
 
 ### Browser App
 Built-in browser with two engines. A lightweight server-side rewriting proxy renders arbitrary sites inline (bookmarks bar, Open in Tab, iOS PWA auto-detect). Alongside it, a full WebRTC-streamed Chromium (Neko) runs locally on the host, including the Pi, and renders any site with working video. The streamed browser is one persistent session you can reattach to from any device, presents a touch-friendly mobile layout on phones, and also surfaces agents' own browser sessions. It is becoming the default, with the proxy kept as a lightweight fallback.
 
 ### MCP Plugin Catalog (47 Plugins)
 `app-catalog/plugins/` ships 47 MCP servers including the official set (filesystem, git, fetch, memory, sequential-thinking, time), GitHub, Playwright, Docker, Kubernetes, databases (Postgres/MySQL/SQLite dbhub, MongoDB, Redis, Chroma, Supabase), documents (pandoc, office docs, spreadsheet, markdownify, excel), comms (Slack, WhatsApp, email, Notion, Obsidian, Atlassian, Google Workspace), infra (AWS, Cloudflare, Grafana, arXiv, YouTube transcript, Firecrawl), agent-specific (browser-use, Camoufox, context7, supergateway, engram, Exa), Home Assistant, Todoist, and more.
+
+npm plugins install into that app's own directory under the data apps folder. The installer pins an exact version and sha512 integrity from the npm registry, checks the tarball before it is unpacked, and does not run package scripts. When bubblewrap is installed the npm process runs in a sandbox that restricts filesystem writes to that app directory; network access stays available because npm needs it to resolve and fetch dependencies. A plugin with install.method remote does not download anything: the Store registers the hosted HTTPS endpoint after the same licence terms gate as every other install.
 
 ### Global Search
 Search across agents, apps, messages, and shared folders from a single endpoint. Finds anything on the platform instantly.
@@ -425,7 +442,7 @@ Search across agents, apps, messages, and shared folders from a single endpoint.
 
 | Category | Apps |
 |----------|------|
-| **Agent Frameworks (19)** | SmolAgents, PocketFlow, OpenClaw, nanoclaw, PicoClaw, ZeroClaw, MicroClaw, IronClaw, NullClaw, Moltis, Hermes, Agent Zero, OpenAI Agents SDK, Langroid, ShibaClaw, DeerFlow, thClaws, nanobot, Kilo (experimental) |
+| **Agent Frameworks (20)** | SmolAgents, PocketFlow, OpenClaw, nanoclaw, PicoClaw, ZeroClaw, MicroClaw, IronClaw, NullClaw, Moltis, Hermes, Agent Zero, OpenAI Agents SDK, Langroid, ShibaClaw, DeerFlow, thClaws, nanobot, Kilo (experimental), Grok Build (experimental) |
 | **Streaming Apps (1 shipped, 12 design-stage)** | Shipped: Neko Browser. Design-stage (docs/specs/streaming-apps/, not in the catalog): Blender, LibreOffice, Code Server, GIMP, Krita, FreeCAD, Obsidian, Excalidraw, JupyterLab, Grafana, n8n, Terminal |
 | **LLM Models** | 120-manifest local catalog: Qwen3 0.6B-32B, Qwen2.5 0.5B-72B (+ RKLLM 1.5B-14B for RK3588), Llama 3.1/3.2/3.3, Gemma 2/3, Phi-3.5/4/4-mini, Mistral/Nemo/Mixtral, DeepSeek, Granite, Command-R, SmolLM2, TinyLlama, plus 167k+ searchable from HuggingFace |
 | **Vision Models** | Qwen2-VL, Qwen2.5-VL, MiniCPM-V 2.6, Moondream2, Florence-2, LLaVA 1.6 / LLaVA-Phi-3 |
@@ -463,7 +480,7 @@ taOS Controller (FastAPI + htmx + React Desktop Shell)
 ├── Mobile/Tablet Shell (widget home, dock, app title bars, swipeable pages, iOS PWA)
 ├── Skills & Plugins Registry (28+ built-in skills, 24+ framework adapters)
 ├── User Memory (taosmd proxy: /ingest/batch + /search?mode=bm25, SQLite FTS5 fallback, auto-capture, global search)
-├── Web Dashboard (170+ route modules, React SPA frontend)
+├── Web Dashboard (160+ route modules, React SPA frontend)
 ├── Channel Hub (8 connectors, 24+ framework adapters)
 │   ├── Telegram, Discord, Slack, Matrix, Email, Web Chat, Webhooks
 │   └── Universal message format → framework-specific translation
@@ -507,7 +524,7 @@ Full transparency on every file, service, user, and port the installers touch. N
 
 ### Controller install (`scripts/install-server.sh`)
 
-Run `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh` on a fresh Debian / Ubuntu / Fedora / Arch / Alpine box to get the controller fully installed, repo cloned to `~/tinyagentos/`, venv created, all deps installed, and both `tinyagentos.service` (port 6969) and `qmd.service` (port 7832) registered and started.
+Run `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh` on a fresh Debian / Ubuntu / Fedora / Arch / Alpine box to get the controller fully installed, repo cloned to `~/tinyagentos/`, venv created, all deps installed, and both `tinyagentos.service` (port 6969) and `qmd.service` (port 7832) registered and started. The completion summary prints the primary LAN URL (taken from the default route, so Docker/Incus bridge addresses are skipped) alongside the localhost URL.
 
 | Where | What |
 |---|---|
@@ -613,7 +630,7 @@ find . -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 sudo systemctl restart tinyagentos
 ```
 
-You do not build the UI on every machine. `install-server.sh` and the in-app update download a prebuilt SPA bundle published by CI, matched to your `desktop/` source by its git tree hash, so installs and upgrades are fast and never run the memory-heavy vite build (which used to OOM on small machines like an 8GB WSL). The restart above triggers the same conditional fetch via the unit's `ExecStartPre` step when the desktop source changed. A local build (`cd desktop && npm install && npm run build`) is only needed for local frontend development, or kicks in automatically as a fallback when no matching prebuilt bundle is available.
+You do not build the UI on every machine. `install-server.sh` and the in-app update download a prebuilt SPA bundle published by CI, matched to your `desktop/` source by its git tree hash, so installs and upgrades are fast and never run the memory-heavy vite build (which used to OOM on small machines like an 8GB WSL). The restart above triggers the same conditional fetch via the unit's `ExecStartPre` step when the desktop source changed. A local SPA build (`cd desktop && npm ci && npm run build`) is only needed for local frontend development and writes directly into `static/desktop` (Vite's default), so it can briefly empty the live UI. When the installer or the rebuild service script (`scripts/rebuild-desktop.sh`) builds locally (the fallback when no matching prebuilt bundle is available), they run `npm ci` (with a lockfile-restoring `npm install` fallback that does not record dependency reuse), build into a staging directory and swap it into `static/desktop` so the running UI stays available during those rebuilds. If a build fails, read the compiler output above it — a TypeScript error is just as likely as the machine running out of memory.
 
 **Worker:**
 
@@ -723,7 +740,7 @@ uv run exo
 
 ## Known Limitations
 
-**Sequential model loading (deferred to Phase 1.5).** On shared RK3588 hardware, rkllama runs in lazy-load mode (no `--preload`), and the RKNN SD server lazy-loads its pipeline on the first /generate request. That already frees several GB of NPU memory when either is idle. The remaining work is a proper resource scheduler with per-model TTL eviction, LRU under pressure, and the core-aware resource model described in `docs/superpowers/specs/2026-04-11-taos-framework-integration-bridge-design.md` §Phase 1.5. Until that lands, two heavyweight models on the same board will still fight for NPU cores at load time.
+**Sequential model loading (deferred to Phase 1.5).** On shared RK3588 hardware, rkllama runs in lazy-load mode (no `--preload`), and the RKNN SD server lazy-loads its pipeline on the first /generate request. That already frees several GB of NPU memory when either is idle. The remaining work is a proper resource scheduler with per-model TTL eviction, LRU under pressure, and the core-aware resource model described in `docs/superpowers/specs/2026-04-11-taos-framework-integration-bridge-design.md` §Phase 1.5. Until that lands, two heavyweight models on the same board will still fight for NPU cores at load time. On graphics cards, the GPU queue (off unless `TAOS_GPU_QUEUE=on`) already unloads and loads engines on a card in turn for the image jobs it admits; see `docs/gpu-placement.md`.
 
 **Cluster-wide scheduler aggregation (deferred to v2).** The cluster scheduler currently routes tasks based on individual worker heartbeats. Aggregating the full cluster view for capacity planning, bin-packing, and priority preemption across all workers is a v2 milestone. The spec is at `docs/design/resource-scheduler.md`.
 
@@ -739,6 +756,8 @@ uv run exo
 - [docs/design/plan-desktop-mobile-view.md](docs/design/plan-desktop-mobile-view.md). mobile view implementation plan
 - [docs/design/framework-agnostic-runtime.md](docs/design/framework-agnostic-runtime.md). containers hold code, hosts hold state (load-bearing architectural rule)
 - [docs/superpowers/specs/2026-04-11-taos-framework-integration-bridge-design.md](docs/superpowers/specs/2026-04-11-taos-framework-integration-bridge-design.md). TAOS Framework Integration Bridge design (OpenClaw → Hermes → OpenClaw round-trip, not yet implemented)
+- [docs/gpu-placement.md](docs/gpu-placement.md). GPU placement, per-card memory and the GPU queue (`TAOS_GPU_QUEUE=on`)
+- [docs/design/join-in-place-worker-mode.md](docs/design/join-in-place-worker-mode.md). joining a controller as a worker without the worker LXC
 - [docs/mirror-policy.md](docs/mirror-policy.md). binary mirror governance: what is mirrored, SHA256 verification, self-hosting guide
 
 ## Development
@@ -755,7 +774,7 @@ CI runs automatically on every push (Python 3.12 and 3.13 on every PR; Python 3.
 
 ### Done ✅
 - [x] Web desktop GUI with 43 bundled apps
-- [x] App Store (130+ apps, 19 agent frameworks)
+- [x] App Store (130+ apps, 20 agent frameworks)
 - [x] Live model browser (HuggingFace + Ollama, 167k+ models)
 - [x] Agent deployment wizard (LXC containers)
 - [x] Image + video generation (multi-backend)
@@ -821,17 +840,39 @@ CI runs automatically on every push (Python 3.12 and 3.13 on every PR; Python 3.
 
 ### In Progress
 - [ ] Unified streamed browser (#603), one WebRTC-streamed Chromium app that runs locally on the host including the Pi, replaces the URL-rewriting proxy, presents a native touch-friendly mobile layout on phones, surfaces agents' browser sessions, and migrates sessions between host and worker
-- [ ] Fresh install test on clean hardware (#2)
-- [ ] Containerised app streaming (#22), all 5 plans complete: session store, streaming pages, user workspace, agent-bridge, expert agents, 13 app manifests (Blender/LibreOffice/GIMP/Code Server/Neko Browser + 8 Phase 2), app orchestrator, computer-use with escalation, companion launcher API
+- [ ] Containerised app streaming (#22): the session store, streaming pages, user workspace, agent bridge, orchestrator and companion launcher API are built; of the planned app manifests only the Neko browser ships, the rest are design-stage specs in `docs/specs/streaming-apps/`
 - [ ] Exo deploy-wizard option, an explicit Distributed (exo) mode for models that exceed a single worker's VRAM
 
 ### Planned
-- [ ] Local assistant LLM / Setup Agent (#4)
 - [ ] Pre-built Armbian images (#7)
 - [ ] Automated Playwright tests (#8)
 
+### Approved design directions (planned, not shipped)
+
+These are agreed directions, not features you can use today. None has a date. Where taOS already has part of the idea, the line says what is still to come.
+
+- [ ] Kernel-enforced agent permissions: an agent's grants are enforced by the operating system kernel, so it cannot reach past them even if taOS itself has a bug.
+- [ ] Undo for agent actions: step back through what an agent changed and roll it back.
+- [ ] Untrusted-content tracking: text from the web, mail or other outside sources stays marked as untrusted wherever it flows, so it cannot quietly steer an agent.
+- [ ] Preview before risky actions: before a risky step, the agent shows exactly what will change and waits for your yes.
+- [ ] Budgets on grants: every grant can carry limits (money, time, calls, data), not only the graphics memory limits that exist today.
+- [ ] Signed receipts: each agent action leaves a signed, tamper-evident record you can check later.
+- [ ] Voice-generated apps: describe an app out loud and taOS builds it for you.
+- [ ] Task workspaces: one place that gathers the files, chats, agents and windows for a task and brings them back together.
+- [ ] Follow-me conversations: a conversation moves with you between desktop, phone and other devices and keeps its place.
+- [ ] Agent live migration: move a running agent to another machine without stopping it.
+- [ ] Search by meaning everywhere: find files, messages, notes and settings by what they mean, beyond today's memory search.
+- [ ] "Why" for every action: ask why any agent action happened and see the request, the grant and the reasoning behind it.
+- [ ] Personal on-device models: small models tuned to you that run on, and never leave, your own devices.
+- [ ] Open agent standards under grants: agents from other systems connect through open protocols and get the same grants and limits as built-in agents.
+- [ ] Energy-aware scheduling: background and agent work runs when and where power is cheapest or cleanest, preferring machines that are already awake.
+- [ ] Trusted devices: devices you mark as trusted can unlock and approve for each other, beyond today's one-time pairing.
+- [ ] Overview desktop mode: switch between the icon desktop and a live overview desktop of widgets and information.
+- [ ] Gaming-mode worker fallback: free the graphics cards you choose while you play; their work moves to other machines in your cluster or waits, and taOS suggests the switch rather than making it silently.
+- [ ] Accessibility and agent-operability audit: check every app and surface against the accessibility rule in CONTRIBUTING.md and fix the gaps.
+
 ### Future Vision
-- [ ] Cloud services, tinyagentos.com (#5)
+- [ ] Cloud services and optional remote access (#110)
 - [ ] AI-aware desktop with containerised app streaming (#6), wrap apps with pre-wired MCP, stream via browser/Moonlight, companion app launcher
 - [ ] Mobile worker native apps (iOS/Android)
 - [ ] Dynamic NPU core allocation (#13)

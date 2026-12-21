@@ -46,11 +46,11 @@ System-level recovery is a human decision.
 
 ## Code style (observe, don't impose)
 
-- **No formatter/linter *config* yet, but CI is not silent.** No `.ruff.toml` and no
-  `[tool.ruff]`/`[tool.black]`/`[tool.mypy]` in `pyproject.toml` (ruff may land soon - check
-  `pyproject.toml` first). CI still runs a `lint` job (`python -m compileall tinyagentos/`), and
-  `.githooks/pre-commit` + `.githooks/commit-msg` run the doc-gate + schema-migration checks
-  (enable via `scripts/install-git-hooks.sh`). Match the surrounding code style manually.
+- **Lint is a diff ratchet.** `pyproject.toml` has `[tool.ruff]` selecting only `F` and `E9`; CI's
+  `lint` job runs `compileall` plus ruff on the Python files your PR changed
+  (`scripts/ruff_diff_ratchet.py`). There is no black or mypy config, and `.githooks/pre-commit` +
+  `.githooks/commit-msg` run the doc-gate + schema-migration checks (enable via
+  `scripts/install-git-hooks.sh`). Match the surrounding code style manually.
 - **One concern per module.** No cross-importing between route modules.
 - **Routes access stores via `request.app.state`** (dependency injection), not by importing stores
   directly. Check existing routes for the pattern.

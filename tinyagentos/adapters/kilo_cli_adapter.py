@@ -118,6 +118,8 @@ class KiloCliAdapter:
             return
         if result.session_id:
             self.session_id = result.session_id
+        if result.timed_out or result.returncode != 0:
+            self.session_id = None  # a failed resume must not fail every later turn
         if result.timed_out:
             await self._emit({"kind": "error", "trace_id": trace_id, "error": result.detail})
             return

@@ -26,7 +26,9 @@ Procedures and architecture for contributing to
     cluster/                   ← distributed compute: worker registry, task routing, GPU lease
     worker/                    ← cross-platform worker apps (system tray, Android, iOS); self-update: tinyagentos/worker/self_update.py, POST /api/cluster/workers/{name}/update-outcome, scripts/taos-deploy-helper.sh trigger-update (README section "Self-update")
     *_store.py, base_store.py  ← data layer: top-level BaseStore subclasses (aiosqlite); one SQLite file per store; no stores/ dir
-    chat/ projects/ mcp/       ← chat, project board/canvas/A2A, MCP proxy+permissions
+    chat/ projects/ mcp/       ← chat, project board/canvas/A2A, MCP proxy+permissions, `mcp/agent_server.py` (taOS skills at `/mcp/agent`)
+    llm_gateway/ gpu_broker/   ← in-process LLM gateway (the only LLM path; LiteLLM is gone) and the GPU job queue (off unless TAOS_GPU_QUEUE=on)
+    kilo_agent/ cli/taosctl/   ← Kilo agent deploy helpers; the taosctl CLI
     installers/ containers/    ← model/app installers; Docker + LXC backends
     migrations/                ← DB migrations
   desktop/                     ← React + TypeScript SPA (Vite)
@@ -52,7 +54,8 @@ Procedures and architecture for contributing to
   exists (`agent_debugger.html`); if you must touch it, match its existing Pico CSS + htmx style.
 - **Frontend** - React + TypeScript SPA in `desktop/`. Built with Vite: `npm run build` outputs
   to `static/desktop/` (gitignored). For development: `npm run dev` serves with hot reload on
-  port 5173. One concern per component; API calls in dedicated hooks or service files.
+  port 5173, localhost only (never add `--host` or a network `server.host`/`preview.host`;
+  `scripts/vite_dev_server_exposure_guard.py` fails CI if anything does). One concern per component; API calls in dedicated hooks or service files.
 - **Cluster** - worker registration, routing to remote nodes, model archive/promotion on capable
   hardware, GPU lease claim/release, hardware-tier compatibility.
 
@@ -275,10 +278,14 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   component test fails CI), `desktop-e2e` (the Playwright suite under `desktop/tests`, run on
   webkit - see "Desktop SPA build + test" below), a "Verify app starts" `create_app` import
   smoke, `lint`
-  (`compileall` plus `ruff check tinyagentos/` - the E/F/I rules configured in
-  `[tool.ruff]` in `pyproject.toml`, so unused imports, undefined names and
-  import-order regressions fail CI; run the same command locally before pushing),
-  and `docs-build`. `docs-build` is the only job with the mkdocs
+  (`compileall` plus ruff with the `F` and `E9` rules from `[tool.ruff.lint]` in
+  `pyproject.toml`: unused imports, undefined names, redefinitions and syntax errors fail CI.
+  On a PR only the Python files that PR changed are linted, via `scripts/ruff_diff_ratchet.py`;
+  on a push the whole tree is. Run `uv run ruff check <your files>` locally before pushing),
+  and `docs-build`. A separate file-size gate (`.github/workflows/file-size-gate.yml`,
+  `scripts/check_file_size.py`, baseline `docs/file-size-baseline.json`) blocks a PR that grows a
+  source file over 500 lines past its baselined size; a new oversized file needs a
+  `Size-Reviewed:` trailer. `docs-build` is the only job with the mkdocs
   toolchain installed (mkdocs is NOT a project dependency, so `uv sync` does not provide
   it): it runs `tests/test_mkdocs_exclude.py` with `TAOS_DOCS_BUILD_TESTS=1`, which turns
   off the `importorskip` the ordinary shards rely on — put any test that has to build the
@@ -748,6 +755,17 @@ still fails. Local actions (`./...`) pass; `docker://` refs need an `@sha256:` d
   restate them so the two cannot drift. What follows is only the part specific to
   working here as an agent.
 
+## UI design rules
+
+Two design rules from CONTRIBUTING.md ("Design laws") gate every UI change, web or native:
+
+- **Live surfaces.** UI auto-refreshes and carries motion (`docs/design/live-surface-law.md`).
+- **Accessible to people and agents.** Every control has an accessible name and role
+  (Qt `Accessible.*`, semantic HTML and ARIA), works from the keyboard with visible focus,
+  has a stable identifier that does not change with language or theme, and has an API or
+  command path for agents; state changes are announced and meaning never rests on colour
+  alone. Reviews bounce unlabelled controls, mouse-only paths and actions with no agent path.
+
 ## Verification (agent specifics)
 
 Green is a claim, not evidence. The repo-level cases are in CONTRIBUTING.md. These are
@@ -859,12 +877,11 @@ controls which hardware profiles see the app as recommended.
   poll or re-push). A returning contributor's CI runs automatically; if your checks show only bots
   green but no test/spa-build jobs at all, check `gh api "repos/jaylfc/taOS/actions/runs?head_sha=<sha>"`
   for `action_required` before assuming CI passed - bot-only green is NOT CI green.
-- **No formatter/linter *config* yet, but CI is not silent.** There is no `.ruff.toml` and no
-  `[tool.ruff]`/`[tool.black]`/`[tool.mypy]` section in `pyproject.toml` (ruff may land soon -
-  check `pyproject.toml` before assuming). CI does run a `lint` job (`python -m compileall
-  tinyagentos/`), so any syntax error fails CI, and `.githooks/pre-commit` + `.githooks/commit-msg`
-  run the doc-gate + schema-migration checks locally (enable them with `scripts/install-git-hooks.sh`).
-  Match the surrounding code style manually.
+- **Lint is a diff ratchet, not a formatter.** `pyproject.toml` has `[tool.ruff]` (line length 120)
+  with only `F` and `E9` selected, and no black or mypy config. CI's `lint` job runs `compileall`
+  plus ruff on the Python files your PR changed; `.githooks/pre-commit` + `.githooks/commit-msg`
+  run the doc-gate + schema-migration checks locally (enable them with
+  `scripts/install-git-hooks.sh`). Match the surrounding code style manually.
 - **Secrets have a dedicated store.** `tinyagentos/secrets.py` (routes in
   `tinyagentos/routes/secrets.py`, attached as `app.state.secrets`) is the credential store. Store
   credentials there - never in config or in code.
