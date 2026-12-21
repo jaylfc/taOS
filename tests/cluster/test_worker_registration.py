@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json as _json
 from dataclasses import asdict
 
 import pytest
@@ -124,11 +125,11 @@ _GOOD_DISK = {
 }
 
 
-def _reg_payload(name: str, hardware: dict) -> dict:
+def _reg_payload(name: str, hardware: dict, host_ip: str = "192.168.1.60") -> dict:
     return {
         "name": name,
-        "url": "http://192.168.1.60:6971",
-        "host_lan_ip": "192.168.1.60",
+        "url": f"http://{host_ip}:6971",
+        "host_lan_ip": host_ip,
         "hardware": hardware,
     }
 
@@ -169,3 +170,67 @@ async def test_register_without_disks_still_works(client, app, pair_and_register
     workers = (await client.get("/api/cluster/workers")).json()
     me = next(w for w in workers if w["name"] == "disk-none")
     assert "disks" not in me["hardware"]
+
+
+@pytest.mark.asyncio
+async def test_register_rejects_non_string_mountpoints(client, app, pair_and_register_worker):
+    """CR 4999710087: every mountpoints item must be a str, e.g. [123] -> 400."""
+    bad = dict(_GOOD_DISK)
+    bad["partitions"] = [
+        {"fstype": "ext4", "mountpoints": [123], "avail_bytes": 1, "use_pct": "1%"}
+    ]
+    hw = {"ram_mb": 8192, "disks": [bad]}
+    resp = await pair_and_register_worker(client, app, _reg_payload("disk-mp", hw))
+    assert resp.status_code == 400
+    assert "mountpoints" in resp.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_rejects_non_string_mountpoints(
+    client, app, pair_and_register_worker, worker_request_signer
+):
+    """The same mountpoints check runs on the heartbeat path (lead 13089 item 3).
+
+    The heartbeat route is HMAC-gated (`require_worker_hmac`), so this posts a
+    properly signed request for the registered worker; an unsigned post is 401,
+    not the 400 under test.
+    """
+    await pair_and_register_worker(client, app, _reg_payload("disk-hb", {"ram_mb": 8192}))
+    bad = dict(_GOOD_DISK)
+    bad["partitions"] = [
+        {"fstype": "ext4", "mountpoints": [123], "avail_bytes": 1, "use_pct": "1%"}
+    ]
+    body = _json.dumps(
+        {"name": "disk-hb", "load": 0.1, "backends": [], "hardware": {"disks": [bad]}}
+    ).encode()
+    signing_key = await app.state.cluster_pairing.get_signing_key("disk-hb")
+    headers = worker_request_signer(
+        signing_key, "disk-hb", "POST", "/api/cluster/heartbeat", body
+    )
+    resp = await client.post(
+        "/api/cluster/heartbeat",
+        content=body,
+        headers={**headers, "content-type": "application/json"},
+    )
+    assert resp.status_code == 400
+    assert "mountpoints" in resp.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_register_accepts_exactly_the_cap_and_rejects_one_over(
+    client, app, pair_and_register_worker
+):
+    """The controller cap is the shared constant: 64 entries pass, 65 -> 400.
+
+    Each registration uses a distinct worker name (pairing is keyed by name; a
+    re-pair of the same name returns 409, not the 400 under test).
+    """
+    from tinyagentos.cluster.worker_protocol import MAX_DISK_INVENTORY_ENTRIES
+
+    hw = {"ram_mb": 8192, "disks": [_GOOD_DISK] * MAX_DISK_INVENTORY_ENTRIES}
+    resp = await pair_and_register_worker(client, app, _reg_payload("disk-cap-a", hw, "192.168.1.70"))
+    assert resp.status_code == 200
+    hw = {"ram_mb": 8192, "disks": [_GOOD_DISK] * (MAX_DISK_INVENTORY_ENTRIES + 1)}
+    resp = await pair_and_register_worker(client, app, _reg_payload("disk-cap-b", hw, "192.168.1.71"))
+    assert resp.status_code == 400
+    assert "disks" in resp.json()["error"]

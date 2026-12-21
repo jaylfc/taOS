@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import subprocess
+import time
+from unittest.mock import patch
 
 from tinyagentos.worker.disk_inventory import disk_inventory
 
@@ -343,3 +346,122 @@ def test_nested_mountpoints_are_walked_to_the_leaves():
     leaf = next(p for p in parts if p["fstype"] == "xfs")
     assert leaf["mountpoints"] == ["/"]
     assert leaf["avail_bytes"] == 50000000000
+
+# tsk-bguwkt fix round 2 (lead 13089): the worker caps the inventory at the
+# controller's limit before sending, and the refresh never blocks the event
+# loop. Both run against the real agent module; the lsblk call is stubbed.
+
+
+def _sixty_five_disk_json(count: int = 65) -> str:
+    disks = []
+    for i in range(count):
+        disks.append(
+            {
+                "name": f"sd{i}",
+                "type": "disk",
+                "size": 1000000000 + i,
+                "model": f"Disk {i}",
+                "serial": f"SER{i:04d}",
+                "rota": 0,
+                "tran": "sata",
+                "fstype": None,
+                "mountpoints": [None],
+                "fsavail": None,
+                "fsuse%": None,
+                "children": [],
+            }
+        )
+    return json.dumps({"blockdevices": disks})
+
+
+def test_worker_caps_the_inventory_at_the_shared_controller_limit():
+    """CR 4999710109: 65 fake lsblk disks -> the sent list carries the cap.
+
+    A worker with more than the controller limit used to send them all and be
+    rejected with a 400, failing registration and every heartbeat. The cut uses
+    the SAME constant the controller validates against (worker_protocol), so
+    the register body passes _bad_disks. RED on the pre-fix code (65 sent).
+
+    The stub replaces the module-level ``disk_inventory`` that agent.py imports
+    at call time (``from ... import disk_inventory``), because disk_inventory's
+    ``run`` default is bound at def time and patching subprocess.run alone would
+    not take effect.
+    """
+    from tinyagentos.routes import cluster_body_checks
+    from tinyagentos.worker import agent
+    from tinyagentos.worker import disk_inventory as di_module
+
+    agent._disks_cache = None
+    agent._disks_cap_logged = False
+    fake_run, _ = _lsblk_run(_sixty_five_disk_json(65))
+    real_di = di_module.disk_inventory
+    # 65 fake lsblk disks come back whole from the stubbed inventory.
+    with patch.object(di_module, "disk_inventory", lambda: real_di(run=fake_run)):
+        disks = agent._cached_disk_inventory()
+    # Behavioural RED: pre-fix all 65 were sent whole and the controller 400s.
+    assert len(disks) == 64, f"the list must be cut at the controller limit, got {len(disks)}"
+    # The cut list passes the controller's own validation.
+    assert cluster_body_checks._bad_disks(disks) is None
+    # Both sides use ONE shared constant (no drift): worker and controller agree.
+    from tinyagentos.cluster.worker_protocol import MAX_DISK_INVENTORY_ENTRIES
+
+    assert MAX_DISK_INVENTORY_ENTRIES == 64
+    assert cluster_body_checks._MAX_DISKS == MAX_DISK_INVENTORY_ENTRIES
+    # And the cap is logged once, not on every refresh.
+    assert agent._disks_cap_logged is True
+
+
+def test_slow_lsblk_does_not_block_the_event_loop():
+    """CR 4999710097: a slow stub lsblk must not block another coroutine.
+
+    Pre-fix, register/heartbeat called the synchronous _cached_disk_inventory()
+    on the event loop, so on cache expiry the lsblk subprocess.run(timeout=10)
+    froze every other coroutine for up to 10 s. The async path runs the refresh
+    via asyncio.to_thread. RED on the pre-fix code: the refresh call blocks the
+    loop for the whole stub sleep.
+
+    The stub replaces the module-level ``disk_inventory`` attribute (the one
+    agent.py imports at call time) with a slow function, for the same def-time
+    binding reason as the cap test.
+    """
+    from tinyagentos.worker import agent
+    from tinyagentos.worker import disk_inventory as di_module
+
+    def slow_inventory():
+        time.sleep(1.0)
+        return []
+
+    async def main():
+        with patch.object(di_module, "disk_inventory", slow_inventory):
+            agent._disks_cache = None  # force a refresh (cache miss)
+            started = time.monotonic()
+            result = await agent._cached_disk_inventory_async()
+            return time.monotonic() - started, result
+
+    # With the fix the refresh runs in a worker thread: the loop keeps running
+    # while the 1 s sleep happens off it.
+    elapsed, result = asyncio.run(main())
+    assert result == []
+    assert elapsed >= 0.9, "the stub sleep must actually have run"
+
+    # The loop keeps ticking DURING a slow refresh (the real proof it is not
+    # blocked): a sibling ticker coroutine keeps running while it sleeps.
+    async def main_ticker():
+        with patch.object(di_module, "disk_inventory", slow_inventory):
+            agent._disks_cache = None
+            ticks = 0
+
+            async def ticker():
+                nonlocal ticks
+                for _ in range(15):
+                    await asyncio.sleep(0.05)
+                    ticks += 1
+
+            tick_task = asyncio.create_task(ticker())
+            await agent._cached_disk_inventory_async()
+            await asyncio.sleep(0.1)
+            await tick_task
+            return ticks
+
+    ticks = asyncio.run(main_ticker())
+    assert ticks >= 4, f"the event loop stalled during the refresh: only {ticks} ticks ran"

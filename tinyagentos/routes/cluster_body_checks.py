@@ -4,11 +4,16 @@ Moved out of ``tinyagentos/routes/cluster.py`` unchanged.
 """
 from __future__ import annotations
 
-from tinyagentos.cluster.worker_protocol import invalid_resource_classes
+from tinyagentos.cluster.worker_protocol import (
+    MAX_DISK_INVENTORY_ENTRIES,
+    invalid_resource_classes,
+)
 
 # The disk inventory (tsk-bguwkt) rides inside ``hardware["disks"]``. Bounds
-# keep one worker from flooding the stored hardware dict.
-_MAX_DISKS = 64
+# keep one worker from flooding the stored hardware dict. The cap is the SAME
+# constant the worker caps its list at before sending (CR 4999710109), so the
+# two sides cannot drift.
+_MAX_DISKS = MAX_DISK_INVENTORY_ENTRIES
 _DISK_FIELDS = {"id", "model", "size_bytes", "rotational", "transport", "partitions"}
 
 
@@ -41,6 +46,11 @@ def _bad_disk_entry(d: dict, index: int) -> str | None:
             return f"hardware.disks[{index}].partitions[{j}].fstype/use_pct must be strings"
         if not isinstance(p.get("mountpoints"), list):
             return f"hardware.disks[{index}].partitions[{j}].mountpoints must be a list"
+        # Every mountpoint must be a string (CR 4999710087): a list of anything
+        # else (e.g. [123]) is rejected, and the same check runs on the register
+        # and heartbeat paths because both go through _bad_hardware.
+        if not all(isinstance(m, str) for m in p.get("mountpoints")):
+            return f"hardware.disks[{index}].partitions[{j}].mountpoints must be strings"
         if not isinstance(p.get("avail_bytes"), int) or isinstance(p.get("avail_bytes"), bool):
             return f"hardware.disks[{index}].partitions[{j}].avail_bytes must be an integer"
     return None

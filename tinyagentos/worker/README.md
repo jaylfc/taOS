@@ -135,14 +135,19 @@ views, built in `heartbeat_gpu.py`:
 
 Every heartbeat also carries `hardware.disks`, a read-only inventory of the
 machine's drives built by `worker/disk_inventory.py` from a single
-`lsblk -J -b` call (refreshed at most every 60 s). Each entry has `id` (a
-sha256 of the disk's serial, or of its name when there is no serial, first 12
-hex characters), `model`, `size_bytes`, `rotational`, `transport`, and
-`partitions` (each with `fstype`, `mountpoints`, `avail_bytes`, `use_pct`).
-The raw serial and device name are never sent, so the inventory cannot leak
-drive identities; older controllers ignore the unknown `disks` key, so
-registration keeps working against them. The controller rejects a `disks`
-list over 64 entries or with malformed rows (400).
+`lsblk -J -b` call (refreshed at most every 60 s, and the refresh runs in a
+worker thread so a slow `lsblk` never blocks the worker's event loop). Each
+entry has `id` (a sha256 of the disk's serial, or of its name when there is no
+serial, first 12 hex characters), `model`, `size_bytes`, `rotational`,
+`transport`, and `partitions` (each with `fstype`, `mountpoints` (list of
+strings), `avail_bytes`, `use_pct`). The raw serial and device name are never
+sent, so the inventory cannot leak drive identities; older controllers ignore
+the unknown `disks` key, so registration keeps working against them. The list
+is capped at the controller's limit (`MAX_DISK_INVENTORY_ENTRIES`, 64, one
+shared constant with `routes/cluster_body_checks.py`): an over-long inventory
+is cut before sending and the cut is logged once, so a machine with many
+drives never fails registration. The controller rejects a `disks` list over
+the cap or with malformed rows (400).
 
 ### NVIDIA driver install (Debian)
 
