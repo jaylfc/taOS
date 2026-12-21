@@ -21,6 +21,8 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 
 ## Phone session (`--profile mobile`)
 
+Home is `taos-launcher daemon --home`, a surface under the apps; `taos-home` minimises the apps to show it.
+
 `taos-kwin-session --profile mobile` is the phone's session. It starts locked, opens every app maximised with no title
 bar, and shows the launcher as the home screen (`taos-home`, the bar's taOS button). Its KDE defaults
 (`profiles/mobile/`) are read through `XDG_CONFIG_DIRS` and never copied into `~/.config`, because Plasma Mobile uses

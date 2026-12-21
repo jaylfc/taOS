@@ -108,8 +108,6 @@ inner)
     }
     trap 'log "logging out"; close_windows; taos-shell-session stop; mobile && systemctl --user stop "$GUARD"; exit 0' TERM INT HUP
     if mobile; then
-        # The launcher is the home screen: put it up as soon as it answers, behind the lock.
-        ( i=0; while [ "$i" -lt 40 ] && ! taos-launcher show >/dev/null 2>&1; do sleep 0.5; i=$((i + 1)); done ) &
         # The guard is checked for as long as the session lives. One retry, because a restart takes it 2 s.
         while :; do
             sleep "${TAOS_KWIN_GUARD_CHECK:-20}" & wait $!

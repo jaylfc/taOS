@@ -1,4 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# taos-home: the phone's home button (the bar's taOS button). Shows the launcher, or goes back to the app under it.
-exec taos-launcher toggle
+# taos-home: the phone's home button (the bar's taOS button). Puts the open apps away, so the home screen under them
+# shows, back at its start. The apps keep running; a swipe up from the bottom edge lists them.
+taos-window home
+exec taos-launcher show

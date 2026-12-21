@@ -20,9 +20,8 @@ setup() {
     chmod 755 "$D/prefix/bin/"*
     local s
     for s in taos-kwin-display taos-kwin-seed; do stub "$D/prefix/bin/$s" "echo \"$s \$*\" >>'$D/events.log'"; done
-    for s in taos-shell-session taos-launcher; do stub "$D/bin/$s" "echo \"$s \$*\" >>'$D/events.log'"; done
+    for s in taos-shell-session taos-launcher taos-window; do stub "$D/bin/$s" "echo \"$s \$*\" >>'$D/events.log'"; done
     stub "$D/bin/kbuildsycoca6" 'exit 0'
-    stub "$D/bin/taos-window" 'echo "[]"'
     stub "$D/bin/taos-appgroups" 'exit 0'
     # The guard is "running" while $D/guard-up exists.
     : >"$D/guard-up"
@@ -66,7 +65,6 @@ clean() { rm -rf "$D"; }
 phone_starts_locked_with_its_own_defaults() {
     setup
     run_until_shell mobile || return 1
-    wait_for '^taos-launcher show' || return 1
     stop_and_wait
     has '^kwin .*--lockscreen' && has "^config-dirs $D/prefix/share/profiles/mobile:" \
         && has "^systemctl --user restart taos-screen-guard.service" || return 1
@@ -108,6 +106,14 @@ asked_stop_is_a_clean_end() {
     stop_and_wait; rc_is $? 0 && has '^taos-shell-session stop' && has '^systemctl --user stop taos-screen-guard.service' || return 1
     clean
 }
+# Log out in the launcher's power menu ends the phone session; the previous shell must come back, so it counts as a failure.
+logout_brings_the_previous_shell_back() {
+    setup
+    run_until_shell mobile || return 1
+    PATH="$D/bin:$PATH" XDG_RUNTIME_DIR="$D/run" TAOS_KWIN_TEST=1 "$D/prefix/bin/taos-kwin-session" logout || return 1
+    wait "$PID"; rc_is $? 1 && has '^inner-rc 0' && has '^taos-shell-session stop' || return 1
+    clean
+}
 phone_end_nobody_asked_for_is_a_failure() {
     setup
     KWIN_STUB_QUIT=1 KWIN_STUB_RC=0 session --profile mobile; rc_is $? 1 || return 1
@@ -124,13 +130,26 @@ unknown_profile_is_refused() {
     session --profile; rc_is $? 2 && hasnt '^kwin' || return 1
     clean
 }
+# What the phone profile hands the shell supervisor: the launcher must run as the home screen, not as the pop-over.
+launcher_is_the_home_screen() {
+    ( . "$KWIN_DIR/profiles/mobile/shell.env"
+      case " $TAOS_SHELL_COMPONENTS " in *" taos-launcher "*) ;; *) echo "no launcher: $TAOS_SHELL_COMPONENTS"; exit 1 ;; esac
+      [ "$TAOS_SHELL_ARGS_TAOS_LAUNCHER" = --home ] || { echo "launcher args: $TAOS_SHELL_ARGS_TAOS_LAUNCHER"; exit 1; } )
+}
+home_button_puts_the_apps_away_then_resets_home() {
+    setup
+    PATH="$D/bin:$PATH" sh "$KWIN_DIR/session/taos-home"
+    [ "$(cat "$D/events.log")" = "taos-window home
+taos-launcher show" ] || { show; return 1; }
+    clean
+}
 desktop_is_unchanged() {
     setup
     start
     wait_for '^taos-shell-session start' || return 1
     stop_and_wait
     has '^taos-kwin-seed' && has '^taos-kwin-display apply' && hasnt '--lockscreen' && hasnt 'taos-screen-guard' \
-        && hasnt '^taos-launcher' && hasnt 'profiles/mobile' || return 1
+        && hasnt 'profiles/mobile' || return 1
     clean
 }
 desktop_end_with_status_0_stays_0() {
@@ -142,6 +161,7 @@ desktop_end_with_status_0_stays_0() {
 for t in phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone guard_runs_before_the_shell \
     no_guard_means_no_session guard_lost_later_ends_the_session asked_stop_is_a_clean_end \
     phone_end_nobody_asked_for_is_a_failure phone_keeps_kwins_own_error_code unknown_profile_is_refused \
+    launcher_is_the_home_screen home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
     desktop_is_unchanged desktop_end_with_status_0_stays_0; do
     check "$t" "$t"
 done
