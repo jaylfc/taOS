@@ -48,10 +48,14 @@ TestCase {
             property int starts: 0
             property int fails: 0
             property int tooSoon: 0
+            property bool asks: true          // false: succeeds without ever asking, as a blank password does
+            property bool hadPrompt: false
+            property int wins: 0
             property var queue: []
             property Timer pump: Timer { interval: 1; repeat: true; running: pam.queue.length > 0; onTriggered: { var f = pam.queue[0]; pam.queue = pam.queue.slice(1); f() } }
             function later(f) { queue = queue.concat([f]) }
             function fail() { fails++; failed(0) }
+            function win() { wins++; succeeded() }
             function reject() {
                 open = false
                 allowedAt = Date.now() + delayMs
@@ -62,9 +66,11 @@ TestCase {
                 if (open) return
                 starts++
                 if (Date.now() < allowedAt) { tooSoon++; later(fail); return }
+                if (!asks) { later(win); return }
                 open = true
+                hadPrompt = true
             }
-            function respond(p) { if (open) later(function () { if (String(p) === right) { open = false; succeeded() } else reject() }) }
+            function respond(p) { if (open) later(function () { if (String(p) === right) { open = false; win() } else reject() }) }
             function cancel() { if (open) later(reject) }
         }
     }
@@ -263,6 +269,33 @@ TestCase {
         compare(l.pinMessage, "")
         wait(900)
         compare(l.auth.fails, 1)
+    }
+    function test_a_success_without_a_prompt_does_not_unlock() {
+        // pam_unix with nullok accepts a blank password, and pam_permit accepts anything, without asking for a PIN.
+        var l = pamLock({asks: false})
+        l.openKeypad()
+        tryCompare(l.auth, "wins", 1, 500)
+        compare(l.unlocked, false)
+        compare(l.pinMessage, "No PIN is set.")
+        press(l, "12"); mouseClick(one(l, "key-submit"))
+        tryCompare(l.auth, "wins", 2, 500)
+        compare(l.unlocked, false)
+        compare(l.authBusy, false)
+        compare(one(l, "keypad").pin, "")
+    }
+    function test_locking_again_drops_the_digits() {
+        // KWin writes `locked` on the root item each time it is asked to lock: before sleep, and by
+        // taos-screen-guard just before the panel goes off.
+        var l = pamLock()
+        for (var i = 0; i < 2; i++) {
+            l.openKeypad(); press(l, "4826")
+            compare(one(l, "keypad").pin, "4826")
+            l.locked = true
+            compare(l.keypadOpen, false, "round " + i)
+            compare(one(l, "keypad").pin, "")
+        }
+        l.openKeypad(); press(l, "4826"); mouseClick(one(l, "key-submit"))
+        tryCompare(l, "unlocked", true, 500)
     }
     function test_no_attempt_is_open_until_the_keypad_is() {
         var l = pamLock()

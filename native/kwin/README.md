@@ -71,13 +71,16 @@ the lock screen; every other shell file falls back to `org.kde.plasma.mobileshel
   `[Shell] ShellPackage`. The desktop session never seeds that file; the phone session has to apply it. To go back, remove
   that key from the session's `plasmashellrc`.
 - **Unlocking:** only the greeter's authenticator (PAM) reporting success unlocks. The PIN is passed to it and cleared
-  from the keypad after every attempt; nothing typed is sent over the network.
+  from the keypad after every attempt; nothing typed is sent over the network. A success from a PAM stack that never asked
+  for anything (an account with a blank password) does not unlock: the keypad says "No PIN is set."
 - **Widgets:** weather, agents, alerts, stats and the torch are asked of the controller at `127.0.0.1:6969`. From its source the real
   greeter refuses `http` requests, so on a phone those widgets stay hidden for now; a local data source is planned. The
   clock, keypad and unlock do not depend on them.
 - **After a wrong PIN** the next attempt starts when PAM's own delay is over (3 s when it names none); digits can be typed
-  meanwhile, Unlock waits. Typed digits are dropped and the keypad closes after 15 s without a key, because the lock is not
-  told when the panel turns off. PAM is not asked before the keypad is open.
+  meanwhile, Unlock waits. PAM is not asked before the keypad is open.
+- **Typed digits** are dropped and the keypad closes after 15 s without a key, and at once when KWin is asked to lock
+  again: before sleep (with `LockOnResume=true`) and when whatever turns the panel off calls
+  `org.freedesktop.ScreenSaver.Lock` first.
 - **Focus:** a plain item holds the focus so the on-screen keyboard does not open over the lock. Focus changes are logged
   as `taos-lock-focus:` in the greeter's journal.
 - **Tests:** `tests/lock-mobile/run-lock-tests.sh` (needs `qmltestrunner` and `python3`; not part of `ctest`).

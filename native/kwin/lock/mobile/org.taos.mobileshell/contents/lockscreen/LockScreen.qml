@@ -204,8 +204,8 @@ Item {
         root.auth.startAuthenticating()
         root.auth.respond(pin)
     }
-    // Typed digits must not wait for the next person. KWin tells the lock nothing when the panel turns off, so the
-    // keypad closes by itself when no key was pressed for a while (well before the panel turns off).
+    // Typed digits must not wait for the next person. Besides the lock request below, the keypad closes by itself
+    // when no key was pressed for a while (well before the panel turns off).
     Timer {
         id: idleTimer
         interval: root.idleCloseMs
@@ -221,6 +221,10 @@ Item {
         running: root.authBusy
         onTriggered: { root.authBusy = false; root.pinMessage = "Unlock did not respond. Try again." }
     }
+    // The greeter writes this when KWin is asked to lock while already locked: before sleep (LockOnResume) and by
+    // taos-screen-guard before the panel goes off. It goes back to false so that the next request is a change too.
+    property bool locked: false
+    onLockedChanged: { if (locked) { root.closeKeypad(); root.locked = false } }
     // The greeter hiding or leaving the foreground also drops the PIN and closes the keypad.
     property int appState: Qt.application.state
     onAppStateChanged: { if (appState !== Qt.ApplicationActive) root.closeKeypad() }
@@ -231,6 +235,8 @@ Item {
         function onSucceeded() {
             root.authBusy = false
             pad.clear()
+            // PAM can accept without asking for anything (a blank password under nullok): that is not an unlock.
+            if (root.auth.hadPrompt === false) { root.pinMessage = "No PIN is set."; return }
             root._unlocked = true
             if (root.quitOnUnlock) Qt.quit()
         }
