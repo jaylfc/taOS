@@ -129,3 +129,18 @@ async def test_mixed_grants_stay_on_their_own_project(ctx):  # noqa: F811
     assert claim_b.status_code == 404
     ids = {i["project_id"] for i in agg.json()["items"]}
     assert ids == {a, b} and c not in ids
+
+
+@pytest.mark.asyncio
+async def test_invite_without_a_project_drops_every_project_permission(client, app):
+    """Kept on such an invite, a project-bound permission makes redeeming it fail."""
+    resp = await client.post(
+        "/api/agents/invites",
+        json={
+            "scopes": ["a2a_send", *sorted(_PROJECT_SCOPES)],
+            "approval_mode": "auto",
+            "check_interval_secs": 1800,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["scopes"] == ["a2a_send"]
