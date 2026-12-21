@@ -71,6 +71,31 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 - **Not covered**: an app inside an app group container (not a site app) talks to that container's own session bus
   (`appgroups.cpp` starts one per group), so its inhibit does not reach this service until that bus is bridged.
 
+## Phone lock screen (`lock/mobile/`)
+
+`lock/mobile/org.taos.mobileshell/` is the taOS lock screen for phones: clock, tabs and a PIN keypad, drawn in plain
+QtQuick. `kscreenlocker` takes its lock screen from a Plasma shell package, so this is a shell package that carries only
+the lock screen; every other shell file falls back to `org.kde.plasma.mobileshell`.
+
+- **Turning it on:** `install.sh` installs the package and `share/profiles/mobile/plasmashellrc`, which names it under
+  `[Shell] ShellPackage`. The desktop session never seeds that file; the phone session has to apply it. To go back, remove
+  that key from the session's `plasmashellrc`.
+- **Unlocking:** only the greeter's authenticator (PAM) reporting success unlocks. The PIN is passed to it and cleared
+  from the keypad after every attempt; nothing typed is sent over the network. A success from a PAM stack that never asked
+  for anything (an account with a blank password) does not unlock: the keypad says "No PIN is set."
+- **Widgets:** weather, agents, alerts, stats and the torch are asked of the controller at `127.0.0.1:6969`. From its source the real
+  greeter refuses `http` requests, so on a phone those widgets stay hidden for now; a local data source is planned. The
+  clock, keypad and unlock do not depend on them.
+- **After a wrong PIN** the next attempt starts when PAM's own delay is over (3 s when it names none); digits can be typed
+  meanwhile, Unlock waits. PAM is not asked before the keypad is open.
+- **Typed digits** are dropped and the keypad closes after 15 s without a key, and at once when KWin is asked to lock
+  again: before sleep (with `LockOnResume=true`) and when whatever turns the panel off calls
+  `org.freedesktop.ScreenSaver.Lock` first.
+- **Focus:** a plain item holds the focus so the on-screen keyboard does not open over the lock. Focus changes are logged
+  as `taos-lock-focus:` in the greeter's journal.
+- **Tests:** `tests/lock-mobile/run-lock-tests.sh` (needs `qmltestrunner` and `python3`; not part of `ctest`).
+  `LOCK_SKELETON=1` and `LOCK_MUTATE=<name>` are runs that must fail. Exit 3 means the stub controller did not start.
+
 ## Display attach
 
 While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KWin virtual output that replaces a physical output, the holder writes $XDG_RUNTIME_DIR/taos/display-attached: one JSON object with the holder pid, the virtual output name and the physical output it replaces, removed on exit. Until the outputs engine has its own attached state, `session/taos-display-attached` reports whether that file exists, parses and names a live pid (exit 0 when attached, exit 1 otherwise; with -v it prints the replaced output, no side effects), and `session/taos-display-wake` skips powering the outputs off and on and logs one line to the journal when attached. A file whose pid is not alive, or whose JSON is unreadable, means not attached: a crashed holder never blocks sleep or wake. The host sleep stopgap and the outputs engine adopt the same file once the engine carries attached state (see native/specs/unified-kwin-platform-20261206.md).
