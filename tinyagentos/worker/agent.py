@@ -996,6 +996,12 @@ class WorkerAgent:
 
         hw = detect_hardware()
         hw_dict = asdict(hw)
+        # Disk inventory rides inside the hardware dict (tsk-bguwkt); an older
+        # controller ignores the unknown key, so registration still works. The
+        # refresh runs off the event loop (CR 4999710097).
+        from tinyagentos.worker.disk_inventory import cached_disk_inventory_async
+
+        hw_dict["disks"] = await cached_disk_inventory_async()
         platform_name = platform.system().lower()
         backends = await self.detect_backends()
         caps = sorted(set(self.detect_capabilities(backends)) | set(self.extra_capabilities))
@@ -1191,6 +1197,12 @@ class WorkerAgent:
             backends = await self.detect_backends()
             caps = sorted(set(self.detect_capabilities(backends)) | set(self.extra_capabilities))
             live_hardware = asdict(detect_hardware())
+            # Disk inventory refreshes at most every 60 s (tsk-bguwkt); it rides
+            # inside the hardware dict so an older controller ignores it. The
+            # refresh runs off the event loop (CR 4999710097).
+            from tinyagentos.worker.disk_inventory import cached_disk_inventory_async
+
+            live_hardware["disks"] = await cached_disk_inventory_async()
             kv_quant = self.detect_kv_quant_support(backends)
             resources = _collect_resources(
                 backends, live_hardware, platform.system().lower()

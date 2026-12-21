@@ -72,6 +72,56 @@ the machine still pairs and advertises engines. On hosts without incus
 (macOS, Windows) the enrollment step is skipped and reported, and pairing +
 engine advertisement still work.
 
+Once enrolled, the controller can list the incus containers already running
+on this machine: `GET /api/cluster/workers/<name>/instances` (admin or local
+token) returns each instance with a `managed` flag: true when the name
+matches a taOS-deployed agent/app container record, false for everything
+else, so the owner can see the pre-existing containers and adopt them. The
+endpoint is read-only (only `incus list` is issued) and answers `409` when
+the worker has no enrolled incus remote.
+
+Flags added for the installer path (tsk-4dfk6e):
+
+- `--pair-only` pairs in the foreground (prints the PIN), then exits 0
+  without registering or starting the daemon. A machine that already holds a
+  signing key in its state dir exits 0 at once.
+- `--no-incus-enroll` registers and heartbeats and advertises engines, but
+  leaves this host's incus configuration alone (no listener change, no
+  enrollment) and logs that it was skipped.
+
+#### Installer: `TAOS_WORKER_MODE=in-place` (Linux)
+
+```bash
+TAOS_WORKER_MODE=in-place bash scripts/install-worker.sh http://your-server:6969
+```
+
+Installs the join-in-place daemon as a systemd service running as the
+`taos` system user (no password, no login shell, no group grants). No worker
+LXC, no new storage pool, no `incus admin init` / `incus launch`, no
+nftables rule and no bundled Ollama; existing incus pools and containers are
+left alone. Defaults: install dir `/opt/tinyagentos`, state dir
+`/var/lib/taos-cluster-worker/state` (both overridable: the install dir must
+resolve to `/opt/<name>`, the state dir to `/var/lib/taos-cluster-worker/<x>` or
+`/opt/<x>/<y>`, never inside the install dir; `..` and anything else is refused
+before the installer touches disk). The state dir must not be a symlink, its
+parent stays owned by root, every folder above it must be a real folder (not a
+symlink), root-owned and not writable by other users, and an existing populated dir that `taos` does not
+own is refused rather than taken over. An install dir that another service's
+unit points at (a taOS server checkout on the same host, its firewall or quota
+units), by its own path, through any symlink to it, or through a link inside it, is refused too
+(the installer reads every unit file in /etc/systemd/system, /lib/systemd/system and
+/usr/lib/systemd/system as root and refuses if one cannot be read; this is a best-effort scan
+that does not see /run, user units or cron, so use a folder of its own): set `TAOS_INSTALL_DIR` to a folder of its own. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
+signing key is created 0600, so nothing in it is readable by other accounts. The
+controller URL is required. Pairing runs in the foreground as `taos` (the PIN
+shows on the installer's terminal) before the service starts. The unit passes
+`--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`. `TAOS_INCUS_PORT`
+(30000-32767 only) adds `--incus-port` and a line in `/etc/taos/ports.tsv`.
+In-place writes no sudoers drop-in and installs no deploy helper yet: remote
+engine installs arrive with the narrow helper allow-list (tsk-yqnv6q). On a
+re-run the unit is stopped before the install dir is reclaimed and restarted
+at the end. Rollback: `systemctl disable --now tinyagentos-worker`.
+
 Design note: `docs/design/join-in-place-worker-mode.md`.
 
 ### GPU memory in the heartbeat
@@ -88,6 +138,61 @@ views, built in `heartbeat_gpu.py`:
   `gpu_devices_age_ms`. The controller admits a GPU lease against the named
   card's own free memory. A card whose memory cannot be read is sent with
   `measured: false` and null figures, never as 0.
+
+### Disk inventory in the heartbeat
+
+Every heartbeat also carries `hardware.disks`, a read-only inventory of the
+machine's drives built by `worker/disk_inventory.py` from a single
+`lsblk -J -b` call (refreshed at most every 60 s, and the refresh runs in a
+worker thread so a slow `lsblk` never blocks the worker's event loop). Each
+entry has `id` (a sha256 of the disk's serial, or of its name when there is no
+serial, first 12 hex characters), `model`, `size_bytes`, `rotational`,
+`transport`, and `partitions` (each with `fstype`, `mountpoints` (list of
+strings), `avail_bytes`, `use_pct`). The raw serial and device name are never
+sent, so the inventory cannot leak drive identities; older controllers ignore
+the unknown `disks` key, so registration keeps working against them. The list
+is capped at the controller's limit (`MAX_DISK_INVENTORY_ENTRIES`, 64, one
+shared constant with `routes/cluster_body_checks.py`): an over-long inventory
+is cut before sending and the cut is logged once, so a machine with many
+drives never fails registration. The controller rejects a `disks` list over
+the cap or with malformed rows (400).
+
+### NVIDIA driver install (Debian)
+
+When `scripts/install-worker.sh` detects an NVIDIA card on the PCIe bus with
+the kernel module not loaded, on Debian it installs the proprietary driver
+itself (the owner's rule: the user never types a command). This step runs on
+in-place installs (`TAOS_WORKER_MODE=in-place`); the default LXC worker install
+does not reach it yet (card tsk-f5njbo). The installer:
+
+- refuses when Secure Boot is enabled (the driver needs a signed module), and
+  prints the manual advice instead. The state comes from `mokutil --sb-state`
+  when mokutil is installed, otherwise from the `SecureBoot` EFI variable; an
+  EFI machine whose state cannot be read is refused the same way, and a legacy
+  BIOS boot (no `/sys/firmware/efi`) has no Secure Boot;
+- asks for the licence first: on an interactive run it shows the licence URL
+  and asks y/N; on a non-interactive run it proceeds only with
+  `TAOS_ACCEPT_NVIDIA_LICENCE=1` (`TAOS_LICENCE_ACCEPTED_BY` records an owner
+  who accepted elsewhere). Without acceptance nothing on the host changes;
+- enables the `contrib non-free non-free-firmware` apt components (the
+  proprietary driver lives in non-free), editing the deb822 or classic sources
+  file as root, idempotently, keeping a `.bak`, then runs `apt-get update`.
+  Each component is matched as a whole word, so the Debian installer default
+  `main non-free-firmware` still gains `non-free`;
+- records the acceptance (who, licence + driver version, when) as one JSON
+  line in `/var/lib/tinyagentos-worker/licences.jsonl`, written as root; if the
+  record cannot be written the driver is not installed;
+- installs `linux-headers-$(uname -r) nvidia-driver firmware-misc-nonfree` and,
+  on failure, warns with the apt output tail and continues (the worker still
+  installs on CPU);
+- reboots only when allowed: `TAOS_ALLOW_REBOOT=1`, or an interactive yes. The
+  reboot runs at the very end of the install, after the service unit is in
+  place, so the worker service (enabled, restarts at boot) re-probes the GPU on
+  the next start. No resume unit is needed.
+
+Other distros (and a Debian host where the module is already loaded) keep the
+printed advice. The licence-acceptance records are forwarded to the controller's
+`LicenseAcceptancesStore` by a follow-up card, not here.
 
 ### Finding the controller (mDNS discovery)
 

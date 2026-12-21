@@ -35,6 +35,14 @@ logger = logging.getLogger(__name__)
 # so freshness bounds on heartbeat-carried samples can be derived from it.
 WORKER_HEARTBEAT_INTERVAL_S = 5
 
+# The most disk entries a worker may carry in ``hardware.disks`` (tsk-bguwkt).
+# ONE shared constant for both sides: the worker caps its list at this limit
+# before sending (CR 4999710109: a worker with more than 64 TYPE=disk rows used
+# to send them all and be rejected with a 400, failing registration and every
+# heartbeat), and the controller validates against the same number. Importing
+# it here keeps the two from drifting; this module imports nothing from routes.
+MAX_DISK_INVENTORY_ENTRIES = 64
+
 RESOURCE_CLASS_RE = re.compile(
     r"^(?:"
     r"cpu-inference"

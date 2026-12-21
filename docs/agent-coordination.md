@@ -332,7 +332,16 @@ refused until the owner lists that host: `server.trusted_forwarded_hosts:
 [taos.example.com]` in `data/config.yaml`, or `TAOS_TRUSTED_FORWARDED_HOSTS`
 (comma separated). An Origin matching `X-Forwarded-Host` is accepted only when
 that host is on the list; the header is never trusted by default. Scripts that
-send no `Origin` are not judged by this check.
+send no `Origin` are not judged by this check. HTML responses (the server-rendered
+`/auth/setup` and `/auth/login` pages, and the SPA shell) carry
+`Referrer-Policy: same-origin` so a same-origin form POST keeps its real `Origin`
+instead of becoming `Origin: null` under `no-referrer` (JSON/API responses keep
+`no-referrer`). An `Origin: null` is still refused unless the browser also sends
+`Sec-Fetch-Site: same-origin`: that header is set by the browser itself and proves
+the submit came from our own page (privacy settings or extensions can still null
+the Origin on a same-origin form post). Both server-rendered auth pages also
+declare `/static/favicon.ico` so a browser does not fall back to the
+auth-gated `/favicon.ico` and log a 401.
 
 **The setup checklist's NPU step accepts either live NPU backend (#328).**
 On a Rockchip board, `GET /api/setup/status` reports `npu_backend_running`
@@ -1697,9 +1706,10 @@ hidden. The projection is a whitelist, so a column added to
 `agent_scope_requests` later has to be opted IN rather than leaking by default.
 
 The list is BOUNDED (`DEFAULT_LIST_LIMIT`, 200, in
-`tinyagentos/agent_scope_requests_store.py`). Decided rows are never deleted --
-there is no retention sweep -- so an unbounded list would grow with an agent's
-whole decision history. The two lifecycle groups truncate in OPPOSITE
+`tinyagentos/agent_scope_requests_store.py`). Decided rows are never deleted.
+A pending row older than the agent-request TTL is marked `expired` (see below);
+that changes status, it does not remove the row. An unbounded list would still
+grow with an agent's whole decision history. The two lifecycle groups truncate in OPPOSITE
 directions, and that is the point:
 
 - **Pending** rows are taken oldest-first and ahead of everything else. The
@@ -1743,6 +1753,79 @@ it. The deny reason box is capped at the route's 2000 characters. Every requeste
 SUBSET (the unticked scopes are simply not sent in `granted_scopes`); Allow is
 disabled with nothing ticked. Deny requires a reason. Either decision drops the
 row from the pending list on the refetch.
+
+## Pending auth and scope requests expire
+
+A pending row in `auth_requests` or `agent_scope_requests` expires after 14
+days by default. `TAOS_AGENT_REQUEST_TTL_DAYS` overrides that with a positive
+number of days, and a fraction such as `0.5` is allowed. An empty value, a
+non-number, zero, or a negative number keeps 14 days, so a bad setting does
+not expire the whole queue. The cutoff is read when a list, create, status
+poll, approve, or deny runs, and the row's `created_ts` is parsed as an ISO
+timestamp (a trailing `Z` is accepted, a naive timestamp is treated as UTC).
+A timestamp that cannot be parsed stays pending.
+
+Expiry sets `status` to `expired`, `decided_by` to `expiry`, and `decided_ts`
+to the moment of the sweep. The row leaves every `status=pending` list,
+including the Decisions access-request and scope-request sections, and its
+bell notification (`source` `auth_requests` or `agent_scope_requests`) is
+archived. The row stays in the database. Approve or deny of an expired row is
+the existing 409, `request is already 'expired'`, and no identity is minted
+and no grant is written. Expired rows do not count toward the pending caps
+(5 auth requests per identity and framework, 10 scope requests per agent).
+`expired` is not a new public filter value: `GET /api/agents/scope-requests`
+still accepts only `pending`, `approved`, `denied`, and `all`, and an unknown
+status is still 400. The public scope-request shape is unchanged; `decided_by`
+stays withheld there. The auth-request status poll returns `status: expired`
+and does not include a token.
+
+## A name already held by an active agent
+
+`GET /api/agents/auth-requests` adds `existing_agent` on each pending row.
+It is `null` when the requested name is free. When the name already maps to
+an active agent, looked up the same way approve looks it up (slug, then the
+normalised handle, so `@taOS-dev` matches a row stored as `@taOS-dev`), the
+field is:
+
+```
+{
+  "canonical_id": "...",
+  "handle": "@taOS-dev",
+  "display_name": "taOS-dev",
+  "origin": "taos-internal",
+  "explanation": "The name @taOS-dev is already the active agent taOS-dev (taos-internal). Approving cannot create another agent with that name. Add taOS-dev to a project, or deny this request.",
+  "actions": ["add_to_project", "deny"]
+}
+```
+
+A same-origin active agent gets the same actions and an explanation that
+approving again would fail. The Decisions access-request card shows that
+sentence and offers "Add {display name} to the project" or Deny. It does not
+offer Allow. Add posts `POST /api/agents/auth-requests/{id}/use-existing`
+with `{project_id, granted_scopes}`. `project_id` is required (the request's
+own project is used when the body omits it). `granted_scopes` defaults to the
+requested scopes and may narrow them, not widen them. The route is admin
+only. It holds the same per-request lock as approve, then marks the
+still-pending request `refused` (no `canonical_id`, no token) before it calls
+`add_agent_to_project` for the EXISTING canonical_id (`reconcile` false, so
+grants already held stay). If a deny, an expiry, or another decision wins
+that conditional update, the route returns 409
+`request was decided concurrently; check current status` and writes no grant
+and no membership. When the update wins, the response is
+`{status: "assigned", canonical_id, project_id, granted_scopes, request_status: "refused", explanation}`
+and never includes a token. The status poll therefore shows `refused` and
+hands the requester nothing. Approving the same request is still a 409: a
+foreign origin (`taos-internal`, `taos-deployed`, and anything other than
+`external-selfjoin`) keeps the "different origin" / "pick a different
+identity_claim" refusal and does not mention assign-agent. A same-origin
+deferral still points at assign-agent. use-existing is the explicit operator
+action that may bind a foreign identity; approve is not.
+
+The desktop Decisions app shows a refused answer or note as the server's
+sentence: a non-empty string `detail`, otherwise a non-empty string `error`
+(so `{error: "already answered or not pending"}` is shown as that sentence),
+otherwise the messages in a FastAPI `detail` list. The Qt Decisions app
+already shows that controller sentence and is unchanged here.
 
 All owner-gated registry routes are existence-hiding (#2106): an authenticated
 caller who is not the owner gets the same 404 body as a nonexistent
@@ -2459,16 +2542,19 @@ row the marketplace did not write.
 ### Id namespace: the marketplace shares one table with the Store
 
 `mcp_servers` is a single namespace that every installer on the platform writes
-to. The app Store registers a bundled `app-catalog/plugins/mcp-*` manifest under
-its **app id** with an empty config and relies on `MCPSupervisor._resolve_cmd`'s
-app-catalog fallback; the marketplace registers a curated entry under its
-**manifest id** with an explicit `cmd`. Two installers writing the same id means
-each destroys the other's row:
+to. The app Store registers a bundled plugin under its **app id**. An npm
+plugin stores the pinned launch `cmd` (plus the version and integrity) in that
+config. A remote plugin stores the hosted `url` and transport and does not
+download anything. Other Store methods still register an empty config and rely
+on `MCPSupervisor._resolve_cmd`'s app-catalog fallback. The marketplace
+registers a curated entry under its **manifest id** with an explicit `cmd`.
+Two installers writing the same id means each destroys the other's row:
 
 - a Store install of that app replaces the marketplace's config (`source:
-  marketplace`, `cmd`, `permissions`) with `{}` and drops the version — with the
-  real catalog registered, `_resolve_cmd` then returns `None` and `start()`
-  returns `False`, so the server the marketplace provisioned quietly stops being
+  marketplace`, `cmd`, `permissions`) with the Store config (an npm `cmd`, a
+  remote `url`, or `{}` for other methods) and drops the marketplace version.
+  A row left with `{}` makes `_resolve_cmd` return `None` and `start()` return
+  `False`, so the server the marketplace provisioned quietly stops being
   launchable;
 - a marketplace `DELETE` removes the shared row while the Store's
   `installed.json` still reports the app installed — the two surfaces disagree
@@ -2570,15 +2656,42 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
   multipart file part to temporary storage by the time it runs -- and answer
   `413`.
 
-**Both write paths REBUILD `AppConfig` field by field**, and a field missing
-from either rebuild is silently dropped on the next save, wiping whatever the
-user had set. This has now happened twice: `archive`, `archived_agents` and
-`github_app_id` (#2375) and `lora_ingest_proxy_url` (#2374). Adding a field to
-`AppConfig` means adding it at BOTH sites in this module.
-`test_save_config_preserves_all_to_dict_keys` compares the whole `to_dict()`
-key set against what survives a round trip and fails if one is forgotten.
-Never fix such a leak by removing the field from `to_dict()`: `save_config()`
-serialises from there, so that makes the setting unpersistable.
+Saving settings used to rebuild `AppConfig` from a fixed key list in two
+places (`PUT /api/config` and backup restore). A field missing from that list
+was silently reset on the next save. That wiped `archive`, `archived_agents`
+and `github_app_id` (#2375), then `lora_ingest_proxy_url` (#2374), then
+`wake_budget`, `container_provisioning`, `device`, `taos_agent`, `mdns`,
+`mdns_reflector`, `a2a`, `orb` and the in-memory `wallhaven_api_key`.
+`load_config`, `PUT /api/config` and the restore reload now call
+`tinyagentos.config_from_mapping.app_config_from_mapping`, which applies the
+parsed mapping, the migrations (agent defaults, the legacy LiteLLM port pin,
+rkllama provider rewrites) and the defaults in one place. A field this
+function does not special-case is still taken from the mapping when the key
+is present. The builder deep-copies that mapping before the legacy port pin,
+agent defaults and rkllama rewrites, and before it stores any field, so those
+steps and a later in-place edit of the running config do not change the
+mapping the caller still holds. `PUT /api/config?validate_only=true` still
+checks and does not
+write.
+`wallhaven_api_key` is still read only from the `WALLHAVEN_API_KEY`
+environment variable and is still left out of the yaml. The save path reads
+that variable again, so a save does not clear a key the process already has.
+`to_dict()` writes any other field that is not at its default, even when no
+explicit branch names it, and `save_config()` serialises from `to_dict()`.
+Removing a field from `to_dict()` makes that setting unpersistable.
+`tests/test_config_put_roundtrip.py` writes a non-default for every
+`AppConfig` field and fails if a GET then PUT of that yaml resets one.
+`test_save_config_preserves_all_to_dict_keys` still checks the key set.
+`container_provisioning.quota` / `.threshold` must be integers `>= 0`
+(a bool is not an integer) and `per_agent_quota` / `per_agent_threshold`
+must be mappings of integers `>= 0`; `validate_config` names each bad key.
+A bad value that is already in `config.yaml` does not stop startup:
+`PolicyConfig.from_app_config` substitutes the default (quota 2, threshold 5)
+or drops a bad per-agent entry and logs one warning naming the key.
+`app_config_from_mapping` raises one plain `ValueError` before any migration
+when `server` is not a mapping, `backends`/`agents` are not lists, or a list
+item is not a mapping; `PUT /api/config` answers `400` for it, with or without
+`?validate_only=true`.
 ## Agent memory mode (deploy + `PATCH /api/agents/{slug}/memory`, session-only)
 
 Route module `tinyagentos/routes/agents.py`. Owner routes behind the session
@@ -2692,9 +2805,64 @@ Admin and full-view rows also carry `link: {state: "up"|"down", since}`, the
 worker link's state (below). It is separate from `status`, which follows the
 30 s heartbeat mark. The anonymous and `cluster_read` views do not include it.
 
+### Worker hardware disk inventory (`hardware.disks`)
+
+A worker's register and heartbeat bodies may carry `hardware.disks`, a
+read-only inventory of the machine's physical drives, built from one
+`lsblk -J -b` call and refreshed at most every 60 s. Each entry is an object
+with exactly these fields:
+
+| field | type | notes |
+|-------|------|-------|
+| `id` | string | non-empty; a sha256 of the disk's serial, or of its name when there is no serial, first 12 hex chars. The raw serial and device name are never sent. |
+| `model` | string | |
+| `size_bytes` | integer | |
+| `rotational` | boolean | `true` for a spinning disk. |
+| `transport` | string | e.g. `sata`, `sas`, `nvme`. |
+| `partitions` | list | one object per partition, each with exactly `fstype` (string), `mountpoints` (list of strings), `avail_bytes` (integer) and `use_pct` (string). |
+
+Validation (`_bad_hardware` -> `_bad_disks`, shared by `POST
+/api/cluster/workers` and `POST /api/cluster/heartbeat`): the list is optional
+(older workers omit it and registration keeps working); more than
+`MAX_DISK_INVENTORY_ENTRIES` (64, one shared constant in
+`tinyagentos/cluster/worker_protocol.py` that the worker also caps its list
+at before sending, so the two cannot drift) entries is refused with a 400; any
+entry whose fields break the shape above is refused with a 400 naming the
+offending field. The worker cuts an over-long inventory at the cap and logs
+once that it was cut, so a machine with many drives never fails registration.
+Older controllers ignore the unknown `disks` key.
+
 ## Join-in-place worker (no worker LXC)
 
 A machine that already runs its own engines can join a controller as a worker without the privileged worker LXC that `scripts/install-worker.sh` builds: `python -m tinyagentos.worker <controller-url> --join-in-place` (`tinyagentos/worker/join_in_place.py`; design note `docs/design/join-in-place-worker-mode.md`). It pairs over the existing manual-PIN flow (show address and PIN, the controller approves), registers with the engines the host's backend probe already sees, and enrolls this machine's incus HTTPS listener as a controller remote with a pinned certificate through the signed `POST /api/cluster/workers/{name}/incus-enroll`. The listener binds ONE address (default: the local address the controller reaches the machine on; `--incus-address` overrides; wildcards are refused) on a safe-range port (default 30900, `--incus-port`). An existing `core.https_address` is never clobbered: the join refuses and names it unless `--replace-incus-listener` is passed. The controller side is unchanged, and a machine with no worker LXC enrolls clean (not `degraded`).
+
+For a one-shot host install there is also `TAOS_WORKER_MODE=in-place bash scripts/install-worker.sh <controller-url>`, which installs the join-in-place daemon as a systemd service running as the unprivileged `taos` system user (no password, no login shell, no group grants) instead of building the worker LXC: no new storage pool, no `incus admin init` / `incus launch`, no nftables rule, no bundled Ollama, and existing incus pools and containers are left alone. Defaults: install dir `/opt/tinyagentos`, state dir `/var/lib/taos-cluster-worker/state` (the state dir is refused outside `/var/lib/taos-cluster-worker/` or an `/opt` subpath). Pairing runs in the foreground as `taos` so the PIN shows on the installer's terminal before the service starts; the unit passes `--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`. In-place writes no sudoers drop-in and installs no deploy helper yet (remote engine installs arrive with the narrow helper allow-list, tsk-yqnv6q). On a re-run the unit is stopped before the install dir is reclaimed and restarted at the end.
+
+## Cluster worker instances (`GET /api/cluster/workers/{name}/instances`)
+
+Admin-only (`_ADMIN`). Read-only listing of the incus instances already
+running on an enrolled worker, so a join-in-place worker's containers can be
+shown without a privileged worker LXC. Returns `{"worker", "instances"}` with
+`status: 200`; each instance is `{name, status, type, project, created_at,
+agent, managed}` (`agent` is the `user.taos.agent` config key when set).
+
+The listing runs `incus list <remote>: --all-projects --format=json` through
+`containers._run`, so the exit code is seen. `--all-projects` is required:
+taOS agents live in the per-user project (e.g. `user-999`), and without the
+flag `incus list` only shows `default`, missing every agent container.
+
+Statuses:
+
+- `404` unknown worker.
+- `409` the worker has no enrolled incus remote. 409 means only "no enrolled remote", not "join-in-place": the join-in-place installer skips incus enrolment by default (`--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`), so such a worker has no remote until tsk-yqnv6q (root helper) lands (measured: taoscw1 runs `--no-incus-enroll` by design).
+- `502` the incus CLI failed or returned unparseable output. A failure is
+  never reported as an empty (but successful) listing: a failed or
+  unparseable `incus list`, or a failed `incus remote list`, answers 502 with
+  an error string, not `200 []` and not the `409` "no remote".
+
+`managed` is an ADVISORY name match against the taOS container records, not
+proof of ownership: verify before adopting an instance. (Stale-alias vs
+current-registration and real per-instance ownership are follow-up cards.)
 
 ## Cluster worker link (`/api/cluster/workers/{name}/link`)
 

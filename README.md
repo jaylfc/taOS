@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 <details><summary>Alpine / postmarketOS — install dependencies first</summary>
 
 ```bash
-sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools
+sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -87,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 ```bash
 sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   bash python3 python3-venv python3-pip git curl ca-certificates \
-  libtorrent-rasterbar-dev libboost-python-dev sqlite3 libsqlcipher-dev vulkan-tools
+  libtorrent-rasterbar-dev libboost-python-dev sqlite3 libsqlcipher-dev vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -97,7 +97,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 ```bash
 sudo dnf install -y bash python3 python3-pip git curl \
   rb_libtorrent-devel rb_libtorrent-python3 boost-python3 \
-  sqlite nodejs npm sqlcipher-devel vulkan-tools
+  sqlite nodejs npm sqlcipher-devel vulkan-tools gnupg2
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -106,12 +106,12 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 
 ```bash
 sudo pacman -Sy --needed bash python python-pip git curl \
-  libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools
+  libtorrent-rasterbar boost sqlite nodejs npm sqlcipher vulkan-tools gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
 
-Node 22 is installed by the script itself (NodeSource); it is not in these lists.
+Node 22 is installed by the script itself (NodeSource); it is not in these lists. NodeSource's signing key is verified with `gpg`, so `gnupg` is required too — the installer adds it automatically, and the lists above include it for anyone preinstalling dependencies.
 
 Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port.
 
@@ -229,7 +229,7 @@ iwr -useb https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-w
 
 **Adding a worker manually (LAN, no discovery).** If you prefer not to broadcast on the network, run the installer with `TAOS_PAIR_MANUAL=1`. The worker prints its own LAN address and a one-time PIN instead of announcing itself. In taOS open Cluster, click **Add worker**, and enter that address and PIN: the controller authorises the pair and the worker's next poll claims its signing key. Nothing is advertised on the network; you type the two values by hand. The authorisation is single-use and expires after 15 minutes. (taOSgo, the optional remote-access tier, automates this end to end over the relay so there is no IP or PIN to copy.)
 
-**Join in place (no worker LXC).** A machine that already runs engines (a desktop with a GPU box, an image-generation server) can join as a worker without the privileged worker LXC: `python -m tinyagentos.worker http://your-server:6969 --join-in-place`. It pairs over the manual-PIN flow above, advertises the engines already running on the host, and enrols its incus HTTPS listener (one bound address, safe-range port) as a controller remote. No root and no `install-worker.sh`; see `tinyagentos/worker/README.md`.
+**Join in place (no worker LXC).** A machine that already runs engines (a desktop with a GPU box, an image-generation server) can join as a worker without the privileged worker LXC: `python -m tinyagentos.worker http://your-server:6969 --join-in-place`. It pairs over the manual-PIN flow above, advertises the engines already running on the host, and enrols its incus HTTPS listener (one bound address, safe-range port) as a controller remote. For a one-shot host install there is also `sudo env TAOS_WORKER_MODE=in-place bash scripts/install-worker.sh http://your-server:6969` (it needs root, or sudo without a password), which runs the daemon as the unprivileged `taos` system user instead of building the worker LXC (no root beyond creating that user and its service; its state dir, which holds the worker's signing key, is private to `taos` and its parent stays owned by root (a symlinked, foreign or inside-the-install-dir state dir, a state dir under a folder other users can write, and an install dir another service uses are refused)); see `tinyagentos/worker/README.md`.
 
 **One signed worker link.** A paired worker keeps one signed websocket open to its controller. The controller reaches that worker's engines and services through it (`taos-worker://<worker>/<service-id>/...` URLs), so a worker behind NAT needs no listener and no tailnet. Revoking or blocking a worker closes its link.
 
@@ -237,7 +237,7 @@ iwr -useb https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-w
 
 **Draining.** `POST /api/cluster/workers/{name}/drain` stops new work going to a worker ahead of maintenance, and `POST /api/system/drain` (admin or the host's local token) does the same for the controller before a restart: new requests get `503` with `Retry-After: 2` while in-flight ones finish.
 
-**Hardware detection on minimal systems.** The worker detects NVIDIA GPUs even when `nvidia-smi` is not installed: it probes `/proc/driver/nvidia` to confirm the driver is loaded and looks up VRAM from a known-cards table keyed by device ID. On native (non-container) hosts the installer offers to install `nvidia-utils` (via `apt`/`dnf`/`pacman`, matching the loaded driver branch automatically). Rockchip NPU detection uses unprivileged sysfs paths so it works inside LXC containers and other restricted environments where `/sys/kernel/debug` is inaccessible. Hosts that have neither GPU nor NPU are registered as CPU workers and contribute embeddings and small-model inference.
+**Hardware detection on minimal systems.** The worker detects NVIDIA GPUs even when `nvidia-smi` is not installed: it probes `/proc/driver/nvidia` to confirm the driver is loaded and looks up VRAM from a known-cards table keyed by device ID. On native (non-container) hosts the installer offers to install `nvidia-utils` (via `apt`/`dnf`/`pacman`, matching the loaded driver branch automatically). Rockchip NPU detection uses unprivileged sysfs paths so it works inside LXC containers and other restricted environments where `/sys/kernel/debug` is inaccessible. Hosts that have neither GPU nor NPU are registered as CPU workers and contribute embeddings and small-model inference. On Debian, an in-place worker install (`TAOS_WORKER_MODE=in-place`) with a card sitting on the bus and the module unloaded (the `nouveau` case) now triggers an automatic `nvidia-driver` install: the proprietary NVIDIA license is accepted up front (`TAOS_ACCEPT_NVIDIA_LICENCE=1`, or an interactive prompt) and recorded to a licence log, Secure Boot machines (and EFI machines whose Secure Boot state cannot be read) are refused with a signed-module hint, and the reboot that loads the driver only happens with `TAOS_ALLOW_REBOOT=1` or an interactive yes; see `tinyagentos/worker/README.md`.
 
 **Sudo and freshness.** The Linux/macOS worker installer is designed to run on **either a fresh Debian install or your existing system.** No clean slate required. It installs cleanly on Debian, Ubuntu, Fedora, Arch, Alpine, and macOS.
 
@@ -413,6 +413,8 @@ Built-in browser with two engines. A lightweight server-side rewriting proxy ren
 ### MCP Plugin Catalog (47 Plugins)
 `app-catalog/plugins/` ships 47 MCP servers including the official set (filesystem, git, fetch, memory, sequential-thinking, time), GitHub, Playwright, Docker, Kubernetes, databases (Postgres/MySQL/SQLite dbhub, MongoDB, Redis, Chroma, Supabase), documents (pandoc, office docs, spreadsheet, markdownify, excel), comms (Slack, WhatsApp, email, Notion, Obsidian, Atlassian, Google Workspace), infra (AWS, Cloudflare, Grafana, arXiv, YouTube transcript, Firecrawl), agent-specific (browser-use, Camoufox, context7, supergateway, engram, Exa), Home Assistant, Todoist, and more.
 
+npm plugins install into that app's own directory under the data apps folder. The installer pins an exact version and sha512 integrity from the npm registry, checks the tarball before it is unpacked, and does not run package scripts. When bubblewrap is installed the npm process runs in a sandbox that restricts filesystem writes to that app directory; network access stays available because npm needs it to resolve and fetch dependencies. A plugin with install.method remote does not download anything: the Store registers the hosted HTTPS endpoint after the same licence terms gate as every other install.
+
 ### Global Search
 Search across agents, apps, messages, and shared folders from a single endpoint. Finds anything on the platform instantly.
 
@@ -522,7 +524,7 @@ Full transparency on every file, service, user, and port the installers touch. N
 
 ### Controller install (`scripts/install-server.sh`)
 
-Run `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh` on a fresh Debian / Ubuntu / Fedora / Arch / Alpine box to get the controller fully installed, repo cloned to `~/tinyagentos/`, venv created, all deps installed, and both `tinyagentos.service` (port 6969) and `qmd.service` (port 7832) registered and started.
+Run `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh` on a fresh Debian / Ubuntu / Fedora / Arch / Alpine box to get the controller fully installed, repo cloned to `~/tinyagentos/`, venv created, all deps installed, and both `tinyagentos.service` (port 6969) and `qmd.service` (port 7832) registered and started. The completion summary prints the primary LAN URL (taken from the default route, so Docker/Incus bridge addresses are skipped) alongside the localhost URL.
 
 | Where | What |
 |---|---|
@@ -627,7 +629,7 @@ find . -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 sudo systemctl restart tinyagentos
 ```
 
-You do not build the UI on every machine. `install-server.sh` and the in-app update download a prebuilt SPA bundle published by CI, matched to your `desktop/` source by its git tree hash, so installs and upgrades are fast and never run the memory-heavy vite build (which used to OOM on small machines like an 8GB WSL). The restart above triggers the same conditional fetch via the unit's `ExecStartPre` step when the desktop source changed. A local build (`cd desktop && npm install && npm run build`) is only needed for local frontend development, or kicks in automatically as a fallback when no matching prebuilt bundle is available.
+You do not build the UI on every machine. `install-server.sh` and the in-app update download a prebuilt SPA bundle published by CI, matched to your `desktop/` source by its git tree hash, so installs and upgrades are fast and never run the memory-heavy vite build (which used to OOM on small machines like an 8GB WSL). The restart above triggers the same conditional fetch via the unit's `ExecStartPre` step when the desktop source changed. A local SPA build (`cd desktop && npm ci && npm run build`) is only needed for local frontend development and writes directly into `static/desktop` (Vite's default), so it can briefly empty the live UI. When the installer or the rebuild service script (`scripts/rebuild-desktop.sh`) builds locally (the fallback when no matching prebuilt bundle is available), they run `npm ci` (with a lockfile-restoring `npm install` fallback that does not record dependency reuse), build into a staging directory and swap it into `static/desktop` so the running UI stays available during those rebuilds. If a build fails, read the compiler output above it — a TypeScript error is just as likely as the machine running out of memory.
 
 **Worker:**
 
