@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS gpu_queue_jobs (
     id TEXT PRIMARY KEY, status TEXT NOT NULL, prompt TEXT NOT NULL, size TEXT NOT NULL,
     chat_ref TEXT, agent TEXT, user_id TEXT, engine TEXT, app TEXT, error TEXT, result_path TEXT,
     created_at REAL NOT NULL, updated_at REAL NOT NULL,
-    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL
+    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL,
+    payload TEXT
 );
 CREATE TABLE IF NOT EXISTS gpu_queue_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, ts REAL NOT NULL,
@@ -23,8 +24,9 @@ CREATE TABLE IF NOT EXISTS gpu_queue_config (key TEXT PRIMARY KEY, value TEXT NO
 """
 _JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "app", "error",
              "result_path", "created_at", "updated_at", "band", "priority", "device", "model", "started_at",
-             "finished_at")
-_UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at"}
+             "finished_at", "payload")
+_UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at",
+             "payload"}
 TERMINAL = ("done", "failed", "cancelled")
 
 
@@ -43,18 +45,20 @@ class QueueStore(BaseStore):
             ("model", "ALTER TABLE gpu_queue_jobs ADD COLUMN model TEXT"),
             ("started_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN started_at REAL"),
             ("finished_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN finished_at REAL"),
+            ("payload", "ALTER TABLE gpu_queue_jobs ADD COLUMN payload TEXT"),
         ):
             if col not in cols:
                 await self._db.execute(ddl)
         await self._db.commit()
 
     async def create_job(self, *, prompt, size, chat_ref, agent, user_id, engine, app: str | None = None,
-                         band: int | None = None) -> str:
+                         band: int | None = None, payload: dict | None = None) -> str:
         job_id, now = uuid.uuid4().hex[:12], time.time()
         await self._db.execute(
             "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,app,created_at,"
-            "updated_at,band) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band))
+            "updated_at,band,payload) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band,
+             json.dumps(payload) if payload is not None else None))
         await self._db.commit()
         return job_id
 
@@ -92,11 +96,21 @@ class QueueStore(BaseStore):
         await self._db.commit()
         return cur.rowcount > 0
 
+    @staticmethod
+    def _row_to_job(row) -> dict | None:
+        job = dict(zip(_JOB_COLS, row)) if row else None
+        if job is not None and job.get("payload"):
+            try:
+                job["payload"] = json.loads(job["payload"])
+            except (TypeError, ValueError):
+                job["payload"] = None
+        return job
+
     async def get_job(self, job_id: str) -> dict | None:
         async with self._db.execute(f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs WHERE id = ?",
                                     (job_id,)) as cur:
             row = await cur.fetchone()
-        return dict(zip(_JOB_COLS, row)) if row else None
+        return self._row_to_job(row)
 
     async def list_jobs(self, limit: int = 50, *, user_id: str | None = None,
                         states: list[str] | None = None) -> list[dict]:
@@ -115,7 +129,7 @@ class QueueStore(BaseStore):
                 f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs{clause}"
                 f" ORDER BY (status IN ({terminal})), created_at DESC LIMIT ?", (*args, limit)) as cur:
             rows = await cur.fetchall()
-        return [dict(zip(_JOB_COLS, r)) for r in rows]
+        return [self._row_to_job(r) for r in rows]
 
     async def waiting_jobs(self) -> list[dict]:
         async with self._db.execute(
