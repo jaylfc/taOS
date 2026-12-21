@@ -1360,6 +1360,15 @@ _os_release_is_debian() {
 # idempotent: no change when the components are already present. Both file
 # paths are variables (TEST seam). Top-level helpers (not closures) so the
 # extractor-based tests can pull them out.
+# True when LINE holds WORD as a whole whitespace-separated word. A regex
+# word boundary is not enough: "\bnon-free\b" matches inside
+# "non-free-firmware" (the Debian installer default), so non-free would never
+# be added.
+_line_has_word() {
+    local padded=" ${1//[[:space:]]/ } "
+    [[ "$padded" == *" $2 "* ]]
+}
+
 _ensure_components_in_deb822() {
     local file="$1"
     [[ -f "$file" ]] || return 0
@@ -1371,7 +1380,7 @@ _ensure_components_in_deb822() {
     while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ "$line" == Components:* ]]; then
             for comp in $want; do
-                if ! printf '%s' "$line" | grep -Eq "\b${comp}\b"; then
+                if ! _line_has_word "$line" "$comp"; then
                     line="${line} ${comp}"
                     changed=1
                 fi
@@ -1402,7 +1411,7 @@ _ensure_components_in_sources_list() {
     while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ "$line" =~ ^[[:space:]]*deb[[:space:]] && "$line" == *debian* ]]; then
             for comp in $want; do
-                if ! printf '%s' "$line" | grep -Eq "\b${comp}\b"; then
+                if ! _line_has_word "$line" "$comp"; then
                     line="${line} ${comp}"
                     changed=1
                 fi

@@ -145,7 +145,9 @@ itself (the owner's rule: the user never types a command). The installer:
   who accepted elsewhere). Without acceptance nothing on the host changes;
 - enables the `contrib non-free non-free-firmware` apt components (the
   proprietary driver lives in non-free), editing the deb822 or classic sources
-  file as root, idempotently, keeping a `.bak`, then runs `apt-get update`;
+  file as root, idempotently, keeping a `.bak`, then runs `apt-get update`.
+  Each component is matched as a whole word, so the Debian installer default
+  `main non-free-firmware` still gains `non-free`;
 - records the acceptance (who, licence + driver version, when) as one JSON
   line in `/var/lib/tinyagentos-worker/licences.jsonl`, written as root; if the
   record cannot be written the driver is not installed;
