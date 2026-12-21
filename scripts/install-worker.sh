@@ -134,11 +134,59 @@ log() { printf '\033[1;34m[worker-install]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[worker-install]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[worker-install]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# --- in-place path guards (fix round round 2, items 1/2/4) ----------------
+# Defined and called right after the variable setup, BEFORE anything touches
+# disk: in-place mode sudo-mv's + chowns the install dir and mkdir/chowns the
+# state dir, so a hostile override must be refused before the first mkdir.
+# Both overrides are canonicalised (realpath -m, so a symlink escape resolves
+# to its real target) and must point at a real subdirectory of a documented
+# root: refuse a path containing "..", the root itself, or anything outside the
+# roots. The roots are fixed constants: a root installer must not carry an env
+# switch that turns its own guard off (round 2 item 3 removed
+# TAOS_WORKER_STATE_DIR_ROOTS). These are pure path checks (realpath -m needs
+# no existence), so they run before the clone or any host command.
+validate_worker_state_dir() {
+    local dir="${TAOS_WORKER_STATE_DIR:-}"
+    [[ -z "$dir" ]] && return 0
+    [[ "$dir" == *".."* ]] && die "TAOS_WORKER_STATE_DIR=$dir contains '..'; refusing"
+    local canonical
+    canonical="$(realpath -m "$dir" 2>/dev/null)" || die "TAOS_WORKER_STATE_DIR=$dir cannot be canonicalised; refusing"
+    # At least one level below a documented root: /var/lib/taos-cluster-worker/<x>
+    # or /opt/<x>/<y>. Never the root itself, and never directly under /opt
+    # (/opt/<x>, whose dirname is /opt).
+    if [[ "$canonical" =~ ^/var/lib/taos-cluster-worker/[^/]+ ]] \
+        || [[ "$canonical" =~ ^/opt/[^/]+/ ]]; then
+        return 0
+    fi
+    die "TAOS_WORKER_STATE_DIR=$dir is not /var/lib/taos-cluster-worker/<x> or /opt/<x>/<y>; refusing"
+}
+
+validate_install_dir() {
+    # In-place only: INSTALL_DIR is sudo-mv'd aside and chowned -R to taos, so
+    # it must canonicalise to /opt/<name> - never /opt itself, never /, no "..",
+    # no symlink escape, no arbitrary path.
+    local dir="${TAOS_INSTALL_DIR:-/opt/tinyagentos}"
+    [[ "$dir" == *".."* ]] && die "TAOS_INSTALL_DIR=$dir contains '..'; refusing"
+    local canonical
+    canonical="$(realpath -m "$dir" 2>/dev/null)" || die "TAOS_INSTALL_DIR=$dir cannot be canonicalised; refusing"
+    if [[ "$canonical" =~ ^/opt/[^/]+$ ]]; then
+        return 0
+    fi
+    die "TAOS_INSTALL_DIR=$dir is not /opt/<name>; refusing"
+}
+
 case "$WORKER_MODE" in
     lxc) ;;
     in-place) [[ "$os_name" == "Linux" ]] || die "TAOS_WORKER_MODE=in-place is Linux only" ;;
     *) die "TAOS_WORKER_MODE must be lxc or in-place (got: $WORKER_MODE)" ;;
 esac
+
+# Guard the in-place overrides before anything touches disk (item 1). lxc mode
+# installs into the user's home / the worker LXC and is not guarded here.
+if [[ "$WORKER_MODE" == "in-place" ]]; then
+    validate_install_dir
+    validate_worker_state_dir
+fi
 
 log "os=$os_name arch=$arch controller=$CONTROLLER_URL name=$WORKER_NAME"
 log "install_dir=$INSTALL_DIR branch=$BRANCH"
@@ -934,13 +982,17 @@ in_place_host_setup() {
         log "incus already initialised: leaving existing pools and containers alone"
     fi
 
-    # Re-run (fix round item 6): if the worker unit is already installed and
-    # running, stop it BEFORE reclaiming INSTALL_DIR, so the daemon is not
-    # running out of a tree we are about to git-reset / chown. install_linux_systemd_in_place
-    # restarts it at the end.
+    # Re-run (fix round item 6, round 2): if the worker unit is already installed
+    # and running, stop it BEFORE reclaiming INSTALL_DIR, so the daemon is not
+    # running out of a tree we are about to git-reset / chown. Record that the
+    # stop actually ran (IN_PLACE_UNIT_STOPPED) so install_linux_systemd_in_place
+    # restarts ONLY in that case - a fresh install has no prior stop and must not
+    # be restarted.
+    IN_PLACE_UNIT_STOPPED=0
     if [[ -f "$WORKER_UNIT_PATH" ]] && $sudo_cmd systemctl is-active --quiet tinyagentos-worker 2>/dev/null; then
         log "stopping tinyagentos-worker before reclaiming $INSTALL_DIR (re-run)"
         $sudo_cmd systemctl stop tinyagentos-worker 2>/dev/null || true
+        IN_PLACE_UNIT_STOPPED=1
     fi
 
     # The installing user clones + builds the venv; ensure_taos_user hands the
@@ -1557,28 +1609,6 @@ EOF
 
 # --- in-place worker (TAOS_WORKER_MODE=in-place) ---------------------------
 
-# Safety (fix round item D): the state dir holds the worker signing key and is
-# chowned to taos, so an override may only point inside the documented roots
-# (/var/lib/taos-cluster-worker or an /opt subpath). Anything else is refused
-# rather than silently installed into an arbitrary path. The default
-# (/var/lib/taos-cluster-worker/state) passes.
-validate_worker_state_dir() {
-    local dir="${TAOS_WORKER_STATE_DIR:-}"
-    [[ -z "$dir" ]] && return 0
-    # TAOS_WORKER_STATE_DIR_ROOTS is a test-only override of the allowed roots
-    # (the full-script tests run under a temp dir, not real /opt). Defaults to
-    # the production roots; nothing sets it outside the test suite.
-    local roots="${TAOS_WORKER_STATE_DIR_ROOTS:-/var/lib/taos-cluster-worker/ /opt/}"
-    local root
-    local IFS=' '
-    for root in $roots; do
-        case "$dir" in
-            "$root"*) return 0 ;;
-        esac
-    done
-    die "TAOS_WORKER_STATE_DIR=$dir is outside the allowed roots ($roots); refusing"
-}
-
 # The taos system user: no password, no login shell, no group grants. It owns
 # the install and state dirs; its only root action is the one deploy helper.
 ensure_taos_user() {
@@ -1592,8 +1622,17 @@ ensure_taos_user() {
         log "created system user taos (no password, no login shell)"
     fi
     $sudo_cmd mkdir -p "$WORKER_STATE_DIR"
-    $sudo_cmd chown taos "$(dirname "$WORKER_STATE_DIR")"
-    $sudo_cmd chown -R taos "$INSTALL_DIR" "$WORKER_STATE_DIR"
+    # Round 2 item 2: chown ONLY the state dir itself, never its dirname (a
+    # /opt/<x>/<y> state dir would chown /opt/<x>, and a dirname of /opt would
+    # chown /opt). When the state dir's parent is the worker root itself, that
+    # root is chowned so taos can create/own the state dir inside it.
+    $sudo_cmd chown -R taos "$WORKER_STATE_DIR"
+    local state_parent
+    state_parent="$(dirname "$WORKER_STATE_DIR")"
+    if [[ "$state_parent" == "/var/lib/taos-cluster-worker" ]]; then
+        $sudo_cmd chown taos "/var/lib/taos-cluster-worker"
+    fi
+    $sudo_cmd chown -R taos "$INSTALL_DIR"
 }
 
 validate_incus_port() {
@@ -1628,9 +1667,16 @@ pair_in_place() {
     # PYTHONUNBUFFERED so the PIN is not lost in Python's stdio buffer when
     # this run has no tty (output to a file / pipe / ssh without a tty); the
     # pairing step otherwise blocks waiting for the admin to type the PIN.
-    $sudo_cmd runuser -u taos -- env TAOS_WORKER_STATE_DIR="$WORKER_STATE_DIR" PYTHONUNBUFFERED=1 \
+    # Round 2 item 7: run_manual_pairing raises TimeoutError after 600 s with a
+    # message that names the wrong user and state dir. Catch the failed
+    # foreground pairing here, tell the user to re-run the installer (which
+    # re-derives the right user + state dir and mints a fresh PIN), and exit
+    # non-zero so nothing is left half-started.
+    if ! $sudo_cmd runuser -u taos -- env TAOS_WORKER_STATE_DIR="$WORKER_STATE_DIR" PYTHONUNBUFFERED=1 \
         "$INSTALL_DIR/.venv/bin/python" -m tinyagentos.worker "$CONTROLLER_URL" \
-        --name "$WORKER_NAME" --pair-only
+        --name "$WORKER_NAME" --pair-only; then
+        die "pairing with $CONTROLLER_URL did not complete; re-run install-worker.sh with the same settings to get a new PIN"
+    fi
 }
 
 # --- clone / update the repo ---------------------------------------------
@@ -1665,14 +1711,17 @@ elif [[ -z "${TAOS_SKIP_BENCHMARK:-}" ]]; then
 fi
 
 if [[ "$WORKER_MODE" == "in-place" ]]; then
-    validate_worker_state_dir
+    # The state-dir / install-dir guards ran at the top of the script, before
+    # anything touched disk (round 2 item 1); here we only create the taos user
+    # and hand it the dirs.
     ensure_taos_user
 fi
 
 # --- incus enrollment (after worker registration) ------------------------
-# The controller's /incus-enroll endpoint returns 404 for unknown workers.
-# The benchmark runner above registers the worker, so enrollment must come
-# after it completes.
+# The controller's /incus-enroll endpoint returns 404 for unknown workers, so
+# enrollment must come after the worker is registered. In lxc mode the pairing
+# step (pair_worker, inside install_and_enroll_incus) registers it; in in-place
+# mode pairing registers it and enrollment is skipped entirely below.
 
 if [[ "$WORKER_MODE" == "in-place" ]]; then
     log "in-place mode: incus install and enrollment skipped"
@@ -1779,12 +1828,16 @@ UNIT
     record_incus_port
     $sudo_cmd systemctl daemon-reload
     $sudo_cmd systemctl enable --now tinyagentos-worker
-    # Re-run (fix round item 6): if we stopped the unit before reclaiming
-    # INSTALL_DIR, bring it back up on the new tree. enable --now is a no-op
-    # when the unit is already active, so a plain restart covers the re-run
-    # case without double-starting a fresh install.
-    if $sudo_cmd systemctl is-enabled --quiet tinyagentos-worker 2>/dev/null; then
-        $sudo_cmd systemctl restart tinyagentos-worker 2>/dev/null || true
+    # Re-run (fix round item 6, round 2): restart ONLY when in_place_host_setup
+    # actually stopped the unit (IN_PLACE_UNIT_STOPPED). A fresh install has no
+    # prior stop, and `is-enabled` is true straight after `enable --now`, so the
+    # old is-enabled check restarted fresh installs too. No `|| true`: if the
+    # unit is not active after the restart, fail loudly.
+    if [[ "${IN_PLACE_UNIT_STOPPED:-0}" == "1" ]]; then
+        $sudo_cmd systemctl restart tinyagentos-worker
+    fi
+    if ! $sudo_cmd systemctl is-active --quiet tinyagentos-worker 2>/dev/null; then
+        die "tinyagentos-worker is not active after install; check: journalctl -u tinyagentos-worker -n 50"
     fi
     log "worker running as system service (join-in-place)"
     log "logs:  journalctl -u tinyagentos-worker -f"

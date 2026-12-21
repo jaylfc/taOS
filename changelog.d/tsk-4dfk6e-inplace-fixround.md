@@ -1,51 +1,20 @@
 ### Fixed
 
-- **install-worker in-place: three rehearsal bugs (#4901 fix round)** — the
-  in-place worker install never completed on a real host. Three defects, all
-  found by running the shipped `scripts/install-worker.sh` top to bottom:
-  1. `ensure_taos_user` was called 76 lines before its definition, so the
-     in-place flow died with `command not found` (exit 127) before pairing.
-     The in-place function block now sits above its first caller.
-  2. `clone_or_update_repo` moved a pre-existing `INSTALL_DIR` aside with a
-     plain `mv`, which fails when the dir is root-owned (the in-place host
-     prep chowns it before the `taos` user exists). An empty dir is now left
-     for `git clone` to fill, and a non-empty one is moved aside with a sudo
-     fallback, so the clone never aborts.
-  3. The foreground pairing ran Python without `PYTHONUNBUFFERED`, so on a
-     run with no tty (file, pipe, or ssh without a tty) the pairing PIN was
-     stranded in the stdio buffer while the step blocked waiting for the
-     admin. The pairing `runuser` env now sets `PYTHONUNBUFFERED=1`, and the
-     PIN printer flushes before the poll loop.
-- **install-worker in-place: no sudoers drop-in yet** — `install_linux_systemd_in_place`
-  no longer calls `install_deploy_helper`, so no `/etc/sudoers.d/taos-worker`
-  is written in in-place mode. The narrow helper allow-list (tsk-yqnv6q) is
-  not built; remote engine installs arrive with it. The installer logs why.
-- **install-worker in-place: state dir guard** — `TAOS_WORKER_STATE_DIR` may
-  only point inside `/var/lib/taos-cluster-worker/` or an `/opt` subpath;
-  anything else is refused rather than silently installed into an arbitrary
-  path. The state dir holds the worker signing key and is chowned to `taos`.
-- **install-worker in-place: re-run is safe** — on a re-run the worker unit is
-  stopped before `INSTALL_DIR` is reclaimed (so the daemon is not running out
-  of a tree about to be git-reset / chowned) and restarted at the end on the
-  new tree.
-- **install-worker in-place: benchmark skipped** — the first-boot benchmark
-  runner does not register the worker (it posts an unsigned report); in-place
-  pairing registers properly, so the benchmark is skipped there and runs
-  later from the Cluster app.
+- **install-worker in-place: three rehearsal bugs (#4901 fix round).** The in-place worker install never completed on a real host. Three defects, all found by running the shipped `scripts/install-worker.sh` top to bottom: (1) `ensure_taos_user` was called 76 lines before its definition, so the in-place flow died with `command not found` (exit 127) before pairing; the in-place function block now sits above its first caller. (2) `clone_or_update_repo` moved a pre-existing `INSTALL_DIR` aside with a plain `mv`, which fails when the dir is root-owned (the in-place host prep chowns it before the `taos` user exists); an empty dir is now left for `git clone` to fill, and a non-empty one is moved aside with a sudo fallback, so the clone never aborts. (3) The foreground pairing ran Python without `PYTHONUNBUFFERED`, so on a run with no tty the pairing PIN was stranded in the stdio buffer while the step blocked waiting for the admin; the pairing `runuser` env now sets `PYTHONUNBUFFERED=1`, and the PIN printer flushes before the poll loop.
+- **install-worker in-place: no sudoers drop-in yet.** `install_linux_systemd_in_place` no longer calls `install_deploy_helper`, so no `/etc/sudoers.d/taos-worker` is written in in-place mode. The narrow helper allow-list (tsk-yqnv6q) is not built; remote engine installs arrive with it. The installer logs why.
+- **install-worker in-place: state dir guard.** `TAOS_WORKER_STATE_DIR` may only point inside `/var/lib/taos-cluster-worker/` or an `/opt` subpath; anything else is refused rather than silently installed into an arbitrary path. The state dir holds the worker signing key and is chowned to `taos`.
+- **install-worker in-place: re-run is safe.** On a re-run the worker unit is stopped before `INSTALL_DIR` is reclaimed (so the daemon is not running out of a tree about to be git-reset / chowned) and restarted at the end on the new tree.
+- **install-worker in-place: benchmark skipped.** The first-boot benchmark runner does not register the worker (it posts an unsigned report); in-place pairing registers properly, so the benchmark is skipped there and runs later from the Cluster app.
+- **install-worker in-place: guard ordering and strict path canonicalisation (#4901 round 2).** The `TAOS_WORKER_STATE_DIR` and `TAOS_INSTALL_DIR` guards now run at the top of the script, right after variable setup and before anything touches disk, so a hostile override is refused before the first `mkdir`/`chown`. Both are canonicalised with `realpath -m` (closing the `/opt/../etc/x` traversal/symlink escape), refuse a path containing `..`, require at least one level below the root (`/var/lib/taos-cluster-worker/<x>` or `/opt/<x>/<y>`; the install dir must be `/opt/<name>`, never `/opt` or `/`), and `ensure_taos_user` now chowns only the state dir itself, never its dirname. The test-only `TAOS_WORKER_STATE_DIR_ROOTS` override is removed: a root installer must not carry an env switch that turns its own guard off.
+- **install-worker in-place: re-run restart is conditional and the unit is verified (#4901 round 2).** The worker unit is restarted at the end only when the re-run stop actually ran (`IN_PLACE_UNIT_STOPPED`); a fresh install is no longer restarted (the old `is-enabled` check was true straight after `enable --now`). The restart no longer swallows failures with `|| true`, and the installer ends with `systemctl is-active`, failing loudly with a `journalctl` hint if the unit is not active.
+- **install-worker in-place: failed pairing gives re-run guidance (#4901 round 2).** A failed foreground pairing (the 600 s `TimeoutError`, whose message names the wrong user and state dir) is caught in the script: it prints "re-run install-worker.sh with the same settings to get a new PIN" and exits non-zero, leaving nothing half-started.
 
 ### Tests
 
-- `tests/test_install_worker_in_place.py` gains full-script top-to-bottom
-  runs (real `install-worker.sh`, every host command stubbed on PATH) that
-  reproduce all three rehearsal bugs and prove the fixes; plus unit tests for
-  the state-dir guard, the benchmark skip, the no-sudoers rule, the clone
-  move-aside, and the re-run stop/restart.
-- `tests/test_join_in_place.py` gains a test that the pairing PIN is flushed
-  before the poll loop (not stranded in a non-tty buffer).
+- `tests/test_install_worker_in_place.py` gains full-script top-to-bottom runs (real `install-worker.sh`, every host command stubbed on PATH) that reproduce all three rehearsal bugs and prove the fixes; plus unit tests for the state-dir guard, the benchmark skip, the no-sudoers rule, the clone move-aside, and the re-run stop/restart.
+- `tests/test_join_in_place.py` gains a test that the pairing PIN is flushed before the poll loop (not stranded in a non-tty buffer).
+- Round 2 splits the installer tests by concern under the 500-line cap and adds red-first hardening tests: `tests/test_install_worker_in_place_hardening.py` (canonical path guards, guard-before-disk ordering, conditional re-run restart, fail-loud inactive unit, pairing re-run guidance) and `tests/test_install_worker_full_script.py` (hostile-override refusal before any disk write, gated default-dir completion run); `tests/test_join_in_place_pair_only.py` covers the `--pair-only` CLI and the already-paired no-HTTP/no-PIN path.
 
 ### Docs
 
-- `tinyagentos/worker/README.md`, `README.md` (join-in-place section) and
-  `docs/agent-coordination.md` updated for the in-place installer: the state
-  dir guard, the no-sudoers rule (remote engine installs wait for the helper
-  allow-list), the re-run stop/restart, and the benchmark skip.
+- `tinyagentos/worker/README.md`, `README.md` (join-in-place section) and `docs/agent-coordination.md` updated for the in-place installer: the state dir guard, the no-sudoers rule (remote engine installs wait for the helper allow-list), the re-run stop/restart, and the benchmark skip.
