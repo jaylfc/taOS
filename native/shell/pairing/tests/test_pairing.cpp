@@ -1,0 +1,545 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The pairing dialog end to end against a fake controller: the engine, the real QML in a real window, the
+// pointer, the keyboard and the accessibility tree.
+//
+// TAOS_PAIR_SHOTS=<dir> keeps the pictures. TAOS_TEST_REQUIRE_ZBAR=1 fails instead of skipping when the
+// independent decoder (zbarimg, package zbar-tools) is not there.
+#include <QAccessible>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QLoggingCategory>
+#include <QProcess>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickView>
+#include <QtTest>
+#include <QtQml>
+
+#include "dialoghost.h"
+#include "fakepairserver.h"
+#include "pairingcontroller.h"
+#include "theme.h"
+#include "thememanager.h"
+
+using namespace Taos::Pairing;
+
+namespace {
+// Fake, shaped like the real text: 64 hex, then 43 base64url characters.
+const QString kScan = QStringLiteral("Zk3v9-TESTONLY_scanSecretNotARealOne0123456");
+const QString kQr = QStringLiteral("taos-pair:1:") + QString(64, QLatin1Char('a')) + QLatin1Char(':') + kScan;
+
+QStringList g_log;
+void capture(QtMsgType, const QMessageLogContext &, const QString &m) { g_log << m; }
+} // namespace
+
+class TestPairing : public QObject
+{
+    Q_OBJECT
+    Theme m_theme;
+    QQmlEngine *m_engine = nullptr;
+    QTemporaryDir m_dir;
+
+    struct Desk
+    {
+        FakePairServer server;
+        QTemporaryDir runtime;
+        std::unique_ptr<PairingController> c;
+        std::unique_ptr<DialogHost> host;
+    };
+
+    void signIn(Desk &d, const QString &token = QStringLiteral("sess-1"))
+    {
+        QDir(d.runtime.path()).mkpath("taos");
+        const QString path = d.runtime.path() + "/taos/session";
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        f.write(QJsonDocument(QJsonObject{{"v", 1}, {"base_url", d.server.url()}, {"user_agent", "test-ua"},
+                                          {"session", token}, {"csrf", "csrf-1"}})
+                    .toJson());
+    }
+    void start(Desk &d, bool unlock = true, bool signedIn = true)
+    {
+        QVERIFY(d.server.listen());
+        if (signedIn)
+            signIn(d);
+        PairingController::Options o;
+        o.runtimeDir = d.runtime.path();
+        o.retryMinMs = 50;
+        o.retryMaxMs = 200;
+        o.pollMs = 60000; // the tests drive the dialog by events; the poll has its own test
+        o.endedMs = 60000;
+        d.c = std::make_unique<PairingController>(o);
+        d.host = std::make_unique<DialogHost>(d.c.get(), m_engine, nullptr);
+        if (unlock)
+            d.c->setLocked(false);
+        d.c->start();
+    }
+    static QQuickItem *item(Desk &d, const char *name)
+    {
+        QQuickView *v = d.host->view();
+        return v && v->rootObject() ? v->rootObject()->findChild<QQuickItem *>(QLatin1String(name)) : nullptr;
+    }
+    static void activate(Desk &d)
+    {
+        d.host->view()->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(d.host->view()));
+    }
+    static void click(Desk &d, const char *name)
+    {
+        QQuickItem *i = item(d, name);
+        QVERIFY2(i, name);
+        QTest::mouseClick(d.host->view(), Qt::LeftButton, {},
+                          i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
+    }
+    static QAccessibleInterface *a11y(Desk &d, const char *name)
+    {
+        QQuickItem *i = item(d, name);
+        return i ? QAccessible::queryAccessibleInterface(i) : nullptr;
+    }
+    static void collect(QAccessibleInterface *i, QStringList *out)
+    {
+        if (!i)
+            return;
+        for (const auto t : {QAccessible::Name, QAccessible::Description, QAccessible::Value})
+            *out << i->text(t);
+        for (int n = 0; n < i->childCount(); ++n)
+            collect(i->child(n), out);
+    }
+    static void press(Desk &d, const char *name)
+    {
+        QAccessibleInterface *i = a11y(d, name);
+        QVERIFY(i && i->actionInterface());
+        i->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        qputenv("XDG_CONFIG_HOME", m_dir.path().toUtf8());
+        qputenv("XDG_DATA_HOME", m_dir.path().toUtf8());
+        qputenv("XDG_CACHE_HOME", m_dir.path().toUtf8());
+        QAccessible::setActive(true);
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &m_theme);
+        registerQmlTypes();
+        m_engine = new QQmlEngine(this);
+        useTheme("dark");
+    }
+    void useTheme(const QString &variant)
+    {
+        ThemeManager::Options o;
+        o.pinnedVariant = variant;
+        o.reduceMotion = true;
+        ThemeManager themes(&m_theme, o);
+        QString err;
+        QVERIFY2(themes.start(&err), qPrintable(err));
+        QCOMPARE(m_theme.variant(), variant);
+    }
+
+    void aRequestAlreadyOpenShowsAtStart()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(d.host->view());
+        QCOMPARE(d.c->deviceName(), "Kitchen Slate");
+        QCOMPARE(d.c->verifyCode(), "482 913");
+        QCOMPARE(d.c->address(), "fd00::17");
+        QVERIFY(d.c->hasQr());
+        QCOMPARE(item(d, "pairName")->property("text").toString(), "Kitchen Slate");
+    }
+    void theEventOpensIt()
+    {
+        Desk d;
+        start(d);
+        QTRY_COMPARE(d.server.activeCalls, 1);
+        QCOMPARE(d.c->view(), PairingController::Hidden);
+        QVERIFY(!d.host->view());
+        d.server.current = FakePairServer::make("r1", kQr);
+        d.server.event("new", "r1", "notification.added"); // somebody else's event
+        QTest::qWait(200);
+        QCOMPARE(d.server.activeCalls, 1);
+        d.server.event("new", "r1");
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+    }
+    void signingInAfterTheBarStartedIsPickedUp()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d, true, false);
+        QTest::qWait(200);
+        QCOMPARE(d.server.streamCalls, 0);
+        signIn(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+    }
+    void onlyASmallDeviceOpensADialog()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        d.server.current["platform"] = "ios";
+        start(d);
+        QTRY_COMPARE(d.server.activeCalls, 1);
+        QTest::qWait(150);
+        QCOMPARE(d.c->view(), PairingController::Hidden);
+    }
+    void approveIsInactiveUntilTheScan()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        activate(d);
+        QVERIFY(!item(d, "pairApprove")->isEnabled());
+        QVERIFY(a11y(d, "pairApprove")->state().disabled);
+        click(d, "pairApprove");
+        d.c->approve();
+        QTest::qWait(150);
+        QVERIFY(d.server.decisions.isEmpty());
+
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.server.event("scanned", "r1");
+        QTRY_VERIFY(d.c->scanned());
+        QVERIFY(!d.c->hasQr());
+        QCOMPARE(item(d, "pairNoCode")->property("text").toString(), "Scanned");
+        QTRY_VERIFY(item(d, "pairApprove")->isEnabled());
+        click(d, "pairApprove");
+        QTRY_COMPARE(d.server.decisions.size(), 1);
+        QCOMPARE(d.server.decisions.first().value("id").toString(), "r1");
+        QCOMPARE(d.server.decisions.first().value("approve").toBool(), true);
+        QCOMPARE(d.server.decisions.first().value("csrf").toString(), "csrf-1");
+        QCOMPARE(d.server.decisions.first().value("cookie").toString(), "taos_session=sess-1; csrf_token=csrf-1");
+        QTRY_COMPARE(d.c->view(), PairingController::Ended);
+        QCOMPARE(d.c->endedTitle(), "Device approved");
+    }
+    void theAccessibilityTreeCanReadApproveButNotPressIt()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        activate(d);
+        QAccessibleInterface *approve = a11y(d, "pairApprove");
+        QVERIFY(approve);
+        QCOMPARE(approve->role(), QAccessible::Button);
+        QCOMPARE(approve->text(QAccessible::Name), "Approve");
+        QVERIFY(!approve->state().disabled);
+        press(d, "pairApprove");
+        QTest::qWait(200);
+        QVERIFY(d.server.decisions.isEmpty());
+        // A person's keys do.
+        item(d, "pairApprove")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(d.host->view(), Qt::Key_Space);
+        QTRY_COMPARE(d.server.decisions.size(), 1);
+        QCOMPARE(d.server.decisions.first().value("approve").toBool(), true);
+    }
+    void denyByPointerKeyAndAssistiveTech_data()
+    {
+        QTest::addColumn<QString>("how");
+        for (const char *h : {"click", "escape", "return", "assistive"})
+            QTest::newRow(h) << h;
+    }
+    void denyByPointerKeyAndAssistiveTech()
+    {
+        QFETCH(QString, how);
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        activate(d);
+        QTRY_VERIFY(item(d, "pairDeny")->hasActiveFocus()); // the safe answer has the focus
+        if (how == "click")
+            click(d, "pairDeny");
+        else if (how == "escape")
+            QTest::keyClick(d.host->view(), Qt::Key_Escape);
+        else if (how == "return")
+            QTest::keyClick(d.host->view(), Qt::Key_Return);
+        else
+            press(d, "pairDeny");
+        QTRY_COMPARE(d.server.decisions.size(), 1);
+        QCOMPARE(d.server.decisions.first().value("approve").toBool(), false);
+        QTRY_COMPARE(d.c->view(), PairingController::Hidden);
+        QTRY_VERIFY(!d.host->view());
+        QVERIFY(!d.c->hasQr());
+    }
+    void aRefusedApprovalSaysSoAndStaysUsable()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.server.decisionStatus = 409;
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.c->approve();
+        QTRY_VERIFY(d.c->message().contains("refused"));
+        QCOMPARE(d.c->view(), PairingController::Open);
+        QTRY_VERIFY(!d.c->busy());
+        d.server.decisionStatus = 200;
+        activate(d);
+        click(d, "pairApprove");
+        QTRY_COMPARE(d.c->view(), PairingController::Ended);
+    }
+    void aLostConnectionSaysSoStaysUsableAndSendsNothing()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QTRY_COMPARE(d.server.streamCalls, 1);
+        d.server.stop();
+        QTRY_VERIFY(d.c->message().contains("Cannot reach"));
+        QCOMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(d.server.decisions.isEmpty());
+        d.c->deny();
+        QTRY_VERIFY(d.c->message().contains("Could not reach"));
+        QCOMPARE(d.c->view(), PairingController::Open);
+        // Back again: it asks anew, by itself.
+        const int asked = d.server.activeCalls;
+        QVERIFY(d.server.listen());
+        QTRY_VERIFY(d.server.activeCalls > asked);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QTRY_VERIFY(!d.c->message().contains("Cannot reach"));
+    }
+    void anAnswerLostOnTheWayKeepsTheDialog()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        d.server.dropDecision = true;
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.c->deny();
+        QTRY_VERIFY(d.c->message().contains("Could not reach"));
+        QCOMPARE(d.c->view(), PairingController::Open);
+    }
+    void afterAReconnectItAsksAgain()
+    {
+        Desk d;
+        start(d);
+        QTRY_COMPARE(d.server.streamCalls, 1);
+        QTRY_COMPARE(d.server.activeCalls, 1);
+        d.server.current = FakePairServer::make("r1", kQr); // arrived while the stream was down
+        d.server.streams.first()->abort();
+        QTRY_COMPARE(d.server.streamCalls, 2);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+    }
+    void anExpiredRequestSaysSo_data()
+    {
+        QTest::addColumn<bool>("unreachable");
+        QTest::newRow("controller says none") << false;
+        QTest::newRow("controller unreachable") << true;
+    }
+    void anExpiredRequestSaysSo()
+    {
+        QFETCH(bool, unreachable);
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "waiting", 1);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        if (unreachable)
+            d.server.stop();
+        else
+            d.server.current = {};
+        QTRY_COMPARE_WITH_TIMEOUT(d.c->view(), PairingController::Ended, 5000);
+        QCOMPARE(d.c->endedTitle(), "Request expired");
+        QVERIFY(!d.c->hasQr());
+        QVERIFY(d.server.decisions.isEmpty());
+    }
+    void anEndedRequestSaysSoThenShowsTheNext()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.server.current = FakePairServer::make("r2", kQr);
+        d.server.current["display_name"] = "Second";
+        d.server.event("ended", "r1");
+        QTRY_COMPARE(d.c->view(), PairingController::Ended);
+        QCOMPARE(d.c->endedTitle(), "Request ended");
+        QVERIFY(d.server.decisions.isEmpty());
+        activate(d);
+        click(d, "pairDone");
+        QTRY_COMPARE(d.c->requestId(), "r2");
+        QCOMPARE(d.c->view(), PairingController::Open);
+        QCOMPARE(d.c->deviceName(), "Second");
+        QVERIFY(!d.c->scanned());
+    }
+    void aSecondRequestDoesNotReplaceTheFirst()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        const int asked = d.server.activeCalls;
+        d.server.event("new", "r2"); // the controller keeps answering with the first
+        QTRY_VERIFY(d.server.activeCalls > asked);
+        QTest::qWait(100);
+        QCOMPARE(d.c->requestId(), "r1");
+        QCOMPARE(d.c->view(), PairingController::Open);
+    }
+    void nothingShowsWhileTheDesktopIsLocked()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d, false);
+        QTRY_COMPARE(d.server.streamCalls, 1);
+        d.server.event("new", "r1");
+        QTest::qWait(200);
+        QCOMPARE(d.server.activeCalls, 0); // the code is not even fetched
+        QCOMPARE(d.c->view(), PairingController::Hidden);
+        d.c->setLocked(false);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.c->setLocked(true);
+        QCOMPARE(d.c->view(), PairingController::Hidden);
+        QVERIFY(!d.c->hasQr());
+        QVERIFY(d.c->requestId().isEmpty());
+        QTRY_VERIFY(!d.host->view());
+        QTest::qWait(150);
+        QVERIFY(d.server.decisions.isEmpty()); // locking is not an answer
+        d.c->setLocked(false);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+    }
+    void anUnavailableCodeShowsTheReason()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", QString());
+        d.server.current["qr_unavailable_reason"] = "Open taOS on this computer's own screen to see the QR code.";
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(!d.c->hasQr());
+        QCOMPARE(item(d, "pairNoCode")->property("text").toString(),
+                 "Open taOS on this computer's own screen to see the QR code.");
+        QVERIFY(!item(d, "pairApprove")->isEnabled());
+    }
+    void thePollFindsAScanWhoseEventWasMissed()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        QVERIFY(d.server.listen());
+        signIn(d);
+        PairingController::Options o;
+        o.runtimeDir = d.runtime.path();
+        o.pollMs = 100;
+        d.c = std::make_unique<PairingController>(o);
+        d.host = std::make_unique<DialogHost>(d.c.get(), m_engine, nullptr);
+        d.c->setLocked(false);
+        d.c->start();
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        QTRY_VERIFY(d.c->scanned());
+    }
+    void theCodeTextGoesNowhere()
+    {
+        g_log.clear();
+        QLoggingCategory::setFilterRules(QStringLiteral("*=true"));
+        const QtMessageHandler old = qInstallMessageHandler(capture);
+        QStringList seen;
+        {
+            Desk d;
+            d.server.current = FakePairServer::make("r1", kQr);
+            start(d);
+            QTRY_COMPARE(d.c->view(), PairingController::Open);
+            QVERIFY(QTest::qWaitForWindowExposed(d.host->view()));
+            d.host->view()->grabWindow();
+            collect(QAccessible::queryAccessibleInterface(d.host->view()), &seen);
+            QList<QObject *> all{d.c.get()};
+            all << d.host->view()->rootObject() << d.host->view()->rootObject()->findChildren<QObject *>();
+            for (QObject *o : std::as_const(all))
+                for (int i = 0; i < o->metaObject()->propertyCount(); ++i)
+                    seen << o->metaObject()->property(i).read(o).toString();
+            seen << QGuiApplication::clipboard()->text();
+            d.c->deny();
+            QTRY_COMPARE(d.c->view(), PairingController::Hidden);
+        }
+        qInstallMessageHandler(old);
+        QLoggingCategory::setFilterRules(QString());
+        QVERIFY(seen.join('\n').contains("Kitchen Slate")); // the sweep did see the dialog
+        QVERIFY(!seen.join('\n').contains(kScan));
+        QVERIFY(!g_log.join('\n').contains(kScan));
+        QDirIterator files(m_dir.path(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (files.hasNext()) {
+            QFile f(files.next());
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY2(!f.readAll().contains(kScan.toUtf8()), qPrintable(f.fileName()));
+        }
+    }
+
+    /// Renders every state in both variants at this process's scale; decodes the code with another decoder.
+    void rendersAndDecodes()
+    {
+        const double scale = qEnvironmentVariable("QT_SCALE_FACTOR", "1").toDouble();
+        const QString keep = qEnvironmentVariable("TAOS_PAIR_SHOTS");
+        const QString out = keep.isEmpty() ? m_dir.path() : keep;
+        QDir().mkpath(out);
+        const QString zbar = QStandardPaths::findExecutable("zbarimg");
+        for (const QString variant : {"dark", "light"}) {
+            useTheme(variant);
+            for (const QString state : {"waiting", "scanned", "unavailable", "expired"}) {
+                Desk d;
+                d.server.current = FakePairServer::make("r1", state == "unavailable" ? QString() : kQr,
+                                                        state == "scanned" ? "scanned" : "waiting",
+                                                        state == "expired" ? 1 : 300);
+                if (state == "unavailable")
+                    d.server.current["qr_unavailable_reason"] =
+                        "Open taOS on this computer's own screen, or over a secure (https) or Tailscale "
+                        "connection, to see the QR code.";
+                start(d);
+                QTRY_COMPARE(d.c->view(), PairingController::Open);
+                if (state == "expired") {
+                    d.server.current = {};
+                    QTRY_COMPARE_WITH_TIMEOUT(d.c->view(), PairingController::Ended, 5000);
+                }
+                activate(d);
+                QTest::qWait(200);
+                const QImage shot = d.host->view()->grabWindow();
+                const QString png = QStringLiteral("%1/%2-%3-x%4.png").arg(out, state, variant).arg(scale);
+                QVERIFY(shot.save(png));
+                QCOMPARE(shot.width(), qRound(d.host->view()->width() * scale));
+                if (state != "waiting")
+                    continue;
+                QQuickItem *qr = item(d, "pairQr");
+                const QPointF at = qr->mapToScene(QPointF(0, 0));
+                const QImage area = shot.copy(qRound(at.x() * scale), qRound(at.y() * scale),
+                                              int(qr->width() * scale), int(qr->height() * scale));
+                QSet<QRgb> colours;
+                for (int y = 1; y < area.height() - 1; ++y)
+                    for (int x = 1; x < area.width() - 1; ++x)
+                        colours.insert(area.pixel(x, y));
+                QCOMPARE(colours, (QSet<QRgb>{qRgb(0, 0, 0), qRgb(255, 255, 255)}));
+                if (zbar.isEmpty()) {
+                    if (qEnvironmentVariableIntValue("TAOS_TEST_REQUIRE_ZBAR"))
+                        QFAIL("zbarimg is not installed");
+                    qWarning("zbarimg is not installed: the picture was not decoded");
+                    continue;
+                }
+                QProcess p;
+                p.start(zbar, {"--quiet", "--raw", png});
+                QVERIFY(p.waitForFinished(20000));
+                QCOMPARE(QString::fromUtf8(p.readAllStandardOutput()).trimmed(), kQr);
+            }
+        }
+        useTheme("dark");
+    }
+    void theCodeDecodesAtEveryScale_data()
+    {
+        QTest::addColumn<QString>("scale");
+        for (const char *s : {"1.25", "1.5", "2"})
+            QTest::newRow(s) << s;
+    }
+    void theCodeDecodesAtEveryScale()
+    {
+        if (qEnvironmentVariableIsSet("QT_SCALE_FACTOR"))
+            QSKIP("this is the scaled run");
+        QFETCH(QString, scale);
+        QProcess p;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("QT_SCALE_FACTOR", scale);
+        env.insert("QT_SCALE_FACTOR_ROUNDING_POLICY", "PassThrough");
+        p.setProcessEnvironment(env);
+        p.setProcessChannelMode(QProcess::MergedChannels);
+        p.start(QCoreApplication::applicationFilePath(), {"rendersAndDecodes"});
+        QVERIFY(p.waitForFinished(90000));
+        QVERIFY2(p.exitCode() == 0, p.readAllStandardOutput().constData());
+    }
+};
+
+QTEST_MAIN(TestPairing)
+#include "test_pairing.moc"

@@ -4,6 +4,7 @@
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickView>
 #include <QDBusConnection>
 #include <QSocketNotifier>
 #include <QScreen>
@@ -24,6 +25,9 @@
 #include "outputwatcher.h"
 #include "bluezclient.h"
 #include "pluginfaces.h"
+#include "dialoghost.h"
+#include "lockwatch.h"
+#include "pairingcontroller.h"
 #include "launcher.h"
 #include "menuhost.h"
 #include "nmclient.h"
@@ -227,6 +231,31 @@ int main(int argc, char **argv) {
         applyNow();
         outputWatcher.start();
     }
+    // A small device asking to pair: its QR code appears on the main screen (native/shell/pairing). Nothing is
+    // shown while the desktop is locked, and there is no IPC verb for it.
+    Taos::Pairing::PairingController::Options pairOpts;
+    pairOpts.runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    Taos::Pairing::PairingController pairing(pairOpts);
+    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus());
+    Taos::Pairing::registerQmlTypes();
+    Taos::Pairing::DialogHost pairDialog(&pairing, mgr.engine(), [](QQuickView *v, QScreen *s) {
+        auto *w = LayerShellQt::Window::get(v);
+        if (!w) return;
+#ifdef TAOS_LSQ_NEW_WINDOW_API
+        w->setScreen(s);
+        w->setDesiredSize(v->size());
+#else
+        Q_UNUSED(s)
+#endif
+        w->setLayer(LayerShellQt::Window::LayerOverlay);
+        w->setScope(QStringLiteral("taos-pairing"));
+        w->setAnchors({});  // no edge: the compositor centres it
+        w->setExclusiveZone(0);
+        w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+    });
+    QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, &pairing, &Taos::Pairing::PairingController::setLocked);
+    lockWatch.start();
+    pairing.start();
     // Screenshots and demos: TAOS_BAR_OPEN_MENU=network|audio opens that menu once the bar is up (no pointer needed).
     const QString openMenu = qEnvironmentVariable("TAOS_BAR_OPEN_MENU");
     if (!openMenu.isEmpty())

@@ -40,6 +40,7 @@ set(TAOS_COMMON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/common)
 add_subdirectory(common)
 add_subdirectory(display)
 add_subdirectory(plugins)
+add_subdirectory(pairing)
 add_subdirectory(bar)
 add_subdirectory(bluetooth)
 # The first taOS plugin, built here and shipped as a package the Store offers (never installed for everyone).
