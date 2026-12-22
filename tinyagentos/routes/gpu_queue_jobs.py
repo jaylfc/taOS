@@ -83,7 +83,7 @@ async def get_gpu_queue_job(request: Request, job_id: str, user: CurrentUser = D
     if job is None:
         raise HTTPException(404, "no such job")
     require_owner_or_admin(user, job["user_id"] or "")
-    return _job_record(job, await broker.store.events(job_id))
+    return _job_record(job, await broker.store.first_event_times(job_id))
 
 
 @router.get("/api/gpu-queue/jobs/{job_id}/artifacts/{name}")

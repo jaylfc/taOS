@@ -158,3 +158,19 @@ async def test_owner_admin_and_foreign_on_both_routes(tmp_path, monkeypatch):
         assert (await c.get(url, headers=ADMIN)).status_code == 200
         assert (await c.get(url, headers=BOB)).status_code == 403
         assert (await c.get(url.replace(job_id, "nope"), headers=ALICE)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_timeline_keeps_the_end_of_a_job_with_very_many_events(tmp_path, monkeypatch):
+    """Every bump writes an event; the store's event list stops at 500."""
+    broker, qs, _ps = await make_broker(tmp_path, monkeypatch, World())
+    job_id = await broker.submit(prompt="a fox", size="512x512", chat_ref=None, user_id="alice")
+    for _ in range(520):
+        await qs.add_event(job_id, "bumped")
+    await broker.run_job(job_id)
+    await _wait_done(broker, job_id)
+
+    async with _client(_app(broker)) as c:
+        timeline = (await c.get(f"/api/gpu-queue/jobs/{job_id}", headers=ALICE)).json()["hold_timeline"]
+    assert timeline["queued"] < timeline["done"]
+    assert "running" in timeline
