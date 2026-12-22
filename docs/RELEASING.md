@@ -136,6 +136,10 @@ plus a `.sha256` and a `manifest.tsv`, and publishes it to the `native-latest`
 prerelease (plus a dated `native-<sha>` tag). The netinst ISO first boot
 downloads `native-latest`, verifies the sha256, and unpacks it into `/`.
 
+The job also runs on pull requests (without publishing), and fails when a program, library or plugin in the archive
+needs a library that is neither in the bundle nor required by the installer (`native/ci/check-bundle-libs.py`, see
+`native/ci/README.md`). Publishing is the separate `native-bundle-publish` job, on the `native` branch only.
+
 `tests/test_distro_native_bundle.py` is the acceptance test: it is RED until the
 bundle job exists, then unpacks the bundle and checks every installed ELF resolves
 its libraries from `/opt/taos` (ldd shows no "not found"). To verify a built

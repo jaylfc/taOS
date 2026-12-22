@@ -106,7 +106,7 @@ while IFS= read -r d; do
     [ -n "$d" ] || continue
     mkdir -p "$app_dir/lib"
     for so in "$d"/lib*.so*; do
-        [ -e "$so" ] || continue
+        [ -e "$so" ] || { echo "install-apps: --lib-dir '$d' holds no lib*.so* file" >&2; exit 1; }
         cp -a --no-preserve=ownership "$so" "$app_dir/lib/$(basename "$so").new"
         mv -f "$app_dir/lib/$(basename "$so").new" "$app_dir/lib/$(basename "$so")"
         echo "installed library $(basename "$so") -> $app_dir/lib"
