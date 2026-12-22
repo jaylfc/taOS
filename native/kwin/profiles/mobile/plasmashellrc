@@ -1,0 +1,5 @@
+# taOS phone profile: the shell package the screen locker (and plasmashell) load.
+# org.taos.mobileshell carries only the taOS lock screen and falls back to org.kde.plasma.mobileshell for
+# every other file of the shell. Not seeded by the desktop session: only the phone session applies it.
+[Shell]
+ShellPackage=org.taos.mobileshell

@@ -8,6 +8,7 @@ import Taos.Apps 1.0
 // primary (the accent) | outline. Hover, press and keyboard focus are all visible; press eases a little.
 C.Button {
     id: root
+    TouchTarget {}
     property string variant: "tint"
     property string glyph: ""
     property string accessibleName: ""

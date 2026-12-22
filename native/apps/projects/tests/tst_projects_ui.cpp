@@ -297,17 +297,25 @@ private Q_SLOTS:
 
     void no_hard_coded_colours_in_the_app_or_its_shared_components()
     {
-        const QStringList dirs{QStringLiteral(PROJECTS_SRC_DIR), QStringLiteral(COMMON_QML_DIR)};
+        QStringList dirs{QStringLiteral(PROJECTS_SRC_DIR), QStringLiteral(COMMON_QML_DIR)};
+        // every QML file of every tab folder, whatever it is called
+        QStringList tabDirs;
+        for (const QString &d : QDir(QStringLiteral(PROJECTS_SRC_DIR)).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            if (QFile::exists(QStringLiteral(PROJECTS_SRC_DIR) + u'/' + d + u"/tab.cmake"_s))
+                tabDirs << QStringLiteral(PROJECTS_SRC_DIR) + u'/' + d;
+        QVERIFY(tabDirs.size() >= 12);
+        dirs += tabDirs;
         const QStringList only{u"BoardTile"_s, u"Board"_s, u"Lanes"_s, u"Sidebar"_s, u"Toolbar"_s, u"FilterPanel"_s, u"AttentionStrip"_s,
                                u"StateCard"_s, u"CardInspector"_s, u"NewCard"_s, u"JumpPalette"_s, u"TrayPanel"_s, u"DesktopLayout"_s,
                                u"PhoneLayout"_s, u"Main"_s, u"Avatar"_s, u"StatusBanner"_s, u"CardTile"_s, u"BoardColumn"_s, u"MoveMenu"_s,
-                               u"Inspector"_s, u"MembersPanel"_s, u"MembersList"_s, u"InviteForm"_s, u"InviteResult"_s, u"CopyField"_s};
+                               u"Inspector"_s, u"MembersPanel"_s, u"MembersList"_s, u"InviteForm"_s, u"InviteResult"_s, u"CopyField"_s,
+                               u"TabStrip"_s, u"TabRegistry"_s};
         const QRegularExpression hex(u"[\"']#[0-9a-fA-F]{3,8}[\"']"_s);
         const QRegularExpression named(u"(color|border\\.color)\\s*:\\s*\"(white|black|red|green|blue|gray|grey|yellow|orange)\""_s);
         int files = 0;
         for (const QString &d : dirs)
             for (const QString &f : QDir(d).entryList({u"*.qml"_s}, QDir::Files)) {
-                if (!only.contains(f.chopped(4)))
+                if (!tabDirs.contains(d) && !only.contains(f.chopped(4)))
                     continue;
                 QFile file(d + u'/' + f);
                 QVERIFY(file.open(QIODevice::ReadOnly));

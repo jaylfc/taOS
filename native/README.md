@@ -255,6 +255,27 @@ for reuse across apps, as is the shared smooth `TaosScrollBar` (themed handle,
 eased fade that honours reduced motion) for any list or flickable. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
 to replay bundled sample scenarios without a controller.
 
+### Projects tabs
+
+In `native/apps/projects`, with one folder per tab. A project has tabs: a row under the project's name on a desktop (what does not fit goes into **More**), a row of pills
+that scrolls sideways on a phone. **Board** is always there and first, unless **Overview** is ready. A tab shows only
+once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
+
+- Keys: `Ctrl+PageUp` / `Ctrl+PageDown` move between tabs, `Ctrl+1` to `Ctrl+9` pick one, Left and Right move along the row.
+- Flags: `--tab <id>`, `--file <path>` (opens Files), `--members` (the Members dialog). With `--card` or `--view` the
+  default is Board. An unknown or unready tab opens the default tab and logs one line. A second launch forwards the
+  same flags to the running window. The tab last chosen is remembered per project (`tabs.ini` beside the board cache).
+- **One folder per tab.** `projects/<tab>/` holds `TabInfo.qml`, `<Tab>Tab.qml`, `tab.cmake`, `README.md`, and later
+  `src/` (the engine) and `tests/` (`tst_projects_<tab>.cpp`, `fake_<name>.py`). `tab.cmake` appends to `PROJECTS_QML`
+  and `PROJECTS_TAB_SOURCES` and calls `taos_projects_tab_test(<tab> tests/...)`, which builds `tst_projects_<tab>`
+  (`apps_tst_projects_<tab>`). A card that builds a tab edits nothing outside its folder.
+- A page is loaded the first time it is shown and gets `context` (`ProjectContext`: `projectId`, `slug`, `name`,
+  `description`, `status`, `createdAt`, `leadMemberId`, `elementId`, `state`, `errorText`, `refresh()`), `board`,
+  `narrow`, `mid`, `active` (false while another tab shows: stop polling) and `startupArgs`. A page may declare
+  `signal tabRequested(string id)` to move to another tab.
+- The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
+  `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots.
+
 ### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
 
 The Members button (a people icon on a phone) opens the project's members and open agent invites. Rows show
@@ -292,6 +313,25 @@ for one app in an app group, and `appgroup:<group>`, which opens the group's app
 its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpuplacement.*` and
 `src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
 taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
+
+## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
+
+Every first-party app draws from the same parts, so a fix here reaches all of them.
+
+* **Icons** are `Glyph { name: "..." }`. The names are the keys of `paths` in
+  `Glyph.qml`. A name that is not there draws nothing and logs a warning, and
+  `apps_tst_glyphs` fails for any name an app's QML or C++ asks for that does not
+  exist. Add the path (24 unit grid, stroke only) in the same change that first
+  uses it. A glyph stays in the middle of its item when a control stretches it.
+* **Touch targets.** In a compact window (narrower than `Look.compactWidth`,
+  720 px) the small controls answer to a tap anywhere in at least `Look.minHit`
+  (44 px) around their middle, and look the same. A new small control gets this
+  with one line inside it, `TouchTarget {}`. Stacked rows
+  cannot borrow space from each other, so `SidebarItem` grows to 44 px there and
+  keeps its 34 px pill. Test it with a real click just outside the visible edge
+  (`apps_tst_kit`).
+* **Empty and error states** are `EmptyState`; it centres in whatever width its
+  layout gives it.
 
 ## Sign-in on a paired worker node (pair once, signed in everywhere)
 

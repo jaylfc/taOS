@@ -11,7 +11,10 @@ C.ItemDelegate {
     property string glyph: ""
     property string count: ""
     property bool current: false
-    implicitHeight: 34
+    readonly property bool compactWindow: Look.isCompact(Window.width)
+    implicitHeight: compactWindow ? Look.minHit : 34
+    topInset: compactWindow ? (Look.minHit - 34) / 2 : 0
+    bottomInset: topInset
     padding: 0
     topPadding: 0; bottomPadding: 0
     hoverEnabled: true
