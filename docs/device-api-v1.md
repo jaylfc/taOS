@@ -168,6 +168,14 @@ The `server_cert_fingerprint` field in the POST response is a server-side
 cross-check only; the authoritative value is always the one the device computes
 from its own handshake.
 
+## Coding sessions (read only)
+
+`GET /api/device/v1/coding-sessions` and the `coding_session*` frames on
+`GET /api/device/v1/events` need the `sessions:read` right. It is in no
+platform's default: the signed-in owner switches it on per device. Without it
+the list answers `403` `{"detail": {"error": "device_scope_missing", "scope":
+"sessions:read"}}`. Request and response shapes are in
+[coding-sessions-live.md](coding-sessions-live.md).
 ## Tasks (read only)
 
 `GET /api/device/v1/tasks` needs the `tasks:read` right; embedded devices on the
@@ -201,6 +209,18 @@ CSRF token; answer `{"device_id", "tasks_read", "scopes"}`). Without it:
   not claimed by anyone else, and is not done.
 - `blocked_by` is one short text (the blocking task's title, `parked` or
   `quarantined`) or `null`.
+
+## Rights of a paired device
+
+The signed-in owner switches two rights per device, both off by default:
+
+- `PUT /api/devices/{device_id}/sessions-read` `{"enabled": true|false}`
+- `PUT /api/devices/{device_id}/tasks-read` `{"enabled": true|false}`
+
+Each changes that one right and keeps the rest, also when both are switched at
+once. Session cookie and CSRF token only; the host token, agents and devices are
+refused, and another person's device is `404`. `GET /api/devices` lists a
+person's devices and their rights.
 
 ## Errors
 
