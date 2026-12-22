@@ -153,6 +153,10 @@ class TestRunPipAudit:
 
 
 class TestMain:
+    @pytest.fixture(autouse=True)
+    def _clean_lock(self, check_mod, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(check_mod, "run_pinned_audit", lambda root: ([], ""))
+
     def test_tool_dep_skips_upgrade_check(self, check_mod, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         sec = tmp_path / "security"
         sec.mkdir()
@@ -160,18 +164,6 @@ class TestMain:
         ignore = sec / "pip-audit-ignore.toml"
         ignore.write_text(
             '[[ignore]]\npackage = "pip"\nid = "CVE-2026-3219"\ncheck_upgrade = false\n'
-        )
-        fake_audit = _fake_completed(
-            returncode=0,
-            stdout=json.dumps({
-                "dependencies": [
-                    {
-                        "name": "pip",
-                        "version": "26.0.1",
-                        "vulns": [{"id": "CVE-2026-3219", "fix_versions": []}],
-                    }
-                ]
-            }),
         )
         with patch.object(check_mod.shutil, "which", return_value="/usr/bin/uv"):
             with patch.object(check_mod, "run_pip_audit", return_value=([
@@ -263,3 +255,86 @@ class TestCannotSeeIsNotOk:
         ):
             findings, raw = check_mod.run_pip_audit(tmp_path)
         assert findings == []
+
+
+class TestPinnedVersions:
+    """Users get the versions we pin, not the newest ones CI installs."""
+
+    BAD = [{"name": "multidict", "version": "6.7.1", "vulns": [{"id": "PYSEC-2026-4244"}]}]
+
+    @staticmethod
+    def _project(root: Path) -> Path:
+        for name in ("security/pip-audit-ignore.toml", "uv.lock"):
+            (root / name).parent.mkdir(exist_ok=True)
+            (root / name).write_text("")
+        for name in ("scripts/install-constraints.txt", "tinyagentos/requirements.lock"):
+            (root / name).parent.mkdir(exist_ok=True)
+            (root / name).write_text("good==1\n")
+        return root / "security" / "pip-audit-ignore.toml"
+
+    def _run(self, exported: str, export_rc: int = 0):
+        """pip-audit is clean except for a file that pins multidict."""
+        def run(cmd, **kwargs):
+            if cmd[0] == "uv":
+                assert "--frozen" in cmd
+                Path(cmd[cmd.index("--output-file") + 1]).write_text(exported)
+                return _fake_completed(returncode=export_rc, stderr="export broke" if export_rc else "")
+            pins = Path(cmd[cmd.index("--requirement") + 1]).read_text() if "--requirement" in cmd else ""
+            return _fake_completed(stdout=json.dumps({"dependencies": self.BAD if "multidict" in pins else []}))
+        return run
+
+    def _main(self, check_mod, ignore: Path, run) -> int:
+        with patch.object(check_mod.shutil, "which", return_value="/usr/bin/tool"), patch.object(
+            check_mod.subprocess, "run", side_effect=run
+        ):
+            return check_mod.main(["--ignore-file", str(ignore)])
+
+    def test_clean_pins_pass(self, check_mod, tmp_path: Path) -> None:
+        assert self._main(check_mod, self._project(tmp_path), self._run("good==1\n")) == 0
+
+    @pytest.mark.parametrize("where", ["uv.lock", "scripts/install-constraints.txt", "tinyagentos/requirements.lock"])
+    def test_a_finding_only_in_a_pin_file_goes_red(self, check_mod, tmp_path: Path, capsys, where: str) -> None:
+        ignore = self._project(tmp_path)
+        if where != "uv.lock":
+            (tmp_path / where).write_text("multidict==6.7.1\n")
+        run = self._run("multidict==6.7.1\n" if where == "uv.lock" else "good==1\n")
+        assert self._main(check_mod, ignore, run) == 1
+        assert f"UNLISTED: multidict PYSEC-2026-4244 ({where})" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(("exported", "rc", "reason"), [("", 0, "no pinned versions"), ("a==1\n", 2, "export broke")])
+    def test_pins_that_cannot_be_read_are_an_error(
+        self, check_mod, tmp_path: Path, capsys, exported: str, rc: int, reason: str
+    ) -> None:
+        assert self._main(check_mod, self._project(tmp_path), self._run(exported, rc)) == 2
+        assert reason in capsys.readouterr().err
+
+    def test_pins_for_other_systems_are_audited_too(self, check_mod, tmp_path: Path, capsys) -> None:
+        """pip-audit leaves out a pin whose marker is false on the CI machine."""
+        run = self._run('multidict==6.7.1 ; sys_platform == "darwin"\n')
+
+        def like_pip_audit(cmd, **kwargs):
+            done = run(cmd, **kwargs)
+            if "--requirement" in cmd and ";" in Path(cmd[cmd.index("--requirement") + 1]).read_text():
+                return _fake_completed(stdout='{"dependencies": []}')
+            return done
+
+        assert self._main(check_mod, self._project(tmp_path), like_pip_audit) == 1
+        assert "UNLISTED: multidict PYSEC-2026-4244 (uv.lock)" in capsys.readouterr().out
+
+    def test_a_pin_that_pip_audit_skips_is_an_error(self, check_mod, tmp_path: Path, capsys) -> None:
+        run = self._run("good==1\n")
+
+        def skipping(cmd, **kwargs):
+            if "--requirement" in cmd:
+                return _fake_completed(stdout=json.dumps({"dependencies": [{"name": "good", "skip_reason": "not on PyPI"}]}))
+            return run(cmd, **kwargs)
+
+        assert self._main(check_mod, self._project(tmp_path), skipping) == 2
+        assert "good was not audited: not on PyPI" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("content", [b"\xff\xfe==1\n", b"good==1\nother @ git+https://example.org/other\n"])
+    def test_a_pin_file_that_cannot_be_understood_is_an_error(self, check_mod, tmp_path: Path, capsys, content: bytes) -> None:
+        ignore = self._project(tmp_path)
+        (tmp_path / "scripts/install-constraints.txt").write_bytes(content)
+        assert self._main(check_mod, ignore, self._run("good==1\n")) == 2
+        assert "scripts/install-constraints.txt" in capsys.readouterr().err

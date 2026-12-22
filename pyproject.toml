@@ -57,7 +57,7 @@ dependencies = [
     # Process-shared lock serialising the local-token bindings RMW
     # (tinyagentos/auth.py bind_local_token_agent). Previously only present
     # transitively; declare it directly so the import is guaranteed.
-    "filelock>=3.12",
+    "filelock>=4.2.1",
     # ES256 signing for APNs JWTs (tinyagentos/push/apns.py), imported at
     # startup via app.py. Previously only pulled in transitively through
     # pywebpush; declare it directly so the import is guaranteed.
@@ -82,7 +82,7 @@ dependencies = [
     "yt-dlp>=2025.1.15",
     # needed by the hardware Wi-Fi connect route (PSK over the system bus in-process, never on a busctl argv).
     "dbus-fast>=5.0.22; sys_platform == 'linux'",
-    "pypdf>=6.17",
+    "pypdf>=6.21.4,<7",
 ]
 
 [project.optional-dependencies]
