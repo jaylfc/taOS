@@ -26,10 +26,12 @@ class QWindow;
 //   desktop   the rest
 // A phone on its side is therefore surface phone with sizeClass regular.
 // orientation is portrait when height is greater than width, else landscape.
-// inputType is touch, pointer or both. It is read when the window is made and
-// again when its screen or that screen's geometry changes; Qt has no public
-// signal for a device attached on its own, so a mouse plugged in alone is only
-// noticed at the next of those.
+// inputType is touch, pointer or both, from Qt's input device list. It is read
+// when the window is made and again when its screen or that screen's geometry
+// changes. On Wayland, the only platform the shell runs on, that list does not
+// follow the seat: a mouse that is detached is not noticed (Qt keeps listing a
+// pointer until the program restarts), and a keyboard does not count (Qt lists
+// no keyboard device for it).
 // safeAreas are the top, bottom, left and right insets in dp.
 //
 // TAOS_FORM_FACTOR=phone-portrait|phone-landscape|desktop stands in for the
@@ -54,7 +56,7 @@ public:
     // The one way a shell program makes one: it reports the screen `window` is on, and follows the
     // window to another screen (a launcher opened elsewhere, a monitor unplugged) and that screen's geometry.
     // Qt screen geometry is already in dp, so it is never divided by the pixel ratio again.
-    // With no screen it reports a 1920x1080 desktop. taos::loadView (viewloader.h) puts one in a window's QML.
+    // With no screen (or Qt's 0x0 stand-in) it keeps the last value; with none yet, a 1920x1080 desktop. taos::loadView (viewloader.h) puts one in a window's QML.
     static FormFactor *forWindow(QWindow *window, QObject *parent);
 
     // The output's logical size in dp; recomputes sizeClass, orientation, surface.

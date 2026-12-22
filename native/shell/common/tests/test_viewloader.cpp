@@ -36,6 +36,46 @@ private slots:
         emit phone->geometryChanged(phone->geometry());
         QCOMPARE(a.rootObject()->property("is").toString(), QStringLiteral("a:desktop"));
     }
+    // With no output left Qt moves every window to a 0x0 stand-in: that is no screen, not a tiny one.
+    void theLastOutputGoingChangesNothing_data() {
+        QTest::addColumn<bool>("desk");
+        QTest::addColumn<QSize>("size");
+        QTest::addColumn<QString>("surface");
+        QTest::newRow("the only monitor") << true << QSize(1920, 1080) << "desktop";
+        QTest::newRow("the only phone screen") << false << QSize(390, 844) << "phone";
+    }
+    void theLastOutputGoingChangesNothing() {
+        QFETCH(bool, desk);
+        QFETCH(QSize, size);
+        QFETCH(QString, surface);
+        QVERIFY(twoscreens::plug(desk, !desk));
+        const QUrl url = qml("S.qml", "import QtQuick\nItem {}\n");
+        QQmlEngine engine;
+        QQuickView a(&engine, nullptr);
+        a.setScreen(twoscreens::named(desk ? "desk" : "phone"));
+        QVERIFY(taos::loadView(&a, url, "test"));
+        FormFactor *ff = twoscreens::of(&a);
+        QVERIFY(ff);
+        const QString sizeClass = ff->sizeClass();
+        QSignalSpy changed(ff, &FormFactor::changed);
+
+        QPlatformScreen *standIn = twoscreens::lastOutputGone();
+        QVERIFY(standIn);
+        QVERIFY(a.screen() && a.screen()->geometry().isEmpty());   // control: there is a screen, and it has no size
+        QCOMPARE(ff->size(), size);
+        QCOMPARE(ff->sizeClass(), sizeClass);
+        QCOMPARE(ff->surface(), surface);
+        QCOMPARE(changed.count(), 0);
+        // one made now never had a value: it is a desktop
+        QQuickView c(&engine, nullptr);
+        QVERIFY(taos::loadView(&c, url, "test"));
+        QCOMPARE(twoscreens::of(&c)->size(), QSize(1920, 1080));
+        QCOMPARE(twoscreens::of(&c)->sizeClass(), QStringLiteral("expanded"));
+
+        QVERIFY(twoscreens::outputsBack(standIn, desk, !desk));
+        QCOMPARE(ff->size(), size);
+        QCOMPARE(changed.count(), 0);
+    }
     void aBrokenFileIsReported() {
         QQmlEngine engine;
         QQuickView v(&engine, nullptr);

@@ -341,12 +341,17 @@ unplugged. Nothing in the shipped QML reads it yet, so nothing looks different.
 | `surface` | `phone` (shorter side under 600 dp, whichever way up), else `tablet` (under 1024 dp wide), else `desktop` |
 | `sizeClass` | from the width: `compact` under 600 dp, `regular` 600 to 1023, `expanded` from 1024. A phone on its side is `regular` |
 | `orientation` | `portrait` when higher than wide, else `landscape` |
-| `inputType` | `touch`, `pointer` or `both`. A touchpad and a keyboard count as pointer; the placeholders Qt invents when there is no mouse or keyboard do not count |
+| `inputType` | `touch`, `pointer` or `both`. A touchpad and a listed keyboard count as pointer (but see below for Wayland); the placeholders Qt invents when there is no mouse or keyboard do not count |
 | `safeAreas` | `[top, bottom, left, right]` in dp. Nothing sets them yet, so they are 0 |
 
-Every property NOTIFYs `changed`. `inputType` is read when the window is made and again when its screen or the
-screen's geometry changes: Qt has no public signal for a device being attached, so a mouse plugged in on its own
-is only noticed then.
+Every property NOTIFYs `changed`. With no output connected (Qt then shows windows on a 0x0 stand-in screen) the
+last values stay, and the bar and dock are made again only when a real output is back.
+
+`inputType` comes from Qt's input device list, read when the window is made and again when its screen or the
+screen's geometry changes. **On Wayland, the only platform the shell runs on, that list does not follow the seat:**
+a mouse that is detached is not noticed (Qt keeps listing a pointer until the program restarts), and a keyboard
+does not count (Qt lists no keyboard device for it). A phone taken off a dock with a mouse still says `both`, and
+a phone with only a keyboard says `touch`.
 
 `TAOS_FORM_FACTOR=phone-portrait|phone-landscape|desktop` stands in for the output (412x915 touch, 915x412 touch,
 1920x1080 pointer) in tests and screenshots, and reports what a real output of that size would.

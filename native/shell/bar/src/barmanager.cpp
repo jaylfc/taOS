@@ -198,7 +198,7 @@ void BarManager::addTray(QScreen *s) {
 }
 
 void BarManager::addScreen(QScreen *s) {
-    if (m_views.contains(s)) return;
+    if (m_views.contains(s) || s->geometry().isEmpty()) return;   // empty: Qt's stand-in while no output is connected
     if (!m_o.onlyOutput.isEmpty() && s->name() != m_o.onlyOutput) return;
     if (m_o.theme && !m_o.theme->topBar()) {   // no top bar in this layout: only the tray (when the dock is a taskbar)
         if (m_o.theme->dockMode() == QLatin1String("taskbar")) addTray(s);

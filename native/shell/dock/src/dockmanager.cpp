@@ -76,7 +76,7 @@ void DockManager::start() {
 }
 
 void DockManager::addScreen(QScreen *s) {
-    if (m_views.contains(s) || !wanted(s)) return;
+    if (m_views.contains(s) || !wanted(s) || s->geometry().isEmpty()) return;   // empty: Qt's stand-in, no output
     auto *v = new QQuickView(m_engine, nullptr);
     v->setScreen(s);
     v->setColor(Qt::transparent);

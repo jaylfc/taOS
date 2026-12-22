@@ -50,6 +50,8 @@ void FormFactor::followScreen(QScreen *screen) {
     disconnect(m_screenConn);
     if (!screen) return;   // between screens: keep what was true until the window has one again
     auto read = [this, screen] {
+        // With no output connected Qt puts windows on a 0x0 stand-in: no screen, not a small one. Keep listening.
+        if (screen->geometry().isEmpty()) return;
         m_devicePixelRatio = screen->devicePixelRatio();
         setSize(screen->geometry().size());
         setInputs(inputsFromDevices());   // docking a phone usually brings a keyboard or mouse too

@@ -38,6 +38,35 @@ private slots:
         QCOMPARE(mgr.barCount(), 1);
         QCOMPARE(surfaces().value(QStringLiteral("phone taos-bar")), QStringLiteral("phone"));
     }
+    // One monitor, unplugged and plugged in again: nothing is made on Qt's stand-in, the level flash that
+    // survives keeps its value.
+    void theOnlyOutputGoesAndComesBack() {
+        QVERIFY(twoscreens::plug(true, false));
+        BarManager::Options o;
+        o.qmlUrl = o.osdUrl = QUrl::fromLocalFile(tmp.filePath(QStringLiteral("B.qml"))).toString();
+        BarManager mgr(o);
+        mgr.start();
+        mgr.showOsd(QStringLiteral("volume"), 50, false);
+        QCOMPARE(mgr.barCount(), 1);
+        FormFactor *osd = nullptr;
+        for (QWindow *w : QGuiApplication::allWindows())
+            if (w->title() == QLatin1String("taos-osd")) osd = twoscreens::of(qobject_cast<QQuickView *>(w));
+        QVERIFY(osd);
+        QSignalSpy changed(osd, &FormFactor::changed);
+
+        QPlatformScreen *standIn = twoscreens::lastOutputGone();
+        QVERIFY(standIn);
+        QCOMPARE(mgr.barCount(), 0);
+        QCOMPARE(twoscreens::windows("taos-bar"), 0);
+        QCOMPARE(osd->sizeClass(), QStringLiteral("expanded"));
+        QCOMPARE(osd->surface(), QStringLiteral("desktop"));
+        QCOMPARE(changed.count(), 0);
+
+        QVERIFY(twoscreens::outputsBack(standIn, true, false));
+        QCOMPARE(mgr.barCount(), 1);
+        QCOMPARE(twoscreens::windows("taos-bar"), 1);
+        QCOMPARE(changed.count(), 0);
+    }
 };
 
 int main(int argc, char **argv) {

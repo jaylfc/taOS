@@ -14,12 +14,14 @@
 #include <QScreen>
 #include <QTemporaryDir>
 #include <qpa/qplatformnativeinterface.h>
+#include <qpa/qplatformscreen.h>
+#include <qpa/qwindowsysteminterface.h>
 
 #include "formfactor.h"
 
 namespace twoscreens {
 
-inline QJsonObject config(bool withDesk) {
+inline QJsonObject config(bool withDesk, bool withPhone = true) {
     auto screen = [](const char *name, int x, int w, int h) {
         return QJsonObject{{"name", name}, {"x", x}, {"y", 0}, {"width", w}, {"height", h},
                            {"logicalDpi", 96}, {"logicalBaseDpi", 96}, {"dpr", 1}};
@@ -28,7 +30,7 @@ inline QJsonObject config(bool withDesk) {
     // 0,0 to whatever screen lies there. On Wayland a window's screen is the output its surface is on.
     QJsonArray a;
     if (withDesk) a << screen("desk", 10000, 1920, 1080);
-    a << screen("phone", 20000, 390, 844);
+    if (withPhone) a << screen("phone", 20000, 390, 844);
     return {{"synchronousWindowSystemEvents", true}, {"screens", a}};
 }
 
@@ -46,14 +48,40 @@ inline QScreen *named(const char *name) {
     return nullptr;
 }
 
-// Unplug the primary. The offscreen platform offers this to tests as a native function.
-inline bool unplugDesk() {
+// Plug exactly these outputs. The offscreen platform offers this to tests as a native function.
+inline bool plug(bool desk, bool phone) {
     auto *ni = QGuiApplication::platformNativeInterface();
     auto fn = ni ? ni->nativeResourceForIntegration("setConfiguration") : nullptr;
     if (!fn) return false;
-    reinterpret_cast<void (*)(const QJsonObject &, QPlatformNativeInterface *)>(fn)(config(false), ni);
+    reinterpret_cast<void (*)(const QJsonObject &, QPlatformNativeInterface *)>(fn)(config(desk, phone), ni);
     QCoreApplication::processEvents();
-    return !named("desk");
+    return !named("desk") == !desk && !named("phone") == !phone;
+}
+
+// Unplug the primary.
+inline bool unplugDesk() { return plug(false, true); }
+
+// The last output goes, as on Wayland: Qt's plugin announces a 0x0 stand-in screen, then removes the real ones.
+inline QPlatformScreen *lastOutputGone() {
+    auto *standIn = new QPlatformPlaceholderScreen;
+    QWindowSystemInterface::handleScreenAdded(standIn);
+    return plug(false, false) ? standIn : nullptr;
+}
+
+// Real outputs are back; the stand-in goes (and is deleted by Qt).
+inline bool outputsBack(QPlatformScreen *standIn, bool desk, bool phone) {
+    if (!plug(desk, phone)) return false;
+    QWindowSystemInterface::handleScreenRemoved(standIn);
+    QCoreApplication::processEvents();
+    return true;
+}
+
+// How many shell windows of this title exist.
+inline int windows(const char *title) {
+    int n = 0;
+    for (QWindow *w : QGuiApplication::allWindows())
+        if (w->title() == QLatin1String(title)) ++n;
+    return n;
 }
 
 // What the QML of this window reads as `FormFactor`.

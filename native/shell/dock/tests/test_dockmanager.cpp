@@ -54,6 +54,18 @@ private slots:
         onPhone = twoscreens::of(mgr.viewFor(phone));
         QVERIFY(onPhone);
         QCOMPARE(onPhone->surface(), QStringLiteral("phone"));
+
+        // One monitor, unplugged and plugged in again: no dock is made on Qt's 0x0 stand-in.
+        QVERIFY(twoscreens::plug(true, false));
+        QCOMPARE(twoscreens::windows("taos-dock"), 1);
+        QPlatformScreen *standIn = twoscreens::lastOutputGone();
+        QVERIFY(standIn);
+        QCOMPARE(twoscreens::windows("taos-dock"), 0);
+        QVERIFY(twoscreens::outputsBack(standIn, true, false));
+        QCOMPARE(twoscreens::windows("taos-dock"), 1);
+        FormFactor *back = twoscreens::of(mgr.viewFor(twoscreens::named("desk")));
+        QVERIFY(back);
+        QCOMPARE(back->surface(), QStringLiteral("desktop"));
     }
 };
 
