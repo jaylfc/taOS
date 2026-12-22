@@ -3573,6 +3573,45 @@ and
   Upstream failures and timeouts are a 502; the backend's key and URL never
   appear in a response or a log line.
 
+**Strata priority and client name.** Strata, the local model engine, has one
+slot. A chat request (streaming or not) may carry
+`X-Strata-Priority: interactive` (only that value, in any case; anything else
+is ignored) to go ahead of normal requests in Strata's queue. Any caller
+permitted to use the model may ask: there is no separate permission for it yet,
+so set it only when a person is waiting for the answer. The gateway also sends
+`X-Client: <caller id>` (the agent id, `node:<id>`, `user:<id>` or `local`,
+reduced to `A-Z a-z 0-9 . _ : @ -` and 64 characters) for Strata's log; an
+`X-Client` sent by the caller is ignored. Both headers go ONLY to a backend
+whose config entry says `engine: strata`, decided per attempt, so a failover to
+another backend drops them. The other request headers are never passed on.
+Embeddings, images and speech are not affected.
+
+The owner sets this once on the Strata backend's entry under `backends:` in
+the controller config:
+
+```yaml
+backends:
+- name: <your Strata backend>
+  type: openai-compatible   # or another self-hosted type such as llama-cpp
+  url: <its URL>
+  engine: strata
+```
+
+Save it with `PUT /api/config` (an administrator's session or the host's local
+token; applies to the next request, no restart). To edit `config.yaml` by hand
+instead, stop the controller, edit, then start it: a running controller can
+overwrite the file. A hosted provider type (`openai`, `anthropic`, `openrouter`,
+`kilocode`, `deepseek`, `nous`) never gets the headers, marked or not, and
+neither does an entry with an empty `url` (for most types, requests for it go to
+the provider's hosted default; an LM Studio one just fails). `openai-compatible` can be either, so mark it only when it
+really is your Strata.
+
+The mark is about one endpoint. Changing the address with
+`PATCH /api/providers/{name}` removes it; `PUT /api/config` saves exactly what
+you send, so take the line out yourself if you move the address there. Editing
+the provider in the Providers app removes it too (the app deletes and re-adds
+the entry), even with the address unchanged. Add the line again afterwards.
+
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and
 are unchanged.
