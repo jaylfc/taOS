@@ -32,6 +32,7 @@ Item {
             spacing: 8
             C.AbstractButton {
                 id: closeBtn
+                TouchTarget {}
                 objectName: "inspectorClose"
                 implicitWidth: root.fullScreen ? 44 : 28; implicitHeight: root.fullScreen ? 44 : 28
                 hoverEnabled: true

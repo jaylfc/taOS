@@ -314,6 +314,25 @@ its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpup
 `src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
 taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
 
+## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
+
+Every first-party app draws from the same parts, so a fix here reaches all of them.
+
+* **Icons** are `Glyph { name: "..." }`. The names are the keys of `paths` in
+  `Glyph.qml`. A name that is not there draws nothing and logs a warning, and
+  `apps_tst_glyphs` fails for any name an app's QML or C++ asks for that does not
+  exist. Add the path (24 unit grid, stroke only) in the same change that first
+  uses it. A glyph stays in the middle of its item when a control stretches it.
+* **Touch targets.** In a compact window (narrower than `Look.compactWidth`,
+  720 px) the small controls answer to a tap anywhere in at least `Look.minHit`
+  (44 px) around their middle, and look the same. A new small control gets this
+  with one line inside it, `TouchTarget {}`. Stacked rows
+  cannot borrow space from each other, so `SidebarItem` grows to 44 px there and
+  keeps its 34 px pill. Test it with a real click just outside the visible edge
+  (`apps_tst_kit`).
+* **Empty and error states** are `EmptyState`; it centres in whatever width its
+  layout gives it.
+
 ## Sign-in on a paired worker node (pair once, signed in everywhere)
 
 `taos-session sso` asks the local sign-in socket (`/run/taos-sso/desktop-sso.sock`) for this Linux account's

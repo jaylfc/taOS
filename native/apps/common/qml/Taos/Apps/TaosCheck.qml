@@ -8,6 +8,7 @@ import Taos.Apps 1.0
 // defaults to the text.
 C.CheckBox {
     id: root
+    TouchTarget {}
     property string accessibleName: text
     property bool mono: false
     hoverEnabled: true

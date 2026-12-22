@@ -25,6 +25,7 @@ RowLayout {
         id: link
         visible: root.showAction
         implicitHeight: 28
+        TouchTarget {}
         implicitWidth: lbl.implicitWidth + Look.space4 * 2
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus

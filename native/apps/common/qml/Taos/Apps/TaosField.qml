@@ -6,6 +6,7 @@ import Taos.Apps 1.0
 // A single-line field. `accessibleName` is what a screen reader says.
 C.TextField {
     id: root
+    TouchTarget {}
     property string accessibleName: placeholderText
     implicitHeight: 32
     font.family: Look.family

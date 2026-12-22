@@ -16,11 +16,10 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: 1
-        anchors.rightMargin: 1
+        anchors.leftMargin: root.radius      // the straight part of the top edge only: never past a rounded corner
+        anchors.rightMargin: root.radius
         anchors.topMargin: 1
         height: 1
-        radius: Math.max(0, root.radius - 1)
         visible: root.edgeTop
         color: Look.tint(Look.text, Look.dark ? 0.08 : 0.18)
     }
