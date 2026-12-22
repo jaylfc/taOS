@@ -104,6 +104,33 @@ class TestSecretsSelfReadGranted:
         assert r.status_code == 200
         assert r.json() == {"name": "mysecret", "value": "s3cr3t-v4lu3"}
 
+    async def test_self_read_records_self_audit_row(self, secrets_app, tmp_data_dir):
+        """#121: a granted self-read leaves an audit row with source
+        "self" and the reading agent's name.  Pins the route's
+        source="self" attribution end-to-end (the in-house reviewer
+        flagged that dropping it left every test green)."""
+        _cid, token = await _agent(secrets_app, "@myagent", scopes=("secrets_read_own",))
+        secrets_app.state.config.agents.append(
+            {"name": "myagent", "registry_canonical_id": _cid}
+        )
+        store = secrets_app.state.secrets
+        secret_id = await store.add(
+            name="mysecret",
+            value="s3cr3t-v4lu3",
+            category="general",
+            description="Test secret",
+            agents=["myagent"],
+        )
+
+        async with _bare(secrets_app) as c:
+            r = await c.get(f"{SECRETS_SELF}/mysecret", headers=_hdr(token))
+        assert r.status_code == 200
+
+        rows = await store.get_read_audit(secret_id)
+        assert rows is not None and len(rows) == 1
+        assert rows[0]["source"] == "self"
+        assert rows[0]["agent_name"] == "myagent"
+
     async def test_secret_granted_to_another_agent_returns_404(self, secrets_app, tmp_data_dir):
         cid_a, token_a = await _agent(secrets_app, "@agent-a", scopes=("secrets_read_own",))
         cid_b, token_b = await _agent(secrets_app, "@agent-b", scopes=("secrets_read_own",))

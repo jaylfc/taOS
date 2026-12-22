@@ -109,7 +109,14 @@ async def get_secret_read_audit(request: Request, secret_id: int):
 @router.get("/api/secrets/{name:path}", dependencies=[Depends(require_admin)])
 async def get_secret(request: Request, name: str):
     store = request.app.state.secrets
-    secret = await store.get(name, source="admin")
+    # Attribute the read to the person who made it (#121): the audit row's
+    # agent_name carries the signed-in user's id, so a multi-user box shows
+    # which person read the secret.  A request on the host local token has
+    # no user session; record it as "local-token" rather than unattributed.
+    reader = getattr(request.state, "user_id", None)
+    if not reader and getattr(request.state, "via", None) == "local_token":
+        reader = "local-token"
+    secret = await store.get(name, source="admin", agent_name=reader)
     if not secret:
         return JSONResponse({"error": "Secret not found"}, status_code=404)
     return secret

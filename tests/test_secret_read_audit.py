@@ -83,6 +83,28 @@ class TestSecretReadAudit:
         assert len(rows) == 1
         assert rows[0]["source"] == "admin"
 
+    async def test_admin_route_get_attributes_the_reading_user(self, client):
+        """Jay's review on #4881, item 3: an admin read through the route
+        must record WHO read the secret (the signed-in user's id, or the
+        local-token marker), not a NULL agent_name."""
+        resp = await client.post("/api/secrets", json={
+            "name": "WHO_KEY",
+            "value": "who-me",
+            "agents": [],
+        })
+        assert resp.status_code == 200
+        secret_id = resp.json()["id"]
+
+        resp = await client.get("/api/secrets/WHO_KEY")
+        assert resp.status_code == 200
+
+        resp = await client.get(f"/api/secrets/{secret_id}/audit")
+        assert resp.status_code == 200
+        rows = resp.json()
+        assert len(rows) == 1
+        assert rows[0]["source"] == "admin"
+        assert rows[0]["agent_name"], "admin read recorded with no user attribution"
+
     async def test_internal_get_without_source_is_not_audited(self, store):
         secret_id = await store.add("QUIET_KEY", "v")
         await store.get("QUIET_KEY")

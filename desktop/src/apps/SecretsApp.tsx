@@ -281,6 +281,24 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
 
   const handleDelete = (name: string) => {
     setSecrets((prev) => prev.filter((s) => s.name !== name));
+    // Invalidate any in-flight audit fetch for this name and drop its
+    // cached panel state, so a secret recreated with the same name does
+    // not open with the deleted secret's access log already showing.
+    auditGenRef.current.set(name, (auditGenRef.current.get(name) ?? 0) + 1);
+    setAuditOpenFor((cur) => (cur === name ? null : cur));
+    setAuditLoading((cur) => (cur === name ? null : cur));
+    setAuditEntries((prev) => {
+      if (!Object.hasOwn(prev, name)) return prev;
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+    setAuditErrors((prev) => {
+      if (!prev.has(name)) return prev;
+      const next = new Set(prev);
+      next.delete(name);
+      return next;
+    });
   };
 
   const handleSave = (secret: Secret) => {
