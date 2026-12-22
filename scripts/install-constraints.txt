@@ -47,7 +47,7 @@ markdown-it-py==4.2.0
 markupsafe==3.0.3
 matrix-nio==0.26.0
 mdurl==0.1.2
-multidict==6.7.1
+multidict==6.9.1
 numpy==2.4.6
 onnxruntime==1.26.0
 packaging==26.3
