@@ -298,6 +298,8 @@ class DevicePairRequestsStore(BaseStore):
         if cur.rowcount == 1:
             return "scanned"
         row = await self._scan_state(pair_request_id)  # another call got there first
+        if row is None:  # the request went with its device meanwhile
+            return "wrong"
         return "repeat" if row["scanned_ts"] and _repeatable(row) else "wrong"
 
     async def _scan_state(self, pair_request_id: str):
@@ -431,6 +433,19 @@ class DevicePairRequestsStore(BaseStore):
             "AND (scanned_ts IS NOT NULL OR scan_failures < ?)",
             (_iso(_now()), user_id, SCAN_MAX_FAILURES))
         return [row["id"] for row in await cur.fetchall()]
+
+    async def ran_out(self) -> list[str]:
+        """Decision ids of every request that ran out unanswered."""
+        cur = await self._db.execute(
+            "SELECT decision_id FROM device_pair_requests WHERE status IN ('pending', 'expired') "
+            "AND expires_at_ts <= ? AND decision_id != ''",
+            (_iso(_now()),))
+        return [row["decision_id"] for row in await cur.fetchall()]
+
+    async def dialog_users(self) -> list[str]:
+        cur = await self._db.execute(
+            "SELECT DISTINCT dialog_user FROM device_pair_requests WHERE dialog_user != ''")
+        return [row["dialog_user"] for row in await cur.fetchall()]
 
     async def poll_secret_hash(self, pair_request_id: str) -> str:
         """The hash the creating device sent, or ``""``. Kept out of ``get``."""

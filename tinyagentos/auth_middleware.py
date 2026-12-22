@@ -1024,6 +1024,11 @@ def _is_exempt(method: str, path: str) -> bool:
         tail = path[len(_AUTH_REQUEST_PREFIX):]
         if tail and "/" not in tail:
             return True
+    # A collector asking to be allowed; the poll checks the request's own secret.
+    if method == "POST" and path == "/api/coding-sessions/collector/requests":
+        return True
+    if method == "GET" and re.fullmatch(r"/api/coding-sessions/collector/requests/[0-9a-f]{32}", path):
+        return True
     if method == "POST" and path == _DEVICE_PAIR_BASE:
         return True
     if method == "GET" and path.startswith(_DEVICE_PAIR_BASE + "/"):

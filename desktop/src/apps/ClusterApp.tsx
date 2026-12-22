@@ -14,7 +14,7 @@ import {
   CapabilityMapDetail,
   PlacementOverview,
 } from "./ClusterApp.capabilityMap";
-import { DeviceRights, useDevicesChanged } from "@/components/DeviceRights";
+import { CollectorList, DeviceRights, useDevicesChanged } from "@/components/DeviceRights";
 import { ClusterResourcesPanel } from "./ClusterApp.resources";
 import {
   workerStatus,
@@ -1768,9 +1768,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                     Loading devices...
                   </div>
                 ) : devices.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 py-6 text-center">
-                    <p className="text-[11px] text-shell-text-tertiary">No devices paired yet.</p>
-                  </div>
+                  <p className="text-[11px] text-shell-text-tertiary text-center py-6">No devices paired yet.</p>
                 ) : (
                   devices
                     .slice()
@@ -1790,6 +1788,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                       />
                     ))
                 )}
+                <CollectorList />
               </div>
             ) : activeTab === "map" ? (
               <div className="p-3 space-y-2" aria-label="Cluster capability map">
