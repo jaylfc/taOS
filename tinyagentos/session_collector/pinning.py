@@ -57,7 +57,7 @@ async def shows_pin(url: str, context: ssl.SSLContext, *, timeout: float = 10.0)
     try:
         _, writer = await asyncio.wait_for(
             asyncio.open_connection(parts.hostname, parts.port or 443, ssl=context), timeout)
-    except (OSError, TimeoutError):
+    except (OSError, TimeoutError, ValueError):  # ValueError: no such host name can exist
         return False
     writer.close()
     return True

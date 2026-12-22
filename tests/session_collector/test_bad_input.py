@@ -198,3 +198,66 @@ def test_what_the_controller_hands_out_is_what_the_collector_keeps(rig, tmp_path
     for given in ("https://taos.example", "https://[2001:db8::1]"):
         assert check_url(given, False, pinned=True, tls_port=port) == f"{given}:{port}"
     assert check_url("https://taos.example:443", False, tls_port=port).endswith(":443")
+
+
+_NO_SUCH_HOSTS = ["https://a..example", "https://.example", f"https://{'a' * 70}.example"]
+_HOST_IDS = ["empty-label", "leading-dot", "long-label"]
+
+
+@pytest.mark.parametrize("bad", _NO_SUCH_HOSTS, ids=_HOST_IDS)
+@pytest.mark.asyncio
+async def test_a_host_name_that_cannot_exist_is_not_shown_the_pin(bad):
+    from tinyagentos.session_collector.pinning import pinned_context, shows_pin
+
+    assert await shows_pin(bad, pinned_context("ab" * 32)) is False
+
+
+@pytest.mark.parametrize("bad", _NO_SUCH_HOSTS, ids=_HOST_IDS)
+@pytest.mark.asyncio
+async def test_a_host_name_that_cannot_exist_does_not_stop_the_collector(rig, tmp_path, bad):  # noqa: F811
+    from tinyagentos.session_collector.pinning import pinned_context, shows_pin
+
+    context = pinned_context("ab" * 32)
+
+    async def accepts(url):
+        return await shows_pin(url, context)
+
+    where = _address_file(tmp_path)
+    rig.tuiui.say(hello(), app_line(1), READY)
+    rig.start(address=_current(where), accepts=accepts)
+    await rig.until(lambda r: len(r) == 1)
+    where.write_text(bad)
+    rig.tuiui.say(app_line(1, state="idle"))
+    await rig.until(lambda r: r[0]["state"] == "idle", seconds=15)
+    assert not rig.task.done()
+    assert {q.url.host for q in rig.requests} == {"one.example"}
+
+
+@pytest.mark.asyncio
+async def test_rows_of_a_tuiui_that_stays_away_are_reported_gone(rig, monkeypatch):  # noqa: F811
+    from tinyagentos.session_collector import tuiui
+
+    monkeypatch.setattr(tuiui, "FORGET_AFTER", 3.0, raising=False)
+    rig.tuiui.say(hello(), app_line(1), READY)
+    for run in range(2, 200):
+        rig.tuiui.say({"exit": 1}, run=run)
+    rig.start()
+
+    async def until(check):  # slower than rig.until: the device list is rate limited
+        for _ in range(40):
+            if check(got := await rig.rows()):
+                return
+            await asyncio.sleep(0.5)
+        raise AssertionError(got)
+
+    await until(lambda r: len(r) == 1)
+    rig.tuiui.say({"exit": 1})
+    await until(lambda r: r and r[0]["state"] == "unknown")  # first only unknown
+    await until(lambda r: r == [])
+    assert any(body.get("gone") for body in rig.sent)
+
+
+def test_rows_are_given_up_after_ten_minutes():
+    from tinyagentos.session_collector import tuiui
+
+    assert tuiui.FORGET_AFTER == 600

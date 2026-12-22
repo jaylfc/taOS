@@ -200,7 +200,8 @@ is sent as `unknown`. The project is empty when the tool works in a home
 directory, and the tuiui instance is sent as a digest, not as its path. A line
 from tuiui that cannot be read is dropped and counted in the log. When tuiui
 stops answering, or sends nothing usable for 60 s, rows stay with state
-`unknown`; when the app server ends, they leave.
+`unknown`; after 10 minutes without a usable list they are reported gone. When
+the app server ends, they leave at once.
 
 ### Moving or restoring the controller
 

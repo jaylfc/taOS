@@ -11,7 +11,8 @@
 - `--controller-file PATH` follows a controller whose address changes, with the same credential.
 - A line from tuiui that cannot be read, or a tuiui that goes away, does not
   stop the collector; rows it can no longer vouch for show as `unknown`. Only
-  known states are sent, and a user name is never sent as the project.
+  known states are sent, and a user name is never sent as the project. After
+  10 minutes without a usable list those rows are removed.
 - A controller with its own certificate is used over https by pinning its
   fingerprint (line 2 of the credential file, the TLS port on line 3, both
   given by the controller when the credential is made). The

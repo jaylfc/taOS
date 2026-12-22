@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 _LINE_LIMIT = 4 * 1024 * 1024
 _EXIT_SERVER_GONE = 5
 _EXIT_USAGE = 2
+FORGET_AFTER = 600.0  # seconds without a usable list, then the rows are given up
 
 
 class Instance:
@@ -31,6 +32,7 @@ class Instance:
         self.silence = silence  # tuiui pings after 20 s without another line
         self.changed = changed
         self.dropped = 0  # lines that could not be read
+        self._usable = 0.0  # when the list was last known to be right
         self._ready = False  # the present child has finished a listing
         self.rows: dict[str, dict] = {}
         self.settled = False
@@ -51,8 +53,9 @@ class Instance:
                 code = None
             self._listing = False
             self.settled = True
-            if code == _EXIT_SERVER_GONE:
-                self.rows = {}  # the app server ended, and every app with it
+            gone_long = asyncio.get_running_loop().time() - self._usable > FORGET_AFTER
+            if code == _EXIT_SERVER_GONE or gone_long:
+                self.rows = {}  # ended with the app server, or unheard of for too long
             else:
                 # Not known to have ended: keep the rows, claim nothing.
                 self.rows = {
@@ -92,7 +95,7 @@ class Instance:
                     return await child.wait()
                 # Until `ready`, the listing as a whole has ``silence`` to finish.
                 if self._take(line) and self._ready:
-                    last = clock()
+                    last = self._usable = clock()
         finally:
             if child.returncode is None:
                 child.terminate()  # our own reader, never the app server

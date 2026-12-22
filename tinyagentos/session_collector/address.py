@@ -38,6 +38,7 @@ def check_url(url: str, allow_http: bool, *, pinned: bool = False,
     try:
         parts = urlsplit(url)
         parts.port  # raises when out of range
+        (parts.hostname or "").encode("idna")  # raises on an empty or over-long label
         httpx.URL(url)
     except (ValueError, httpx.InvalidURL):
         raise SystemExit("the controller address is not a valid address") from None
