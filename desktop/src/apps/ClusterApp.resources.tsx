@@ -20,10 +20,6 @@ const STATE_PILL_CLASS: Record<string, string> = {
 const SELECT_CLASS =
   "h-8 rounded-md border border-white/10 bg-shell-bg-deep px-2 text-xs text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors";
 
-function formatCpu(cores: number | null): string {
-  return cores == null ? "--" : `${cores} core${cores === 1 ? "" : "s"}`;
-}
-
 function formatRam(mb: number | null): string {
   if (mb == null) return "--";
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
@@ -188,7 +184,19 @@ export function ClusterResourcesPanel({
               </caption>
               <thead className="bg-white/[0.02] text-shell-text-tertiary">
                 <tr>
-                  {["Name", "Type", "Worker", "Project", "State", "CPU", "RAM", "Warnings"].map((h) => (
+                  {[
+                    "Name",
+                    "Type",
+                    "Worker",
+                    "Machine",
+                    "Container",
+                    "Project",
+                    "Pool",
+                    "State",
+                    "CPU",
+                    "RAM",
+                    "Warnings",
+                  ].map((h) => (
                     <th key={h} scope="col" className="px-2 py-1.5 font-medium">
                       {h}
                     </th>
@@ -198,43 +206,63 @@ export function ClusterResourcesPanel({
               <tbody>
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-2 py-4 text-center text-shell-text-tertiary italic">
+                    <td colSpan={11} className="px-2 py-4 text-center text-shell-text-tertiary italic">
                       No resources match these filters.
                     </td>
                   </tr>
                 ) : (
-                  rows.map((r) => (
-                    <tr key={r.id} className="border-t border-white/5">
-                      <td className="px-2 py-1.5 text-shell-text font-medium">{r.name}</td>
-                      <td className="px-2 py-1.5 text-shell-text-secondary">{r.type}</td>
-                      <td className="px-2 py-1.5 text-shell-text-secondary">{r.worker}</td>
-                      <td className="px-2 py-1.5 text-shell-text-secondary">{r.project ?? "--"}</td>
-                      <td className="px-2 py-1.5">
-                        <span
-                          className={`text-[9px] px-1.5 py-0.5 rounded-full border font-medium ${
-                            STATE_PILL_CLASS[r.state] ?? STATE_PILL_CLASS.unknown
-                          }`}
-                        >
-                          {r.state}
-                        </span>
-                      </td>
-                      <td className="px-2 py-1.5 text-shell-text-secondary">{formatCpu(r.cpu_cores)}</td>
-                      <td className="px-2 py-1.5 text-shell-text-secondary">{formatRam(r.memory_mb)}</td>
-                      <td className="px-2 py-1.5">
-                        <div className="flex flex-wrap gap-1">
-                          {r.warnings.map((w) => (
-                            <span
-                              key={w}
-                              className="text-[9px] px-1.5 py-0.5 rounded-full border border-amber-500/25 bg-amber-500/10 text-amber-200"
-                              aria-label={`Warning: ${w}`}
-                            >
-                              {w}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                  rows.map((r) => {
+                    const isAgent = r.type === "agent";
+                    const memLimit = isAgent ? r.memory_limit_mb : r.memory_mb;
+                    const memUse = isAgent ? r.memory_usage_mb : null;
+                    const cpuLimit = isAgent ? r.cpu_limit_cores : r.cpu_cores;
+                    const cpuUse = isAgent ? r.cpu_usage : null;
+                    return (
+                      <tr key={r.id} className="border-t border-white/5">
+                        <td className="px-2 py-1.5 text-shell-text font-medium">{r.name}</td>
+                        <td className="px-2 py-1.5 text-shell-text-secondary">{r.type}</td>
+                        <td className="px-2 py-1.5 text-shell-text-secondary">{r.worker}</td>
+                        <td className="px-2 py-1.5 text-shell-text-secondary">{r.machine ?? "--"}</td>
+                        <td className="px-2 py-1.5 text-shell-text-secondary">
+                          {r.container ?? "--"}
+                        </td>
+                        <td className="px-2 py-1.5 text-shell-text-secondary">{r.project ?? "--"}</td>
+                        <td className="px-2 py-1.5 text-shell-text-secondary">
+                          {r.storage_pool ?? "--"}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <span
+                            className={`text-[9px] px-1.5 py-0.5 rounded-full border font-medium ${
+                              STATE_PILL_CLASS[r.state] ?? STATE_PILL_CLASS.unknown
+                            }`}
+                          >
+                            {r.state}
+                          </span>
+                        </td>
+                        <td className="px-2 py-1.5 text-shell-text-secondary">
+                          {cpuLimit == null ? "--" : `${cpuLimit} core${cpuLimit === 1 ? "" : "s"}`}
+                          {cpuUse != null && isAgent ? ` / ${cpuUse.toFixed(0)}%` : ""}
+                        </td>
+                        <td className="px-2 py-1.5 text-shell-text-secondary">
+                          {memLimit == null ? "--" : formatRam(memLimit)}
+                          {memUse != null && isAgent ? ` / ${formatRam(memUse)}` : ""}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <div className="flex flex-wrap gap-1">
+                            {r.warnings.map((w) => (
+                              <span
+                                key={w}
+                                className="text-[9px] px-1.5 py-0.5 rounded-full border border-amber-500/25 bg-amber-500/10 text-amber-200"
+                                aria-label={`Warning: ${w}`}
+                              >
+                                {w}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

@@ -48,17 +48,29 @@ const LIFECYCLE_LABEL: Record<LifecycleAction, string> = {
 
 /** Fetch live container state keyed by agent name. Returns an empty map on any
  *  failure so the list falls back to each agent's stored status. */
-async function fetchLiveContainerStates(): Promise<Record<string, string>> {
+async function fetchLiveContainerStates(): Promise<
+  Record<string, { status: string; machine: string; container: string | null; storage_pool: string | null; memory_limit_mb: number | null; memory_usage_mb: number | null; cpu_limit_cores: number | null; cpu_usage: number | null; system_id: string | null }>
+> {
   try {
     const res = await fetch("/api/agents/containers");
     if (!res.ok) return {};
     const data = await res.json();
     if (!Array.isArray(data)) return {};
-    const out: Record<string, string> = {};
+    const out: Record<string, { status: string; machine: string; container: string | null; storage_pool: string | null; memory_limit_mb: number | null; memory_usage_mb: number | null; cpu_limit_cores: number | null; cpu_usage: number | null; system_id: string | null }> = {};
     for (const c of data as Array<Record<string, unknown>>) {
-      if (c && typeof c.agent_name === "string" && typeof c.status === "string") {
-        out[c.agent_name] = c.status;
-      }
+      const agentName = c && typeof c.agent_name === "string" ? String(c.agent_name) : null;
+      if (!agentName) continue;
+      out[agentName] = {
+        status: typeof c.status === "string" ? String(c.status) : "Unknown",
+        machine: typeof c.machine === "string" ? String(c.machine) : "local",
+        container: typeof c.container === "string" ? String(c.container) : null,
+        storage_pool: typeof c.storage_pool === "string" ? String(c.storage_pool) : null,
+        memory_limit_mb: typeof c.memory_limit_mb === "number" ? c.memory_limit_mb : (c.memory_mb != null ? Number(c.memory_mb) : null),
+        memory_usage_mb: typeof c.memory_usage_mb === "number" ? c.memory_usage_mb : null,
+        cpu_limit_cores: typeof c.cpu_limit_cores === "number" ? c.cpu_limit_cores : (c.cpu_cores != null ? Number(c.cpu_cores) : null),
+        cpu_usage: typeof c.cpu_usage === "number" ? c.cpu_usage : null,
+        system_id: typeof c.system_id === "string" ? String(c.system_id) : null,
+      };
     }
     return out;
   } catch {
@@ -67,19 +79,36 @@ async function fetchLiveContainerStates(): Promise<Record<string, string>> {
 }
 
 /** Overlay an incus container status onto an agent's stored status. */
-function applyLiveState(agent: Agent, live: string | undefined): Agent {
-  switch (live) {
+function applyLiveState(
+  agent: Agent,
+  live: { status: string; machine: string; container: string | null; storage_pool: string | null; memory_limit_mb: number | null; memory_usage_mb: number | null; cpu_limit_cores: number | null; cpu_usage: number | null; system_id: string | null } | undefined,
+): Agent {
+  switch (live?.status) {
     case "Running":
-      return { ...agent, status: "running", frozen: false };
+      agent = { ...agent, status: "running", frozen: false };
+      break;
     case "Frozen":
-      return { ...agent, status: "running", frozen: true };
+      agent = { ...agent, status: "running", frozen: true };
+      break;
     case "Stopped":
-      return { ...agent, status: "stopped", frozen: false };
+      agent = { ...agent, status: "stopped", frozen: false };
+      break;
     case "Error":
-      return { ...agent, status: "error", frozen: false };
-    default:
-      return agent;
+      agent = { ...agent, status: "error", frozen: false };
+      break;
   }
+  if (!live) return agent;
+  return {
+    ...agent,
+    machine: live.machine,
+    container: live.container,
+    storage_pool: live.storage_pool,
+    memory_limit_mb: live.memory_limit_mb,
+    memory_usage_mb: live.memory_usage_mb,
+    cpu_limit_cores: live.cpu_limit_cores,
+    cpu_usage: live.cpu_usage,
+    system_id: live.system_id,
+  };
 }
 
 /* ------------------------------------------------------------------ */

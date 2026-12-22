@@ -242,10 +242,29 @@ async def list_containers(prefix: str = "taos-agent-") -> list[ContainerInfo]:
         memory_mb = _parse_memory(mem_str)
         cpu_str = config.get("limits.cpu", "0")
         cpu_cores = int(cpu_str) if cpu_str.isdigit() else 0
+        state = c.get("state") or {}
+        memory_state = state.get("memory") or {}
+        memory_usage_bytes = memory_state.get("usage")
+        memory_usage_mb = (
+            memory_usage_bytes // (1024 * 1024)
+            if isinstance(memory_usage_bytes, int)
+            else None
+        )
+        cpu_state = state.get("cpu") or {}
+        cpu_usage_raw = cpu_state.get("usage")
+        cpu_usage = None
+        if cpu_usage_raw is not None:
+            try:
+                cpu_usage = float(cpu_usage_raw)
+            except (TypeError, ValueError):
+                cpu_usage = None
         results.append(ContainerInfo(
             name=name, status=status, ip=ip,
             memory_mb=memory_mb, cpu_cores=cpu_cores,
             project=c.get("project"),
+            storage_pool=c.get("pool"),
+            memory_usage_mb=memory_usage_mb,
+            cpu_usage=cpu_usage,
         ))
     return results
 

@@ -30,6 +30,22 @@ export interface Agent {
   migrated_to_v2_personas?: boolean;
   framework_version_sha?: string | null;
   memory_mode?: "both" | "framework" | "taosmd";
+  /** Machine the agent record names (its record's remote, or "local"). */
+  machine?: string;
+  /** Incus container backing the agent. */
+  container?: string | null;
+  /** Storage pool the container lives on. */
+  storage_pool?: string | null;
+  /** Memory limit in MiB. */
+  memory_limit_mb?: number | null;
+  /** Current memory use in MiB. */
+  memory_usage_mb?: number | null;
+  /** CPU limit in cores. */
+  cpu_limit_cores?: number | null;
+  /** Current CPU use. */
+  cpu_usage?: number | null;
+  /** Registry/system id for the agent. */
+  system_id?: string | null;
 }
 
 export interface DiskState {

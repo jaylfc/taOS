@@ -81,15 +81,35 @@ async def _workers(config) -> list[str]:
 
 
 async def _remote_list_containers(worker: str) -> list[AgentContainer]:
-    """List agent containers on a remote worker.
+    """List agent containers on an enrolled worker's incus.
 
-    In production this would call the worker's API. For now it returns
-    an empty list -- the real implementation is wired in via the cluster
-    manager's RPC mechanism. Tests monkeypatch this function.
+    Queries the worker through its enrolled incus remote
+    (``incus list <worker>: --all-projects --format=json``) and returns every
+    ``taos-agent-*`` instance as an :class:`AgentContainer`. A worker that does
+    not answer (incus down, remote not enrolled, timeout) raises, and the
+    caller marks it unreachable.
     """
-    # This is a stub. The real implementation uses the cluster manager to
-    # invoke the worker's list_containers RPC. Tests override this.
-    return []
+    from tinyagentos.containers.remote_instances import remote_list_instances
+
+    instances = await remote_list_instances(worker)
+    rows: list[AgentContainer] = []
+    for inst in instances:
+        name = inst.get("name", "") or ""
+        if not name.startswith("taos-agent-"):
+            continue
+        rows.append(
+            AgentContainer(
+                name=name,
+                agent_name=name.removeprefix("taos-agent-"),
+                machine=worker,
+                project=inst.get("project"),
+                status=inst.get("status") or "Unknown",
+                ip=None,
+                memory_mb=0,
+                cpu_cores=0,
+            )
+        )
+    return rows
 
 
 def _container_name(agent: dict) -> str:
@@ -129,9 +149,9 @@ def _to_agent_container(info: ContainerInfo, machine: str, agent_name: str) -> A
         ip=info.ip,
         memory_mb=info.memory_mb,
         cpu_cores=info.cpu_cores,
-        memory_usage_mb=None,  # Filled in by caller if available
-        cpu_usage=None,        # Filled in by caller if available
-        storage_pool=None,     # Filled in by caller if available
+        memory_usage_mb=info.memory_usage_mb,
+        cpu_usage=info.cpu_usage,
+        storage_pool=info.storage_pool,
     )
 
 

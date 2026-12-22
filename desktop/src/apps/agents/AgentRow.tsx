@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 import { useIsMobile } from "@/hooks/use-is-mobile";
-import { ScrollText, Trash2, Server, Wrench, MessageSquare, PauseCircle, RotateCw, HardDrive, Database, Play, Square, Pause } from "lucide-react";
+import { ScrollText, Trash2, Server, Wrench, MessageSquare, PauseCircle, RotateCw, HardDrive, Database, Play, Square, Pause, Monitor } from "lucide-react";
 import { LatestVersion } from "@/lib/framework-api";
 import { resolveAgentEmoji } from "@/lib/agent-emoji";
 import { Button, Card } from "@/components/ui";
@@ -165,6 +165,59 @@ function DiskChip({ diskState, verbose }: { diskState: DiskState; verbose?: bool
     >
       <HardDrive size={10} aria-hidden="true" />
       {diskState.used_gib}/{diskState.quota_gib} GiB{verbose ? ` (${diskState.percent}%)` : ""}
+    </span>
+  );
+}
+
+/** Where the agent really lives: its record's machine and the container name. */
+function PlacementChip({ agent }: { agent: Agent }) {
+  const machine = agent.machine ?? "local";
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full bg-shell-bg-deep border border-shell-border px-2.5 py-1 text-[11px] text-shell-text-secondary"
+      title={`Machine: ${machine}${agent.container ? ` · container ${agent.container}` : ""}`}
+      aria-label={`Machine: ${machine}, container: ${agent.container ?? "n/a"}`}
+    >
+      <Monitor size={10} className="text-shell-text-tertiary shrink-0" aria-hidden="true" />
+      <span className="font-mono tabular-nums truncate">{machine}</span>
+      {agent.container && (
+        <>
+          <span className="text-shell-text-tertiary">/</span>
+          <span className="font-mono tabular-nums truncate" title={`Container: ${agent.container}`}>
+            {agent.container}
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** A single resource readout: limit with current use alongside when known. */
+function ResourceChip({
+  icon: Icon,
+  label,
+  limit,
+  use,
+  unit,
+}: {
+  icon: typeof Server;
+  label: string;
+  limit: number | null;
+  use: number | null;
+  unit: string;
+}) {
+  const show = limit != null || use != null;
+  if (!show) return null;
+  const limitText = limit == null ? "–" : `${limit}${unit}`;
+  const useText = use == null ? "" : ` / ${use}${unit}`;
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full bg-shell-bg-deep border border-shell-border px-2.5 py-1 text-[11px] text-shell-text-secondary"
+      title={`${label}: ${limitText}${useText}`}
+      aria-label={`${label} ${limitText}${useText}`}
+    >
+      <Icon size={10} className="text-shell-text-tertiary shrink-0" aria-hidden="true" />
+      <span className="font-mono tabular-nums truncate">{limitText}{useText}</span>
     </span>
   );
 }
@@ -415,8 +468,8 @@ export function AgentRow({
           </div>
           <StatusIndicator status={agent.status} paused={isPaused} />
         </div>
-        {/* Row 2: host + vectors chips */}
-        <div className="flex items-center gap-2 mt-2 min-w-0">
+        {/* Row 2: host + vectors + placement chips */}
+        <div className="flex items-center gap-2 mt-2 min-w-0 flex-wrap">
           <MetricChip icon={Server} title={`Host: ${agent.host}`} className="min-w-0 flex-1">
             <span className="font-mono tabular-nums truncate">{agent.host}</span>
           </MetricChip>
@@ -424,6 +477,24 @@ export function AgentRow({
             <span className="tabular-nums">{agent.vectors.toLocaleString()}</span>
             <span className="text-shell-text-tertiary">vectors</span>
           </MetricChip>
+          <PlacementChip agent={agent} />
+        </div>
+        {/* Row 2b: memory + CPU limit/use */}
+        <div className="flex items-center gap-2 mt-1 min-w-0 flex-wrap">
+          <ResourceChip
+            icon={Database}
+            label="Memory"
+            limit={agent.memory_limit_mb ?? null}
+            use={agent.memory_usage_mb ?? null}
+            unit=" MB"
+          />
+          <ResourceChip
+            icon={Server}
+            label="CPU"
+            limit={agent.cpu_limit_cores ?? null}
+            use={agent.cpu_usage ?? null}
+            unit=""
+          />
         </div>
         {(isPaused || (diskState && diskState.state !== "ok")) && (
           <div className="flex flex-wrap gap-1.5 mt-2">
@@ -460,8 +531,8 @@ export function AgentRow({
         {diskState && diskState.state !== "ok" && <DiskChip diskState={diskState} verbose />}
       </div>
 
-      {/* Metadata chips: host + vectors */}
-      <div className="hidden sm:flex items-center gap-2 shrink-0">
+      {/* Metadata chips: host + vectors + placement + resources */}
+      <div className="hidden sm:flex items-center gap-2 shrink-0 flex-wrap">
         <MetricChip icon={Server} title={`Host: ${agent.host}`} className="max-w-44">
           <span className="font-mono tabular-nums truncate">{agent.host}</span>
         </MetricChip>
@@ -472,6 +543,21 @@ export function AgentRow({
           <span className="tabular-nums">{agent.vectors.toLocaleString()}</span>
           <span className="text-shell-text-tertiary">vectors</span>
         </MetricChip>
+        <PlacementChip agent={agent} />
+        <ResourceChip
+          icon={Database}
+          label="Memory"
+          limit={agent.memory_limit_mb ?? null}
+          use={agent.memory_usage_mb ?? null}
+          unit=" MB"
+        />
+        <ResourceChip
+          icon={Server}
+          label="CPU"
+          limit={agent.cpu_limit_cores ?? null}
+          use={agent.cpu_usage ?? null}
+          unit=""
+        />
       </div>
 
       {/* Status pill (fixed-width column so it lines up row to row) */}

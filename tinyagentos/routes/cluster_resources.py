@@ -106,12 +106,12 @@ async def cluster_resources(request: Request):
     try:
         listing = await list_agent_containers_all(config, local=list_containers)
         rows = listing.rows
-        # The local incus listing failed entirely when the listing is not
-        # reachable and no worker is to blame: we cannot trust any container
-        # row, so local agents fall through to the "container not found" path
-        # below (cpu_cores/memory_mb stay None, warning "container not found").
-        local_failed = (not listing.reachable) and not listing.unreachable_workers
-        if not listing.reachable or "local" in listing.errors:
+        # The local incus listing failed entirely when a "local:" error is
+        # present: we cannot trust any local container row, so local agents
+        # fall through to the "container not found" path below
+        # (cpu_cores/memory_mb stay None, warning "container not found").
+        local_failed = any(str(e).startswith("local:") for e in listing.errors)
+        if not listing.reachable:
             errors.append("containers")
         for worker in listing.unreachable_workers:
             for r in rows:

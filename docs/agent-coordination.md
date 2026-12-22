@@ -278,7 +278,12 @@ purge before the entry moves (retry once the bindings file is readable), and a
 restore whose fresh token cannot be installed leaves the container stopped.
 Restores run one at a time: a second restore of the same archive answers `404`.
 `GET /api/agents/containers` follows the agent list's visibility: a member sees
-only their own agents' containers.
+only their own agents' containers. It lists the local incus and every enrolled
+worker in parallel (short per-worker timeout, results cached 10 s); a worker that
+does not answer has its agents reported as `unreachable` rather than missing or
+"stopped". Each row reports the agent's machine, container, project, storage pool,
+state and memory/CPU limit and use, and a stopped container with no agent record is
+never listed as an agent.
 
 **A configured agent's owner is its canonical id, not its name.** Deploy gives a
 repeated display name a unique config name (`helper-2`) while the registry slug

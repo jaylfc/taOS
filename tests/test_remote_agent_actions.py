@@ -13,16 +13,6 @@ import pytest
 from tinyagentos.containers.backend import ContainerInfo
 
 
-def _install_remote_listing(monkeypatch, module, rows):
-    """Make the agent listing return *rows* (local + remote) for this test."""
-
-    async def _fake_list_agent_containers_all(config, local=None):
-        from tinyagentos.routes.agent_listing import AgentContainerListing
-        return AgentContainerListing(rows=list(rows), reachable=True, errors=[])
-
-    monkeypatch.setattr(module, "list_agent_containers_all", _fake_list_agent_containers_all)
-
-
 @pytest.mark.asyncio
 async def test_stop_remote_agent_targets_remote_container_only(client, app, monkeypatch):
     """Stop on a remote agent calls <remote>:taos-agent-x, never the local name."""

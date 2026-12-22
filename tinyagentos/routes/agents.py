@@ -1228,7 +1228,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                         if body.framework == "openclaw":
                             try:
                                 from tinyagentos.containers import exec_in_container
-                                container_name = f"taos-agent-{body.name}"
+                                container_name = agent_container_target(agent)
                                 start_code, start_out = await exec_in_container(
                                     container_name,
                                     ["systemctl", "start", "openclaw.service"],

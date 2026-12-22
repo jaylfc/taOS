@@ -167,7 +167,6 @@ async def reconcile_agents(*, agents: Iterable[dict], main_port: int, agent_port
     reported and left alone. Nothing is moved unless ``listener_ready``.
     Returns ``{"repointed": [...], "unchanged": [...], "skipped": [...]}``.
     """
-    from tinyagentos import containers
     from tinyagentos.llm_gateway.cutover import _container_name, _container_projects
 
     report: dict[str, list[dict[str, Any]]] = {"repointed": [], "unchanged": [], "skipped": []}

@@ -483,11 +483,21 @@ export interface ClusterResource {
   id: string;
   type: "agent" | "backend" | "app" | "controller" | string;
   name: string;
+  /** The machine the agent record names (its record's remote, or "local"). */
   worker: string;
+  machine: string;
   project: string | null;
-  state: "running" | "stopped" | "frozen" | "unknown" | string;
+  container: string | null;
+  storage_pool: string | null;
+  state: "running" | "stopped" | "frozen" | "unknown" | "unreachable" | string;
   cpu_cores: number | null;
   memory_mb: number | null;
+  cpu_limit_cores: number | null;
+  memory_limit_mb: number | null;
+  cpu_usage: number | null;
+  memory_usage_mb: number | null;
+  display_name: string | null;
+  system_id: string | null;
   warnings: string[];
 }
 

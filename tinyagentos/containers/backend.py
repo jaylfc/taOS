@@ -18,9 +18,12 @@ class ContainerInfo:
     name: str
     status: str  # Running | Stopped | ...
     ip: str | None
-    memory_mb: int  # mebibytes
-    cpu_cores: int
+    memory_mb: int  # mebibytes (limit)
+    cpu_cores: int  # limit
     project: str | None = None  # incus project the instance lives in (None for non-incus backends)
+    storage_pool: str | None = None  # storage pool the instance lives on
+    memory_usage_mb: int | None = None  # current memory usage in mebibytes
+    cpu_usage: float | None = None  # current CPU usage (per-cent style, runtime dependent)
 
 
 def _parse_memory(mem_str: str) -> int:
