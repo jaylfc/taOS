@@ -143,6 +143,12 @@ private:
     void joinSelected();
     void sendLocal(const QString &localId, const QString &text);
     void markGap(); // the socket dropped: what arrives from now on may have a hole before it
+    void resync();  // the socket is up (again): ask for what it did not deliver
+    // What reaches the open conversation while its newest page is on its way is newer than the page.
+    void noteChange(const QJsonObject &frame);
+    void noteArrival(const QString &id);
+    void applyChange(const QJsonObject &frame);
+    void keepNewer(QList<Msg> &page) const; // text a stored page does not hold yet
     QString agentDisplayName(const QString &slug) const;
     void applyPendingOpen();
     void tickTimers();
@@ -179,6 +185,10 @@ private:
     QString m_sendError;
     QHash<QString, QString> m_drafts;
     QPointer<Taos::EventStream> m_stream;
+    // since the page on its way was asked for: rows that arrived, and frames that changed rows
+    QList<QString> m_arrived;
+    QList<QJsonObject> m_changes;
+    bool m_pageShown = false; // a newest page of the open conversation has been applied
     int m_openSeq = 0;  // the conversation on screen: replies for another one are dropped
     int m_fetchSeq = 0; // the newest-page fetch: only the latest one is applied
     int m_localSeq = 0;

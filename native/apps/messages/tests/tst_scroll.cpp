@@ -4,6 +4,8 @@
 #include "apphost.h"
 #include "chatengine.h"
 
+#include <QElapsedTimer>
+
 using namespace Qt::StringLiterals;
 using namespace Taos::Messages;
 
@@ -17,6 +19,26 @@ class TstScroll : public QObject
 
     qreal num(const char *p) const { return m_view->property(p).toReal(); }
     bool atEnd() const { return num("originY") + num("contentHeight") - num("contentY") - num("height") < 2; }
+    /// Waits until the view stops moving and growing for a second. The bound is wide on
+    /// purpose: what is checked is where it stops, not how fast this machine builds rows.
+    bool cameToRest() const
+    {
+        QElapsedTimer all, quiet;
+        all.start();
+        quiet.start();
+        qreal y = num("contentY"), h = num("contentHeight");
+        while (all.elapsed() < 60000) {
+            QTest::qWait(50);
+            if (num("contentY") != y || num("contentHeight") != h) {
+                y = num("contentY");
+                h = num("contentHeight");
+                quiet.restart();
+            } else if (quiet.elapsed() >= 1000) {
+                return true;
+            }
+        }
+        return false;
+    }
     /// The id and on-screen offset of the first row that starts inside the view.
     QPair<QString, qreal> topRow() const
     {
@@ -96,6 +118,22 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return atEnd(); }));
         QTest::qWait(300); // and stays there
         QVERIFY(atEnd());
+    }
+    // Row heights are estimates until a row is built. With very uneven rows the view's own
+    // scrolling passes through positions that are not the end; that is not the reader leaving.
+    void every_open_of_uneven_rows_ends_at_the_newest()
+    {
+        for (int i = 0; i < 50; ++i)
+            m_fake->post("/__fake/chat",
+                         {{u"arrive"_s, u"u%1"_s.arg(i)}, {u"channel_id"_s, u"ch-build"_s},
+                          {u"text"_s, i % 3 ? QString(u"short"_s) : QString(u"a longer text that wraps "_s).repeated(3 + i)}});
+        for (int round = 0; round < 6; ++round) {
+            m_engine->openChannel(u"ch-alpha"_s);
+            m_engine->openChannel(u"ch-build"_s);
+            QVERIFY(waitFor([&] { return !m_engine->messagesLoading() && m_engine->messageModel()->count() == 50; }));
+            QVERIFY(cameToRest());
+            QVERIFY2(atEnd(), qPrintable(u"came to rest away from the end on open %1"_s.arg(round)));
+        }
     }
 };
 

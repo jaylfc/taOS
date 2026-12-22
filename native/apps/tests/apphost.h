@@ -55,6 +55,7 @@ public:
     {
         return request("POST", path, QJsonDocument(o).toJson(QJsonDocument::Compact));
     }
+    QByteArray get(const char *path) { return request("GET", path, {}); }
     QJsonArray calls() { return QJsonDocument::fromJson(request("GET", "/__fake/calls", {})).array(); }
     /// The recorded POSTs to `path`.
     QJsonArray callsTo(const QString &path)

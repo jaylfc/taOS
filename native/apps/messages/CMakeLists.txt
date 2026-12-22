@@ -49,6 +49,16 @@ add_test(NAME apps_tst_history COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=$
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_history>)
 set_tests_properties(apps_tst_history PROPERTIES TIMEOUT 300)
 
+# What lands while a page is on its way, and what a dropped socket missed.
+add_executable(tst_inflight tests/tst_inflight.cpp)
+target_link_libraries(tst_inflight PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick)
+target_include_directories(tst_inflight PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_inflight PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
+taos_apps_use_common(tst_inflight)
+add_test(NAME apps_tst_inflight COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_inflight
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_inflight>)
+set_tests_properties(apps_tst_inflight PROPERTIES TIMEOUT 300)
+
 # Where the reader is after a reload: the QML app, apart from tst_messages.cpp.
 add_executable(tst_scroll tests/tst_scroll.cpp)
 target_link_libraries(tst_scroll PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)

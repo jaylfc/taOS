@@ -2,62 +2,15 @@
 // Messages: a reload (the socket coming up, a reconnect, refresh) or a switch of
 // conversation that lands while something else is still in flight. Each test forces the
 // overlap by calling both before the event loop runs, so no reply can arrive in between.
-#include "apphost.h"
-#include "chatengine.h"
+#include "historyfixture.h"
 
-using namespace Qt::StringLiterals;
-using namespace Taos::Messages;
-
-class TstHistory : public QObject
+class TstHistory : public HistoryFixture
 {
     Q_OBJECT
-    FakeHost *m_fake = nullptr;
-    AppHost *m_host = nullptr;
-
-    void control(const QJsonObject &o) { m_fake->post("/__fake/chat", o); }
-    static bool settled(const ChatEngine &e) { return !e.messagesLoading() && !e.loadingOlder(); }
-    /// The long history, opened, with the socket up and whatever that reloads finished.
-    static bool openHistory(ChatEngine &e)
-    {
-        e.setRunning(true);
-        if (!waitFor([&] { return e.channelsLoaded(); }))
-            return false;
-        e.openChannel(u"ch-build"_s);
-        return waitFor([&] { return e.live() && settled(e) && e.messageModel()->count() == 50; });
-    }
-    static bool pageToStart(ChatEngine &e)
-    {
-        // bounded: a history that never ends is a failure, not a hang
-        for (int page = 0; e.hasOlder() && page < 20; ++page) {
-            e.loadOlder();
-            if (!waitFor([&] { return settled(e); }))
-                return false;
-        }
-        return !e.hasOlder();
-    }
-    static bool olderShown(ChatEngine &e)
-    {
-        e.loadOlder();
-        return waitFor([&] { return settled(e) && e.messageModel()->count() == 100; });
-    }
-    static bool confirmed(ChatEngine &e)
-    {
-        return waitFor([&] { return e.messageModel()->msgs().last().localId.isEmpty(); });
-    }
 
 private Q_SLOTS:
-    void initTestCase()
-    {
-        m_fake = new FakeHost;
-        QVERIFY2(m_fake->ok(), "fake chat controller did not start");
-        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.messages"_s);
-        QVERIFY(m_host->waitSignedIn());
-    }
-    void cleanupTestCase()
-    {
-        delete m_host;
-        delete m_fake;
-    }
+    void initTestCase() { QVERIFY2(startHost(), "fake chat controller or sign-in failed"); }
+    void cleanupTestCase() { stopHost(); }
     void init() { control({{u"seed"_s, true}}); }
 
     void reload_while_paging_back_does_not_lose_the_page()

@@ -7,6 +7,19 @@
   the newest page (50 messages) no longer reaches back to them, for example
   when 50 or more arrived while offline: the history then restarts from the
   newest page so that no gap is shown.
+- Native desktop, Messages: a message that arrives while a conversation is
+  opening or reloading no longer disappears, and neither does your own message
+  confirmed at that moment, an agent's finished answer, the text streamed so
+  far, or an edit, deletion or reaction.
+- Native desktop, Messages: messages sent while the connection was down now
+  show after it returns, also in a conversation that was empty or still loading,
+  and the new-messages line counts them when the conversation was still loading.
+- Native desktop, Messages: opening a conversation ends at the newest message.
+  With long messages of uneven length, or on a busy machine, the view could stop
+  short of the end and stay there.
+- Known limitation: if the connection loses messages without the app noticing,
+  then exactly one later message gets through and exactly 49 more are lost, the
+  lost ones stay missing until you switch to another conversation and back.
 - Native desktop, Messages: a reload (reconnect or refresh) no longer jumps to
   the newest message while you are reading earlier ones. You stay on the same
   message; if you were at the bottom you stay at the bottom. If that message is

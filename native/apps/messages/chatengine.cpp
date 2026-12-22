@@ -153,7 +153,7 @@ void ChatEngine::fetchUnread()
         // a conversation opened before the counts were known: they place its "New" divider
         if (m_awaitUnread) {
             m_awaitUnread = false;
-            m_unreadAtOpen = u.value(m_selected);
+            m_unreadAtOpen = std::max(m_unreadAtOpen, u.value(m_selected));
             fetchMessages();
         }
         // the open conversation is being read: it stays at zero
@@ -214,8 +214,7 @@ void ChatEngine::openStream()
         joinSelected();
         fetchChannels();
         fetchUnread();
-        if (!m_selected.isEmpty() && m_messageModel.count() > 0)
-            reloadMessages();
+        resync();
     });
     connect(m_stream, &Taos::EventStream::stateChanged, this, [this] {
         const bool live = m_stream && m_stream->state() == Taos::EventStream::Live;
@@ -440,6 +439,7 @@ void ChatEngine::openChannel(const QString &id)
     m_selected = id;
     ++m_openSeq;
     m_unreadAtOpen = m_unread.value(id);
+    m_pageShown = false;
     m_messageModel.clear();
     m_typing.clear();
     m_hasOlder = false;
@@ -561,9 +561,12 @@ void ChatEngine::sendLocal(const QString &localId, const QString &text)
                 const QJsonObject sys = o.value(u"system_message"_s).toObject();
                 if (!sys.isEmpty())
                     m_messageModel.add(MessageModel::fromJson(sys, m_userId));
+                noteArrival(sys.value(u"id"_s).toString());
                 return;
             }
-            m_messageModel.replaceLocal(localId, MessageModel::fromJson(o.value(u"message"_s).toObject(), m_userId));
+            const Msg stored = MessageModel::fromJson(o.value(u"message"_s).toObject(), m_userId);
+            m_messageModel.replaceLocal(localId, stored);
+            noteArrival(stored.id);
             // the conversation list's preview
             fetchChannels();
         });
@@ -589,6 +592,7 @@ void ChatEngine::discard(const QString &localId)
 void ChatEngine::onFrame(const QJsonObject &f)
 {
     const QString type = f.value(u"type"_s).toString();
+    noteChange(f);
     if (type == u"message"_s) {
         const QString ch = f.value(u"channel_id"_s).toString();
         Msg m = MessageModel::fromJson(f, m_userId);
@@ -610,11 +614,13 @@ void ChatEngine::onFrame(const QJsonObject &f)
         }
         // our own optimistic row for the same text: the POST result will merge it, drop duplicates by id
         const int row = m_messageModel.add(m);
+        noteArrival(m.id);
         if (row >= 0) {
             Q_EMIT messageAppended(m.own);
             if (!m.own) {
                 Q_EMIT incomingMessage(agentDisplayName(m.authorId), m.content.left(300));
-                markRead();
+                if (m_pageShown) // else the page marks it, and a re-asked count still includes it
+                    markRead();
             }
         }
         // the waited-on agent's reply is activity (index.tsx:1257)

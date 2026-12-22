@@ -8,7 +8,10 @@ Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} 
          | {"unread": {"id": n}} | {"fail_send": "text"}
          | {"missed": n, "channel_id": "x"} | {"delete": id, "channel_id": "x"}
          | {"tie": n, "channel_id": "x"} (the row before the newest n gets the time of the oldest of them)
-         | {"ws_down": bool} (refuse new sockets) ; GET /__fake/chat -> posts and joins.
+         | {"ws_down": bool} (refuse new sockets) | {"wipe": "x"} (empty a conversation)
+         | {"arrive": id, "channel_id": "x", "text": t, "state": s} (stored, then told to joined sockets)
+         | {"hold_pages": bool} / {"hold_sends": bool} (the answer is read, then kept back until released)
+         ; GET /__fake/chat -> posts, joins and how many pages and sends have been held.
 """
 import base64
 import hashlib
@@ -61,6 +64,10 @@ def seed():
         posts=[],
         fail_send=None,
         ws_down=False,
+        hold_pages=False,
+        hold_sends=False,
+        held_pages=0,
+        held_sends=0,
         seq=100,
     )
 
@@ -122,6 +129,17 @@ def broadcast(channel_id, frame):
                     s["alive"] = False
 
 
+def hold(kind):
+    """Keep an answer back while {"hold_<kind>s": true}; a test decides when it is sent."""
+    with lk:
+        if not chat["hold_%ss" % kind]:
+            return
+        chat["held_%ss" % kind] += 1
+    end = time.time() + 25  # under the client's request timeout: never a hung thread
+    while chat["hold_%ss" % kind] and time.time() < end:
+        time.sleep(0.01)
+
+
 def read_exact(rfile, n):
     buf = b""
     while len(buf) < n:
@@ -165,7 +183,11 @@ class H(fc.H):
             limit = int(q.get("limit", "50"))
             if "before" in q:
                 msgs = [x for x in msgs if x["created_at"] < float(q["before"])]
-            return self.send_json({"messages": msgs[-limit:]})
+            with lk:  # a copy: what is stored after this is not in the answer
+                page = json.loads(json.dumps(msgs[-limit:]))
+            if "before" not in q:
+                hold("page")
+            return self.send_json({"messages": page})
         if path == "/api/agents":
             return self.send_json(chat["agents"])
         if path == "/api/agents/archived":
@@ -193,6 +215,7 @@ class H(fc.H):
                 chat["messages"].setdefault(body["channel_id"], []).append(msg)
                 chat["posts"].append(dict(body))
             broadcast(body["channel_id"], dict(type="message", **msg))
+            hold("send")
             return self.send_json(msg)
         if path.startswith("/api/chat/channels/") and path.endswith("/mark-read"):
             cid = path.split("/")[4]
@@ -254,7 +277,8 @@ class H(fc.H):
         if path == "/__fake/chat":
             if verb == "GET":
                 with lk:
-                    return self.send_json(dict(posts=chat["posts"], joined=[sorted(s["joined"]) for s in socks]))
+                    return self.send_json(dict(posts=chat["posts"], joined=[sorted(s["joined"]) for s in socks],
+                                               held_pages=chat["held_pages"], held_sends=chat["held_sends"]))
             b = self.body()
             if b.get("seed"):
                 with lk:
@@ -297,6 +321,19 @@ class H(fc.H):
                 chat["ws_down"] = b["ws_down"]
             if "fail_send" in b:
                 chat["fail_send"] = b["fail_send"]
+            for k in ("hold_pages", "hold_sends"):
+                if k in b:
+                    chat[k] = b[k]
+            if "wipe" in b:
+                with lk:
+                    chat["messages"][b["wipe"]] = []
+            if "arrive" in b:
+                with lk:
+                    row = dict(id=b["arrive"], channel_id=b["channel_id"], author_id="alpha", author_type="agent",
+                               content=b.get("text", "live"), content_type="text", created_at=time.time(),
+                               state=b.get("state", "complete"))
+                    chat["messages"][b["channel_id"]].append(row)
+                broadcast(b["channel_id"], dict(type="message", **row))
             if "channels" in b:
                 with lk:
                     chat["channels"] = b["channels"]
