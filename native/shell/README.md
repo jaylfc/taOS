@@ -422,9 +422,10 @@ component binaries are (default: next to the script, then `PATH`);
 ## Pairing a small device (`shell/pairing`)
 
 When a small device asks to pair with your controller, `taos-bar` shows "Pair a new device" on the main screen: the
-name the device gave, its type and address, a 6-digit code and a large QR code. Scan the code with the device, check
-that both show the same 6 digits, then click **Approve**. Approve stays inactive until the controller has seen the
-scan. **Deny** (or Esc) refuses the request.
+name the device gave, its type and address, a name and address and a large QR code. Scan the code with the device, check
+then click **Approve**. Approve stays inactive until the controller has seen the
+scan. **Deny** refuses the request; Esc closes the window, and the controller may show the request again
+after a minute. A newer request takes the place of the one shown.
 
 - After the scan two switches appear above Approve under "What this device may do", both off: "See your coding
   sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
@@ -432,7 +433,7 @@ scan. **Deny** (or Esc) refuses the request.
   through the accessibility tree.
 - A device without a camera gets a PIN instead: the dialog shows it large in place of the code ("Type this PIN on
   <name>"), then "PIN entered. Allow <name>?". Approve, Deny, lock and timeout work the same. Screen readers
-  read the PIN out; the second six-digit code is not shown beside it.
+  read the PIN out; it is the only number on screen.
 - Nothing to set up: the bar uses the desktop's sign-in. It listens to the controller's event stream
   (`/api/events/stream`) and asks `GET /api/devices/pair-requests/active` when told of a request, at session start and
   after a reconnect. It answers with `POST /api/devices/pair-requests/{id}/decision`.

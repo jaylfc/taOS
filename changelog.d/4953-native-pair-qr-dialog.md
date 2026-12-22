@@ -2,8 +2,7 @@
 
 - **Pair a small device by QR code (native desktop).** When a small device asks to pair with your controller, a
   "Pair a new device" window now appears on your main screen by itself. It shows the name the device gave, its type
-  and address, a 6-digit code and a large QR code. Scan the code with the device, check that both show the same 6
-  digits, then click **Approve**.
+  and address and a large QR code. Scan the code with the device, then click **Approve**.
   - **Why:** pairing now needs the device to see your screen before it can be approved, and you should not have to
     go looking for the request.
   - **What the device may do:** after the scan you can switch on "See your coding sessions" and "See your tasks"
@@ -11,9 +10,9 @@
     Applying them needs a controller that knows these rights.
   - **Devices without a camera:** the window shows a PIN to type on the device in place of the QR code, then asks
     "PIN entered. Allow <name>?". Needs a controller with PIN pairing.
-  - **How:** there is nothing to set up. Approve stays inactive until the scan. **Deny** or Esc refuses the request.
+  - **How:** there is nothing to set up. Approve stays inactive until the scan. **Deny** refuses the request; Esc only closes the window, and it may come back after a minute.
     The window appears without the keyboard, so your typing stays where it was:
-    click it or press Super+Alt+P, then Tab moves between the controls, Return or Space presses, Esc denies.
+    click it or press Super+Alt+P, then Tab moves between the controls, Return or Space presses, Esc closes.
   - **Locked screen:** nothing is shown while the desktop is locked; a waiting request appears after unlock.
   - **Screen readers and agents:** every line and button state is readable. Approve has no press action in the
     accessibility tree and no command: approving is a person's own act. The text inside the QR code is not readable

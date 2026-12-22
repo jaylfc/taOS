@@ -178,6 +178,9 @@ void PairingController::refresh()
 {
     if (!m_started || m_locked)
         return;
+    const int every = m_view == Open ? m_o.pollMs : m_o.idlePollMs;
+    if (!m_poll.isActive() || m_poll.interval() != every)
+        m_poll.start(every);
     if (m_active || m_deciding) {
         m_again = true;
         return;
@@ -217,6 +220,18 @@ void PairingController::answered(int status, QByteArray body)
     const QJsonObject o = doc.object().value(u"request"_s).toObject();
     const QString id = o.value(u"id"_s).toString();
     const bool forUs = !id.isEmpty() && o.value(u"platform"_s).toString() == u"embedded"_s;
+    // A newer request takes the place of the one shown, or of a sentence saying that one ended. Approve starts
+    // inactive for it, as for any new request.
+    if (m_view != Hidden && forUs && id != m_req.id && !m_approved) {
+        const bool replaced = m_view == Open;
+        clear();
+        show(o);
+        if (replaced) {
+            m_message = tr("A newer request replaced the previous one.");
+            Q_EMIT changed();
+        }
+        return;
+    }
     if (m_view == Ended)
         return; // the next one waits until the sentence is closed
     if (m_view == Open && (!forUs || id != m_req.id)) {
@@ -243,10 +258,6 @@ void PairingController::show(const QJsonObject &o)
     if (m_req.name.isEmpty())
         m_req.name = tr("No name");
     m_req.address = plain(o.value(u"address"_s).toString(), 64);
-    QString code = plain(o.value(u"verify_code"_s).toString(), 12);
-    if (code.size() == 6)
-        code.insert(3, u' ');
-    m_req.code = code;
     const bool wasScanned = m_req.scanned;
     m_req.scanned = o.value(u"state"_s).toString() == u"scanned"_s;
     m_req.reason = plain(o.value(u"qr_unavailable_reason"_s).toString(), 300);
@@ -261,7 +272,7 @@ void PairingController::show(const QJsonObject &o)
     QString pin = o.value(u"pin"_s).toString();
     if (!sixDigits.match(pin).hasMatch())
         pin.clear();
-    m_req.pinRequest = m_req.pinRequest || !pin.isEmpty();
+    m_req.pinRequest = o.value(u"pair_method"_s).toString() == u"pin"_s || !pin.isEmpty();
     m_req.pin = m_req.scanned || pin.isEmpty() ? QString() : pin.left(3) + u' ' + pin.mid(3);
     if (m_req.scanned) {
         if (!wasScanned)
@@ -334,7 +345,13 @@ void PairingController::deny()
         decide(false);
 }
 
-void PairingController::decide(bool approve)
+void PairingController::close()
+{
+    if (m_view == Open)
+        decide(false, true);
+}
+
+void PairingController::decide(bool approve, bool closed)
 {
     if (m_deciding || m_locked)
         return;
@@ -342,6 +359,8 @@ void PairingController::decide(bool approve)
     m_message.clear();
     Q_EMIT changed();
     QJsonObject answer{{u"approve"_s, approve}};
+    if (closed)
+        answer.insert(u"closed"_s, true);
     QJsonArray rights;
     if (m_req.sessions)
         rights.append(u"sessions:read"_s);
@@ -400,6 +419,7 @@ void PairingController::decided(bool approve, int status, const QByteArray &)
     if (status == 200) {
         if (approve) {
             end(tr("Device approved"), tr("%1 can now finish pairing.").arg(m_req.name));
+            m_approved = true;
             return;
         }
         clear();
@@ -444,6 +464,7 @@ void PairingController::clear()
     m_expiry.stop();
     m_dismiss.stop();
     m_view = Hidden;
+    m_approved = false;
     m_req.pin.fill(u'0');
     m_req = Request();
     m_message.clear();

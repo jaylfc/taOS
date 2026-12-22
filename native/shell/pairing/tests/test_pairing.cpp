@@ -46,6 +46,7 @@ class TestPairing : public QObject
         QTemporaryDir runtime;
         std::unique_ptr<PairingController> c;
         std::unique_ptr<DialogHost> host;
+        int idlePollMs = 60000;
         int keyboard = 0; ///< times the dialog was handed the keyboard
     };
 
@@ -69,6 +70,7 @@ class TestPairing : public QObject
         o.runtimeDir = d.runtime.path();
         o.retryMinMs = 50;
         o.retryMaxMs = 200;
+        o.idlePollMs = d.idlePollMs;
         o.pollMs = 60000; // the tests drive the dialog by events; the poll has its own test
         o.endedMs = 60000;
         d.c = std::make_unique<PairingController>(o);
@@ -147,7 +149,6 @@ private Q_SLOTS:
         QTRY_COMPARE(d.c->view(), PairingController::Open);
         QVERIFY(d.host->view());
         QCOMPARE(d.c->deviceName(), "Kitchen Slate");
-        QCOMPARE(d.c->verifyCode(), "482 913");
         QCOMPARE(d.c->address(), "fd00::17");
         QVERIFY(d.c->hasQr());
         QCOMPARE(item(d, "pairName")->property("text").toString(), "Kitchen Slate");
@@ -214,7 +215,6 @@ private Q_SLOTS:
         QCOMPARE(d.c->pin(), "305 917");
         QTRY_VERIFY(item(d, "pairPin")->isVisible());
         QVERIFY(!item(d, "pairQr")->isVisible());
-        QVERIFY(!item(d, "pairCode")->isVisible()); // one six-digit number, not two
         QCOMPARE(a11y(d, "pairPin")->text(QAccessible::Name), "PIN 3 0 5 9 1 7");
         QCOMPARE(item(d, "pairInstruction")->property("text").toString(), "Type this PIN on Kitchen Slate");
         QVERIFY(!item(d, "pairApprove")->isEnabled());
@@ -432,6 +432,8 @@ private Q_SLOTS:
             press(d, "pairDeny");
         QTRY_COMPARE(d.server.decisions.size(), 1);
         QCOMPARE(d.server.decisions.first().value("approve").toBool(), false);
+        // Esc closes (a minute of silence); Deny is a refusal.
+        QCOMPARE(d.server.decisions.first().value("body").toObject().value("closed").toBool(), how == "escape");
         QTRY_COMPARE(d.c->view(), PairingController::Hidden);
         QTRY_VERIFY(!d.host->view());
         QVERIFY(!d.c->hasQr());
@@ -517,24 +519,51 @@ private Q_SLOTS:
         QVERIFY(!d.c->hasQr());
         QVERIFY(d.server.decisions.isEmpty());
     }
-    void anEndedRequestSaysSoThenShowsTheNext()
+    void anEndedRequestSaysSo()
     {
         Desk d;
         d.server.current = FakePairServer::make("r1", kQr);
         start(d);
         QTRY_COMPARE(d.c->view(), PairingController::Open);
-        d.server.current = FakePairServer::make("r2", kQr);
-        d.server.current["display_name"] = "Second";
+        d.server.current = {};
         d.server.event("ended", "r1");
         QTRY_COMPARE(d.c->view(), PairingController::Ended);
         QCOMPARE(d.c->endedTitle(), "Request ended");
         QVERIFY(d.server.decisions.isEmpty());
-        activate(d);
-        click(d, "pairDone");
+        // one that arrives while the sentence is up does not wait for it
+        d.server.current = FakePairServer::make("r2", kQr);
+        d.server.event("new", "r2");
+        QTRY_COMPARE(d.c->requestId(), "r2");
+        QCOMPARE(d.c->view(), PairingController::Open);
+    }
+    void aNewerRequestReplacesTheOneShownWithApproveLockedAgain()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.c->setShareTasks(true);
+        d.server.current = FakePairServer::make("r2", kQr);
+        d.server.current["display_name"] = "Second";
+        d.server.event("ended", "r1");
         QTRY_COMPARE(d.c->requestId(), "r2");
         QCOMPARE(d.c->view(), PairingController::Open);
         QCOMPARE(d.c->deviceName(), "Second");
         QVERIFY(!d.c->scanned());
+        QVERIFY(!d.c->shareTasks());
+        QVERIFY(d.c->message().contains("newer request"));
+        d.c->approve();
+        QTest::qWait(200);
+        QVERIFY(d.server.decisions.isEmpty());
+    }
+    void whileHiddenItAsksAgainBecauseTheEndOfASilenceSendsNoEvent()
+    {
+        Desk d;
+        d.idlePollMs = 150;
+        start(d);
+        QTRY_VERIFY(d.server.activeCalls > 0);
+        d.server.current = FakePairServer::make("r1", kQr);
+        QTRY_COMPARE_WITH_TIMEOUT(d.c->view(), PairingController::Open, 3000);
     }
     void aSecondRequestDoesNotReplaceTheFirst()
     {

@@ -30,7 +30,6 @@ class PairingController : public QObject
     Q_PROPERTY(QString deviceName READ deviceName NOTIFY changed)
     Q_PROPERTY(QString platformLabel READ platformLabel NOTIFY changed)
     Q_PROPERTY(QString address READ address NOTIFY changed)
-    Q_PROPERTY(QString verifyCode READ verifyCode NOTIFY changed)
     Q_PROPERTY(bool scanned READ scanned NOTIFY changed)
     Q_PROPERTY(bool hasQr READ hasQr NOTIFY changed)
     Q_PROPERTY(bool pinRequest READ pinRequest NOTIFY changed)
@@ -52,6 +51,7 @@ public:
         QString runtimeDir;
         int retryMinMs = 1000;
         int retryMaxMs = 15000;
+        int idlePollMs = 10000;       ///< while nothing is shown: the end of a silence sends no event
         int pollMs = 5000;            ///< while a request is shown, in case an event was missed
         int endedMs = 12000;          ///< how long the closing sentence stays
         int requestTimeoutMs = 10000;
@@ -71,7 +71,6 @@ public:
     QString deviceName() const { return m_req.name; }
     QString platformLabel() const;
     QString address() const { return m_req.address; }
-    QString verifyCode() const { return m_req.code; }
     bool scanned() const { return m_req.scanned; }
     bool hasQr() const { return m_qr.ok; }
     /// A device without a camera: the person types a PIN on it instead. `pin` is empty once it has been typed.
@@ -93,6 +92,8 @@ public:
     /// Only after the scan, and only for the request that is on screen.
     Q_INVOKABLE void approve();
     Q_INVOKABLE void deny();
+    /// Esc: the dialog goes away. The controller stays quiet for a minute, not the ten minutes of Deny.
+    Q_INVOKABLE void close();
     /// Close the closing sentence.
     Q_INVOKABLE void dismiss();
 
@@ -103,7 +104,7 @@ Q_SIGNALS:
 private:
     struct Request
     {
-        QString id, name, address, code, reason, pin;
+        QString id, name, address, reason, pin;
         qint64 expiresMs = 0;
         bool pinRequest = false, scanned = false, sessions = false, tasks = false;
     };
@@ -115,7 +116,7 @@ private:
     void answered(int status, QByteArray body);
     void show(const QJsonObject &o);
     void takeQr(const QJsonValue &text);
-    void decide(bool approve);
+    void decide(bool approve, bool closed = false);
     void post(const QString &id, const QJsonObject &answer, bool csrfReplay);
     void decided(bool approve, int status, const QByteArray &body);
     void end(const QString &title, const QString &text);
@@ -130,6 +131,7 @@ private:
     QByteArray m_streamBuf;
     QString m_streamKey;          ///< controller and session the stream was opened with
     QString m_csrf;               ///< a CSRF token handed back by the controller, newer than the file's
+    bool m_approved = false; ///< the sentence on screen is "Device approved": it stays its time
     QTimer m_reconnect, m_poll, m_expiry, m_dismiss;
     int m_backoff;
     quint64 m_generation = 0;     ///< bumped on lock: answers asked before it are dropped

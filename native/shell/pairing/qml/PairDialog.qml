@@ -25,7 +25,7 @@ Rectangle {
     Accessible.name: ended ? pairing.endedTitle : qsTr("Pair a new device")
     focus: true
     // Closing is the same answer as Deny.
-    Keys.onEscapePressed: ended ? pairing.dismiss() : pairing.deny()
+    Keys.onEscapePressed: ended ? pairing.dismiss() : pairing.close()
 
     function say(text) { if (text.length > 0) card.Accessible.announce(text) }
     onScannedChanged: if (scanned) say(pinRequest ? qsTr("PIN entered. Approve is now available.")
@@ -190,7 +190,7 @@ Rectangle {
                     wrapMode: Text.WordWrap
                     text: card.pinRequest && card.scanned ? qsTr("If you typed it, click Approve.")
                         : card.showPin ? qsTr("Type this PIN on %1").arg(card.pairing.deviceName)
-                        : card.scanned ? qsTr("Check the code, then click Approve.")
+                        : card.scanned ? qsTr("Click Approve to pair it.")
                         : card.pairing.hasQr ? qsTr("Scan with the device, then click Approve.")
                         : card.pinRequest ? qsTr("Approve needs the PIN first.")
                         : qsTr("Approve needs a scan first.")
@@ -244,23 +244,6 @@ Rectangle {
                             Accessible.name: qsTr("Address: %1").arg(text)
                         }
                     }
-                }
-                // Not beside a PIN: two six-digit numbers would invite typing the wrong one.
-                Column {
-                    visible: !card.pinRequest
-                    width: parent.width
-                    spacing: 4
-                    Label { text: qsTr("Code") }
-                    Value {
-                        objectName: "pairCode"
-                        text: card.pairing.verifyCode
-                        font.pixelSize: 32
-                        font.weight: Font.DemiBold
-                        font.features: { "tnum": 1 }
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("Code %1").arg(text.split("").join(" "))
-                    }
-                    Label { width: parent.width; text: qsTr("The device shows the same code.") }
                 }
             }
         }

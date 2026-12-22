@@ -23,6 +23,6 @@
 ## Pairing a small device
 
 On the native desktop, when a small device asks to pair, a "Pair a new device" window appears by itself with a QR code.
-Scan it with the device, check the 6-digit code, then click Approve (Deny or Esc refuses). Only a person approves: agents
+Scan it with the device, then click Approve (Deny refuses; Esc closes for a minute). Only a person approves: agents
 cannot press Approve.
 
