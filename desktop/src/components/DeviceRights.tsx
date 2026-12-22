@@ -1,0 +1,133 @@
+/**
+ * What one paired device may do, with a switch for each right. Only the
+ * signed-in owner of the device can read or change them.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
+
+const LABELS: Record<string, string> = {
+  "agents:read": "See your agents",
+  "decisions:answer": "Answer questions",
+  "sessions:read": "See your coding sessions",
+  "tasks:read": "See your tasks",
+};
+
+interface Right {
+  right: string;
+  on: boolean;
+}
+
+export function DeviceRights({ deviceId }: { deviceId: string }) {
+  const [rights, setRights] = useState<Right[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const url = `/api/devices/${encodeURIComponent(deviceId)}/rights`;
+
+  const read = useCallback(
+    async (init?: RequestInit) => {
+      const res = await fetch(url, init);
+      if (!res.ok) throw new Error(String(res.status));
+      return ((await res.json()) as { rights: Right[] }).rights;
+    },
+    [url],
+  );
+
+  useEffect(() => {
+    let current = true;
+    setRights(null);
+    setError(null);
+    read().then(
+      (r) => current && setRights(r),
+      () => current && setError("Could not load what this device may do."),
+    );
+    return () => {
+      current = false;
+    };
+  }, [read]);
+
+  async function change(right: string, enabled: boolean) {
+    setBusy(right);
+    setError(null);
+    try {
+      setRights(
+        await read({
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ right, enabled }),
+        }),
+      );
+    } catch {
+      setError("Could not save the change. Nothing was altered on screen.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Card className="p-4">
+      <CardContent className="p-0 space-y-2">
+        <h3 className="text-xs font-semibold text-shell-text">What it may do</h3>
+      {error && (
+        <p role="alert" className="text-xs text-red-300">
+          {error}
+        </p>
+      )}
+      {rights === null && !error && (
+        <p className="text-xs text-shell-text-tertiary">Loading…</p>
+      )}
+      <ul className="space-y-1">
+        {(rights ?? []).map(({ right, on }) => (
+          <li key={right} className="flex items-center justify-between gap-3 min-h-9">
+            <span className="text-xs text-shell-text">{LABELS[right] ?? right}</span>
+            <Switch
+              checked={on}
+              disabled={busy !== null}
+              onCheckedChange={(value: boolean) => change(right, value)}
+              aria-label={LABELS[right] ?? right}
+            />
+          </li>
+        ))}
+      </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Rights a person may add while approving a pairing request. */
+const ASKABLE = ["sessions:read", "tasks:read"];
+
+export function PairingRights({
+  chosen,
+  onChange,
+  disabled,
+}: {
+  chosen: string[];
+  onChange: (rights: string[]) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <fieldset className="space-y-1" disabled={disabled}>
+      <legend className="text-xs font-semibold text-shell-text">What this device may do</legend>
+      <p className="text-xs text-shell-text-secondary">
+        If you approve, it can see your agents and answer questions. The rest is off unless you
+        switch it on here.
+      </p>
+      <ul className="space-y-1">
+        {ASKABLE.map((right) => (
+          <li key={right} className="flex items-center justify-between gap-3 min-h-9">
+            <span className="text-xs text-shell-text">{LABELS[right]}</span>
+            <Switch
+              checked={chosen.includes(right)}
+              disabled={disabled}
+              onCheckedChange={(on: boolean) =>
+                onChange(on ? [...chosen, right] : chosen.filter((r) => r !== right))
+              }
+              aria-label={LABELS[right]}
+            />
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+  );
+}
