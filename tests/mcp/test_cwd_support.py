@@ -21,7 +21,10 @@ async def store(tmp_path: Path):
 @pytest_asyncio.fixture
 async def supervisor(store):
     sup = MCPSupervisor(store=store, catalog=None, notif_store=None)
-    yield sup
+    try:
+        yield sup
+    finally:
+        await sup.stop_all()  # a failed test must not leave its child running
 
 
 @pytest.mark.asyncio
