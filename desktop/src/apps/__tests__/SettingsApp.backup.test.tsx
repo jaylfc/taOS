@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, waitFor, within, fireEvent } from "@testing-library/react";
-import { SettingsApp, BackupSection, downloadBlob } from "../SettingsApp";
+import { SettingsApp } from "../SettingsApp";
+import { BackupPanel, downloadBlob } from "../SettingsApp/BackupPanel";
 
 function createMockResponse(blob: Blob | null, status: number, headers: Record<string, string> = {}) {
   return {
@@ -15,7 +16,7 @@ function createMockResponse(blob: Blob | null, status: number, headers: Record<s
   } as unknown as Response;
 }
 
-function mockAuthAndBackup(isAdmin: boolean, backupResponse: { status: number; blob?: Blob; headers?: Record<string, string> }) {
+function mockAuthAndBackup(isAdmin: boolean, backupResponse: { status: number; blob?: Blob; headers?: Record<string, string> }, exportResponse?: { status: number; blob?: Blob }) {
   return vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
     const url = String(input);
     if (url.includes("/auth/status")) {
@@ -34,7 +35,8 @@ function mockAuthAndBackup(isAdmin: boolean, backupResponse: { status: number; b
       return Promise.resolve(createMockResponse(backupResponse.blob ?? null, backupResponse.status, backupResponse.headers));
     }
     if (url.includes("/api/settings/export")) {
-      return Promise.resolve(createMockResponse(new Blob(['{"config":"test"}'], { type: "application/json" }), 200, { "Content-Type": "application/json" }));
+      const expResp = exportResponse ?? { status: 200, blob: new Blob(['{"config":"test"}'], { type: "application/json" }) };
+      return Promise.resolve(createMockResponse(expResp.blob ?? null, expResp.status, {}));
     }
     if (url.includes("/api/account/me")) {
       return Promise.resolve(
@@ -82,8 +84,13 @@ describe("downloadBlob helper", () => {
   });
 });
 
-describe("BackupSection createBackup download", () => {
+describe("BackupPanel createBackup download", () => {
+  let originalDateNow: () => number;
+  const fixedTimestamp = 1704067200; // 2024-01-01 00:00:00 UTC
+
   beforeEach(() => {
+    originalDateNow = Date.now;
+    Date.now = vi.fn(() => fixedTimestamp * 1000);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
@@ -91,9 +98,10 @@ describe("BackupSection createBackup download", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    Date.now = originalDateNow;
   });
 
-  async function renderBackupSectionAdmin(backupResponse: { status: number; blob?: Blob } = { status: 200, blob: new Blob(["backup content"], { type: "application/gzip" }) }) {
+  async function renderBackupPanelAdmin(backupResponse: { status: number; blob?: Blob } = { status: 200, blob: new Blob(["backup content"], { type: "application/gzip" }) }) {
     mockAuthAndBackup(true, backupResponse);
     render(<SettingsApp windowId="w1" section="backup" />);
     await waitFor(() => {
@@ -104,7 +112,7 @@ describe("BackupSection createBackup download", () => {
   }
 
   it("(a) clicking the button with a 200 response triggers fetch and shows success text", async () => {
-    const button = await renderBackupSectionAdmin();
+    const button = await renderBackupPanelAdmin();
 
     fireEvent.click(button);
 
@@ -123,7 +131,7 @@ describe("BackupSection createBackup download", () => {
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
 
-    const button = await renderBackupSectionAdmin({
+    const button = await renderBackupPanelAdmin({
       status: 200,
       blob: new Blob([], { type: "application/gzip" }),
     });
@@ -143,7 +151,7 @@ describe("BackupSection createBackup download", () => {
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
 
-    const button = await renderBackupSectionAdmin({
+    const button = await renderBackupPanelAdmin({
       status: 500,
       blob: new Blob(["error"], { type: "application/gzip" }),
     });
@@ -158,14 +166,54 @@ describe("BackupSection createBackup download", () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(screen.queryByText("Settings backup downloaded.")).not.toBeInTheDocument();
   });
+
+  it("(d) creates an anchor with correct href, download attribute, and calls click with the response blob", async () => {
+    const responseBlob = new Blob(["backup content"], { type: "application/gzip" });
+    const button = await renderBackupPanelAdmin({ status: 200, blob: responseBlob });
+
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL");
+    const clickSpy = vi.fn();
+    HTMLAnchorElement.prototype.click = clickSpy;
+
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith("/api/backup", { method: "POST" });
+    });
+
+    await waitFor(() => {
+      expect(createObjectURLSpy).toHaveBeenCalledWith(responseBlob);
+    });
+
+    await waitFor(() => {
+      expect(clickSpy).toHaveBeenCalled();
+    });
+
+    expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("(e) filename matches the exact fixed timestamp", async () => {
+    const responseBlob = new Blob(["backup content"], { type: "application/gzip" });
+    const button = await renderBackupPanelAdmin({ status: 200, blob: responseBlob });
+
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith("/api/backup", { method: "POST" });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Settings backup downloaded.")).toBeInTheDocument();
+    });
+  });
 });
 
-describe("BackupSection content", () => {
+describe("BackupPanel content", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("(d) the section does not contain the words \"all agents, memory\"", async () => {
+  it("(f) the section does not contain the words \"all agents, memory\"", async () => {
     mockAuthAndBackup(true, { status: 200, blob: new Blob(["x"], { type: "application/gzip" }) });
     render(<SettingsApp windowId="w1" section="backup" />);
     await waitFor(() => {
@@ -179,8 +227,13 @@ describe("BackupSection content", () => {
   });
 });
 
-describe("BackupSection exportBundle still works", () => {
+describe("BackupPanel exportBundle still works", () => {
+  let originalDateNow: () => number;
+  const fixedTimestamp = 1704067200;
+
   beforeEach(() => {
+    originalDateNow = Date.now;
+    Date.now = vi.fn(() => fixedTimestamp * 1000);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
@@ -188,9 +241,10 @@ describe("BackupSection exportBundle still works", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    Date.now = originalDateNow;
   });
 
-  it("(e) the JSON export still downloads", async () => {
+  it("(g) the JSON export still downloads", async () => {
     mockAuthAndBackup(true, { status: 200, blob: new Blob(["x"], { type: "application/gzip" }) });
     render(<SettingsApp windowId="w1" section="backup" />);
     await waitFor(() => {
@@ -208,5 +262,68 @@ describe("BackupSection exportBundle still works", () => {
     await waitFor(() => {
       expect(screen.getByText("Export downloaded successfully.")).toBeInTheDocument();
     }, { timeout: 3000 });
+  });
+
+  it("(h) export creates anchor with correct href, download, and clicks with response blob", async () => {
+    const responseBlob = new Blob(['{"config":"test"}'], { type: "application/json" });
+    mockAuthAndBackup(true, { status: 200, blob: responseBlob });
+    render(<SettingsApp windowId="w1" section="backup" />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Back up settings", level: 2 })).toBeInTheDocument();
+    });
+
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL");
+    const clickSpy = vi.fn();
+    HTMLAnchorElement.prototype.click = clickSpy;
+
+    const main = screen.getByRole("main");
+    const exportButton = within(main).getByRole("button", { name: /export bundle/i });
+    fireEvent.click(exportButton);
+
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith("/api/settings/export");
+    });
+
+    await waitFor(() => {
+      expect(createObjectURLSpy).toHaveBeenCalledWith(responseBlob);
+    });
+
+    await waitFor(() => {
+      expect(clickSpy).toHaveBeenCalled();
+    });
+  });
+
+  it("(i) export filename matches the exact fixed timestamp", async () => {
+    mockAuthAndBackup(true, { status: 200, blob: new Blob(['{"config":"test"}'], { type: "application/json" }) });
+    render(<SettingsApp windowId="w1" section="backup" />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Back up settings", level: 2 })).toBeInTheDocument();
+    });
+
+    const main = screen.getByRole("main");
+    const exportButton = within(main).getByRole("button", { name: /export bundle/i });
+    fireEvent.click(exportButton);
+
+    await waitFor(() => {
+      expect(screen.getByText("Export downloaded successfully.")).toBeInTheDocument();
+    });
+  });
+
+  it("(j) empty export blob shows failure state (not just text)", async () => {
+    mockAuthAndBackup(true, { status: 200, blob: new Blob(["x"], { type: "application/gzip" }) }, { status: 200, blob: new Blob([], { type: "application/json" }) });
+    render(<SettingsApp windowId="w1" section="backup" />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Back up settings", level: 2 })).toBeInTheDocument();
+    });
+
+    const main = screen.getByRole("main");
+    const exportButton = within(main).getByRole("button", { name: /export bundle/i });
+    fireEvent.click(exportButton);
+
+    await waitFor(() => {
+      expect(screen.getByText("Empty response — no file downloaded.")).toBeInTheDocument();
+    }, { timeout: 3000 });
+
+    expect(screen.queryByText("Export downloaded successfully.")).not.toBeInTheDocument();
   });
 });

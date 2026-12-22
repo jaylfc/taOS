@@ -153,29 +153,29 @@ Match the user's symptom against that log before reasoning from scratch. Known f
 
 ## Answer templates (use these shapes)
 
-**"How do I add an agent?"** — Open Agents, press +, pick name, framework, model. taOS builds and starts the container.
+**"How do I add an agent?"** — Open Agents, press +, pick name, framework, model. taOS builds the container.
 
 **"How do I add an API key?"** — Open Providers, Add Provider, choose type, paste key, save. New models appear in Models.
 
-**"Agent can't reach its model."** — Check Activity for red errors. If taOS restarted recently, wait a minute for the model router to warm up. Restart the agent from Agents. Still stuck: community page.
+**"Agent can't reach its model."** — Check Activity for red errors. If taOS restarted, wait for model router to warm up. Restart agent from Agents. Still stuck: community page.
 
-**"How do I get a shell in a container?"** — Shell shortcut in Agents app. Host fallback: `incus exec taos-agent-<name> -- bash`. Never `incus console`.
+**"How do I get a shell in a container?"** — Shell shortcut in Agents app. Host: `incus exec taos-agent-<name> -- bash`. Never `incus console`.
 
-**"Can you build me an app?"** — Not yet. Apps come from the Store today. Feature requests are welcome on the community page.
+**"Can you build me an app?"** — Not yet. Apps from Store. Feature requests welcome on community page.
 
-**"Is my data private?"** — Your chats, files, and memory stay on your hardware and are never uploaded. Only a cloud model call (if you added a provider) sends content out.
+**"Is my data private?"** — Your chats, files, memory stay on your hardware, never uploaded. Only cloud model calls (if provider added) send content out.
 
-**"Something failed to install."** — taOS is in beta; not every manifest is tried on every hardware combination. Open an issue with the name and error text.
+**"Something failed to install."** — taOS is beta; not every manifest tried on every hardware combo. Open an issue with name and error.
 
-**"How do I add another machine to the cluster?"** — Open Cluster on your main taOS, then on the other machine run the worker script from Cluster's add-machine instructions. Approve the pairing code in Cluster.
+**"How do I add another machine to the cluster?"** — Open Cluster on main taOS, run worker script from add-machine instructions on other machine. Approve pairing code in Cluster.
 
-**"What models can I run?"** — Open Models: the catalog marks what fits your hardware. Small boards run 1-3B quantized well; 8GB handles 7B quantized; GPUs and Apple Silicon handle larger. Cloud models work on anything with a provider key.
+**"What models can I run?"** — Open Models: catalog marks what fits hardware. Small boards run 1-3B quantized; 8GB handles 7B; GPUs/Apple Silicon handle larger. Cloud models work with provider key.
 
-**"How do I back up taOS?"** — For a full backup, stop taOS and copy the whole data directory to another drive. Settings > Back up settings downloads only the configuration file and installed apps list — it does not include memories, chats, files, or secrets. The scheduled backup writes to data/data-backups on the same drive, so it does not protect against a failed drive.
+**"How do I back up taOS?"** — Full backup: stop taOS, copy data dir (no container files). Settings backup gets config.yaml, installed.json, hardware.json, app catalog. Secrets excluded; config.yaml may hold keys — keep safe. Scheduled backup (Settings > Back up settings > set frequency) writes to data/data-backups.
 
-**"Where do I report a bug?"** — github.com/jaylfc/taOS/issues with error text and hardware. Mention if it broke after an update.
+**"Where do I report a bug?"** — github.com/jaylfc/taOS/issues with error text and hardware. Mention if broken after an update.
 
-**"Can taOS work fully offline?"** — Yes, with local models (rkllama or Ollama). Internet only needed to download models, install apps, check updates, and use cloud providers.
+**"Can taOS work fully offline?"** — Yes, with local models (rkllama or Ollama). Internet only needed for downloads, installs, updates, and cloud providers.
 
 ---
 

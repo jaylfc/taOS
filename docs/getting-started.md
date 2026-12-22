@@ -419,11 +419,11 @@ taOS stores your configuration, agent data, secrets, and memories in `~/tinyagen
 
 ### Backup via Settings
 
-Go to **Settings** and scroll to the **Back up settings** section. Click **Back up settings**. The platform downloads a backup archive containing your configuration file and the list of installed apps. Store this file somewhere safe — on your laptop, a USB drive, or cloud storage.
+Go to **Settings** and scroll to the **Back up settings** section. Click **Back up settings**. The platform downloads a backup archive containing your configuration file, the list of installed apps, the hardware profile, and the app catalog. Store this file somewhere safe — on your laptop, a USB drive, or cloud storage. Saved secrets (the secrets store) are left out, but the configuration file can contain private keys, so keep the download somewhere safe.
 
 **What's included:** Configuration file (`config.yaml`), installed apps list (`installed.json`), hardware profile (`hardware.json`), and the app catalog.
 
-**What's not included:** Memories, chats, files, saved secrets, downloaded model files, and LXC container filesystems (agents will need to be re-deployed from your saved config after a restore).
+**What's not included:** Memories, chats, files, saved secrets, downloaded model files, and LXC container filesystems (agents will need to be re-deployed from your saved config after a restore). Files inside agent containers live in the container storage pool, outside the data folder, so they are not included in any backup created through Settings.
 
 ### Restore
 
@@ -431,7 +431,7 @@ On a fresh taOS install, go to **Settings > Back up settings > Restore**, upload
 
 ### Manual Backup (full backup)
 
-If you want a complete backup of everything — including memories, chats, files, secrets, and container data — you must stop taOS first and copy the entire data directory:
+If you want a complete backup of everything — including memories, chats, files, secrets, and container data — you must stop taOS first and copy the entire data directory. Note that files inside agent containers live in the container storage pool, outside the data folder, so they are not included in this copy either; you would need to use `incus export` or similar for container filesystems.
 
 ```bash
 # Stop taOS first
@@ -444,7 +444,7 @@ cp -r ~/tinyagentos/data /your/backup/location/tinyagentos-data-$(date +%Y%m%d)
 sudo systemctl start tinyagentos
 ```
 
-This manual copy is the only way to get a full backup today. The scheduled automatic backup (Settings > Back up settings > Schedule) writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive.
+This manual copy is the only way to get a full backup today. The scheduled automatic backup (configured in **Settings > Back up settings > set frequency**) writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive.
 
 ### Data directory precedence
 
