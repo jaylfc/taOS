@@ -20,3 +20,16 @@ package = "pillow"
 id = "CVE-2026-137940"
 check_upgrade = false
 expires = "2027-01-22"
+
+# CVE-2026-145808 (GHSA-p9cj-vqc4-6qf6), transformers < 5.25.0: the
+# `transformers serve` web server lets a caller load any model.
+# taOS never starts that server. taOSmd uses only AutoTokenizer, for its
+# cross-encoder. The fixed release needs the next major huggingface-hub and
+# brings six new packages, so it is a separate change with its own testing.
+# check_upgrade = false because the upgrade does resolve; it is held back.
+# Review this entry on 2027-01-22. The script does not enforce the date.
+[[ignore]]
+package = "transformers"
+id = "CVE-2026-145808"
+check_upgrade = false
+expires = "2027-01-22"
