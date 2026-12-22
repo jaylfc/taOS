@@ -226,3 +226,14 @@ async def test_member_responses_carry_no_file_locations(w):
     assert status["downloaded"] is True and status["download_path"] == ""
     async with _as(w, "admin") as c:
         assert base in (await c.get(f"/api/library/items/{item}")).text
+
+
+@pytest.mark.asyncio
+async def test_device_upload_belongs_to_the_device_owner(w):
+    device = await w["app"].state.device_store.register(
+        user_id=w["alice"], platform="ios", display_name="phone")
+    async with _bearer(w["app"], device["scoped_token"]) as c:
+        resp = await c.post("/api/library/ingest", data={"url": "https://example.test/a"})
+    assert resp.status_code == 202, resp.text
+    assert await _titles(w, "alice") == ["https://example.test/a"]
+    assert await _titles(w, "bob") == []
