@@ -4,7 +4,6 @@ import {
   Network, RefreshCw, ExternalLink, Copy, Check, Trash2, Wand2,
   Cpu, MemoryStick, HardDrive, CircuitBoard, Zap, Server, Monitor,
   X, Plus, Shield, ShieldOff, LogOut, Bluetooth, Loader2,
-  SignalHigh, SignalMedium, SignalLow, SignalZero,
 } from "lucide-react";
 import { Button, Card, CardContent, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -21,13 +20,13 @@ import {
   workerShortIp,
   formatRelativeSeconds,
   normalizeBackendName,
-  bleSignalLevel,
   STATUS_PILL_CLASS,
   STATUS_LABEL,
 } from "@/lib/cluster";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { copyText } from "@/lib/clipboard";
 import { WorkerBenchmarksSection } from "./ClusterApp.benchmarks";
+import { BleSignalIcon, DeviceBadge } from "./ClusterApp.badges";
 
 type SortKey = "name" | "status" | "last_seen";
 type Tab = "nodes" | "map" | "resources" | "devices";
@@ -48,28 +47,6 @@ function StatusPill({ status }: { status: WorkerStatus }) {
       {STATUS_LABEL[status]}
     </span>
   );
-}
-
-/** Small badge marking a node that was paired over Bluetooth and never runs jobs. */
-function DeviceBadge() {
-  return (
-    <span
-      className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-shell-text-tertiary font-semibold"
-      aria-label="Device"
-      title="Paired device -- does not run jobs"
-    >
-      Device
-    </span>
-  );
-}
-
-function BleSignalIcon({ rssi }: { rssi?: number }) {
-  const level = bleSignalLevel(rssi);
-  const label = `Signal: ${level}`;
-  if (level === "strong") return <SignalHigh size={12} className="text-emerald-300" aria-label={label} />;
-  if (level === "medium") return <SignalMedium size={12} className="text-amber-300" aria-label={label} />;
-  if (level === "weak") return <SignalLow size={12} className="text-red-300" aria-label={label} />;
-  return <SignalZero size={12} className="text-shell-text-tertiary" aria-label={label} />;
 }
 
 function WorkerListCard({

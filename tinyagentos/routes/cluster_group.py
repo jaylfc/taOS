@@ -32,10 +32,12 @@ def include_cluster_routers(app: FastAPI, deps: list) -> None:
     wire_drain(app)
 
     from tinyagentos.routes.cluster import router as cluster_router
+    from tinyagentos.routes.cluster_incus import router as cluster_incus_router
     from tinyagentos.routes.drain import router as drain_router
     from tinyagentos.routes.lock_feed import router as lock_feed_router
 
     app.include_router(cluster_router, dependencies=deps)
+    app.include_router(cluster_incus_router, dependencies=deps)
     app.include_router(drain_router, dependencies=deps)
     app.include_router(lock_feed_router, dependencies=deps)
     # The worker link websocket takes no CSRF deps: its HMAC upgrade check and

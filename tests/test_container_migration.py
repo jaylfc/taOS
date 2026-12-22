@@ -5,7 +5,7 @@ All tests mock the incus CLI helper — no real incus calls are made.
 from __future__ import annotations
 
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 from tinyagentos.containers import migrate_container, remote_add, remote_generate_token, remote_list, remote_remove
 
@@ -31,14 +31,6 @@ class TestRemoteAdd:
             "--token", "abc123token", "--accept-certificate",
         ]
         assert result["success"] is True
-
-    @pytest.mark.asyncio
-    async def test_project_sets_remote_default_project(self):
-        with patch("tinyagentos.containers._run", new_callable=AsyncMock) as mock_run:
-            mock_run.side_effect = [(0, "{}"), (0, "")]
-            await remote_add("fw", "https://10.0.0.5:8443", token="tok", project="taos")
-        cmd = mock_run.call_args_list[1].args[0]
-        assert cmd[-2:] == ["--project", "taos"]
 
     @pytest.mark.asyncio
     async def test_accept_certificate_omitted_when_false(self):

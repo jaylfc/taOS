@@ -719,7 +719,6 @@ async def remote_add(
     *,
     token: str,
     accept_certificate: bool = True,
-    project: str | None = None,
 ) -> dict:
     """Register an incus remote host using a one-time TLS token (incus 6.x).
 
@@ -759,104 +758,8 @@ async def remote_add(
     cmd = ["incus", "remote", "add", name, url, "--token", token]
     if accept_certificate:
         cmd.append("--accept-certificate")
-    if project:
-        # A restricted trust key only sees its own project; make it the
-        # remote's default so every ``remote:`` call targets it.
-        cmd.extend(["--project", project])
     code, output = await _run(cmd)
     return {"success": code == 0, "output": output}
-
-
-# Project config for the project a restricted trust key is limited to. A
-# restricted key alone only scopes WHICH project; without ``restricted=true`` on
-# the project itself the key could still create privileged containers or mount
-# host paths, which is root on the host. Every key is explicit (no reliance on
-# incus defaults changing) and justified here.
-_PROJECT_ISOLATION = {
-    # Instance isolation: shared images/profiles/volumes so the deploy path can
-    # launch from the host's cached images with the default profile.
-    "features.images": "false",
-    "features.profiles": "false",
-    "features.storage.volumes": "false",
-    # Master switch: makes every restricted.* key below take effect.
-    "restricted": "true",
-    # No privileged containers (security.privileged=true is container root).
-    "restricted.containers.privilege": "unprivileged",
-    # Nesting lets a container run its own container runtime and widens the
-    # kernel attack surface; taOS agent containers do not need it.
-    "restricted.containers.nesting": "block",
-    # Blocks raw.lxc / raw.idmap / security.syscalls.* style low-level config,
-    # the usual escape hatches out of the sandbox.
-    "restricted.containers.lowlevel": "block",
-    # Blocks syscall interception (mknod, setxattr, sysinfo ...) handled by
-    # the host on the container's behalf.
-    "restricted.containers.interception": "block",
-    # Agents publish ports through proxy devices (forward on the host).
-    "restricted.devices.proxy": "allow",
-    # Agent containers use the GPU for local inference.
-    "restricted.devices.gpu": "allow",
-    # Raw host device nodes are a direct path to the hardware: blocked.
-    "restricted.devices.unix-char": "block",
-    "restricted.devices.unix-block": "block",
-    "restricted.devices.unix-hotplug": "block",
-    "restricted.devices.usb": "block",
-    "restricted.devices.pci": "block",
-    "restricted.devices.infiniband": "block",
-    # Only incus-managed networks (the bridge), never a bridged host NIC.
-    "restricted.devices.nic": "managed",
-}
-
-
-def project_config(disk_paths: list[str] | None = None) -> dict[str, str]:
-    """The full config the taOS project is created with / forced to.
-
-    ``restricted.devices.disk``: with no *disk_paths* it is ``managed``
-    (only the root disk and incus-managed volumes, NO host path mounts). Do
-    not use ``allow`` with an empty path list: incus then allows every host
-    path. With *disk_paths* (the taOS storage-area roots) it is ``allow``
-    limited to those path prefixes.
-    """
-    cfg = dict(_PROJECT_ISOLATION)
-    paths = [p.strip() for p in (disk_paths or []) if p and p.strip()]
-    if paths:
-        cfg["restricted.devices.disk"] = "allow"
-        cfg["restricted.devices.disk.paths"] = ",".join(paths)
-    else:
-        cfg["restricted.devices.disk"] = "managed"
-        cfg["restricted.devices.disk.paths"] = ""
-    return cfg
-
-
-async def ensure_project(name: str, *, disk_paths: list[str] | None = None) -> dict:
-    """Create the incus project *name* on the LOCAL incus, hardened.
-
-    Idempotent: ``incus project list --format=json`` is checked first;
-    ``incus project create`` (with the full ``project_config``) runs only when
-    *name* is absent. When it already exists the restriction keys are
-    re-applied with ``incus project set`` so a pre-existing, unrestricted
-    project of that name cannot be used to back a restricted key.
-
-    Returns ``{"success": bool, "output": str}``.
-    """
-    if not name or not name.strip():
-        return {"success": False, "output": "project name is empty"}
-    code, out = await _run(["incus", "project", "list", "--format=json"])
-    if code != 0:
-        return {"success": False, "output": out}
-    try:
-        existing = {p.get("name") for p in json.loads(out or "[]")}
-    except (ValueError, AttributeError) as exc:
-        return {"success": False, "output": f"unparseable project list: {exc}"}
-    cfg = project_config(disk_paths)
-    pairs = [f"{k}={v}" for k, v in cfg.items()]
-    if name in existing:
-        code, out = await _run(["incus", "project", "set", name, *pairs])
-    else:
-        cmd = ["incus", "project", "create", name]
-        for pair in pairs:
-            cmd.extend(["-c", pair])
-        code, out = await _run(cmd)
-    return {"success": code == 0, "output": out}
 
 
 async def remote_generate_token(

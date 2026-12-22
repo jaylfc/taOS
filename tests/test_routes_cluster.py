@@ -289,7 +289,7 @@ async def test_unregister_with_local_token_403(local_token_client, client, app):
     """Local token must be rejected for deregister — only admin session is allowed."""
     await app.state.cluster_pairing.init()
     # First pair a worker using the admin client
-    await pair_worker(client, app, "local-token-worker", "http://10.0.0.2:9000")
+    key = await pair_worker(client, app, "local-token-worker", "http://10.0.0.2:9000")
     # Now try to deregister with local token only (no admin session)
     resp = await local_token_client.delete(
         "/api/cluster/workers/local-token-worker",
@@ -545,31 +545,6 @@ async def test_incus_enroll_success(client, app):
 
 
 @pytest.mark.asyncio
-async def test_incus_enroll_passes_project_to_remote_add(client, app):
-    """A restricted worker key names its project; the remote defaults to it."""
-    import json as _json
-    key = await pair_worker(client, app, "pi-worker", "http://10.0.0.5:9000")
-    reg_body = _json.dumps({"name": "pi-worker", "url": "http://10.0.0.5:9000"}).encode()
-    await client.post(
-        "/api/cluster/workers", content=reg_body,
-        headers={**sign_worker_request(key, "pi-worker", "POST", "/api/cluster/workers", reg_body), "content-type": "application/json"},
-    )
-    body = _json.dumps({"incus_url": "https://10.0.0.5:8443", "token": "tok-xyz",
-                        "incus_project": "taos"}).encode()
-    path = "/api/cluster/workers/pi-worker/incus-enroll"
-    mock_remote_add = AsyncMock(return_value={"success": True, "output": ""})
-    with patch("tinyagentos.containers.remote_add", mock_remote_add):
-        resp = await client.post(path, content=body, headers={
-            **sign_worker_request(key, "pi-worker", "POST", path, body),
-            "content-type": "application/json"})
-    assert resp.status_code == 200
-    mock_remote_add.assert_awaited_once_with(
-        "pi-worker", "https://10.0.0.5:8443", token="tok-xyz", project="taos"
-    )
-    await app.state.cluster_pairing.close()
-
-
-@pytest.mark.asyncio
 async def test_incus_enroll_remote_add_failure(client, app):
     """remote_add returns failure -> endpoint returns 500 with error text."""
     import json as _json
@@ -809,6 +784,8 @@ async def test_update_all_workers_happy_path(client, app, monkeypatch):
     """Two online workers: both succeed via restart-disconnect, re-registration wait passes."""
     import asyncio as _asyncio
     await _register_workers(app, "w1", "w2")
+
+    from tinyagentos.routes.cluster import _do_single_worker_update as _original_do
 
     call_order: list[str] = []
 
@@ -1192,6 +1169,8 @@ async def test_generation_echo_and_layer2_protection(client, app):
     is rejected by the layer-2 guard.
     """
     import json as _json
+
+    from tinyagentos.cluster.worker_protocol import WorkerInfo
 
     # Initialise the worker registry store so persistence + generation
     # counter are available (taOS #640).
