@@ -38,6 +38,16 @@ class TstSignIn : public QObject
         return nullptr;
     }
 
+    static bool says(QQuickItem *root, const QString &part)
+    {
+        if (root->isVisible() && root->property("text").toString().contains(part))
+            return true;
+        for (QQuickItem *c : root->childItems())
+            if (says(c, part))
+                return true;
+        return false;
+    }
+
 private Q_SLOTS:
     void the_password_goes_with_the_attempt_and_both_go_with_the_session()
     {
@@ -66,9 +76,16 @@ private Q_SLOTS:
         QVERIFY(go);
         const auto click = [&] { QTest::mouseClick(window, Qt::LeftButton, {}, go->mapToScene(QPointF(go->width() / 2, go->height() / 2)).toPoint()); };
         QVERIFY(QTest::qWaitForWindowExposed(window));
-        // a password alone is not sent, so the button does not offer it
+        // one person on this taOS needs no name, and the form says so
+        QVERIFY(says(window->contentItem(), u"the password is enough"_s));
         pass->setProperty("text", FAKE_PASSWORD_TEXT);
-        QVERIFY(!go->isEnabled());
+        QTRY_VERIFY(go->isEnabled());
+        QTest::qWait(100);
+        click();
+        QCOMPARE(pass->property("text").toString(), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(session.state(), Taos::Session::SignedIn, 15000);
+        session.signOut();
+        QTest::qWait(400); // the sign-out is answered before the next sign-in
         // the button, refused: the password goes with the attempt, the name stays
         user->setProperty("text", u"alex"_s);
         pass->setProperty("text", u"not-the-password"_s);

@@ -130,6 +130,34 @@ private Q_SLOTS:
         QCOMPARE(text(pass()), QString());
     }
 
+    void the_form_says_the_password_can_be_enough()
+    {
+        QQuickItem *hint = findItem(m_window->contentItem(), [](QQuickItem *i) { return i->property("text").toString().contains(u"the password is enough"_s); });
+        QVERIFY(hint);
+        QVERIFY(hint->isVisible());
+    }
+
+    void a_password_alone_signs_in_data()
+    {
+        QTest::addColumn<bool>("button");
+        QTest::newRow("button") << true;
+        QTest::newRow("return") << false;
+    }
+    void a_password_alone_signs_in()
+    {
+        QFETCH(bool, button);
+        pass()->setProperty("text", m_password);
+        if (button) {
+            QQuickItem *go = findItem(m_window->contentItem(), [](QQuickItem *i) { return i->property("text").toString() == u"Sign in"_s && i->property("variant").isValid(); });
+            QVERIFY(go && go->isEnabled());
+            QTest::mouseClick(m_window, Qt::LeftButton, {}, go->mapToScene(QPointF(go->width() / 2, go->height() / 2)).toPoint());
+        } else {
+            enter();
+        }
+        QCOMPARE(text(pass()), QString());
+        QVERIFY(waitState(Taos::Session::SignedIn)); // the fake refuses any name but the right one, an empty one too
+    }
+
     void a_closed_popover_forgets_the_password()
     {
         QQmlComponent c(qmlEngine(m_window));
