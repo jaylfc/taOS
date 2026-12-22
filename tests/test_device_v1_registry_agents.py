@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import pytest
 import pytest_asyncio
@@ -221,3 +222,15 @@ async def test_an_event_when_an_agent_comes_online(vapp, monkeypatch):
         await stream.aclose()
     assert "event: agent.upsert" in second
     assert json.loads(second.split("data: ", 1)[1])["status"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_the_bus_names_a_sender_by_the_full_registry_id(vapp):
+    """What a real bus sends: "<slug>-<date>-<time>", the registry id."""
+    rec = await _agent(vapp, "@seat-lead", name="Seat Lead", seen=None)
+    full = rec["canonical_id"]
+    assert re.fullmatch(r"seat-lead-\d{8}-\d{6}", full), full
+    vapp.state.bus.append({"from": full, "ts": NOW - MIN})
+    assert [(a["name"], a["status"]) for a in await _state(vapp)] == [
+        ("seat-lead", "running")
+    ]
