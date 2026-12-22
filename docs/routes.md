@@ -494,3 +494,11 @@ planes, `12 + w*h*3` bytes. `ETag: "<avatar_hash>-<size>"`; a matching
 **Errors:** `400` `size_not_supported`; `401`/`403` as for state; `404`
 `avatar_not_found` (non-owned, unknown, no avatar, undecodable; never
 `403` or `500`).
+
+---
+
+## Device task list
+
+`GET /api/device/v1/tasks` (device bearer, `tasks:read`) and
+`PUT /api/devices/{device_id}/tasks-read` (signed-in owner). Shapes and rules:
+`docs/device-api-v1.md`, "Tasks (read only)".
