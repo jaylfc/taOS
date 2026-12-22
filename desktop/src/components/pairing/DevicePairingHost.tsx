@@ -1,3 +1,4 @@
+import { useNotificationStore } from "@/stores/notification-store";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { decidePairing, fetchActivePairing, type PairRequest } from "@/lib/device-pairing";
@@ -9,6 +10,10 @@ import { DevicePairingDialog, type PairOutcome } from "./DevicePairingDialog";
 const POLL_MS = 3000;
 /** A closed dialog silences that device for a minute; ask again just after. */
 const AFTER_CLOSE_MS = 61_000;
+/** The longest delay a browser timer takes. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+const NOTHING = { id: null as string | null, address: "", expires: Infinity, frozen: false, ended: false };
 
 /** Opens the pairing dialog by itself when a device asks to pair, on every
  *  signed-in desktop of the owner. One request at a time. */
@@ -18,35 +23,51 @@ export function DevicePairingHost() {
   const [outcome, setOutcome] = useState<PairOutcome | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rights, setRights] = useState<string[]>([]);
+  const hold = useDevicePairingStore((s) => s.hold);
+  const ended = useDevicePairingStore((s) => s.ended);
   // What the dialog holds now, readable by a fetch that finishes later.
-  const shown = useRef({ id: null as string | null, address: "", frozen: false, ended: false });
+  const shown = useRef({ ...NOTHING });
   const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Locked requests the person has read about: the controller keeps them open.
+  const seen = useRef(new Set<string>());
   const latest = useRef(0);
+
+  /** Time ran out: no event says so, each page sees it for itself. */
+  const runOut = useCallback(() => {
+    if (shown.current.frozen) return;
+    shown.current.frozen = shown.current.ended = true;
+    setOutcome("ended");
+    const { id } = shown.current;
+    if (id) useNotificationStore.getState().dropPairing(id);
+    void fetchActivePairing(); // has the controller retire its notification
+  }, []);
 
   const load = useCallback(async () => {
     const turn = ++latest.current;
-    const next = await fetchActivePairing();
+    let next = await fetchActivePairing();
+    if (next?.state === "locked" && seen.current.has(next.id)) next = null;
     const now = shown.current;
     // An older answer, an unknown one, or an answer being given or shown.
     if (turn !== latest.current || next === undefined || (now.frozen && !now.ended)) return;
-    // The device started again: show its new code, not "ended".
-    const again = !!next && next.id !== now.id && next.address === now.address;
-    if (now.id && next?.id !== now.id && !again) {
-      if (!now.ended) {
-        now.frozen = now.ended = true;
-        setOutcome("ended");
+    const changed = next?.id !== now.id;
+    // The "ran out" page stays until Done, unless the same device started again.
+    if (now.ended && !(changed && next && next.address === now.address)) return;
+    if (changed) {
+      if (now.id && !now.ended && next?.address !== now.address && Date.now() >= now.expires) {
+        runOut();
+        return;
       }
-      return;
-    }
-    if (again) {
-      now.frozen = now.ended = false;
+      // Answered somewhere else, or replaced: no result page here.
       setOutcome(null);
       setError(null);
+      setRights([]);
     }
-    now.id = next?.id ?? null;
-    now.address = next?.address ?? "";
+    shown.current = next
+      ? { ...NOTHING, id: next.id, address: next.address, expires: Date.parse(next.expires_at) }
+      : { ...NOTHING };
     setRequest(next);
-  }, []);
+  }, [runOut]);
 
   useEffect(() => {
     void load();
@@ -55,6 +76,29 @@ export function DevicePairingHost() {
   useEffect(() => () => clearTimeout(later.current), []);
 
   const open = request !== null && outcome === null;
+  const expiresAt = request?.expires_at;
+  useEffect(() => {
+    if (!open || !expiresAt) return;
+    const left = Math.max(0, Date.parse(expiresAt) - Date.now());
+    const timer = setTimeout(runOut, Math.min(left, MAX_TIMER_MS));
+    return () => clearTimeout(timer);
+  }, [open, expiresAt, runOut]);
+
+  // A tab that slept, or a phone that was locked, may have missed the events.
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [load]);
+
+  const heldId = request?.id ?? null;
+  useEffect(() => hold(heldId), [heldId, hold]);
+  useEffect(() => {
+    if (heldId && outcome) ended(heldId);
+  }, [heldId, outcome, ended]);
+
   useEffect(() => {
     if (!open) return;
     const timer = setInterval(() => void load(), POLL_MS);
@@ -62,13 +106,22 @@ export function DevicePairingHost() {
   }, [open, load]);
 
   const decide = useCallback(async (approve: boolean, closed = false) => {
-    if (!shown.current.id || shown.current.frozen) return;
+    const { id } = shown.current;
+    if (!id || shown.current.frozen) return;
     shown.current.frozen = true;
     setBusy(true);
     setError(null);
-    const failed = await decidePairing(shown.current.id, approve, closed);
+    const failed = await decidePairing(id, approve, closed, approve ? rights : []);
     setBusy(false);
     if (failed) {
+      // Answered somewhere else a moment earlier: nothing to tell.
+      const next = await fetchActivePairing();
+      if (next !== undefined && next?.id !== id) {
+        shown.current = { ...NOTHING };
+        setRequest(null);
+        void load();
+        return;
+      }
       shown.current.frozen = false;
       setError(failed);
       void load();
@@ -76,10 +129,11 @@ export function DevicePairingHost() {
     }
     setOutcome(approve ? "added" : closed ? "closed" : "refused");
     if (closed) later.current = setTimeout(() => void load(), AFTER_CLOSE_MS);
-  }, [load]);
+  }, [load, rights]);
 
   const done = useCallback(() => {
-    shown.current = { id: null, address: "", frozen: false, ended: false };
+    if (shown.current.id) seen.current.add(shown.current.id);
+    shown.current = { ...NOTHING };
     setRequest(null);
     setOutcome(null);
     setError(null);
@@ -93,6 +147,8 @@ export function DevicePairingHost() {
       outcome={outcome}
       busy={busy}
       error={error}
+      rights={rights}
+      onRights={setRights}
       onApprove={() => void decide(true)}
       onDeny={() => void decide(false)}
       onClose={() => void decide(false, true)}

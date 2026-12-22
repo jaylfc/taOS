@@ -17,10 +17,17 @@ from pydantic import BaseModel
 from tinyagentos.auth_context import CurrentUser
 from tinyagentos.device_link_policy import require_owner_session
 from tinyagentos.device_pair_requests_store import _live_status
-from tinyagentos.device_pairing_qr import code_for, end_if_certificate_changed
+from tinyagentos.device_pairing_qr import (
+    SCAN_MAX_FAILURES,
+    code_for,
+    end_if_certificate_changed,
+    retire_notifications,
+    secure_port,
+)
 from tinyagentos.middleware.csrf import verify_csrf
 from tinyagentos.routes.decisions import AnswerIn, _bind_request, answer_decision
 from tinyagentos.routes.device_pair_requests import _admin_user_id
+from tinyagentos.routes.device_rights import PAIRING_EXTRAS
 
 router = APIRouter()
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -43,13 +50,15 @@ async def active_pair_request(request: Request):
     """The oldest request waiting for this owner, one at a time, or null."""
     owner = await _require_owner(request)
     store = request.app.state.device_pair_requests
+    await retire_notifications(request.app.state, owner)  # no event says "ran out"
     record = await store.dialog_candidate(owner)
     while record and await end_if_certificate_changed(request.app.state, record):
         record = await store.dialog_candidate(owner)
     if record is None:
         return JSONResponse({"request": None}, headers=_NO_STORE)
     scanned = bool(record["scanned_ts"])
-    code, reason = (None, None) if scanned else code_for(request, record)
+    locked = not scanned and record["scan_failures"] >= SCAN_MAX_FAILURES
+    code, reason = (None, None) if scanned or locked else code_for(request, record)
     pin = record["pair_method"] == "pin"
     return JSONResponse({"request": {
         "id": record["id"],
@@ -57,12 +66,14 @@ async def active_pair_request(request: Request):
         "platform": record["platform"],
         "address": record["requester_ip"],
         "verify_code": record["verify_code"],
-        "state": "scanned" if scanned else "waiting",
+        "state": "scanned" if scanned else "locked" if locked else "waiting",
         "expires_at": record["expires_at_ts"],
         "pair_method": record["pair_method"],
         "qr_text": None if pin else code,
         "pin": code if pin else None,
         "qr_unavailable_reason": reason,
+        "secure_port": None if scanned or locked else secure_port(request),
+        "ask_rights": sorted(PAIRING_EXTRAS),
     }}, headers=_NO_STORE)
 
 
@@ -80,6 +91,7 @@ async def decide_pair_request(request: Request, pair_request_id: str, body: Pair
         request.app.state, record
     ):
         return JSONResponse({"error": "this request has ended"}, status_code=409)
+    await store.how_refused(pair_request_id, body.closed and not body.approve)
     await _bind_request(request)
     answered = await answer_decision(
         record["decision_id"],
@@ -89,6 +101,4 @@ async def decide_pair_request(request: Request, pair_request_id: str, body: Pair
     )
     if isinstance(answered, JSONResponse):
         return answered
-    if body.closed and not body.approve:
-        await store.closed_only(pair_request_id)
     return {"status": (await store.get(pair_request_id))["status"]}

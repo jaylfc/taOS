@@ -7,13 +7,17 @@ export interface PairRequest {
   platform: string;
   address: string;
   verify_code: string;
-  state: "waiting" | "scanned";
+  state: "waiting" | "scanned" | "locked";
   expires_at: string;
   pair_method: "qr" | "pin";
   qr_text: string | null;
   pin: string | null;
   /** Why the QR code or PIN is not shown. */
   qr_unavailable_reason: string | null;
+  /** The controller's https port, when the code is withheld on this page. */
+  secure_port?: number | null;
+  /** Rights the owner may switch on with the approval. */
+  ask_rights?: string[];
 }
 
 const BASE = "/api/devices/pair-requests";
@@ -39,6 +43,7 @@ export async function decidePairing(
   id: string,
   approve: boolean,
   closed = false,
+  deviceRights: string[] = [],
 ): Promise<string | null> {
   try {
     const res = await fetch(
@@ -47,7 +52,11 @@ export async function decidePairing(
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(closed ? { approve, closed } : { approve }),
+        body: JSON.stringify({
+          approve,
+          ...(closed ? { closed } : {}),
+          ...(deviceRights.length ? { device_rights: deviceRights } : {}),
+        }),
       }),
     );
     if (!res.ok) {

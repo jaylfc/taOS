@@ -16,12 +16,14 @@ const request = (over: Record<string, unknown> = {}) => ({
   pair_method: "qr",
   qr_text: QR,
   pin: null,
+  ask_rights: ["sessions:read", "tasks:read"],
+  secure_port: null,
   qr_unavailable_reason: null,
   ...over,
 });
 
 let active: unknown;
-let decisions: { url: string; approve: boolean; closed?: boolean }[];
+let decisions: { url: string; approve: boolean; closed?: boolean; device_rights?: string[] }[];
 let failWith: string | null;
 
 beforeEach(() => {
@@ -30,8 +32,9 @@ beforeEach(() => {
   failWith = null;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
-      const { approve, closed } = JSON.parse(String(init.body));
-      decisions.push({ url, approve, ...(closed ? { closed } : {}) });
+      const body = JSON.parse(String(init.body));
+      const { approve } = body;
+      decisions.push({ url, ...body });
       if (failWith) return { ok: false, json: async () => ({ error: failWith }) };
       active = null;
       return { ok: true, json: async () => ({ status: approve ? "accepted" : "denied" }) };
@@ -53,7 +56,9 @@ describe("DevicePairingHost", () => {
     event();
     const dialog = await screen.findByRole("dialog", { name: "Add this device?" });
     expect(dialog.textContent).toContain("It calls itself “Slate”");
-    expect(dialog.textContent).toContain("123456");
+    // the code the device made is not shown: the scan is the proof
+    expect(dialog.textContent).not.toContain("123456");
+    expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.getByRole("img", { name: /QR code/ })).toBeTruthy();
     expect(document.body.innerHTML).not.toContain("taos-pair");
     expect(document.activeElement).toBe(dialog);
@@ -122,27 +127,132 @@ describe("DevicePairingHost", () => {
   });
 
   it("shows the new code when the same device starts again", async () => {
-    active = request();
+    active = request({ expires_at: new Date(Date.now() + 250).toISOString() });
     render(<DevicePairingHost />);
     await screen.findByRole("dialog");
     active = null;
-    event();
-    await screen.findByRole("heading", { name: "This request has ended" });
+    await screen.findByRole("heading", { name: "This request has ended" }, { timeout: 2000 });
     active = request({ id: "r2", display_name: "Slate again" });
     event();
     await screen.findByText("“Slate again”");
     expect(screen.queryByRole("heading", { name: "This request has ended" })).toBeNull();
   });
 
-  it("says when the request ended and then shows the next", async () => {
+  it("offers the two rights after the scan, both off, and sends those switched on", async () => {
+    active = request({ state: "scanned", qr_text: null });
+    render(<DevicePairingHost />);
+    await screen.findByRole("dialog");
+    const sessions = screen.getByRole("switch", { name: "See your coding sessions" });
+    const tasks = screen.getByRole("switch", { name: "See your tasks" });
+    expect([sessions, tasks].map((s) => s.getAttribute("aria-checked"))).toEqual(["false", "false"]);
+    fireEvent.click(tasks);
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await screen.findByRole("heading", { name: "Device added" });
+    expect(decisions.map((d) => d.device_rights)).toEqual([["tasks:read"]]);
+  });
+
+  it("shows no switches when the controller does not offer them", async () => {
+    active = request({ state: "scanned", qr_text: null, ask_rights: undefined });
+    render(<DevicePairingHost />);
+    await screen.findByRole("dialog");
+    expect(screen.queryByRole("switch")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await screen.findByRole("heading", { name: "Device added" });
+    expect(decisions.map((d) => d.device_rights)).toEqual([undefined]);
+  });
+
+  it("offers the secure page when the controller has one", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { hostname: "taos.local", pathname: "/desktop/", search: "", assign });
+    active = request({ qr_text: null, qr_unavailable_reason: "Elsewhere.", secure_port: 6974 });
+    render(<DevicePairingHost />);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).not.toContain("Elsewhere.");
+    expect(dialog.textContent).toContain("certificate");
+    fireEvent.click(screen.getByRole("button", { name: "Open the secure page" }));
+    expect(assign).toHaveBeenCalledWith("https://taos.local:6974/desktop/");
+  });
+
+  it("keeps the request's toast away while open and after it", async () => {
+    active = request();
+    render(<DevicePairingHost />);
+    await screen.findByRole("dialog");
+    expect(useDevicePairingStore.getState().open).toBe("r1");
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    await screen.findByRole("heading", { name: "Request refused" });
+    expect(useDevicePairingStore.getState().gone).toContain("r1");
+  });
+
+  it("says when the codes ran out, with one button that answers nothing", async () => {
+    active = request({ state: "locked", qr_text: null });
+    render(<DevicePairingHost />);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Too many wrong tries. Start again on the device.");
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Done"]);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    event(); // still open on the controller, but seen
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(decisions).toEqual([]);
+  });
+
+  const soon = () => new Date(Date.now() + 250).toISOString();
+
+  it("says so when the time ran out, without any event", async () => {
+    active = request({ expires_at: soon() });
+    render(<DevicePairingHost />);
+    await screen.findByRole("dialog");
+    await screen.findByRole("heading", { name: "This request has ended" }, { timeout: 2000 });
+    expect(decisions).toEqual([]);
+  });
+
+  it("shows the next request quietly when this one was answered elsewhere", async () => {
     active = request();
     render(<DevicePairingHost />);
     await screen.findByRole("dialog");
     active = request({ id: "r2", display_name: "Other", address: "192.0.2.8" });
     event();
-    await screen.findByRole("heading", { name: "This request has ended" });
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await screen.findByText("“Other”");
+    expect(screen.queryByRole("heading", { name: "This request has ended" })).toBeNull();
     expect(decisions).toEqual([]);
   });
+
+  it.each(["Approve", "Deny", "Escape"])(
+    "of two open pages only the one that pressed %s shows a result",
+    async (how) => {
+      active = request({ state: "scanned", qr_text: null });
+      render(<><DevicePairingHost /><DevicePairingHost /></>);
+      await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(2));
+      const [here] = screen.getAllByRole("dialog");
+      if (how === "Escape") fireEvent.keyDown(here!, { key: "Escape" });
+      else fireEvent.click(screen.getAllByRole("button", { name: how })[0]!);
+      await screen.findByRole("button", { name: "Done" });
+      event(); // "ended" reaches both
+      await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+      expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(decisions).toHaveLength(1);
+    },
+  );
+
+  it("closes quietly when the other place answered a moment earlier", async () => {
+    active = request({ state: "scanned", qr_text: null });
+    render(<DevicePairingHost />);
+    await screen.findByRole("dialog");
+    failWith = "this request has ended";
+    active = null;
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("asks again when the page is shown again", async () => {
+    render(<DevicePairingHost />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    active = request(); // no event reached this page
+    fireEvent(document, new Event("visibilitychange"));
+    await screen.findByRole("dialog");
+  });
+
 });

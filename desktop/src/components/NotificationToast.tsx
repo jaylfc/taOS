@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { X, Info, CheckCircle, AlertTriangle, AlertCircle, Server, Bot, BellOff } from "lucide-react";
 import { useNotificationStore, type Notification } from "@/stores/notification-store";
 import { useProcessStore } from "@/stores/process-store";
+import { useDevicePairingStore } from "@/stores/device-pairing-store";
 import { getApp } from "@/registry/app-registry";
 import { ConsentActions, consentPayload } from "./ConsentActions";
 import { SignInActions, signInPayload } from "./SignInActions";
@@ -353,6 +354,8 @@ const TOAST_FRESH_MS = 20_000;
 
 export function NotificationToasts({ topInset }: { topInset?: string } = {}) {
   const notifications = useNotificationStore((s) => s.notifications);
+  const pairOpen = useDevicePairingStore((s) => s.open);
+  const pairGone = useDevicePairingStore((s) => s.gone);
   // Each notification toasts at most once per session.
   const toastedRef = useRef<Set<string>>(new Set());
   const [toastIds, setToastIds] = useState<string[]>([]);
@@ -380,6 +383,11 @@ export function NotificationToasts({ topInset }: { topInset?: string } = {}) {
   const active = toastIds
     .map((id) => byId.get(id))
     .filter((n): n is Notification => !!n && !n.read && !n.archived)
+    // The pairing dialog is already asking, or that request is over.
+    .filter((n) => {
+      const pair = n.data?.pair_request_id;
+      return typeof pair !== "string" || (pair !== pairOpen && !pairGone.includes(pair));
+    })
     .slice(0, 3);
 
   return (

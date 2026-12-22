@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { CheckCircle2, CircleSlash, MonitorSmartphone, ScanLine, TriangleAlert } from "lucide-react";
+import { PairingRights } from "@/components/DeviceRights";
 import { Button } from "@/components/ui/button";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import type { PairRequest } from "@/lib/device-pairing";
@@ -24,6 +25,11 @@ const OUTCOMES = {
     title: "This request has ended",
     text: "Start pairing again on the device.",
   },
+  locked: {
+    Icon: TriangleAlert,
+    title: "Pairing stopped",
+    text: "Too many wrong tries. Start again on the device.",
+  },
 } as const;
 
 const PLATFORMS: Record<string, string> = { embedded: "Small device" };
@@ -33,6 +39,8 @@ interface Props {
   outcome: PairOutcome | null;
   busy: boolean;
   error: string | null;
+  rights: string[];
+  onRights: (rights: string[]) => void;
   onApprove: () => void;
   onDeny: () => void;
   onClose: () => void;
@@ -40,11 +48,12 @@ interface Props {
 }
 
 export function DevicePairingDialog({
-  request, outcome, busy, error, onApprove, onDeny, onClose, onDone,
+  request, outcome, busy, error, rights, onRights, onApprove, onDeny, onClose, onDone,
 }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const scanned = request.state === "scanned";
   const byPin = request.pair_method === "pin";
+  const locked = request.state === "locked";
   useFocusTrap(panel, true);
 
   // The dialog appears by itself, maybe while the person is typing: focus the
@@ -54,10 +63,11 @@ export function DevicePairingDialog({
   }, [request.id]);
 
   // Closing is refusing, but a slip: the silence after it is short.
-  const close = outcome ? onDone : onClose;
+  const close = outcome || locked ? onDone : onClose;
 
-  const status = outcome
-    ? OUTCOMES[outcome].title
+  const shown = outcome ?? (locked ? "locked" : null);
+  const status = shown
+    ? OUTCOMES[shown].title
     : scanned
       ? `${byPin ? "PIN entered" : "Code scanned"}. You can approve now.`
       : byPin
@@ -81,8 +91,8 @@ export function DevicePairingDialog({
         className="flex max-h-[100dvh] w-full flex-col overflow-y-auto rounded-t-2xl border border-shell-border-strong bg-shell-bg-deep p-6 text-shell-text shadow-2xl outline-none sm:max-w-sm sm:rounded-2xl"
       >
         <span role="status" className="sr-only">{status}</span>
-        {outcome ? (
-          <Outcome outcome={outcome} onDone={onDone} />
+        {shown ? (
+          <Outcome outcome={shown} onDone={onDone} />
         ) : (
           <>
             <h2 id="pairing-title" className="text-center text-[22px] font-semibold leading-tight">
@@ -105,6 +115,11 @@ export function DevicePairingDialog({
                   <p className="text-[13px] text-shell-text-secondary">
                     Approve only if this is your device.
                   </p>
+                  {!!request.ask_rights?.length && (
+                    <div className="w-full text-left">
+                      <PairingRights chosen={rights} onChange={onRights} disabled={busy} />
+                    </div>
+                  )}
                 </>
               ) : request.qr_text ? (
                 <>
@@ -129,9 +144,26 @@ export function DevicePairingDialog({
               ) : (
                 <>
                   <MonitorSmartphone size={44} strokeWidth={1.5} className="text-shell-text-secondary" aria-hidden />
-                  <p className="max-w-[28ch] text-sm" data-testid="pairing-unavailable">
-                    {request.qr_unavailable_reason}
-                  </p>
+                  {request.secure_port ? (
+                    <>
+                      <p className="max-w-[30ch] text-sm" data-testid="pairing-unavailable">
+                        This page is not secure, so the {byPin ? "PIN" : "code"} is hidden.
+                      </p>
+                      <Button
+                        size="lg"
+                        className="text-[color:var(--color-on-accent)]"
+                        onClick={() => openSecurePage(request.secure_port!)}>
+                        Open the secure page
+                      </Button>
+                      <p className="max-w-[34ch] text-xs text-shell-text-secondary">
+                        Your browser will ask about the certificate the first time.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="max-w-[28ch] text-sm" data-testid="pairing-unavailable">
+                      {request.qr_unavailable_reason}
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -139,8 +171,6 @@ export function DevicePairingDialog({
             <dl className="mt-5 divide-y divide-shell-border rounded-xl border border-shell-border bg-shell-surface px-4 text-[13px]">
               <Row label="Kind" value={PLATFORMS[request.platform] ?? request.platform} />
               <Row label="Address" value={request.address || "Unknown"} />
-              {/* A second six digit number beside a PIN would be mistaken for it. */}
-              {!byPin && <Row label="Code" value={request.verify_code} mono />}
             </dl>
 
             {error && (
@@ -175,18 +205,24 @@ export function DevicePairingDialog({
   );
 }
 
-function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+/** The same page on the controller's https port. */
+function openSecurePage(port: number) {
+  const { hostname, pathname, search } = window.location;
+  window.location.assign(`https://${hostname}:${port}${pathname}${search}`);
+}
+
+function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-4 py-2.5">
       <dt className="text-shell-text-secondary">{label}</dt>
-      <dd className={mono ? "font-mono text-[15px] tracking-[0.2em]" : "min-w-0 break-all text-right"}>
+      <dd className="min-w-0 break-all text-right">
         {value}
       </dd>
     </div>
   );
 }
 
-function Outcome({ outcome, onDone }: { outcome: PairOutcome; onDone: () => void }) {
+function Outcome({ outcome, onDone }: { outcome: keyof typeof OUTCOMES; onDone: () => void }) {
   const { Icon, title, text } = OUTCOMES[outcome];
   return (
     <div className="flex flex-col items-center gap-2 py-4 text-center">
