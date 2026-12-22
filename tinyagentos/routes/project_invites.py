@@ -25,6 +25,7 @@ from tinyagentos.auth_context import (
     is_agent_token,
     require_owner_or_admin,
 )
+from tinyagentos.agent_any_scope import project_invite_scope_error
 from tinyagentos.auth_middleware import rate_limit_ok, rate_limit_retry_after
 from tinyagentos.notification_labels import admin_user_ids, project_label
 from tinyagentos.projects.invite_store import (
@@ -36,7 +37,7 @@ from tinyagentos.projects.invite_store import (
 )
 from tinyagentos.rate_limit import rate_limited_response
 from tinyagentos.routes.a2a_bus import _is_url_safe_for_credential
-from tinyagentos.routes.agent_auth_requests import VALID_SCOPES
+from tinyagentos.routes.agent_auth_requests import _PROJECT_SCOPES, VALID_SCOPES
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -105,7 +106,7 @@ class RedeemInviteIn(BaseModel):
 # (project-less) invite has no project to bind them to, so they are stripped
 # before minting rather than granted verbatim: an OS invite must never hand out
 # project-scoped authority that resolves to no project.
-_PROJECT_SCOPED = {"project_tasks", "project_tasks_create", "project_tasks_update", "canvas_read", "canvas_write", "notifications_write"}
+_PROJECT_SCOPED = _PROJECT_SCOPES | {"notifications_write"}
 
 
 def _strip_reserved_project_prefix(slug: str) -> str:
@@ -868,12 +869,9 @@ async def mint_invite(
         raise HTTPException(status_code=403, detail="forbidden")
     # Reject unknown scopes at mint so an owner can never create an auto-invite
     # whose scopes can never redeem successfully (issue #1993).
-    unknown = sorted(set(payload.scopes) - VALID_SCOPES)
-    if unknown:
-        return JSONResponse(
-            {"error": f"unknown scopes: {unknown}; valid: {sorted(VALID_SCOPES)}"},
-            status_code=400,
-        )
+    scope_error = project_invite_scope_error(payload.scopes, VALID_SCOPES)
+    if scope_error:
+        return JSONResponse({"error": scope_error}, status_code=400)
 
     kind = payload.kind
     if kind not in ("agent", "cloud_agent"):
