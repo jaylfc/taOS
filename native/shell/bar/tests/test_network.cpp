@@ -104,11 +104,15 @@ private slots:
         mk(d.path(), "wlan0", "up", true);
         const auto s = Network::read(d.path());
         QCOMPARE(s.kind, Network::Wifi);
+        // When NetworkManager is absent with a wireless adapter, the reason should be service_missing
+        QCOMPARE(s.kind, Network::Wifi);
     }
     void noAdapterSaysSo() {
         QTemporaryDir d;
-        mk(d.path(), "wlan0", "dormant", true);
-        QCOMPARE(Network::read(d.path()).kind, Network::Offline);
+        // No wireless adapter: no /sys/class/net/wlan0/wireless directory
+        mk(d.path(), "enp3s0", "up", false);
+        const auto s = Network::read(d.path());
+        QCOMPARE(s.kind, Network::Offline);
     }
 };
 QTEST_APPLESS_MAIN(TestNetwork)

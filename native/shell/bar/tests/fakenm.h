@@ -22,6 +22,7 @@ QVariant paths(const QStringList &l) {
     QList<QDBusObjectPath> out;
     for (const QString &p : l) out << QDBusObjectPath(p);
     return QVariant::fromValue(out);
+}
 }  // namespace fakenm
 using namespace fakenm;
 

@@ -262,9 +262,9 @@ private slots:
         nm->addEthernet(10, true, 100);
         startClient();
         QTRY_VERIFY(client->ethernetPresent());
-        // Second port should be reported since first is "unmanaged" state 10
-        // and we track all devices now
+        // Both ports are unmanaged; the best connected (first with 1000 Mbit/s) should be reported
         QCOMPARE(client->kind(), QStringLiteral("wired"));
+        QCOMPARE(client->ethernetText(), QStringLiteral("Connected, 1 Gbit/s"));
     }
     void hardwareSwitchOffIsNotNoAdapter() {
         nm->addWifi();

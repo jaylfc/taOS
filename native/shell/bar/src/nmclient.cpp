@@ -78,7 +78,8 @@ void NmClient::clearAll() {
     m_wifiDev.clear(); m_ethDev.clear(); m_activeAp.clear();
     m_aps.clear(); m_known.clear();
     m_wifiOn = false; m_wifiHw = true; m_wifiState = 0;
-    m_reason = QStringLiteral("ok");
+    if (!hasWirelessAdapter()) { m_reason = QStringLiteral("no_adapter"); emit reasonChanged(); }
+    else { m_reason = QStringLiteral("service_missing"); emit reasonChanged(); }
     m_attemptSsid.clear();
     m_model.setRows({});
     emit changed();
@@ -90,6 +91,10 @@ void NmClient::refreshAll() {
         if (!ok) return;
         m_wifiOn = p.value(QStringLiteral("WirelessEnabled")).toBool();
         m_wifiHw = p.value(QStringLiteral("WirelessHardwareEnabled"), true).toBool();
+        // Set reason based on hardware switch and availability
+        if (!m_wifiHw) m_reason = QStringLiteral("hardware_off");
+        else m_reason = QStringLiteral("ok");
+        emit reasonChanged();
         scheduleRebuild();
     });
     call(m_bus, m_service, QString::fromLatin1(kRoot), QString::fromLatin1(kNm), QStringLiteral("GetDevices"), {}, this,
@@ -109,7 +114,8 @@ void NmClient::loadDevice(const QString &path) {
         if (type == DevWifi && m_wifiDev.isEmpty()) {
             m_wifiDev = path;
             m_wifiState = state;
-            m_reason = (state == 10) ? QStringLiteral("unmanaged") : QStringLiteral("ok");
+            if (!m_wifiHw) m_reason = QStringLiteral("hardware_off");
+            else m_reason = (state == 10) ? QStringLiteral("unmanaged") : QStringLiteral("ok"); emit reasonChanged();
             getAll(m_bus, m_service, path, QString::fromLatin1(kWireless), this, [this](const QVariantMap &w, bool ok2) {
                 if (!ok2) return;
                 m_activeAp = toPaths(w.value(QStringLiteral("ActiveAccessPoint"))).value(0);
@@ -188,16 +194,18 @@ void NmClient::onDeviceAdded(const QDBusMessage &m) {
 
 void NmClient::onDeviceRemoved(const QDBusMessage &m) {
     const QString p = toPaths(m.arguments().value(0)).value(0);
-    if (p == m_wifiDev) { m_wifiDev.clear(); m_aps.clear(); m_activeAp.clear(); m_wifiState = 0; m_reason = QStringLiteral("ok"); }
+    if (p == m_wifiDev) { m_wifiDev.clear(); m_aps.clear(); m_activeAp.clear(); m_wifiState = 0; m_reason = QStringLiteral("ok"); emit reasonChanged(); }
+    int idx = m_ethDev.indexOf(p);
     m_ethDev.removeAll(p);
-    if (!m_ethDev.isEmpty()) {
-        // Keep the first device's state, clear the rest
-        m_ethState.clear();
-        m_ethState.append(m_ethState.at(0));  // retain first device's state
-        m_ethSpeed.clear();
-        m_ethSpeed.append(m_ethSpeed.isEmpty() ? 0 : m_ethSpeed.at(0));
-        m_ethCarrier = m_ethCarrier ? m_ethCarrier : false;
-    } else {
+    if (idx >= 0 && idx < m_ethState.size()) {
+        m_ethState.removeAt(idx);
+        m_ethSpeed.removeAt(idx);
+    }
+    m_ethCarrier = false;
+    for (int i = 0; i < m_ethDev.size(); i++) {
+        if (m_ethSpeed.value(i, 0) > 0) m_ethCarrier = true;
+    }
+    if (m_ethDev.isEmpty()) {
         m_ethState.clear();
         m_ethSpeed.clear();
         m_ethCarrier = false;
@@ -234,10 +242,17 @@ void NmClient::onProps(const QDBusMessage &m) {
             m_activeAp = toPaths(p.value(QStringLiteral("ActiveAccessPoint"))).value(0);
             if (m_activeAp == QLatin1String("/")) m_activeAp.clear();
         }
-    } else if (path == m_ethDev.first()) {
-        if (p.contains(QStringLiteral("State"))) m_ethState[0] = p.value(QStringLiteral("State")).toInt();
-        if (p.contains(QStringLiteral("Speed"))) m_ethSpeed[0] = p.value(QStringLiteral("Speed")).toInt();
-        if (p.contains(QStringLiteral("Carrier"))) m_ethCarrier = p.value(QStringLiteral("Carrier")).toBool();
+    } else {
+        int idx = m_ethDev.indexOf(path);
+        if (idx >= 0) {
+            if (p.contains(QStringLiteral("State"))) m_ethState[idx] = p.value(QStringLiteral("State")).toInt();
+            if (p.contains(QStringLiteral("Speed"))) m_ethSpeed[idx] = p.value(QStringLiteral("Speed")).toInt();
+            if (p.contains(QStringLiteral("Carrier"))) m_ethCarrier = p.value(QStringLiteral("Carrier")).toBool();
+        } else if (!m_ethDev.isEmpty() && path == m_ethDev.first()) {
+            if (p.contains(QStringLiteral("State"))) m_ethState[0] = p.value(QStringLiteral("State")).toInt();
+            if (p.contains(QStringLiteral("Speed"))) m_ethSpeed[0] = p.value(QStringLiteral("Speed")).toInt();
+            if (p.contains(QStringLiteral("Carrier"))) m_ethCarrier = p.value(QStringLiteral("Carrier")).toBool();
+        }
     } else if (m_aps.contains(path)) {
         Ap &ap = m_aps[path];
         fillAp(p, &ap.ssid, &ap.strength, &ap.flags, &ap.wpa, &ap.rsn);
@@ -253,7 +268,9 @@ void NmClient::onDeviceState(const QDBusMessage &m) {
     if (a.size() < 3) return;
     const uint ns = a.at(0).toUInt(), os = a.at(1).toUInt(), reason = a.at(2).toUInt();
     m_wifiState = int(ns);
-    m_reason = (ns == 10) ? QStringLiteral("unmanaged") : QStringLiteral("ok");
+    if (!m_wifiHw) { m_reason = QStringLiteral("hardware_off"); emit reasonChanged(); }
+    else if (ns == 10) { m_reason = QStringLiteral("unmanaged"); emit reasonChanged(); }
+    else { m_reason = QStringLiteral("ok"); emit reasonChanged(); }
     if (!m_attemptSsid.isEmpty()) {
         if (ns == StActivated) {
             const QString s = m_attemptSsid;
@@ -354,7 +371,7 @@ QString NmClient::kind() const {
     for (int s : m_ethState) {
         if (s == 10) return QStringLiteral("wired");  // unmanaged but still wired
     }
-    if (m_ethState.first() == StActivated) return QStringLiteral("wired");
+    if (!m_ethState.isEmpty() && m_ethState.first() == StActivated) return QStringLiteral("wired");
     if (m_wifiState == StActivated) return QStringLiteral("wifi");
     return QStringLiteral("offline");
 }
@@ -371,21 +388,64 @@ int NmClient::activeStrength() const {
 
 QString NmClient::ethernetText() const {
     if (m_ethDev.isEmpty()) return {};
-    // Check first device for unmanaged state
-    if (m_ethState.first() == 10) {
-        if (m_ethSpeed.first() >= 1000) return tr("Connected, %1 Gbit/s").arg(QLocale().toString(m_ethSpeed.first() / 1000.0, 'g', 3));
-        if (m_ethSpeed.first() > 0) return tr("Connected, %1 Mbit/s").arg(m_ethSpeed.first());
-        return tr("Connected");
+    
+    // Find the best connected/active wired device across all tracked ports
+    QString bestText;
+    int bestSpeed = -1;
+    bool bestConnected = false;
+    
+    auto updateBest = [&](const QString &text, int speed, bool connected) {
+        if (connected && !bestConnected) {
+            bestText = text;
+            bestSpeed = speed;
+            bestConnected = true;
+        } else if (connected && bestConnected && speed > bestSpeed) {
+            bestText = text;
+            bestSpeed = speed;
+        } else if (!connected && !bestConnected) {
+            bestText = text;
+            bestSpeed = speed;
+            bestConnected = false;
+        } else if (!connected && bestConnected && speed > bestSpeed) {
+            bestText = text;
+            bestSpeed = speed;
+        }
+    };
+    
+    for (int i = 0; i < m_ethDev.size(); i++) {
+        int state = m_ethState.value(i, 0);
+        int speed = m_ethSpeed.value(i, 0);
+        bool carrier = m_ethCarrier;
+        
+        QString text;
+        bool connected = false;
+        
+        if (state == 10) {
+            // Unmanaged but still wired
+            if (speed >= 1000) text = tr("Connected, %1 Gbit/s").arg(QLocale().toString(speed / 1000.0, 'g', 3));
+            else if (speed > 0) text = tr("Connected, %1 Mbit/s").arg(speed);
+            else text = tr("Connected");
+            connected = true;
+        } else if (state == StActivated) {
+            if (speed >= 1000) text = tr("Connected, %1 Gbit/s").arg(QLocale().toString(speed / 1000.0, 'g', 3));
+            else if (speed > 0) text = tr("Connected, %1 Mbit/s").arg(speed);
+            else text = tr("Connected");
+            connected = true;
+        } else if (state > StDisconnected && state < StActivated) {
+            text = tr("Connecting");
+        } else if (state == StFailed) {
+            text = tr("Connection failed");
+        } else if (!carrier) {
+            text = tr("Cable unplugged");
+        } else {
+            text = tr("Not connected");
+        }
+        
+        updateBest(text, speed, connected);
     }
-    if (m_ethState.first() == StActivated) {
-        if (m_ethSpeed.first() >= 1000) return tr("Connected, %1 Gbit/s").arg(QLocale().toString(m_ethSpeed.first() / 1000.0, 'g', 3));
-        if (m_ethSpeed.first() > 0) return tr("Connected, %1 Mbit/s").arg(m_ethSpeed.first());
-        return tr("Connected");
-    }
-    if (m_ethState.first() > StDisconnected && m_ethState.first() < StActivated) return tr("Connecting");
-    if (m_ethState.first() == StFailed) return tr("Connection failed");
-    if (!m_ethCarrier) return tr("Cable unplugged");
-    return tr("Not connected");
+    
+    if (!bestText.isEmpty()) return bestText;
+    return {};
 }
 
 void NmClient::scheduleRebuild() {
