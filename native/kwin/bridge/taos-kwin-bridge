@@ -22,6 +22,9 @@ IFACE = "org.taos.KWinBridge"
 PREFIX = os.environ.get("TAOS_KWIN_PREFIX", "/opt/taos/kwin")
 SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/bridge.js")
 SCRIPT_NAME = "taos-bridge"
+# The window rule (a new window fits the usable area) is its own script, so a session can leave it out.
+FIT_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-fit.js")
+FIT_SCRIPT_NAME = "taos-window-fit"
 
 # Named commands a key can run (bridge.js names the key; nothing from the script is executed as text).
 COMMANDS = {
@@ -75,6 +78,15 @@ def locked_refusal(name):
     return None
 
 
+def window_scripts():
+    """The KWin scripts this session loads, as (path, name). The phone session (every window maximised) has
+    no window-fit rule."""
+    scripts = [(SCRIPT, SCRIPT_NAME)]
+    if os.environ.get("TAOS_KWIN_PROFILE") != "mobile":
+        scripts.append((FIT_SCRIPT, FIT_SCRIPT_NAME))
+    return scripts
+
+
 def int_id(uuid):
     h = uuid.strip("{}").replace("-", "")
     return int(h[:7], 16) + 1
@@ -99,17 +111,24 @@ def daemon():
     def kwin_scripting():
         return dbus.Interface(bus.get_object("org.kde.KWin", "/Scripting"), "org.kde.kwin.Scripting")
 
-    def load_script(path, name):
+    def unload_script(name):
         sc = kwin_scripting()
         if sc.isScriptLoaded(name, signature="s"):
             sc.unloadScript(name, signature="s")
-        sid = int(sc.loadScript(path, name, signature="ss"))
-        if sid < 0:
+            for _ in range(100):   # KWin deletes it on its next turn; loadScript refuses the name until then
+                if not sc.isScriptLoaded(name, signature="s"):
+                    break
+                time.sleep(0.01)
+
+    def load_script(path, name):
+        unload_script(name)
+        sc = kwin_scripting()
+        if int(sc.loadScript(path, name, signature="ss")) < 0:
             raise RuntimeError("KWin refused script %s" % path)
-        # KWin 6 puts each script at /Scripting/Script<id>; run() starts it.
-        obj = bus.get_object("org.kde.KWin", "/Scripting/Script%d" % sid)
-        dbus.Interface(obj, "org.kde.kwin.Script").run()
-        return sid
+        # start() runs every loaded script that is not running yet. The number loadScript returns is no address:
+        # KWin numbers a script by how many are loaded, so once one was unloaded /Scripting/Script<n> can still
+        # belong to another script, and run() on it would start nothing.
+        sc.start()
 
     class Bridge(dbus.service.Object):
         def __init__(self):
@@ -118,9 +137,11 @@ def daemon():
             self.seq = 0
             self.waiting = {}
             self.expect = {}   # app id -> deadline: a link was just opened in this app
+            self.reported = False   # the window script has sent its list since it was last loaded
 
         @dbus.service.method(IFACE, in_signature="s", out_signature="")
         def Update(self, payload):
+            self.reported = True
             if payload == self.state:
                 return
             self.state = str(payload)
@@ -246,13 +267,40 @@ def daemon():
 
     bridge = Bridge()
 
-    def start_script():
+    loads = [0]   # counts start_script calls, so that a check of an older load does nothing
+
+    def start_script(tries=3):
+        loads[0] += 1
+        this = loads[0]
         try:
+            # Everything of ours goes first, then the window list, then the rule: nothing left behind by an
+            # earlier daemon is in the way, and the rule cannot stop the window list from loading.
+            for _, name in ((SCRIPT, SCRIPT_NAME), (FIT_SCRIPT, FIT_SCRIPT_NAME)):
+                unload_script(name)
+            bridge.reported = False
             load_script(SCRIPT, SCRIPT_NAME)
-            log("window script loaded")
         except Exception as e:  # KWin not up yet: retried by the name watch and the timer
             log("cannot load the window script yet: %s" % e)
             return True
+        for path, name in window_scripts()[1:]:
+            try:
+                load_script(path, name)
+            except Exception as e:
+                log("cannot load %s: %s" % (name, e))
+        GLib.timeout_add(3000, check_script, this, tries - 1)
+        return False
+
+    def check_script(this, tries_left):
+        if this != loads[0]:
+            return False
+        if bridge.reported:
+            log("window script loaded: %s" % SCRIPT_NAME)
+        elif tries_left > 0:
+            log("ERROR: the window script did not answer; loading it again")
+            if start_script(tries_left):
+                GLib.timeout_add(300, start_script, tries_left)
+        else:
+            log("ERROR: the window script does not answer: no window list and no taOS keys in this session")
         return False
 
     def on_owner(new_owner):

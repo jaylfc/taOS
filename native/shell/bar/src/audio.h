@@ -128,7 +128,9 @@ private:
     void onState();
     void startMeterIfNeeded();
     void applyPending();
-    void setError(const QString &t);
+    // btAddress: the device a "not ready to play" error is about; it goes when that device can play.
+    void setError(const QString &t, const QString &btAddress = QString());
+    bool bluetoothReady(const QString &address) const;
     AudioBackend *m_b;
     ChoiceModel m_outputs, m_inputs;
     ProfileModel m_outProfiles, m_inProfiles;
@@ -137,6 +139,7 @@ private:
     bool m_menuOpen = false;
     int m_revision = 0;
     QString m_error;
+    QString m_errorBt;
     QString m_meterSource;
     struct Pending { bool active = false, output = true; quint32 card = kNoIndex; QString profile; } m_pending;
     // What was last announced, so that a state event that changes nothing is silent.
