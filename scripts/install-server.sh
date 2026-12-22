@@ -217,7 +217,9 @@ APT_RETRY=(-o Acquire::Retries=3)
 # captured per attempt (and echoed through tee, so the install log
 # still shows it live), and a failed attempt is re-run only when its
 # output carries a network-drop marker -- IncompleteRead,
-# ProtocolError, a timeout, a broken connection. Anything else (a
+# ProtocolError, a timeout, a broken connection, or npm's words for them
+# (a package npm unpacked only partly shows as a missing module or a tar
+# entry error). Anything else (a
 # dependency conflict, a failed source build) cannot be fixed by
 # re-running, so it fails on the first attempt and the real error
 # surfaces immediately instead of after two pointless retries.
@@ -237,7 +239,7 @@ retry() {
             rm -f "$out"
             return 1
         fi
-        if ! grep -qiE 'incompleteread|protocolerror|timeout|connection broken' "$out"; then
+        if ! grep -qiE 'incompleteread|protocolerror|timeout|connection broken|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|TAR_ENTRY_ERROR|ERR_MODULE_NOT_FOUND' "$out"; then
             warn "failure shows no sign of a network drop -- not retrying: $*"
             rm -f "$out"
             return 1
@@ -2432,10 +2434,13 @@ if [[ -z "${TAOS_SKIP_QMD:-}" ]]; then
             # just unfinished cleanup.
             npm_prefix=$(npm config get prefix 2>/dev/null || echo "/usr")
             partial_qmd="${npm_prefix}/lib/node_modules/@jaylfc/qmd"
-            if [[ -d "$partial_qmd" ]] && ! command -v qmd >/dev/null 2>&1; then
-                log "removing partial qmd install at $partial_qmd before retry"
-                sudo rm -rf "$partial_qmd"
-            fi
+            _install_qmd() { # <version>
+                if [[ -d "$partial_qmd" ]] && ! command -v qmd >/dev/null 2>&1; then
+                    log "removing partial qmd install at $partial_qmd before retry"
+                    sudo rm -rf "$partial_qmd"
+                fi
+                ( cd "$_qmd_cwd" && sudo HOME=/root npm install -g '--allow-scripts=better-sqlite3,node-llama-cpp,tree-sitter-*' "@jaylfc/qmd@$1" )
+            }
 
             # Capture npm stderr so we can diagnose the failure class.
             # The TAR_ENTRY_ERROR / "spawn sh ENOENT" combo is the canonical
@@ -2458,7 +2463,7 @@ if [[ -z "${TAOS_SKIP_QMD:-}" ]]; then
             qmd_install_log="${qmd_install_log}.log"
             _qmd_cwd="$(mktemp -d /tmp/taos-qmd-cwd.XXXXXX)"
             log "npm install -g @jaylfc/qmd@${qmd_npm_version} (log: $qmd_install_log)"
-            if ! ( cd "$_qmd_cwd" && sudo HOME=/root npm install -g '--allow-scripts=better-sqlite3,node-llama-cpp,tree-sitter-*' "@jaylfc/qmd@${qmd_npm_version}" ) >"$qmd_install_log" 2>&1; then
+            if ! retry 3 _install_qmd "$qmd_npm_version" >"$qmd_install_log" 2>&1; then
                 if grep -q "TAR_ENTRY_ERROR" "$qmd_install_log" \
                    && grep -q "spawn sh" "$qmd_install_log"; then
                     warn "npm install of qmd hit the node-llama-cpp tar-extraction"

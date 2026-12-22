@@ -69,3 +69,29 @@ def test_the_desktop_build_uses_the_released_lock_file(tmp_path: Path) -> None:
     )
     out = _bash(script, cwd=tmp_path, path=tmp_path / "bin")
     assert out.stdout == "released\n", (out.stdout, out.stderr)
+
+
+def test_the_qmd_install_is_tried_again_after_a_dropped_connection(tmp_path: Path) -> None:
+    """One lost connection to the npm registry used to end the whole install."""
+    root = tmp_path / "npm"
+    left_over = root / "lib" / "node_modules" / "@jaylfc" / "qmd"
+    left_over.mkdir(parents=True)
+    # npm fails while the folder of the earlier attempt is there, and once more after that.
+    _stub(
+        tmp_path / "bin", "npm",
+        f'case "$1" in config) echo "{root}"; exit;; esac\n'
+        f'echo try >> "{tmp_path}/tries"\n[ -e "{left_over}" ] && {{ echo ENOENT; exit 1; }}\n'
+        f'[ "$(wc -l < "{tmp_path}/tries")" -ge 2 ] && exit 0\nmkdir -p "{left_over}"; echo ECONNRESET; exit 1',
+    )
+    _stub(tmp_path / "bin", "sudo", 'exec env "$@"')
+    _stub(tmp_path / "bin", "sleep", ":")
+    start = TEXT.index('            npm_prefix=$(npm config get prefix')
+    end = TEXT.index('                if grep -q "TAR_ENTRY_ERROR"', start)
+    script = tmp_path / "i.sh"
+    script.write_text(
+        "set -euo pipefail\nlog() { :; }\nwarn() { :; }\n" + _function("retry")
+        + TEXT[start:end] + "echo gave-up; fi\n"
+    )
+    out = _bash(script, cwd=tmp_path, path=tmp_path / "bin")
+    assert (out.returncode, out.stdout) == (0, ""), (out.stdout, out.stderr)
+    assert (tmp_path / "tries").read_text() == "try\ntry\n"

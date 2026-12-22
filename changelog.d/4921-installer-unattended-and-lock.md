@@ -4,3 +4,4 @@
 - An update through the installer no longer fails at the desktop build when the running older version rebuilds its desktop at the same moment.
 - On Fedora the installer now starts Incus after installing it. Before, creating the first agent failed because Incus was not running.
 - Running the installer again now finishes an Incus setup that an earlier run left incomplete. An Incus you set up yourself stays unchanged.
+- The installer now tries the memory service (qmd) download again when the connection drops, instead of stopping the whole install.
