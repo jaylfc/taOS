@@ -4,6 +4,7 @@ The real app and the real routes; only the upstream is faked (respx). A
 backend is Strata when its config entry says ``engine: strata``. Both headers
 reach such a backend and nothing else, also after failover.
 """
+# ruff: noqa: F811 - pytest fixtures imported from test_llm_gateway
 from __future__ import annotations
 
 import httpx
