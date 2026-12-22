@@ -8,11 +8,25 @@ import Taos.Apps 1.0
 // normally signs an app in without this; it is the fallback when that session is missing or was refused.
 // Signing in here stores the session for the whole desktop, so every other open app signs in by itself.
 // A controller that cannot be reached is not a sign-in problem and says so, with a way to try again.
+// The form holds nothing of the last person: the password leaves the field as it is sent, and both fields are
+// empty after a sign-in, when the session ends for any reason, and when the form is put away.
 Item {
     id: root
     property string appName: ""
     implicitWidth: 340
     implicitHeight: panel.height
+
+    function forget() { user.text = ""; pass.text = "" }
+    function submit() {
+        if (user.text === "" || pass.text === "" || Taos.session.state === Session.SigningIn) return
+        const secret = pass.text
+        pass.text = ""
+        Taos.session.signIn(user.text, secret)
+    }
+    readonly property bool sessionHeld: Taos.session.state === Session.SignedIn
+    onSessionHeldChanged: forget()
+    onVisibleChanged: if (!visible) forget()
+
     GlassPanel {
         id: panel
         anchors.centerIn: parent
@@ -53,7 +67,7 @@ Item {
             TaosField { id: pass; visible: !Taos.session.unreachable; Layout.fillWidth: true
                         placeholderText: qsTr("Password"); accessibleName: qsTr("Password")
                         echoMode: TextInput.Password
-                        onAccepted: if (user.text !== "" && text !== "") Taos.session.signIn(user.text, text) }
+                        onAccepted: root.submit() }
             TaosText {
                 visible: Taos.session.errorText !== "" && !Taos.session.unreachable
                 Layout.fillWidth: true
@@ -72,7 +86,7 @@ Item {
                 variant: "primary"
                 enabled: Taos.session.state !== Session.SigningIn
                          && (Taos.session.unreachable || (user.text !== "" && pass.text !== ""))
-                onClicked: Taos.session.unreachable ? Taos.session.start() : Taos.session.signIn(user.text, pass.text)
+                onClicked: Taos.session.unreachable ? Taos.session.start() : root.submit()
             }
         }
     }
