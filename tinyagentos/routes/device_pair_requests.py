@@ -2,11 +2,13 @@ from __future__ import annotations
 
 """Routes for the device pairing consent loop (taOS S4e).
 
-POST /api/devices/pair-requests            -- unauthenticated; create a request + Decision
-GET  /api/devices/pair-requests/{id}       -- unauthenticated; poll status / retrieve token
+POST /api/devices/pair-requests            -- create a request + Decision
+GET  /api/devices/pair-requests/{id}       -- poll status / retrieve token
 
-The opaque ``pair_request_id`` returned at creation acts as a capability for the
-poll endpoint -- only the caller who received it can poll its status.  Approval is
+Both are open without a sign-in to a device that uses a poll secret.
+
+A request made with ``poll_secret_sha256`` can be polled only with the secret,
+so it belongs to the device that made it.  Approval is
 surfaced through the existing Decisions system: creation raises a Decision whose
 ``metadata={kind: "device_pairing", pair_request_id}``; answering that Decision
 with "approve" runs ``_apply_device_pairing_grant`` in routes/decisions.py, which
@@ -27,11 +29,17 @@ Security notes (from the security review, bus 1490):
 * Expiry is enforced at APPROVE time, not merely hidden from the poll (F6).
 """
 
+import base64
+import hashlib
+import hmac
+import ipaddress
 import logging
+import re
 import secrets
 import unicodedata
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from tinyagentos.device_pair_requests_store import (
@@ -56,6 +64,11 @@ _MAX_DISPLAY_NAME = 200
 # Below the pending cap, so that one address cannot hold every place.
 _PER_ADDRESS_MAX = 3
 _PER_ADDRESS_WINDOW_SECS = 600.0
+# A request belongs to the device that made it: the device keeps 32 random
+# bytes, sends their SHA-256 here and the bytes (base64url, no padding) on each poll.
+_POLL_SECRET_HEADER = "x-taos-pair-secret"
+_B64_32 = re.compile(r"[A-Za-z0-9_-]{43}")
+_HEX_32 = re.compile(r"[0-9a-fA-F]{64}")
 
 
 class CreatePairRequest(BaseModel):
@@ -64,6 +77,7 @@ class CreatePairRequest(BaseModel):
     # Never stored (pairing mints with no push token); declared only so a
     # non-empty one on a no-push platform is refused instead of ignored.
     push_token: str = Field(default="", max_length=4096)
+    poll_secret_sha256: str = Field(default="", max_length=64)
 
 
 def _get_pair_requests_store(request: Request) -> DevicePairRequestsStore:
@@ -92,6 +106,36 @@ def _requester_ip(request: Request) -> str:
     if client is None:
         return ""
     return client.host or ""
+
+
+def _without_sign_in(request: Request) -> bool:
+    """The same test the sign-in gate uses to let a pair call through."""
+    return "authorization" not in request.headers and "taos_session" not in request.cookies
+
+
+def _sign_in_needed() -> JSONResponse:
+    return JSONResponse({"error": "Authentication required"}, status_code=401)
+
+
+def _holds_secret(request: Request, stored: str) -> bool:
+    presented = request.headers.get(_POLL_SECRET_HEADER, "")
+    if not _B64_32.fullmatch(presented):
+        return False
+    digest = hashlib.sha256(base64.urlsafe_b64decode(presented + "=")).hexdigest()
+    return hmac.compare_digest(digest, stored)
+
+
+def _limit_key(address: str) -> str:
+    """An IPv4 address, or an IPv6 address's /64."""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return address
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped is not None:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.ip_network((int(ip) >> 64 << 64, 64)))
 
 
 def _address_limiter(request: Request) -> MovingWindowLimiter:
@@ -129,6 +173,14 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
     ``{pair_request_id, verify_code}`` and raises a blocking Decision to the
     instance admin surfacing the requester IP + platform.
     """
+    poll_hash = body.poll_secret_sha256.lower()
+    if not poll_hash and body.platform == "embedded":
+        raise HTTPException(status_code=400, detail="embedded devices must send poll_secret_sha256")
+    if not poll_hash and _without_sign_in(request):
+        return _sign_in_needed()
+    if poll_hash and not _HEX_32.fullmatch(poll_hash):
+        raise HTTPException(status_code=400, detail="poll_secret_sha256 must be 64 hex characters")
+
     # F5: platform whitelist (the store does not validate).
     if body.platform not in _VALID_PLATFORMS:
         raise HTTPException(
@@ -173,19 +225,21 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     f"resolve existing requests first)"
                 ),
             )
-        if getattr(request.state, "user_id", None) is None:
+        if _without_sign_in(request):
             limiter = _address_limiter(request)
-            if not limiter.check(requester_ip):
+            key = _limit_key(requester_ip)
+            if not limiter.check(key):
                 raise HTTPException(
                     status_code=429,
                     detail="too many pair requests from this address; try again later",
-                    headers={"Retry-After": str(limiter.retry_after(requester_ip))},
+                    headers={"Retry-After": str(limiter.retry_after(key))},
                 )
         record = await store.create(
             platform=body.platform,
             display_name=display,
             verify_code=verify_code,
             requester_ip=requester_ip,
+            poll_secret_sha256=poll_hash,
         )
     pair_request_id = record["id"]
 
@@ -232,7 +286,7 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     level="warning",
                     source="pair_requests",
                     user_id=admin_id,
-                    data={"request_id": pair_request_id, "platform": body.platform},
+                    data={"platform": body.platform},
                 )
             except Exception:
                 logger.warning(
@@ -258,8 +312,12 @@ async def get_pair_request(request: Request, pair_request_id: str):
     """
     store = _get_pair_requests_store(request)
     record = await store.get(pair_request_id)
-    if record is None:
+    stored = await store.poll_secret_hash(pair_request_id) if record else ""
+    # A wrong or missing secret looks exactly like an unknown id.
+    if record is None or (stored and not _holds_secret(request, stored)):
         raise HTTPException(status_code=404, detail="pair request not found")
+    if not stored and _without_sign_in(request):
+        return _sign_in_needed()
 
     status = _live_status(record)
     result: dict = {"pair_request_id": pair_request_id, "status": status}

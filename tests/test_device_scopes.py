@@ -409,7 +409,7 @@ async def test_register_ios_and_wearos_store_legacy_set(dapp, tmp_path):
 @pytest.mark.asyncio
 async def test_pair_request_platforms(client):
     for plat in ("embedded", "wearos", "ios", "watchos", "android"):
-        r = await client.post("/api/devices/pair-requests", json={"platform": plat})
+        r = await client.post("/api/devices/pair-requests", json={"platform": plat, "poll_secret_sha256": "a" * 64})
         assert r.status_code in (200, 201), (plat, r.text)
     r = await client.post("/api/devices/pair-requests", json={"platform": "linux"})
     assert r.status_code == 400
@@ -421,7 +421,8 @@ async def test_pair_request_push_token_rejected(client, plat):
     r = await client.post("/api/devices/pair-requests",
                           json={"platform": plat, "push_token": "https://up.example/x"})
     assert r.status_code == 400
-    r = await client.post("/api/devices/pair-requests", json={"platform": plat, "push_token": ""})
+    r = await client.post("/api/devices/pair-requests",
+                          json={"platform": plat, "push_token": "", "poll_secret_sha256": "a" * 64})
     assert r.status_code in (200, 201)
 
 
@@ -442,7 +443,8 @@ async def test_register_route_wearos_and_embedded(client, app):
 @pytest.mark.asyncio
 async def test_pairing_approval_mints_embedded_with_default_scopes(client, app):
     """The Decision-flow mint (decisions.py) stores the explicit embedded set."""
-    r = await client.post("/api/devices/pair-requests", json={"platform": "embedded"})
+    r = await client.post("/api/devices/pair-requests",
+                          json={"platform": "embedded", "poll_secret_sha256": "a" * 64})
     pid = r.json()["pair_request_id"]
     decs = (await client.get("/api/decisions")).json()
     items = decs["items"] if isinstance(decs, dict) else decs

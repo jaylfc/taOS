@@ -10,8 +10,11 @@ are bearer-authenticated. The following routes are public (no bearer token):
 
 ### POST /api/devices/pair-requests
 
-**Scope:** public (no session or device bearer required). The opaque
-`pair_request_id` is the capability; polling and the Decision use it.
+**Scope:** public for a device that sends `poll_secret_sha256`. A request
+belongs to the device that made it: the device makes 32 random bytes, keeps
+them, sends their SHA-256 when creating and the bytes themselves on every poll.
+Without the field a sign-in is needed, as for any other route; an `embedded`
+request without it is refused even then.
 
 **Length caps / validation:**
 
@@ -20,6 +23,9 @@ are bearer-authenticated. The following routes are public (no bearer token):
 - `display_name`: optional, max 200 chars; control and formatting characters
   (line breaks, direction overrides, zero width) return 400.
 - `push_token`: optional, max 4096 chars.
+- `poll_secret_sha256`: always required for `embedded` (`400` without it), and
+  for any platform without a sign-in. 64 hex characters, the
+  SHA-256 of the 32 raw bytes (not of any text form of them).
 
 **Request:**
 
@@ -27,7 +33,8 @@ are bearer-authenticated. The following routes are public (no bearer token):
 {
   "platform": "ios",
   "display_name": "My Phone",
-  "push_token": "apns-token"
+  "push_token": "apns-token",
+  "poll_secret_sha256": "<64 hex characters>"
 }
 ```
 
@@ -53,7 +60,8 @@ fingerprint it computes from its own TLS handshake, and MUST abort with
 - `422` -- a field over its length cap, or a body not sent as `application/json`.
 - `409` -- no admin user exists yet (instance not onboarded).
 - `429` -- too many pending requests (the pending cap, 5), or more than 3 in 10
-  minutes from one address without a sign-in (with `Retry-After`).
+  minutes from one address without a sign-in (with `Retry-After`). IPv6 callers are
+  counted per /64.
 
 A request expires after 10 minutes and then no longer counts towards the cap.
 While five are waiting no new device can pair, and the Decision each one raised
@@ -62,6 +70,12 @@ nothing. Behind a reverse proxy all devices share the proxy's address and so
 one per-address allowance.
 
 ### GET /api/devices/pair-requests/{pair_request_id}
+
+Send the header `X-Taos-Pair-Secret`: the 32 bytes as base64url without
+padding (43 characters), never in the URL. The hash is over the decoded bytes. For a request made with `poll_secret_sha256` a wrong or missing secret
+answers the same `404` as an unknown id, signed in or not. `scoped_token` is in
+one answer only. A request made without the field can only be polled with a
+sign-in.
 
 **Scope:** public (capability is the path parameter).
 

@@ -29,7 +29,7 @@ from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
 from tinyagentos import decision_events as _decision_events
 from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
-from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer
+from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer, PairIdForSignedInOnly
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label
 
@@ -47,7 +47,7 @@ async def _bind_request(request: Request) -> None:
     _CURRENT_REQUEST.set(request)
 
 
-router = APIRouter(dependencies=[Depends(_bind_request)])
+router = APIRouter(dependencies=[Depends(_bind_request)], route_class=PairIdForSignedInOnly)
 
 # Answer-routing: when a decision is answered, post the answer back to the
 # asking agent on the A2A bus so off-session agents (taOSmd-dev, owl lanes,

@@ -968,6 +968,14 @@ def _drop_session_cookie(request: Request) -> None:
         request.__dict__.pop(cached, None)
 
 
+def _pair_call_with_sign_in(request: Request, path: str) -> bool:
+    """A pair call that carries a credential goes through the gate like any
+    other; only a device with none takes the exemption."""
+    return path.startswith(_DEVICE_PAIR_BASE) and (
+        "authorization" in request.headers or "taos_session" in request.cookies
+    )
+
+
 def _is_exempt(method: str, path: str) -> bool:
     """Return True if this request should bypass the auth gate.
 
@@ -1168,7 +1176,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # present we preserve the caller's identity so route handlers can serve
         # a reduced view to unauthenticated callers and the full view to
         # authenticated admins (e.g. GET /api/cluster/workers).
-        if _is_exempt(request.method, path):
+        if _is_exempt(request.method, path) and not _pair_call_with_sign_in(request, path):
             token = request.cookies.get("taos_session")
             if token:
                 user_agent = request.headers.get("user-agent", "")

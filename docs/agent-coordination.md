@@ -2120,7 +2120,12 @@ never from caller-supplied metadata.
 
 ## Device pair requests (S4e)
 
-Creating and polling a pair request need no sign-in; one address may raise 3 in
+A pair request belongs to the device that made it: the create field
+`poll_secret_sha256` and the poll header `X-Taos-Pair-Secret` (required for
+`embedded`; a caller without them needs a sign-in, as before). A pair call that
+carries a credential goes through the gate like any other. Agents, host tokens
+and devices reading Decisions are not told `pair_request_id`.
+Creating and polling such a request need no sign-in; one address may raise 3 in
 10 minutes, and control characters in a device name are refused. An `embedded`
 device answers ordinary questions only (no metadata); see
 `docs/device-api-v1.md`, "What a small device may answer".
