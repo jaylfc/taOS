@@ -11,6 +11,7 @@ Item {
     required property var engine
     signal retry()
     signal newCard()
+    signal newProject()
     objectName: "stateCard"
     readonly property string kind: engine.state
     readonly property var spec: ({
@@ -20,8 +21,8 @@ Item {
                       detail: qsTr("Ask the person who runs it to add you."), action: ""},
         "signedout": {glyph: "lock", tone: "neutral", title: qsTr("Signed out"),
                       detail: qsTr("Your session ended, so the saved boards were removed from this device."), action: qsTr("Try again")},
-        "noprojects": {glyph: "columns", tone: "neutral", title: qsTr("No projects yet"),
-                       detail: qsTr("Projects you belong to show up here with their boards."), action: ""},
+        "noprojects": {glyph: "columns", tone: "neutral", title: qsTr("Create your first project"),
+                       detail: qsTr("A project keeps the cards, people and agents for one goal together."), action: qsTr("New project")},
         "empty": {glyph: "columns", tone: "neutral", title: qsTr("This board is empty"),
                   detail: qsTr("Add the first card and it shows up in Ready."), action: qsTr("New card")}
     })
@@ -38,13 +39,15 @@ Item {
             detail: root.cur.detail
         }
         TaosButton {
+            readonly property bool adds: root.kind === "empty" || root.kind === "noprojects"
+            objectName: root.kind === "noprojects" ? "stateNewProject" : "stateAction"
             Layout.alignment: Qt.AlignHCenter
             visible: root.cur.action !== ""
             text: root.cur.action
-            variant: root.kind === "empty" ? "primary" : "default"
-            glyph: root.kind === "empty" ? "plus" : "refresh"
+            variant: adds ? "primary" : "default"
+            glyph: adds ? "plus" : "refresh"
             enabled: root.kind !== "empty" || root.engine.actionsEnabled
-            onClicked: root.kind === "empty" ? root.newCard() : root.retry()
+            onClicked: root.kind === "empty" ? root.newCard() : root.kind === "noprojects" ? root.newProject() : root.retry()
         }
     }
 }

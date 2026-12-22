@@ -10,17 +10,28 @@ C.Popup {
     required property var engine
     /// A project was picked (the sheet has closed).
     signal chosen(string id)
+    signal newProjectRequested()
     objectName: "projectSheet"
     modal: true; dim: true; focus: true
     width: parent ? parent.width : 390
     x: 0; y: parent ? parent.height - height : 0
     padding: 12
-    height: Math.min(parent ? parent.height * 0.7 : 500, listProjects.contentHeight + 70)
+    height: Math.min(parent ? parent.height * 0.7 : 500, listProjects.contentHeight + 94)
     C.Overlay.modal: Rectangle { color: Look.scrim }
     background: Rectangle { radius: 16; color: Look.ground; border.width: 1; border.color: Look.hairline }
     contentItem: ColumnLayout {
         spacing: 6
-        TaosText { text: qsTr("Projects"); font.pixelSize: Look.title; font.weight: Font.DemiBold; Layout.margins: 4 }
+        RowLayout {
+            Layout.fillWidth: true
+            TaosText { text: qsTr("Projects"); font.pixelSize: Look.title; font.weight: Font.DemiBold; Layout.margins: 4; Layout.fillWidth: true }
+            TaosButton {
+                objectName: "phoneNewProject"
+                implicitHeight: Look.minHit
+                glyph: "plus"
+                text: qsTr("New project")
+                onClicked: { root.close(); root.newProjectRequested() }
+            }
+        }
         ListView {
             id: listProjects
             Layout.fillWidth: true; Layout.fillHeight: true; clip: true

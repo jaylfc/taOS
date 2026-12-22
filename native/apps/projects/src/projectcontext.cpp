@@ -20,7 +20,8 @@ QString tabsFile() { return BoardCache::directory() + u"/tabs.ini"_s; }
 
 // Flags that are about the board itself.
 const QStringList kBoardFlags{u"--card"_s, u"--view"_s, u"--group"_s, u"--search"_s, u"--label"_s, u"--priority"_s,
-                              u"--menu"_s, u"--new"_s, u"--tray"_s, u"--filters"_s, u"--palette"_s};
+                              u"--menu"_s, u"--new"_s, u"--tray"_s, u"--filters"_s, u"--palette"_s,
+                              u"--new-project"_s};
 } // namespace
 
 ProjectContext::ProjectContext(QObject *parent) : QObject(parent) {}

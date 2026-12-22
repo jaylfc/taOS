@@ -86,7 +86,8 @@ downgrade to `ws://`, and there is no private-CA support yet.
 
 One `Error` enum. A 401 anywhere is `Error::Unauthenticated` (`is_unauthenticated()`),
 so a UI can drop to the lock screen. 403 is `Forbidden { csrf }`, then
-`NotFound`, `Conflict`, `RateLimited { retry_after }`, `Validation { fields }`
+`NotFound`, `Conflict { details }` (the body's other keys, such as which field was taken and free values for it;
+Qt reads them with `Error::fields()`), `RateLimited { retry_after }`, `Validation { fields }`
 (422), `BadRequest`, `Http { status }` (other 4xx, for example 410), `Server`
 (5xx), `Transport`, and `Decode { path, body }` with a truncated body. The
 controller mixes `{"detail": ...}` and `{"error": ...}` (and OpenAI-shaped
@@ -331,7 +332,9 @@ once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
 - The board engine counts every change to a card (`m_cardRev`). A read, of one card or of the whole board, that was
   asked before the latest change does not replace the card: it keeps what is on screen and is read again. Anything new
   that writes to the engine's cards bumps the count.
-- `create/tab.cmake` is included like a tab folder's, for the new project form. `create` is not a tab.
+- `create/` holds the new project form (`create/README.md`). It is included like a tab folder but is not a tab. "New
+  project" (sidebar, a phone's project list, the screen with no project), `Ctrl+Shift+N` and `--new-project` open
+  it; `POST /api/projects` (a person's session only) creates, and the new project opens on its board.
 - The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
   `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots
   (desktop, 3840x1200, mid and phone, dark and light; `THEMES="parallax workbench"` repeats them per theme).

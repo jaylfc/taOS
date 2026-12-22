@@ -3,6 +3,8 @@
 # Offscreen screenshots of the Projects app against the fake controller (effects such as blur do not render
 # offscreen; the rest does).
 #   shots.sh <build dir> <out dir> [matrix|quick|probe]
+#   shots.sh <build dir> <out dir> create              the new project form and the screen with no project, desktop
+#                                                      and phone, dark and light (--new-project); THEMES and SIZES narrow or widen it
 #   shots.sh <build dir> <out dir> tab <tab id>    that tab on desktop, ultrawide, mid and phone, dark and light (--tab)
 # THEMES="a b" repeats the tab shots for each of those themes (TAOS_THEME); unset, the default theme. The themes
 # are the shipped ones in native/shell/themes unless TAOS_THEME_DIR says otherwise.
@@ -37,6 +39,26 @@ shot() {
 
 if [ "$MODE" = quick ]; then
   shot quick-wide-dark 1920x1080 dark
+  exit 0
+fi
+
+if [ "$MODE" = create ]; then
+  for theme in ${THEMES:-default}; do
+    suffix=""
+    if [ -n "${THEMES:-}" ]; then
+      export TAOS_THEME=$theme TAOS_THEME_DIR=${TAOS_THEME_DIR:-$HERE/../../../shell/themes}; suffix="-$theme"
+    fi
+    for size in ${SIZES:-1280x820 1920x1080 3840x1200 800x900 390x844}; do
+      for variant in dark light; do
+        ctl '{"seed":true}'
+        rm -f "$CACHE"/*.json
+        shot "new-project-$size-$variant$suffix" "$size" "$variant" --project prj-taos --new-project
+        ctl '{"seed":true,"create":{"none":true}}'
+        rm -f "$CACHE"/*.json
+        shot "no-projects-$size-$variant$suffix" "$size" "$variant"
+      done
+    done
+  done
   exit 0
 fi
 

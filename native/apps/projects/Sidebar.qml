@@ -11,6 +11,7 @@ Item {
     required property var engine
     property bool compact: false
     signal chosen()
+    signal newProjectRequested()
     objectName: "sidebar"
 
     Rectangle { anchors.fill: parent; color: Look.surface }
@@ -73,6 +74,19 @@ Item {
                     }
                 }
             }
+        }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Look.hairline }
+        TaosButton {
+            objectName: "newProjectButton"
+            Layout.fillWidth: true
+            Layout.margins: Look.space2
+            implicitHeight: 36
+            variant: "ghost"
+            glyph: "plus"
+            text: root.compact ? "" : qsTr("New project")
+            accessibleName: qsTr("New project")
+            onClicked: root.newProjectRequested()
+            C.ToolTip.visible: root.compact && hovered; C.ToolTip.text: qsTr("New project"); C.ToolTip.delay: 400
         }
     }
 

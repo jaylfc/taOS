@@ -56,7 +56,7 @@ public:
     QString message() const { return m_message; }
     /// For RateLimited: how long the controller asked us to wait, or 0.
     int retryAfterMs() const { return m_retryAfterMs; }
-    /// For Validation: the failing fields, `[{"location","message"}]`.
+    /// For Validation: the failing fields, `[{"location","message"}]`. For Conflict: the body's other keys, if any.
     QJsonValue fields() const { return m_fields; }
     /// True when the same call may succeed later (Network, Server, RateLimited).
     bool isRetryable() const;
