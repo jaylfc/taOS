@@ -237,9 +237,9 @@ async def test_the_bus_names_a_sender_by_the_full_registry_id(vapp):
 
 
 @pytest.mark.asyncio
-async def test_the_cursor_stays_until_a_window_is_complete(vapp, monkeypatch):
-    """The bus returns the newest rows only: a full answer may have left older
-    ones out, so the next read asks for the same window again."""
+async def test_the_cursor_moves_on_after_a_full_answer_too(vapp, monkeypatch):
+    """The bus returns the newest rows of a window, so asking for the same
+    window again would only repeat them."""
     from tinyagentos import device_agents
 
     asked = []
@@ -249,18 +249,12 @@ async def test_the_cursor_stays_until_a_window_is_complete(vapp, monkeypatch):
         return [{"from": "a", "ts": since + 10}, {"from": "b", "ts": since + 20}]
 
     monkeypatch.setattr(device_agents, "_fetch_bus", fetch)
-    monkeypatch.setattr(device_agents, "_clock", lambda: 1_800_000_000.0)
-    monkeypatch.setattr(device_agents, "_BUS_TTL_S", 0.0)
     monkeypatch.setattr(device_agents, "_BUS_LIMIT", 2)
     vapp.state.device_agent_seen = None
     await _agent(vapp, "seat")
     await _state(vapp)
     await _state(vapp)
-    assert asked[1] == asked[0]
-    monkeypatch.setattr(device_agents, "_BUS_LIMIT", 3)
-    await _state(vapp)
-    await _state(vapp)
-    assert asked[-1] == asked[0] + 20
+    assert asked[1] == asked[0] + 20
 
 
 @pytest.mark.asyncio

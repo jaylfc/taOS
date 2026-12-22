@@ -1215,6 +1215,7 @@ class AuthManager:
                 raise ValueError("cannot delete the last admin")
         return target
 
+    @_serialized
     def delete_user(self, username: str, by_admin_username: str) -> None:
         """Remove a user. Admin only, can't delete self, can't delete last admin."""
         target = self.check_delete_user(username, by_admin_username)

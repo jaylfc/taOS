@@ -3,6 +3,7 @@ stays repeatable when the clean-up of its sessions fails."""
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 
@@ -64,3 +65,29 @@ async def test_a_refused_deletion_touches_no_sessions(live, clock):
     store = live.app.state.coding_live_store
     assert len(await store.list_sessions(live.admin_id)) == 1
     assert await store.by_credential(made["credential"]) is not None
+
+
+@pytest.mark.asyncio
+async def test_no_other_write_fits_inside_a_deletion(live, monkeypatch):
+    """A write that read the accounts before the deletion, and saved after it,
+    would bring the account back."""
+    _, bob = live.person("bob")
+    await bob.aclose()
+    auth = live.app.state.auth
+    writer = threading.Thread(
+        target=auth.update_profile, args=("admin", "Changed Meanwhile", None))
+    real = auth.revoke_user_sessions
+    fitted_in = []
+
+    def in_the_middle(user_id):
+        writer.start()
+        writer.join(0.5)
+        fitted_in.append(not writer.is_alive())
+        return real(user_id)
+
+    monkeypatch.setattr(auth, "revoke_user_sessions", in_the_middle)
+    auth.delete_user("bob", "admin")
+    writer.join(5)
+    assert fitted_in == [False]
+    assert auth.find_user("bob") is None
+    assert auth.find_user("admin")["full_name"] == "Changed Meanwhile"

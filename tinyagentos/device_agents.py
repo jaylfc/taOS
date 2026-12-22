@@ -54,9 +54,9 @@ async def _fetch_bus(since: float) -> list[dict] | None:
 async def _last_seen(app_state) -> dict[str, float]:
     """{sender: newest message time}, read from the bus at most every TTL.
 
-    Only newer messages are asked for after a complete read. The bus returns
-    the newest ``_BUS_LIMIT`` of a window, so a full answer may have left
-    older ones out: the cursor stays then. A failed read keeps what is already
+    Only newer messages are asked for after the first read. The bus returns the
+    newest ``_BUS_LIMIT`` of a window, so a sender older than those is not
+    seen; asking again would not bring it. A failed read keeps what is already
     known.
     """
     cache = getattr(app_state, "device_agent_seen", None)
@@ -72,10 +72,7 @@ async def _last_seen(app_state) -> dict[str, float]:
         sender, ts = _key(message.get("from")), message.get("ts")
         if sender and isinstance(ts, (int, float)):
             cache["seen"][sender] = max(ts, cache["seen"].get(sender, 0.0))
-    if messages and len(messages) < _BUS_LIMIT:
-        cache["cursor"] = max(
-            [cache["cursor"]]
-            + [m["ts"] for m in messages if isinstance(m.get("ts"), (int, float))])
+            cache["cursor"] = max(ts, cache["cursor"])
     return cache["seen"]
 
 
