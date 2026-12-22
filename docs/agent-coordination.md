@@ -309,9 +309,11 @@ admin), or a per-agent token whose `from_agent` is its own name; any other
 sender name is a 403. Before this any signed-in member could read or post into
 any agent's inbox, and an agent token could send under any name.
 
-**The SSE stream proxy requires a channel.** `GET /api/a2a/bus/stream` returns
-400 without `?channel=<thread>`; there is no all-threads mode yet, so watching
-several threads means one connection each.
+**The SSE stream proxy takes an optional channel.** `GET /api/a2a/bus/stream?channel=<thread>`
+follows one thread; an empty or missing `channel`, or `channel=*`, subscribes to ALL threads
+(no `thread` filter is forwarded to the bus). `since` is a message timestamp (a finite float),
+never an id; any other query parameter is a 400. When per-channel bus ACLs land the all-threads
+form must be filtered to the threads the caller may read.
 
 **First boot redirects browsers to the desktop OOBE, not `/auth/setup`.** On a
 fresh install with no user configured, a request whose `Accept` header includes
@@ -330,7 +332,16 @@ refused until the owner lists that host: `server.trusted_forwarded_hosts:
 [taos.example.com]` in `data/config.yaml`, or `TAOS_TRUSTED_FORWARDED_HOSTS`
 (comma separated). An Origin matching `X-Forwarded-Host` is accepted only when
 that host is on the list; the header is never trusted by default. Scripts that
-send no `Origin` are not judged by this check.
+send no `Origin` are not judged by this check. HTML responses (the server-rendered
+`/auth/setup` and `/auth/login` pages, and the SPA shell) carry
+`Referrer-Policy: same-origin` so a same-origin form POST keeps its real `Origin`
+instead of becoming `Origin: null` under `no-referrer` (JSON/API responses keep
+`no-referrer`). An `Origin: null` is still refused unless the browser also sends
+`Sec-Fetch-Site: same-origin`: that header is set by the browser itself and proves
+the submit came from our own page (privacy settings or extensions can still null
+the Origin on a same-origin form post). Both server-rendered auth pages also
+declare `/static/favicon.ico` so a browser does not fall back to the
+auth-gated `/favicon.ico` and log a 401.
 
 **The setup checklist's NPU step accepts either live NPU backend (#328).**
 On a Rockchip board, `GET /api/setup/status` reports `npu_backend_running`
@@ -440,6 +451,13 @@ whenever a fingerprint is known (a discovered candidate, or
 `--expect-fingerprint`; `scripts/install-worker.sh` plumbs the fingerprint
 out of `discovery --pick`), so an impostor is refused before any pairing
 state is created. The pairing code and admin approval flow are unchanged.
+
+Right after a successful claim the worker asks for the proof once more and
+pins the proven fingerprint in its state directory (`controller_fingerprint`,
+0600). The worker link checks every controller against that pin (see
+"Cluster worker link"). `controller_proof_fingerprint` is the pure check both
+use: the fingerprint is computed from the returned key, never read from the
+reply.
 
 ## Spend model tokens on judgement, not on waiting
 
@@ -698,9 +716,26 @@ Rules that matter when you use it:
   is reported as `vram_verified: false` rather than as free.
 - The channel defaults to `gpu`; point every agent at the same thread with
   `TAOS_A2A_GPU_CHANNEL`.
+- **`resource` names one card.** Use its lease resource (`gpu-cuda-1`), the
+  card's uuid, or `any`. A worker heartbeat carries one row per card, so CHECK
+  and CLAIM measure that card's own free and total memory, never the node's
+  first card or the sum of its cards. `any` picks the free card with the most
+  room (on a re-claim, the card you already hold). A uuid resolves to the
+  card's id before anything is keyed on it, so one card is one lease under
+  either name. A card that could not be measured, or whose sample is older
+  than three heartbeats (15 s), reads as unknown (`free_mb: null` and
+  `capacity_mb: null`, admitted with `vram_verified: false`), never as 0 MiB
+  free and never judged against the card's total size. A worker that sent
+  per-card rows and then sends none (or only invalid ones) reads as unknown
+  on every card at once. A worker that has never sent per-card rows (an
+  older worker) is checked against its single figure, as before. Bus claims
+  stay node-wide: another holder's `[GPU CLAIM]` on the node blocks every card
+  on it, because the line names no card.
 
 `check` returns `admitted`, `blockers`, `free_mb`, `capacity_mb`, `claimed_mb`,
-`vram_verified`, `reason`, and the `claims` it folded. `claim` returns the
+`vram_verified`, `reason`, the `resource` and `device` (the card row the
+figures came from, null when the worker sends no per-card rows), and the
+`claims` it folded. `claim` also returns `device`. `claim` returns the
 `lease_id` and `epoch` (when the node is a cluster worker) and the exact `line`
 posted. `renew` accepts an optional `epoch` body field that must match the lease's
 current epoch; a mismatch is refused with `409` so a replaced lease is not
@@ -733,8 +768,10 @@ then refuses new non-exempt requests with `503` + `Retry-After: 2` and
 `{"reason": "draining"}` while in-flight requests finish normally, and
 `GET /api/system/drain` reports `{draining, in_flight, oldest_s}`. The drain and
 health routes stay exempt and keep answering. The endpoints live in
-`tinyagentos/routes/drain.py` and the wiring helper in `middleware/drain.py`
-(moved out of `routes/system.py` / `app.py` for the file-size ratchet); drain
+`tinyagentos/routes/drain.py`; the drain middleware wiring (`wire_drain`) and the
+drain/cluster/lock-feed router includes are grouped in
+`tinyagentos/routes/cluster_group.py` (moved out of `app.py` /
+`routes/__init__.py` for the file-size ratchet, tsk-iwcu2s rework); drain
 state lives on `app.state` and persists until the process restarts, which is
 exactly when the controller is bounced after draining.
 
@@ -748,7 +785,7 @@ Before this, the native agent authenticated as the **owner** -- the caller's bro
 | canonical_id | `taos-agent-<install8>-<date>-<time>` |
 | handle | `@taOS-agent-<install8>` |
 | owner | the install's primary user (`user_id`) |
-| scopes | `a2a_send`, `a2a_receive` |
+| scopes | `a2a_send`, `a2a_receive` at mint, plus the `SYSTEM_AGENT_API_SCOPES` set (files, project tasks, canvas, decisions, notes, todo, doc review, observatory, registry feeds, `notifications_write`; never admin scopes) granted in `native_agent_identity.py` |
 | token | `<data_dir>/.taos_agent_token`, mode 0600 |
 
 Minted by `ensure_native_agent_identity()` in `tinyagentos/native_agent_identity.py`, from two idempotent call sites: `/auth/setup` (fresh install) and lifespan startup (an install that upgraded into this code). Neither is fatal on failure -- an install without the identity is degraded, not broken.
@@ -759,13 +796,13 @@ Minted by `ensure_native_agent_identity()` in `tinyagentos/native_agent_identity
 
 **Registry rows carry `install_id`** (migration v6). Blank means **unknown**, not "this install": rows minted before installs were tracked have none, and `list_for_install()` refuses a blank id rather than scooping them all up. That query is what a per-machine revocation would be built on.
 
-**Scopes are deliberately minimal.** Bus participation only. Anything further goes through the normal user-mediated scope-request flow; a first-boot mint that silently granted file or task access would be a privilege grant nobody approved.
+**Scopes are deliberately narrow.** The mint itself carries bus participation only (`NATIVE_AGENT_SCOPES`); the wider `SYSTEM_AGENT_API_SCOPES` are the fixed set the OS agent needs for its own tools (see the allowlist below), and admin-only scopes (users, secrets, settings) are excluded. Anything further goes through the normal user-mediated scope-request flow.
 
 **Three boundaries worth knowing before you build on this:**
 
-- The token does **not** authenticate desktop control. `/api/desktop/*` resolves the acting user from a session, and the middleware sets `user_id = None` for registry JWTs, so a registry token arrives there as nobody. Desktop control still uses the session or the host local token.
+- The token authenticates desktop control for **this identity only**. `/api/desktop/{command,screenshot,layout,panel-shot}` are on the agent-bearer allowlist, and the middleware sets `user_id` to the install owner only when the JWT is the active `taos-native` identity; any other agent (deployed, external, or a superseded native token) gets 403 there. Sessions and the host local token still work.
 - **The revocation feed covers agent identities only, and that is a decision rather than a gap.** `GET /api/agents/registry/revoked` reads `agent_registry` and returns `{canonical_id, revoked_at}` per entry. Human credential withdrawal is handled through the session/auth layer, so humans will never appear here. Decided 2026-08-13, after a downstream spec was written assuming the opposite. If you are building something that needs to learn a *human's* credential was withdrawn, this feed is the wrong source and the requirement should be raised rather than implemented against it -- `tests/test_agent_registry.py::test_revoked_feed_shape` fails if the feed is widened, deliberately.
-- **Nothing in the chat runtime reads the token yet.** The identity is minted; wiring it into what the agent sends is a separate change. It is deliberately absent from the agent manual until then -- the manual is injected into the agent's prompt and sits at its size ceiling, so it should not describe a capability the agent does not yet have.
+- **The chat runtime does use the token.** `taos_agent_runtime` rotates it at startup and hands the fresh credential to the OS agent's harness for taOS API calls (it replaced the admin local token), and `run_native_agent_token_renewal` keeps it fresh. The agent manual stays short because it is injected into the agent's prompt and sits at its size ceiling.
 
 ## The controller's service identity
 
@@ -822,6 +859,30 @@ prefixes, so their long cache is unchanged.
 
 A client that caches `/api/` responses itself must therefore do so in memory for
 the life of the session, not on disk.
+
+## Moving agent identities to another controller (registry import)
+
+A machine that ran its own controller hands its agents to the household
+controller with every `canonical_id` unchanged. Admin-only (admin session or
+the host local token; agent tokens get 403):
+
+- `GET /api/agents/registry/export?source=<name>`: every `agent_registry` and
+  `agent_sponsorship` row as `{"format": "taos-agent-registry-export",
+  "version": 1, "source", "agents", "sponsorships"}`.
+- `POST /api/agents/registry/import` with `{"document", "include_inactive",
+  "owner_user_id"}`: inserts each row as is and records the source machine.
+  All or nothing: any clash (same canonical_id with different fields, a handle
+  held by another active agent, a differing sponsorship) answers 409 with
+  `conflicts` and writes nothing. Identical rows report `unchanged`; rows that
+  are not active report `skipped_inactive` unless `include_inactive` is true.
+  A handle is never renamed or reassigned.
+- `POST /api/agents/registry/mark-moved` with `{"controller", "canonical_ids"}`
+  on the source: those rows get status `moved`, stop being served (token
+  checks and handle lookups need `active`), and `GET
+  /api/agents/registry/{id}` answers 410 with `moved_to`.
+
+taosctl: `agent-registry export|import|mark-moved`. Operator steps:
+[docs/runbooks/agent-registry-move.md](runbooks/agent-registry-move.md).
 
 ## Agent API surface (scoped registry JWT)
 
@@ -883,6 +944,16 @@ The registry-JWT surface, by scope:
   the sole per-project gate, so an agent granted board A can never receive
   board B in the aggregate. Optional `?status=open|claimed|closed` filters
   tasks and is validated up front (400 on anything else).
+- **project_tasks_read**: LOOK at one project's board and nothing else. Opens
+  the `GET` task routes listed under project_tasks (list, ready, one card,
+  comments, checklist items, context) and includes the project in the
+  cross-project aggregate. Every write is refused 403: claim, release, close,
+  reopen, comment, create and edit. (An agent whose write grant is on another
+  project gets that project's usual 404 instead.) It does NOT make the agent a project member
+  and does not add it to the project's channel. Use it for agents that audit or
+  report, so they can check whether something is already carded. It is given by
+  approving a permission request: a project invite always adds project_tasks, so
+  an invite that asks for read only is refused with 400.
 - **project_tasks_create**: `POST /api/projects/{pid}/tasks` (author new cards).
   This is a SEPARATE scope from project_tasks and is off by default; grant it
   explicitly when an agent needs to create cards.
@@ -1210,6 +1281,65 @@ notifications (`task.claimed`, `task.closed`, `task.reopened`,
 `task.unquarantined`) name the task and project the same way, so they go only to
 the project's owner and each admin.
 
+## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
+
+INTERIM SURFACE: Jay's Orange Pi (home controller) agents should appear on the
+phone's lock screen NOW; full cluster sync (P3) is weeks out. The phone's
+session-user feed polls this route on the home controller and writes the
+lock's 0600 JSON. The greeter never calls it. When P3 sync lands, the phone
+feed drops this route and the owner revokes the tokens.
+
+**The route.** `GET /api/cluster/lock-feed` returns EXACTLY these fields and
+nothing else, built through an explicit server-side allowlist (the client never
+filters):
+
+```json
+{
+  "node": "<this controller's display name>",
+  "generated_at": 1796662127.7011507,
+  "agents": [
+    {
+      "id": "agent-id", "name": "Display Name", "emoji": null,
+      "avatar_url": null, "color": "#888888", "status": "online",
+      "node": "<controller name>", "unread": 0
+    }
+  ],
+  "approvals_pending": 0,
+  "notifications_unread": 0
+}
+```
+
+`status` is `online` (agent running), `busy` (deploying or paused; the record
+carries no turn-in-progress signal) or `offline` (anything else). `unread` is
+the TOKEN OWNER's unread count in that agent's DM channel, counted not listed;
+an owner not entitled to the channel sees 0. `approvals_pending` counts the
+owner's pending decisions; `notifications_unread` counts the owner's unread
+notifications. Message text, previews, task titles, approval contents,
+framework, model, persona and every other agent field are excluded even when
+the underlying records carry them (pinned by `tests/test_lock_feed.py`).
+
+**The token kind.** A dedicated `lock_feed` credential class, a fourth
+credential beside registry JWT, device bearer and session:
+
+- Mint: `POST /api/cluster/lock-feed/tokens` with body `{"label": "..."}`,
+  OWNER SESSION ONLY (a signed-in user's session cookie; agent, registry,
+  device, local and lock_feed tokens are refused 403). The plaintext token is
+  returned ONCE, in that response.
+- List: `GET /api/cluster/lock-feed/tokens` returns the owner's live tokens
+  with `label`, `created_at`, `last_used_at`; never the token, never the hash.
+- Revoke: `DELETE /api/cluster/lock-feed/tokens/{id}` takes effect IMMEDIATELY:
+  the next request with that token gets 401.
+- The store (`tinyagentos/lock_feed_store.py`, `lock_feed_tokens.db`) keeps
+  only a SHA-256 hash of each token. Tokens are `lft_`-prefixed. It is opened,
+  initialised and closed by the `DeviceStores` holder
+  (`tinyagentos/device_stores.py`) and attached to `app.state.lock_feed_store`
+  (tsk-iwcu2s rework: moved out of `app.py` for the file-size ratchet).
+- Scope: valid ONLY for `GET /api/cluster/lock-feed`. That path is a
+  credential-owned exempt path (like the cluster HMAC routes and the LLM
+  gateway): the session gate lets it through without a credential and the
+  ROUTE resolves the `lft_` bearer itself, so every other route still answers
+  401 for the token. Unknown or revoked tokens fail closed the same way.
+
 ## Console-only PIN sign-in (third passthrough, narrowest)
 
 A touchscreen device with no keyboard could not sign in at all, so a PIN is an
@@ -1449,6 +1579,15 @@ discarded. Sessions persist as channel rows, per (user, agent).
   Optional JSON body `{"project_id": "..."}` files the new channel
   under that project so project-scoped windows keep it visible.
 
+**Fork conversation (copy).** `POST /api/chat/channels/{channel_id}/fork`
+(tinyagentos/routes/chat_fork.py, taOS #142) copies the thread up to a chosen
+message into a new, independent conversation (copy semantics): later messages in
+either conversation never touch the other. Body `{"message_id": "<fork-point
+message id>", "name": "<optional>"}`; returns `{"channel_id": "<new
+conversation id>"}`, 400 when `message_id` is missing, 404 when the fork-point
+message is absent. The new channel records a `forked_from` source link in its
+settings. Requires a person session (`current_user`).
+
 **Auth model.** A person's session only: agent-bound tokens and
 registry JWTs are refused (403), as is any caller with no person
 identity. The channel's human member and `created_by` are the
@@ -1577,9 +1716,10 @@ hidden. The projection is a whitelist, so a column added to
 `agent_scope_requests` later has to be opted IN rather than leaking by default.
 
 The list is BOUNDED (`DEFAULT_LIST_LIMIT`, 200, in
-`tinyagentos/agent_scope_requests_store.py`). Decided rows are never deleted --
-there is no retention sweep -- so an unbounded list would grow with an agent's
-whole decision history. The two lifecycle groups truncate in OPPOSITE
+`tinyagentos/agent_scope_requests_store.py`). Decided rows are never deleted.
+A pending row older than the agent-request TTL is marked `expired` (see below);
+that changes status, it does not remove the row. An unbounded list would still
+grow with an agent's whole decision history. The two lifecycle groups truncate in OPPOSITE
 directions, and that is the point:
 
 - **Pending** rows are taken oldest-first and ahead of everything else. The
@@ -1623,6 +1763,79 @@ it. The deny reason box is capped at the route's 2000 characters. Every requeste
 SUBSET (the unticked scopes are simply not sent in `granted_scopes`); Allow is
 disabled with nothing ticked. Deny requires a reason. Either decision drops the
 row from the pending list on the refetch.
+
+## Pending auth and scope requests expire
+
+A pending row in `auth_requests` or `agent_scope_requests` expires after 14
+days by default. `TAOS_AGENT_REQUEST_TTL_DAYS` overrides that with a positive
+number of days, and a fraction such as `0.5` is allowed. An empty value, a
+non-number, zero, or a negative number keeps 14 days, so a bad setting does
+not expire the whole queue. The cutoff is read when a list, create, status
+poll, approve, or deny runs, and the row's `created_ts` is parsed as an ISO
+timestamp (a trailing `Z` is accepted, a naive timestamp is treated as UTC).
+A timestamp that cannot be parsed stays pending.
+
+Expiry sets `status` to `expired`, `decided_by` to `expiry`, and `decided_ts`
+to the moment of the sweep. The row leaves every `status=pending` list,
+including the Decisions access-request and scope-request sections, and its
+bell notification (`source` `auth_requests` or `agent_scope_requests`) is
+archived. The row stays in the database. Approve or deny of an expired row is
+the existing 409, `request is already 'expired'`, and no identity is minted
+and no grant is written. Expired rows do not count toward the pending caps
+(5 auth requests per identity and framework, 10 scope requests per agent).
+`expired` is not a new public filter value: `GET /api/agents/scope-requests`
+still accepts only `pending`, `approved`, `denied`, and `all`, and an unknown
+status is still 400. The public scope-request shape is unchanged; `decided_by`
+stays withheld there. The auth-request status poll returns `status: expired`
+and does not include a token.
+
+## A name already held by an active agent
+
+`GET /api/agents/auth-requests` adds `existing_agent` on each pending row.
+It is `null` when the requested name is free. When the name already maps to
+an active agent, looked up the same way approve looks it up (slug, then the
+normalised handle, so `@taOS-dev` matches a row stored as `@taOS-dev`), the
+field is:
+
+```
+{
+  "canonical_id": "...",
+  "handle": "@taOS-dev",
+  "display_name": "taOS-dev",
+  "origin": "taos-internal",
+  "explanation": "The name @taOS-dev is already the active agent taOS-dev (taos-internal). Approving cannot create another agent with that name. Add taOS-dev to a project, or deny this request.",
+  "actions": ["add_to_project", "deny"]
+}
+```
+
+A same-origin active agent gets the same actions and an explanation that
+approving again would fail. The Decisions access-request card shows that
+sentence and offers "Add {display name} to the project" or Deny. It does not
+offer Allow. Add posts `POST /api/agents/auth-requests/{id}/use-existing`
+with `{project_id, granted_scopes}`. `project_id` is required (the request's
+own project is used when the body omits it). `granted_scopes` defaults to the
+requested scopes and may narrow them, not widen them. The route is admin
+only. It holds the same per-request lock as approve, then marks the
+still-pending request `refused` (no `canonical_id`, no token) before it calls
+`add_agent_to_project` for the EXISTING canonical_id (`reconcile` false, so
+grants already held stay). If a deny, an expiry, or another decision wins
+that conditional update, the route returns 409
+`request was decided concurrently; check current status` and writes no grant
+and no membership. When the update wins, the response is
+`{status: "assigned", canonical_id, project_id, granted_scopes, request_status: "refused", explanation}`
+and never includes a token. The status poll therefore shows `refused` and
+hands the requester nothing. Approving the same request is still a 409: a
+foreign origin (`taos-internal`, `taos-deployed`, and anything other than
+`external-selfjoin`) keeps the "different origin" / "pick a different
+identity_claim" refusal and does not mention assign-agent. A same-origin
+deferral still points at assign-agent. use-existing is the explicit operator
+action that may bind a foreign identity; approve is not.
+
+The desktop Decisions app shows a refused answer or note as the server's
+sentence: a non-empty string `detail`, otherwise a non-empty string `error`
+(so `{error: "already answered or not pending"}` is shown as that sentence),
+otherwise the messages in a FastAPI `detail` list. The Qt Decisions app
+already shows that controller sentence and is unchanged here.
 
 All owner-gated registry routes are existence-hiding (#2106): an authenticated
 caller who is not the owner gets the same 404 body as a nonexistent
@@ -1900,6 +2113,12 @@ Route module `tinyagentos/routes/device_pair_requests.py`:
   approved). The pending cap is enforced atomically so concurrent requests cannot
   exceed it.
 - `GET /api/devices/pair-requests/{pair_request_id}` returns its status.
+
+The device-bearer routers (pair requests, voice, state, avatar) mount without
+the CSRF dependency from `tinyagentos/routes/device_group.py`
+(`include_device_routers`), called from `register_all_routers` at the same
+point in the mount order; it was split out of `routes/__init__.py` for the
+file-size ratchet, like `cluster_group.py`.
 
 Approval or denial of a pair request is surfaced to the user through the Decisions app;
 agents must not grant pairing directly.
@@ -2333,16 +2552,19 @@ row the marketplace did not write.
 ### Id namespace: the marketplace shares one table with the Store
 
 `mcp_servers` is a single namespace that every installer on the platform writes
-to. The app Store registers a bundled `app-catalog/plugins/mcp-*` manifest under
-its **app id** with an empty config and relies on `MCPSupervisor._resolve_cmd`'s
-app-catalog fallback; the marketplace registers a curated entry under its
-**manifest id** with an explicit `cmd`. Two installers writing the same id means
-each destroys the other's row:
+to. The app Store registers a bundled plugin under its **app id**. An npm
+plugin stores the pinned launch `cmd` (plus the version and integrity) in that
+config. A remote plugin stores the hosted `url` and transport and does not
+download anything. Other Store methods still register an empty config and rely
+on `MCPSupervisor._resolve_cmd`'s app-catalog fallback. The marketplace
+registers a curated entry under its **manifest id** with an explicit `cmd`.
+Two installers writing the same id means each destroys the other's row:
 
 - a Store install of that app replaces the marketplace's config (`source:
-  marketplace`, `cmd`, `permissions`) with `{}` and drops the version — with the
-  real catalog registered, `_resolve_cmd` then returns `None` and `start()`
-  returns `False`, so the server the marketplace provisioned quietly stops being
+  marketplace`, `cmd`, `permissions`) with the Store config (an npm `cmd`, a
+  remote `url`, or `{}` for other methods) and drops the marketplace version.
+  A row left with `{}` makes `_resolve_cmd` return `None` and `start()` return
+  `False`, so the server the marketplace provisioned quietly stops being
   launchable;
 - a marketplace `DELETE` removes the shared row while the Store's
   `installed.json` still reports the app installed — the two surfaces disagree
@@ -2444,15 +2666,42 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
   multipart file part to temporary storage by the time it runs -- and answer
   `413`.
 
-**Both write paths REBUILD `AppConfig` field by field**, and a field missing
-from either rebuild is silently dropped on the next save, wiping whatever the
-user had set. This has now happened twice: `archive`, `archived_agents` and
-`github_app_id` (#2375) and `lora_ingest_proxy_url` (#2374). Adding a field to
-`AppConfig` means adding it at BOTH sites in this module.
-`test_save_config_preserves_all_to_dict_keys` compares the whole `to_dict()`
-key set against what survives a round trip and fails if one is forgotten.
-Never fix such a leak by removing the field from `to_dict()`: `save_config()`
-serialises from there, so that makes the setting unpersistable.
+Saving settings used to rebuild `AppConfig` from a fixed key list in two
+places (`PUT /api/config` and backup restore). A field missing from that list
+was silently reset on the next save. That wiped `archive`, `archived_agents`
+and `github_app_id` (#2375), then `lora_ingest_proxy_url` (#2374), then
+`wake_budget`, `container_provisioning`, `device`, `taos_agent`, `mdns`,
+`mdns_reflector`, `a2a`, `orb` and the in-memory `wallhaven_api_key`.
+`load_config`, `PUT /api/config` and the restore reload now call
+`tinyagentos.config_from_mapping.app_config_from_mapping`, which applies the
+parsed mapping, the migrations (agent defaults, the legacy LiteLLM port pin,
+rkllama provider rewrites) and the defaults in one place. A field this
+function does not special-case is still taken from the mapping when the key
+is present. The builder deep-copies that mapping before the legacy port pin,
+agent defaults and rkllama rewrites, and before it stores any field, so those
+steps and a later in-place edit of the running config do not change the
+mapping the caller still holds. `PUT /api/config?validate_only=true` still
+checks and does not
+write.
+`wallhaven_api_key` is still read only from the `WALLHAVEN_API_KEY`
+environment variable and is still left out of the yaml. The save path reads
+that variable again, so a save does not clear a key the process already has.
+`to_dict()` writes any other field that is not at its default, even when no
+explicit branch names it, and `save_config()` serialises from `to_dict()`.
+Removing a field from `to_dict()` makes that setting unpersistable.
+`tests/test_config_put_roundtrip.py` writes a non-default for every
+`AppConfig` field and fails if a GET then PUT of that yaml resets one.
+`test_save_config_preserves_all_to_dict_keys` still checks the key set.
+`container_provisioning.quota` / `.threshold` must be integers `>= 0`
+(a bool is not an integer) and `per_agent_quota` / `per_agent_threshold`
+must be mappings of integers `>= 0`; `validate_config` names each bad key.
+A bad value that is already in `config.yaml` does not stop startup:
+`PolicyConfig.from_app_config` substitutes the default (quota 2, threshold 5)
+or drops a bad per-agent entry and logs one warning naming the key.
+`app_config_from_mapping` raises one plain `ValueError` before any migration
+when `server` is not a mapping, `backends`/`agents` are not lists, or a list
+item is not a mapping; `PUT /api/config` answers `400` for it, with or without
+`?validate_only=true`.
 ## Agent memory mode (deploy + `PATCH /api/agents/{slug}/memory`, session-only)
 
 Route module `tinyagentos/routes/agents.py`. Owner routes behind the session
@@ -2531,6 +2780,7 @@ Behaviour common to all three:
   every LLM gateway key bound to `node:<name>`, so the node loses model access
   in the same step. The key stays dead after unblock; re-pairing does not
   resurrect it.
+- revoke and block also close the worker's live worker link at once.
 - revoke and block mark the in-memory worker **offline immediately** so the
   scheduler stops routing tasks to it, rather than waiting out the heartbeat
   timeout. The worker stays REGISTERED and therefore still visible in
@@ -2560,6 +2810,145 @@ too. A device token without `agents:read`, a registry JWT without
 `agents:read` (e.g. one minted by deploy for a DEPLOYED agent, which carries
 owner user_id + `memory_read` only), and any invalid token, stay anonymous.
 `signing_key` is stripped for everyone.
+
+Admin and full-view rows also carry `link: {state: "up"|"down", since}`, the
+worker link's state (below). It is separate from `status`, which follows the
+30 s heartbeat mark. The anonymous and `cluster_read` views do not include it.
+
+### Worker hardware disk inventory (`hardware.disks`)
+
+A worker's register and heartbeat bodies may carry `hardware.disks`, a
+read-only inventory of the machine's physical drives, built from one
+`lsblk -J -b` call and refreshed at most every 60 s. Each entry is an object
+with exactly these fields:
+
+| field | type | notes |
+|-------|------|-------|
+| `id` | string | non-empty; a sha256 of the disk's serial, or of its name when there is no serial, first 12 hex chars. The raw serial and device name are never sent. |
+| `model` | string | |
+| `size_bytes` | integer | |
+| `rotational` | boolean | `true` for a spinning disk. |
+| `transport` | string | e.g. `sata`, `sas`, `nvme`. |
+| `partitions` | list | one object per partition, each with exactly `fstype` (string), `mountpoints` (list of strings), `avail_bytes` (integer) and `use_pct` (string). |
+
+Validation (`_bad_hardware` -> `_bad_disks`, shared by `POST
+/api/cluster/workers` and `POST /api/cluster/heartbeat`): the list is optional
+(older workers omit it and registration keeps working); more than
+`MAX_DISK_INVENTORY_ENTRIES` (64, one shared constant in
+`tinyagentos/cluster/worker_protocol.py` that the worker also caps its list
+at before sending, so the two cannot drift) entries is refused with a 400; any
+entry whose fields break the shape above is refused with a 400 naming the
+offending field. The worker cuts an over-long inventory at the cap and logs
+once that it was cut, so a machine with many drives never fails registration.
+Older controllers ignore the unknown `disks` key.
+
+## Join-in-place worker (no worker LXC)
+
+A machine that already runs its own engines can join a controller as a worker without the privileged worker LXC that `scripts/install-worker.sh` builds: `python -m tinyagentos.worker <controller-url> --join-in-place` (`tinyagentos/worker/join_in_place.py`; design note `docs/design/join-in-place-worker-mode.md`). It pairs over the existing manual-PIN flow (show address and PIN, the controller approves), registers with the engines the host's backend probe already sees, and enrolls this machine's incus HTTPS listener as a controller remote with a pinned certificate through the signed `POST /api/cluster/workers/{name}/incus-enroll`. The listener binds ONE address (default: the local address the controller reaches the machine on; `--incus-address` overrides; wildcards are refused) on a safe-range port (default 30900, `--incus-port`). An existing `core.https_address` is never clobbered: the join refuses and names it unless `--replace-incus-listener` is passed. The controller side is unchanged, and a machine with no worker LXC enrolls clean (not `degraded`).
+
+For a one-shot host install there is also `TAOS_WORKER_MODE=in-place bash scripts/install-worker.sh <controller-url>`, which installs the join-in-place daemon as a systemd service running as the unprivileged `taos` system user (no password, no login shell, no group grants) instead of building the worker LXC: no new storage pool, no `incus admin init` / `incus launch`, no nftables rule, no bundled Ollama, and existing incus pools and containers are left alone. Defaults: install dir `/opt/tinyagentos`, state dir `/var/lib/taos-cluster-worker/state` (the state dir is refused outside `/var/lib/taos-cluster-worker/` or an `/opt` subpath). Pairing runs in the foreground as `taos` so the PIN shows on the installer's terminal before the service starts; the unit passes `--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`. In-place writes no sudoers drop-in and installs no deploy helper yet (remote engine installs arrive with the narrow helper allow-list, tsk-yqnv6q). On a re-run the unit is stopped before the install dir is reclaimed and restarted at the end.
+
+## Cluster worker instances (`GET /api/cluster/workers/{name}/instances`)
+
+Admin-only (`_ADMIN`). Read-only listing of the incus instances already
+running on an enrolled worker, so a join-in-place worker's containers can be
+shown without a privileged worker LXC. Returns `{"worker", "instances"}` with
+`status: 200`; each instance is `{name, status, type, project, created_at,
+agent, managed}` (`agent` is the `user.taos.agent` config key when set).
+
+The listing runs `incus list <remote>: --all-projects --format=json` through
+`containers._run`, so the exit code is seen. `--all-projects` is required:
+taOS agents live in the per-user project (e.g. `user-999`), and without the
+flag `incus list` only shows `default`, missing every agent container.
+
+Statuses:
+
+- `404` unknown worker.
+- `409` the worker has no enrolled incus remote. 409 means only "no enrolled remote", not "join-in-place": the join-in-place installer skips incus enrolment by default (`--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`), so such a worker has no remote until tsk-yqnv6q (root helper) lands (measured: taoscw1 runs `--no-incus-enroll` by design).
+- `502` the incus CLI failed or returned unparseable output. A failure is
+  never reported as an empty (but successful) listing: a failed or
+  unparseable `incus list`, or a failed `incus remote list`, answers 502 with
+  an error string, not `200 []` and not the `409` "no remote".
+
+`managed` is an ADVISORY name match against the taOS container records, not
+proof of ownership: verify before adopting an instance. (Stale-alias vs
+current-registration and real per-instance ownership are follow-up cards.)
+
+## Cluster worker link (`/api/cluster/workers/{name}/link`)
+
+One websocket a paired worker opens to its controller; the controller reaches
+that worker's engines and services through it. Route module
+`tinyagentos/routes/cluster_link.py`; registry `tinyagentos/cluster/worker_link.py`;
+wire format `tinyagentos/cluster/link_frames.py`; worker side
+`tinyagentos/worker/link.py`. The register reply carries `"worker_link": true`
+so a worker only dials a controller that serves it.
+
+- **Auth.** Session-exempt (websocket scopes pass the HTTP middleware); the
+  route's HMAC check is the only gate. Headers: `X-TAOS-Worker-Name`,
+  `X-TAOS-Timestamp`, `X-TAOS-Signature`, `X-TAOS-Nonce` (32-128 lowercase
+  hex). Signed string: `<ts>.GET.<path>.<sha256("taos-worker-link-upgrade:" + nonce)>`,
+  checked by `verify_worker_hmac_headers` (shared with `require_worker_hmac`).
+  The signed name must equal `{name}`; a nonce is accepted once within the
+  300 s timestamp window (kept for 600 s, twice the window, so clock skew
+  either side is covered; remembered per worker, so one worker cannot crowd
+  out another's). The cache is in memory: a controller restart clears it. Any failure answers 401 before the socket is accepted.
+- **Controller proof inside the session.** First frame from the worker:
+  `hello{nonce}`. The controller answers `proof`: `build_pairing_proof` over
+  `session_proof_nonce` = HMAC-SHA256(pairing key,
+  `"taos-worker-link-proof:" + hello nonce + ":" + upgrade nonce`), never over
+  the bare hello nonce, so the proof is specific to this link and cannot be
+  fetched from the unauthenticated HTTP identity-proof endpoint by a server
+  that lacks the pairing key. The `proof` frame also carries a fresh random
+  `challenge` (64 hex). The worker checks the proof against its pinned hub
+  fingerprint and answers `ready{mac}`, where `mac` = HMAC-SHA256(pairing key,
+  `"taos-worker-link-ready:" + challenge + ":" + worker name + ":" + upgrade
+  nonce`) (`link_frames.ready_mac`). A missing or wrong `mac` closes the
+  socket with 4005 and no link is registered. The controller re-reads the
+  pairing key just before registering the link (a revoke during the
+  handshake closes it with 4004). Nothing is forwarded in either direction
+  before that.
+- **Residual risk.** On plain `ws://`, an on-path relay can pass the whole
+  handshake through to the real controller and then inject frames: frames
+  are not authenticated after the handshake. Use `https://`/`wss://` or a
+  private network between worker and controller. A captured upgrade replayed
+  later, even to a restarted controller whose in-memory nonce cache is empty,
+  gets no link: it cannot answer the fresh challenge without the pairing key.
+  The nonce cache stays as defence in depth.
+- **Frames.** JSON text control frames `open{stream, method, path, query,
+  headers, timeout_s}`, `head{stream, status, headers}`, `end{stream}`,
+  `cancel{stream, reason}`, `error{stream, code}`, `hello`, `proof`, plus
+  `ready{mac}` (proof accepted, challenge answered) and `more{stream, n}`
+  (body credit). Bodies are
+  binary frames of at most 64 KiB including a 4-byte stream id, never base64.
+  `path` keeps the service id as its first segment and is sent still
+  percent-encoded; `query` is carried unchanged. The service id `_worker` is
+  reserved for the worker's own endpoints.
+- **Bounds** (`config.server.worker_link`): `max_streams` per link (default
+  32), `stream_queue` body frames per stream (default 16; the controller
+  grants that many with `more` and returns credit as its caller reads, so a
+  slow reader pauses only its own stream), `body_cap_mib` (default 64; a
+  larger request body answers 413, never a truncated body). The worker
+  applies the same defaults on its side, so raise them on both ends together.
+- **A misbehaving worker** cannot grow the controller's memory: body frames
+  past its credit fail that stream; a second `head`, a body before `head` or
+  a malformed `head` closes the link (4002); frames after `end`/`error` are
+  ignored.
+- **Cancel.** A caller that closes the response, a timeout or a cancelled
+  task sends `cancel`, which cancels the worker's upstream call.
+- **Replacement.** Each link has a monotonic `conn_id`. A new link from the
+  same worker replaces the old one, which is closed with code 4001; the old
+  link's cleanup never removes its successor.
+- **Failure.** `taos-worker://<worker>/...` with no live link raises
+  `WorkerUnreachable` (an `EngineError` and an `httpx.TransportError`) naming
+  the worker, within the connect timeout. A dropped link fails every request
+  in flight at once with the same error. Worker names resolve
+  case-insensitively (URL hosts are case-folded); an ambiguous match is
+  refused.
+- **Revoke and block** close the worker's live link at once (code 4004).
+- **Agent path.** `tinyagentos.cluster.worker_link_transport.make_http_client(**kw)`
+  is the one outbound client for engine adapters, the ComfyUI client and the
+  LLM gateway; `tinyagentos.cluster.link_frames.worker_url(worker, service_id, path)`
+  builds the URL.
 
 ## Task report endpoint (`POST /api/cluster/tasks/report`)
 
@@ -2681,6 +3070,27 @@ registrations and heartbeats.
   a Pi advertises only `cpu-inference` while rkllama restarts. Without the
   hardware check a host that cannot run a CUDA task would publish a CUDA class
   and the `<worker>:gpu-cuda-0` lease id derived from it.
+- `POST /api/cluster/heartbeat` accepts an optional `gpu_devices` list (at
+  most 64 rows) and `gpu_devices_age_ms`: one row per card the worker could
+  probe, any vendor, as `{id, uuid, vendor, index, name, total_mb, used_mb,
+  free_mb, measured}`. `id` is the lease resource the card backs
+  (`gpu-cuda-1`), joined to the hardware profile's card by PCI address, or by
+  position when the probe saw exactly the profile's cards. A row that can be
+  joined neither way goes out as `unmatched-<vendor>-<index>` with no uuid and
+  `measured: false`, so no lease name or uuid can reach it. `measured: false`
+  rows carry null free/used. `gpu_devices_age_ms` counts from the start of the
+  probe. Each row is checked on its own:
+  an invalid row, or one naming a card another row already named (id or
+  uuid), is dropped without refusing the heartbeat, and a measured row whose
+  figures do not add up is kept as unmeasured. The rows are kept in memory
+  only (`WorkerInfo.gpu_devices`, dated on the controller clock in
+  `gpu_devices_sampled_at`). A heartbeat with no usable rows from a worker
+  that sent rows before clears that date, so its cards read as unknown. `POST /api/cluster/leases/claim` resolves
+  `resource_id` `<worker>:<card id | uuid | any>` to the card, admits against
+  that card's free memory (`tinyagentos/cluster/gpu_devices.py`), and returns
+  the canonical `resource_id` and the `device` row; a refusal names the card.
+  The legacy `free_vram_mb`/`used_vram_mb` fields are still sent and read for
+  workers without per-card rows.
 - `POST /api/cluster/workers` (register) and `POST /api/cluster/heartbeat`
   both **echo the controller's current generation** in their response
   (`"generation"` key alongside the existing `status` field), so a worker
@@ -3031,6 +3441,8 @@ Device bearers: the author is forced to the device's user (author_id=user_id,
 - `GET/PUT /api/chat/channels/{id}/notification-level` stores a per-user level in `channel_notification_prefs` (`all` | `mentions` | `muted`, default `all`). Both routes 404 on an unknown channel, 403 when the caller cannot read the channel, and PUT 400s on a level outside the three values.
 - After every chat message (WebSocket or HTTP `POST /api/chat/messages`), the controller emits a lightweight `unread_tick` frame `{type, channel_id, mention}` to every connected user whose user satisfies the channel-read rule for that channel but has NO socket joined to it (`_fan_out_unread_tick`, background, best-effort): joined sockets already receive the message frame via the hub broadcast, so the tick exists for background sidebar channels, whose badges update live. The author and users whose read cursor is already past the message are skipped. Sockets whose user cannot read the channel get nothing, so a private channel's existence never leaks. The read rule lives in one function (`_user_can_read_channel`) that both `caller_can_read_channel` (HTTP) and the fanout delegate to, so the two paths cannot drift.
 
+The web taOStalk (P1b) consumes exactly these routes and frames: a per-channel level menu (all / mentions / mute), live @mention badges from `unread_tick`, and who-reacted hover titles. It adds no new API; an agent has no part in it.
+
 ## Self-only chat session routes (`chat_session` scope)
 
 A registry agent (for example a self-joined external CLI) can take part in chat
@@ -3184,7 +3596,7 @@ so OpenAI clients surface it as bad credentials. `gateway_caller` accepts:
   or one node (`node:<id>`), stored only as a SHA-256 hash, compared with
   `hmac.compare_digest`, optionally expiring. It may use exactly the models it
   names: an EMPTY list denies every model (LiteLLM read it as allow-all);
-- an agent's LiteLLM key (`sk-taos-...`), with its allowlist: the gateway key
+- an agent's own key (`sk-taos-...`, the key format the removed LiteLLM proxy used; rows now come from the local key store), with its allowlist: the gateway key
   minted from it by the cutover once that exists (its revocation is final),
   otherwise the `agent_keys` row itself.
 
@@ -3212,7 +3624,7 @@ checked and forwarded to.
 Everything else is 401: a deployer-minted per-agent LOCAL token (that is the
 agent's controller identity, not a model credential), a registry JWT, a device
 bearer and an Agent-as-a-Model consent key. An agent over its LLM budget gets
-the LiteLLM hook's 429 before anything is forwarded. Revoking, blocking or
+the same 429 the old LiteLLM budget hook returned (the gateway keeps its shape) before anything is forwarded. Revoking, blocking or
 deleting a cluster node, and archiving an agent, revoke the keys bound to it
 in the same request.
 
@@ -3248,7 +3660,7 @@ forwards; every forwarded offline-model request sends
 `chat_template_kwargs: { enable_thinking: false }`. The phone Settings app
 exposes a switch for it showing `licence_note` and `performance_note`.
 
-## The system taOS Agent's harness (opencode, PicoClaw on a handset, Claude Code or Kilo)
+## The system taOS Agent's harness (opencode, PicoClaw on a handset, Claude Code, Kilo or Grok Build)
 
 The built-in taOS Agent runs on opencode (a host `opencode serve`) on every
 host, except a taOSmobile handset, where it runs on PicoClaw (the catalog's
@@ -3258,8 +3670,8 @@ the choice is made, from two config.yaml keys:
 - `device.class`: `auto` (default; `hardware._detect_device_class`, which
   reads the `taos-kiosk.service` and `plasma-mobile.service` units), `mobile` or `desktop`;
 - `taos_agent.framework`: `auto` (default; picoclaw on mobile, opencode
-  elsewhere), `opencode`, `picoclaw`, `claude_code` or `kilo` (operator
-  overrides; `auto` never picks `claude_code` or `kilo`).
+  elsewhere), `opencode`, `picoclaw`, `claude_code`, `kilo` or `grok-build`
+  (operator overrides; `auto` never picks `claude_code`, `kilo` or `grok-build`).
 - **Local desktop state**: `GET /api/system/local-desktop` reports `available`,
   `enabled`, and `active` based on `taos-kiosk.service` systemd unit state. The
   `enabled` and `active` fields can be `null` if `systemctl` times out or is
@@ -3301,6 +3713,27 @@ is the reply and whose `sessionID` continues the conversation.
 
 For the kilo framework the system prompt is prefixed to the first user turn of a
 kilo session, and a changed system prompt starts a new session (CodeRabbit 4543157074).
+
+`grok-build` runs one headless `grok --prompt-file <0600 file> --verbatim --output-format json
+--cwd <workdir> --permission-mode default --tools read_file,grep,list_dir --sandbox strict
+--disable-web-search --no-subagents --no-auto-update` turn per chat message (never
+`--always-approve` on the controller; the strict sandbox needs `bwrap`, else the harness is
+unavailable)
+(`tinyagentos/grok_build_runtime.py`, driver `tinyagentos/scripts/grok_build_bridge/grok_cli.py`),
+continued with `--resume <session-id>` from the previous successful turn's `sessionId`. It signs
+in with the `xai_api_key` secret, passed to the child only as `XAI_API_KEY`; the child gets only
+`HOME` (the harness home, never the controller user's own `~/.grok`), `PATH`, `LANG`, `NO_COLOR`,
+`TZ`, `GROK_DISABLE_AUTOUPDATER=1` and `XAI_API_KEY`. It needs the `grok` binary (PATH,
+`/usr/local/bin/grok`, `~/.grok/bin/grok`) and that secret. Without them opencode runs, with the
+reason exactly `grok-build preferred, grok binary not found, using opencode` or
+`grok-build preferred, no xai_api_key secret, using opencode`; a chat request while it is
+selected but not ready answers 503. Start-up re-decides `claude_code`, `hermes`, `kilo` and
+`grok-build` once the Secrets store is open (`redecide_after_secrets_open`), and a failed
+kilo or grok-build turn clears the saved session. The reply is one JSON object, streamed as one delta then the
+final; the system prompt is prefixed to the first turn as for kilo. The shared model setting is
+passed as `--model` only when it is a `grok-*` id. Per-agent Grok Build containers and
+`PUT /api/secrets/XAI_API_KEY` (rewrites `grok.env` in each holder, reported under
+`grok_build_rotation`, nothing restarts) are in `docs/agent-manual/repo/17-grok-build-agents.md`.
 
 - `GET /api/taos-agent/config` and the lock screen (`/auth/lock-widgets`)
   report `framework` = the harness that RUNS the agent (never the
@@ -3492,3 +3925,94 @@ Link management (`/api/settings/device-link/*`) is a person-only surface: it nee
 Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`) are refused. See [docs/device-link.md](device-link.md).
 
 A successful sign-in at an unlocked screen counts as the fresh unlock that answering over a device link requires (60 seconds).
+
+## Cluster SSO (node-vouched sign-in to the home controller, tsk-fmz7xa)
+
+A logged-in desktop is signed in to the main controller too, with no second sign-in form. A paired cluster node that just verified a person's uid over its own local SSO socket vouches for that person's LINKED local account; the home controller then issues a normal session for them. The vouch is `POST /api/cluster/sso/issue` (`tinyagentos/routes/cluster_sso.py`), authenticated by the device-link bearer peer token plus an Ed25519-signed envelope in the `taos-device-link-sso-issue-v1` domain, verified in-handler by `DeviceLinkStore.verify_inbound` exactly like the notification and decision wire routes. A revoked or unpaired peer is refused (403) before the handler runs; unlinked users and forged envelopes are refused (401). Every issue and refusal is audited in `cluster_sso.db`.
+
+Agent-facing surface: this route is NOT an agent-token route. It carries a device-link bearer peer token, not a session or an agent token, so it is exempt from the session-auth middleware by exact path (`cluster_sso_wiring.CLUSTER_SSO_ISSUE_EXEMPT_PATH`, added to the middleware's `EXEMPT_PATHS` set) and mounted without the CSRF dependency, like the device-link wire router. The agent-token allowlist is unchanged. Unpairing a node, or the signing-out person signing out, ends the sessions that node vouched for (`cluster_sso_wiring.install_logout_signout`, an HTTP middleware on `POST /auth/logout` that resolves the person before the route runs and revokes only after a successful response, so `routes/auth.py` stays byte-identical to its baseline); one live session per (node, user) means a renewal replaces the previous one. The issued session is bound to the user agent `taOS-cluster-sso/1`. Details, the envelope shape and the refusal matrix are in [docs/device-link.md](device-link.md) and `tinyagentos/routes/cluster_sso.py`.
+
+### Device approval (per person, Jay 2026-12-09 ruling, PR #4787)
+
+A paired node may only vouch for a person who has APPROVED that node on the home controller, per person (Apple-ID style): approval is a `(user_id, node_did)` row in `sso_device_approvals` (`tinyagentos/sso_store.py`), and its absence refuses the vouch with `403 not_approved` at issue time (audited). Same rule for every account, admins included. The approval routes are owner-session + CSRF (a person at a signed-in screen), mounted with the CSRF dependency on a separate router (`approvals_router`) so the issue route's CSRF-exempt posture stays explicit; they are NOT agent-token routes and the agent-token allowlist is unchanged:
+
+- `GET /api/settings/cluster-sso/approvals` - the signed-in person's approved-node list (their device list).
+- `POST /api/settings/cluster-sso/approvals` (`{"peer_did": ...}`) - approve a paired node for the signed-in person; the node must be a real peer OF THAT PERSON (404 `not_your_peer` otherwise), so an approval never authorises a node to vouch for anyone else.
+- `DELETE /api/settings/cluster-sso/approvals/{peer_did}` - remove the approval; this ends the live sessions that node vouched for THIS person (revocation ends its sessions, per the ruling) and audits `approval_removed`.
+
+The ruling's second approval source, "signing in on the node once", is deliberately NOT wired: the vouch envelope carries only a username, so the home controller cannot verify a sign-in the node claims happened on it, and trusting a node's self-declaration would let any paired node vouch for any linked user. Until a verifiable sign-in bootstrap lands (follow-up, coordinate tsk-edrlfa), owner-route approval is the only path (fail closed).
+
+### Pair once, then signed in everywhere (worker nodes, tsk-4j6xcg)
+
+Local controllers are retiring: taosdesktop and the phone run only the cluster worker, so the vouching above (which runs inside a local controller) has nobody to run it. A paired WORKER node now vouches instead, through the node sign-in service `tinyagentos/worker/node_signin.py` (unit `systemd/taos-node-signin.service`). It serves the same local socket and one-line protocol the native apps already speak (`/run/taos-sso/desktop-sso.sock`, `{"op":"session","kind":...}` / `{"op":"release"}`), reads the caller's uid from the kernel (SO_PEERCRED), forwards only a person's account (`1000 <= uid < 60000` with a real login shell), and never takes over a socket another process is serving. A successful reply carries `base_url`, the hub the session belongs to.
+
+Workers hold no device-link key, so the hub routes are authenticated by the worker's cluster-pairing HMAC (`require_worker_hmac`, like the heartbeat), exempt from session auth by exact path, no CSRF, and carry a single-use nonce (a replay gets `409 replayed`; nonces are pruned past the 300 s skew window). They are NOT agent-token routes:
+
+- `POST /api/cluster/sso/node-issue` (`{"local_uid","local_user","kind","nonce"}`) - a session for the person linked to that uid on that node, bound to user agent `taOS-node-sso/1`. One live session per (node, person, kind): a renewal replaces the previous one, and a `cli` acquire never ends the `desktop` one.
+- `POST /api/cluster/sso/node-release` (`{"local_uid","kind","nonce"}`) - ends that uid's session of that kind only.
+
+Node identity is `worker:<name>:<sha256(pairing key)[:16]>`: every link, opt-in and session is bound to the key, so a re-paired name inherits nothing. `kind='device'` keys (taOSusb boards) are refused (`403 not_a_worker`).
+
+Account linking: the first request from an unlinked uid raises ONE server-raised Decision (kind `node_signin_link`) to the owner naming the worker, the Linux account, the uid and the key fingerprint, and answers `403 pending_approval`. The Decision is read on the node's next request: approve links the uid to the addressee and is the addressee's own opt-in for that node (`sso_device_approvals`, tsk-vrdlyg option A); deny is final (`403 approval_denied`, no new Decision). The kind is in both `GATE_DECISION_KINDS` and `SESSION_ONLY_KINDS`: only a signed-in session can answer it, `answered_by` is taken from that session (never from the body), and an answer by anyone but the addressee is refused and audited (`approver_mismatch`). A linked person whose opt-in is removed (`DELETE /api/settings/cluster-sso/approvals/{node_did}`) gets `403 not_opted_in`; they turn it back on with `POST /api/settings/cluster-sso/approvals` (`{"peer_did": "<node_did>"}`), which for a `worker:` node is accepted only when that live key has an account linked to them. A denial is cleared by its addressee with `DELETE /api/settings/cluster-sso/node-requests/{node_did}/{uid}` (owner session + CSRF), after which the node's next request raises a fresh Decision.
+
+Known limit: re-confirming a worker name WITHOUT revoking it first mints a new key; the old key's node-issued sessions are not ended by that step and live until their short TTL runs out (they cannot be renewed, the old key no longer authenticates). Revoke first to end them at once.
+
+Revoke: revoking, blocking or unregistering a worker (`/api/cluster/workers/{name}...`) ends every session issued through any key of that name and forgets its links and opt-ins (`routes/cluster_sso_node.install_node_revoke_hook`, decided by whether the name still holds a live key after the call). The dead key fails HMAC, so the node can no longer renew.
+
+## GPU placement and queue jobs (`/api/gpu/placement`, `/api/images/jobs`)
+
+Which cards an app, engine or model may use is stored per subject. The GPU queue (`TAOS_GPU_QUEUE=on`) intersects model, engine and app placement for every job, so a job only runs on a card all of them allow.
+
+| Method | Path | Who | What |
+| --- | --- | --- | --- |
+| GET | `/api/gpu/placement[?kind=]` | any signed-in user | List stored placements |
+| GET | `/api/gpu/placement/{kind}/{id}` | any signed-in user | One placement (`kind` is `app`, `engine` or `model`; no row reads as any card, no cap) |
+| PUT | `/api/gpu/placement/{kind}/{id}` | admin | Body `{"gpus": "any" or ["0","1"], "ram_limit_mib": 4096, "vram_budget_mib": 6144}` (replaces the row; a `vram_budget_mib` left out keeps the stored budget, `null` lifts it; any other field is a 422); wakes waiting jobs |
+| DELETE | `/api/gpu/placement/{kind}/{id}` | admin | Back to the default; 404 when none was stored |
+| GET | `/api/gpu/subjects[?kind=]` | any signed-in user | Every engine in `gpu_engines`, every installed app that asks for a graphics card and every known model, placed or not: `placement`, `stored`, `host` (`{kind: controller or worker, name, host_id}`, or null when not known), `enforced` (`gpus`, `ram_limit`, `vram_budget`; all false for an engine the queue never runs jobs on), `restart` (`supported`, `reason`); `enforcement` per kind; `unknown` names a source that could not be read |
+| POST | `/api/gpu/subjects/engine/{id}/restart` | admin | Reload an engine where it runs, through its engine-ctl (unload, load, wait for ready; a per-job server is only stopped). 409 with a plain reason when it has no ctl, a job or an unknown holder holds it or its card, or the queue is off; 502 when the ctl failed part-way |
+| POST | `/api/images/jobs` | signed-in session | Submit an image job (queue on only): body `{prompt, size?, chat_ref?, agent?, app?, band?}`; returns 202 `{job_id}`. Band 0 is refused 403 unless the caller is a person in a live session; otherwise the band defaults from who asks |
+| GET | `/api/images/jobs/{id}` | signed-in session | One job row; 404 when unknown |
+| GET | `/api/gpu/queue`, `/api/gpu/queue/events[?job_id=]` | signed-in user | Raw queue rows (`{jobs}`) and the event log (`{events}`) |
+| DELETE | `/api/images/jobs/{id}` | job owner or admin | Cancel a queued or blocked job; 409 once it started |
+
+CLI: `taosctl gpu placement list|get|set|clear --kind app|engine|model` (`set --vram-budget-mib`), `taosctl gpu subjects [--kind]`, `taosctl gpu restart <engine>`. A job whose placement allows no present card fails at once with a `blocked` event whose `reason` is plain text; a job whose cards are only busy waits with status `blocked` and is re-checked when placement changes or a card frees up.
+
+### Queue jobs, cards and settings (`/api/gpu/jobs`, `/api/gpu/devices`, `/api/gpu/stream`, `/api/gpu/queue/config`)
+
+One API for every face (the taOStask app, `taosctl`, agents), authorised as the caller. All 404 unless `TAOS_GPU_QUEUE=on`, 503 when no engines are configured.
+
+| Method | Path | Who | What |
+| --- | --- | --- | --- |
+| GET | `/api/gpu/jobs[?state=queued,blocked&limit=50&include_history=true]` | signed-in user | Your jobs (an admin sees all): `status`, `band`, `aged`, `priority`, `position`, `device`, `engine`, `model`, `requester`, `mine`, timings |
+| GET | `/api/gpu/jobs/{id}` | job owner or admin | One job with its `events` |
+| DELETE | `/api/gpu/jobs/{id}` | job owner or admin | Cancel a queued or blocked job; 409 once it started |
+| POST | `/api/gpu/jobs/{id}/bump` | job owner or admin | Body `{"band": 1-4}` and/or `{"priority": -1}` (lower runs first); 409 once started. Band 0 only for the job's own person in a live session (403 for agents, host tokens, admins on others' jobs) |
+| GET | `/api/gpu/devices` | signed-in user | Every card: memory, `reserved_mb` (held for the task moving in), `holder_job_id`, `resident` engines; `probe_available: false` when no card could be read |
+| GET | `/api/gpu/stream` | signed-in user | SSE: `devices`, `event` (queue-event rows, `id:` set), `job`, `config` frames; only your own jobs unless admin |
+| GET | `/api/gpu/queue/config` | signed-in user | `aging_after_s`, `aging_after_maintenance_s`, `max_wait_s`, `bundle_max_jobs`, `bundle_max_s`, `baseline_margin_mb`, `gpu_image_engine`, `image_engines` |
+| PUT | `/api/gpu/queue/config` | admin | Change any of those (except `image_engines`); applied at once, kept across restarts |
+
+Order: band (0 live person, 1 watched, 2 app, 3 agent background, 4 maintenance), then priority, then people take turns, then arrival. Waiting jobs move up a band every `aging_after_s` (band 4: `aging_after_maintenance_s`), never into band 0; past `max_wait_s` a job goes ahead of all but band 0. Engine lifecycle events are `engine_starting|ready|stopping|stopped|stop_failed` with `detail.engine` and `detail.label` (the registry label; set `label:` on a `gpu_engines` entry). Every bump, aging step and settings change writes an event. CLI: `taosctl gpu jobs|bump|devices|config get|set`.
+
+## Offline model licence acceptance (tsk-t2n6na)
+
+`POST /api/system/offline-model/accept-licence` records a person's acceptance of
+the on-device model's licence. It requires the owner's signed-in session: agent
+tokens and the host local token are refused 403, so an agent cannot accept on a
+person's behalf. The body is `{"model_id", "sha256"}` and must equal the model
+metadata's `id` and `sha256` (409 otherwise; 404 when the model is not on this
+machine). The session's username must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`
+(400 otherwise, helper never called). The acceptance is stored in
+`license_acceptances` and then `sudo -n taos-llm accept --by NAME` is run; a
+helper or sudo failure is returned as 502 with `exit_code` and the helper's
+message. `GET /api/system/offline-model` reports `licence_accepted` from
+`taos-llm status`.
+
+## taOS skills over MCP (`POST /mcp/agent`)
+
+A deployed agent reaches its assigned taOS skills as MCP tools: `POST /mcp/agent` (streamable HTTP,
+`initialize` / `tools/list` / `tools/call`), authenticated with the agent's own gateway key as a
+Bearer. The key's agent decides the tool list; calls run the same code as
+`POST /api/skill-exec/{skill}/call`. The controller fills `chat_ref` from the conversation the agent
+is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.

@@ -10,9 +10,11 @@ end-to-end cold start through the public port.
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 import sys
 import time
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -116,6 +118,56 @@ def test_project_dir_placeholder_expands_in_start_cmd():
     proxy = build_lazy_proxies([entry])["local-stable-diffusion-cpp"]
     assert "{project_dir}" not in proxy._start_cmd
     assert proxy._start_cmd == f"{PROJECT_DIR}/services/stable-diffusion-cpp/run.sh"
+
+def test_two_lazy_backends_do_not_take_each_others_private_port_either_order():
+    """A proxy must not bind another backend's private (real server) port."""
+    a_public, a_private = 9000, 9001
+    b_public, b_private = 30450, 30451
+    a = {
+        "name": "a1969",
+        "type": "sd-cpp",
+        "url": f"http://127.0.0.1:{a_public}",
+        "enabled": True,
+        "keep_alive_minutes": 5,
+        "lazy": {
+            "start_cmd": f"{sys.executable} -m http.server {a_private} --bind 127.0.0.1",
+            "backend_url": f"http://127.0.0.1:{a_private}",
+        },
+    }
+    b = {
+        "name": "second",
+        "type": "sd-cpp",
+        "url": f"http://127.0.0.1:{b_public}",
+        "enabled": True,
+        "keep_alive_minutes": 5,
+        "lazy": {
+            "start_cmd": f"{sys.executable} -m http.server {b_private} --bind 127.0.0.1",
+            "backend_url": f"http://127.0.0.1:{b_private}",
+        },
+    }
+    for entries in ([a, b], [b, a]):
+        import copy
+        entries = copy.deepcopy(entries)
+        proxies = build_lazy_proxies(entries)
+        assert set(proxies) == {"a1969", "second"}
+        ports = {name: p._proxy_port for name, p in proxies.items()}
+        private_ports = {a_private, b_private}
+        for name, port in ports.items():
+            assert port not in private_ports, (name, port, private_ports)
+        assert len(set(ports.values())) == 2
+        assert ports["a1969"] != b_private
+        assert ports["second"] != a_private
+
+
+def test_controller_port_is_never_allocated_to_proxy():
+    """The controller listen port is reserved even if it is in the safe range."""
+    controller_port = 30450
+    entry = _lazy_entry()
+    entry["url"] = f"http://127.0.0.1:{controller_port}"
+    proxies = build_lazy_proxies([entry], controller_port=controller_port)
+    assert "local-stable-diffusion-cpp" in proxies
+    proxy = proxies["local-stable-diffusion-cpp"]
+    assert proxy._proxy_port != controller_port
 
 
 # -- probe targeting ------------------------------------------------------------
@@ -255,3 +307,54 @@ def test_shipped_whisper_manifest_yields_lazy_proxy_llama_cpp_yields_none():
     assert added2 is True
     proxies2 = build_lazy_proxies(config2.backends)
     assert proxies2 == {}, "llama-cpp must not produce a LazyBackendProxy"
+
+
+def _hold_safe_range_port() -> tuple[socket.socket, int]:
+    """Bind the first free port in the taOS safe range and keep it."""
+    for port in range(30000, 32768):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            sock.close()
+            continue
+        return sock, port
+    raise RuntimeError("no free port in 30000-32767")
+
+
+@pytest.mark.asyncio
+async def test_held_port_picks_another_free_port_in_range(caplog):
+    """A configured proxy port that is already taken must not be bound.
+
+    The listener moves to another free port in the safe range (30000-32767),
+    the choice is logged, and the backend entry's public URL follows it.
+    """
+    held_sock, held = _hold_safe_range_port()
+    entry = _lazy_entry(name="local-whisper")
+    entry["url"] = f"http://127.0.0.1:{held}"
+    caplog.set_level(logging.INFO)
+    try:
+        proxies = build_lazy_proxies([entry])
+        assert "local-whisper" in proxies
+        proxy = proxies["local-whisper"]
+        await start_lazy_proxies(proxies)
+        try:
+            assert proxy._running, "proxy did not bind a free port"
+            port = proxy._proxy_port
+            assert port != held
+            assert 30000 <= port <= 32767
+            assert urlparse(entry["url"]).port == port
+            assert urlparse(proxy.url).port == port
+            logged = [
+                r.getMessage()
+                for r in caplog.records
+                if r.levelno < logging.ERROR and str(port) in r.getMessage()
+            ]
+            assert logged, f"chosen port {port} was not logged"
+            assert not any(
+                r.exc_info for r in caplog.records if "local-whisper" in r.getMessage()
+            )
+        finally:
+            await stop_lazy_proxies(proxies)
+    finally:
+        held_sock.close()

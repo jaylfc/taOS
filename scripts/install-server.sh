@@ -1520,8 +1520,34 @@ _docker_apt_restore() {
 # held deps) leaves the host worse off than before the installer ran.
 _docker_restore_distro_pkgs() {
     local pkgs="$1"
+    local repo_pkgs_before="${2:-}"
     [[ -n "$pkgs" ]] || return 0
     log "restoring the distro Docker packages: $pkgs"
+    # A docker-ce install that failed AFTER unpacking a Docker-repo package
+    # can leave that package installed (e.g. docker-buildx-plugin). It owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the same file Debian's
+    # docker-buildx owns -- so reinstalling the distro packages on top of it
+    # hits the file conflict and fails. Purge any leftover Docker-repo package
+    # first so the restore below lands cleanly (CodeRabbit Major on #4814/#4815).
+    # A Docker-repo package that was ALREADY installed before the fallback ran
+    # (e.g. a host carrying docker-ce + Debian docker-buildx) must NOT be
+    # purged -- that would remove a working engine -- so the purge list is the
+    # leftover packages minus the pre-fallback snapshot (round-2 CodeRabbit
+    # Major on #4814/#4815).
+    local _docker_leftover _docker_purge
+    _docker_leftover="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' || true)"
+    _docker_purge="$(comm -23 \
+        <(printf '%s\n' "$_docker_leftover" | sort -u) \
+        <(printf '%s\n' "$repo_pkgs_before" | tr ' ' '\n' | sort -u) \
+        | tr '\n' ' ')"
+    if [[ -n "$_docker_purge" ]]; then
+        log "purging leftover Docker-repo packages before restoring distro ones: $_docker_purge"
+        # shellcheck disable=SC2086
+        sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" purge -y -qq $_docker_purge \
+            || warn "could not purge $_docker_purge -- the distro reinstall below may still conflict"
+    fi
     # shellcheck disable=SC2086
     if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq $pkgs; then
         return 0
@@ -1641,6 +1667,13 @@ _apt_install_docker_official_repo() {
     local _docker_created_keyring=0
     local _docker_created_list=0
     local _docker_removed_pkgs=""
+    # Snapshot the Docker-repo packages installed BEFORE this fallback mutates
+    # anything, so the rollback purges only packages THIS run left behind and
+    # never a pre-existing engine (round-2 CodeRabbit Major on #4814/#4815).
+    local _docker_repo_pkgs_before=""
+    _docker_repo_pkgs_before="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' | tr '\n' ' ' || true)"
     if [[ -e "$_docker_keyring" ]]; then
         _docker_keyring_backup="$_docker_bak_dir/docker.asc"
         if ! sudo cp -a "$_docker_keyring" "$_docker_keyring_backup"; then
@@ -1680,15 +1713,22 @@ _apt_install_docker_official_repo() {
     # containerd} and /usr/sbin/containerd, so installing them together
     # leaves dpkg half-configured. Match Docker's official upgrade
     # guide: remove the distro packages before installing docker-ce.
-    # Record WHICH of the trio are actually installed before removing them, so
+    # Debian's docker-buildx is in the list too: on trixie docker.io ->
+    # docker-cli Recommends docker-buildx, and Debian's docker-buildx owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the SAME path Docker's
+    # docker-buildx-plugin installs. Leaving it in place made apt hit "trying
+    # to overwrite ... which is also in package docker-buildx", roll back, and
+    # end with "Docker Compose v2 is unavailable" + an unreachable daemon
+    # (VM run 4, lead msg 10096 item 2).
+    # Record WHICH of these are actually installed before removing them, so
     # the failure paths below can put them back. The caller installs docker.io
     # moments before entering this fallback (trixie ships docker.io -- only the
     # compose plugin is missing, which is why we are here at all), so removing
     # them and then failing left the host with NO Docker at all: strictly worse
     # than before the installer ran.
-    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc 2>/dev/null \
+    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc docker-buildx 2>/dev/null \
         | awk '/^ii/{print $2}' \
-        | grep -E '^(docker\.io|containerd|runc)$' | tr '\n' ' ' || true)"
+        | grep -E '^(docker\.io|containerd|runc|docker-buildx)$' | tr '\n' ' ' || true)"
     if [[ -n "$_docker_removed_pkgs" ]]; then
         log "removing distro packages before installing docker-ce: $_docker_removed_pkgs"
         # shellcheck disable=SC2086
@@ -1700,7 +1740,7 @@ _apt_install_docker_official_repo() {
         warn "apt-get update failed after adding Docker's repo -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq \
@@ -1708,7 +1748,7 @@ _apt_install_docker_official_repo() {
         warn "apt install from Docker's repo failed -- see /var/log/apt/term.log -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     log "Docker Engine + Compose v2 plugin installed via Docker's official repo"
@@ -2050,6 +2090,30 @@ _desktop_tree="$(_git_ro rev-parse HEAD:desktop 2>/dev/null || echo "")"
 # Try one prebuilt-bundle source ($1 = release download base URL, $2 = label
 # for logs). Returns 0 only when a tree-matching, checksum-verified bundle was
 # installed into static/desktop/.
+_publish_rename() {
+    # rename(2) semantics: publishing onto an existing non-empty directory
+    # fails instead of nesting the source inside it (which plain `mv` would do).
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2"
+    else
+        mv -T "$1" "$2" 2>/dev/null
+    fi
+}
+
+_spa_deps_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p "$INSTALL_DIR/static" 2>/dev/null || return 0
+    : >> "$INSTALL_DIR/static/.taos-deps-op.lock" 2>/dev/null || return 0
+    chmod 0666 "$INSTALL_DIR/static/.taos-deps-op.lock" 2>/dev/null || true
+    exec 8>>"$INSTALL_DIR/static/.taos-deps-op.lock" || return 0
+    flock 8 2>/dev/null || true
+}
+
+_spa_deps_unlock() {
+    if command -v flock >/dev/null 2>&1; then flock -u 8 2>/dev/null || true; fi
+    exec 8>&- || true
+}
+
 _try_prebuilt_bundle() {
     local _base="$1" _label="$2" _remote_tree _stage _tarball _exp_sha _sha_cmd _own _old
     _remote_tree="$(curl -fsSL --max-time 20 "$_base/desktop-tree.txt" 2>/dev/null | tr -d '[:space:]' || echo "")"
@@ -2096,26 +2160,38 @@ _try_prebuilt_bundle() {
         # desktop at all, which is what delete-then-move risked.
         _old=""
         if [[ -d "$INSTALL_DIR/static/desktop" ]]; then
-            _old="$_stage/desktop.old"
-            if ! mv "$INSTALL_DIR/static/desktop" "$_old"; then
+            _old="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-trash-XXXXXX" 2>/dev/null || true)"
+            [[ -n "$_old" ]] && { rmdir "$_old" 2>/dev/null || _old=""; }
+            if [[ -z "$_old" ]] || ! mv "$INSTALL_DIR/static/desktop" "$_old"; then
                 warn "could not move the current desktop aside — leaving it in place"
+                [[ -n "$_old" ]] && rm -rf "$_old"
                 rm -rf "$_stage" "$_tarball"
                 return 1
             fi
         fi
-        if ! mv "$_stage/desktop" "$INSTALL_DIR/static/desktop"; then
-            # Do not claim the restore worked unless it actually did: a failed
-            # rename-back would otherwise leave no desktop while saying otherwise.
-            if [[ -z "$_old" ]]; then
-                warn "installing the prebuilt bundle failed during the swap — no previous desktop existed; the local build below (or a re-run) will create static/desktop"
-            elif mv "$_old" "$INSTALL_DIR/static/desktop"; then
+        if ! _publish_rename "$_stage/desktop" "$INSTALL_DIR/static/desktop"; then
+            # Report the real state of static/desktop and never delete the only
+            # remaining copy of the previous bundle when restore fails.
+            if [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
+                [[ -n "$_old" ]] && rm -rf "$_old"
+                warn "installing the prebuilt bundle failed during the swap — another desktop bundle was published during the swap; prebuilt bundle discarded"
+            elif [[ -e "$INSTALL_DIR/static/desktop" ]]; then
+                if [[ -n "$_old" && -d "$_old" ]]; then
+                    warn "installing the prebuilt bundle failed during the swap — static/desktop exists without index.html (incomplete competing directory); previous desktop kept at $_old — remove the incomplete directory and restore it manually"
+                else
+                    warn "installing the prebuilt bundle failed during the swap — static/desktop exists without index.html (incomplete competing directory); no previous desktop existed"
+                fi
+            elif [[ -n "$_old" ]] && _publish_rename "$_old" "$INSTALL_DIR/static/desktop"; then
                 warn "installing the prebuilt bundle failed during the swap — previous desktop restored"
+            elif [[ -n "$_old" && -d "$_old" ]]; then
+                warn "installing the prebuilt bundle failed during the swap AND the previous desktop could not be restored — static/desktop is missing; previous desktop kept at $_old — restore it manually"
             else
-                warn "installing the prebuilt bundle failed during the swap AND the previous desktop could not be restored — static/desktop is missing; the local build below (or a re-run) will recreate it"
+                warn "installing the prebuilt bundle failed during the swap — no previous desktop existed; the local build below (or a re-run) will create static/desktop"
             fi
             rm -rf "$_stage" "$_tarball"
             return 1
         fi
+        [[ -n "$_old" ]] && rm -rf "$_old"
         # Match the repo owner so a later in-app rebuild (run as that user) can
         # still write here; only meaningful when installing as root. Trailing
         # colon sets the owner's primary group (do not assume a group named
@@ -2152,11 +2228,111 @@ if [[ "$_prebuilt_done" == "0" ]]; then
     if command -v npm >/dev/null 2>&1; then
         log "building desktop SPA locally (no matching prebuilt bundle for this source)"
         log "  note: the vite build needs roughly 2-4GB of free memory; on small boards close other services first"
-        if ! (cd "$INSTALL_DIR/desktop" && npm install --silent && npm run build); then
-            die "desktop SPA build failed. This almost always means the machine ran out of memory: the vite build needs roughly 2-4GB free. On WSL the Linux VM is capped at about half of Windows RAM by default, so add to C:\\Users\\<you>\\.wslconfig:
+        # An interrupted earlier swap may have moved static/desktop aside and
+        # never installed the replacement. Restore the newest complete bundle
+        # before staging another build.
+        if [[ ! -f "$INSTALL_DIR/static/desktop/index.html" && ! -e "$INSTALL_DIR/static/desktop" ]]; then
+            _spa_recover=""
+            for _spa_cand in "$INSTALL_DIR"/static/.desktop-shell-trash-*; do
+                [[ -f "$_spa_cand/index.html" ]] || continue
+                if [[ -z "$_spa_recover" || "$_spa_cand" -nt "$_spa_recover" ]]; then
+                    _spa_recover="$_spa_cand"
+                fi
+            done
+            if [[ -n "$_spa_recover" ]] && _publish_rename "$_spa_recover" "$INSTALL_DIR/static/desktop" 2>/dev/null; then
+                warn "restored a previous desktop bundle left by an interrupted swap"
+            fi
+        fi
+        _spa_deps_ok=1
+        _spa_deps_lock
+        if ! (cd "$INSTALL_DIR/desktop" && npm ci --silent); then
+            warn "npm ci failed — falling back to npm install (the lockfile will be restored afterwards)"
+            rm -f "$INSTALL_DIR/desktop/node_modules/.taos-deps-shell-lock" 2>/dev/null || true
+            if ! (cd "$INSTALL_DIR/desktop" && npm install --silent); then
+                _spa_deps_ok=0
+            else
+                # npm install can rewrite desktop/package-lock.json (npm-version
+                # differences); restore the committed copy so the tree stays
+                # clean and the post-install rebuild service skips instead of
+                # rebuilding the SPA on every start. Use the owner-aware git
+                # helper: on a root upgrade of a taos-owned checkout plain
+                # `git -C` trips Git's dubious-ownership check.
+                _git_ro checkout -- desktop/package-lock.json >/dev/null 2>&1 \
+                    || warn "could not restore desktop/package-lock.json after npm install"
+            fi
+        fi
+        # Either install replaced node_modules; drop the shell marker so the
+        # next rebuild records a hash for what is actually installed.
+        rm -f "$INSTALL_DIR/desktop/node_modules/.taos-deps-shell-lock" 2>/dev/null || true
+        _spa_deps_unlock
+        if [[ "$_spa_deps_ok" == "0" ]]; then
+            die "desktop dependencies could not be installed (npm ci and npm install both failed) — see the npm output above. No UI bundle was built; on an upgrade the previous bundle keeps being served."
+        fi
+        # Build into a staging directory, then swap it in: vite empties --outDir
+        # at the start of a build, so building in place destroys an existing
+        # static/desktop before the new bundle is written. The stage/trash
+        # prefixes are shell-specific so the Python rebuild's cleanup
+        # (.desktop-build-* / desktop.trash-*) can never delete a live stage.
+        mkdir -p "$INSTALL_DIR/static" 2>/dev/null || true
+        _spa_stage="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-build-XXXXXX" 2>/dev/null || true)"
+        _spa_build_ok=1
+        if [[ -n "$_spa_stage" ]]; then
+            _spa_out="$(cd "$_spa_stage" && pwd)"
+            if ! (cd "$INSTALL_DIR/desktop" && npm run build -- --outDir "$_spa_out"); then
+                _spa_build_ok=0
+            elif [[ ! -f "$_spa_stage/index.html" ]]; then
+                _spa_build_ok=0
+                warn "the desktop build finished but produced no index.html in the staging directory"
+            fi
+        elif [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
+            die "could not create a staging directory under $INSTALL_DIR/static — refusing to build in place because an existing static/desktop bundle would be emptied. Fix permissions/space and re-run; the existing bundle is untouched."
+        else
+            warn "could not create a staging directory under $INSTALL_DIR/static — building in place (no existing bundle to preserve)"
+            (cd "$INSTALL_DIR/desktop" && npm run build) || _spa_build_ok=0
+        fi
+        if [[ "$_spa_build_ok" == "1" && -n "$_spa_stage" ]]; then
+            # mktemp -d is mode 0700; make the stage readable by the service
+            # account BEFORE publication, otherwise a root upgrade publishes a
+            # root-only static/desktop and /desktop 404s until a later chown.
+            chmod 0755 "$_spa_stage" 2>/dev/null || true
+            _spa_own="$(stat -c '%U' "$INSTALL_DIR" 2>/dev/null || stat -f '%Su' "$INSTALL_DIR" 2>/dev/null || echo "")"
+            if [[ "$(id -u)" == "0" && -n "$_spa_own" && "$_spa_own" != "root" ]]; then
+                chown -R "$_spa_own:" "$_spa_stage" 2>/dev/null || true
+            fi
+            _spa_trash="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-trash-XXXXXX" 2>/dev/null || true)"
+            [[ -n "$_spa_trash" ]] && { rmdir "$_spa_trash" 2>/dev/null || _spa_trash=""; }
+            if [[ -d "$INSTALL_DIR/static/desktop" ]] && { [[ -z "$_spa_trash" ]] || ! mv "$INSTALL_DIR/static/desktop" "$_spa_trash"; }; then
+                _spa_build_ok=0
+                warn "could not move the existing static/desktop aside — previous bundle kept"
+            elif ! _publish_rename "$_spa_stage" "$INSTALL_DIR/static/desktop"; then
+                if [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
+                    [[ -n "$_spa_trash" ]] && rm -rf "$_spa_trash"
+                    warn "another rebuild published a complete static/desktop during the swap — staged bundle and superseded backup discarded"
+                elif [[ -e "$INSTALL_DIR/static/desktop" ]]; then
+                    if [[ -d "$_spa_trash" ]]; then
+                        warn "could not swap the built desktop bundle into static/desktop — an incomplete competing directory (no index.html) exists; previous bundle kept at $_spa_trash — remove the incomplete directory and restore it manually"
+                    else
+                        warn "could not swap the built desktop bundle into static/desktop — an incomplete competing directory (no index.html) exists and no previous bundle remained"
+                    fi
+                elif [[ -d "$_spa_trash" ]] && _publish_rename "$_spa_trash" "$INSTALL_DIR/static/desktop"; then
+                    warn "could not swap the built desktop bundle into static/desktop — previous bundle restored"
+                elif [[ -d "$_spa_trash" ]]; then
+                    warn "could not swap the built desktop bundle into static/desktop AND could not restore the previous bundle; it remains at $_spa_trash — restore it manually"
+                else
+                    warn "could not swap the built desktop bundle into static/desktop — no previous bundle existed"
+                fi
+                _spa_build_ok=0
+            else
+                _spa_stage=""
+                [[ -n "$_spa_trash" ]] && rm -rf "$_spa_trash"
+            fi
+        fi
+        [[ -n "${_spa_stage:-}" ]] && rm -rf "$_spa_stage"
+        if [[ "$_spa_build_ok" != "1" ]]; then
+            die "desktop SPA build failed — see the build output above. A TypeScript/compile error is just as likely as the machine running out of memory: the vite build needs roughly 2-4GB free. On WSL the Linux VM is capped at about half of Windows RAM by default, so add to C:\\Users\\<you>\\.wslconfig:
     [wsl2]
     memory=12GB
-then run 'wsl --shutdown' in PowerShell, reopen, and re-run this installer. IMPORTANT: your UI was NOT updated -- the previous version keeps being served until the build succeeds."
+then run 'wsl --shutdown' in PowerShell, reopen, and re-run this installer. IMPORTANT: on an upgrade the previous UI bundle keeps being served until a build succeeds; on a fresh install no UI was built."
         fi
         log "desktop bundle built into static/desktop/"
     else
@@ -2593,7 +2769,10 @@ install_linux_systemd_system() {
     # Enable the desktop rebuild service before starting the controller so
     # systemd installs the WantedBy= symlink atomically (taOS #807).
     $sudo_cmd systemctl enable tinyagentos-rebuild-desktop.service
-    $sudo_cmd systemctl enable --now tinyagentos
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    $sudo_cmd systemctl enable tinyagentos
+    $sudo_cmd systemctl restart tinyagentos
     if [[ -f /etc/systemd/system/taos-pre-shutdown.service ]]; then
         $sudo_cmd systemctl enable taos-pre-shutdown.service
     fi
@@ -2673,7 +2852,10 @@ install_linux_systemd_user() {
     # Enable the desktop rebuild service before starting the controller so
     # systemd --user installs the WantedBy= symlink atomically (taOS #807).
     systemctl --user enable tinyagentos-rebuild-desktop.service
-    systemctl --user enable --now tinyagentos
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    systemctl --user enable tinyagentos
+    systemctl --user restart tinyagentos
     log "controller running as user systemd service"
     log "check: systemctl --user status tinyagentos"
     log "logs:  journalctl --user -u tinyagentos -f"
@@ -3165,10 +3347,42 @@ fi
 
 # --- success summary -----------------------------------------------------
 
-host_ip=""
-if command -v hostname >/dev/null 2>&1; then
-    host_ip="$(hostname -I 2>/dev/null | awk '{print $1}')" || host_ip="$(hostname)"
-fi
+# Print the IPv4 address other machines should use to reach the Web UI.
+# `hostname -I` lists every up interface in kernel order, so with Docker or
+# Incus installed it can print a bridge address (docker0 / incusbr0) first and
+# hand the user a URL that is unreachable from the LAN. Prefer the source
+# address of the default route, then the first non-bridge interface address,
+# then hostname -I, then the hostname.
+_detect_primary_ip() {
+    local ip="" cand dev
+    if command -v ip >/dev/null 2>&1; then
+        ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+        case "$ip" in
+            127.*|169.254.*) ip="" ;;
+        esac
+    fi
+    if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+        for cand in $(hostname -I 2>/dev/null); do
+            case "$cand" in
+                127.*|169.254.*|*:*) continue ;;
+            esac
+            if command -v ip >/dev/null 2>&1; then
+                dev="$(ip -o -4 addr show 2>/dev/null | awk -v a="$cand" 'index($4, a "/") == 1 {print $2; exit}')"
+                case "$dev" in
+                    docker*|incusbr*|lxcbr*|lxc*|veth*|virbr*|br-*|cni*|flannel*|podman*|weave*) continue ;;
+                esac
+            fi
+            ip="$cand"
+            break
+        done
+    fi
+    if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+        ip="$(hostname 2>/dev/null || true)"
+    fi
+    printf '%s\n' "$ip"
+}
+
+host_ip="$(_detect_primary_ip)"
 [[ -z "$host_ip" ]] && host_ip="<host-ip>"
 
 log ""

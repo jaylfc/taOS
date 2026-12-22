@@ -26,6 +26,7 @@ uv run pytest tests/ --ignore=tests/e2e -n auto
 Python 3.11 or later and Node.js 22 or later are required.
 
 For frontend development, use `cd desktop && npm run dev` - Vite serves with hot reload on port 5173.
+The dev and preview servers listen on localhost only. Never pass `--host` or set `server.host`/`preview.host` to a network address: a Vite dev server reachable from the network is the precondition for advisories such as GHSA-p4f5-76q4-ffq7, and `tests/scripts/test_vite_dev_server_exposure.py` (driving `scripts/vite_dev_server_exposure_guard.py`) fails CI if any package.json script, vite config, shell script, systemd unit or Dockerfile does it.
 
 ---
 
@@ -171,7 +172,7 @@ Submit a pull request. The CI will run the catalog tests automatically. Include 
 
 ### Python
 
-- Follow the patterns already in the codebase - there is no strict linter, but keep it readable
+- Follow the patterns already in the codebase and keep it readable. CI runs `ruff` (rules `F` and `E9`: undefined names, unused imports and variables, redefinitions, duplicate dict keys, syntax errors) on the Python files your PR changes; run `uv run ruff check <files>` before you push. It is a diff ratchet, so old code you do not touch is not linted
 - One concern per module; avoid cross-importing between route files
 - Use `async def` for route handlers; use `await` for all I/O
 - Persist state with `tinyagentos.atomic_io` (`atomic_write_text` /
@@ -222,6 +223,23 @@ Every taOS surface is a live surface: new or changed UI must auto-refresh and
 carry motion per `docs/design/live-surface-law.md`. PRs adding a static screen
 get bounced on review.
 
+Every taOS surface is also built for people using assistive technology and for
+agents. A screen reader user, a keyboard-only user, and an agent working through
+the accessibility tree, the keyboard, the API or screenshots must each be able to
+complete the surface's main tasks. In practice:
+
+- every control has an accessible name and role (Qt `Accessible.*` in QML,
+  semantic HTML with labels and ARIA on the web, a readable text state in a TUI);
+- everything works from the keyboard, in a logical order, with a visible focus;
+- controls carry stable identifiers that do not change with language or theme;
+- every action has an API or command path for agents, not only pixels;
+- meaning never depends on colour alone;
+- state changes (progress, errors, notifications) are announced, not only drawn.
+
+Reviews bounce unlabelled controls, mouse-only paths and actions with no agent
+path. Not every existing surface meets this yet; the audit is on the roadmap in
+`README.md`.
+
 ## Testing
 
 Run the full test suite:
@@ -237,6 +255,8 @@ pytest tests/test_catalog_sync.py -v
 ```
 
 The project has a large pytest suite. CI runs against Python 3.12 and 3.13 on every pull request. A dedicated Python 3.11 import-smoke job also runs on every PR targeting dev or master to catch floor-version import regressions; Python 3.11 remains in the nightly shard matrix as well. An advisory Python 3.14 import-smoke job (`py314-import-smoke`, not a required check) confirms the app imports on the newest version `requires-python` admits. A PR cannot be merged until all required checks pass.
+
+Two further gates run on PRs: the file-size ratchet (see "File size gate" below) and, for changes to `scripts/install*.sh` or `install.sh` (and nightly), the **Install E2E** workflow (`.github/workflows/install-e2e.yml`), which runs the real installer from your branch on Debian 13, Debian 12 and Ubuntu 24.04 on amd64 and arm64 and checks the controller comes up healthy and Docker works.
 
 When adding a feature, add tests that cover the new behaviour. When fixing a bug, add a regression test.
 
@@ -374,7 +394,7 @@ The CI job runs on pull requests to `dev` and `native` (`.github/workflows/file-
 tinyagentos/
   app.py               # FastAPI application factory, lifespan, route registration
   config.py            # Platform config, hardware detection
-  routes/              # One module per feature area (170+ route modules)
+  routes/              # One module per feature area (160+ route modules)
   templates/           # Minimal: only agent_debugger.html remains (frontend is a React SPA)
   channel_hub/         # Framework-agnostic messaging (8 connectors + message router)
   adapters/            # Framework adapters (24+ adapters, varying size)

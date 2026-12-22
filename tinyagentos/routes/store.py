@@ -18,6 +18,7 @@ from tinyagentos.catalog.resolver import (
     resolve,
 )
 from tinyagentos.installers.base import get_installer
+from tinyagentos.installers.packaged import installer_kwargs, installer_kwargs_for_uninstall, register_store_plugin_with_rollback
 from tinyagentos.routes.store_install import forget_install_location, get_device_capability
 from tinyagentos.store_popularity import (
     parse_repo,
@@ -412,7 +413,7 @@ async def install_app(request: Request, body: InstallRequest):
 
     method = manifest.install.get("method", "")
     try:
-        installer = get_installer(method)
+        installer = get_installer(method, **installer_kwargs(request, method))
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
@@ -425,16 +426,15 @@ async def install_app(request: Request, body: InstallRequest):
 
     result = await installer.install(body.app_id, manifest.install, **kwargs)
     if result["success"]:
-        registry.mark_installed(body.app_id, manifest.version)
         if manifest.type == "plugin":
-            mcp_store = getattr(request.app.state, "mcp_store", None)
-            if mcp_store is not None:
-                transport = manifest.install.get("transport", "stdio")
-                await mcp_store.register_server(
-                    body.app_id, manifest.version, transport
-                )
+            refused = await register_store_plugin_with_rollback(request, manifest, result, installer)
+            if refused is not None:
+                return refused
+        registry.mark_installed(body.app_id, manifest.version)
         return {"status": "installed", "app_id": body.app_id}
-    return JSONResponse({"error": result.get("error", "Install failed")}, status_code=500)
+    status = result.get("status_code", 500)
+    status = status if isinstance(status, int) and 400 <= status <= 599 else 500
+    return JSONResponse({"error": result.get("error", "Install failed")}, status_code=status)
 
 
 def _resolve_envelope(manifest, variant_id, device, force) -> dict:
@@ -562,7 +562,7 @@ async def uninstall_app(request: Request, body: UninstallRequest):
     manifest = registry.get(body.app_id)
     method = manifest.install.get("method", "") if manifest else "pip"
     try:
-        installer = get_installer(method)
+        installer = get_installer(method, **installer_kwargs_for_uninstall(request, method, body.app_id))
     except ValueError:
         pass  # best effort uninstall
     else:

@@ -34,13 +34,16 @@ import re
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+from tinyagentos import kilo_runtime as _kilo_runtime
 from tinyagentos.opencode_runtime import OpenCodeServer, OpenCodeServerConfig
 
-if TYPE_CHECKING:
-    from tinyagentos.kilo_runtime import KiloHarness
 logger = logging.getLogger(__name__)
+
+
+async def ensure_taos_kilo_harness(app_state, model: str, system_prompt: str | None):
+    """Moved to ``tinyagentos.kilo_runtime``; kept here so existing callers and patches keep working."""
+    return await _kilo_runtime.ensure_taos_kilo_harness(app_state, model, system_prompt)
 
 TAOS_OPENCODE_PORT = 4188  # local-only port for the taOS agent opencode server
 
@@ -49,7 +52,8 @@ FRAMEWORK_PICOCLAW = "picoclaw"
 FRAMEWORK_CLAUDE_CODE = "claude_code"
 FRAMEWORK_KILO = "kilo"
 FRAMEWORK_HERMES = "hermes"
-FRAMEWORK_CHOICES = ("auto", FRAMEWORK_OPENCODE, FRAMEWORK_PICOCLAW, FRAMEWORK_CLAUDE_CODE, FRAMEWORK_KILO, FRAMEWORK_HERMES)
+FRAMEWORK_GROK_BUILD = "grok-build"
+FRAMEWORK_CHOICES = ("auto", FRAMEWORK_OPENCODE, FRAMEWORK_PICOCLAW, FRAMEWORK_CLAUDE_CODE, FRAMEWORK_KILO, FRAMEWORK_HERMES, FRAMEWORK_GROK_BUILD)
 DEVICE_CLASS_CHOICES = ("auto", "mobile", "desktop")
 
 #: The gateway principal the PicoClaw-run taOS Agent's key is bound to.
@@ -63,6 +67,8 @@ REASON_HERMES_API_DOWN = "hermes preferred, hermes api_server not reachable, usi
 REASON_NO_HERMES_KEY = "hermes preferred, no hermes_api_key secret, using opencode"
 REASON_NO_KILO_BINARY = "kilo preferred, kilo binary not found, using opencode"
 REASON_NO_KILO_KEY = "kilo preferred, no kilo_api_key secret, using opencode"
+REASON_NO_GROK_BINARY = "grok-build preferred, grok binary not found, using opencode"
+REASON_NO_GROK_KEY = "grok-build preferred, no xai_api_key secret, using opencode"
 
 
 @dataclass(frozen=True)
@@ -100,6 +106,8 @@ def decide_framework(
     hermes_key_present: bool = False,
     kilo_available: bool = False,
     kilo_key_present: bool = False,
+    grok_build_available: bool = False,
+    grok_build_key_present: bool = False,
 ) -> FrameworkDecision:
     """Pick the system taOS Agent's harness. Pure: no I/O besides a warning.
 
@@ -109,7 +117,8 @@ def decide_framework(
     probe). PicoClaw needs the LLM gateway and the binary; without either,
     opencode runs and the reason says why. Claude Code needs the ``claude``
     binary and the token secret, not the gateway. Kilo needs the ``kilo``
-    binary and the kilo_api_key secret, not the gateway. Hermes needs the
+    binary and the kilo_api_key secret, not the gateway; Grok Build likewise
+    needs the ``grok`` binary and the xai_api_key secret. Hermes needs the
     hermes_api_key secret and a reachable api_server; without either,
     opencode runs.
     """
@@ -145,10 +154,15 @@ def decide_framework(
             return FrameworkDecision(FRAMEWORK_OPENCODE, preference, REASON_NO_KILO_BINARY, device_class)
         if not kilo_key_present:
             return FrameworkDecision(FRAMEWORK_OPENCODE, preference, REASON_NO_KILO_KEY, device_class)
+    if preference == FRAMEWORK_GROK_BUILD:
+        if not grok_build_available:
+            return FrameworkDecision(FRAMEWORK_OPENCODE, preference, REASON_NO_GROK_BINARY, device_class)
+        if not grok_build_key_present:
+            return FrameworkDecision(FRAMEWORK_OPENCODE, preference, REASON_NO_GROK_KEY, device_class)
     return FrameworkDecision(preference, preference, why, device_class)
 
 
-def refresh_framework_decision(app_state, *, claude_code_token_present: bool = False, hermes_api_up: bool = False, hermes_key_present: bool = False, kilo_available: bool = False, kilo_key_present: bool = False) -> FrameworkDecision:
+def refresh_framework_decision(app_state, *, claude_code_token_present: bool = False, hermes_api_up: bool = False, hermes_key_present: bool = False, kilo_available: bool = False, kilo_key_present: bool = False, grok_build_key_present: bool = False) -> FrameworkDecision:
     """Decide from app_state's config, hardware profile and the gateway flag;
     store it on ``app_state.taos_agent_framework_decision`` and log it.
 
@@ -159,9 +173,11 @@ def refresh_framework_decision(app_state, *, claude_code_token_present: bool = F
     :func:`tinyagentos.hermes_runtime.hermes_api_up`, and passes the answers in.
     The caller that wants kilo honoured awaits
     :func:`tinyagentos.kilo_runtime.kilo_key_present` and passes the answer in
-    along with :func:`tinyagentos.kilo_runtime.resolve_kilo_binary`."""
+    along with :func:`tinyagentos.kilo_runtime.resolve_kilo_binary`; grok-build
+    likewise with :func:`tinyagentos.grok_build_runtime.grok_key_present`."""
     from tinyagentos import llm_gateway
     from tinyagentos.claude_code_runtime import resolve_claude_binary
+    from tinyagentos.grok_build_runtime import resolve_grok_binary
     from tinyagentos.kilo_runtime import resolve_kilo_binary
     from tinyagentos.picoclaw_runtime import resolve_picoclaw_binary
 
@@ -179,6 +195,8 @@ def refresh_framework_decision(app_state, *, claude_code_token_present: bool = F
         hermes_key_present=hermes_key_present,
         kilo_available=resolve_kilo_binary() is not None,
         kilo_key_present=kilo_key_present,
+        grok_build_available=resolve_grok_binary() is not None,
+        grok_build_key_present=grok_build_key_present,
     )
     app_state.taos_agent_framework_decision = decision
     if decision.framework != decision.preference:
@@ -738,53 +756,6 @@ async def ensure_taos_claude_code_harness(app_state, model: str, system_prompt: 
     return harness
 
 
-async def ensure_taos_kilo_harness(app_state, model: str, system_prompt: str | None) -> "KiloHarness":
-    """The Kilo harness for ``model`` and ``system_prompt``.
-
-    Reads the kilo_api_key secret VALUE from the Secrets store at provision
-    time (it is never in the controller env) and caches the harness on
-    ``app_state.taos_kilo_harness``; rebuilt when the model or the key
-    changes. ``system_prompt`` is carried for signature parity with the other
-    harnesses: the Kilo adapter prefixes it to the first user turn, so it is
-    not stored on the harness (Kilo has no append-system-prompt flag). Raises
-    ``KiloBinaryNotFoundError`` when ``kilo`` is missing and
-    ``KiloKeyMissingError`` without the secret.
-    """
-    from tinyagentos.kilo_runtime import (
-        DEFAULT_MODEL,
-        KILO_API_KEY_SECRET,
-        KiloBinaryNotFoundError,
-        KiloHarness,
-        KiloKeyMissingError,
-        home_for,
-        resolve_kilo_binary,
-    )
-
-    binary = resolve_kilo_binary()
-    if binary is None:
-        raise KiloBinaryNotFoundError("kilo binary not found")
-    store = getattr(app_state, "secrets", None)
-    row = await store.get(KILO_API_KEY_SECRET) if store is not None else None
-    key = (row or {}).get("value") or ""
-    if not key:
-        raise KiloKeyMissingError(KILO_API_KEY_SECRET)
-    model = model or DEFAULT_MODEL
-    harness = getattr(app_state, "taos_kilo_harness", None)
-    if (
-        harness is not None
-        and harness.key == key
-        and harness.binary == binary
-        and harness.model == model
-    ):
-        return harness
-    harness = KiloHarness(
-        home=home_for(app_state.data_dir), key=key, model=model, binary=binary,
-    )
-    harness.write_home()
-    app_state.taos_kilo_harness = harness
-    return harness
-
-
 async def apply_framework(app_state) -> FrameworkDecision:
     """Re-decide and make the running harness match: the agent restarts, the
     controller does not. Leaving PicoClaw revokes its key; entering it stops
@@ -794,6 +765,7 @@ async def apply_framework(app_state) -> FrameworkDecision:
     the decision is applied; the harness is built per chat request."""
     from tinyagentos.claude_code_runtime import claude_code_token_present
     from tinyagentos.hermes_runtime import hermes_api_up, hermes_key_present
+    from tinyagentos.grok_build_runtime import grok_key_present
     from tinyagentos.kilo_runtime import kilo_key_present, resolve_kilo_binary
 
     framework = (getattr(getattr(app_state, "config", None), "taos_agent", None) or {}).get("framework")
@@ -807,6 +779,7 @@ async def apply_framework(app_state) -> FrameworkDecision:
         key_present = False
         api_up = False
     kilo_key = await kilo_key_present(app_state) if kilo_enabled else False
+    grok_enabled = isinstance(framework, str) and framework.strip().lower() == FRAMEWORK_GROK_BUILD
 
     decision = refresh_framework_decision(
         app_state,
@@ -815,6 +788,7 @@ async def apply_framework(app_state) -> FrameworkDecision:
         hermes_key_present=key_present,
         kilo_available=resolve_kilo_binary() is not None,
         kilo_key_present=kilo_key,
+        grok_build_key_present=await grok_key_present(app_state) if grok_enabled else False,
     )
     if decision.framework == FRAMEWORK_CLAUDE_CODE:
         await stop_taos_opencode_server(app_state)
@@ -823,7 +797,7 @@ async def apply_framework(app_state) -> FrameworkDecision:
         app_state.taos_claude_code_harness = None
         app_state.taos_claude_code_session_id = None
         return decision
-    if decision.framework in (FRAMEWORK_HERMES, FRAMEWORK_KILO):
+    if decision.framework in (FRAMEWORK_HERMES, FRAMEWORK_KILO, FRAMEWORK_GROK_BUILD):
         await stop_taos_opencode_server(app_state)
         async with _picoclaw_lock(app_state):
             retire_picoclaw(app_state)
@@ -839,6 +813,28 @@ async def apply_framework(app_state) -> FrameworkDecision:
         async with _picoclaw_lock(app_state):
             retire_picoclaw(app_state)
     return decision
+
+
+async def redecide_after_secrets_open(app_state) -> None:
+    """At start-up, once the Secrets store is open: re-decide for a preferred
+    harness that needs a secret. Without this a claude_code, hermes, kilo or
+    grok-build preference fell back to opencode after every restart."""
+    decision = getattr(app_state, "taos_agent_framework_decision", None)
+    preference = getattr(decision, "preference", None)
+    if preference == FRAMEWORK_CLAUDE_CODE:
+        from tinyagentos.claude_code_runtime import claude_code_token_present
+        refresh_framework_decision(app_state, claude_code_token_present=await claude_code_token_present(app_state))
+    elif preference == FRAMEWORK_HERMES:
+        from tinyagentos.hermes_runtime import hermes_api_up, hermes_key_present
+        refresh_framework_decision(app_state, hermes_api_up=await hermes_api_up(app_state),
+                                   hermes_key_present=await hermes_key_present(app_state))
+    elif preference == FRAMEWORK_KILO:
+        from tinyagentos.kilo_runtime import kilo_key_present, resolve_kilo_binary
+        refresh_framework_decision(app_state, kilo_available=resolve_kilo_binary() is not None,
+                                   kilo_key_present=await kilo_key_present(app_state))
+    elif preference == FRAMEWORK_GROK_BUILD:
+        from tinyagentos.grok_build_runtime import grok_key_present
+        refresh_framework_decision(app_state, grok_build_key_present=await grok_key_present(app_state))
 
 
 def startup_framework_reconcile(app_state) -> FrameworkDecision:

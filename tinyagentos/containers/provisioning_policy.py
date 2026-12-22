@@ -44,14 +44,53 @@ class PolicyConfig:
 
     @classmethod
     def from_app_config(cls, config) -> "PolicyConfig":
+        import logging
+
+        log = logging.getLogger(__name__)
         cp = getattr(config, "container_provisioning", None)
-        if cp is None:
+        if cp is None or not isinstance(cp, dict):
             cp = {}
+
+        def _bounded(name: str, default: int) -> int:
+            value = cp.get(name, default)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                log.warning(
+                    "container_provisioning.%s is invalid (%r); using default %d",
+                    name, value, default,
+                )
+                return default
+            return value
+
+        def _per_agent(name: str, default: dict) -> dict:
+            raw = cp.get(name, default)
+            if raw is None:
+                log.warning(
+                    "container_provisioning.%s is invalid (null); skipping it",
+                    name,
+                )
+                return dict(default)
+            if not isinstance(raw, dict):
+                log.warning(
+                    "container_provisioning.%s is invalid (%r); skipping it",
+                    name, raw,
+                )
+                return dict(default)
+            good = {}
+            for key, value in raw.items():
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    log.warning(
+                        "container_provisioning.%s[%r] is invalid (%r); skipping it",
+                        name, key, value,
+                    )
+                    continue
+                good[key] = value
+            return good
+
         return cls(
-            quota=int(cp.get("quota", 2)),
-            threshold=int(cp.get("threshold", 5)),
-            per_agent_quota=dict(cp.get("per_agent_quota", {})),
-            per_agent_threshold=dict(cp.get("per_agent_threshold", {})),
+            quota=_bounded("quota", 2),
+            threshold=_bounded("threshold", 5),
+            per_agent_quota=_per_agent("per_agent_quota", {}),
+            per_agent_threshold=_per_agent("per_agent_threshold", {}),
         )
 
 

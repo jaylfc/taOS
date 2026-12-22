@@ -13,7 +13,7 @@ upstream OpenClaw agent runtime from npm.
    refer to the deployed openclaw host, not to files in this repository.
 4. Installs a system-level `openclaw.service` systemd unit that runs `openclaw gateway`.
 5. Enables the service (but does NOT start it — the deployer starts it after writing
-   the LiteLLM key to prevent a crash-loop before the key is available).
+   the gateway key to prevent a crash-loop before the key is available).
 6. Installs `trash-cli` and the taOS shadow `rm` wrapper (recycle-bin layer).
 
 The gateway listens on port 18789 (loopback bind by default as set in openclaw.json).
@@ -26,9 +26,9 @@ taOS drives agent turns via ACP (`openclaw_acp_runtime.py`), not via the gateway
 | `TAOS_AGENT_NAME` | Agent slug |
 | `TAOS_MODEL` | Primary model ID (e.g. `kilo-auto/free`) |
 | `TAOS_FALLBACK_MODELS` | Comma-separated fallback model IDs |
-| `LITELLM_API_KEY` | Per-agent LiteLLM virtual key |
+| `LITELLM_API_KEY` | Per-agent virtual key for the taOS LLM gateway (the name is kept from the removed LiteLLM proxy) |
 | `OPENAI_API_KEY` | Same as LITELLM_API_KEY; kept for compat |
-| `OPENAI_BASE_URL` | LiteLLM `/v1` root on the host (default `http://127.0.0.1:4000/v1`) |
+| `OPENAI_BASE_URL` | Gateway `/v1` root as the container sees it (default `http://127.0.0.1:4000/v1`, a proxy device that forwards to the controller's in-process gateway) |
 | `TAOS_BRIDGE_URL` | taOS API root (default `http://127.0.0.1:6969`) |
 | `TAOS_LOCAL_TOKEN` | Per-container bearer token for taOS API calls |
 

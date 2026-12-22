@@ -5,6 +5,7 @@ from __future__ import annotations
 POST   /api/agents/auth-requests                       — submit an access request (EXEMPT, no auth)
 GET    /api/agents/auth-requests/{request_id}          — poll request status (EXEMPT, opaque-id cap)
 POST   /api/agents/auth-requests/{request_id}/approve  — approve + mint identity (admin only)
+POST   /api/agents/auth-requests/{request_id}/use-existing -- add the held agent (admin, mints nothing)
 POST   /api/agents/auth-requests/{request_id}/deny     — deny the request (admin only)
 GET    /api/agents/auth-requests                       — list pending requests (admin only)
 GET    /api/agents/scope-vocabulary                    — grantable scopes + the project-bound subset
@@ -24,7 +25,7 @@ Security notes
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Coroutine, Optional
 
 from aiosqlite import IntegrityError
@@ -32,10 +33,27 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictInt
 
+from tinyagentos.agent_grant_guards import (
+    apply_scope_grant_request,
+    find_expired_project_grants,
+    reject_expired_project_grants,
+)
+from tinyagentos.agent_request_locks import approve_lock, assignment_lock
 from tinyagentos.agent_registry_store import (
     TOKEN_STORAGE_GUIDANCE,
     agent_slug_or_fallback,
     mint_registry_token,
+)
+from tinyagentos.agent_request_duration import (
+    MAX_GRANT_DURATION_SECS,
+    _expires_at_from_duration as _expires_at_from_duration_impl,
+    _human_duration as _human_duration_impl,
+)
+from tinyagentos.agent_request_lifecycle import (
+    mount_agent_request_routes,
+    present_auth_requests,
+    sweep_auth_requests,
+    sweep_scope_requests,
 )
 from tinyagentos.agent_token_auth import check_agent_identity, check_agent_identity_claims
 from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
@@ -53,6 +71,16 @@ router = APIRouter()
 # the store's create(), which compares it inside the INSERT — never counted
 # here first (see create_auth_request).
 _PENDING_CAP = 5
+
+
+def _human_duration(duration_secs: object) -> str:
+    """Compatibility wrapper; implementation lives in agent_request_duration."""
+    return _human_duration_impl(duration_secs)
+
+
+def _expires_at_from_duration(duration_secs: object) -> str | None:
+    """Compatibility wrapper; implementation lives in agent_request_duration."""
+    return _expires_at_from_duration_impl(duration_secs)
 
 # Closed vocabulary of grantable scopes — surfaced to the user in the
 # desktop consent actions (desktop/src/components/ConsentActions.tsx).
@@ -73,6 +101,9 @@ VALID_SCOPES = frozenset({
     # agent's OWN project only (bound by the token's project_id claim). Does NOT
     # grant task create, member management, or project lifecycle.
     "project_tasks",
+    # Looking at a project's board and nothing else: the GET task routes. No
+    # claim, close, comment or edit, and no project membership.
+    "project_tasks_read",
     # Authoring cards, deliberately SEPARATE from project_tasks. project_tasks
     # is documented and tested as read + lifecycle + comments only ("Invariant
     # 2 + 5"), so widening it would retroactively grant authoring to every agent
@@ -137,13 +168,6 @@ VALID_SCOPES = frozenset({
 # ---------------------------------------------------------------------------
 # Request bodies
 # ---------------------------------------------------------------------------
-
-# Upper bound on a requested grant duration: ten years. The create route is
-# unauthenticated, so the agent chooses duration_secs; anything larger is
-# refused at request time (422) rather than stored and then overflowing
-# datetime arithmetic when the request is approved.
-MAX_GRANT_DURATION_SECS = 10 * 365 * 24 * 3600
-
 
 class CreateAuthRequest(BaseModel):
     identity_claim: str
@@ -336,18 +360,14 @@ async def _retire_scope_request_notification(request: Request, request_id: str) 
 # project_tasks_create globally. One definition, referenced everywhere.
 _CANVAS_SCOPES = {"canvas_read", "canvas_write"}
 _FILES_SCOPES = {"files_read", "files_write"}
-_PROJECT_SCOPES = {"project_tasks", "project_tasks_create", "project_tasks_update", "project_lists", "project_notes", "project_doc_review"} | _CANVAS_SCOPES | _FILES_SCOPES
+_PROJECT_SCOPES = {"project_tasks", "project_tasks_read", "project_tasks_create", "project_tasks_update", "project_lists", "project_notes", "project_doc_review"} | _CANVAS_SCOPES | _FILES_SCOPES
 
 
 def _get_approve_lock(request: Request, request_id: str) -> asyncio.Lock:
-    """Per-request-id lock preventing concurrent approve races."""
-    locks = getattr(request.app.state, "_approve_locks", None)
-    if locks is None:
-        request.app.state._approve_locks = {}
-        locks = request.app.state._approve_locks
-    if request_id not in locks:
-        locks[request_id] = asyncio.Lock()
-    return locks[request_id]
+    """Compatibility accessor; production code uses the ref-counted approve_lock()."""
+    from tinyagentos.agent_request_locks import get_request_lock
+
+    return get_request_lock(request, request_id)
 
 
 async def _await_cleanup(coro: Coroutine[Any, Any, None]) -> None:
@@ -639,6 +659,7 @@ async def create_auth_request(request: Request, body: CreateAuthRequest):
     auth-request row or Decision. A free slug creates an auth-request record
     and a pending approve/deny Decision attributed to the requester.
     """
+    await sweep_auth_requests(request)
     store = _get_auth_requests_store(request)
 
     if body.kind == "project_create":
@@ -764,6 +785,7 @@ async def get_auth_request_status(request: Request, request_id: str):
     successful poll only: it is cleared from the store as it is returned, so
     every later poll gets status + canonical_id and no token.
     """
+    await sweep_auth_requests(request)
     store = _get_auth_requests_store(request)
     record = await store.get(request_id)
     if record is None:
@@ -810,77 +832,15 @@ async def approve_auth_request(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="forbidden")
 
-    # Serialise concurrent approvals for the same request to prevent orphaned
-    # registry entries and duplicate grants from a TOCTOU race.
-    lock = _get_approve_lock(request, request_id)
-    async with lock:
-        try:
-            return await _do_approve(request, request_id, body, user)
-        finally:
-            # The request is now terminally decided (or errored); drop its lock so
-            # request.app.state._approve_locks does not grow unbounded over the
-            # process lifetime. A concurrent waiter already holds a reference to the
-            # lock object, so popping the dict entry is safe.
-            locks = getattr(request.app.state, "_approve_locks", None)
-            if locks is not None:
-                locks.pop(request_id, None)
+    # Sweep before acquiring the per-request lock: sweep takes that lock for
+    # each stale row, so calling it while holding this one could invert lock
+    # order with a concurrent approval of another stale request.
+    await sweep_auth_requests(request)
 
-
-def _human_duration(duration_secs: object) -> str:
-    """Format duration_secs to a human-readable string for UI display.
-
-    Returns:
-    - "expires N days after approval" for >= 48h
-    - "expires N hours after approval" for exact hours >= 1h
-    - "expires N hours M minutes after approval" for >= 1h with a minute remainder (M > 0)
-    - "expires N minutes after approval" for exact minutes >= 60s
-    - "expires N minutes M seconds after approval" for >= 60s with a second remainder
-    - "expires in under a minute" for 1 to 59 seconds
-    - "no expiry" when duration_secs is None, zero, or invalid
-    """
-    if type(duration_secs) is int and duration_secs > 0:
-        if duration_secs >= 48 * 3600:
-            days = duration_secs // (24 * 3600)
-            return f"expires {days} day{'s' if days != 1 else ''} after approval"
-        elif duration_secs >= 3600:
-            hours = duration_secs // 3600
-            remainder = duration_secs % 3600
-            minutes = remainder // 60
-            if minutes == 0:
-                return f"expires {hours} hour{'s' if hours != 1 else ''} after approval"
-            return (
-                f"expires {hours} hour{'s' if hours != 1 else ''} "
-                f"{minutes} minute{'s' if minutes != 1 else ''} after approval"
-            )
-        elif duration_secs >= 60:
-            minutes = duration_secs // 60
-            remainder = duration_secs % 60
-            if remainder == 0:
-                return f"expires {minutes} minute{'s' if minutes != 1 else ''} after approval"
-            return (
-                f"expires {minutes} minute{'s' if minutes != 1 else ''} "
-                f"{remainder} second{'s' if remainder != 1 else ''} after approval"
-            )
-        else:
-            return "expires in under a minute"
-    return "no expiry"
-
-
-def _expires_at_from_duration(duration_secs: object) -> str | None:
-    """Map a scope request's ``duration_secs`` to a grant expiry timestamp.
-
-    A positive integer yields ``now + duration_secs`` as a timezone-aware ISO
-    string; anything else (None, zero, negative, a bool, or a non-int) means
-    the grant is unbounded and returns None.
-
-    The create route refuses durations above ``MAX_GRANT_DURATION_SECS``, but a
-    row stored before that check existed can still carry one. Such a value is
-    clamped to the cap: that only shortens the agent's own requested access,
-    never drops the bound, and keeps approval from overflowing into a 500."""
-    if type(duration_secs) is int and duration_secs > 0:
-        secs = min(duration_secs, MAX_GRANT_DURATION_SECS)
-        return (datetime.now(timezone.utc) + timedelta(seconds=secs)).isoformat()
-    return None
+    # Serialise concurrent approvals for the same request; the context manager
+    # keeps the registry entry alive while any holder or waiter remains.
+    async with approve_lock(request, request_id):
+        return await _do_approve(request, request_id, body, user)
 
 
 async def approve_request_record(
@@ -1897,6 +1857,19 @@ async def add_agent_to_project(
     request: Request,
     *,
     canonical_id: str,
+    **kwargs,
+) -> dict:
+    """Serialise assignment writes for *canonical_id*; see _add_agent_to_project_impl."""
+    async with assignment_lock(request, canonical_id):
+        return await _add_agent_to_project_impl(
+            request, canonical_id=canonical_id, **kwargs
+        )
+
+
+async def _add_agent_to_project_impl(
+    request: Request,
+    *,
+    canonical_id: str,
     project_id: str,
     granted_scopes: list[str],
     decided_by: str,
@@ -1987,6 +1960,14 @@ async def add_agent_to_project(
                 pass
             else:
                 target_expires_at = deferred_expires_at
+
+    # Expired project-bound grants: without a duration and renew=False,
+    # add_grant would keep the dead bound; require an explicit renewal.
+    if target_expires_at is None and not renew:
+        reject_expired_project_grants(
+            project_id,
+            find_expired_project_grants(deferred_grants, project_id, granted_scopes),
+        )
 
     # Revoke BEFORE adding: the project's grant set becomes exactly
     # ``granted_scopes``. A grant this call does not name is one the operator
@@ -2272,99 +2253,100 @@ async def revoke_agent_scopes_from_project(
             status_code=404, detail="agent canonical_id not found in the registry"
         )
 
-    grants_store = _get_grants_store(request)
-    rel_mgr = _get_relationships(request)
+    async with assignment_lock(request, body.canonical_id):
+        grants_store = _get_grants_store(request)
+        rel_mgr = _get_relationships(request)
 
-    held = {
-        g["scope"]
-        for g in await grants_store.list_grants(body.canonical_id)
-        if g.get("project_id") == project_id
-    }
-    # An explicit list revokes exactly what it names; an omitted/empty list means
-    # "everything on this project". Unknown-but-valid scopes simply match
-    # nothing and are reported as not revoked.
-    targets = sorted(held) if not body.scopes else sorted(set(body.scopes) & held)
+        held = {
+            g["scope"]
+            for g in await grants_store.list_grants(body.canonical_id)
+            if g.get("project_id") == project_id
+        }
+        # An explicit list revokes exactly what it names; an omitted/empty list means
+        # "everything on this project". Unknown-but-valid scopes simply match
+        # nothing and are reported as not revoked.
+        targets = sorted(held) if not body.scopes else sorted(set(body.scopes) & held)
 
-    revoked: list[str] = []
-    for scope in targets:
-        if await grants_store.revoke_grant(
-            body.canonical_id, scope, project_id=project_id
-        ):
-            revoked.append(scope)
+        revoked: list[str] = []
+        for scope in targets:
+            if await grants_store.revoke_grant(
+                body.canonical_id, scope, project_id=project_id
+            ):
+                revoked.append(scope)
 
-    # Report the store's answer, not the request: a revoke that silently did
-    # nothing must not read as a revocation.
-    active_scopes = sorted(
-        g["scope"]
-        for g in await grants_store.list_grants(body.canonical_id)
-        if g.get("project_id") == project_id
-    )
-    expected = sorted(held - set(revoked))
-    if active_scopes != expected:
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                "revocation did not take effect: expected "
-                f"{expected}, store holds {active_scopes}"
-            ),
+        # Report the store's answer, not the request: a revoke that silently did
+        # nothing must not read as a revocation.
+        active_scopes = sorted(
+            g["scope"]
+            for g in await grants_store.list_grants(body.canonical_id)
+            if g.get("project_id") == project_id
         )
-
-    # Drop the relationship permission edge for a scope that no longer exists
-    # anywhere for this identity (the edge is not project-scoped, so a scope the
-    # agent still holds on another project keeps its edge).
-    remaining_scopes = {
-        g["scope"] for g in await grants_store.list_grants(body.canonical_id)
-    }
-    for scope in revoked:
-        if scope not in remaining_scopes:
-            await rel_mgr.revoke_permission(body.canonical_id, "taos-instance", scope)
-
-    # No project-scoped grant left: the member row now claims an access the
-    # agent does not have. Drop it (and the lead pointer with it).
-    membership_removed = False
-    if not (set(active_scopes) & _PROJECT_SCOPES):
-        try:
-            await pstore.remove_member(project_id, body.canonical_id)
-            membership_removed = True
-            from tinyagentos.projects.a2a import ensure_a2a_channel
-
-            await ensure_a2a_channel(
-                request.app.state.chat_channels,
-                pstore,
-                project_id,
-                config=getattr(request.app.state, "config", None),
-                agent_registry=getattr(request.app.state, "agent_registry", None),
+        expected = sorted(held - set(revoked))
+        if active_scopes != expected:
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "revocation did not take effect: expected "
+                    f"{expected}, store holds {active_scopes}"
+                ),
             )
-        except Exception:  # noqa: BLE001 - membership sync is best-effort
+
+        # Drop the relationship permission edge for a scope that no longer exists
+        # anywhere for this identity (the edge is not project-scoped, so a scope the
+        # agent still holds on another project keeps its edge).
+        remaining_scopes = {
+            g["scope"] for g in await grants_store.list_grants(body.canonical_id)
+        }
+        for scope in revoked:
+            if scope not in remaining_scopes:
+                await rel_mgr.revoke_permission(body.canonical_id, "taos-instance", scope)
+
+        # No project-scoped grant left: the member row now claims an access the
+        # agent does not have. Drop it (and the lead pointer with it).
+        membership_removed = False
+        if not (set(active_scopes) & _PROJECT_SCOPES):
+            try:
+                await pstore.remove_member(project_id, body.canonical_id)
+                membership_removed = True
+                from tinyagentos.projects.a2a import ensure_a2a_channel
+
+                await ensure_a2a_channel(
+                    request.app.state.chat_channels,
+                    pstore,
+                    project_id,
+                    config=getattr(request.app.state, "config", None),
+                    agent_registry=getattr(request.app.state, "agent_registry", None),
+                )
+            except Exception:  # noqa: BLE001 - membership sync is best-effort
+                logger.warning(
+                    "revoke-agent: could not drop %s membership for project %s",
+                    body.canonical_id,
+                    project_id,
+                    exc_info=True,
+                )
+
+        try:
+            await pstore.log_activity(
+                project_id,
+                user.user_id,
+                "member.grants_revoked",
+                {"canonical_id": body.canonical_id, "scopes": revoked},
+            )
+        except Exception:  # noqa: BLE001 - the revoke already happened; never 500 on the audit write
             logger.warning(
-                "revoke-agent: could not drop %s membership for project %s",
-                body.canonical_id,
+                "revoke-agent: could not audit-log the revoke of %s on %s",
+                revoked,
                 project_id,
                 exc_info=True,
             )
 
-    try:
-        await pstore.log_activity(
-            project_id,
-            user.user_id,
-            "member.grants_revoked",
-            {"canonical_id": body.canonical_id, "scopes": revoked},
-        )
-    except Exception:  # noqa: BLE001 - the revoke already happened; never 500 on the audit write
-        logger.warning(
-            "revoke-agent: could not audit-log the revoke of %s on %s",
-            revoked,
-            project_id,
-            exc_info=True,
-        )
-
-    return {
-        "canonical_id": body.canonical_id,
-        "project_id": project_id,
-        "revoked_scopes": revoked,
-        "active_scopes": active_scopes,
-        "membership_removed": membership_removed,
-    }
+        return {
+            "canonical_id": body.canonical_id,
+            "project_id": project_id,
+            "revoked_scopes": revoked,
+            "active_scopes": active_scopes,
+            "membership_removed": membership_removed,
+        }
 
 
 async def _do_approve(request: Request, request_id: str, body: ApproveBody, user):
@@ -2466,29 +2448,31 @@ async def deny_auth_request(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="forbidden")
 
+    await sweep_auth_requests(request)
     store = _get_auth_requests_store(request)
-    record = await store.get(request_id)
-    if record is None:
-        raise HTTPException(status_code=404, detail="request not found")
-    if record["status"] != "pending":
-        raise HTTPException(
-            status_code=409,
-            detail=f"request is already {record['status']!r}; cannot deny",
-        )
+    async with approve_lock(request, request_id):
+        record = await store.get(request_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="request not found")
+        if record["status"] != "pending":
+            raise HTTPException(
+                status_code=409,
+                detail=f"request is already {record['status']!r}; cannot deny",
+            )
 
-    result = await store.set_decision(
-        request_id,
-        "refused",
-        decided_by=user.user_id,
-    )
-    if result is None:
-        raise HTTPException(
-            status_code=409,
-            detail="request was decided concurrently; check current status",
+        result = await store.set_decision(
+            request_id,
+            "refused",
+            decided_by=user.user_id,
         )
+        if result is None:
+            raise HTTPException(
+                status_code=409,
+                detail="request was decided concurrently; check current status",
+            )
 
-    await _retire_request_notification(request, request_id)
-    return {"status": "refused"}
+        await _retire_request_notification(request, request_id)
+        return {"status": "refused"}
 
 
 @router.get("/api/agents/auth-requests")
@@ -2511,15 +2495,10 @@ async def list_auth_requests(
             detail=f"status={status!r} is not supported in Phase 1; omit or pass status=pending",
         )
 
+    await sweep_auth_requests(request)
     store = _get_auth_requests_store(request)
     pending = await store.list_pending()
-    # Add duration and human-readable duration to each request in the list
-    for req in pending:
-        req.update({
-            "duration_secs": req.get("duration_secs"),
-            "human_duration": _human_duration(req.get("duration_secs")),
-        })
-    return {"requests": pending}
+    return {"requests": await present_auth_requests(request, pending)}
 
 
 # ---------------------------------------------------------------------------
@@ -2627,6 +2606,7 @@ async def create_scope_request(
     Auth: the agent's own registry bearer token (sub == canonical_id) OR the
     owning user / an admin. Returns {request_id, status: 'pending'}.
     """
+    await sweep_scope_requests(request)
     registry = _get_registry_store(request)
     record = await registry.get(canonical_id)
     if record is None or record.get("status") != "active":
@@ -2797,6 +2777,7 @@ async def list_all_scope_requests(
     Each row carries an extra ``agent_display_name`` field taken from the
     registry so the caller does not have to join the two sources itself.
     """
+    await sweep_scope_requests(request)
     registry = _get_registry_store(request)
     store = _get_scope_requests_store(request)
 
@@ -2884,6 +2865,7 @@ async def list_scope_requests(
                 ),
             )
 
+    await sweep_scope_requests(request)
     store = _get_scope_requests_store(request)
     rows = await store.list_for(canonical_id, status)
     return {"requests": [_public_scope_request(r) for r in rows]}
@@ -2898,6 +2880,7 @@ async def get_scope_request(request: Request, canonical_id: str, req_id: str):
     rather than decorative (same check the approve/deny paths make).
     """
     await _authorized_scope_request_agent(request, canonical_id)
+    await sweep_scope_requests(request)
 
     store = _get_scope_requests_store(request)
     req = await store.get(req_id)
@@ -2935,13 +2918,13 @@ async def approve_scope_request(
 
     store = _get_scope_requests_store(request)
 
-    # Serialize concurrent approvals of the SAME request (mirror the consent
-    # approve path). All the state-changing work runs inside the lock with a
-    # pending re-check, so two racing approvals cannot both write grants and flip
-    # the decision. Grants are written before the decision flip; that ordering is
-    # safe only under this lock plus idempotent add_grant.
-    lock = _get_approve_lock(request, req_id)
-    async with lock:
+    # Sweep before taking the per-request lock (see approve_auth_request).
+    await sweep_scope_requests(request)
+
+    # Approvals of the same request are serialised; apply_scope_grant_request
+    # preflights expired project grants before writing, holds the assignment
+    # lock, and rolls back this attempt's writes if a later step fails.
+    async with approve_lock(request, req_id):
         req = await store.get(req_id)
         if req is None or req.get("canonical_id") != canonical_id:
             raise HTTPException(status_code=404, detail="scope request not found")
@@ -3009,27 +2992,20 @@ async def approve_scope_request(
         other_scopes = [
             s for s in body.granted_scopes if s not in _SCOPE_PROJECT_SCOPES
         ]
-        for scope in other_scopes:
-            await grants_store.add_grant(
-                canonical_id, scope, tier="once", project_id=validated_project, expires_at=expires_at, renew=body.renew
-            )
-            await rel_mgr.set_permission(canonical_id, "taos-instance", scope)
-        if project_scopes:
-            await add_agent_to_project(
-                request,
-                canonical_id=canonical_id,
-                project_id=validated_project,
-                granted_scopes=project_scopes,
-                decided_by=user.user_id,
-                expires_at=expires_at,
-                renew=body.renew,
-            )
-
-        result = await store.set_decision(
-            req_id,
-            "accepted",
+        result = await apply_scope_grant_request(
+            request,
+            store=store,
+            req_id=req_id,
+            canonical_id=canonical_id,
             granted_scopes=body.granted_scopes,
+            project_scopes=project_scopes,
+            other_scopes=other_scopes,
+            validated_project=validated_project,
+            expires_at=expires_at,
+            renew=body.renew,
             decided_by=user.user_id,
+            grants_store=grants_store,
+            rel_mgr=rel_mgr,
         )
         if result is None:
             raise HTTPException(
@@ -3073,8 +3049,8 @@ async def deny_scope_request(
 
     # Serialize against a concurrent approve of the same request (same per-req
     # lock the approve path uses), with a pending re-check inside the lock.
-    lock = _get_approve_lock(request, req_id)
-    async with lock:
+    await sweep_scope_requests(request)
+    async with approve_lock(request, req_id):
         req = await store.get(req_id)
         if req is None or req.get("canonical_id") != canonical_id:
             raise HTTPException(status_code=404, detail="scope request not found")
@@ -3096,3 +3072,6 @@ async def deny_scope_request(
 
     await _retire_scope_request_notification(request, req_id)
     return {"status": "refused"}
+
+
+mount_agent_request_routes(router)

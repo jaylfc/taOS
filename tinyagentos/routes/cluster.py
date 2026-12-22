@@ -19,12 +19,10 @@ from tinyagentos.cluster.capabilities import hardware_to_targets
 from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
 from tinyagentos.cluster.optimiser import ClusterOptimiser
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
-from tinyagentos.cluster.worker_protocol import (
-    WorkerInfo,
-    invalid_resource_classes,
-)
+from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.rate_limit import MovingWindowLimiter, rate_limited_response
 from tinyagentos.routes.auth import _require_admin
+from tinyagentos.routes.cluster_body_checks import _bad_hardware, _bad_resources
 from tinyagentos.task_utils import _create_supervised_task
 from tinyagentos.trace_store import TraceWriteError
 
@@ -321,6 +319,12 @@ class HeartbeatBody(BaseModel):
     # receipt-time behavior (old workers, backward compatibility). Must be
     # non-negative; negative values are rejected with a 422.
     vram_sampled_age_ms: int | None = Field(default=None, ge=0)
+    # One row per card with its own VRAM (tsk-3whzhd) and the age of that
+    # sample; absent from older workers. Rows are checked one by one at intake
+    # (cluster/gpu_devices.py clean_device_rows): a bad row is dropped, never
+    # a reason to refuse the whole heartbeat and take the worker offline.
+    gpu_devices: list[dict] | None = None
+    gpu_devices_age_ms: int | None = Field(default=None, ge=0)
     # Registration-drift refresh (taOS #1538): workers report their live
     # host_lan_ip, url, and hardware on every heartbeat so the cluster
     # manager stays in sync with container reality. Optional so legacy
@@ -381,6 +385,7 @@ async def list_workers(request: Request):
     cluster = request.app.state.cluster_manager
     pairing = getattr(request.app.state, "cluster_pairing", None)
     registry = getattr(request.app.state, "registry", None)
+    links = getattr(request.app.state, "worker_links", None)
     workers = cluster.get_workers()
     result = []
     for w in workers:
@@ -442,6 +447,8 @@ async def list_workers(request: Request):
             d["revoked"] = False
             d["blocked"] = False
             d["live_token"] = True
+        if links is not None:
+            d["link"] = {k: v for k, v in links.state(w.name).items() if k != "conn_id"}
         if registry is not None:
             tier_id, pot_caps = _potential_capabilities(w.hardware, registry)
             d["tier_id"] = tier_id
@@ -545,7 +552,8 @@ async def register_worker(request: Request, body: WorkerRegister):
     if body.pending_storage_backup:
         await _surface_storage_backup(request.app, body.name, body.pending_storage_backup)
     cluster = request.app.state.cluster_manager
-    return {"status": "registered", "name": body.name, "generation": cluster.generation}
+    # worker_link: this controller serves the worker link route (routes/cluster_link.py).
+    return {"status": "registered", "name": body.name, "generation": cluster.generation, "worker_link": True}
 
 
 async def _record_worker_capability(app, name: str, host_lan_ip: str, hardware: dict) -> None:
@@ -663,41 +671,6 @@ async def _surface_storage_backup(app, worker_name: str, marker: dict) -> None:
         logger.warning("storage-backup notify: failed to write workspace inbox file")
 
 
-def _bad_hardware(hw: dict | None) -> str | None:
-    """Return an error string if hardware carries non-int ram_mb/vram_mb, else None."""
-    if not hw:
-        return None
-    ram = hw.get("ram_mb")
-    if ram is not None and not isinstance(ram, int):
-        return "hardware.ram_mb must be an integer"
-    gpu = hw.get("gpu")
-    if isinstance(gpu, dict):
-        vram = gpu.get("vram_mb")
-        if vram is not None and not isinstance(vram, int):
-            return "hardware.gpu.vram_mb must be an integer"
-    return None
-
-
-def _bad_resources(resources: list[str] | None) -> str | None:
-    """Return an error string if the resource inventory breaks the class grammar.
-
-    The advertised inventory is what the controller authorises lease claims
-    against and shows in the cluster UI. install-worker.sh exports
-    TAOS_WORKER_RESOURCES, so this list is partly operator-supplied; storing an
-    unchecked string here would let a typo (or a bad override) reach the
-    scheduler. The class grammar is the one in
-    docs/design/resource-scheduler.md, shared with ClusterManager via
-    worker_protocol.RESOURCE_CLASS_RE.
-    """
-    invalid = invalid_resource_classes(resources)
-    if invalid:
-        return (
-            "resources must be scheduler resource classes "
-            f"(docs/design/resource-scheduler.md); got: {', '.join(invalid)}"
-        )
-    return None
-
-
 @router.post("/api/cluster/heartbeat")
 async def worker_heartbeat(request: Request, body: HeartbeatBody):
     # HMAC gate — only paired, registered workers may heartbeat.
@@ -732,6 +705,8 @@ async def worker_heartbeat(request: Request, body: HeartbeatBody):
         free_vram_mb=body.free_vram_mb,
         used_vram_mb=body.used_vram_mb,
         vram_sampled_age_ms=body.vram_sampled_age_ms,
+        gpu_devices=body.gpu_devices,
+        gpu_devices_age_ms=body.gpu_devices_age_ms,
         # LXC storage counters (forwarded from worker heartbeat)
         storage_cap_bytes=body.storage_cap_bytes,
         storage_used_bytes=body.storage_used_bytes,
@@ -857,6 +832,13 @@ def _revoke_node_model_keys(request: Request, name: str) -> None:
     revoke_for_node(name, data_dir=request.app.state.data_dir)
 
 
+async def _drop_worker_link(request: Request, name: str) -> None:
+    """A revoked or blocked worker loses its live link at once, not at reconnect."""
+    links = getattr(request.app.state, "worker_links", None)
+    if links is not None:
+        await links.drop(name)
+
+
 @router.post("/api/cluster/workers/{name}/revoke")
 async def revoke_node(request: Request, name: str):
     """Admin -- revoke a node's signing key.
@@ -877,6 +859,7 @@ async def revoke_node(request: Request, name: str):
         return JSONResponse({"error": f"Worker '{name}' not found"}, status_code=404)
     changed = await pairing.revoke(name)
     _revoke_node_model_keys(request, name)
+    await _drop_worker_link(request, name)
     # Flag the in-memory worker as offline so the scheduler stops routing tasks
     # to it immediately (rather than waiting for the heartbeat timeout). The
     # worker itself stays in the registry so it remains visible in /api/cluster
@@ -908,6 +891,7 @@ async def block_node(request: Request, name: str):
         return JSONResponse({"error": f"Worker '{name}' not found"}, status_code=404)
     changed = await pairing.block(name)
     _revoke_node_model_keys(request, name)
+    await _drop_worker_link(request, name)
     # Same as revoke: mark in-memory worker offline so no new tasks are routed,
     # but keep it registered so it shows in the UI and can be unblocked.
     cluster = request.app.state.cluster_manager
@@ -1260,6 +1244,16 @@ async def incus_enroll(request: Request, name: str, body: IncusEnrollRequest):
     return JSONResponse({"ok": False, "error": result["output"]}, status_code=500)
 
 
+@router.get("/api/cluster/workers/{name}/instances", dependencies=_ADMIN)
+async def worker_instances(request: Request, name: str):
+    """Read-only list of the incus instances on an enrolled worker (404/409)."""
+    from tinyagentos.containers.remote_instances import list_worker_instances
+    result = await list_worker_instances(
+        request.app.state.cluster_manager, request.app.state.config, name)
+    status = result.pop("status")
+    return JSONResponse(result, status_code=status)
+
+
 class DeployRequest(BaseModel):
     command: str
 
@@ -1564,8 +1558,12 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
         required_vram_mb=body.required_vram_mb,
     )
     if lease is None:
-        # Check why it failed — already leased or insufficient VRAM?
-        existing = cluster.find_existing_lease(body.resource_id)
+        # Check why it failed: already leased or insufficient VRAM? A uuid names
+        # one card, so name it; "any" is not re-picked here (outside the lease
+        # lock it could name a card the claim never tried).
+        any_card = body.resource_id.partition(":")[2].strip().casefold() == "any"
+        resolved = body.resource_id if any_card else cluster.resolve_resource_id(body.resource_id)
+        existing = cluster.find_existing_lease(resolved)
         if existing is not None:
             return JSONResponse({
                 "error": "resource already leased",
@@ -1574,7 +1572,8 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
                 "expires_at": existing.expires_at,
             }, status_code=409)
         return JSONResponse({
-            "error": "resource unavailable — check worker status and VRAM",
+            "error": f"{resolved} unavailable: check worker status and VRAM",
+            "resource_id": resolved, "device": cluster.gpu_device(resolved),
         }, status_code=409)
 
     return {
@@ -1585,6 +1584,7 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
         "expires_at": lease.expires_at,
         "ttl_seconds": int(body.ttl_seconds),
         "required_vram_mb": lease.required_vram_mb,
+        "device": lease.device,  # the card admitted against (None: no per-card report)
     }
 
 
