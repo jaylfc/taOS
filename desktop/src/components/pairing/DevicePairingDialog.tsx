@@ -100,7 +100,7 @@ export function DevicePairingDialog({
               aria-label="Close"
               disabled={busy}
               onClick={onClose}
-              className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full text-shell-text-secondary hover:bg-shell-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
+              className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full text-shell-text-secondary hover:bg-shell-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
             >
               <X size={18} aria-hidden />
             </button>
@@ -201,7 +201,7 @@ export function DevicePairingDialog({
               </Button>
             </div>
             {!scanned && (
-              <p id="pairing-locked" className="mt-2 text-center text-xs text-shell-text-secondary">
+              <p id="pairing-locked" className="mt-2 text-balance text-center text-xs text-shell-text-secondary">
                 {byPin
                   ? "Approve unlocks once the PIN has been typed on the device."
                   : "Approve unlocks once the device has scanned the code."}
