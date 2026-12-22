@@ -24,6 +24,9 @@ Item {
         "x": "M18 6 6 18 M6 6l12 12"
     })
     Shape {
+        // centred like Glyph: a button's contentItem stretches this item
+        x: Math.round((root.width - root.size) / 2)
+        y: Math.round((root.height - root.size) / 2)
         width: 24; height: 24
         scale: root.size / 24
         transformOrigin: Item.TopLeft
