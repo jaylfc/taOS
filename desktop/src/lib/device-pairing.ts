@@ -3,6 +3,8 @@ import { withCsrf } from "@/lib/csrf";
 
 export interface PairRequest {
   id: string;
+  /** What the request's toast carries instead of the id. */
+  ref: string;
   display_name: string;
   platform: string;
   address: string;

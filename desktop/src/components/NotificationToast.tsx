@@ -385,7 +385,7 @@ export function NotificationToasts({ topInset }: { topInset?: string } = {}) {
     .filter((n): n is Notification => !!n && !n.read && !n.archived)
     // The pairing dialog is already asking, or that request is over.
     .filter((n) => {
-      const pair = n.data?.pair_request_id;
+      const pair = n.data?.pair_ref;
       return typeof pair !== "string" || (pair !== pairOpen && !pairGone.includes(pair));
     })
     .slice(0, 3);

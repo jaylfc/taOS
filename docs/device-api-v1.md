@@ -230,8 +230,10 @@ tokens of every kind are refused.
   Closing the dialog is a Deny with `closed`. After five wrong codes `state` is
   `locked`, with no code or PIN: the person starts again on the device. Another
   waiting request is shown before a locked one.
+- `ref` (also in `active`) is what the request's notification carries as
+  `data.pair_ref`, never the id. A finished request's notification is archived.
 - Event `device_pair_request` on the owner's `/api/events/stream`, payload
-  `{"id", "state": "new"|"scanned"|"locked"|"ended"}`, to every open
+  `{"id", "ref", "state": "new"|"scanned"|"locked"|"ended"}`, to every open
   subscription of the owner. `ended` follows any answer (from the dialog, the
   Decisions app or another device) and a replacement by a newer request. On each
   event, on start, when the stream reconnects and when the page or window becomes
@@ -260,7 +262,8 @@ The owner removes a device with `DELETE /api/devices/{device_id}`.
 Either way the association is removed completely: the device's row (key, push
 token, name, rights), the pairing requests that made it (address, name, poll
 secret hash) and any screen cast bound to it. A request already running with the
-old key gets `401` and writes nothing. Answered Decisions and notifications keep
+old key gets `401` and writes nothing; an answer that was already accepted before
+the removal may still be stored. Answered Decisions and notifications keep
 their text. Pairing again is a fresh pairing: a new `device_id`, a new key and
 only the default rights. An approved pairing also clears the count of starts
 from that address, so unpairing and pairing again is not rate limited; refused,

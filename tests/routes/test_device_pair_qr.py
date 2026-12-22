@@ -48,7 +48,7 @@ class TestTheWholeWay:
         assert set(view) == {
             "id", "display_name", "platform", "address", "verify_code", "state",
             "expires_at", "qr_text", "qr_unavailable_reason", "pair_method", "pin",
-            "secure_port", "ask_rights"}
+            "secure_port", "ask_rights", "ref"}
         assert view["state"] == "waiting" and view["display_name"] == "Slate"
         assert view["platform"] == "embedded" and view["address"] == "198.51.100.7"
         assert re.fullmatch(r"\d{6}", view["verify_code"])
@@ -68,7 +68,7 @@ class TestTheWholeWay:
         assert await _active(client) is None
         assert (await _card(client, pid))["status"] == "answered"
         assert _pairing_events(seen) == [(pid, "new"), (pid, "scanned"), (pid, "ended")]
-        assert all(set(p) == {"id", "state"} and ch == f"user:{_owner(app)}"
+        assert all(set(p) == {"id", "ref", "state"} and ch == f"user:{_owner(app)}"
                    for ch, kind, p in seen if kind == "device_pair_request")
 
     async def test_approve_from_decisions_after_the_scan(self, client, app, device):
@@ -194,8 +194,7 @@ class TestScan:
             r = await _scan(device, pid, value)
             assert r.status_code == 429, r.text
         view = await _view(client, pid)
-        assert view["state"] == "waiting" and view["qr_text"] is None
-        assert "wrong" in view["qr_unavailable_reason"]
+        assert view["state"] == "locked" and view["qr_text"] is None
 
     async def test_text_that_is_no_secret_is_403(self, client, device):
         pid = await _ask(device)

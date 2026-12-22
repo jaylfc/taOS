@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.coding_live.requests import SCHEMA as REQUESTS_SCHEMA, CollectorRequests
 from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
 
 CREDENTIAL_PREFIX = "taoscol_"
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS coding_live_sessions (
     state_since REAL,
     tool_pid INTEGER,
     tool_started REAL,
+    reported_since REAL,
     UNIQUE (user_id, machine, instance, run, tuiui_id)
 );
 CREATE INDEX IF NOT EXISTS idx_cls_collector ON coding_live_sessions(collector_id);
@@ -86,9 +88,15 @@ def _online(last_sync_at: float | None, refused: int, now: float) -> bool:
     return not refused and last_sync_at is not None and 0 <= now - last_sync_at <= ONLINE_S
 
 
-class CodingLiveStore(BaseStore):
-    SCHEMA = _SCHEMA
+class CodingLiveStore(CollectorRequests, BaseStore):
+    SCHEMA = _SCHEMA + REQUESTS_SCHEMA
     AUTOCOMMIT = True  # every write goes through _immediate_write
+
+    async def _post_init(self) -> None:
+        cur = await self._db.execute("PRAGMA table_info(coding_live_sessions)")
+        if "reported_since" not in {row[1] for row in await cur.fetchall()}:
+            await self._db.execute(
+                "ALTER TABLE coding_live_sessions ADD COLUMN reported_since REAL")
 
     async def _write(self, work, *, what: str):
         """A write that runs to its end. A caller cancelled while SQLite makes
@@ -195,12 +203,14 @@ class CodingLiveStore(BaseStore):
 
     # -- sync -------------------------------------------------------------
 
-    async def mark_refused(self, collector_id: str) -> None:
-        """A rejected message: the rows stay, shown offline, until a full list."""
+    async def mark_refused(self, collector_id: str, arrived: float) -> None:
+        """A rejected message: the rows stay, shown offline, until a full list.
+        Not when a list was accepted after that message arrived."""
         async def work():
             await self._db.execute(
-                "UPDATE coding_live_collectors SET refused = 1 WHERE collector_id = ?",
-                (collector_id,))
+                "UPDATE coding_live_collectors SET refused = 1 WHERE collector_id = ? "
+                "AND (last_sync_at IS NULL OR last_sync_at <= ?)",
+                (collector_id, arrived))
 
         await self._write(work, what="mark collector refused")
 
@@ -226,7 +236,7 @@ class CodingLiveStore(BaseStore):
                 (r[0], r[1], r[2]): r[3:]
                 for r in await self._all(
                     "SELECT instance, run, tuiui_id, tool, tool_pid, tool_started, state, "
-                    "state_since FROM coding_live_sessions WHERE collector_id = ?",
+                    "state_since, reported_since FROM coding_live_sessions WHERE collector_id = ?",
                     (collector_id,))
             }
             keys = set() if message.full else set(held) - {g.key for g in message.gone}
@@ -255,24 +265,26 @@ class CodingLiveStore(BaseStore):
         return await self._write(work, what="collector sync")
 
     async def _upsert(self, who: dict, row: Row, before: tuple | None, now: float) -> None:
-        since = row.state_since
-        if since is not None and since > now:
-            # Cut to now, once: a skewed machine must not restart the clock on
-            # every sync. A different tool run or state does start a new one.
-            same = before is not None and before[:4] == (
-                row.tool, row.tool_pid, row.tool_started, row.state)
-            since = before[4] if same and before[4] is not None else now
+        reported = since = row.state_since
+        # The same transition keeps the time first stored for it: a skewed
+        # machine must not move the clock, on a later sync or once the
+        # controller's clock has passed what it reported.
+        if before is not None and before[:4] == (
+                row.tool, row.tool_pid, row.tool_started, row.state) and before[5] == reported:
+            since = before[4]
+        elif since is not None and since > now:
+            since = now
         await self._db.execute(
             "INSERT INTO coding_live_sessions (id, collector_id, user_id, machine, instance, "
-            "run, tuiui_id, tool, project, state, state_since, tool_pid, tool_started) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "run, tuiui_id, tool, project, state, state_since, tool_pid, tool_started, reported_since) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (user_id, machine, instance, run, tuiui_id) DO UPDATE SET "
             "tool = excluded.tool, project = excluded.project, state = excluded.state, "
             "state_since = excluded.state_since, tool_pid = excluded.tool_pid, "
-            "tool_started = excluded.tool_started",
+            "tool_started = excluded.tool_started, reported_since = excluded.reported_since",
             (uuid.uuid4().hex, who["collector_id"], who["user_id"], who["machine"],
              *row.key, row.tool, row.project, row.state, since,
-             row.tool_pid, row.tool_started),
+             row.tool_pid, row.tool_started, reported),
         )
 
     # -- reading ----------------------------------------------------------

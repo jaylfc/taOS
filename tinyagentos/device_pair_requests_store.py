@@ -298,6 +298,8 @@ class DevicePairRequestsStore(BaseStore):
         if cur.rowcount == 1:
             return "scanned"
         row = await self._scan_state(pair_request_id)  # another call got there first
+        if row is None:  # the request went with its device meanwhile
+            return "wrong"
         return "repeat" if row["scanned_ts"] and _repeatable(row) else "wrong"
 
     async def _scan_state(self, pair_request_id: str):
@@ -422,6 +424,15 @@ class DevicePairRequestsStore(BaseStore):
             if not await self.is_muted(record):
                 return record
         return None
+
+    async def waiting_ids(self, user_id: str) -> list[str]:
+        """*user_id*'s requests that can still be answered."""
+        cur = await self._db.execute(
+            "SELECT id FROM device_pair_requests WHERE status = 'pending' "
+            "AND expires_at_ts > ? AND dialog_user = ? "
+            "AND (scanned_ts IS NOT NULL OR scan_failures < ?)",
+            (_iso(_now()), user_id, SCAN_MAX_FAILURES))
+        return [row["id"] for row in await cur.fetchall()]
 
     async def poll_secret_hash(self, pair_request_id: str) -> str:
         """The hash the creating device sent, or ``""``. Kept out of ``get``."""

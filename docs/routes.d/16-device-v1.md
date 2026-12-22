@@ -12,10 +12,6 @@ Returns the owner-filtered agent list plus server version, time, and demo flag.
 String fields are capped: `name` 48, `status` 120, `last_recap` 180,
 `question` 280, each `option` 40.
 
-Besides deployed agents it lists the owner's agents that joined from outside
-and were seen on the A2A bus in the last 7 days; see "The agent list" in
-`docs/device-api-v1.md`.
-
 **Errors:** `401` missing/invalid bearer, `403` scope missing.
 
 ### GET /api/device/v1/events

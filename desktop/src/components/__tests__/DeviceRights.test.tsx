@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeviceRights } from "../DeviceRights";
 
@@ -46,5 +46,24 @@ describe("DeviceRights", () => {
     fireEvent.click(tasks);
     expect((await screen.findByRole("alert")).textContent).toContain("Could not save");
     expect(tasks.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("keeps a late answer for another device off the screen", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const answer = (on: boolean) => ({
+      ok: true,
+      json: async () => ({ rights: [{ right: "tasks:read", on }] }),
+    });
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return new Promise((r) => (finish = r));
+      return Promise.resolve(answer(url.includes("dev-b")));
+    }));
+    const { rerender } = render(<DeviceRights deviceId="dev-a" />);
+    fireEvent.click(await screen.findByRole("switch"));
+    rerender(<DeviceRights deviceId="dev-b" />);
+    await waitFor(() => expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true"));
+    await act(async () => finish(answer(false)));
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch")).not.toBeDisabled();
   });
 });

@@ -40,9 +40,9 @@ const handlers: Record<string, EventHandler> = {
     const pairing = useDevicePairingStore.getState();
     const state = payload["state"];
     if (state === "ended" || state === "locked") {
-      useNotificationStore.getState().dropPairing(String(payload["id"]));
+      useNotificationStore.getState().dropPairing(String(payload["ref"]));
     }
-    if (state === "ended") pairing.ended(String(payload["id"]));
+    if (state === "ended") pairing.ended(String(payload["ref"]));
     pairing.changed();
   },
   "decision.note": (payload) => {

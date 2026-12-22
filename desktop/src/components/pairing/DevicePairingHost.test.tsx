@@ -7,6 +7,7 @@ const QR = `taos-pair:1:${"ab".repeat(32)}:${"s".repeat(43)}`;
 
 const request = (over: Record<string, unknown> = {}) => ({
   id: "r1",
+  ref: "f1",
   display_name: "Slate",
   platform: "embedded",
   address: "192.0.2.7",
@@ -177,10 +178,10 @@ describe("DevicePairingHost", () => {
     active = request();
     render(<DevicePairingHost />);
     await screen.findByRole("dialog");
-    expect(useDevicePairingStore.getState().open).toBe("r1");
+    expect(useDevicePairingStore.getState().open).toBe("f1");
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     await screen.findByRole("heading", { name: "Request refused" });
-    expect(useDevicePairingStore.getState().gone).toContain("r1");
+    expect(useDevicePairingStore.getState().gone).toContain("f1");
   });
 
   it("says when the codes ran out, with one button that answers nothing", async () => {

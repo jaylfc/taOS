@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 
+from tinyagentos.device_pairing_qr import pair_ref
+
 from helpers.pair_qr import (
     _ACTIVE,
     _BASE,
@@ -45,10 +47,12 @@ async def test_the_secure_page_is_named_only_where_the_code_is_withheld(client, 
 
 
 @pytest.mark.asyncio
-async def test_the_toast_says_which_request_it_is_for(client, app, device):
+async def test_the_toast_says_which_request_it_is_for_without_its_id(client, app, device):
     pid = await _ask(device)
+    ref = (await _view(client, pid))["ref"]
     rows = await app.state.notifications.list(limit=20)
-    assert [r for r in rows if r["title"] == "Pair request"][0]["data"]["pair_request_id"] == pid
+    assert [r for r in rows if r["title"] == "Pair request"][0]["data"]["pair_ref"] == ref
+    assert pid not in str(rows)
 
 
 @pytest.mark.asyncio
@@ -116,16 +120,16 @@ async def test_the_device_learns_how_it_was_refused(client, app, device, closed,
 
 async def _pair_toasts(app, user_id):
     rows = await app.state.notifications.list(limit=20, user_id=user_id)
-    return [r["data"]["pair_request_id"] for r in rows if r["source"] == "pair_requests"]
+    return [r["data"]["pair_ref"] for r in rows if r["source"] == "pair_requests"]
 
 
 @pytest.mark.asyncio
 async def test_two_requests_in_a_row_leave_no_toast_of_the_first(client, app, device):
     first = await _ask(device)
     owner = (await app.state.device_pair_requests.get(first))["dialog_user"]
-    assert await _pair_toasts(app, owner) == [first]
+    assert await _pair_toasts(app, owner) == [pair_ref(first)]
     second = await _ask(device, 1)
-    assert await _pair_toasts(app, owner) == [second]
+    assert await _pair_toasts(app, owner) == [pair_ref(second)]
 
 
 @pytest.mark.asyncio

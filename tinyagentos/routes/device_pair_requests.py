@@ -59,6 +59,7 @@ from tinyagentos.device_pairing_qr import (
     limit_key as _limit_key,
     new_pin,
     new_scan_secret,
+    pair_ref,
     publish,
     relayed,
 )
@@ -333,7 +334,7 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     source="pair_requests",
                     user_id=admin_id,
                     data={"platform": body.platform,
-                          "pair_request_id": pair_request_id},
+                          **({"pair_ref": pair_ref(pair_request_id)} if scans else {})},
                 )
             except Exception:
                 logger.warning(
@@ -413,7 +414,7 @@ async def scan_pair_request(request: Request, pair_request_id: str, body: ScanIn
         result = await store.record_scan(pair_request_id, wanted)
     if result == "wrong":
         now = await store.get(pair_request_id)
-        if now["status"] == "pending" and now["scan_failures"] == SCAN_MAX_FAILURES:
+        if now and now["status"] == "pending" and now["scan_failures"] == SCAN_MAX_FAILURES:
             await publish(request.app.state, record, "locked")
     if result == "locked":
         raise HTTPException(status_code=429, detail="too many wrong codes")

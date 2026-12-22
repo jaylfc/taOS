@@ -213,3 +213,21 @@ of that folder accepts the same collectors and devices. The live rows are only
 the last report: they may be lost or out of date after a restore, and the next
 full list from each collector rebuilds them. `POST /api/backup` does not include
 either file today; copy the data folder itself.
+
+## A machine asks to be added
+
+`POST /api/coding-sessions/collector/requests` (no sign-in) with
+`{"machine": "...", "poll_secret_sha256": "..."}` raises one Decision for the
+instance admin: "Show coding sessions from <machine> on your devices?". Only a
+signed-in owner can answer it; no token and no device can. The answer
+`201 {request_id, expires_in, server_cert_fingerprint, tls_port}`; `503` while
+the secure device port is not running; `429` after three requests in ten
+minutes from one address or five open ones.
+
+`GET /api/coding-sessions/collector/requests/{request_id}` with header
+`X-Taos-Poll-Secret` answers `{"status": "pending" | "denied" | "expired" |
+"accepted"}`, and `404` without the right secret. The first poll after Allow
+also carries `credential`: it is made then, approved, and never shown again. A
+machine that asks again under the same name replaces its old credential.
+
+The machines are listed under Cluster, Devices, each with Remove.

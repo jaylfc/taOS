@@ -21,6 +21,7 @@ from tinyagentos.device_pairing_qr import (
     SCAN_MAX_FAILURES,
     code_for,
     end_if_certificate_changed,
+    pair_ref,
     retire_notifications,
     secure_port,
 )
@@ -50,7 +51,12 @@ async def active_pair_request(request: Request):
     """The oldest request waiting for this owner, one at a time, or null."""
     owner = await _require_owner(request)
     store = request.app.state.device_pair_requests
-    await retire_notifications(request.app.state, owner)  # no event says "ran out"
+    # No event says "ran out", so this poll retires notifications: while a
+    # request is open, and once more after the last one is gone.
+    open_now = await store.count_pending() > 0
+    if open_now or getattr(request.app.state, "pair_requests_open", True):
+        await retire_notifications(request.app.state, owner)
+    request.app.state.pair_requests_open = open_now
     record = await store.dialog_candidate(owner)
     while record and await end_if_certificate_changed(request.app.state, record):
         record = await store.dialog_candidate(owner)
@@ -62,6 +68,7 @@ async def active_pair_request(request: Request):
     pin = record["pair_method"] == "pin"
     return JSONResponse({"request": {
         "id": record["id"],
+        "ref": pair_ref(record["id"]),
         "display_name": record["display_name"],
         "platform": record["platform"],
         "address": record["requester_ip"],
