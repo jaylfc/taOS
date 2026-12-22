@@ -1558,7 +1558,19 @@ covers:
 - `POST /api/chat/messages` — scope `chat:send`
 - `POST /api/device/v1/voice`, `POST /api/device/v1/voice/tts` — scope `voice:stt` / `voice:tts`
 - `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list)
+- `GET /api/device/v1/coding-sessions` -- scope `sessions:read`, which no platform holds by default; the signed-in owner switches it with `PUT /api/devices/{device_id}/sessions-read`
+- `GET|PUT /api/devices/{device_id}/rights` -- signed-in owner only; what a paired device may do, one right per change. No agent or device can call it. `device_rights` on a pairing approval is likewise honoured only from that signed-in person
+- `GET /api/device/v1/tasks` -- scope `tasks:read`, which no platform holds by default; read-only tasks of the owner's projects. The signed-in owner switches it with `PUT /api/devices/{device_id}/tasks-read`
 - `GET /api/device/v1/events` -- scope `agents:read` (SSE of owner-filtered agent changes; `Last-Event-ID` resume, closes on revoke or scope loss; see docs/routes.d/16-device-v1.md)
+
+## Coding sessions live list (collector credential)
+
+`POST /api/coding-sessions/collector/sync` is exempt from the session gate and
+checks its own `taoscol_` bearer, which works on no other route. Owner and
+machine come from the credential. The credential routes under
+`/api/coding-sessions/collector/credentials` need a session cookie: the host
+token, agent tokens and device tokens are refused. Agents have no access to the
+list. Full reference: [coding-sessions-live.md](coding-sessions-live.md).
 
 ## Platform search (`GET /api/search`)
 
@@ -4076,8 +4088,10 @@ One API for every face (the taOStask app, `taosctl`, agents), authorised as the 
 | GET | `/api/gpu/stream` | signed-in user | SSE: `devices`, `event` (queue-event rows, `id:` set), `job`, `config` frames; only your own jobs unless admin |
 | GET | `/api/gpu/queue/config` | signed-in user | `aging_after_s`, `aging_after_maintenance_s`, `max_wait_s`, `bundle_max_jobs`, `bundle_max_s`, `baseline_margin_mb`, `gpu_image_engine`, `image_engines` |
 | PUT | `/api/gpu/queue/config` | admin | Change any of those (except `image_engines`); applied at once, kept across restarts |
+| GET | `/api/gpu-queue/jobs/{id}` | job owner or admin | Full job record: `gpu_id` (the card's `device`), `lease_id` (null until the single GPU ledger exists, no lease is stored on a job), `hold_timeline` (first event time per state from `/api/gpu/jobs/{id}`'s `events`; stages the broker never records like `idle_wait`, `zero_proc_verified`, `smoke_verified` stay absent), `stage_seconds`, `result_artifacts` `[{name,url}]` (no host path) |
+| GET | `/api/gpu-queue/jobs/{id}/artifacts/{name}` | job owner or admin | Download one result file by its URL-encoded name; 403 for another person, 404 when the job or file is missing |
 
-Order: band (0 live person, 1 watched, 2 app, 3 agent background, 4 maintenance), then priority, then people take turns, then arrival. Waiting jobs move up a band every `aging_after_s` (band 4: `aging_after_maintenance_s`), never into band 0; past `max_wait_s` a job goes ahead of all but band 0. Engine lifecycle events are `engine_starting|ready|stopping|stopped|stop_failed` with `detail.engine` and `detail.label` (the registry label; set `label:` on a `gpu_engines` entry). Every bump, aging step and settings change writes an event. CLI: `taosctl gpu jobs|bump|devices|config get|set`.
+Order: band (0 live person, 1 watched, 2 app, 3 agent background, 4 maintenance), then priority, then people take turns, then arrival. Waiting jobs move up a band every `aging_after_s` (band 4: `aging_after_maintenance_s`), never into band 0; past `max_wait_s` a job goes ahead of all but band 0. Engine lifecycle events are `engine_starting|ready|stopping|stopped|stop_failed` with `detail.engine` and `detail.label` (the registry label; set `label:` on a `gpu_engines` entry). Every bump, aging step and settings change writes an event. CLI: `taosctl gpu jobs|bump|devices|config get|set`. Also: `taosctl gpu-queue status <job_id>` and `GET /api/gpu-queue/jobs/{id}` show the structured record; `taosctl gpu-queue status --help` prints it.
 
 ## Offline model licence acceptance (tsk-t2n6na)
 

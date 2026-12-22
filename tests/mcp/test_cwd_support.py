@@ -42,17 +42,19 @@ async def test_supervisor_spawns_in_the_config_cwd(store, supervisor, tmp_path):
         "cwd-srv",
         "1.0",
         "stdio",
-        config={"cmd": ["sh", "-c", "pwd > cwd-marker.txt; exit 7"], "cwd": str(work)},
+        config={"cmd": ["sh", "-c", "pwd > cwd-marker.txt; exec sleep 60"], "cwd": str(work)},
     )
     assert await supervisor.start("cwd-srv") is True
-    # Wait for the child to exit (it writes the marker then exits 7), so the
-    # assertion is not a race against the shell's write.
-    sp = supervisor._processes["cwd-srv"]
-    await asyncio.wait_for(sp.process.wait(), timeout=5)
+    # The child stays alive after it wrote the marker: a child that exits at once
+    # can be reaped by the supervisor before this test looks at it.
+    written = work / "cwd-marker.txt"
+    async with asyncio.timeout(10):
+        while not (written.exists() and written.read_text().endswith("\n")):
+            await asyncio.sleep(0.02)
     await supervisor.stop("cwd-srv")
     # The child ran with cwd=work, so the marker landed there.
     assert marker.exists() is False
-    assert (work / "cwd-marker.txt").read_text().strip() == str(work)
+    assert written.read_text().strip() == str(work)
 
 
 @pytest.mark.asyncio
@@ -62,7 +64,7 @@ async def test_supervisor_ignores_a_non_string_cwd(store, supervisor, tmp_path):
         "cwd-bad",
         "1.0",
         "stdio",
-        config={"cmd": ["sh", "-c", "true"], "cwd": 42},
+        config={"cmd": ["sleep", "60"], "cwd": 42},
     )
     assert await supervisor.start("cwd-bad") is True
     assert supervisor.get_status("cwd-bad")["running"] is True

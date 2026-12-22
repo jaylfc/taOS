@@ -33,6 +33,8 @@ from tinyagentos.device_pairing_qr import pairing_approval_refusal, publish as p
 from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer, PairIdForSignedInOnly
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label
+from tinyagentos.device_scopes import default_scopes
+from tinyagentos.routes.device_rights import pairing_extras
 
 logger = logging.getLogger(__name__)
 
@@ -1368,6 +1370,8 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             user_id=decided_by,
             platform=record.get("platform") or "",
             display_name=record.get("display_name") or "",
+            scopes=default_scopes(record.get("platform") or "")
+            | await pairing_extras(request, decision),
         )
         updated = await store.set_decision(
             pair_request_id, "accepted",

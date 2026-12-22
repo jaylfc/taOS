@@ -1,0 +1,50 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DeviceRights } from "../DeviceRights";
+
+const rights = (tasks: boolean) => [
+  { right: "agents:read", on: true },
+  { right: "decisions:answer", on: true },
+  { right: "sessions:read", on: false },
+  { right: "tasks:read", on: tasks },
+];
+const reply = (body: unknown, ok = true) =>
+  Promise.resolve({ ok, status: ok ? 200 : 500, json: async () => body } as Response);
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("DeviceRights", () => {
+  it("shows a named switch per right and saves one change", async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() => reply({ rights: rights(false) }))
+      .mockImplementationOnce(() => reply({ rights: rights(true) }));
+    vi.stubGlobal("fetch", fetch);
+    render(<DeviceRights deviceId="d 1" />);
+    const tasks = await screen.findByRole("switch", { name: "See your tasks" });
+    for (const name of ["See your agents", "Answer questions", "See your coding sessions"]) {
+      expect(screen.getByRole("switch", { name })).toBeTruthy();
+    }
+    expect(tasks.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(tasks);
+    await waitFor(() => expect(tasks.getAttribute("aria-checked")).toBe("true"));
+    expect(fetch.mock.calls[1][0]).toBe("/api/devices/d%201/rights");
+    expect(fetch.mock.calls[1][1].method).toBe("PUT");
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ right: "tasks:read", enabled: true });
+  });
+
+  it("says so when a change is not saved, and keeps the switch as it was", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementationOnce(() => reply({ rights: rights(false) }))
+        .mockImplementationOnce(() => reply({}, false)),
+    );
+    render(<DeviceRights deviceId="d1" />);
+    const tasks = await screen.findByRole("switch", { name: "See your tasks" });
+    fireEvent.click(tasks);
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not save");
+    expect(tasks.getAttribute("aria-checked")).toBe("false");
+  });
+});

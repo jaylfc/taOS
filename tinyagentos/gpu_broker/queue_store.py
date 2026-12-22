@@ -150,6 +150,12 @@ class QueueStore(BaseStore):
             [(k, json.dumps(v)) for k, v in values.items()])
         await self._db.commit()
 
+    async def first_event_times(self, job_id: str) -> list[dict]:
+        """The first event of each state, over ALL of a job's events (``events`` stops at its limit)."""
+        async with self._db.execute(
+                "SELECT state, MIN(ts) FROM gpu_queue_events WHERE job_id = ? GROUP BY state", (job_id,)) as cur:
+            return [{"state": state, "ts": ts} for state, ts in await cur.fetchall()]
+
     async def events(self, job_id: str | None = None, limit: int = 500) -> list[dict]:
         sql = "SELECT id, job_id, ts, state, detail, vram FROM gpu_queue_events"
         args: tuple = ()

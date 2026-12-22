@@ -279,6 +279,70 @@ The `server_cert_fingerprint` field in the POST response is a server-side
 cross-check only; the authoritative value is always the one the device computes
 from its own handshake.
 
+## Coding sessions (read only)
+
+`GET /api/device/v1/coding-sessions` and the `coding_session*` frames on
+`GET /api/device/v1/events` need the `sessions:read` right. It is in no
+platform's default: the signed-in owner switches it on per device. Without it
+the list answers `403` `{"detail": {"error": "device_scope_missing", "scope":
+"sessions:read"}}`. Request and response shapes are in
+[coding-sessions-live.md](coding-sessions-live.md).
+## Tasks (read only)
+
+`GET /api/device/v1/tasks` needs the `tasks:read` right; embedded devices on the
+TLS listener only. The right is in no platform's default, devices paired earlier
+included. The signed-in owner switches it per device with
+`PUT /api/devices/{device_id}/tasks-read` `{"enabled": true}` (session cookie and
+CSRF token; answer `{"device_id", "tasks_read", "scopes"}`). Without it:
+`403` `{"detail": {"error": "device_scope_missing", "scope": "tasks:read"}}`.
+
+```json
+{"tasks": [
+  {"id": "tsk-ab12cd", "title": "Write the release notes",
+   "project_id": "prj-ef34gh", "project_name": "Website", "state": "blocked",
+   "agent": "builder", "mine": false, "updated_at": 1798000000,
+   "blocked_by": "Finish the page"}],
+ "server_time": 1798000100, "truncated": false, "next": null}
+```
+
+- Only tasks of active projects the device's owner owns. An admin's device sees
+  the admin's own projects only.
+- Open tasks and those done in the last 24 h, newest change first, 50 per page.
+  While `truncated` is true, ask again with `?next=<next>`. A task changed
+  between two pages moves to the front and may be missed until the next refresh.
+  A bad cursor is `422`.
+- `title` is at most 120 characters. `state` is `todo`, `doing`, `review`,
+  `blocked` or `done`; taOS has no review step for tasks yet, so `review` is not
+  sent today. Cancelled tasks are left out.
+- `agent` is the agent working on it or assigned to it, else `null`. Other
+  people are never named.
+- `mine` is true when the task is claimed by the owner, or assigned to them and
+  not claimed by anyone else, and is not done.
+- `blocked_by` is one short text (the blocking task's title, `parked` or
+  `quarantined`) or `null`.
+
+## Rights of a paired device
+
+The signed-in owner sees and changes them under Cluster, Devices, or with:
+
+- `GET /api/devices/{device_id}/rights` returns `{"device_id", "platform",
+  "last_seen", "rights": [{"right", "on"}]}` for `agents:read`,
+  `decisions:answer`, `sessions:read` and `tasks:read`.
+- `PUT /api/devices/{device_id}/rights` `{"right", "enabled"}` changes one and
+  returns the same shape. An open event stream follows the change at once.
+- `PUT /api/devices/{device_id}/sessions-read` and `.../tasks-read`
+  `{"enabled": true|false}` switch those two rights alone.
+
+Each change alters one right and keeps the rest, also when two arrive at once.
+Session cookie and CSRF token only; the host token, agents and devices are
+refused, and another person's device is `404`. `sessions:read` and `tasks:read`
+are off by default.
+
+The card that approves a pairing request says what the device will get, and
+offers `sessions:read` and `tasks:read`, both off. The answer may carry them as
+`device_rights`; only the signed-in person the request was addressed to can add
+them, and nothing else can be added there.
+
 ## Errors
 
 | HTTP status | Detail | Meaning |
