@@ -169,13 +169,11 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return currentTab(w) == u"overview"_s; }));
         clickItem(w, shown(w, u"stat-waiting"_s));
         QVERIFY(waitFor([&] {
-            // Decisions tab is not ready in this build, so the tile must not navigate to a missing tab;
-            // it asks for decisions and the shell keeps/lands on board fallback only if decisions exists.
-            // When decisions is not ready, the signal is emitted but no tab is shown; we accept staying on overview
-            // or moving to board only when decisions is ready. In this tree decisions is unready.
-            return currentTab(w) == u"overview"_s || currentTab(w) == u"decisions"_s;
+            // Decisions tab is ready in this build (set up by init()), so the waiting tile
+            // requests decisions and the shell navigates to it.
+            return currentTab(w) == u"decisions"_s;
         }));
-        // the waiting tile must never open the board
+        // the waiting tile must never open the board when decisions is ready
         QVERIFY(currentTab(w) != u"board"_s);
     }
 

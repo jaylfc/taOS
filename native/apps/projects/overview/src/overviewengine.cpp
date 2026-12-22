@@ -163,7 +163,8 @@ void OverviewEngine::fetchMembers(int gen)
         for (const QJsonValue &v : rows) {
             const QJsonObject o = v.toObject();
             const QString id = o.value(u"member_id"_s).toString();
-            out << QVariantMap{{u"id"_s, id}, {u"name"_s, id}, {u"kind"_s, o.value(u"member_kind"_s).toString()},
+            const QString name = o.value(u"name"_s).toString();
+            out << QVariantMap{{u"id"_s, id}, {u"name"_s, name.isEmpty() ? id : name}, {u"kind"_s, o.value(u"member_kind"_s).toString()},
                                {u"lead"_s, o.value(u"is_lead"_s).toBool() || o.value(u"is_lead"_s).toInt() != 0}};
         }
         m_members = out;

@@ -72,7 +72,6 @@ Rectangle {
     Rectangle {
         anchors.fill: parent
         radius: root.radius
-        color: "transparent"
         border.color: Look.focusRing
         border.width: 2
         visible: root.activeFocus
