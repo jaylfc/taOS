@@ -364,14 +364,15 @@ void BoardEngine::fetchBoard(bool reconnect)
         m_loading = true;
         Q_EMIT stateChanged();
     }
-    Taos::Projects(client()).tasks(pid)->then(this, [this, seq, pid, reconnect](const Taos::Result &r) {
+    const auto asked = m_cardRev;
+    Taos::Projects(client()).tasks(pid)->then(this, [this, seq, pid, reconnect, asked](const Taos::Result &r) {
         if (seq != m_loadSeq || pid != m_projectId)
             return;
         if (!r.ok()) {
             failFetch(r.error);
             return;
         }
-        applyFetched(r.value.toArray(), reconnect);
+        applyFetched(r.value.toArray(), reconnect, asked);
     });
 }
 
@@ -379,6 +380,7 @@ void BoardEngine::fetchMine()
 {
     const int seq = ++m_loadSeq;
     auto rows = std::make_shared<QJsonArray>();
+    const auto asked = m_cardRev; // as it was before the first of the two reads
     auto collect = [this](const Taos::Result &r, QJsonArray *into) {
         if (!r.ok())
             return false;
@@ -390,39 +392,59 @@ void BoardEngine::fetchMine()
             }
         return true;
     };
-    Taos::Projects(client()).aggregate(u"open"_s)->then(this, [this, seq, rows, collect](const Taos::Result &r) {
+    Taos::Projects(client()).aggregate(u"open"_s)->then(this, [this, seq, rows, collect, asked](const Taos::Result &r) {
         if (!collect(r, rows.get())) {
             const Taos::Error e = r.error;
             if (seq == m_loadSeq)
                 failFetch(e);
             return;
         }
-        Taos::Projects(client()).aggregate(u"claimed"_s)->then(this, [this, seq, rows, collect](const Taos::Result &r2) {
+        Taos::Projects(client()).aggregate(u"claimed"_s)->then(this, [this, seq, rows, collect, asked](const Taos::Result &r2) {
             const bool ok = collect(r2, rows.get());
             const Taos::Error e = r2.error;
             const QJsonArray all = *rows;
             if (seq != m_loadSeq)
                 return;
-            ok ? applyFetched(all, false) : failFetch(e);
+            ok ? applyFetched(all, false, asked) : failFetch(e);
         });
     });
 }
 
-void BoardEngine::applyFetched(const QJsonArray &rows, bool reconnect)
+void BoardEngine::applyFetched(const QJsonArray &rows, bool reconnect, const QHash<QString, int> &asked)
 {
+    // A card changed since this read was asked, or with a change on its way, stays as it is on screen: the answer
+    // may be older than that. One that was removed meanwhile stays removed.
+    const auto moved = [this, &asked](const QString &id) { return m_cardRev.value(id) != asked.value(id); };
     QHash<QString, Card> next;
     next.reserve(rows.size());
+    QJsonArray saved; // for the disk cache
     for (const QJsonValue &v : rows) {
         const Card c = Card::fromJson(v.toObject());
         if (c.id.isEmpty())
             continue;
-        next.insert(c.id, m_pending.contains(c.id) && m_cards.contains(c.id) ? m_cards.value(c.id) : c);
+        if (m_pending.contains(c.id)) {
+            saved.append(v); // what the controller last said, never a change it has not confirmed
+        } else if (!moved(c.id)) {
+            next.insert(c.id, c);
+            saved.append(v);
+        }
+    }
+    QStringList again;
+    for (auto it = m_cards.constBegin(); it != m_cards.constEnd(); ++it) {
+        if (m_pending.contains(it.key())) {
+            next.insert(it.key(), it.value());
+        } else if (moved(it.key())) {
+            next.insert(it.key(), it.value());
+            saved.append(it->toJson());
+            again << it.key();
+        }
     }
     int changed = 0;
     if ((reconnect || m_stale) && !m_cards.isEmpty())
         for (auto it = next.constBegin(); it != next.constEnd(); ++it) {
             const auto old = m_cards.constFind(it.key());
-            if (old == m_cards.constEnd() || old->updatedAt != it->updatedAt || old->status != it->status)
+            // only newer counts: what an event told is stamped a moment after the card's own time
+            if (old == m_cards.constEnd() || it->updatedAt > old->updatedAt || old->status != it->status)
                 ++changed;
         }
     if (changed > 0) {
@@ -439,9 +461,11 @@ void BoardEngine::applyFetched(const QJsonArray &rows, bool reconnect)
     m_loaded = true;
     m_cacheTime = nowSecs();
     if (!m_mine)
-        BoardCache::write(m_projectId, rows, m_cacheTime);
+        BoardCache::write(m_projectId, saved, m_cacheTime);
     setState(m_cards.isEmpty() ? u"empty"_s : u"ready"_s);
     rebuild();
+    for (const QString &id : std::as_const(again))
+        fetchCard(id);
     if (!m_wantCard.isEmpty() && m_cards.contains(m_wantCard)) {
         selectCard(m_wantCard);
         m_wantCard.clear();
@@ -572,6 +596,7 @@ void BoardEngine::fetchCard(const QString &id, int refusedStatus, const QString 
         }
         if (!r.ok()) {
             if (r.error.kind() == Taos::Error::NotFound && m_cards.remove(id)) {
+                ++m_cardRev[id];
                 if (m_selected == id)
                     selectCard(QString());
                 scheduleRebuild();
@@ -583,9 +608,10 @@ void BoardEngine::fetchCard(const QString &id, int refusedStatus, const QString 
             return;
         if (!m_mine && c.projectId != m_projectId)
             return;
-        if (refusedStatus >= 0)
-            c.error = refusalText(refusedStatus, refusedMessage, display(c.holder()));
         const Card before = m_cards.value(id);
+        // a plain read keeps the words of a refusal that is still on the tile
+        c.error = refusedStatus >= 0 ? refusalText(refusedStatus, refusedMessage, display(c.holder())) : before.error;
+        ++m_cardRev[id];
         m_cards.insert(id, c);
         if (!before.id.isEmpty())
             noteRemoteEdit(before, c);
@@ -1179,6 +1205,7 @@ void BoardEngine::createCard(const QString &title, const QString &body, const QS
         if (c.id.isEmpty())
             return;
         c.isNew = true;
+        ++m_cardRev[c.id];
         m_cards.insert(c.id, c);
         rebuild();
         Q_EMIT cardCreated(c.id);

@@ -220,7 +220,7 @@ private:
     void openStream();
     void closeStream();
     void onEvent(const QJsonObject &ev);
-    void applyFetched(const QJsonArray &rows, bool reconnect);
+    void applyFetched(const QJsonArray &rows, bool reconnect, const QHash<QString, int> &asked);
     void loadFromCache();
     void failFetch(const Taos::Error &e);
     void setState(const QString &s, const QString &err = {});
