@@ -27,7 +27,8 @@ button runs `taos-home`: `taos-window home` puts the open apps away (they keep r
 its start. A swipe up from the bottom edge opens KWin's overview. Its KDE defaults
 (`profiles/mobile/`) are read through `XDG_CONFIG_DIRS` and never copied into `~/.config`, because Plasma Mobile uses
 the same account. `taos-screen-guard.service` owns screen off. Any end nobody asked for exits with a failure, so the
-unit that runs it can bring the previous shell back.
+unit that runs it can bring the previous shell back. Only TERM (`systemctl stop`) asks for an end: a hangup of the
+terminal or an interrupt is a failure too.
 
 The session looks every 20 s and ends itself when the panel could stay lit unattended:
 
