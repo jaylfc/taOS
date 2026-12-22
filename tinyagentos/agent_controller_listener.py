@@ -167,6 +167,7 @@ async def reconcile_agents(*, agents: Iterable[dict], main_port: int, agent_port
     reported and left alone. Nothing is moved unless ``listener_ready``.
     Returns ``{"repointed": [...], "unchanged": [...], "skipped": [...]}``.
     """
+    from tinyagentos import containers
     from tinyagentos.llm_gateway.cutover import _container_name, _container_projects
 
     report: dict[str, list[dict[str, Any]]] = {"repointed": [], "unchanged": [], "skipped": []}
@@ -208,7 +209,7 @@ async def reconcile_agents(*, agents: Iterable[dict], main_port: int, agent_port
                 skip(name, "the agent controller listener was not verified on this start, "
                            "so nothing is moved onto it")
             elif not await _set_connect(container, project, new):
-                skip(name, f"incus refused to set {DEVICE} connect")
+                skip(name, f"incus refused to set {DEVICE} connect to the gateway")
             else:
                 report["repointed"].append({"agent": name, "connect": new, "from": current})
         except Exception as exc:  # noqa: BLE001 - one bad container never stops the rest

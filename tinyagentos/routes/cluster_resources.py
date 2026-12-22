@@ -15,13 +15,17 @@ Response shape::
 
     {"resources": [...], "errors": [...], "generated_at": <unix float>}
 
-Each resource row has exactly these keys: ``id`` (``<type>:<name>`` except
-backend ids are ``backend:<worker>:<name>``), ``type``
+Each resource row has these keys: ``id`` (``<type>:<name>``, backend ids are
+``backend:<worker>:<name>``), ``type``
 (``agent`` / ``backend`` / ``app`` / ``controller``), ``name``,
 ``worker``, ``project`` (``str`` or ``null``), ``state``
-(``running`` / ``stopped`` / ``frozen`` / ``unknown``), ``cpu_cores``
-(``int`` or ``null``), ``memory_mb`` (``int`` or ``null``) and ``warnings``
-(list of short strings, may be empty).
+(``running`` / ``stopped`` / ``frozen`` / ``unknown`` / ``unreachable``),
+``cpu_cores`` (``int`` or ``null``), ``memory_mb`` (``int`` or ``null``)
+and ``warnings`` (list of short strings, may be empty). Agent rows add
+``display_name``, ``system_id``, ``machine``, ``container``,
+``storage_pool``, ``cpu_limit_cores``, ``memory_limit_mb``, ``cpu_usage``
+and ``memory_usage_mb``; the machine a row names is its record's remote or
+"local".
 
 Auth mirrors the rest of the Cluster admin surface. The pairing and BLE
 routes and the capability-map reads in ``cluster_capability.py`` all require
@@ -37,6 +41,7 @@ import time
 from fastapi import APIRouter, Request
 
 from tinyagentos.containers import list_containers
+from tinyagentos.routes.agent_listing import list_agent_containers_all
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.routes.cluster_map import RUNNING_BACKEND_STATUS, _health
 
@@ -48,6 +53,8 @@ logger = logging.getLogger(__name__)
 def _container_state(status: str) -> str:
     """Map an incus container status word to the resource row vocabulary."""
     s = (status or "").strip().lower()
+    if s == "unreachable":
+        return "unreachable"
     if s in ("running", "stopped", "frozen"):
         return s
     return "unknown"
@@ -90,20 +97,30 @@ async def cluster_resources(request: Request):
     })
 
     # ------------------------------------------------------------------ #
-    # Agents -- one row per agent record, joined to its incus container
-    # via list_containers. Worker is always "local"; the agent record's
-    # `host` field is a container IP, not a worker name, so it is not used.
+    # Agents -- one row per agent record, joined to its incus container on
+    # the machine the record names (local or an enrolled worker). A worker
+    # that did not answer yields state "unreachable", never missing.
     # ------------------------------------------------------------------ #
-    # list_containers raises RuntimeError when incus fails. Catch it so the
-    # rest of the inventory (backends, apps, controller) still ships;
-    # agent rows are still emitted but with state "unknown".
-    container_map: dict[str, object] = {}
+    rows: list = []
+    local_failed = False
     try:
-        for c in await list_containers(prefix="taos-agent-"):
-            container_map[c.name] = c
+        listing = await list_agent_containers_all(config, local=list_containers)
+        rows = listing.rows
+        # The local incus listing failed entirely when the listing is not
+        # reachable and no worker is to blame: we cannot trust any container
+        # row, so local agents fall through to the "container not found" path
+        # below (cpu_cores/memory_mb stay None, warning "container not found").
+        local_failed = (not listing.reachable) and not listing.unreachable_workers
+        if not listing.reachable or "local" in listing.errors:
+            errors.append("containers")
+        for worker in listing.unreachable_workers:
+            for r in rows:
+                if r.machine == worker:
+                    r.status = "unreachable"
     except Exception:
-        logger.warning("cluster resources: list_containers failed", exc_info=True)
+        logger.warning("cluster resources: agent listing failed", exc_info=True)
         errors.append("containers")
+        local_failed = True
 
     for agent in config.agents:
         if not isinstance(agent, dict):
@@ -111,27 +128,50 @@ async def cluster_resources(request: Request):
         name = agent.get("name", "")
         if not name:
             continue
-        container_name = agent.get("container_name") or f"taos-agent-{name}"
-        info = container_map.get(container_name)
-        if info is None:
+        remote = agent.get("remote")
+        machine = remote or "local"
+        info = next(
+            (r for r in rows if r.agent_name == name and r.machine == machine),
+            None,
+        )
+        if info is None or (local_failed and info.machine == "local"):
             state = "unknown"
             cpu_cores = None
             memory_mb = None
-            warnings: list[str] = ["container not found"]
+            memory_usage_mb = None
+            cpu_usage = None
+            storage_pool = None
+            container_name = f"taos-agent-{name}"
+            warnings = ["container not found"]
         else:
             state = _container_state(info.status)
             cpu_cores = info.cpu_cores
             memory_mb = info.memory_mb
+            memory_usage_mb = info.memory_usage_mb
+            cpu_usage = info.cpu_usage
+            storage_pool = info.storage_pool
+            container_name = info.name
             warnings = []
+            if state == "unreachable":
+                warnings = ["agent machine unreachable"]
         resources.append({
-            "id": f"agent:{name}",
+            "id": f"agent:{name}:{machine}" if machine != "local" else f"agent:{name}",
             "type": "agent",
             "name": name,
-            "worker": "local",
-            "project": agent.get("project"),
+            "display_name": agent.get("display_name") or name,
+            "system_id": agent.get("id"),
+            "worker": machine,
+            "machine": machine,
+            "container": container_name,
+            "project": agent.get("incus_project") or (info.project if info is not None else agent.get("project")),
+            "storage_pool": storage_pool,
             "state": state,
             "cpu_cores": cpu_cores,
             "memory_mb": memory_mb,
+            "cpu_limit_cores": cpu_cores,
+            "memory_limit_mb": memory_mb,
+            "cpu_usage": cpu_usage,
+            "memory_usage_mb": memory_usage_mb,
             "warnings": warnings,
         })
 

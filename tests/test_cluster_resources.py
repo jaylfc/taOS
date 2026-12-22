@@ -310,11 +310,21 @@ async def test_resources_row_keys_are_exact(client, app, monkeypatch):
     assert resp.status_code == 200, resp.text
     data = resp.json()
 
-    expected_keys = {
+    base_keys = {
         "id", "type", "name", "worker", "project",
         "state", "cpu_cores", "memory_mb", "warnings",
     }
-    assert all(set(r.keys()) == expected_keys for r in data["resources"])
+    # Agent rows carry the per-agent placement and resource fields the card
+    # requires (display name, system id, machine, container, storage pool and
+    # memory/CPU limit and use). Other rows keep the base key set.
+    agent_keys = base_keys | {
+        "display_name", "system_id", "machine", "container",
+        "storage_pool", "cpu_limit_cores", "memory_limit_mb",
+        "cpu_usage", "memory_usage_mb",
+    }
+    for r in data["resources"]:
+        expected = agent_keys if r["type"] == "agent" else base_keys
+        assert set(r.keys()) == expected, (r["type"], set(r.keys()))
     assert isinstance(data["errors"], list)
     assert isinstance(data["generated_at"], float)
 

@@ -49,6 +49,7 @@ from tinyagentos.agent_git import (
     git_revert,
 )
 from tinyagentos.auth_context import current_user, require_owner_or_admin, resolve_agent_owner
+from tinyagentos.routes.agent_targets import agent_container_target, InvalidContainerTargetError
 
 logger = logging.getLogger(__name__)
 
@@ -57,27 +58,6 @@ router = APIRouter()
 # Hex object names are case-insensitive to git, and every copy-paste route a
 # user has (git log, GitHub, an IDE) can hand over uppercase.
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
-# Both halves of a container target — the remote and the agent name — have to
-# be plain tokens: "remote:container" is the qualified form, so a name that
-# smuggles a colon would silently parse as a different remote.
-_CONTAINER_TOKEN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-
-
-class InvalidContainerTargetError(Exception):
-    pass
-
-
-def _container_name(agent: dict) -> str:
-    remote = agent.get("remote")
-    name = agent["name"]
-    if not _CONTAINER_TOKEN_RE.match(name):
-        raise InvalidContainerTargetError(f"invalid agent name {name}")
-    container = f"taos-agent-{name}"
-    if remote:
-        if not _CONTAINER_TOKEN_RE.match(remote):
-            raise InvalidContainerTargetError(f"invalid remote {remote} in agent {name}")
-        return f"{remote}:{container}"
-    return container
 
 
 def _validate_sha(sha: str) -> JSONResponse | None:
@@ -104,7 +84,7 @@ async def list_versions(request: Request, name: str):
         raise HTTPException(status_code=403, detail="forbidden")
 
     try:
-        container = _container_name(agent)
+        container = agent_container_target(agent)
         commits = await git_log(container)
     except InvalidContainerTargetError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -136,7 +116,7 @@ async def version_diff(request: Request, name: str, sha: str):
         raise HTTPException(status_code=403, detail="forbidden")
 
     try:
-        container = _container_name(agent)
+        container = agent_container_target(agent)
         patch = await git_diff(container, sha)
     except InvalidContainerTargetError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -176,7 +156,7 @@ async def revert_version(request: Request, name: str, sha: str):
         raise HTTPException(status_code=403, detail="forbidden")
 
     try:
-        container = _container_name(agent)
+        container = agent_container_target(agent)
         # Resolve the sha (404s an unknown one), then let git_revert decide
         # noop vs reverted *inside* the state lock — comparing against a HEAD
         # read out here races the auto-committer, which would answer "noop"

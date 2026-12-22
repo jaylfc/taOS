@@ -35,7 +35,12 @@ from tinyagentos.config import (
     validate_agent_name,
 )
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
-from tinyagentos.routes import agent_archive, agent_deploy, agent_import
+from tinyagentos.routes import (
+    agent_archive,
+    agent_deploy,
+    agent_import,
+)
+from tinyagentos.routes.agent_targets import agent_container_target
 
 logger = logging.getLogger(__name__)
 
@@ -277,41 +282,78 @@ async def list_agents(request: Request, include_guests: bool = False):
 
 @router.get("/api/agents/containers")
 async def list_agent_containers(request: Request):
-    """List live LXC container status for the agent containers the caller may see."""
-    from tinyagentos.containers import list_containers
-    containers = await list_containers(prefix="taos-agent-")
+    """List live LXC container status for the agent containers the caller may see.
+
+    One listing: the controller's own incus plus every enrolled worker's,
+    fetched in parallel (see ``agent_listing``). A record's machine decides
+    which container is its own, so a name on two machines gives two rows and
+    an action never hits the wrong one. A machine that does not answer shows
+    its agents as ``unreachable``, never missing and never "stopped".
+    """
+    from tinyagentos.routes.agent_listing import list_agent_containers_all
+
+    listing = await list_agent_containers_all(request.app.state.config)
     bound = getattr(request.state, "agent_name", None)
     if bound or not (getattr(request.state, "is_admin", False) or getattr(request.state, "via", None) == "local_token"):
-        visible = {
-            a.get("name")
-            for a in await _visible_to_caller(request, request.app.state.config.agents, lambda a: a.get("name"))
-        }
-        containers = [c for c in containers if c.name.removeprefix("taos-agent-") in visible]
+        if bound:
+            # A per-agent token is fenced to that one record, and a name that
+            # exists on two machines resolves to the record's machine only.
+            owner = next(
+                (a for a in request.app.state.config.agents
+                 if isinstance(a, dict) and a.get("name") == bound),
+                None,
+            )
+            machine = (owner or {}).get("remote") or "local"
+            listing.rows = [c for c in listing.rows if c.agent_name == bound and c.machine == machine]
+        else:
+            visible = {
+                a.get("name")
+                for a in await _visible_to_caller(request, request.app.state.config.agents, lambda a: a.get("name"))
+            }
+            listing.rows = [c for c in listing.rows if c.agent_name in visible]
     # When the agent's config records the Incus project its container was
     # created in (incus_project), keep only the container from that project;
     # when it records none, the name match above is the whole story. Two
-    # projects can each hold a taos-agent-<name>, and name alone cannot tell
-    # them apart.
+    # projects can each hold a taos-agent-<name> on one machine, and name
+    # alone cannot tell them apart. The pin is per (name, machine), so a
+    # remote record with its own project is not filtered against a local one.
     projects = {
-        a.get("name"): a.get("incus_project")
+        (a.get("name"), a.get("remote") or "local"): a.get("incus_project")
         for a in request.app.state.config.agents
+        if isinstance(a, dict)
     }
     if projects:
-        containers = [
-            c for c in containers
-            if projects.get(c.name.removeprefix("taos-agent-")) in (None, getattr(c, "project", None))
+        listing.rows = [
+            c for c in listing.rows
+            if projects.get((c.agent_name, c.machine)) in (None, c.project)
         ]
-    return [
-        {
+    by_name_machine = {
+        (a.get("name"), a.get("remote") or "local"): a
+        for a in request.app.state.config.agents
+        if isinstance(a, dict)
+    }
+    rows = []
+    for c in listing.rows:
+        agent = by_name_machine.get((c.agent_name, c.machine), {})
+        rows.append({
             "name": c.name,
-            "agent_name": c.name.removeprefix("taos-agent-"),
+            "agent_name": c.agent_name,
+            "display_name": agent.get("display_name") or c.agent_name,
+            "system_id": agent.get("id"),
             "status": c.status,
             "ip": c.ip,
+            "memory_limit_mb": c.memory_mb,
+            "memory_usage_mb": c.memory_usage_mb,
+            "cpu_limit_cores": c.cpu_cores,
+            "cpu_usage": c.cpu_usage,
             "memory_mb": c.memory_mb,
             "cpu_cores": c.cpu_cores,
-        }
-        for c in containers
-    ]
+            "machine": c.machine,
+            "container": c.name,
+            "project": c.project or agent.get("incus_project"),
+            "storage_pool": c.storage_pool,
+        })
+    return rows
 
 
 @router.get("/api/agents/archived")
@@ -1285,14 +1327,14 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
 async def _bulk_container_op(config, op):
     """Run an async container op over every configured agent, collecting per-agent results.
 
-    `op` is an async callable taking the container name (e.g. start_container).
+    `op` is an async callable taking the container target (e.g. start_container).
     Returns {agent_name: {"success": bool}} or {"success": False, "error": str} on exception.
     """
     results = {}
     for agent in config.agents:
         name = agent["name"]
         try:
-            result = await op(f"taos-agent-{name}")
+            result = await op(agent_container_target(agent))
             results[name] = {"success": result.get("success", False)}
         except Exception as e:
             results[name] = {"success": False, "error": str(e)}
@@ -1318,6 +1360,7 @@ async def bulk_stop_agents(request: Request):
     LLM calls and tool invocations are terminated when the container dies.
     """
     from tinyagentos.containers import list_containers, stop_container
+    from tinyagentos.routes.agent_listing import list_agent_containers_all
 
     config = request.app.state.config
     orchestrator = getattr(request.app.state, "orchestrator", None)
@@ -1330,37 +1373,39 @@ async def bulk_stop_agents(request: Request):
     async def _grace_kill():
         await asyncio.sleep(2)
         try:
-            containers = await list_containers(prefix="taos-agent-")
+            listing = await list_agent_containers_all(config, local=list_containers)
         except Exception:
             logger.warning(
-                "list_containers raised; incus may be unhealthy. Skipping force-kill."
+                "agent listing raised; incus may be unhealthy. Skipping force-kill."
             )
             return {}
-        if not containers and config.agents:
+        if not listing.rows and config.agents:
             logger.warning(
-                "list_containers returned empty; incus may be unhealthy. "
+                "agent listing returned empty; incus may be unhealthy. "
                 "Attempting force-kill on all configured agents."
             )
         running = {
-            c.name
-            for c in containers
-            if c.status in ("Running", "Stopping")
+            agent_container_target(a)
+            for a in config.agents
+            for c in listing.rows
+            if c.agent_name == a.get("name") and c.machine == (a.get("remote") or "local")
+            and c.status in ("Running", "Stopping")
         }
-        incus_unhealthy = not containers and bool(config.agents)
+        incus_unhealthy = not listing.rows and bool(config.agents)
 
         async def _force_kill_one(agent):
             name = agent["name"]
-            container_name = f"taos-agent-{name}"
+            container_target = agent_container_target(agent)
             try:
-                if container_name in running or incus_unhealthy:
-                    force_result = await stop_container(container_name, force=True)
+                if container_target in running or incus_unhealthy:
+                    force_result = await stop_container(container_target, force=True)
                     return name, {
                         "force_killed": force_result.get("success", False),
                         "output": force_result.get("output", ""),
                     }
             except Exception as e:
                 return name, {"force_killed": False, "error": str(e)}
-            return name, {}
+            return name, None
 
         gathered = await asyncio.gather(
             *[_force_kill_one(agent) for agent in config.agents],
@@ -1375,7 +1420,7 @@ async def bulk_stop_agents(request: Request):
             if data:
                 force_results[name] = data
                 if not data.get("force_killed", True):
-                    logger.warning("Force-kill of taos-agent-%s failed", name)
+                    logger.warning("Force-kill of %s failed", name)
         return force_results
 
     grace_task = asyncio.create_task(_grace_kill())
@@ -1424,16 +1469,19 @@ async def start_agent(request: Request, name: str, user: CurrentUser = Depends(c
     """
     await require_agent_owner_or_admin(request, user, name)
     from tinyagentos.containers import start_container
-    result = await start_container(f"taos-agent-{name}")
+
+    config = request.app.state.config
+    agent = find_agent(config, name)
+    if agent is None:
+        return JSONResponse({"error": f"Agent '{name}' not found"}, status_code=404)
+    result = await start_container(agent_container_target(agent))
     if not result.get("success"):
         return JSONResponse(
             {"error": f"Could not start agent '{name}': {result.get('output', '').strip()}"},
             status_code=500,
         )
-    agent = find_agent(request.app.state.config, name)
-    if agent is not None and agent.get("paused"):
+    if agent.get("paused"):
         agent["paused"] = False
-        config = request.app.state.config
         await save_config_locked(config, config.config_path)
     return result
 
@@ -1453,8 +1501,8 @@ async def pause_agent(request: Request, name: str, user: CurrentUser = Depends(c
     agent = find_agent(config, name)
     if not agent:
         return JSONResponse({"error": f"Agent '{name}' not found"}, status_code=404)
-    container_name = f"taos-agent-{name}"
-    state = await get_container_state(container_name)
+    container_target = agent_container_target(agent)
+    state = await get_container_state(container_target)
     if state is None:
         return JSONResponse(
             {"error": f"No container found for agent '{name}'"}, status_code=404,
@@ -1471,7 +1519,7 @@ async def pause_agent(request: Request, name: str, user: CurrentUser = Depends(c
             report = await orchestrator.prepare([name], "pause")
         except Exception:  # noqa: BLE001 - prepare is best-effort; the freeze is the pause
             logger.warning("pause prepare failed for %s", name, exc_info=True)
-    result = await pause_container(container_name)
+    result = await pause_container(container_target)
     if not result.get("success"):
         # The container is still running, so the agent must not read as
         # paused. prepare() marks the agent paused before the freeze, so undo
@@ -1503,6 +1551,7 @@ async def stop_agent(request: Request, name: str, user: CurrentUser = Depends(cu
     """
     await require_agent_owner_or_admin(request, user, name)
     from tinyagentos.containers import list_containers, stop_container
+    from tinyagentos.routes.agent_listing import list_agent_containers_all
 
     config = request.app.state.config
     agent = find_agent(config, name)
@@ -1513,36 +1562,33 @@ async def stop_agent(request: Request, name: str, user: CurrentUser = Depends(cu
     if orchestrator is not None:
         report = await orchestrator.prepare([name], "stop")
 
-    container_name = f"taos-agent-{name}"
+    container_target = agent_container_target(agent)
 
     # Grace window + force-kill (started first to overlap with graceful stop)
     # (shielded from cancellation; no route-level timeout applies)
     async def _grace_kill():
         await asyncio.sleep(2)
         try:
-            containers = await list_containers(prefix="taos-agent-")
+            listing = await list_agent_containers_all(config, local=list_containers)
         except Exception:
             logger.warning(
-                "list_containers raised; incus may be unhealthy. Skipping force-kill."
+                "agent listing raised; incus may be unhealthy. Skipping force-kill."
             )
             return (False, "")
-        if not containers:
-            logger.warning(
-                "list_containers returned empty; incus may be unhealthy. "
-                "Attempting force-kill anyway."
-            )
-        running = {
-            c.name
-            for c in containers
-            if c.status in ("Running", "Stopping")
-        }
-        if container_name in running or not containers:
-            force_result = await stop_container(container_name, force=True)
+        row = next(
+            (c for c in listing.rows if c.agent_name == name and c.machine == (agent.get("remote") or "local")),
+            None,
+        )
+        if row is None:
+            logger.warning("force-kill: no container row for agent '%s' on its own machine", name)
+            return (False, "")
+        if row.status in ("Running", "Stopping"):
+            force_result = await stop_container(container_target, force=True)
             success = force_result.get("success", False)
             if not success:
                 logger.warning(
                     "Force-kill of %s failed: %s",
-                    container_name,
+                    container_target,
                     force_result.get("output", "unknown"),
                 )
             return (success, force_result.get("output", ""))
@@ -1551,7 +1597,7 @@ async def stop_agent(request: Request, name: str, user: CurrentUser = Depends(cu
     grace_task = asyncio.create_task(_grace_kill())
 
     try:
-        stop_result = await stop_container(container_name)
+        stop_result = await stop_container(container_target)
     except BaseException:
         grace_task.cancel()
         try:
@@ -1579,7 +1625,11 @@ async def restart_agent(request: Request, name: str, user: CurrentUser = Depends
     """Restart an agent's LXC container."""
     await require_agent_owner_or_admin(request, user, name)
     from tinyagentos.containers import restart_container
-    result = await restart_container(f"taos-agent-{name}")
+    config = request.app.state.config
+    agent = find_agent(config, name)
+    if agent is None:
+        return JSONResponse({"error": f"Agent '{name}' not found"}, status_code=404)
+    result = await restart_container(agent_container_target(agent))
     if not result.get("success"):
         return JSONResponse(
             {"error": f"Could not restart agent '{name}': {result.get('output', '').strip()}"},
@@ -1590,9 +1640,17 @@ async def restart_agent(request: Request, name: str, user: CurrentUser = Depends
 
 @router.get("/api/agents/{name}/logs", dependencies=[Depends(_require_agent_access)])
 async def agent_logs(request: Request, name: str, lines: int = 100):
-    """Get recent journal logs from an agent's container."""
+    """Get recent journal logs from an agent's container.
+
+Logs come from the machine the agent record names, so a name that exists on
+two machines logs only the one in the record.
+"""
     from tinyagentos.containers import get_container_logs
-    logs = await get_container_logs(f"taos-agent-{name}", lines=lines)
+    config = request.app.state.config
+    agent = find_agent(config, name)
+    if agent is None:
+        return JSONResponse({"error": f"Agent '{name}' not found"}, status_code=404)
+    logs = await get_container_logs(agent_container_target(agent), lines=lines)
     return {"name": name, "logs": logs}
 
 
@@ -1833,11 +1891,11 @@ async def resume_agent(request: Request, name: str, user: CurrentUser = Depends(
     agent = find_agent(config, name)
     if not agent:
         return JSONResponse({"error": f"Agent '{name}' not found"}, status_code=404)
-    container_name = f"taos-agent-{name}"
-    state = await get_container_state(container_name)
+    container_target = agent_container_target(agent)
+    state = await get_container_state(container_target)
     if state is not None and state["status"] == "Frozen":
         # ``incus start`` on a Frozen instance unfreezes it.
-        result = await start_container(container_name)
+        result = await start_container(container_target)
         if not result.get("success"):
             return JSONResponse(
                 {"error": f"Could not unfreeze agent '{name}': {result.get('output', '').strip()}"},
