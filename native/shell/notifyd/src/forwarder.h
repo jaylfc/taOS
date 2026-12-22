@@ -12,18 +12,12 @@
 #include <QTimer>
 
 #include "buffer.h"
+#include "desktopcreds.h"
 
 namespace Taos::Notifyd {
 
-/// What the session file holds (the Rust client's exported Session): the controller, the exact
-/// User-Agent the session is bound to, the session token and the CSRF token.
-struct Credentials
-{
-    QString baseUrl, userAgent, session, csrf;
-    bool valid() const { return !baseUrl.isEmpty() && !session.isEmpty() && !userAgent.isEmpty(); }
-};
-/// Reads and checks the file (owner only, mode 0600, not a symlink). Empty/invalid when absent or untrusted.
-Credentials readCredentials(const QString &runtimeDir);
+using Taos::Shell::Credentials;
+using Taos::Shell::readCredentials;
 
 /// What to do with the controller's answer. Pure, so it is tested without a network.
 enum class Verdict { Confirm, Quarantine, RetryAfter, RetryBackoff };
