@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 import tinyagentos
 from tinyagentos.agent_avatars import avatar_hash
 from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.coding_live.stream import with_session_events
 from tinyagentos.device_auth import device_scope
 from tinyagentos.device_scopes import AGENTS_READ, effective_scopes
 from tinyagentos.routes.auth import _demo_enabled, assemble_lock_agents
@@ -430,7 +431,10 @@ async def device_state(request: Request, _device: dict = Depends(device_scope(AG
 @router.get("/api/device/v1/events")
 async def device_events(request: Request, _device: dict = Depends(device_scope(AGENTS_READ))):
     return StreamingResponse(
-        _events_stream(request, _device),
+        with_session_events(
+            request, _device.get("user_id"), _events_stream(request, _device),
+            poll=_POLL_INTERVAL_S, step=_SLEEP_STEP_S,
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

@@ -1558,7 +1558,17 @@ covers:
 - `POST /api/chat/messages` — scope `chat:send`
 - `POST /api/device/v1/voice`, `POST /api/device/v1/voice/tts` — scope `voice:stt` / `voice:tts`
 - `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list)
+- `GET /api/device/v1/coding-sessions` -- scope `sessions:read`, which no platform holds by default; the signed-in owner switches it with `PUT /api/devices/{device_id}/sessions-read`
 - `GET /api/device/v1/events` -- scope `agents:read` (SSE of owner-filtered agent changes; `Last-Event-ID` resume, closes on revoke or scope loss; see docs/routes.d/16-device-v1.md)
+
+## Coding sessions live list (collector credential)
+
+`POST /api/coding-sessions/collector/sync` is exempt from the session gate and
+checks its own `taoscol_` bearer, which works on no other route. Owner and
+machine come from the credential. The credential routes under
+`/api/coding-sessions/collector/credentials` need a session cookie: the host
+token, agent tokens and device tokens are refused. Agents have no access to the
+list. Full reference: `docs/routes.d/17-coding-sessions-live.md`.
 
 ## Platform search (`GET /api/search`)
 

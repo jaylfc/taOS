@@ -136,6 +136,15 @@ The `server_cert_fingerprint` field in the POST response is a server-side
 cross-check only; the authoritative value is always the one the device computes
 from its own handshake.
 
+## Coding sessions (read only)
+
+`GET /api/device/v1/coding-sessions` and the `coding_session*` frames on
+`GET /api/device/v1/events` need the `sessions:read` right. It is in no
+platform's default: the signed-in owner switches it on per device. Without it
+the list answers `403` `{"detail": {"error": "device_scope_missing", "scope":
+"sessions:read"}}`. Request and response shapes are in
+`docs/routes.d/17-coding-sessions-live.md`.
+
 ## Errors
 
 | HTTP status | Detail | Meaning |

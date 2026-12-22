@@ -1,0 +1,138 @@
+<!-- Coding sessions live list: collector credentials, sync, device list, events -->
+## Coding sessions: live list
+
+The CLI coding sessions running on a person's own machines, read only. A
+collector on each machine reports them; a paired device lists them. No session
+text, no answers and no control. Separate from `/api/coding-sessions`, which
+records sessions taOS launches itself.
+
+Everything is per person. An admin sees only their own machines and sessions.
+
+### Collector credentials (signed-in person only)
+
+"Signed in" means a session cookie (with `X-CSRF-Token` on writes). The host
+token, agent tokens, device tokens and collector credentials are refused.
+
+- `POST /api/coding-sessions/collector/credentials` with `{"machine": "workbench"}`
+  returns `201` `{"collector_id", "machine", "status": "waiting_approval",
+  "credential": "taoscol_..."}`. The credential is shown this once; taOS keeps
+  its hash. One live credential per person and machine name (`409`), at most
+  100 per person. A machine name is letters, digits, space, `.`, `_`, `-`, up
+  to 64 characters.
+- `POST /api/coding-sessions/collector/credentials/{collector_id}/approve`
+  approves the machine. Until then its syncs are refused.
+- `GET /api/coding-sessions/collector/credentials` returns `{"collectors":
+  [{"collector_id", "machine", "status", "created_at", "last_seen_at"}]}` with
+  `status` `waiting_approval`, `online` or `offline`.
+- `DELETE /api/coding-sessions/collector/credentials/{collector_id}` revokes it
+  and removes its rows at once.
+
+Keep the credential in a file only the collector's OS user can read. A program
+running as that user can invent or hide this person's sessions, never
+another's.
+
+### POST /api/coding-sessions/collector/sync
+
+`Authorization: Bearer taoscol_...`. That credential is valid on this route and
+no other. Owner and machine name come from the credential.
+
+```json
+{"full": true, "sessions": [
+  {"instance": "main", "run": "r-7f3a", "id": "12", "tool": "claude",
+   "project": "website", "state": "working",
+   "state_since": "2026-12-22T10:00:00Z",
+   "tool_pid": 4321, "tool_started": 1798000000.5}
+]}
+```
+
+```json
+{"full": false,
+ "sessions": [{"instance": "main", "run": "r-7f3a", "id": "12", "tool": "claude",
+               "project": "website", "state": "waiting", "state_since": null}],
+ "gone": [{"instance": "main", "run": "r-7f3a", "id": "9"}]}
+```
+
+`200` `{"ok": true, "sessions": <rows held>}`.
+
+Rules for a collector:
+
+- Send `full: true` on start, after a new tuiui `hello`, after any request that
+  did not return `200`, and whenever told `full_list_required`. Then send
+  changes, at least every 30 seconds, also when there are none.
+- `instance`, `run` (app server run) and `id` are 1 to 64 characters of
+  `A-Z a-z 0-9 . _ : -`; `id` may be a number.
+- `tool` is a lower-case name of up to 32 characters. Send only rows that have
+  one.
+- `project` is the last folder name only, or `null`. Send `null` when the
+  working directory is a home directory, so that no user name is sent. A value
+  with a slash or backslash, `.`, `..` or a leading `~` is refused.
+- `state` is `working`, `waiting`, `idle`, `paused` or `unknown`. `blocked` is
+  read as `waiting`; anything else becomes `unknown`.
+- `state_since` is UTC as ISO 8601 with a zone, or `null`. `0` is read as
+  `null`. Any other number is refused: convert milliseconds first. A time in the
+  future is cut to the controller's now.
+- `tool_pid` and `tool_started` (numbers, optional) are stored for a later
+  control step and never returned. When they change under the same `id`
+  (another tool started in the same shell) the row and its `id` stay, and
+  `state_since` is taken from the new message.
+- Any other field is refused. Nothing of a refused message is stored, and the
+  error names the field, not its value.
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 401 | `invalid_collector_credential` | Unknown or revoked. |
+| 403 | `waiting_for_approval` | The owner has not approved this machine. |
+| 409 | `full_list_required` | First sync, or more than 60 s of silence, or the last message was refused. |
+| 413 | `payload_too_large` / `too_many_sessions` | Over 256 KB or 200 sessions. |
+| 422 | `invalid_message` (with `field`) | Not the shape above. |
+
+After `413` or `422` the rows already held stay as they were, shown offline,
+until a full list is accepted. Nothing is shortened to fit.
+
+### The device right `sessions:read`
+
+Off for every device and every platform, including devices paired earlier.
+The signed-in owner switches it per device:
+
+`PUT /api/devices/{device_id}/sessions-read` with `{"enabled": true}` or
+`false` returns `{"device_id", "sessions_read", "scopes"}`. Session cookie and
+CSRF token only. Another person's device, an admin included, is `404`. Other
+rights of the device are kept. `GET /api/devices` lists a person's devices and
+their `scopes`.
+
+### GET /api/device/v1/coding-sessions
+
+Device bearer with `sessions:read`; embedded devices on the TLS listener only.
+
+```json
+{"sessions": [
+  {"id": "9f1c...", "machine": "workbench", "tool": "claude", "project": "website",
+   "state": "working", "state_since": "2026-12-22T10:00:00Z",
+   "agent_id": null, "online": true}],
+ "cursor": "1798000000123"}
+```
+
+- `id` is made by taOS, stays while the app runs and is never reused.
+- `tool`: show an unknown name as it is. `state`: treat an unknown value as
+  `unknown`. `project` and `state_since` may be `null`.
+- `agent_id` is `null` for now: nothing yet links a session to a native agent.
+- `online` is `false` once the collector has been silent for 60 s (controller
+  clock) or had a message refused. A row leaves when the app is gone, the
+  credential is revoked, or after 24 h offline.
+- `cursor` can be sent as `Last-Event-ID` to the event stream.
+
+`403` `{"detail": {"error": "device_scope_missing", "scope": "sessions:read"}}`
+without the right.
+
+### Changes: GET /api/device/v1/events
+
+The device event stream (it needs `agents:read`) also carries these when the
+device holds `sessions:read`:
+
+- `coding_sessions.snapshot` `{"sessions": [...]}` once on every connection,
+  resume included. Replace the list with it.
+- `coding_session.upsert` with one row.
+- `coding_session.remove` `{"id": "..."}`.
+
+These frames have no `id:` line, so they do not move `Last-Event-ID`. Switching
+the right off stops them on a running stream.

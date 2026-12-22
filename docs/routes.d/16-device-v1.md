@@ -48,6 +48,12 @@ newer than the newest, or the owner has no buffer yet, send one `snapshot`
 first. Fresh connects (no `Last-Event-ID` or `Last-Event-ID: 0`) start with
 typed `agent.upsert` events.
 
+**Coding sessions:**
+
+A device that holds `sessions:read` also gets `coding_sessions.snapshot`,
+`coding_session.upsert` and `coding_session.remove` frames on this stream,
+without `id:` lines. See "Coding sessions: live list".
+
 **Close-on-revoke:**
 
 The stream re-checks the device bearer token on every loop tick. If the

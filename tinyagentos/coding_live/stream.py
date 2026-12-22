@@ -1,0 +1,82 @@
+"""Adds coding session changes to the device event stream.
+
+Session state is kept per connection, never in the per-owner replay buffer, so
+a device without the right cannot be replayed what a sibling device saw. Every
+connection that holds the right starts with a snapshot, which is how a resume
+catches up, removals included. These frames carry no ``id:`` line and so leave
+``Last-Event-ID`` to the agent events.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+from tinyagentos.device_auth import extract_bearer
+from tinyagentos.device_scopes import AGENTS_READ, SESSIONS_READ, effective_scopes
+
+
+def _frame(event: str, data: dict) -> bytes:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+class _SessionFeed:
+    def __init__(self, request, owner_id: str):
+        self.request = request
+        self.owner_id = owner_id
+        self.sent: dict[str, dict] | None = None
+
+    async def _allowed(self) -> bool:
+        token = extract_bearer(self.request)
+        if not token:
+            return False
+        device = await self.request.app.state.device_store.get_by_token(token)
+        return (
+            device is not None
+            and device["user_id"] == self.owner_id
+            and {AGENTS_READ, SESSIONS_READ} <= effective_scopes(device)
+        )
+
+    async def frames(self) -> list[bytes]:
+        if not await self._allowed():
+            self.sent = None
+            return []
+        rows = await self.request.app.state.coding_live_store.list_sessions(self.owner_id)
+        now = {r["id"]: r for r in rows}
+        before, self.sent = self.sent, now
+        if before is None:
+            out = [_frame("coding_sessions.snapshot", {"sessions": rows})]
+        else:
+            out = [_frame("coding_session.upsert", r) for r in rows if before.get(r["id"]) != r]
+            out += [_frame("coding_session.remove", {"id": i}) for i in before if i not in now]
+        # The right may have been switched off while the rows were read.
+        return out if out and await self._allowed() else []
+
+
+async def with_session_events(request, owner_id: str, inner, *, poll: float, step: float):
+    """``inner``'s frames, unchanged, with session frames between them. Ends
+    when ``inner`` ends (revoked device, lost scope, disconnect)."""
+    feed = _SessionFeed(request, owner_id)
+    pending = None
+    due = time.monotonic()
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(anext(inner))
+            done, _ = await asyncio.wait({pending}, timeout=step)
+            if done:
+                task, pending = pending, None
+                try:
+                    chunk = task.result()
+                except StopAsyncIteration:
+                    return
+                yield chunk
+            if time.monotonic() >= due:
+                due = time.monotonic() + poll
+                for frame in await feed.frames():
+                    yield frame
+    finally:
+        if pending is not None:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await inner.aclose()
