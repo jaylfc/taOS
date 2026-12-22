@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
-import tempfile
 from pathlib import Path
 
 import httpx
@@ -17,6 +16,7 @@ import pytest
 
 import pytest_asyncio
 
+from _short_socket_dir import short_socket_dir
 from helpers.device_link_harness import init_node_full
 from helpers.two_nodes import close_node
 from test_cluster_sso_node import NODE_UA, _answer, _link_decisions, _pair, _valid
@@ -44,8 +44,8 @@ def _svc_cls():
 
 
 def _sock_dir() -> Path:
-    # AF_UNIX paths are short: a private dir under /tmp, never the live /run/taos-sso.
-    return Path(tempfile.mkdtemp(prefix="nsi-"))
+    # AF_UNIX paths are short: a private short dir, never the live /run/taos-sso.
+    return short_socket_dir("nsi-")
 
 
 async def _ask(path: Path, req: dict) -> dict:

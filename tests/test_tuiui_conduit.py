@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import threading
 import time
@@ -16,6 +17,7 @@ from collections import deque
 
 import pytest
 
+from _short_socket_dir import short_socket_dir
 from _tuiui_stub_apphost import StubApphost
 from tinyagentos import tuiui_conduit
 from tinyagentos.tuiui_conduit import (
@@ -70,8 +72,16 @@ def _flat_frame(text: str, *, cols: int, rows: int) -> dict:
 
 
 @pytest.fixture
-def apphost_sock(tmp_path):
-    sock_path = str(tmp_path / "apphost.sock")
+def sock_dir():
+    """Where this file binds its sockets: tmp_path can be too long for one."""
+    path = short_socket_dir("tui-")
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.fixture
+def apphost_sock(sock_dir):
+    sock_path = str(sock_dir / "apphost.sock")
     server = StubApphost(sock_path)
     try:
         yield server, sock_path
@@ -157,9 +167,9 @@ class TestFrameReconstruction:
 
 
 class TestMetaRebindAcrossRestart:
-    def test_rebind_finds_app_after_counter_reset(self, tmp_path):
+    def test_rebind_finds_app_after_counter_reset(self, sock_dir):
         """Spawn under one apphost, simulate daemon restart, rebind by meta."""
-        sock_a = str(tmp_path / "first.sock")
+        sock_a = str(sock_dir / "first.sock")
         server_a = StubApphost(sock_a)
         try:
             with TuiuiConduit(sock_a, timeout=2.0) as c:
@@ -177,7 +187,7 @@ class TestMetaRebindAcrossRestart:
         finally:
             server_a.stop()
 
-        sock_b = str(tmp_path / "second.sock")
+        sock_b = str(sock_dir / "second.sock")
         server_b = StubApphost(sock_b)
         try:
             with TuiuiConduit(sock_b, timeout=2.0) as c:
@@ -224,7 +234,7 @@ class TestProtocolErrors:
         assert roster[0].alive is True
 
 @pytest.fixture
-def paired_conduit(tmp_path, monkeypatch):
+def paired_conduit(sock_dir, monkeypatch):
     """A conduit wired to one end of a real ``socketpair``.
 
     The other end is handed to the test so it can write exactly the event
@@ -232,7 +242,7 @@ def paired_conduit(tmp_path, monkeypatch):
     way. A real mode-0600 socket file is published at the conduit's path so
     ``connect()``'s ownership guard sees production-shaped permissions.
     """
-    sock_path = str(tmp_path / "paired.sock")
+    sock_path = str(sock_dir / "paired.sock")
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(sock_path)
     os.chmod(sock_path, 0o600)
@@ -365,18 +375,18 @@ class TestSocketOwnershipGuard:
         with pytest.raises(TuiuiConduitError, match="group/other access"):
             TuiuiConduit(sock_path, timeout=2.0).connect()
 
-    def test_connect_refuses_a_world_writable_parent_directory(self, apphost_sock, tmp_path):
+    def test_connect_refuses_a_world_writable_parent_directory(self, apphost_sock, sock_dir):
         _, sock_path = apphost_sock
-        os.chmod(tmp_path, 0o777)
+        os.chmod(sock_dir, 0o777)
         try:
             with pytest.raises(TuiuiConduitError, match="group/other access"):
                 TuiuiConduit(sock_path, timeout=2.0).connect()
         finally:
-            os.chmod(tmp_path, 0o700)
+            os.chmod(sock_dir, 0o700)
 
-    def test_connect_wraps_connection_failure(self, tmp_path):
+    def test_connect_wraps_connection_failure(self, sock_dir):
         """A refused connection is part of the TuiuiConduitError contract."""
-        dead_path = str(tmp_path / "dead.sock")
+        dead_path = str(sock_dir / "dead.sock")
         bound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         bound.bind(dead_path)  # bound but never listening -> ECONNREFUSED
         os.chmod(dead_path, 0o600)

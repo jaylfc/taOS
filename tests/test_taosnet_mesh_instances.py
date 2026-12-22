@@ -13,12 +13,12 @@ import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 import pytest
 
+from _short_socket_dir import short_socket_dir
 from tinyagentos.taosnet import mesh_instances as mi
 
 REPO = Path(__file__).resolve().parent.parent
@@ -29,7 +29,7 @@ REAL_PORT_FREE = mi._port_is_free
 def roots(tmp_path, monkeypatch):
     state = tmp_path / "state"
     state.mkdir()
-    run = Path(tempfile.mkdtemp(prefix="mi-run-"))  # short: AF_UNIX path limit
+    run = short_socket_dir("mi-run-")  # short: AF_UNIX path limit
     monkeypatch.setenv(mi.ENV_STATE_ROOT, str(state))
     monkeypatch.setenv(mi.ENV_RUN_ROOT, str(run))
     yield state, run

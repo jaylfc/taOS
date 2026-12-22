@@ -5,12 +5,12 @@ import asyncio
 import json
 import os
 import shutil
-import tempfile
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
+from _short_socket_dir import short_socket_dir
 from tinyagentos.auth import AuthManager
 from tinyagentos import desktop_sso
 from tinyagentos.desktop_sso import DESKTOP_USER_AGENT, DesktopSessionService, load_links
@@ -20,7 +20,7 @@ ME = os.getuid()
 
 @pytest.fixture
 def env():
-    d = Path(tempfile.mkdtemp(prefix="sso"))
+    d = short_socket_dir("sso")
     d.chmod(0o755)
     data = d / "data"
     data.mkdir()
