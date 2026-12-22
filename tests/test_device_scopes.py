@@ -85,9 +85,10 @@ def test_every_classified_path_has_a_known_scope():
         assert scope in ALL_SCOPES, (m, rx.pattern)
         assert device_scope_for(m, _concrete(rx)) == scope
         # Paths that shipped before S1 are in the legacy set; paths added after
-        # (voice, coding sessions) deliberately are not: test_legacy_null_scope_token_gate pins
-        # that a legacy token is refused on every path outside LEGACY_SCOPES.
-        assert scope in LEGACY_SCOPES or scope in ("voice:stt", "voice:tts", "sessions:read"), (m, rx.pattern)
+        # (voice, coding sessions, tasks) deliberately are not: test_legacy_null_scope_token_gate
+        # pins that a legacy token is refused on every path outside LEGACY_SCOPES.
+        assert scope in LEGACY_SCOPES or scope in (
+            "voice:stt", "voice:tts", "sessions:read", "tasks:read"), (m, rx.pattern)
     assert device_scope_for("GET", "/api/share/destinations") == "library:ingest"
     assert device_scope_for("GET", "/api/settings") is None
     assert device_scope_for("POST", "/api/decisions") is None
@@ -104,7 +105,7 @@ def test_scope_sets_are_literal_and_consistent():
     assert ds.TALK == {"voice:stt", "voice:tts", "chat:send"}
     for grp in (ds.LEGACY_SCOPES, ds.EMBEDDED_DEFAULT, ds.EMBEDDED_NEVER, ds.TALK):
         assert grp <= ds.ALL_SCOPES
-    assert len(ds.ALL_SCOPES) == 10
+    assert len(ds.ALL_SCOPES) == 11
 
 
 def test_tls_port_env(monkeypatch):
@@ -472,3 +473,12 @@ async def test_push_fanout_skips_embedded_and_wearos(platform):
         dev, {"title": "t", "body": "b"}, None, Boom(), Boom(), device_store=None)
     assert out == "skipped"
     assert await send_device_push(dev, {}, apns_sender=Boom(), up_sender=Boom()) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["ios", "watchos", "android", "wearos", "embedded", "linux", ""])
+async def test_coding_sessions_and_tasks_are_off_for_every_new_device(dapp, platform):
+    from tinyagentos.device_scopes import effective_scopes
+
+    device = await dapp.state.device_store.register(user_id="u1", platform=platform)
+    assert not effective_scopes(device) & {"sessions:read", "tasks:read"}
