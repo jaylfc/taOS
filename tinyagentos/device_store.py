@@ -65,6 +65,19 @@ class DeviceStore(BaseStore):
         if "scopes" not in cols:
             await self._db.execute("ALTER TABLE devices ADD COLUMN scopes TEXT")
             await self._db.commit()
+        # An unpaired device used to stay as a revoked row with its push token,
+        # name, rights and key. Nothing of it is kept now.
+        await self._db.execute("DELETE FROM devices WHERE revoked = 1 AND blocked = 0")
+        await self._db.execute(
+            "UPDATE devices SET scopes = '', scoped_token = 'removed:' || device_id "
+            "WHERE blocked = 1")
+        await self._db.commit()
+
+    async def paired_ids(self) -> set[str]:
+        """The devices that are paired now: not removed and not blocked."""
+        assert self._db is not None
+        cur = await self._db.execute("SELECT device_id FROM devices WHERE revoked = 0")
+        return {row[0] for row in await cur.fetchall()}
 
     async def register(
         self,
@@ -152,7 +165,7 @@ class DeviceStore(BaseStore):
     async def update_push_token(self, device_id: str, push_token: str) -> dict | None:
         assert self._db is not None
         await self._db.execute(
-            "UPDATE devices SET push_token = ? WHERE device_id = ?",
+            "UPDATE devices SET push_token = ? WHERE device_id = ? AND revoked = 0",
             (push_token, device_id),
         )
         await self._db.commit()
@@ -184,23 +197,22 @@ class DeviceStore(BaseStore):
         await self._db.commit()
 
     async def revoke(self, device_id: str) -> bool:
+        """Unpair: the row is deleted, key, push token, name and rights with it.
+        A blocked device stays blocked."""
         assert self._db is not None
         cur = await self._db.execute(
-            "UPDATE devices SET revoked = 1 WHERE device_id = ? AND revoked = 0",
-            (device_id,),
-        )
+            "DELETE FROM devices WHERE device_id = ? AND blocked = 0", (device_id,))
         await self._db.commit()
         return cur.rowcount > 0
 
     async def block(self, device_id: str) -> bool:
-        """Block a device: kill its token (revoked) and forbid re-pairing
-        (blocked). A blocked device stays visible in the user's device list so
-        the owner can see the safety valve is engaged; it only disappears once
-        unblocked (at which point it becomes a plain revoked row that can
-        re-pair)."""
+        """Block a device: its key and rights are gone and it may not register
+        again. What stays is what the block needs and the owner reads: platform,
+        name and push token."""
         assert self._db is not None
         cur = await self._db.execute(
-            "UPDATE devices SET revoked = 1, blocked = 1 "
+            "UPDATE devices SET revoked = 1, blocked = 1, scopes = '', "
+            "scoped_token = 'removed:' || device_id "
             "WHERE device_id = ? AND blocked = 0",
             (device_id,),
         )
@@ -208,13 +220,11 @@ class DeviceStore(BaseStore):
         return cur.rowcount > 0
 
     async def unblock(self, device_id: str) -> bool:
-        """Clear the blocked flag. The old scoped token stays dead (revoked),
-        so the device must re-pair to obtain a fresh one."""
+        """Lift a block. Nothing of the device is left after it, so it pairs
+        again as a new one."""
         assert self._db is not None
         cur = await self._db.execute(
-            "UPDATE devices SET blocked = 0 WHERE device_id = ? AND blocked = 1",
-            (device_id,),
-        )
+            "DELETE FROM devices WHERE device_id = ? AND blocked = 1", (device_id,))
         await self._db.commit()
         return cur.rowcount > 0
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from tinyagentos.device_auth import _on_device_tls_listener, extract_bearer
+from tinyagentos.device_removal import remove_device
 
 router = APIRouter()
 
@@ -23,7 +24,7 @@ async def remove_self(request: Request):
         raise HTTPException(status_code=401, detail="invalid device token")
     if device.get("platform") == "embedded" and not _on_device_tls_listener(request):
         raise HTTPException(status_code=403, detail={"error": "device_tls_required"})
-    # The same revoke as DELETE /api/devices/{id}; open event streams re-check
+    # The same removal as DELETE /api/devices/{id}; open event streams re-check
     # the key on every tick and end.
-    await store.revoke(device["device_id"])
+    await remove_device(request.app.state, device)
     return Response(status_code=204)

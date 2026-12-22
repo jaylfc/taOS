@@ -596,6 +596,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     taos_agent_actions = TaosAgentActionStore(data_dir / "taos_agent_actions.db")
     from tinyagentos.device_stores import LockFeedTokenStore, open_device_stores  # noqa: F401 (store-wiring gate names LockFeedTokenStore here)
     device_stores = open_device_stores(data_dir)
+    from tinyagentos.device_removal import forget_removed_devices
     from tinyagentos.device_pair_requests_store import DevicePairRequestsStore
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
@@ -905,6 +906,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             skills, themes, knowledge_store, mcp_store,
         ])
         await guest_outbox.prune()
+        await forget_removed_devices(device_stores.device, device_pair_requests_store)
         app.state.mail_store = mail_store
         app.state.todo_store = todo_store
         app.state.coding_launcher = coding_launcher

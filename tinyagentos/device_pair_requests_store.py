@@ -316,6 +316,24 @@ class DevicePairRequestsStore(BaseStore):
         await self._db.commit()
         return cur.rowcount == 1
 
+    async def forget_device(self, device_id: str) -> None:
+        """Delete the requests that paired *device_id*: its address, name and
+        poll secret hash are kept nowhere else."""
+        cur = await self._db.execute(
+            "SELECT id FROM device_pair_requests WHERE device_id = ?", (device_id,))
+        for row in await cur.fetchall():
+            self._codes.pop(row[0], None)
+        await self._db.execute(
+            "DELETE FROM device_pair_requests WHERE device_id = ?", (device_id,))
+        await self._db.commit()
+
+    async def forget_devices_except(self, paired: set[str]) -> None:
+        cur = await self._db.execute(
+            "SELECT DISTINCT device_id FROM device_pair_requests WHERE device_id IS NOT NULL")
+        for row in await cur.fetchall():
+            if row[0] not in paired:
+                await self.forget_device(row[0])
+
     # ------------------------------------------------------------------
     # Read
     # ------------------------------------------------------------------

@@ -35,6 +35,7 @@ from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label
 from tinyagentos.device_scopes import default_scopes
 from tinyagentos.routes.device_rights import pairing_extras
+from tinyagentos.device_removal import device_paired
 
 logger = logging.getLogger(__name__)
 
@@ -1381,6 +1382,9 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             # Lost a (should-be-impossible) race: request already decided.
             # Revoke the fresh mint so no orphan credential survives.
             await device_store.revoke(device["device_id"])
+        else:
+            await device_paired(request.app.state, device["user_id"], device["device_id"],
+                                record.get("requester_ip") or "")
         await publish_pairing(request.app.state, record, "ended")
     except Exception:
         logger.warning(

@@ -5,6 +5,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { useDevicesChanged } from "@/lib/devices-changed";
+
+export { useDevicesChanged };
 
 const LABELS: Record<string, string> = {
   "agents:read": "See your agents",
@@ -45,6 +48,12 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
       current = false;
     };
   }, [read]);
+
+  const reread = useCallback(() => {
+    // A removed device answers 404: the list it is in drops it by itself.
+    read().then(setRights, () => {});
+  }, [read]);
+  useDevicesChanged(reread);
 
   async function change(right: string, enabled: boolean) {
     setBusy(right);

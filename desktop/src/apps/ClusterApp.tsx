@@ -14,7 +14,7 @@ import {
   CapabilityMapDetail,
   PlacementOverview,
 } from "./ClusterApp.capabilityMap";
-import { DeviceRights } from "@/components/DeviceRights";
+import { DeviceRights, useDevicesChanged } from "@/components/DeviceRights";
 import { ClusterResourcesPanel } from "./ClusterApp.resources";
 import {
   workerStatus,
@@ -958,6 +958,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
     }
     setDevicesLoading(false);
   }, []);
+  useDevicesChanged(fetchDevices);
 
   const fetchMap = useCallback(async () => {
     const requestId = ++mapRequestId.current;

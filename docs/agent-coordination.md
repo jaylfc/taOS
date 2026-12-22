@@ -2180,6 +2180,13 @@ key end. It is the one device-bearer path outside the scope table. No sign-in,
 agent token or host token can use it; the owner's way to remove a device is
 `DELETE /api/devices/{device_id}`.
 
+Every removal goes through `tinyagentos/device_removal.py`: the device row, the
+pairing requests that carry its `device_id` and its screen casts are deleted,
+and the owner's event stream gets `device.removed` (`device.added` on pairing,
+`device.changed` on block or a rights switch). A new table or cache keyed by a
+paired device's id must be cleared there. A blocked row keeps owner, platform,
+name and push token only. See `docs/device-api-v1.md`.
+
 ## Hardware controls (Wi-Fi, Bluetooth)
 
 Route module `tinyagentos/routes/hardware_wifi.py`:
