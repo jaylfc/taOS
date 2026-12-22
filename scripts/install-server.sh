@@ -2482,7 +2482,10 @@ install_linux_systemd_system() {
     # Enable the desktop rebuild service before starting the controller so
     # systemd installs the WantedBy= symlink atomically (taOS #807).
     $sudo_cmd systemctl enable tinyagentos-rebuild-desktop.service
-    $sudo_cmd systemctl enable --now tinyagentos
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    $sudo_cmd systemctl enable tinyagentos
+    $sudo_cmd systemctl restart tinyagentos
     if [[ -f /etc/systemd/system/taos-pre-shutdown.service ]]; then
         $sudo_cmd systemctl enable taos-pre-shutdown.service
     fi
@@ -2562,7 +2565,10 @@ install_linux_systemd_user() {
     # Enable the desktop rebuild service before starting the controller so
     # systemd --user installs the WantedBy= symlink atomically (taOS #807).
     systemctl --user enable tinyagentos-rebuild-desktop.service
-    systemctl --user enable --now tinyagentos
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    systemctl --user enable tinyagentos
+    systemctl --user restart tinyagentos
     log "controller running as user systemd service"
     log "check: systemctl --user status tinyagentos"
     log "logs:  journalctl --user -u tinyagentos -f"
