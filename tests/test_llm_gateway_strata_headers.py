@@ -26,6 +26,7 @@ from test_llm_gateway import (  # noqa: F401
     client,
     gateway_client,
 )
+from tinyagentos.litellm_config import build_model_list
 from tinyagentos.llm_gateway.auth import mint_gateway_key
 from tinyagentos.llm_gateway.listener import create_agent_listener_app
 
@@ -281,3 +282,11 @@ async def test_embeddings_without_an_address_send_nothing(client):
     assert resp.status_code == 200, resp.text
     assert PRIORITY not in _sent(upstream)
     assert NAME not in _sent(upstream)
+
+
+@pytest.mark.parametrize("kind", ["openai-compatible", "llama-cpp", "lmstudio"])
+def test_no_route_is_marked_without_a_configured_address(kind):
+    """LM Studio's ``/v1`` suffix must not make an empty address look like one."""
+    table = build_model_list([_no_address(kind)], discover=False)
+    assert table
+    assert not [e for e in table if "engine" in e["metadata"]]

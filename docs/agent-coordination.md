@@ -3592,8 +3592,8 @@ token; applies to the next request, no restart). To edit `config.yaml` by hand
 instead, stop the controller, edit, then start it: a running controller can
 overwrite the file. A hosted provider type (`openai`, `anthropic`, `openrouter`,
 `kilocode`, `deepseek`, `nous`) never gets the headers, marked or not, and
-neither does an entry with an empty `url` (requests for it go to the provider's
-hosted default). `openai-compatible` can be either, so mark it only when it
+neither does an entry with an empty `url` (for most types, requests for it go to
+the provider's hosted default; an LM Studio one just fails). `openai-compatible` can be either, so mark it only when it
 really is your Strata.
 
 The mark is about one endpoint. Changing the address with

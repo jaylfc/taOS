@@ -37,7 +37,8 @@ def wants_interactive(headers) -> bool:  # noqa: ANN001 - any header mapping
 
 def is_strata(route: Route) -> bool:
     # No address means forward.py sends the request to the provider's hosted
-    # default base, whatever the entry is marked as.
+    # default base, whatever the entry is marked as. (An LM Studio entry is
+    # never marked without one: see build_model_list.)
     return (route.metadata.get("engine") == STRATA_ENGINE and bool(route.api_base)
             and route.backend_type not in _HOSTED_TYPES)
 

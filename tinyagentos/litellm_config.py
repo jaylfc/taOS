@@ -474,7 +474,7 @@ def build_model_list(
 
         # The serving engine, when the owner names it (``engine: strata``): the
         # gateway sends engine-specific headers only to routes that carry it.
-        if backend.get("engine"):
+        if backend.get("engine") and url:  # the mark is about an address
             for entry in model_list[first_entry:]:
                 entry["metadata"]["engine"] = backend["engine"]
 
