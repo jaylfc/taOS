@@ -265,10 +265,30 @@ def test_someone_elses_project_is_not_taken_over(box):
     assert box.controller.requests == []
 
 
-def test_installer_runs_the_step_after_the_service_is_installed():
+@pytest.mark.parametrize("mode,service,expected", [
+    ("in-place", "auto", ["service", "enrol"]),
+    ("lxc", "auto", ["service"]),
+    ("in-place", "skip", []),
+])
+def test_installer_runs_the_step_after_the_service_is_installed(mode, service, expected):
+    """Runs the installer's own final service block with the steps stubbed.
+    A fresh join and a re-run take the same block."""
     text = INSTALL_SCRIPT.read_text()
-    main = text[text.index('Linux) install_linux_systemd ;;'):]
-    assert re.search(r'== "in-place" \]\]; then\n\s+enrol_incus_in_place\n', main)
+    start = text.index('if [[ "$SERVICE_MODE" == "skip" ]]; then\n')
+    block = text[start:text.index('log "install complete"', start)]
+    script = (
+        "set -euo pipefail\n"
+        "log() { :; }; warn() { :; }\n"
+        "install_linux_systemd() { echo service; }\n"
+        "install_macos_launchd() { echo service; }\n"
+        "enrol_incus_in_place() { echo enrol; }\n"
+        f"WORKER_MODE={mode}; SERVICE_MODE={service}; os_name=Linux\n"
+        "INSTALL_DIR=x; CONTROLLER_URL=x; WORKER_NAME=x\n"
+    ) + block
+    for _run in ("fresh join", "re-run"):
+        proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.split() == expected
 
 
 def test_without_the_switch_nothing_happens(box):
