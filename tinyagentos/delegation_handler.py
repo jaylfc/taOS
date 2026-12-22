@@ -278,18 +278,34 @@ async def _auto_approve_delegation(
     Mints a project invite (kind="agent", pin_required=false) and returns
     the invite_id + connection_bundle.
     """
-    invite_store = getattr(request.app.state, "project_invites", None)
-    if invite_store is None:
-        return {"status": "error", "error": "invite store not available"}
-
     # The project-scoped scopes require a non-null project_id for the JWT.
     project_scopes = sorted(set(granted_scopes) & _PROJECT_SCOPES)
     non_project_scopes = sorted(set(granted_scopes) - _PROJECT_SCOPES)
 
+    return await _mint_sponsored_invite(
+        request, contact_id=contact_id, agent_slug=agent_slug, display_name=display_name,
+        scopes=non_project_scopes + project_scopes, project_id=project_id,
+    )
+
+
+async def _mint_sponsored_invite(
+    request, *, contact_id: str, agent_slug: str, display_name: str,
+    scopes: list[str], project_id: str,
+) -> dict:
+    """Mint the auto-approved invite for a sponsored agent, on either approval path."""
+    invite_store = getattr(request.app.state, "project_invites", None)
+    if invite_store is None:
+        return {"status": "error", "error": "invite store not available"}
+
+    # A decision stored before this check, or one that lost project_tasks on the way.
+    scope_error = project_invite_scope_error(scopes, VALID_SCOPES)
+    if scope_error:
+        return {"status": "error", "error": scope_error}
+
     try:
         invite = await invite_store.mint(
             project_id=project_id,
-            scopes=non_project_scopes + project_scopes,
+            scopes=scopes,
             approval_mode="auto",
             check_interval_secs=1800,
             created_by=contact_id,
@@ -354,10 +370,6 @@ async def complete_delegation_approval(
             ),
         }
 
-    invite_store = getattr(request.app.state, "project_invites", None)
-    if invite_store is None:
-        return {"status": "error", "error": "invite store not available"}
-
     # Re-apply scope denylist to ensure hard-denied scopes are stripped even
     # if the stored metadata was tampered with between decision creation and
     # approval.  The denylist is the authoritative gate; the stored scopes are
@@ -372,34 +384,10 @@ async def complete_delegation_approval(
             re_denied,
         )
 
-    # A decision stored before this check, or one that lost project_tasks on the way.
-    scope_error = project_invite_scope_error(safe_scopes, VALID_SCOPES)
-    if scope_error:
-        return {"status": "error", "error": scope_error}
-
-    try:
-        invite = await invite_store.mint(
-            project_id=project_id,
-            scopes=safe_scopes,
-            approval_mode="auto",
-            check_interval_secs=1800,
-            created_by=contact_id,
-            pin_required=False,
-            display_name=display_name,
-            metadata={"sponsor_contact_id": contact_id},
-        )
-    except Exception:
-        logger.warning(
-            "delegation: complete_approval: failed to create invite for %s / %s",
-            contact_id, agent_slug, exc_info=True,
-        )
-        return {"status": "error", "error": "failed to create project invite"}
-
-    return {
-        "status": "approved",
-        "invite_id": invite["record"]["invite_id"],
-        "agent_slug": agent_slug,
-    }
+    return await _mint_sponsored_invite(
+        request, contact_id=contact_id, agent_slug=agent_slug, display_name=display_name,
+        scopes=safe_scopes, project_id=project_id,
+    )
 
 
 async def cascade_sponsor_revoke(
