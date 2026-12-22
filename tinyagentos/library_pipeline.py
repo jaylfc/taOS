@@ -971,7 +971,7 @@ class YouTubeProcessor(Processor):
             format_timestamp,
         )
 
-        media_dir = self.storage_dir / "youtube"
+        media_dir = self.storage_dir / "youtube" / item_id
         # On timeout wait_for cancels fetch(), whose own finally kills only
         # the subprocesses this fetch started.
         try:
@@ -1474,7 +1474,7 @@ class HeavyDownloadProcessor(Processor):
             logger.warning("yt-dlp not available for heavy download")
             return artifacts
 
-        download_dir = self.storage_dir / "downloads"
+        download_dir = self.storage_dir / "downloads" / item_id
         download_dir.mkdir(parents=True, exist_ok=True)
 
         path = await download_video(source_url, quality=quality, output_dir=download_dir)
@@ -1591,10 +1591,7 @@ async def run_heavy_pipeline(
         await store.update_job(
             job_id,
             state="paused",
-            error=(
-                f"Storage cap reached: {cap_status['total_bytes']} of "
-                f"{cap_status['cap_bytes']} bytes used; download paused."
-            ),
+            error="Storage cap reached; download paused.",
         )
         return {
             "status": "paused",

@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 import aiosqlite
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.library_rules import LibraryRulesMixin
 
 LIBRARY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS library_items (
@@ -87,7 +88,7 @@ DEFAULT_PREFERRED_QUALITY = "720"
 DEFAULT_STORAGE_CAP_BYTES = 50 * 1024 * 1024 * 1024
 
 
-class LibraryStore(BaseStore):
+class LibraryStore(LibraryRulesMixin, BaseStore):
     SCHEMA = LIBRARY_SCHEMA
 
     async def _post_init(self) -> None:
@@ -105,6 +106,8 @@ class LibraryStore(BaseStore):
             ("downloaded_at", "REAL"),
             ("download_path", "TEXT NOT NULL DEFAULT ''"),
             ("download_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            # Owner. Rows from before it stay empty: visible to admins only.
+            ("user_id", "TEXT NOT NULL DEFAULT ''"),
         ]:
             if col not in col_names:
                 await self._db.execute(
@@ -123,6 +126,7 @@ class LibraryStore(BaseStore):
         storage_path: str = "",
         size_bytes: int = 0,
         meta: dict | None = None,
+        user_id: str = "",
     ) -> str:
         """Create a new library item. Returns the item id."""
         item_id = uuid.uuid4().hex
@@ -130,8 +134,8 @@ class LibraryStore(BaseStore):
         await self._db.execute(
             """INSERT INTO library_items
                (id, kind, source_url, title, status, storage_path, bytes,
-                meta_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
+                meta_json, created_at, updated_at, user_id)
+               VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)""",
             (
                 item_id,
                 kind,
@@ -142,6 +146,7 @@ class LibraryStore(BaseStore):
                 json.dumps(meta or {}),
                 now,
                 now,
+                user_id,
             ),
         )
         await self._db.commit()
@@ -157,7 +162,7 @@ class LibraryStore(BaseStore):
 
     async def list_items(
         self, kind: str | None = None, status: str | None = None,
-        limit: int = 50, offset: int = 0,
+        limit: int = 50, offset: int = 0, user_id: str | None = None,
     ) -> list[dict]:
         self._db.row_factory = aiosqlite.Row
         where: list[str] = []
@@ -168,6 +173,9 @@ class LibraryStore(BaseStore):
         if status:
             where.append("status = ?")
             params.append(status)
+        if user_id is not None:
+            where.append("user_id = ?")
+            params.append(user_id)
 
         sql = "SELECT * FROM library_items"
         if where:
@@ -303,6 +311,7 @@ class LibraryStore(BaseStore):
 
     async def list_jobs(
         self, state: str | None = None, limit: int = 100,
+        user_id: str | None = None,
     ) -> list[dict]:
         self._db.row_factory = aiosqlite.Row
         where: list[str] = []
@@ -310,6 +319,9 @@ class LibraryStore(BaseStore):
         if state:
             where.append("state = ?")
             params.append(state)
+        if user_id is not None:
+            where.append("item_id IN (SELECT id FROM library_items WHERE user_id = ?)")
+            params.append(user_id)
 
         sql = "SELECT * FROM library_jobs"
         if where:
@@ -424,91 +436,27 @@ class LibraryStore(BaseStore):
             "paused_at_cap": bool(cap > 0 and total >= cap),
         }
 
-    # -- source rules -----------------------------------------------------
-
-    async def create_rule(
-        self,
-        source_pattern: str,
-        quality: str = "720",
-        auto_download: bool = False,
-        enabled: bool = True,
-    ) -> str:
-        rule_id = uuid.uuid4().hex[:16]
-        now = time.time()
-        # Single-statement insert-if-absent: the duplicate check and the
-        # insert are atomic, so concurrent creates cannot both succeed.
-        cursor = await self._db.execute(
-            """INSERT INTO library_rules
-               (id, source_pattern, quality, auto_download, enabled, created_at)
-               SELECT ?, ?, ?, ?, ?, ?
-               WHERE NOT EXISTS (
-                   SELECT 1 FROM library_rules
-                   WHERE LOWER(source_pattern) = LOWER(?)
-               )""",
-            (
-                rule_id, source_pattern, quality,
-                int(auto_download), int(enabled), now,
-                source_pattern,
-            ),
-        )
-        if cursor.rowcount == 0:
-            raise ValueError(
-                f"A rule for source_pattern {source_pattern!r} already exists"
-            )
-        await self._db.commit()
-        return rule_id
-
-    async def list_rules(self) -> list[dict]:
-        self._db.row_factory = aiosqlite.Row
-        async with self._db.execute(
-            "SELECT * FROM library_rules ORDER BY created_at DESC"
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [dict(r) for r in rows]
-
-    async def get_rule(self, rule_id: str) -> dict | None:
-        self._db.row_factory = aiosqlite.Row
-        async with self._db.execute(
-            "SELECT * FROM library_rules WHERE id = ?", (rule_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            return dict(row) if row else None
-
-    async def delete_rule(self, rule_id: str) -> None:
-        await self._db.execute(
-            "DELETE FROM library_rules WHERE id = ?", (rule_id,)
-        )
-        await self._db.commit()
-
-    async def match_rules(self, source_url: str) -> list[dict]:
-        """Return all enabled rules whose source_pattern matches source_url."""
-        self._db.row_factory = aiosqlite.Row
-        async with self._db.execute(
-            "SELECT * FROM library_rules WHERE enabled = 1 ORDER BY created_at"
-        ) as cursor:
-            rows = await cursor.fetchall()
-        rules = [dict(r) for r in rows]
-        import fnmatch
-        return [
-            r for r in rules
-            if fnmatch.fnmatch(source_url.lower(), r["source_pattern"].lower())
-        ]
-
     # -- storage accounting -----------------------------------------------
 
-    async def get_storage_summary(self) -> dict:
-        """Return total bytes, item count, and per-kind breakdown."""
+    async def get_storage_summary(self, user_id: str | None = None) -> dict:
+        """Return total bytes, item count, and per-kind breakdown.
+
+        With *user_id*, only that owner's items are counted and listed; the
+        cap and its paused state stay library-wide.
+        """
+        owned = "" if user_id is None else " WHERE user_id = ?"
+        args = () if user_id is None else (user_id,)
         self._db.row_factory = aiosqlite.Row
         rows = await self._db.execute_fetchall(
             "SELECT kind, COUNT(*) as count, "
             "COALESCE(SUM(bytes), 0) as total_bytes "
-            "FROM library_items GROUP BY kind"
+            f"FROM library_items{owned} GROUP BY kind", args
         )
         by_kind = {row["kind"]: {"count": row["count"], "bytes": row["total_bytes"]} for row in rows}
 
         total = await self._db.execute_fetchall(
             "SELECT COUNT(*) as total_count, COALESCE(SUM(bytes), 0) as total_bytes "
-            "FROM library_items"
+            f"FROM library_items{owned}", args
         )
         total_count = total[0]["total_count"] if total else 0
         total_bytes = total[0]["total_bytes"] if total else 0
@@ -517,8 +465,8 @@ class LibraryStore(BaseStore):
         # URL host for URL items, the item kind otherwise), plus the
         # largest items, so the UI can surface where the bytes live.
         item_rows = await self._db.execute_fetchall(
-            "SELECT id, kind, source_url, title, bytes FROM library_items "
-            "ORDER BY bytes DESC"
+            f"SELECT id, kind, source_url, title, bytes FROM library_items{owned} "
+            "ORDER BY bytes DESC", args
         )
         by_source: dict[str, dict] = {}
         top_items: list[dict] = []
@@ -541,10 +489,8 @@ class LibraryStore(BaseStore):
             )
         ]
 
-        # Derive the cap state from the total read above so the two
-        # fields always describe the same value, even under concurrent
-        # item writes.
-        cap_bytes = (await self.get_settings())["storage_cap_bytes"]
+        cap = await self.storage_cap_status()
+        cap_bytes = cap["cap_bytes"]
         return {
             "total_count": total_count,
             "total_bytes": total_bytes,
@@ -553,7 +499,9 @@ class LibraryStore(BaseStore):
             "sources": sources,
             "items": top_items,
             "cap_bytes": cap_bytes,
-            "paused_at_cap": bool(cap_bytes > 0 and total_bytes >= cap_bytes),
+            # The whole-library view agrees with the total it returns.
+            "paused_at_cap": cap["paused_at_cap"] if user_id is not None
+            else bool(cap_bytes > 0 and total_bytes >= cap_bytes),
         }
 
     @staticmethod

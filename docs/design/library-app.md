@@ -48,7 +48,8 @@ Relationship to existing pieces:
   image, audio, video, text, archive). Detection at ingest, stored on the item.
 - Every artifact records provenance: source URL, fetch time, processor
   version. Reprocessing is idempotent per (item, stage).
-- Access levels: the Library UI is admin-session; agent access to CONTENT goes
+- Access levels: the Library UI shows each member their own items (admins see
+  all); agent access to CONTENT goes
   only through collection grants. The Library never exposes raw storage paths
   to agents.
 

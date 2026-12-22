@@ -19,10 +19,27 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from tinyagentos.auth_context import CurrentUser, require_admin
+from tinyagentos.auth_context import CurrentUser
 from tinyagentos.device_auth import current_user_or_device
-from tinyagentos.library_collections import handoff_to_collections
-from tinyagentos.library_pipeline import run_pipeline
+from tinyagentos.library_access import (
+    cap_status_for,
+    get_visible_item,
+    owner_scope,
+    present_artifacts,
+    present_item,
+    present_jobs,
+    require_library_admin,
+)
+from tinyagentos.library_files import (
+    delete_item_and_files,
+    release_artifacts,
+)
+from tinyagentos.library_ingest import (
+    _detect_kind_from_filename,
+    _detect_kind_from_url,
+    _ingest_task,
+    _sanitise_filename,
+)
 from tinyagentos.task_utils import _create_supervised_task
 
 logger = logging.getLogger(__name__)
@@ -155,6 +172,7 @@ async def ingest(
             storage_path=str(dest),
             size_bytes=size,
             source_url="",
+            user_id=user.user_id,
         )
     elif url:
         # URL reference
@@ -163,6 +181,7 @@ async def ingest(
             kind=kind,
             source_url=url,
             title=title or url,
+            user_id=user.user_id,
         )
     else:
         return JSONResponse(
@@ -181,90 +200,6 @@ async def ingest(
     return JSONResponse({"item_id": item_id, "status": "pending"}, status_code=202)
 
 
-async def _ingest_task(app, item_id: str, store, storage_dir: Path) -> None:
-    """Background task: run pipeline + collections handoff for an item.
-
-    Never raises — always leaves the item in a terminal status.
-    """
-    try:
-        await run_pipeline(store, item_id, storage_dir)
-    except Exception:
-        logger.exception("Library ingest pipeline crashed for item %s", item_id)
-        await store.update_item_status(item_id, "error")
-        return
-
-    # Auto-download: check matching rules with auto_download=True
-    try:
-        item = await store.get_item(item_id)
-        if item and item.get("source_url"):
-            rules = await store.match_rules(item["source_url"])
-            for rule in rules:
-                if rule.get("auto_download"):
-                    from tinyagentos.library_pipeline import run_heavy_pipeline
-
-                    quality = rule.get("quality", "") or "720"
-                    logger.info(
-                        "Auto-download triggered for item %s by rule %s (quality=%s)",
-                        item_id, rule["id"], quality,
-                    )
-                    await run_heavy_pipeline(
-                        store, item_id, storage_dir, quality=quality,
-                    )
-                    break  # First matching auto-download rule wins
-    except Exception:
-        logger.exception("Auto-download check failed for item %s", item_id)
-
-    # Collections handoff after successful pipeline
-    try:
-        collections_dir = storage_dir.parent / "collections"
-        config = getattr(app.state, "config", None)
-        taosmd_url = getattr(config, "memory_url", None) if config else None
-        taosmd_admin_token = None
-        secrets = getattr(app.state, "secrets", None)
-        if secrets:
-            secret = await secrets.get("taosmd-admin-token")
-            if secret:
-                taosmd_admin_token = secret["value"]
-        indexed = await handoff_to_collections(
-            store, item_id, collections_dir,
-            taosmd_url=taosmd_url,
-            taosmd_admin_token=taosmd_admin_token,
-        )
-        if indexed > 0:
-            logger.info(
-                "Collections handoff indexed %d file(s) for item %s",
-                indexed, item_id,
-            )
-        else:
-            logger.debug(
-                "Collections handoff indexed 0 files for item %s "
-                "(no text artifacts or taosmd unavailable)",
-                item_id,
-            )
-    except Exception:
-        logger.exception("Collections handoff failed for item %s", item_id)
-
-
-def _sanitise_filename(name: str) -> str:
-    """Strip path separators and null bytes from a filename."""
-    name = name.replace("/", "_").replace("\\", "_").replace("\x00", "")
-    # Also prevent double-dots for path traversal
-    name = name.replace("..", "_")
-    return name or "unnamed"
-
-
-def _detect_kind_from_filename(filename: str, content_type: str | None = None) -> str:
-    """Detect kind from filename and optional MIME type."""
-    from tinyagentos.library_pipeline import detect_kind
-    return detect_kind(file_path=filename, content_type=content_type or "")
-
-
-def _detect_kind_from_url(url: str) -> str:
-    """Detect kind from URL pattern."""
-    from tinyagentos.library_pipeline import detect_kind
-    return detect_kind(source_url=url)
-
-
 # ---------------------------------------------------------------------------
 # List / Get / Delete
 # ---------------------------------------------------------------------------
@@ -280,7 +215,12 @@ async def list_items(
 ):
     """List library items, optionally filtered by kind or status."""
     store = await _get_library_store(request)
-    items = await store.list_items(kind=kind, status=status, limit=limit, offset=offset)
+    items = await store.list_items(
+        kind=kind, status=status, limit=limit, offset=offset,
+        user_id=owner_scope(request),
+    )
+    library_dir = _library_dir(request)
+    items = [present_item(request, i, library_dir) for i in items]
     return {"items": items, "count": len(items)}
 
 
@@ -288,42 +228,27 @@ async def list_items(
 async def get_item(request: Request, item_id: str):
     """Get a library item with its artifacts."""
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
     artifacts = await store.get_artifacts(item_id)
     jobs = await store.get_item_jobs(item_id)
-    return {"item": item, "artifacts": artifacts, "jobs": jobs}
+    library_dir = _library_dir(request)
+    return {
+        "item": present_item(request, item, library_dir),
+        "artifacts": present_artifacts(request, artifacts, library_dir),
+        "jobs": present_jobs(request, jobs, library_dir),
+    }
 
 
 @router.delete("/api/library/items/{item_id}")
 async def delete_item(request: Request, item_id: str):
     """Delete a library item and its associated files."""
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
-
-    # Remove on-disk files
-    storage_path = item.get("storage_path", "")
-    if storage_path and (p := Path(storage_path)).exists():
-        try:
-            p.unlink()
-        except OSError:
-            logger.warning("Failed to remove storage file %s for item %s",
-                           storage_path, item_id)
-
-    # Remove artifacts from disk
-    artifacts = await store.get_artifacts(item_id)
-    for art in artifacts:
-        art_path = art.get("path", "")
-        if art_path and (ap := Path(art_path)).exists():
-            try:
-                ap.unlink()
-            except OSError:
-                logger.warning("Failed to remove artifact %s for item %s",
-                               art_path, item_id)
 
     # Remove collections folder
     storage_dir = _library_dir(request)
@@ -336,7 +261,7 @@ async def delete_item(request: Request, item_id: str):
             logger.warning("Failed to remove collection dir %s for item %s",
                            item_collection_dir, item_id)
 
-    await store.delete_item(item_id)
+    await delete_item_and_files(store, item, storage_dir)
     return {"status": "deleted", "item_id": item_id}
 
 
@@ -348,7 +273,8 @@ async def list_jobs(
 ):
     """List processing jobs, optionally filtered by state."""
     store = await _get_library_store(request)
-    jobs = await store.list_jobs(state=state, limit=limit)
+    jobs = await store.list_jobs(state=state, limit=limit, user_id=owner_scope(request))
+    jobs = present_jobs(request, jobs, _library_dir(request))
     return {"jobs": jobs, "count": len(jobs)}
 
 
@@ -358,7 +284,7 @@ async def retry_job(request: Request, job_id: str):
     that are not in the error state."""
     store = await _get_library_store(request)
     job = await store.get_job(job_id)
-    if not job:
+    if not job or not await get_visible_item(request, store, job["item_id"]):
         return JSONResponse({"error": f"Job {job_id!r} not found"}, status_code=404)
 
     if job.get("state") != "error":
@@ -379,7 +305,7 @@ async def reprocess_item(request: Request, item_id: str):
     removed before the pipeline re-runs, so no duplicate rows or files accumulate.
     """
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
@@ -393,23 +319,8 @@ async def reprocess_item(request: Request, item_id: str):
         )
 
     # Delete old artifacts so reprocess is idempotent.
-    # Guard: never unlink the user's original uploaded file (storage_path).
     storage_dir = _library_dir(request)
-    old_artifacts = await store.get_artifacts(item_id)
-    item_storage_path = item.get("storage_path", "")
-    for art in old_artifacts:
-        art_path = art.get("path", "")
-        if art_path and art_path == item_storage_path:
-            # This artifact records the source file — skip deletion.
-            logger.debug("Skipping unlink of source file %s for item %s",
-                         art_path, item_id)
-        elif art_path and (ap := Path(art_path)).exists():
-            try:
-                ap.unlink()
-            except OSError:
-                logger.warning("Failed to remove artifact %s for item %s",
-                               art_path, item_id)
-        await store.delete_artifact(art["id"])
+    await release_artifacts(store, item, await store.get_artifacts(item_id))
 
     # Status was already atomically set to pending by try_update_item_status above;
     # re-queue the pipeline now.  If scheduling fails, roll back to ready so the
@@ -448,7 +359,7 @@ async def trigger_download(
     Runs the download asynchronously in a background task.
     """
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
@@ -462,16 +373,13 @@ async def trigger_download(
     # queueing a download that cannot run. run_heavy_pipeline enforces
     # the same check for the auto-download path; this pre-check keeps
     # the manual trigger honest in its response and job record.
-    cap_status = await store.storage_cap_status()
+    cap_status = await cap_status_for(request, store)
     if cap_status["paused_at_cap"]:
         job_id = await store.create_job(item_id, "heavy_download")
         await store.update_job(
             job_id,
             state="paused",
-            error=(
-                f"Storage cap reached: {cap_status['total_bytes']} of "
-                f"{cap_status['cap_bytes']} bytes used; download paused."
-            ),
+            error="Storage cap reached; download paused.",
         )
         return JSONResponse(
             {
@@ -535,7 +443,7 @@ async def _heavy_download_task(
 async def download_status(request: Request, item_id: str):
     """Check heavy download status for an item."""
     store = await _get_library_store(request)
-    item = await store.get_item(item_id)
+    item = await get_visible_item(request, store, item_id)
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
@@ -544,13 +452,13 @@ async def download_status(request: Request, item_id: str):
     download_path = item.get("download_path", "")
     download_bytes = item.get("download_bytes", 0)
 
-    cap_status = await store.storage_cap_status()
+    cap_status = await cap_status_for(request, store)
     return {
         "item_id": item_id,
         "downloaded": bool(download_path),
-        "download_path": download_path,
+        "download_path": download_path if owner_scope(request) is None else "",
         "download_bytes": download_bytes,
-        "jobs": heavy_jobs,
+        "jobs": present_jobs(request, heavy_jobs, _library_dir(request)),
         "storage_cap_bytes": cap_status["cap_bytes"],
         "total_bytes": cap_status["total_bytes"],
         "paused_at_cap": cap_status["paused_at_cap"],
@@ -562,14 +470,17 @@ async def download_status(request: Request, item_id: str):
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/library/rules")
+@router.post("/api/library/rules", dependencies=[Depends(require_library_admin)])
 async def create_rule(
     request: Request,
     source_pattern: str = Form(...),
     quality: str | None = Form("720"),
     auto_download: bool = Form(False),
 ):
-    """Create a source rule for automatic heavy download triggers."""
+    """Create a source rule for automatic heavy download triggers.
+
+    Admin-only, as is deletion: a rule acts on everyone's items.
+    """
     store = await _get_library_store(request)
     existing = await store.list_rules()
     if any(
@@ -604,7 +515,7 @@ async def list_rules(request: Request):
     return {"rules": rules, "count": len(rules)}
 
 
-@router.delete("/api/library/rules/{rule_id}")
+@router.delete("/api/library/rules/{rule_id}", dependencies=[Depends(require_library_admin)])
 async def delete_rule(request: Request, rule_id: str):
     """Delete a source rule."""
     store = await _get_library_store(request)
@@ -628,7 +539,7 @@ async def get_library_settings(request: Request):
     return await store.get_settings()
 
 
-@router.put("/api/library/settings", dependencies=[Depends(require_admin)])
+@router.put("/api/library/settings", dependencies=[Depends(require_library_admin)])
 async def update_library_settings(request: Request):
     """Update library settings from a JSON body.
 
@@ -681,5 +592,5 @@ async def update_library_settings(request: Request):
 async def storage_usage(request: Request):
     """Return storage accounting summary for the library."""
     store = await _get_library_store(request)
-    summary = await store.get_storage_summary()
+    summary = await store.get_storage_summary(user_id=owner_scope(request))
     return summary

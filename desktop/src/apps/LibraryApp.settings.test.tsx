@@ -51,11 +51,15 @@ function createFetchMock() {
     rules: [] as MockRule[],
     puts: [] as Array<Record<string, unknown>>,
     rulePosts: 0,
+    isAdmin: true,
   };
 
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
+    if (url === "/auth/status") {
+      return jsonResponse({ user: { is_admin: state.isAdmin } });
+    }
     if (url.startsWith("/api/knowledge/items")) {
       return jsonResponse({ items: MOCK_ITEMS, count: MOCK_ITEMS.length });
     }
@@ -320,4 +324,53 @@ describe("LibraryApp settings view", () => {
     /* ...and the pending quality edit is not overwritten by the load. */
     expect(qualitySelect).toHaveValue("1080");
   }, 15000);
+
+  it("shows a member the rules and settings read-only, with the reason", async () => {
+    const { fetchMock, state } = createFetchMock();
+    state.isAdmin = false;
+    state.rules = [{
+      id: "rule-1", source_pattern: "*example.test/*", quality: "720",
+      auto_download: 0, enabled: 1, created_at: 1700000000,
+    }];
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+    render(<LibraryApp windowId="test-win" />);
+    await openSettings();
+    await waitFor(() => screen.getByText("*example.test/*"));
+    expect(screen.getByText(/only an administrator can change/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add source rule" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Source pattern")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /delete rule/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Default download quality")).toBeDisabled();
+    expect(screen.getByLabelText("Maximum storage (bytes)")).toBeDisabled();
+  });
+
+  it("says when permissions could not be checked, and lets you try again", async () => {
+    const { fetchMock, state } = createFetchMock();
+    let failures = 1;
+    vi.stubGlobal("fetch", ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/auth/status" && failures > 0) {
+        failures -= 1;
+        return jsonResponse({}, 503);
+      }
+      return fetchMock(input, init);
+    }) as unknown as typeof fetch);
+    state.isAdmin = true;
+    render(<LibraryApp windowId="test-win" />);
+    await openSettings();
+    await waitFor(() => screen.getByText(/could not check your permissions/i));
+    expect(screen.queryByText(/only an administrator/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => screen.getByRole("button", { name: "Add source rule" }));
+  });
+
+  it("offers the single-password owner the rule controls", async () => {
+    const { fetchMock } = createFetchMock();
+    vi.stubGlobal("fetch", ((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/auth/status"
+        ? jsonResponse({ user: { username: "admin", legacy: true } })
+        : fetchMock(input, init)) as unknown as typeof fetch);
+    render(<LibraryApp windowId="test-win" />);
+    await openSettings();
+    await waitFor(() => screen.getByRole("button", { name: "Add source rule" }));
+  });
 });

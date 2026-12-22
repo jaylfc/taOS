@@ -1657,6 +1657,39 @@ agent with no registry row resolves nothing and its DM is omitted.
 }
 ```
 
+## Library items belong to a person (`/api/library/*`)
+
+Each item is owned by whoever added it (`library_items.user_id`); a per-agent
+local token acts for the agent's owner. Admin sessions, the host token and a
+single-password owner see and manage every item, including storage locations.
+
+A member (or agent token):
+
+- lists, opens, reprocesses, downloads and deletes only their own items; any
+  other id answers `404`, the same as an unknown one;
+- gets jobs (and retry) for their own items only;
+- gets every total and size counted over their own items only:
+  `GET /api/library/usage`, `total_bytes` in the download status and in the
+  paused reply (`cap_bytes` and `paused_at_cap` stay library-wide, and pause
+  messages on jobs carry no sizes);
+- reads source rules and library settings, but cannot change them: `POST` and
+  `DELETE /api/library/rules` and `PUT /api/library/settings` need an admin and
+  answer `403` to a member or an agent token. The owner of a single-password
+  install counts as an admin for all three;
+- never gets a storage location: `storage_path`, `download_path` and artifact
+  `path` are empty (a web address in `path` is kept), and file locations inside
+  `meta_json` and job errors read `[file]`.
+
+Items added before ownership was recorded have an empty owner: admins only.
+Source rules and library settings are library-wide.
+
+Downloads and video thumbnails are kept in a folder per item
+(`library/downloads/<item_id>/`, `library/youtube/<item_id>/`). Files an older
+install keeps directly in those folders stay where they are; deleting or
+reprocessing an item removes one only when no other item points to it.
+Reprocessing drops the item's download: `downloaded` reads false until it is
+downloaded again.
+
 ## Requesting more scope for an existing identity (scope requests)
 
 The auth-request flow (`POST /api/agents/auth-requests`) MINTS A NEW identity on
