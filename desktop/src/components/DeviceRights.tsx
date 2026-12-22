@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { useDevicesChanged } from "@/lib/devices-changed";
 
 export { useDevicesChanged };
+export { CollectorList } from "@/components/CollectorList";
 
 const LABELS: Record<string, string> = {
   "agents:read": "See your agents",

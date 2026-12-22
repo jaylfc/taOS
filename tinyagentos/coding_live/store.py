@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.coding_live.requests import SCHEMA as REQUESTS_SCHEMA, CollectorRequests
 from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
 
 CREDENTIAL_PREFIX = "taoscol_"
@@ -86,8 +87,8 @@ def _online(last_sync_at: float | None, refused: int, now: float) -> bool:
     return not refused and last_sync_at is not None and 0 <= now - last_sync_at <= ONLINE_S
 
 
-class CodingLiveStore(BaseStore):
-    SCHEMA = _SCHEMA
+class CodingLiveStore(CollectorRequests, BaseStore):
+    SCHEMA = _SCHEMA + REQUESTS_SCHEMA
     AUTOCOMMIT = True  # every write goes through _immediate_write
 
     async def _write(self, work, *, what: str):
