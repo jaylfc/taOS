@@ -21,6 +21,10 @@ async def test_a_newly_paired_small_device_has_the_two_defaults_only(client, app
         pid = made.json()["pair_request_id"]
         cards = (await client.get("/api/decisions")).json()["items"]
         card = next(c for c in cards if (c.get("metadata") or {}).get("pair_request_id") == pid)
+        store = app.state.device_pair_requests
+        await store._db.execute(
+            "UPDATE device_pair_requests SET scanned_ts = 1 WHERE id = ?", (pid,))
+        await store._db.commit()
         r = await client.post(f"/api/decisions/{card['id']}/answer", json={"value": "approve"})
         assert r.status_code == 200, r.text
         proof = base64.urlsafe_b64encode(_SECRET).rstrip(b"=").decode()

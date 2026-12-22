@@ -30,6 +30,7 @@ from tinyagentos import decision_events as _decision_events
 from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.device_scopes import default_scopes
+from tinyagentos.device_pairing_qr import pairing_approval_refusal, publish as publish_pairing
 from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer, PairIdForSignedInOnly
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.routes.device_rights import pairing_extras
@@ -924,6 +925,8 @@ async def apply_device_link_decision_answer(
             stored_value, err = None, "invalid answer value shape"
         if err is not None:
             return 400, {"error": "invalid_answer", "detail": err}, "invalid_answer"
+        if _why := await pairing_approval_refusal(request.app.state, existing, stored_value):
+            return 409, {"error": "scan_required", "detail": _why}, "scan_required"
 
         updated = await store.answer(
             decision_id,
@@ -1017,6 +1020,8 @@ async def answer_decision(
             {"error": "source must not be mirrored_from_chat on this endpoint"},
             status_code=400,
         )
+    if _why := await pairing_approval_refusal(request.app.state, existing, stored_value):
+        return JSONResponse({"error": _why}, status_code=409)
     source = "in_app"
     answered_by = (None if (existing.get("metadata") or {}).get("kind") in SESSION_ONLY_KINDS else body.answered_by) or user.user_id or "user"
     updated = await store.answer(
@@ -1337,17 +1342,21 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
     decided_by = decision.get("user_id") or "user"
     try:
         record = await store.get(pair_request_id)
-        if record is None:
+        if record is None or record["status"] != "pending":
             return True
         if value != "approve":
             await store.set_decision(pair_request_id, "denied", decided_by=decided_by)
+            await publish_pairing(request.app.state, record, "ended")
             return True
         from tinyagentos.device_pair_requests_store import _live_status
         if _live_status(record) == "expired":
             # F6: an approval of an already-expired request persists the expiry
             # instead of minting.
             await store.set_decision(pair_request_id, "expired", decided_by=decided_by)
+            await publish_pairing(request.app.state, record, "ended")
             return True
+        if record["platform"] == "embedded" and not record["scanned_ts"]:
+            return True  # refused before the answer was recorded; never mint
         device_store = getattr(request.app.state, "device_store", None)
         if device_store is None:
             logger.warning(
@@ -1372,6 +1381,7 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             # Lost a (should-be-impossible) race: request already decided.
             # Revoke the fresh mint so no orphan credential survives.
             await device_store.revoke(device["device_id"])
+        await publish_pairing(request.app.state, record, "ended")
     except Exception:
         logger.warning(
             "device pairing grant failed for decision %s", decision.get("id"), exc_info=True,
@@ -1690,6 +1700,8 @@ async def answer_decision_as_agent(
 
     if existing.get("status") == "answered":
         return await _already_answered(existing)
+    if _why := await pairing_approval_refusal(request.app.state, existing, stored_value):
+        return JSONResponse({"error": _why}, status_code=409)
     updated = await store.answer(
         decision_id, stored_value, answered_by, source=source,
         other_value=body.other_value, note=body.note, reported_by=canonical_id,
