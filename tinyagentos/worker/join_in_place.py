@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+import subprocess
 from pathlib import Path
 
 from tinyagentos import containers
@@ -143,7 +144,7 @@ async def enroll_incus_remote(
             incus_enroll_root.enrol, controller_url, name, incus_url, state_dir,
             project=incus_project, post=post, run=incus_enroll_root.run_command,
         )
-    except incus_enroll_root.Refused as exc:
+    except (incus_enroll_root.Refused, OSError, subprocess.TimeoutExpired) as exc:
         return {"enrolled": False, "error": str(exc)}
     return {"enrolled": True}
 
