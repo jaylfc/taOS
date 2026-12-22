@@ -15,6 +15,12 @@
   and settings read-only, with a note saying so. The owner of a
   single-password install counts as an admin for both, so that owner can now
   also save the quality and storage cap.
+- Breaking: what you lose as the owner. Your own agents no longer see Library
+  items added before this update: a per-agent token sees only the items of the
+  agent's owner, and older items have none. There is no way yet to assign them
+  to a person or an agent. On a single-password install agents have no owner
+  account, so they lose the Library entirely: they cannot list or open any
+  item, old or new.
 - Each download and video thumbnail now goes in a folder for its item. Existing
   libraries are not moved: a file two items share is kept until the last of
   them is deleted. Reprocessing an item now also clears its downloaded state;
