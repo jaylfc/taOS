@@ -8,8 +8,8 @@ add_library(taosbar_core STATIC
     src/clock.cpp src/clock.h
     src/network.cpp src/network.h
     src/dbusutil.cpp src/dbusutil.h
-    src/nmclient.cpp src/nmclient.h
-    src/bluezclient.cpp src/bluezclient.h
+    src/nmclient.cpp src/wifimodel.cpp src/nmclient.h
+    src/bluezclient.cpp src/btmodel.cpp src/bluezclient.h
     src/audiostate.cpp src/audiotypes.h src/audiobackend.h
     src/audio.cpp src/audio.h
     src/pulsebackend.cpp src/pulsebackend.h
