@@ -218,7 +218,10 @@ class TestStaleIgnoreCheck:
             '[[ignore]]\npackage = "pip"\nid = "CVE-2026-3219"\ncheck_upgrade = false\n'
         )
         with patch.object(mod.shutil, "which", return_value="/usr/bin/uv"):
-            with patch.object(mod, "run_pip_audit", return_value=([], "")):
+            with (
+                patch.object(mod, "run_pip_audit", return_value=([], "")),
+                patch.object(mod, "run_pinned_audit", return_value=([], "")),
+            ):
                 rc = mod.main(["--ignore-file", str(ignore)])
         captured = capsys.readouterr()
         assert rc == 1, "stale ignore check should fail when CVE is no longer reported"
