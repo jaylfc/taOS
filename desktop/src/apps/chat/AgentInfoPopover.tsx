@@ -9,7 +9,8 @@ export type AgentInfo = {
 };
 
 /** The agent card opened from Messages ("View info"). */
-export function AgentInfoPopover({ info, onClose }: { info: AgentInfo; onClose: () => void }) {
+export function AgentInfoPopover({ info, onClose }: { info: AgentInfo | null; onClose: () => void }) {
+  if (!info) return null;
   return (
     <div
       role="dialog"

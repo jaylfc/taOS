@@ -3473,9 +3473,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
       )}
 
       {/* ---- Agent Info Popover ---- */}
-      {agentInfoPopover && (
-        <AgentInfoPopover info={agentInfoPopover} onClose={() => setAgentInfoPopover(null)} />
-      )}
+      <AgentInfoPopover info={agentInfoPopover} onClose={() => setAgentInfoPopover(null)} />
 
       {/* ---- Canvas Viewer ---- */}
       {viewingCanvas && (
