@@ -9,6 +9,7 @@ import Taos.Apps 1.0
 // when the text alone is ambiguous (Allow, Deny). Focus shows a ring.
 C.Button {
     id: root
+    TouchTarget {}
     property string variant: "default"
     property string glyph: ""
     property string accessibleName: ""

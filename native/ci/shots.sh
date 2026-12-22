@@ -32,6 +32,7 @@ run notifications+decisions "$OUT/notifications-decisions" bash "$N/apps/tests/s
 kill $FP 2>/dev/null
 run agents "$OUT/agents" bash "$N/apps/agents/tests/shots.sh" "$APPS" "$OUT/agents"
 run messages "$OUT/messages" bash "$N/apps/messages/tests/shots.sh" "$APPS" "$OUT/messages"
+run projects "$OUT/projects" bash "$N/apps/projects/tests/shots.sh" "$APPS" "$OUT/projects" quick
 run store "$OUT/store" bash "$N/apps/store/tests/shots.sh" "$APPS" "$OUT/store"
 run survival "$OUT/survival" bash "$N/apps/survival/tests/shots.sh" "$APPS" "$OUT/survival"
 # settings: renders every page against fake engines itself
