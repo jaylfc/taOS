@@ -273,11 +273,24 @@ once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
   and `PROJECTS_TAB_SOURCES` and calls `taos_projects_tab_test(<tab> tests/...)`, which builds `tst_projects_<tab>`
   (`apps_tst_projects_<tab>`). A card that builds a tab edits nothing outside its folder.
 - A page is loaded the first time it is shown and gets `context` (`ProjectContext`: `projectId`, `slug`, `name`,
-  `description`, `status`, `createdAt`, `leadMemberId`, `elementId`, `state`, `errorText`, `refresh()`), `board`,
-  `narrow`, `mid`, `active` (false while another tab shows: stop polling) and `startupArgs`. A page may declare
-  `signal tabRequested(string id)` to move to another tab.
+  `description`, `status`, `createdAt`, `leadMemberId`, `elementId` and `elementSlug` (both empty until elements
+  exist), `state`, `errorText`, `refresh()`), `board`, `narrow`, `mid`, `active` and `startupArgs`. A page may
+  declare `signal tabRequested(string id)` to move to another tab.
+- `active` is true only while the page is really on screen: signed in, its tab chosen and, on a phone, the bottom
+  bar not on **Search** or **My work**. Do no work while it is false. A page can be created with it false. From
+  Search, the bottom bar's **Board** returns to the tab that was left; pressed again it goes to the board.
+- Sign-out, or a session that ends by itself, forgets the project: the board engine, `ProjectContext`, the Members
+  panel and the disk cache are emptied and every tab page is destroyed. A page's engine therefore belongs to the
+  page (created by it, gone with it); never keep a person's data in a singleton.
+- A tab has to allow for two things. A session that ends by itself (a 401) destroys its page even when the desktop
+  signs the same person in again a moment later, so a page with text being written saves its own draft as it is typed
+  (kept per person, gone at sign-out) or accepts the loss. And `active` does not look at the window: it stays true
+  while the window is minimised or behind another one, so a page that polls or plays something also checks
+  `Window.visibility` and, if it matters, `Window.active`.
+- `create/tab.cmake` is included like a tab folder's, for the new project form. `create` is not a tab.
 - The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
-  `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots.
+  `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots
+  (desktop, 3840x1200, mid and phone, dark and light; `THEMES="parallax workbench"` repeats them per theme).
 
 ### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
 

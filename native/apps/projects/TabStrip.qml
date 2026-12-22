@@ -21,9 +21,12 @@ FocusScope {
 
     readonly property var tabs: registry.tabs
     readonly property string currentId: registry.currentId
-    readonly property int moreWidth: 84
-    FontMetrics { id: metrics; font.family: Look.family; font.pixelSize: Look.body; font.weight: Font.DemiBold }
-    function widthOf(t) { return Math.ceil(metrics.advanceWidth(t.title)) + (pills ? 30 : 28) }
+    readonly property int moreWidth: Math.max(84, textWidth(qsTr("More")) + 50)   // the word, the arrow, the air
+    FontMetrics { id: metrics; font.family: Look.family; font.pixelSize: Look.body; font.weight: Font.DemiBold
+                  onFontChanged: Qt.callLater(root.reveal) }
+    // advanceWidth() is a method, so a binding does not see the font behind it: reading the font here does
+    function textWidth(s) { return metrics.font.pixelSize > 0 ? Math.ceil(metrics.advanceWidth(s)) : 0 }
+    function widthOf(t) { return textWidth(t.title) + (pills ? 30 : 28) }
     // the tabs in the row: all of them if they fit, else as many as fit beside More, the current one among them
     readonly property var rowTabs: {
         const list = tabs

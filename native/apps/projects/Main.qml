@@ -33,6 +33,19 @@ TaosWindow {
         windowActive: win.active
     }
 
+    // Signed out, or the session ended: the window keeps nothing of that person. The board engine clears itself
+    // when it stops running and the tab pages are unloaded below. A launch made while signed out is kept.
+    onSignedInChanged: if (!signedIn) forgetPerson()
+    function forgetPerson() {
+        members.close()
+        panelTimer.stop()
+        startPanel = ""
+        lastCard = ""
+        cardBehindTab = ""
+        announcer.text = ""
+        projectContext.forget()
+    }
+
     Component.onCompleted: { openArguments(Taos.arguments); takePanelFlag(Taos.arguments) }
     Connections {
         target: Taos
@@ -97,25 +110,29 @@ TaosWindow {
         parent: win.narrow ? (phone.item ? phone.item.pageSlot : null) : (desktop.item ? desktop.item.pageSlot : null)
         anchors.fill: parent
         Repeater {
-            model: registry.tabs.filter(t => t.id !== "board")
+            // nothing is loaded without a person: a page's engine holds that person's data
+            model: win.signedIn ? registry.tabs.filter(t => t.id !== "board") : []
             delegate: Loader {
                 id: page
                 required property var modelData
                 readonly property bool current: registry.currentId === modelData.id && projectContext.projectId !== ""
+                // really on screen: a phone's Search covers the page without changing the tab
+                readonly property bool onScreen: current && win.signedIn
+                                                 && (!win.narrow || (phone.item !== null && phone.item.pageShown))
                 anchors.fill: parent
                 visible: current
                 focus: current
                 function load() {
                     if (current && String(source) === "")
                         setSource(modelData.page, {context: projectContext, board: board, narrow: win.narrow, mid: win.mid,
-                                                   active: true, startupArgs: projectContext.startupArgs})
+                                                   active: page.onScreen, startupArgs: projectContext.startupArgs})
                 }
                 onCurrentChanged: load()
                 Component.onCompleted: load()
                 onLoaded: {
                     item.narrow = Qt.binding(() => win.narrow)
                     item.mid = Qt.binding(() => win.mid)
-                    item.active = Qt.binding(() => page.current)
+                    item.active = Qt.binding(() => page.onScreen)
                     item.startupArgs = Qt.binding(() => projectContext.startupArgs)
                     // a page may ask for another tab (an overview tile, say)
                     if (item.tabRequested) item.tabRequested.connect((id) => registry.pick(id))
