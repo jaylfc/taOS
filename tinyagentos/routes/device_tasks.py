@@ -53,5 +53,7 @@ async def set_tasks_read(
     if device is None or device["revoked"] or device["user_id"] != user_id:
         return JSONResponse({"error": "not found"}, status_code=404)
     stored = await store.change_scope(device_id, TASKS_READ, body.enabled)
+    if stored is None:  # deleted since it was read
+        return JSONResponse({"error": "not found"}, status_code=404)
     scopes = sorted(effective_scopes(stored))
     return {"device_id": device_id, "tasks_read": TASKS_READ in scopes, "scopes": scopes}

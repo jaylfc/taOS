@@ -214,3 +214,17 @@ async def test_an_answer_from_anything_but_the_person_adds_nothing(rig, who):
         assert await rig.scopes(pid) == DEFAULT
     else:
         assert r.status_code in (401, 403, 404, 409), r.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["rights", "sessions-read", "tasks-read"])
+async def test_a_device_deleted_during_the_change_is_not_found(rig, monkeypatch, path):
+    device = await rig.device("ios")
+
+    async def gone(*args):
+        return None
+
+    monkeypatch.setattr(rig.app.state.device_store, "change_scope", gone)
+    body = {"right": "tasks:read", "enabled": True} if path == "rights" else {"enabled": True}
+    r = await rig.admin.put(f"/api/devices/{device['device_id']}/{path}", json=body)
+    assert r.status_code == 404, r.text
