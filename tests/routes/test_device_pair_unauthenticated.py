@@ -204,7 +204,8 @@ async def _approve(client, pid):
 class TestARequestBelongsToTheDeviceThatMadeIt:
     async def test_the_id_alone_collects_nothing(self, stranger, client, app):
         async with _from(app, "198.51.100.1") as mine, _from(app, "198.51.100.2") as other:
-            pid = (await _ask(mine, 1)).json()["pair_request_id"]
+            # a platform with no code to send back, so it can be approved at once
+            pid = (await _ask(mine, 1, platform="ios")).json()["pair_request_id"]
             await _ask(other, 2)
             await _approve(client, pid)
             url = f"{_BASE}/{pid}"
@@ -327,5 +328,6 @@ def test_the_limit_key_of_an_address():
 
     assert _limit_key("198.51.100.3") != _limit_key("198.51.100.4")
     assert _limit_key("::ffff:198.51.100.3") == _limit_key("198.51.100.3")
-    assert _limit_key("fe80::1%eth0") == _limit_key("fe80::2")
+    assert _limit_key("fe80::1%eth0") == _limit_key("fe80::1")
+    assert _limit_key("fe80::1") != _limit_key("fe80::2")
     assert _limit_key("") == "" and _limit_key("not-an-ip") == "not-an-ip"

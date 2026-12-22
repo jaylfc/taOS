@@ -2161,7 +2161,7 @@ agents must not grant pairing directly.
 
 An `embedded` request is paired by QR code, or by a PIN typed on the device
 when it asks with `"pair_method": "pin"` (no camera). It opens a dialog on the
-owner's signed-in desktop and cannot be approved, on any answer path, before the
+owner's signed-in desktop (web: #4957, native: #4953) and cannot be approved, on any answer path, before the
 device has sent back what is shown there (`409`). The owner's two calls,
 `GET /api/devices/pair-requests/active` and
 `POST /api/devices/pair-requests/{id}/decision`
