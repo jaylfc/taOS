@@ -133,7 +133,9 @@ toolchain, installs them into a fake root with `native/install-desktop.sh` (the
 relocatable `/opt/taos` runtime and the relative RUNPATH), packs the result with
 `native/ci/build-native-bundle.sh` into `taos-native-<version>-amd64.tar.zst`
 plus a `.sha256` and a `manifest.tsv`, and publishes it to the `native-latest`
-prerelease (plus a dated `native-<sha>` tag). The netinst ISO first boot
+prerelease (plus a dated `native-<sha>` tag). The archive stores entries as
+`root:root` (numeric 0/0); verify with `tar --numeric-owner -tvf <bundle>.tar.zst`
+and confirm every owner/group is `0/0`. The netinst ISO first boot
 downloads `native-latest`, verifies the sha256, and unpacks it into `/`.
 
 `tests/test_distro_native_bundle.py` is the acceptance test: it is RED until the
