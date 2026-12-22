@@ -9,6 +9,8 @@ from typing import Optional
 
 import aiosqlite
 
+from tinyagentos.agent_former_handles import FormerHandlesMixin
+
 
 def _slugify(text: str) -> str:
     from tinyagentos.config import slugify_agent_name
@@ -28,17 +30,34 @@ def _check_reserved_handle(handle: str) -> None:
     check(handle)
 
 
-class RegistryHandlesMixin:
-    async def get_by_handle(self, handle: str, *, status: str = "active") -> Optional[dict]:
+class RegistryHandlesMixin(FormerHandlesMixin):
+    async def get_by_handle(
+        self, handle: str, *, status: str = "active", former: bool = False
+    ) -> Optional[dict]:
         """Return the oldest entry with *handle* and *status*, or ``None``.
 
         Used to make internal-identity minting idempotent by handle: when an
         active agent already owns the handle its canonical_id is reused instead
         of registering a duplicate row.  Pass ``status=None`` to match any
         status.
+
+        ``former=True`` is for DELIVERING to an agent, never for deciding who
+        owns or may do something: it matches any spelling, prefers a live
+        handle, and falls back to a handle an active agent had before a rename.
         """
         if self._db is None:
             raise RuntimeError("AgentRegistryStore not initialised")
+        if former:
+            live = (
+                await self.get_by_handle(handle)
+                or await self.get_by_handle_normalised(handle)
+            )
+            if live is not None:
+                return live
+            held = await self._former_holder(handle)
+            if held is None or held["status"] != "active":
+                return None
+            return await self.get(held["canonical_id"])
         if status is None:
             cursor = await self._db.execute(
                 "SELECT * FROM agent_registry WHERE handle = ? ORDER BY id LIMIT 1",
@@ -141,6 +160,8 @@ class RegistryHandlesMixin:
             if not cols:
                 return record
             vals.append(canonical_id)
+            if handle is not None:
+                await self.check_handle_free(handle, canonical_id)
             try:
                 await self._db.execute(
                     f"UPDATE agent_registry SET {', '.join(cols)} WHERE canonical_id = ?",
@@ -152,5 +173,12 @@ class RegistryHandlesMixin:
                         f"handle {handle!r} is already owned by another active agent"
                     ) from exc
                 raise
+            # Same transaction as the change: neither lands without the other.
+            if handle is not None:
+                try:
+                    await self._record_rename(canonical_id, record.get("handle") or "", handle)
+                except Exception:
+                    await self._db.rollback()
+                    raise
             await self._db.commit()
             return await self.get(canonical_id)

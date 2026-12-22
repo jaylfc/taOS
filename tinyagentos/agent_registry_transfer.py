@@ -212,6 +212,9 @@ async def _plan(store, columns, agents, include_inactive, owner_user_id):
             # a handle that a later agent took over).
             holder = await store.get_by_handle_normalised(handle)
             key = _slugify(handle) or handle
+            former = await store._former_holder(handle)
+            if holder is None and former and former["canonical_id"] != cid:
+                holder = former
             held_by = holder["canonical_id"] if holder else (
                 claimed.get(key) if status == "active" else None)
             if held_by:

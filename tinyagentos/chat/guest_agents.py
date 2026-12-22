@@ -49,6 +49,16 @@ async def resolve_guest(state, slug) -> dict | None:
         return None
     try:
         row = await registry.get_by_slug(slug)
+        if not row:
+            # A member stored by handle (project channels), maybe a renamed one.
+            # The guest session is keyed by the id slug, so answer with that.
+            row = await registry.get_by_handle(slug, former=True)
+            if row:
+                cid = row["canonical_id"]
+                slug = _CANONICAL_AGENT_ID_RE.sub("", cid)
+                first = await registry.get_by_slug(slug)
+                if not first or first["canonical_id"] != cid:
+                    return None
         if not row or row.get("status") != "active":
             return None
         if not await _has_chat_grant(grants, row["canonical_id"]):

@@ -56,6 +56,12 @@ def register(subparsers) -> None:
                     help="capability to set (repeatable; replaces the list)")
     up.set_defaults(func=_update)
 
+    rh = verbs.add_parser("release-handle",
+                          help="Give up a former handle early (owner or admin)")
+    rh.add_argument("canonical_id")
+    rh.add_argument("handle")
+    rh.set_defaults(func=_release_handle)
+
     rk = verbs.add_parser("revoke", help="Revoke an entry (sets revoked_at)")
     rk.add_argument("canonical_id")
     rk.set_defaults(func=_revoke)
@@ -149,6 +155,12 @@ def _update(args, client):
         )
         raise SystemExit(2)
     return client.patch(f"/api/agents/registry/{_cid(args)}", body)
+
+
+def _release_handle(args, client):
+    return client.delete(
+        f"/api/agents/registry/{_cid(args)}/former-handles/{quote(args.handle, safe='')}"
+    )
 
 
 def _revoke(args, client):

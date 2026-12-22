@@ -64,6 +64,16 @@ CREATE TABLE IF NOT EXISTS agent_sponsorship (
     created_at          REAL    NOT NULL,
     PRIMARY KEY (canonical_id, project_id)
 );
+
+-- Handles an agent had before a rename (see agent_former_handles).
+CREATE TABLE IF NOT EXISTS agent_former_handles (
+    handle_key    TEXT PRIMARY KEY,
+    handle        TEXT NOT NULL,
+    canonical_id  TEXT NOT NULL,
+    since         REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_agent_former_handles_cid
+    ON agent_former_handles(canonical_id);
 """
 
 # Partial unique index: at most ONE active agent may own any given non-empty
@@ -864,6 +874,7 @@ class AgentRegistryStore(RegistryHandlesMixin, BaseStore):
         if not allow_service_handle:
             _check_reserved_handle(handle)
         async with self._write_lock:
+            await self.check_handle_free(handle)
             capabilities = capabilities or []
             now_utc = datetime.now(timezone.utc)
             source_name = display_name if display_name else framework
@@ -1033,6 +1044,7 @@ class AgentRegistryStore(RegistryHandlesMixin, BaseStore):
                     f"different agent"
                 )
 
+            await self.check_handle_free(handle, canonical_id)
             if handle:
                 want = _slugify(handle)
                 holder = None
@@ -1452,6 +1464,8 @@ class AgentRegistryStore(RegistryHandlesMixin, BaseStore):
 
             before_status = record.get("status") or "active"
             _assert_valid_transition(before_status, new_status)
+            if new_status == "active":
+                await self.check_handle_free(record.get("handle") or "", canonical_id)
 
             # Atomic: the UPDATE is conditional on the status still being
             # ``before_status``, so two concurrent transitions cannot both win a

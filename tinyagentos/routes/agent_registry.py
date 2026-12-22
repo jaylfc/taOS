@@ -41,11 +41,13 @@ from tinyagentos.agent_registry_store import (
 from tinyagentos.agent_grants_store import shelf_grant_active
 from tinyagentos.agent_token_auth import check_agent_identity, check_agent_scope
 from tinyagentos.auth_context import CurrentUser, current_user, require_admin
+from tinyagentos.routes import agent_former_handles as former_routes
 from tinyagentos.routes.agent_registry_transfer import moved_answer
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(former_routes.router)
 
 _ALLOWED_ORIGINS = {"taos-deployed", "external-selfjoin"}
 
@@ -669,8 +671,8 @@ async def list_registry(
     """
     store = _get_store(request)
     if user.is_admin:
-        return await store.list_all(status=status)
-    return await store.list_for_user(user.user_id, status=status)
+        return await former_routes.with_former_handles(store, await store.list_all(status=status))
+    return await former_routes.with_former_handles(store, await store.list_for_user(user.user_id, status=status))
 
 
 # Preference namespace the Assistant Studio syncs its PA selection into
@@ -832,6 +834,7 @@ async def get_agent_directory(request: Request):
         ]
 
     pa_id = await _pa_canonical_id(request, pa_person)
+    former = await store.former_handles_by_agent()
     agents = []
     for record in visible:
         projects = sponsorships[record["canonical_id"]]
@@ -841,6 +844,7 @@ async def get_agent_directory(request: Request):
             {
                 "canonical_id": record["canonical_id"],
                 "handle": record.get("handle") or "",
+                "formerly": [f["handle"] for f in former.get(record["canonical_id"], [])],
                 "display_name": record.get("display_name") or "",
                 "bio": record.get("bio") or "",
                 "bio_untrusted": True,
@@ -906,7 +910,7 @@ async def get_registry_entry(
         return JSONResponse({"error": "not found"}, status_code=404)
     if record.get("status") == "moved":  # moved to another controller: point there
         return await moved_answer(store, canonical_id)
-    return record
+    return await former_routes.with_former_handles(store, record)
 
 
 @router.patch("/api/agents/registry/{canonical_id}")
@@ -965,7 +969,7 @@ async def patch_registry_entry(
                 )
             except Exception:
                 logger.warning("rename notification failed for %s", canonical_id, exc_info=True)
-    return updated
+    return await former_routes.after_rename(request, record, updated)
 
 
 @router.delete("/api/agents/registry/{canonical_id}")
