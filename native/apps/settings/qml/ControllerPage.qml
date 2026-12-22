@@ -11,6 +11,8 @@ import Taos.Style 1.0
 // native app talks to the new controller: the per-user session file carries the
 // new address, so each app picks it up (its next request is refused by the old
 // controller and it restores the stored session).
+// The page holds no password: it leaves the field as it is sent. Name and password are empty after a switch and
+// when the session ends, and a typed password goes when the page is put away.
 PageBase {
     id: page
     sectionId: "controller"
@@ -18,7 +20,6 @@ PageBase {
     readonly property string current: Taos.session.baseUrl
     property string address: ""
     property string username: ""
-    property string password: ""
     property string error: ""
 
     readonly property bool busy: Taos.session.state === Session.SigningIn
@@ -27,18 +28,27 @@ PageBase {
     function doSwitch() {
         if (!canSwitch) return
         error = ""
-        Taos.session.switchController(address.trim(), username.trim(), password)
+        const secret = pass.text
+        pass.text = ""
+        switching = true   // a refused switch ends in SignedOut too, and keeps the name for another try
+        Taos.session.switchController(address.trim(), username.trim(), secret)
     }
+    property bool switching: false
+    onVisibleChanged: if (!visible) pass.text = ""
 
     Connections {
         target: Taos.session
         function onStateChanged() {
-            if (Taos.session.state === Session.SignedIn) {
-                page.error = ""
-                page.password = ""
-            }
+            if (Taos.session.state === Session.SigningIn) return
+            const ended = Taos.session.state === Session.SignedOut
+            if (ended && page.switching) return
+            if (!ended) page.error = ""
+            page.switching = false
+            user.text = ""
+            pass.text = ""
         }
         function onSignInFailed(err) {
+            page.switching = false
             page.error = err.userMessage
         }
     }
@@ -146,7 +156,6 @@ PageBase {
                     font.pixelSize: TaosStyle.bodySize
                     Accessible.name: qsTr("Password")
                     Accessible.role: Accessible.EditableText
-                    onTextChanged: page.password = text
                     background: Rectangle {
                         radius: 7
                         color: TaosStyle.track

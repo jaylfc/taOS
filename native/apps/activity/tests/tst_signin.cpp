@@ -18,6 +18,16 @@ class TstSignIn : public QObject
 {
     Q_OBJECT
 
+    static QQuickItem *button(QQuickItem *root)
+    {
+        if (root->property("text").toString() == u"Sign in"_s && root->property("prominent").isValid())
+            return root;
+        for (QQuickItem *c : root->childItems())
+            if (QQuickItem *r = button(c))
+                return r;
+        return nullptr;
+    }
+
     static QQuickItem *field(QQuickItem *root, const QString &placeholder)
     {
         if (root->property("placeholderText").toString() == placeholder)
@@ -52,6 +62,22 @@ private Q_SLOTS:
         QQuickItem *pass = field(window->contentItem(), u"Password"_s);
         QVERIFY(user && pass);
         window->requestActivate();
+        QQuickItem *go = button(window->contentItem());
+        QVERIFY(go);
+        const auto click = [&] { QTest::mouseClick(window, Qt::LeftButton, {}, go->mapToScene(QPointF(go->width() / 2, go->height() / 2)).toPoint()); };
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        // a password alone is not sent, so the button does not offer it
+        pass->setProperty("text", FAKE_PASSWORD_TEXT);
+        QVERIFY(!go->isEnabled());
+        // the button, refused: the password goes with the attempt, the name stays
+        user->setProperty("text", u"alex"_s);
+        pass->setProperty("text", u"not-the-password"_s);
+        QTRY_VERIFY(go->isEnabled());
+        QTest::qWait(100);
+        click();
+        QCOMPARE(pass->property("text").toString(), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(!session.errorText().isEmpty(), 15000);
+        QCOMPARE(user->property("text").toString(), u"alex"_s);
         user->setProperty("text", u"alex"_s);
         pass->setProperty("text", FAKE_PASSWORD_TEXT);
         pass->forceActiveFocus(Qt::TabFocusReason);
