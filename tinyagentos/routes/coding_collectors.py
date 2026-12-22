@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from tinyagentos.coding_live import wire
+from tinyagentos.coding_live import store as live_store, wire
 from tinyagentos.coding_live.limits import sync_limited
 from tinyagentos.coding_live.store import CREDENTIAL_PREFIX, SyncRefused
 from tinyagentos.device_auth import extract_bearer
@@ -130,6 +130,7 @@ async def collector_sync(request: Request):
         return JSONResponse({"error": "waiting_for_approval"}, status_code=403)
     if (limited := sync_limited(request, who["user_id"])) is not None:
         return limited
+    arrived = live_store._clock()
     try:
         body = await _capped_body(request)
         if body is None:
@@ -144,5 +145,5 @@ async def collector_sync(request: Request):
     else:
         return {"ok": True, "sessions": held}
     if refusal.status in (413, 422):
-        await store.mark_refused(who["collector_id"])
+        await store.mark_refused(who["collector_id"], arrived)
     return JSONResponse(refusal.body, status_code=refusal.status)

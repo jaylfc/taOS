@@ -298,6 +298,8 @@ class DevicePairRequestsStore(BaseStore):
         if cur.rowcount == 1:
             return "scanned"
         row = await self._scan_state(pair_request_id)  # another call got there first
+        if row is None:  # the request went with its device meanwhile
+            return "wrong"
         return "repeat" if row["scanned_ts"] and _repeatable(row) else "wrong"
 
     async def _scan_state(self, pair_request_id: str):

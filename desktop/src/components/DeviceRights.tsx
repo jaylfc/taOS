@@ -2,7 +2,7 @@
  * What one paired device may do, with a switch for each right. Only the
  * signed-in owner of the device can read or change them.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { useDevicesChanged } from "@/lib/devices-changed";
@@ -27,6 +27,9 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const url = `/api/devices/${encodeURIComponent(deviceId)}/rights`;
+  // The device on screen: an answer for another one is dropped.
+  const shown = useRef(url);
+  shown.current = url;
 
   const read = useCallback(
     async (init?: RequestInit) => {
@@ -41,6 +44,7 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
     let current = true;
     setRights(null);
     setError(null);
+    setBusy(null);
     read().then(
       (r) => current && setRights(r),
       () => current && setError("Could not load what this device may do."),
@@ -52,25 +56,24 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
 
   const reread = useCallback(() => {
     // A removed device answers 404: the list it is in drops it by itself.
-    read().then(setRights, () => {});
-  }, [read]);
+    read().then((r) => shown.current === url && setRights(r), () => {});
+  }, [read, url]);
   useDevicesChanged(reread);
 
   async function change(right: string, enabled: boolean) {
     setBusy(right);
     setError(null);
     try {
-      setRights(
-        await read({
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ right, enabled }),
-        }),
-      );
+      const next = await read({
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ right, enabled }),
+      });
+      if (shown.current === url) setRights(next);
     } catch {
-      setError("Could not save the change. Nothing was altered on screen.");
+      if (shown.current === url) setError("Could not save the change. Nothing was altered on screen.");
     } finally {
-      setBusy(null);
+      if (shown.current === url) setBusy(null);
     }
   }
 
