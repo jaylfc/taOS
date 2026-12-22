@@ -26,8 +26,18 @@ bar, and keeps the launcher on screen under the apps as the home screen (`taos-l
 button runs `taos-home`: `taos-window home` puts the open apps away (they keep running), then the launcher goes back to
 its start. A swipe up from the bottom edge opens KWin's overview. Its KDE defaults
 (`profiles/mobile/`) are read through `XDG_CONFIG_DIRS` and never copied into `~/.config`, because Plasma Mobile uses
-the same account. `taos-screen-guard.service` owns screen off: if it is not running the session ends. Any end nobody
-asked for exits with a failure, so the unit that runs it can bring the previous shell back.
+the same account. `taos-screen-guard.service` owns screen off. Any end nobody asked for exits with a failure, so the
+unit that runs it can bring the previous shell back.
+
+The session looks every 20 s and ends itself when the panel could stay lit unattended:
+
+- the guard is not running, or has restarted more than three times;
+- three looks in a row: the guard's health file (`$XDG_RUNTIME_DIR/taos-screen-guard.health`, written by taOSmobile's
+  guard) is missing, stands still, or says anything but `ok`;
+- three looks in a row: KWin does not answer a call to the lock, which its own event loop has to answer.
+
+KWin is then killed if it does not quit by itself, also when a stop was asked for: the login moves the session out of the
+unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute.
 
 ## Display sleep, lock and sleep (`power/`)
 

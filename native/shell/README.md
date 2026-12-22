@@ -464,7 +464,7 @@ tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
 A screen that reports no physical size (a phone panel) has no recommended scale: `taos-bar` and `taos-display` keep the
-scale the compositor chose.
+scale the compositor chose (sway only: on KWin the bar leaves the scale alone, and KWin keeps its own).
 
 ## Bluetooth headphones and speakers (`shell/bluetooth`)
 
