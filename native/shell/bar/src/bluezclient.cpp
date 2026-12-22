@@ -12,6 +12,7 @@ const char *kAdapter = "org.bluez.Adapter1";
 const char *kDevice = "org.bluez.Device1";
 const char *kBattery = "org.bluez.Battery1";
 const char *kAgentMgr = "org.bluez.AgentManager1";
+constexpr int kSecondLookMs = 2500;
 QString q(const QString &s) { return QStringLiteral("“") + s + QStringLiteral("”"); }
 }  // namespace
 
@@ -181,6 +182,7 @@ void BluezClient::applyInterfaces(const QString &path, const DBusSettings &iface
         if (b.contains(QStringLiteral("Percentage"))) e.battery = b.value(QStringLiteral("Percentage")).toInt();
         if (e.name.isEmpty()) e.name = e.address;
         m_model.upsert(e);
+        if (path == m_errorPath && d.contains(QStringLiteral("Connected")) && e.connected) clearError();
     }
 }
 
@@ -251,12 +253,16 @@ QString BluezClient::errorWords(const QString &n, const QString &dev) {
     return tr("Could not finish with %1.").arg(d);
 }
 
-void BluezClient::setError(const QString &t) {
+void BluezClient::setError(const QString &t, const QString &devicePath) {
     m_error = t;
+    m_errorPath = devicePath;
     emit errorChanged();
     if (!t.isEmpty()) emit announcement(t);
 }
-void BluezClient::clearError() { if (!m_error.isEmpty()) { m_error.clear(); emit errorChanged(); } }
+void BluezClient::clearError() {
+    m_errorPath.clear();
+    if (!m_error.isEmpty()) { m_error.clear(); emit errorChanged(); }
+}
 
 // ---- actions -------------------------------------------------------------
 
@@ -340,7 +346,7 @@ void BluezClient::pair(const QString &path) {
         if (isError(r)) {
             setBusy(&m_model, path, false);
             if (!r.errorName().endsWith(QLatin1String("AlreadyExists"))) {
-                setError(errorWords(r.errorName(), name));
+                setError(errorWords(r.errorName(), name), path);
                 return;
             }
         }
@@ -355,16 +361,32 @@ void BluezClient::connectDevice(const QString &path) {
     const QString name = nameOf(path);
     clearError();
     setBusy(&m_model, path, true);
-    call(m_bus, m_service, path, QString::fromLatin1(kDevice), QStringLiteral("Connect"), {}, this, [this, path, name](const QDBusMessage &r) {
-        setBusy(&m_model, path, false);
-        if (isError(r)) setError(errorWords(r.errorName(), name));
-        else emit announcement(tr("Connected to %1").arg(q(name)));
+    const int attempt = ++m_attempt[path];
+    call(m_bus, m_service, path, QString::fromLatin1(kDevice), QStringLiteral("Connect"), {}, this, [this, path, name, attempt](const QDBusMessage &r) {
+        if (m_attempt.value(path) != attempt) return;
+        if (!isError(r) || r.errorName().endsWith(QLatin1String("AlreadyConnected"))) {
+            setBusy(&m_model, path, false);
+            emit announcement(tr("Connected to %1").arg(q(name)));
+            return;
+        }
+        // The device may connect by itself while our call fails (and may drop again at once), so wait, then look.
+        const QString errName = r.errorName();
+        QTimer::singleShot(kSecondLookMs, this, [this, path, name, errName, attempt] { secondLook(path, name, errName, attempt); });
     }, 40000);
+}
+
+void BluezClient::secondLook(const QString &path, const QString &name, const QString &errName, int attempt) {
+    if (m_attempt.value(path) != attempt) return;
+    setBusy(&m_model, path, false);
+    const BtEntry *e = m_model.entry(path);
+    if (e && e->connected) emit announcement(tr("Connected to %1").arg(q(name)));
+    else setError(errorWords(errName, name), path);
 }
 
 void BluezClient::disconnectDevice(const QString &path) {
     const QString name = nameOf(path);
     setBusy(&m_model, path, true);
+    ++m_attempt[path];
     call(m_bus, m_service, path, QString::fromLatin1(kDevice), QStringLiteral("Disconnect"), {}, this, [this, path, name](const QDBusMessage &r) {
         setBusy(&m_model, path, false);
         if (isError(r)) setError(errorWords(r.errorName(), name));
@@ -376,9 +398,11 @@ void BluezClient::forget(const QString &path) {
     if (m_adapter.isEmpty()) return;
     const QString name = nameOf(path);
     call(m_bus, m_service, m_adapter, QString::fromLatin1(kAdapter), QStringLiteral("RemoveDevice"),
-         {QVariant::fromValue(QDBusObjectPath(path))}, this, [this, name](const QDBusMessage &r) {
-             if (isError(r)) setError(errorWords(r.errorName(), name));
-             else emit announcement(tr("Forgot %1").arg(q(name)));
+         {QVariant::fromValue(QDBusObjectPath(path))}, this, [this, path, name](const QDBusMessage &r) {
+             if (isError(r)) { setError(errorWords(r.errorName(), name)); return; }
+             ++m_attempt[path];  // nothing more to say about a device the person removed
+             if (path == m_errorPath) clearError();
+             emit announcement(tr("Forgot %1").arg(q(name)));
          });
 }
 

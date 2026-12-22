@@ -4,6 +4,7 @@
 // and saves a PNG. Used to check the QML loads and to make labelled
 // screenshots without any hardware.
 //   qmlshot <net|audio|display|bar|osd> out.png [--light] [--size 1920x1080] [--reduce-motion]
+//   net and audio: [--bt-error] (a Connect that fails for good, so the menu shows its error note)
 //   display only: [--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]
 //   audio only: [--bt-output] [--pairing] [--ask] [--pkg <plugin package folder> --pkg-state <state.json>]
 //     --pkg (not --plugin, which Qt takes for itself) installs the package into a temporary plugins folder and feeds its section the state from
@@ -209,6 +210,11 @@ int main(int argc, char **argv) {
     }
     if ((what == "audio" || what == "net") && a.contains("--ask"))
         QTimer::singleShot(200, [&] { emit bzc.agent()->requested(BluezAgent::Confirm, HCI + "/dev_04", QStringLiteral("482913")); });
+    const bool btError = a.contains("--bt-error");
+    if (btError) {
+        bz.methods[DV + ".Connect"] = [&bz](const QDBusMessage &m) { bz.error(m, "org.bluez.Error.Failed"); };
+        QTimer::singleShot(300, [&] { bzc.connectDevice(HCI + "/dev_02"); });
+    }
     if (what == "net") host.setOpen(true, "network");
     if (what == "display") host.setOpen(true, "display");
     if (live) v.showFullScreen(); else v.show();
@@ -217,7 +223,7 @@ int main(int argc, char **argv) {
         QTimer::singleShot(12000, [&] { app.quit(); });  // long enough for grim; the caller captures
         return app.exec();
     }
-    QTimer::singleShot(1400, [&] {
+    QTimer::singleShot(btError ? 4500 : 1400, [&] {  // the error comes after the client's second look
         const QImage img = v.grabWindow();
         if (!img.save(out)) { fprintf(stderr, "cannot save %s\n", qPrintable(out)); app.exit(1); return; }
         printf("saved %s (%dx%d)\n", qPrintable(out), img.width(), img.height());

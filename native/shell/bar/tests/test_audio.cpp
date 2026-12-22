@@ -66,6 +66,29 @@ private slots:
         a.useBluetoothOutput("AA:BB:CC:00:00:04");
         QVERIFY2(b.calls.contains("profile 8 a2dp-sink"), qPrintable(b.calls.join('|')));
     }
+    // "Not ready to play sound yet" goes when that device's output appears, not when another's does.
+    void notReadyErrorClearsWhenTheDeviceCanPlay() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        a.useBluetoothOutput("AA:BB:CC:00:00:09");
+        QVERIFY(!a.errorText().isEmpty());
+        AudioDevice other = sink(5, "bluez_output.AA_BB_CC_00_00_03.1", "Other");
+        b.st.sinks << other;
+        emit b.stateChanged();
+        QVERIFY(!a.errorText().isEmpty());
+        b.st.sinks << sink(6, "bluez_output.AA_BB_CC_00_00_09.1", "Buds");
+        emit b.stateChanged();
+        QCOMPARE(a.errorText(), QString());
+    }
+    void otherSoundErrorsStay() {
+        FakeAudioBackend b; basic(b);
+        Audio a(&b);
+        a.useBluetoothOutput("AA:BB:CC:00:00:09");
+        emit b.failed("switch profile: No such entity");
+        b.st.sinks << sink(6, "bluez_output.AA_BB_CC_00_00_09.1", "Buds");
+        emit b.stateChanged();
+        QVERIFY(a.errorText().startsWith("Sound did not change"));
+    }
     void volumeUpUnmutes() {
         FakeAudioBackend b; basic(b);
         Audio a(&b);

@@ -178,7 +178,9 @@ private:
     void registerAgent();
     void unregisterAgent();
     void onAgentRequest(int kind, const QString &dev, const QString &code);
-    void setError(const QString &t);
+    // devicePath: the device a connect or pair error is about; it goes when that device connects.
+    void setError(const QString &t, const QString &devicePath = QString());
+    void secondLook(const QString &path, const QString &name, const QString &errName, int attempt);
     QString nameOf(const QString &path) const;
     static QString errorWords(const QString &errName, const QString &dev);
 
@@ -192,5 +194,6 @@ private:
     BluezAgent m_agent;
     QString m_agentPath = QStringLiteral("/org/taos/bar/Agent");
     int m_reqKind = 0;
-    QString m_reqDevice, m_reqPath, m_reqCode, m_error;
+    QString m_reqDevice, m_reqPath, m_reqCode, m_error, m_errorPath;
+    QHash<QString, int> m_attempt;  // per device: a newer action makes an older connect answer stay quiet
 };

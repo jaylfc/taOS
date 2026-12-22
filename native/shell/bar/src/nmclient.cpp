@@ -269,7 +269,7 @@ void NmClient::fail(QString ssid, uint reason) {
     if (!conn.isEmpty() && (reprompt || m_attemptCreated))
         call(m_bus, m_service, conn, QString::fromLatin1(kConn), QStringLiteral("Delete"), {}, this, [this](const QDBusMessage &) { loadKnown(); });
     m_attemptSsid.clear(); m_attemptConn.clear(); m_attemptCreated = false;
-    setError(text);
+    setError(text, ssid);
     if (reprompt) {
         m_passwordSsid = ssid;
         m_passwordRetry = true;
@@ -277,14 +277,16 @@ void NmClient::fail(QString ssid, uint reason) {
     }
 }
 
-void NmClient::setError(const QString &t) {
+void NmClient::setError(const QString &t, const QString &ssid) {
     m_error = t;
+    m_errorSsid = ssid;
     emit errorChanged();
     if (!t.isEmpty()) announce(t);
     scheduleRebuild();
 }
 
 void NmClient::clearError() {
+    m_errorSsid.clear();
     if (m_error.isEmpty()) return;
     m_error.clear();
     emit errorChanged();
@@ -363,6 +365,7 @@ void NmClient::rebuild() {
         return a.ssid.compare(b.ssid, Qt::CaseInsensitive) < 0;
     });
     m_model.setRows(rows);
+    if (!m_errorSsid.isEmpty() && act == m_errorSsid) clearError();  // NetworkManager joined it after all
     emit changed();
 }
 
@@ -404,7 +407,7 @@ void NmClient::connectTo(const QString &ssid) {
         if (e.active || e.connecting) return;
         clearError();
         if (!e.supported) {
-            setError(tr("%1 needs a work or school sign-in, which this menu cannot do yet.").arg(q(ssid)));
+            setError(tr("%1 needs a work or school sign-in, which this menu cannot do yet.").arg(q(ssid)), ssid);
             return;
         }
         if (e.known) {
@@ -416,7 +419,7 @@ void NmClient::connectTo(const QString &ssid) {
                  {QVariant::fromValue(QDBusObjectPath(m_attemptConn)), QVariant::fromValue(QDBusObjectPath(m_wifiDev)),
                   QVariant::fromValue(QDBusObjectPath(e.apPath))},
                  this, [this, ssid](const QDBusMessage &r) {
-                     if (isError(r)) { m_attemptSsid.clear(); setError(tr("Could not connect to %1.").arg(q(ssid))); }
+                     if (isError(r)) { m_attemptSsid.clear(); setError(tr("Could not connect to %1.").arg(q(ssid)), ssid); }
                      scheduleRebuild();
                  });
             scheduleRebuild();
@@ -494,9 +497,9 @@ void NmClient::addAndActivate(const QString &ssid, const QString &password, bool
                  m_attemptSsid.clear();
                  m_attemptCreated = false;
                  if (r.errorName().contains(QLatin1String("PermissionDenied")) || r.errorName().contains(QLatin1String("AccessDenied")))
-                     setError(tr("This account is not allowed to join Wi-Fi networks on this computer."));
+                     setError(tr("This account is not allowed to join Wi-Fi networks on this computer."), ssid);
                  else
-                     setError(tr("Could not connect to %1.").arg(q(ssid)));
+                     setError(tr("Could not connect to %1.").arg(q(ssid)), ssid);
                  return;
              }
              m_attemptConn = toPaths(r.arguments().value(0)).value(0);

@@ -500,6 +500,18 @@ scripted BlueZ on a private bus) and `test_audiomenu` (the sound menu driven
 with the mouse and keyboard); `bar/tests/test_bluezclient` and `test_audio`
 for the engines underneath.
 
+### Error messages in the bar menus
+
+A failed action is explained in a note at the menu (`ErrorNote.qml`, the same in
+the sound, network, display and plugin sections). Its close button ("Dismiss",
+reachable with Tab; Enter or Space) or a click on the note removes it. A note
+about connecting also goes by itself once the thing works: a Bluetooth device
+connects, NetworkManager joins the network, or the device can play sound. A
+Bluetooth Connect that BlueZ answers with an error keeps the row on "Working…"
+for 2.5 seconds and looks again before saying anything, because the device often
+connects by itself in that time; "already connected" counts as connected. Notes
+about other devices or other actions stay.
+
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 
 Clicking the network icon opens a frosted panel under it (a layer-shell surface
