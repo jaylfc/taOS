@@ -2159,6 +2159,27 @@ file-size ratchet, like `cluster_group.py`.
 Approval or denial of a pair request is surfaced to the user through the Decisions app;
 agents must not grant pairing directly.
 
+An `embedded` request is paired by QR code, or by a PIN typed on the device
+when it asks with `"pair_method": "pin"` (no camera). It opens a dialog on the
+owner's signed-in desktop and cannot be approved, on any answer path, before the
+device has sent back what is shown there (`409`). The owner's two calls,
+`GET /api/devices/pair-requests/active` and
+`POST /api/devices/pair-requests/{id}/decision`
+(`tinyagentos/routes/device_pair_dialog.py`), need the owner's signed-in
+session: no agent, host or device token reaches them, and there is no agent path
+to them on purpose. The open `.../{id}/scan` call is for the device, for the QR
+secret and for the PIN. A new request from the same address replaces its open
+one; a Deny silences that address for 10 minutes, closing the dialog for one.
+Rules in
+`tinyagentos/device_pairing_qr.py`, full contract in `docs/device-api-v1.md`,
+"Pairing by QR code".
+
+`DELETE /api/device/v1/self` (`tinyagentos/routes/device_self.py`) lets a device
+remove its own pairing with its own key, scopes or none; open streams of that
+key end. It is the one device-bearer path outside the scope table. No sign-in,
+agent token or host token can use it; the owner's way to remove a device is
+`DELETE /api/devices/{device_id}`.
+
 ## Hardware controls (Wi-Fi, Bluetooth)
 
 Route module `tinyagentos/routes/hardware_wifi.py`:

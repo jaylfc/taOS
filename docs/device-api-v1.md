@@ -5,6 +5,7 @@ are bearer-authenticated. The following routes are public (no bearer token):
 
 - `POST /api/devices/pair-requests`
 - `GET /api/devices/pair-requests/{pair_request_id}`
+- `POST /api/devices/pair-requests/{pair_request_id}/scan`
 
 ## Pairing
 
@@ -44,9 +45,14 @@ request without it is refused even then.
 {
   "pair_request_id": "550e8400-e29b-41d4-a716-446655440000",
   "verify_code": "123456",
+  "pair_method": "qr",
   "server_cert_fingerprint": "ab:cd:ef:..."
 }
 ```
+
+`pair_method` is the method the controller stored (`qr` or `pin`, see "Pairing
+by QR code"). A device that asked for one MUST stop, asking for a taOS update,
+when the field is missing or differs: an older controller ignores the request.
 
 `server_cert_fingerprint` is the SHA-256 colon-hex fingerprint of the
 controller's own TLS certificate (computed over the DER encoding). It is
@@ -60,8 +66,16 @@ fingerprint it computes from its own TLS handshake, and MUST abort with
 - `422` -- a field over its length cap, or a body not sent as `application/json`.
 - `409` -- no admin user exists yet (instance not onboarded).
 - `429` -- too many pending requests (the pending cap, 5), or more than 3 in 10
-  minutes from one address without a sign-in (with `Retry-After`). IPv6 callers are
-  counted per /64.
+  minutes from one address without a sign-in (with `Retry-After`). Callers on a
+  local network (IPv4, IPv6 link-local or ULA, or a /64 the controller is in) are
+  counted by exact address, other IPv6 callers per /64.
+
+A new `embedded` request without a sign-in ends the open `embedded` requests from
+the same exact address (they read `expired`), so a device that restarted or was
+locked shows its new code at once. Behind a proxy, where several devices share
+one address, nothing is ended.
+
+The Decision for a platform that sends no code back says that no code was checked.
 
 A request expires after 10 minutes and then no longer counts towards the cap.
 While five are waiting no new device can pair, and the Decision each one raised
@@ -125,6 +139,103 @@ An expired request returns the same shape with `"status": "expired"`.
 **Error codes:**
 
 - `404` -- `pair request not found`.
+
+## Pairing by QR code (`embedded`)
+
+An `embedded` device is approved only after it has scanned a QR code from the
+owner's screen. Other platforms pair as before.
+
+1. The device creates the request as above (`platform: "embedded"`,
+   `poll_secret_sha256`).
+2. The owner's signed-in desktop opens a dialog with the device's name,
+   platform, address, the six-digit code and a QR code. Approve stays inactive.
+3. The device scans the QR code. Its text is
+   `taos-pair:1:<fingerprint>:<scan secret>`: the SHA-256 of the certificate of
+   the device TLS listener as 64 hex characters (no colons), then a 43 character
+   base64url secret.
+4. The device MUST compare the fingerprint with the certificate of its own TLS
+   connection before sending either secret again, and stop if they differ.
+5. The device reports the scan (below). The dialog unlocks Approve.
+6. The owner approves or denies. The device collects its token by polling.
+
+### POST /api/devices/pair-requests/{pair_request_id}/scan
+
+**Scope:** public. Header `X-Taos-Pair-Secret` as for the poll, body
+`{"scan_secret": "<43 characters>"}`.
+
+| Status | Meaning |
+|---|---|
+| 200 `{"status": "scanned"}` | Recorded. Nothing is granted until the owner approves. The same code from the same device, while the request is open or once approved, answers this again and changes nothing: retry after a lost answer. |
+| 404 | Unknown request, or wrong or missing device secret. |
+| 403 | Wrong scan secret or PIN, or the request has ended. Counted only when the device secret was right. |
+| 429 | Five wrong scan secrets. The request can no longer be scanned: start again. |
+
+The scan secret is accepted once and ends with the request. A request also ends
+(`expired`) when the device listener's certificate has been renewed since it was
+made.
+
+### A device without a camera: `pair_method: "pin"`
+
+The create body takes an optional `pair_method`: `"qr"` (default) or `"pin"`;
+anything else is `400`.
+
+1. The device creates the request with `"pair_method": "pin"`.
+2. The owner's dialog shows a six digit PIN (leading zeros count) under the same
+   connection rule as the QR code. It is not `verify_code`, and it is in no
+   answer to the device, no Decision, event or log.
+3. The owner types it on the device, which sends `{"pin": "123456"}` to the scan
+   route with `X-Taos-Pair-Secret`. The answers are those of the scan route; the
+   PIN is accepted once (repeats as above) and five wrong ones lock the request. Sending `scan_secret`
+   for a PIN request, `pin` for a QR request, both or neither is `400`.
+4. `state` becomes `scanned` and the owner approves as for a QR code.
+
+**Limit.** Unlike the QR code, a PIN does not prove the controller's certificate
+to the device, so a machine in between on the same network could relay it. Use
+the QR code where the device has a camera.
+
+Scan secrets and PINs are held in memory only: after a controller restart the
+open requests cannot be completed, and pairing is started again on the device.
+
+### The owner's dialog
+
+Both routes need the signed-in session of the owner the request is addressed to;
+tokens of every kind are refused.
+
+- `GET /api/devices/pair-requests/active` returns `{"request": null}` or
+  `{"request": {"id", "display_name", "platform", "address", "verify_code",
+  "state": "waiting"|"scanned", "expires_at", "pair_method": "qr"|"pin",
+  "qr_text", "pin", "qr_unavailable_reason"}}`, with `Cache-Control: no-store`. One request at a
+  time, the oldest first. `qr_text` is given only over https, on the controller
+  itself, or when both ends of the connection are tailnet addresses; otherwise
+  `qr_unavailable_reason` says where to open it. Behind a proxy it needs https
+  declared by `TAOS_TRUST_FORWARDED_PROTO=1`.
+- `POST /api/devices/pair-requests/{id}/decision` with `{"approve": true|false}`,
+  plus `"closed": true` when the dialog was closed rather than Deny pressed
+  (CSRF token required) returns `{"status": "accepted"|"denied"}`, `404` for a
+  request that is not yours, `409` for an approval before the scan or for a
+  request that has ended. It answers the same Decision as the Decisions app.
+  Closing the dialog is a Deny with `closed`.
+- Event `device_pair_request` on the owner's `/api/events/stream`, payload
+  `{"id", "state": "new"|"scanned"|"ended"}`. On it, and on start, call
+  `active`. A request that times out sends no event: watch `expires_at`.
+
+After a Deny, requests from the same exact address open no dialog for 10
+minutes; they still appear in Decisions. After a plain close it is one minute.
+A client that wants to show a request made during that minute asks `active`
+again when it is over.
+
+## Removing the pairing: DELETE /api/device/v1/self
+
+The device's own key (`Authorization: Bearer taosdev_...`), no body. An
+`embedded` device uses the device TLS listener. Needs no scope.
+
+| Status | Meaning |
+|---|---|
+| 204 | The key is revoked and the device is gone from the owner's list. Open event streams of that key end. |
+| 401 (`detail`) | The key is already gone, or is not a device key. A sign-in or an agent token cannot use this route. |
+
+It removes only the device the key belongs to; nothing in the request names one.
+The owner removes a device with `DELETE /api/devices/{device_id}`.
 
 ## What a small device may answer
 
@@ -241,6 +352,7 @@ them, and nothing else can be added there.
 | 403 | `{"error": "device_tls_required"}` | Embedded bearer on plain HTTP. |
 | 404 | `pair request not found` | Unknown `pair_request_id`. |
 | 409 | `no admin exists to approve pairing requests` | No admin user exists yet (instance not onboarded). |
+| 409 | `{"error": "scan the QR code with the device first: ..."}` | Approval of an `embedded` request that has not been scanned. The Decision stays pending. |
 | 409 | `{"error": "already answered or not pending"}` | Decision was already answered or is no longer pending (an expired pair request is NOT a 409: approval returns 200 and marks it expired). |
 | 422 | FastAPI validation error | Missing required field (e.g. `platform`) or a body field over `max_length` (e.g. `push_token` over 4096 chars). |
 | 429 | `too many pending pair requests (...)` | The pending-request cap (5) is reached. |
