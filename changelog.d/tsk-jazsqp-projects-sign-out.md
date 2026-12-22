@@ -19,3 +19,7 @@
   `taos-projects --project <id> --tab <id>` (see `docs/agent-manual/projects/README.md`).
 - Known limit: clearing happens while the app is running. If it was closed while signed in and somebody else
   signs in the next time it opens, the first view can still come from the previous person's cache on this device.
+- Projects (native app): leaving My work opens the project you had open before it (or the first one in your list), also
+  after the window was made narrow, instead of saying you are not a member.
+- Projects (native app): a claimed card no longer loses its holder when a slow answer to an earlier, refused attempt
+  arrives after the new one.

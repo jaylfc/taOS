@@ -56,6 +56,9 @@ class TstProjectsUi : public QObject
         QQuickWindow *win = m_host->load(u"qrc:/my.taos.projects/Main.qml"_s);
         if (!win)
             return nullptr;
+        // these tests are about the board: no other tab, whichever are ready by now
+        if (QObject *tabs = win->property("tabRegistry").value<QObject *>())
+            tabs->setProperty("all", QVariantList());
         win->resize(w, h);
         win->requestActivate();
         return win;

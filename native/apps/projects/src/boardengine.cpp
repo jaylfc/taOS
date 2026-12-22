@@ -158,7 +158,7 @@ void BoardEngine::stop()
     m_pending.clear();
     m_ownTouch.clear();
     m_projects.setRows({});
-    for (QString *s : {&m_projectId, &m_selected, &m_userId, &m_wantProject, &m_wantCard, &m_editing, &m_actionError, &m_error})
+    for (QString *s : {&m_projectId, &m_lastProject, &m_selected, &m_userId, &m_wantProject, &m_wantCard, &m_editing, &m_actionError, &m_error})
         s->clear();
     for (QVariantList *l : {&m_comments, &m_checklist, &m_activity, &m_ancestry})
         l->clear();
@@ -285,8 +285,14 @@ void BoardEngine::fetchCounts()
     });
 }
 
-void BoardEngine::selectProject(const QString &id)
+void BoardEngine::selectProject(const QString &wanted)
 {
+    // "" is leaving My work: back to the project that was open before it, or the first one of the list
+    const QString id = !wanted.isEmpty() ? wanted
+                       : !m_lastProject.isEmpty() ? m_lastProject
+                       : m_projects.rows().isEmpty() ? QString() : m_projects.rows().first().id;
+    if (id.isEmpty())
+        return;
     if (id == m_projectId && (!m_cards.isEmpty() || m_loading))
         return;
     closeStream();
@@ -309,8 +315,10 @@ void BoardEngine::selectProject(const QString &id)
     m_loaded = false;
     m_mine = id == u"__mine__"_s;
     m_projectId = id;
-    if (!m_mine)
+    if (!m_mine) {
+        m_lastProject = id;
         BoardCache::write(u"_last"_s, QJsonArray{QJsonObject{{u"id"_s, id}}}, nowSecs());
+    }
     ++m_loadSeq;
     Q_EMIT projectChanged();
     Q_EMIT selectedChanged();
@@ -519,6 +527,8 @@ void BoardEngine::onEvent(const QJsonObject &ev)
     if (m_mine)
         return;
     const EventEffect fx = applyEvent(m_cards, ev, m_pending);
+    for (const QString &id : fx.changed + fx.added)
+        ++m_cardRev[id];
     for (const QString &id : fx.refetch)
         fetchCard(id);
     if (fx.refetchAll)
@@ -548,9 +558,16 @@ void BoardEngine::fetchCard(const QString &id, int refusedStatus, const QString 
 {
     const QString pid = m_cards.contains(id) ? m_cards[id].projectId : m_projectId;
     const int gen = m_gen;
-    Taos::Projects(client()).task(pid, id)->then(this, [this, id, refusedStatus, refusedMessage, gen](const Taos::Result &r) {
+    const int rev = m_cardRev.value(id);
+    Taos::Projects(client()).task(pid, id)->then(this, [this, id, refusedStatus, refusedMessage, gen, rev](const Taos::Result &r) {
         if (gen != m_gen)
             return;
+        // the card moved on while this was on its way: what it says may be older than what is shown
+        if (rev != m_cardRev.value(id)) {
+            if (!m_pending.contains(id))
+                fetchCard(id);
+            return;
+        }
         if (!r.ok()) {
             if (r.error.kind() == Taos::Error::NotFound && m_cards.remove(id)) {
                 if (m_selected == id)
@@ -1060,6 +1077,7 @@ void BoardEngine::moveCard(const QString &id, const QString &columnId)
         return;
     }
     m_pending.insert(id);
+    ++m_cardRev[id];
     Card &w = m_cards[id];
     w.pending = true;
     w.pendingText = r.pendingText;
@@ -1188,6 +1206,7 @@ void BoardEngine::updateCard(const QString &id, const QVariantMap &patch)
         else if (k == u"assignee_id"_s) { w.assignee = it->toString(); body.insert(k, it->toString().isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(it->toString())); }
     }
     m_pending.insert(id);
+    ++m_cardRev[id];
     m_ownTouch[id] = nowMs();
     rebuild();
     if (id == m_selected)

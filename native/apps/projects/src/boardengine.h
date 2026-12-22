@@ -261,6 +261,8 @@ private:
     QVariantList m_assigneeChoices, m_labelChoices;
     QString m_userId;
     QSet<QString> m_pending;
+    QHash<QString, int> m_cardRev; ///< counts changes per card, so that a late read is known for one
+    QString m_lastProject;         ///< the project open before My work
     QPointer<Taos::EventStream> m_stream;
     int m_connects = 0;
     int m_loadSeq = 0;

@@ -279,6 +279,11 @@ once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
 - Sign-out, or a session that ends by itself, forgets the project: the board engine, `ProjectContext`, the Members
   panel and the disk cache are emptied and every tab page is destroyed. A page's engine therefore belongs to the
   page (created by it, gone with it); never keep a person's data in a singleton.
+- A tab has to allow for two things. A session that ends by itself (a 401) destroys its page even when the desktop
+  signs the same person in again a moment later, so a page with text being written saves its own draft as it is typed
+  (kept per person, gone at sign-out) or accepts the loss. And `active` does not look at the window: it stays true
+  while the window is minimised or behind another one, so a page that polls or plays something also checks
+  `Window.visibility` and, if it matters, `Window.active`.
 - `create/tab.cmake` is included like a tab folder's, for the new project form. `create` is not a tab.
 - The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
   `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots

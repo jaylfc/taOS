@@ -191,16 +191,29 @@ private Q_SLOTS:
             QFile::remove(m_cache.path() + u'/' + f);
     }
 
-    void shipped_tabs_are_not_ready_so_only_board_shows()
+    // whichever tabs are ready by now: Board is there, and exactly the ready ones beside it
+    void board_is_always_there_and_only_ready_tabs_show()
     {
         QQuickWindow *w = open(1280, 820);
         QVERIFY(w);
         QVERIFY2(registry(w), "no tab registry");
-        QCOMPARE(ids(w), QStringList{u"board"_s});
-        QVERIFY(waitFor([&] { return tab(w, u"board"_s) != nullptr; }));
-        QVERIFY(!shown(w, u"tabMore"_s));
-        QCOMPARE(registry(w)->property("all").toList().size(), 12);
-        QVERIFY(shown(w, u"toolbar"_s));
+        const QVariantList all = registry(w)->property("all").toList();
+        QCOMPARE(all.size(), 12);
+        QStringList expected{u"board"_s};
+        for (const QVariant &v : all) {
+            auto *info = v.value<QObject *>();
+            if (info->property("ready").toBool())
+                expected << info->property("id").toString();
+        }
+        QStringList got = ids(w);
+        got.sort();
+        expected.sort();
+        QCOMPARE(got, expected);
+        QVERIFY(waitFor([&] { return ids(w).size() > 0 && steady(w, {u"tab-board"_s, u"tabMore"_s}) != nullptr; }));
+        if (expected.size() == 1)
+            QVERIFY(!shown(w, u"tabMore"_s));
+        QVERIFY(QMetaObject::invokeMethod(registry(w), "show", Q_ARG(QVariant, u"board"_s)));
+        QVERIFY(waitFor([&] { return shown(w, u"toolbar"_s) != nullptr; }));
     }
 
     void only_ready_tabs_show_and_overview_goes_first()
@@ -667,6 +680,27 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return !page->property("active").toBool(); }));
         w->resize(1280, 820);
         QVERIFY(waitFor([&] { return page->property("active").toBool(); }));
+    }
+
+    // wide, My work, narrowed, Board: back to the project that was left, and never a request for no project
+    void board_after_my_work_in_a_narrowed_window_goes_back_to_the_project()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QObject *e = engineOf(w);
+        QVERIFY(QMetaObject::invokeMethod(e, "selectProject", Q_ARG(QString, u"prj-site"_s))); // the sidebar's call
+        QVERIFY(waitFor([&] { return e->property("state").toString() == u"ready"_s; }));
+        QVERIFY(QMetaObject::invokeMethod(e, "selectProject", Q_ARG(QString, u"__mine__"_s)));
+        QVERIFY(waitFor([&] { return e->property("myWork").toBool() && e->property("state").toString() == u"ready"_s; }));
+        w->resize(390, 844);
+        QQuickItem *board = nullptr;
+        QVERIFY(waitFor([&] { return shown(w, u"phoneTabs"_s) && (board = section(w, u"Board"_s)); }));
+        clickItem(w, board);
+        QVERIFY(waitFor([&] { return !e->property("myWork").toBool(); }));
+        QCOMPARE(e->property("selectedProjectId").toString(), u"prj-site"_s);
+        QTest::qWait(300);
+        for (const QJsonValue &v : reqs())
+            QVERIFY(!v.toObject().value(u"path"_s).toString().contains(u"/api/projects//"_s));
     }
 
     void tab_labels_are_measured_again_on_a_font_change()

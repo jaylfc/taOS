@@ -35,7 +35,7 @@ Item {
         // coming back from Search returns to the project as it was left; Board again goes to the board
         if (t === "board" && !fromSearch) registry.show("board")
         if (t === "mine") engine.selectProject("__mine__")
-        else if (t === "board" && engine.myWork) engine.selectProject(projectPick.lastReal)
+        else if (t === "board" && engine.myWork) engine.selectProject("")   // the project left for My work
     }
     property bool flagsDone: false
     function runFlags() {
@@ -50,10 +50,7 @@ Item {
         }
     }
     Timer { id: flagsTimer; interval: 700; onTriggered: root.runFlags() }
-    // a window that turns narrow builds this layout with a project already chosen: remember it too, or
-    // "Board" after "My work" has nowhere to go back to
-    function noteProject() { if (!engine.myWork && engine.selectedProjectId !== "") projectPick.lastReal = engine.selectedProjectId }
-    Component.onCompleted: { noteProject(); if (engine.state === "ready") flagsTimer.start() }
+    Component.onCompleted: if (engine.state === "ready") flagsTimer.start()
     Connections {
         target: root.engine
         function onStateChanged() { if (root.engine.state === "ready") flagsTimer.start() }
@@ -61,10 +58,8 @@ Item {
     Connections {
         target: root.engine
         function onSelectedProjectIdChanged() {}
-        function onProjectChanged() { root.noteProject() }
         function onCardCreated(id) { root.engine.selectCard(id) }
     }
-    QtObject { id: projectPick; property string lastReal: "" }
 
     ColumnLayout {
         anchors.fill: parent
