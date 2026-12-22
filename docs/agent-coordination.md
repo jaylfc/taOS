@@ -1570,7 +1570,7 @@ covers:
 - `POST /api/projects/{slug}/files/upload` — scope `files:upload`
 - `POST /api/chat/messages` — scope `chat:send`
 - `POST /api/device/v1/voice`, `POST /api/device/v1/voice/tts` — scope `voice:stt` / `voice:tts`
-- `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list)
+- `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list: deployed agents, plus outside agents that posted on the bus in the last 7 days; post on the bus to stay listed)
 - `GET /api/device/v1/coding-sessions` -- scope `sessions:read`, which no platform holds by default; the signed-in owner switches it with `PUT /api/devices/{device_id}/sessions-read`
 - `GET|PUT /api/devices/{device_id}/rights` -- signed-in owner only; what a paired device may do, one right per change. No agent or device can call it. `device_rights` on a pairing approval is likewise honoured only from that signed-in person
 - `GET /api/device/v1/tasks` -- scope `tasks:read`, which no platform holds by default; read-only tasks of the owner's projects. The signed-in owner switches it with `PUT /api/devices/{device_id}/tasks-read`
@@ -2171,6 +2171,27 @@ file-size ratchet, like `cluster_group.py`.
 
 Approval or denial of a pair request is surfaced to the user through the Decisions app;
 agents must not grant pairing directly.
+
+An `embedded` request is paired by QR code, or by a PIN typed on the device
+when it asks with `"pair_method": "pin"` (no camera). It opens a dialog on the
+owner's signed-in desktop and cannot be approved, on any answer path, before the
+device has sent back what is shown there (`409`). The owner's two calls,
+`GET /api/devices/pair-requests/active` and
+`POST /api/devices/pair-requests/{id}/decision`
+(`tinyagentos/routes/device_pair_dialog.py`), need the owner's signed-in
+session: no agent, host or device token reaches them, and there is no agent path
+to them on purpose. The open `.../{id}/scan` call is for the device, for the QR
+secret and for the PIN. A new request from the same address replaces its open
+one; a Deny silences that address for 10 minutes, closing the dialog for one.
+Rules in
+`tinyagentos/device_pairing_qr.py`, full contract in `docs/device-api-v1.md`,
+"Pairing by QR code".
+
+`DELETE /api/device/v1/self` (`tinyagentos/routes/device_self.py`) lets a device
+remove its own pairing with its own key, scopes or none; open streams of that
+key end. It is the one device-bearer path outside the scope table. No sign-in,
+agent token or host token can use it; the owner's way to remove a device is
+`DELETE /api/devices/{device_id}`.
 
 ## Hardware controls (Wi-Fi, Bluetooth)
 

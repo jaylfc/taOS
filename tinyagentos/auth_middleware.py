@@ -462,6 +462,9 @@ _DEVICE_EXEMPT_SCOPED_PATHS = (
 def _is_device_bearer_path(method: str, path: str) -> bool:
     """True only for the exact device-bearer self-service routes. Strict
     method + anchored-regex match; everything else stays session-only."""
+    # A device removing itself needs no scope, so it is not in the scope table.
+    if method == "DELETE" and path == "/api/device/v1/self":
+        return True
     return any(m == method and rx.match(path) for m, rx, _scope in _DEVICE_BEARER_PATHS)
 
 
@@ -1025,6 +1028,11 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     if method == "GET" and path.startswith(_DEVICE_PAIR_BASE + "/"):
         tail = path[len(_DEVICE_PAIR_BASE) + 1:]
+        if tail and "/" not in tail and tail != "active":  # the owner's route
+            return True
+    # The scan step: the device secret and the scan secret are the proof.
+    if method == "POST" and path.startswith(_DEVICE_PAIR_BASE + "/") and path.endswith("/scan"):
+        tail = path[len(_DEVICE_PAIR_BASE) + 1:-len("/scan")]
         if tail and "/" not in tail:
             return True
     # Cluster pairing — announce and claim are unauthenticated.

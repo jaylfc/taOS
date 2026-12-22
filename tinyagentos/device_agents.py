@@ -1,0 +1,187 @@
+"""The agent list a paired device gets.
+
+The public lock screen shows deployed agents only. A paired device also gets
+the owner's agents that joined from outside (registry rows), limited to those
+seen recently: "seen" is the newest message the agent posted on the A2A bus.
+"""
+from __future__ import annotations
+
+import logging
+import time
+
+import httpx
+from fastapi import Request
+
+from tinyagentos.routes.a2a_bus import _bus_url
+from tinyagentos.routes.auth import _demo_value, assemble_lock_agents
+
+logger = logging.getLogger(__name__)
+
+#: Most agents one device answer lists. Deployed agents are never dropped.
+MAX_AGENTS = 64
+_ORIGINS = frozenset({"external-selfjoin", "taos-internal", "taos-native"})
+_SEEN_WINDOW_S = 7 * 86400
+_ONLINE_S = 15 * 60
+_IDLE_S = 24 * 3600
+_BUS_TTL_S = 10.0
+_BUS_LIMIT = 20000
+
+
+def _clock() -> float:
+    return time.time()
+
+
+def _key(text) -> str:
+    return str(text or "").strip().lstrip("@").lower()
+
+
+async def _fetch_bus(since: float) -> list[dict] | None:
+    """Bus messages newer than ``since``; None when the bus cannot be read."""
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(
+                f"{_bus_url()}/a2a/messages",
+                params={"since": since, "limit": _BUS_LIMIT, "fields": "from,ts"},
+            )
+            resp.raise_for_status()
+            return list(resp.json().get("messages") or [])
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        logger.warning("device agents: the A2A bus cannot be read: %s", exc)
+        return None
+
+
+async def _last_seen(app_state) -> dict[str, float]:
+    """{sender: newest message time}, read from the bus at most every TTL.
+
+    Only newer messages are asked for after the first read. A failed read
+    keeps what is already known.
+    """
+    cache = getattr(app_state, "device_agent_seen", None)
+    if cache is None:
+        cache = {"seen": {}, "cursor": 0.0, "read_at": 0.0}
+        app_state.device_agent_seen = cache
+    if time.monotonic() - cache["read_at"] < _BUS_TTL_S:
+        return cache["seen"]
+    cache["read_at"] = time.monotonic()
+    floor = _clock() - _SEEN_WINDOW_S
+    messages = await _fetch_bus(max(cache["cursor"], floor))
+    for message in messages or []:
+        sender, ts = _key(message.get("from")), message.get("ts")
+        if sender and isinstance(ts, (int, float)):
+            cache["seen"][sender] = max(ts, cache["seen"].get(sender, 0.0))
+            cache["cursor"] = max(ts, cache["cursor"])
+    return cache["seen"]
+
+
+async def owned_registry_agents(app_state, owner_id: str | None) -> list[dict]:
+    """The owner's outside agents, one per handle or name, newest row first.
+
+    Each item has ``name`` and ``keys`` (every id, handle and name it has
+    been known by, lower case). Rows without this exact owner never appear.
+    """
+    registry = getattr(app_state, "agent_registry", None)
+    if not owner_id or getattr(registry, "_db", None) is None:
+        return []
+    rows = await registry.list_for_user(owner_id, status="active")
+    merged: list[dict] = []
+    for row in sorted(rows, key=lambda r: (r.get("created_ts") or "", r.get("id") or 0), reverse=True):
+        if (
+            row.get("user_id") != owner_id
+            or row.get("revoked_at")
+            or row.get("origin") not in _ORIGINS
+            or str(row.get("framework") or "").lower() == "script"
+        ):
+            continue
+        names = {_key(row.get("handle")), _key(row.get("display_name"))} - {""}
+        if not names:
+            continue
+        keys = names | {_key(row.get("canonical_id"))}
+        same = next((a for a in merged if a["names"] & names), None)
+        if same is not None:
+            same["names"] |= names
+            same["keys"] |= keys
+            continue
+        name = str(row.get("handle") or "").strip().lstrip("@") or row["display_name"]
+        merged.append({
+            "name": name,
+            "framework": str(row.get("framework") or "").lower(),
+            "canonical_id": row.get("canonical_id"),
+            "names": names,
+            "keys": keys,
+        })
+    return merged
+
+
+def _status(age: float) -> str:
+    # Words the device client already reads: "running" and "idle" show as
+    # idle, "offline" as offline.
+    if age <= _ONLINE_S:
+        return "running"
+    return "idle" if age <= _IDLE_S else "offline"
+
+
+async def _outside_agents(request: Request, owner_id: str | None) -> list[dict]:
+    state = request.app.state
+    # Demo mode shows invented agents; real ones must not join them.
+    if _demo_value("TAOS_LOCK_DEMO_AGENTS", request):
+        return []
+    candidates = await owned_registry_agents(state, owner_id)
+    if not candidates:
+        return []
+
+    taken_names: set[str] = set()
+    taken_ids: set[str] = set()
+    for entry in getattr(state.config, "agents", None) or []:
+        if not isinstance(entry, dict):
+            taken_names.add(_key(entry))
+            continue
+        if entry.get("user_id") and entry["user_id"] != owner_id:
+            continue
+        taken_names |= {_key(entry.get("name")), _key(entry.get("display_name"))}
+        taken_ids.add(_key(entry.get("registry_canonical_id")))
+    taken = (taken_names | taken_ids) - {""}
+
+    seen = await _last_seen(state)
+    now = _clock()
+    found = []
+    for agent in candidates:
+        if agent["keys"] & taken:
+            continue
+        last = max((seen.get(k, 0.0) for k in agent["keys"]), default=0.0)
+        if now - last > _SEEN_WINDOW_S:
+            continue
+        found.append({
+            "name": agent["name"],
+            "framework": agent["framework"],
+            "status": _status(now - last),
+            "outside": True,
+            # A question may name the agent by id, handle or name.
+            "decision_keys": [k for key in agent["keys"] for k in (key, f"@{key}")],
+        })
+    return found
+
+
+async def device_agents(request: Request, owner_id: str | None) -> list[dict]:
+    """Deployed and outside agents of this owner, in the order a device shows.
+
+    Waiting for an answer first, then online, then the rest by name.
+    """
+    extra = await _outside_agents(request, owner_id)
+    agents = [
+        a for a in await assemble_lock_agents(request, owner_id=owner_id, extra=extra)
+        if not a.get("system")
+    ]
+    agents.sort(key=lambda a: (
+        not a.get("attention"),
+        a.get("status") != "running",
+        a["name"].lower(),
+    ))
+    room = MAX_AGENTS - sum(1 for a in agents if not a.get("outside"))
+    kept = []
+    for agent in agents:
+        if agent.get("outside"):
+            if room <= 0:
+                continue
+            room -= 1
+        kept.append(agent)
+    return kept
