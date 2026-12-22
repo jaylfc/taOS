@@ -5,10 +5,21 @@ import QtQuick.Layouts
 import Taos 1.0
 import Taos.Style 1.0
 
-// Shown only when the shared desktop session is missing or was refused.
+// Shown only when the shared desktop session is missing or was refused. Holds nothing of the last person, like the
+// shared form (Taos.Apps SignInForm).
 Item {
     id: root
     property string reason: ""
+    function forget() { user.text = ""; pass.text = "" }
+    function submit() {
+        if (user.text === "" || pass.text === "" || Taos.session.state === Session.SigningIn) return
+        const secret = pass.text
+        pass.text = ""
+        Taos.session.signIn(user.text, secret)
+    }
+    readonly property bool sessionHeld: Taos.session.state === Session.SignedIn
+    onSessionHeldChanged: forget()
+    onVisibleChanged: if (!visible) forget()
     Glass {
         anchors.centerIn: parent
         width: Math.min(360, parent.width - 32)
@@ -37,14 +48,14 @@ Item {
                 id: pass; visible: !Taos.session.unreachable; Layout.fillWidth: true; placeholderText: qsTr("Password"); echoMode: TextInput.Password
                 Accessible.name: qsTr("Password")
                 font.family: Pal.family; palette.text: TaosStyle.text; palette.base: TaosStyle.raised
-                onAccepted: Taos.session.signIn(user.text, text)
+                onAccepted: root.submit()
             }
             GlassButton {
                 text: Taos.session.unreachable ? qsTr("Try again") : (Taos.session.state === Session.SigningIn ? qsTr("Signing in…") : qsTr("Sign in"))
                 prominent: true
                 enabled: Taos.session.state !== Session.SigningIn
                 Layout.alignment: Qt.AlignRight
-                onClicked: Taos.session.unreachable ? Taos.session.start() : Taos.session.signIn(user.text, pass.text)
+                onClicked: Taos.session.unreachable ? Taos.session.start() : root.submit()
             }
         }
     }
