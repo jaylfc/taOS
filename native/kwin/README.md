@@ -19,6 +19,27 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `layout.tsv`, `install.sh`, `check-static.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin`; `check-static.sh` is the check `native/install-desktop.sh` runs before installing |
 | `tests/` | the manifest test, the grants test, the hygiene test |
 
+## Phone session (`--profile mobile`)
+
+`taos-kwin-session --profile mobile` is the phone's session. It starts locked, opens every app maximised with no title
+bar, and keeps the launcher on screen under the apps as the home screen (`taos-launcher daemon --home`). The bar's taOS
+button runs `taos-home`: `taos-window home` puts the open apps away (they keep running), then the launcher goes back to
+its start. A swipe up from the bottom edge opens KWin's overview. Its KDE defaults
+(`profiles/mobile/`) are read through `XDG_CONFIG_DIRS` and never copied into `~/.config`, because Plasma Mobile uses
+the same account. `taos-screen-guard.service` owns screen off. Any end nobody asked for exits with a failure, so the
+unit that runs it can bring the previous shell back.
+
+The session looks every 20 s and ends itself when the panel could stay lit unattended:
+
+- the guard is not running, or has restarted more than three times within an hour;
+- three looks in a row: the guard's health file (`$XDG_RUNTIME_DIR/taos-screen-guard.health`, written by taOSmobile's
+  guard) is missing, stands still, or says anything but `ok`;
+- three looks in a row: KWin does not answer a call to the lock, which its own event loop has to answer.
+
+KWin is then killed if it does not quit by itself, also when a stop was asked for: the login moves the session out of the
+unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute. The
+watcher only ever ends its own KWin: once that is gone it leaves and stops nothing, because a newer session may be running.
+
 ## Display sleep, lock and sleep (`power/`)
 
 `taos-power daemon` is a shell component (see `profiles/desktop/shell.env`), so the session supervisor restarts it
@@ -97,6 +118,8 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     native/kwin/tests/test_repo_hygiene.sh  no compiled binary, backup, home path, address or private name in the tree
     tests/session/test_taos_power.py        (python3 -m pytest) the power service: mapping, re-read, inhibit, never
     native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
+    native/kwin/tests/test_mobile_session.sh the phone session end to end with stub programs: locked start, no guard no session, exit codes
+    tests/test_distro_kwin_bridge_home.py   (python3 -m pytest) the home button: which windows it puts away
     native/kwin/tests/test_session_close.sh verifies taos-kwin-session asks open windows to close before tearing down the session
 
 Not here yet (spec tasks T1 and T5): the headless KWin harness and the session smoke test that needs it.

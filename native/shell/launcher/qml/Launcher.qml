@@ -43,7 +43,8 @@ FocusScope {
     function setSearchText(t) { input.text = t; }   // for the offscreen renders
 
     onOpenChanged: {
-        if (open) { input.forceActiveFocus(); animateTo(1); }
+        // the home screen waits for a tap on the search field: focus there would bring up the on-screen keyboard
+        if (open) { if (!Launcher.home) input.forceActiveFocus(); animateTo(1); }
         else animateTo(0);
     }
     function animateTo(v) {
@@ -150,7 +151,7 @@ FocusScope {
                 font.pixelSize: root.ring ? 15 : root.compact ? 17 : 24
                 font.weight: Font.Normal
                 clip: true
-                focus: true
+                focus: !Launcher.home
                 selectByMouse: true
                 inputMethodHints: Qt.ImhNoPredictiveText
                 Accessible.role: Accessible.EditableText
@@ -230,7 +231,7 @@ FocusScope {
                 target: Launcher
                 function onClearInput() { input.text = ""; }
                 function onSetInputText(t) { input.text = t; input.cursorPosition = input.length; }
-                function onShowWindow() { input.text = ""; }
+                function onShowWindow() { input.text = ""; if (Launcher.home) input.focus = false; }
             }
 
             Rectangle {

@@ -138,15 +138,15 @@ QList<double> scalePresets() { return {1.0, 1.25, 1.5, 1.75, 2.0}; }
 
 int scalePercent(double scale) { return qRound(scale * 100.0); }
 
-double recommendedScale(int pxW, int pxH, double mmW, double mmH) {
-    if (pxW <= 0 || pxH <= 0 || mmW <= 0 || mmH <= 0) return 1.0;
+double recommendedScale(int pxW, int pxH, double mmW, double mmH, double unknown) {
+    if (pxW <= 0 || pxH <= 0 || mmW <= 0 || mmH <= 0) return unknown;
     // The EDID's "aspect ratio only" placeholders and zero-ish sizes.
-    if ((qRound(mmW) == 160 && (qRound(mmH) == 90 || qRound(mmH) == 100)) || (qRound(mmW) == 40 && qRound(mmH) == 30)) return 1.0;
+    if ((qRound(mmW) == 160 && (qRound(mmH) == 90 || qRound(mmH) == 100)) || (qRound(mmW) == 40 && qRound(mmH) == 30)) return unknown;
     const double dpiX = pxW / (mmW / 25.4), dpiY = pxH / (mmH / 25.4);
-    if (dpiX < 40 || dpiX > 500 || dpiY < 40 || dpiY > 500) return 1.0;
+    if (dpiX < 40 || dpiX > 500 || dpiY < 40 || dpiY > 500) return unknown;
     // Physical and pixel aspect ratios must agree, or the size is not trusted.
     const double ar = (double(pxW) / pxH) / (mmW / mmH);
-    if (ar < 0.75 || ar > 1.33) return 1.0;
+    if (ar < 0.75 || ar > 1.33) return unknown;
     const double ideal = dpiX / 125.0;
     double best = 1.0, bestDiff = 1e9;
     for (double p : scalePresets()) {
@@ -157,7 +157,7 @@ double recommendedScale(int pxW, int pxH, double mmW, double mmH) {
 }
 
 double recommendedScale(const DisplayOutput &o, const QSize &res) {
-    return recommendedScale(res.width(), res.height(), o.physicalMm.width(), o.physicalMm.height());
+    return recommendedScale(res.width(), res.height(), o.physicalMm.width(), o.physicalMm.height(), o.scale > 0 ? o.scale : 1.0);
 }
 
 QSizeF edidPhysicalMm(const QByteArray &e) {

@@ -269,6 +269,11 @@ VERB_JS = r"""
 var tok = %(tok)s, verb = %(verb)s, uuid = %(uuid)s, arg = %(arg)s;
 function done(r) { callDBus("org.taos.KWinBridge", "/org/taos/KWinBridge", "org.taos.KWinBridge", "VerbDone", tok, r); }
 var w = null, wl = workspace.windowList();
+if (verb === "home") {
+    for (var h = 0; h < wl.length; h++) if (wl[h].normalWindow && wl[h].minimizable && !wl[h].minimized) wl[h].minimized = true;
+    done("ok");
+    return;
+}
 for (var i = 0; i < wl.length; i++) if (String(wl[i].internalId) === uuid) w = wl[i];
 if (!w) { done("no such window"); return; }
 function show() {
@@ -361,6 +366,7 @@ USAGE = """usage: taos-window <command>   (KWin session: answered by taos-kwin-b
   list [--json]                 every window, minimised ones included
   spaces [--json]               the virtual desktops
   subscribe                     print one line per change
+  home                          minimise every window (the phone's home button)
   close|minimise|restore|toggle-minimise|focus|full|maximise|bring-here|reset-size <id|focused|last>
   fullscreen <id|focused> on|off
   move-to-space <id|focused> <space>     new-space <id|focused>
@@ -412,6 +418,12 @@ def cli(args):
         print("changed", flush=True)
         loop.run()
         return 1
+    if cmd == "home":
+        r = str(b.Verb("home", "", "", timeout=5))
+        if r != "ok":
+            print("taos-window: home: %s" % r, file=sys.stderr)
+            return 1
+        return 0
     if cmd in VERBS:
         if len(args) < 2:
             print("taos-window: %s needs a window id" % cmd, file=sys.stderr)

@@ -4,6 +4,7 @@ f	755	session/taos-kwin-session	bin/taos-kwin-session
 f	755	session/taos-kwin-session-inner	bin/taos-kwin-session-inner
 f	755	session/taos-kwin-seed	bin/taos-kwin-seed
 f	755	session/taos-kwin-display	bin/taos-kwin-display
+f	755	session/taos-home	bin/taos-home
 f	755	session/taos-display-wake	bin/taos-display-wake
 f	644	session/taos-kwin.desktop	taos-kwin.desktop
 f	755	power/taos-power	bin/taos-power
@@ -30,6 +31,9 @@ f	644	profiles/desktop/kscreenlockerrc	share/defaults/kscreenlockerrc
 f	644	profiles/desktop/kxkbrc	share/defaults/kxkbrc
 f	644	profiles/desktop/plasmarc	share/defaults/plasmarc
 f	644	profiles/desktop/shell.env	shell.env
+f	644	profiles/mobile/kwinrc	share/profiles/mobile/kwinrc
+f	644	profiles/mobile/kscreenlockerrc	share/profiles/mobile/kscreenlockerrc
+f	644	profiles/mobile/shell.env	share/profiles/mobile/shell.env
 f	644	decoration/taos/metadata.json	share/kwin/decorations/taos/metadata.json
 f	644	decoration/taos/contents/ui/main.qml	share/kwin/decorations/taos/contents/ui/main.qml
 f	644	lock/org.kde.plasma.desktop/metadata.json	share/plasma/shells/org.kde.plasma.desktop/metadata.json
@@ -50,5 +54,6 @@ l	-	session-bin/swaymsg	../bin/swaymsg-shim
 l	-	session-bin/taos-kwin-bridge	../bin/taos-kwin-bridge
 l	-	session-bin/taos-kwin-session	../bin/taos-kwin-session
 l	-	session-bin/taos-kwin-wallpaper	../bin/taos-kwin-wallpaper
+l	-	session-bin/taos-home	../bin/taos-home
 l	-	session-bin/taos-window	../bin/taos-kwin-bridge
 l	-	session-bin/taos-power	../bin/taos-power

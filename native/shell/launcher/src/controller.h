@@ -35,6 +35,7 @@ class Controller : public QObject {
     Q_PROPERTY(QString currentKind READ currentKind NOTIFY currentChanged)
     Q_PROPERTY(QObject *menu READ menuObject CONSTANT)
     Q_PROPERTY(QString styleOverride READ styleOverride CONSTANT)   // "" = the theme decides; centered anchored ring text phone force one
+    Q_PROPERTY(bool home READ home CONSTANT)                          // the home screen of a phone: always there, under the apps
     Q_PROPERTY(bool menuMode READ menuMode CONSTANT)                  // the app menu is wired in (the daemon); tests of search alone leave it off
     Q_PROPERTY(bool menuVisible READ menuVisible NOTIFY queryChanged)   // open, nothing typed: the menu is what shows
     Q_PROPERTY(bool actionsMode READ actionsMode NOTIFY queryChanged)   // the query starts with ">": the system action menu
@@ -62,6 +63,9 @@ public:
     QObject *menuObject() { return m_menuCtl.get(); }
     QString styleOverride() const { return m_styleOverride; }
     void setStyleOverride(const QString &s) { m_styleOverride = s; }
+    // Home mode: the launcher is never closed. What would close it (a launch, Escape, hide) puts it back to its start.
+    bool home() const { return m_home; }
+    void setHome(bool on) { m_home = on; }
     MenuController *menuController() { return m_menuCtl.get(); }
     bool menuMode() const { return m_menuCtl != nullptr; }
     bool menuVisible() const { return m_menuCtl && m_open && (m_query.isEmpty() || m_query.startsWith(QLatin1Char('>'))); }
@@ -124,7 +128,7 @@ private:
     std::shared_ptr<taos::search::Frecency> m_frec;
     RowModel m_model;
     QString m_query;
-    bool m_open = false, m_actionsOpen = false, m_searching = false, m_launching = false, m_userMoved = false, m_visible = false;
+    bool m_open = false, m_actionsOpen = false, m_searching = false, m_launching = false, m_userMoved = false, m_visible = false, m_home = false;
     int m_cur = -1, m_actionIdx = 0, m_gen = 0;
     QString m_confirmId;      // result id waiting for a second Enter
     QString m_notice;
