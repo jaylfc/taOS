@@ -36,7 +36,10 @@ def wants_interactive(headers) -> bool:  # noqa: ANN001 - any header mapping
 
 
 def is_strata(route: Route) -> bool:
-    return route.metadata.get("engine") == STRATA_ENGINE and route.backend_type not in _HOSTED_TYPES
+    # No address means forward.py sends the request to the provider's hosted
+    # default base, whatever the entry is marked as.
+    return (route.metadata.get("engine") == STRATA_ENGINE and bool(route.api_base)
+            and route.backend_type not in _HOSTED_TYPES)
 
 
 def upstream_headers(route: Route, api_key: str | None, principal: str, interactive: bool) -> dict[str, str]:

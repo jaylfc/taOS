@@ -3587,15 +3587,20 @@ backends:
   engine: strata
 ```
 
-Save it with `PUT /api/config` (session only; applies to the next request, no
-restart) or edit `config.yaml` and restart the controller. The mark is about one
-endpoint: changing the URL with `PATCH /api/providers/{name}` removes it, and so
-does editing the provider in the Providers app (which deletes and re-adds the
-entry), even with the URL unchanged. Add the line again after either. A hosted
-provider
-type (`openai`, `anthropic`, `openrouter`, `kilocode`, `deepseek`, `nous`)
-never gets the headers, marked or not. `openai-compatible` can be either, so
-mark it only when it really is your Strata.
+Save it with `PUT /api/config` (an administrator's session or the host's local
+token; applies to the next request, no restart). To edit `config.yaml` by hand
+instead, stop the controller, edit, then start it: a running controller can
+overwrite the file. A hosted provider type (`openai`, `anthropic`, `openrouter`,
+`kilocode`, `deepseek`, `nous`) never gets the headers, marked or not, and
+neither does an entry with an empty `url` (requests for it go to the provider's
+hosted default). `openai-compatible` can be either, so mark it only when it
+really is your Strata.
+
+The mark is about one endpoint. Changing the address with
+`PATCH /api/providers/{name}` removes it; `PUT /api/config` saves exactly what
+you send, so take the line out yourself if you move the address there. Editing
+the provider in the Providers app removes it too (the app deletes and re-adds
+the entry), even with the address unchanged. Add the line again afterwards.
 
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and

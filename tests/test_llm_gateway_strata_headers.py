@@ -246,3 +246,38 @@ async def test_repointing_a_provider_drops_the_marker(client, new_url, kept):
         assert (NAME in _sent(upstream)) is kept
     finally:
         path.write_text(before)
+
+
+# A marked entry with no address falls back to the hosted default base, so it
+# is not Strata: nothing about the caller may go there.
+HOSTED_DEFAULT = "https://api.openai.com/v1"
+NO_ADDRESS = pytest.mark.parametrize("kind,model", [("openai-compatible", "coder"), ("llama-cpp", "default")])
+
+
+def _no_address(kind: str) -> dict:
+    return {**STRATA, "type": kind, "url": ""}
+
+
+@_ASYNC
+@respx.mock
+@BOTH_PATHS
+@NO_ADDRESS
+async def test_a_marked_backend_without_an_address_sends_nothing(client, stream, kind, model):
+    _use(client, _no_address(kind))
+    upstream = _ok(f"{HOSTED_DEFAULT}/chat/completions", stream)
+    await _ask(client, stream, {"X-Strata-Priority": "interactive"}, model=model)
+    assert PRIORITY not in _sent(upstream)
+    assert NAME not in _sent(upstream)
+
+
+@_ASYNC
+@respx.mock
+async def test_embeddings_without_an_address_send_nothing(client):
+    _use(client, _no_address("openai-compatible"))
+    upstream = respx.post(f"{HOSTED_DEFAULT}/embeddings").mock(return_value=httpx.Response(
+        200, json={"object": "list", "data": [{"object": "embedding", "index": 0, "embedding": [0.1]}]}))
+    resp = await client.post(BASE + "/embeddings", json={"model": "coder", "input": "hi"},
+                             headers={"X-Strata-Priority": "interactive"})
+    assert resp.status_code == 200, resp.text
+    assert PRIORITY not in _sent(upstream)
+    assert NAME not in _sent(upstream)
