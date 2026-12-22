@@ -94,6 +94,7 @@ import { ChannelSidebar } from "../chat/ChannelSidebar";
 import { ConnectWizard } from "../chat/ConnectWizard";
 import { A2aBusMessageView, useBusChannels } from "../chat/A2aBusPanel";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
+import { useOsEvents } from "@/hooks/use-os-events";
 import { useDecisionEventsStore } from "@/stores/decision-events-store";
 import { MobileMessagesToolbar } from "./MobileMessages";
 import { CompareView } from "../chat/CompareView";
@@ -1446,7 +1447,17 @@ export function MessagesApp({
       if (res.ok) {
         const data = await res.json();
         const list: Message[] = data.messages ?? [];
-        setMessages(list);
+        setMessages((prev) => {
+          // Merge new messages with existing, deduplicating by ID
+          const prevMap = new Map(prev.map((m) => [m.id, m]));
+          for (const msg of list) {
+            prevMap.set(msg.id, msg);
+          }
+          // Sort by created_at ascending (oldest first)
+          return Array.from(prevMap.values()).sort(
+            (a, b) => toMs(a.created_at) - toMs(b.created_at)
+          );
+        });
         setFetchedChannel(channelId);
         autoScrollRef.current = true;
         const pending = pendingNewCountRef.current;
@@ -1522,11 +1533,20 @@ export function MessagesApp({
     const ws = new WebSocket(`${proto}//${window.location.host}/ws/chat`);
 
     ws.onopen = () => {
+      const wasReconnecting = wsConnectedRef.current === false && wsReconnectingRef.current;
+      wsReconnectingRef.current = false;
+      wsConnectedRef.current = true;
+
       setWsStatus("connected");
       reconnectDelayRef.current = 1000;
       // rejoin current channel
       if (prevChannelRef.current) {
         ws.send(JSON.stringify({ type: "join", channel_id: prevChannelRef.current }));
+      }
+      // On reconnect (not initial connect), refetch messages for the open channel
+      // to fill any gap without duplicates (message IDs are deduped in the handler)
+      if (wasReconnecting && prevChannelRef.current) {
+        void fetchMessages(prevChannelRef.current);
       }
     };
 
@@ -1722,6 +1742,8 @@ export function MessagesApp({
     };
 
     ws.onclose = () => {
+      wsConnectedRef.current = false;
+      wsReconnectingRef.current = true;
       setWsStatus("disconnected");
       wsRef.current = null;
       if (reconnectAttemptsRef.current >= 20) return;
@@ -1743,6 +1765,34 @@ export function MessagesApp({
 
     wsRef.current = ws;
   }, []);
+
+  // Track WS connection state for reconnect message refetch
+  const wsConnectedRef = useRef(false);
+  const wsReconnectingRef = useRef(false);
+
+  // Listen for OS events to keep channel list and agent list live
+  useOsEvents(["chat.channels.changed", "agents.status.changed", "events.lagged"], (ev) => {
+    if (ev.kind === "chat.channels.changed") {
+      // Refetch channels, archived channels, and agent list
+      void fetchChannels();
+      void fetchArchivedChannels();
+      void fetchAgentLists();
+
+      // Note: The SSE frame carries only kind, id, and ts -- never the payload.
+      // We cannot know the specific action or channel_id from the event alone.
+      // The refetch will bring the updated state. If the open chat was deleted
+      // or archived, the channel will no longer appear in the list, and the
+      // default-selection effect will clear the selection.
+    } else if (ev.kind === "agents.status.changed") {
+      // Refetch agent list on agent status changes
+      void fetchAgentLists();
+    } else if (ev.kind === "events.lagged") {
+      // Server reports we missed events; full refetch
+      void fetchChannels();
+      void fetchArchivedChannels();
+      void fetchAgentLists();
+    }
+  });
 
   /* ---- emoji popover: escape and outside click ---- */
   useEffect(() => {
