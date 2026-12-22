@@ -202,6 +202,57 @@ private Q_SLOTS:
         click(d, "pairTitle");
         QCOMPARE(d.keyboard, 1);
     }
+    void aPinRequestShowsThePinInPlaceOfTheCode()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        d.server.current.insert("qr_text", QJsonValue::Null);
+        d.server.current.insert("pin", "305917");
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(!d.c->hasQr());
+        QCOMPARE(d.c->pin(), "305 917");
+        QTRY_VERIFY(item(d, "pairPin")->isVisible());
+        QVERIFY(!item(d, "pairQr")->isVisible());
+        QVERIFY(!item(d, "pairCode")->isVisible()); // one six-digit number, not two
+        QCOMPARE(a11y(d, "pairPin")->text(QAccessible::Name), "PIN 3 0 5 9 1 7");
+        QCOMPARE(item(d, "pairInstruction")->property("text").toString(), "Type this PIN on Kitchen Slate");
+        QVERIFY(!item(d, "pairApprove")->isEnabled());
+        const QString shots = qEnvironmentVariable("TAOS_PAIR_SHOTS");
+        QTest::qWait(150);
+        if (!shots.isEmpty())
+            d.host->view()->grabWindow().save(shots + "/pin-waiting.png");
+        d.server.current.insert("state", "scanned");
+        d.server.event("scanned", "r1");
+        QTRY_VERIFY(d.c->scanned());
+        QVERIFY(d.c->pin().isEmpty());
+        QCOMPARE(item(d, "pairNoCode")->property("text").toString(), "PIN entered. Allow Kitchen Slate?");
+        QVERIFY(item(d, "pairApprove")->isEnabled());
+        QTest::qWait(150);
+        if (!shots.isEmpty())
+            d.host->view()->grabWindow().save(shots + "/pin-entered.png");
+        d.c->approve();
+        QTRY_COMPARE(d.server.decisions.size(), 1);
+        QCOMPARE(d.server.decisions.first().value("approve").toBool(), true);
+    }
+    void onlySixDigitsAreShownAsAPinAndALockedRequestShowsWhy()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        d.server.current.insert("qr_text", QJsonValue::Null);
+        d.server.current.insert("pin", "<b>1234");
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(d.c->pin().isEmpty());
+        d.server.current.insert("pin", "305917");
+        d.server.event("new", "r1");
+        QTRY_COMPARE(d.c->pin(), "305 917");
+        d.server.current.insert("pin", QJsonValue::Null);
+        d.server.current.insert("qr_unavailable_reason", "Too many wrong codes were tried.");
+        d.server.event("new", "r1"); // a lock sends none: the poll (tested on its own) brings it
+        QTRY_VERIFY(d.c->pin().isEmpty());
+        QCOMPARE(d.c->unavailableReason(), "Too many wrong codes were tried.");
+    }
     void approveIsInactiveUntilTheScan()
     {
         Desk d;

@@ -33,6 +33,8 @@ class PairingController : public QObject
     Q_PROPERTY(QString verifyCode READ verifyCode NOTIFY changed)
     Q_PROPERTY(bool scanned READ scanned NOTIFY changed)
     Q_PROPERTY(bool hasQr READ hasQr NOTIFY changed)
+    Q_PROPERTY(bool pinRequest READ pinRequest NOTIFY changed)
+    Q_PROPERTY(QString pin READ pin NOTIFY changed)
     Q_PROPERTY(QString unavailableReason READ unavailableReason NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(QString endedTitle READ endedTitle NOTIFY changed)
@@ -72,6 +74,9 @@ public:
     QString verifyCode() const { return m_req.code; }
     bool scanned() const { return m_req.scanned; }
     bool hasQr() const { return m_qr.ok; }
+    /// A device without a camera: the person types a PIN on it instead. `pin` is empty once it has been typed.
+    bool pinRequest() const { return m_req.pinRequest; }
+    QString pin() const { return m_req.pin; }
     QString unavailableReason() const { return m_req.reason; }
     QString message() const { return !m_message.isEmpty() ? m_message : m_offline; }
     QString endedTitle() const { return m_endedTitle; }
@@ -98,9 +103,9 @@ Q_SIGNALS:
 private:
     struct Request
     {
-        QString id, name, address, code, reason;
+        QString id, name, address, code, reason, pin;
         qint64 expiresMs = 0;
-        bool scanned = false, sessions = false, tasks = false;
+        bool pinRequest = false, scanned = false, sessions = false, tasks = false;
     };
 
     QNetworkRequest request(const Taos::Shell::Credentials &c, const QString &path, int timeoutMs) const;

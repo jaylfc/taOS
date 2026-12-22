@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 
 using namespace Qt::StringLiterals;
 using Taos::Shell::Credentials;
@@ -255,9 +256,19 @@ void PairingController::show(const QJsonObject &o)
         const qint64 left = m_req.expiresMs - QDateTime::currentMSecsSinceEpoch();
         m_expiry.start(int(qBound(qint64(500), left + 500, qint64(3600 * 1000))));
     }
+    // Shown to be typed by a person, so only ever six digits.
+    static const QRegularExpression sixDigits(u"^[0-9]{6}$"_s);
+    QString pin = o.value(u"pin"_s).toString();
+    if (!sixDigits.match(pin).hasMatch())
+        pin.clear();
+    m_req.pinRequest = m_req.pinRequest || !pin.isEmpty();
+    m_req.pin = m_req.scanned || pin.isEmpty() ? QString() : pin.left(3) + u' ' + pin.mid(3);
     if (m_req.scanned) {
         if (!wasScanned)
             m_message.clear(); // what was said about the wait no longer applies
+        dropQr();
+    } else if (!m_req.pin.isEmpty()) {
+        m_req.reason.clear();
         dropQr();
     } else {
         takeQr(o.value(u"qr_text"_s));
@@ -429,6 +440,7 @@ void PairingController::clear()
     m_expiry.stop();
     m_dismiss.stop();
     m_view = Hidden;
+    m_req.pin.fill(u'0');
     m_req = Request();
     m_message.clear();
     m_endedTitle.clear();

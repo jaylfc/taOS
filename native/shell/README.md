@@ -430,6 +430,9 @@ scan. **Deny** (or Esc) refuses the request.
   sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
   (`sessions:read`, `tasks:read`), and no field when none is on. Like Approve they can be read but not switched
   through the accessibility tree.
+- A device without a camera gets a PIN instead: the dialog shows it large in place of the code ("Type this PIN on
+  <name>"), then "PIN entered. Allow <name>?". Approve, Deny, lock and timeout work the same. Screen readers
+  read the PIN out; the second six-digit code is not shown beside it.
 - Nothing to set up: the bar uses the desktop's sign-in. It listens to the controller's event stream
   (`/api/events/stream`) and asks `GET /api/devices/pair-requests/active` when told of a request, at session start and
   after a reconnect. It answers with `POST /api/devices/pair-requests/{id}/decision`.

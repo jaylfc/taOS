@@ -10,6 +10,8 @@ Rectangle {
     required property var pairing
     readonly property bool ended: !!pairing && pairing.view === 2
     readonly property bool scanned: pairing.scanned
+    readonly property bool pinRequest: pairing.pinRequest
+    readonly property bool showPin: pairing.pin.length > 0
     readonly property int pad: 24
     readonly property int qrSide: 288
 
@@ -26,7 +28,8 @@ Rectangle {
     Keys.onEscapePressed: ended ? pairing.dismiss() : pairing.deny()
 
     function say(text) { if (text.length > 0) card.Accessible.announce(text) }
-    onScannedChanged: if (scanned) say(qsTr("Scanned. Approve is now available."))
+    onScannedChanged: if (scanned) say(pinRequest ? qsTr("PIN entered. Approve is now available.")
+                                                 : qsTr("Scanned. Approve is now available."))
     onEndedChanged: if (ended) { say(pairing.endedText); Qt.callLater(doneButton.forceActiveFocus) }
     Connections {
         target: card.pairing
@@ -103,7 +106,7 @@ Rectangle {
                 Item {
                     width: card.qrSide
                     // Nothing to scan any more: the room goes to what the device may do.
-                    height: card.scanned ? 176 : card.qrSide
+                    height: card.scanned || card.showPin ? 176 : card.qrSide
 
                     // The code, on its own light ground in every theme.
                     Rectangle {
@@ -149,11 +152,28 @@ Rectangle {
                                 }
                             }
                             Value {
+                                objectName: "pairPin"
+                                visible: card.showPin
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: card.pairing.pin
+                                font.pixelSize: 48
+                                font.weight: Font.DemiBold
+                                font.features: { "tnum": 1 }
+                                wrapMode: Text.NoWrap
+                                // Read out, so that a person who cannot see it can type it.
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: qsTr("PIN %1").arg(text.replace(/ /g, "").split("").join(" "))
+                            }
+                            Value {
+                                visible: !card.showPin
                                 objectName: "pairNoCode"
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.WordWrap
-                                text: card.scanned ? qsTr("Scanned") : card.pairing.unavailableReason
+                                text: !card.scanned ? card.pairing.unavailableReason
+                                    : card.pinRequest ? qsTr("PIN entered. Allow %1?").arg(card.pairing.deviceName)
+                                    : qsTr("Scanned")
                                 font.pixelSize: card.scanned ? 18 : 14
                                 font.weight: card.scanned ? Font.DemiBold : Font.Normal
                                 Accessible.role: Accessible.StaticText
@@ -167,8 +187,12 @@ Rectangle {
                     width: card.qrSide
                     horizontalAlignment: Text.AlignHCenter
                     font.pixelSize: 13
-                    text: card.scanned ? qsTr("Check the code, then click Approve.")
+                    wrapMode: Text.WordWrap
+                    text: card.pinRequest && card.scanned ? qsTr("If you typed it, click Approve.")
+                        : card.showPin ? qsTr("Type this PIN on %1").arg(card.pairing.deviceName)
+                        : card.scanned ? qsTr("Check the code, then click Approve.")
                         : card.pairing.hasQr ? qsTr("Scan with the device, then click Approve.")
+                        : card.pinRequest ? qsTr("Approve needs the PIN first.")
                         : qsTr("Approve needs a scan first.")
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
@@ -221,7 +245,9 @@ Rectangle {
                         }
                     }
                 }
+                // Not beside a PIN: two six-digit numbers would invite typing the wrong one.
                 Column {
+                    visible: !card.pinRequest
                     width: parent.width
                     spacing: 4
                     Label { text: qsTr("Code") }
@@ -294,8 +320,8 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 Label {
                     objectName: "pairState"
-                    visible: card.pairing.hasQr
-                    text: qsTr("Waiting for the scan")
+                    visible: card.pairing.hasQr || card.showPin
+                    text: card.showPin ? qsTr("Waiting for the PIN") : qsTr("Waiting for the scan")
                     font.pixelSize: 13
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
@@ -326,6 +352,7 @@ Rectangle {
                     assistivePress: false
                     enabled: card.scanned && !card.pairing.busy
                     hint: card.scanned ? qsTr("Pair this device. Use the keyboard or the pointer.")
+                                       : card.pinRequest ? qsTr("Available after the PIN has been typed on the device.")
                                        : qsTr("Available after the device has scanned the code.")
                     onActivated: card.pairing.approve()
                 }
