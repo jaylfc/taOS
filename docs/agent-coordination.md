@@ -1557,7 +1557,7 @@ covers:
 - `POST /api/projects/{slug}/files/upload` — scope `files:upload`
 - `POST /api/chat/messages` — scope `chat:send`
 - `POST /api/device/v1/voice`, `POST /api/device/v1/voice/tts` — scope `voice:stt` / `voice:tts`
-- `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list)
+- `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list: deployed agents, plus outside agents that posted on the bus in the last 7 days; post on the bus to stay listed)
 - `GET /api/device/v1/events` -- scope `agents:read` (SSE of owner-filtered agent changes; `Last-Event-ID` resume, closes on revoke or scope loss; see docs/routes.d/16-device-v1.md)
 
 ## Platform search (`GET /api/search`)

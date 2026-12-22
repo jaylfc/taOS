@@ -279,6 +279,30 @@ The `server_cert_fingerprint` field in the POST response is a server-side
 cross-check only; the authoritative value is always the one the device computes
 from its own handshake.
 
+## The agent list: `GET /api/device/v1/state` and `/events`
+
+The list holds the device owner's deployed agents (all of them) and the agents
+that joined from outside: registry records that are active, owned by exactly
+this user, of origin `external-selfjoin`, `taos-internal` or `taos-native`, and
+not of framework `script`. An outside agent is listed only if it posted on the
+A2A bus in the last 7 days. An agent that is also deployed appears once; two
+records with the same handle or name appear as the newest one. In demo mode no
+outside agent is listed. The public lock screen does not list outside agents.
+
+`status` of an outside agent comes from its newest bus message: `running` up to
+15 minutes ago, `idle` up to 24 hours, `offline` after that. A deployed agent's
+status is its container's, as before. An agent that only reads the bus counts
+as not seen.
+
+Order: agents with a waiting question, then `running`, then the rest by name.
+At most 64 agents are listed. Above that, outside agents at the end of that
+order are left out; deployed agents never are. The avatar route answers for the
+outside agents' names too, for their owner only.
+
+The bus is read at most every 10 seconds. While it cannot be read the last
+known times are used; after a controller restart with the bus down, no outside
+agent is listed until it answers.
+
 ## Errors
 
 | HTTP status | Detail | Meaning |

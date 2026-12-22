@@ -9561,7 +9561,9 @@ def _demo_refresh_in_ms(next_change_candidates: list[int]) -> int | None:
     return max(1000, min(15000, min(next_change_candidates) + 150))
 
 
-async def assemble_lock_agents(request: Request, owner_id: str | None = None) -> list[dict]:
+async def assemble_lock_agents(
+    request: Request, owner_id: str | None = None, extra: list[dict] | None = None
+) -> list[dict]:
     """Shared async assembler for lock-screen agent islands.
 
     Returns the base agent list (configured + demo + device-live, with pending
@@ -9640,6 +9642,9 @@ async def assemble_lock_agents(request: Request, owner_id: str | None = None) ->
         for entry in _device_live():
             agents.append(_device_island(entry))
 
+    # Already owner-filtered agents the caller lists too (the paired device).
+    agents.extend(extra or [])
+
     pending: list[dict] = []
     try:
         store = request.app.state.decision_store
@@ -9666,7 +9671,8 @@ async def assemble_lock_agents(request: Request, owner_id: str | None = None) ->
             by_agent[agent_key] = d
 
     def _attach(agent: dict) -> None:
-        d = by_agent.get(agent["name"].strip().lower())
+        keys = agent.pop("decision_keys", None) or [agent["name"].strip().lower()]
+        d = next((by_agent[k] for k in keys if k in by_agent), None)
         if not d:
             return
         options = d.get("options") or []
