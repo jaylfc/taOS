@@ -91,7 +91,7 @@ async def test_publishes_when_default_route_is_absent(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_card_with_two_addresses_announces_each_on_its_own(monkeypatch, tmp_path):
+async def test_multi_homed_host_advertises_every_non_loopback_ipv4(monkeypatch, tmp_path):
     monkeypatch.setattr(mp.socket, "socket", _SuccessfulSocket)
 
     fake_ifaddr = _make_fake_ifaddr([
