@@ -19,3 +19,12 @@
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
 - **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
 - Other bundled apps (Library, Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.
+
+## Pairing a small device
+
+On the native desktop, when a small device asks to pair, a "Pair a new device" window appears by itself with a QR code.
+Scan it with the device, then click Approve (Deny refuses; Esc closes for a minute). Only a person approves: agents
+cannot press Approve. The web shows the same request: answering there takes
+the window off the desktop, with nothing left to do. A device without a camera shows a PIN there instead of the code.
+"Start again on the device" means the request cannot be answered any more (for example too many wrong tries).
+

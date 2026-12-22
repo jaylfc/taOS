@@ -54,6 +54,8 @@ class Theme : public QObject {
     Q_PROPERTY(QColor shadow READ shadow NOTIFY changed)
     Q_PROPERTY(QColor glassHighlight READ glassHighlight NOTIFY changed)
     Q_PROPERTY(QColor scrim READ scrim NOTIFY changed)
+    // The ground under a QR code: white in every theme, because a camera has to read it.
+    Q_PROPERTY(QColor codePaper READ codePaper CONSTANT)
     Q_PROPERTY(qreal blurRadius READ blurRadius CONSTANT)
     Q_PROPERTY(bool reduceMotion READ reduceMotion NOTIFY changed)
     Q_PROPERTY(QString windowButtons READ windowButtons NOTIFY changed)
@@ -155,6 +157,7 @@ public:
     QColor shadow() const { return QColor(0, 0, 0); }
     QColor glassHighlight() const;
     QColor scrim() const;
+    QColor codePaper() const { return QColor(Qt::white); }
     qreal blurRadius() const { return 64; }
     bool reduceMotion() const { return m_reduce; }
     // Which side the window buttons are on: the person's choice if they made one, else the theme's. "left" or "right".

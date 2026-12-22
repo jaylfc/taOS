@@ -419,6 +419,45 @@ prefix sets `LD_LIBRARY_PATH` and friends. `TAOS_SHELL_BIN_DIR` says where the
 component binaries are (default: next to the script, then `PATH`);
 `TAOS_SHELL_ARGS_TAOS_BAR="--height 48"` passes arguments to a component.
 
+## Pairing a small device (`shell/pairing`)
+
+When a small device asks to pair with your controller, `taos-bar` shows "Pair a new device" on the main screen: the
+name the device gave, its type and address, and a large QR code. Scan the code with the device, then click
+**Approve**. Approve stays inactive until the controller has seen the scan. **Deny** refuses the request; Esc closes the window, and the controller may show the request again
+after a minute. A newer request takes the place of the one shown.
+
+- After the scan two switches appear above Approve under "What this device may do", both off: "See your coding
+  sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
+  (`sessions:read`, `tasks:read`), and no field when none is on. Like Approve they can be read but not switched
+  through the accessibility tree.
+- A device without a camera gets a PIN instead: the dialog shows it large in place of the code ("Type this PIN on
+  <name>"), then "PIN entered. Allow <name>?". Approve, Deny, lock and timeout work the same. Screen readers
+  read the PIN out; it is the only number on screen.
+- Answered somewhere else (the web, another desktop) it goes away by itself, with no message; only the place
+  where the person pressed shows a result. Too many wrong tries, or a state this desktop does not know, show
+  "Start again on the device." with one button, Done.
+- After the window has gone, however it went, the bar keeps asking every ten seconds, so the next request
+  appears even if its event is lost.
+- Signed out, unlinked or refused: the window goes. The phone profile has no such window
+  (`TAOS_DEVICE_PAIRING=off`).
+- Nothing to set up: the bar uses the desktop's sign-in. It listens to the controller's event stream
+  (`/api/events/stream`) and asks `GET /api/devices/pair-requests/active` when told of a request, at session start and
+  after a reconnect. It answers with `POST /api/devices/pair-requests/{id}/decision`.
+- Nothing is shown, fetched or sent while the desktop is locked (`org.freedesktop.ScreenSaver` on the session bus);
+  it asks again after unlock.
+- The dialog appears without the keyboard, so what you are typing stays in your window. Click it, or press
+  **Super+Alt+P**, to use the keyboard: Tab moves between the switches, Deny and Approve, Return or Space presses,
+  Esc closes. Deny has the focus first.
+- Screen readers and agents can read every line and the state of both buttons. Approve has no press action in the
+  accessibility tree and there is no command or IPC verb for it: approving is a person's own act. The text inside the
+  QR code is not readable from the tree, the log or the clipboard.
+- A desktop that reaches its controller over a connection it may not show the code on gets a sentence saying where to
+  open taOS instead.
+- Install into a running desktop: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
+  `sudo native/kwin/install-pairing-dialog.sh back`.
+- Test: `ctest -R test_pairing` (with `zbar-tools` installed it also decodes the drawn code at scales 1, 1.25, 1.5
+  and 2 in dark and light), and `pairing/tests/test_pairing_kwin.py` runs the built bar in a real KWin.
+
 ## Sound menu and volume keys
 
 The volume icon opens a panel under it (same window kind, look and keys as the

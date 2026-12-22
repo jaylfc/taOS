@@ -8,8 +8,9 @@ add_library(taosnotifyd_core STATIC
     src/buffer.cpp src/buffer.h
     src/forwarder.cpp src/forwarder.h
     src/lockgate.cpp src/lockgate.h
+    ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h
     src/service.cpp src/service.h)
-target_include_directories(taosnotifyd_core PUBLIC src)
+target_include_directories(taosnotifyd_core PUBLIC src ../common/session)
 target_link_libraries(taosnotifyd_core PUBLIC Qt6::Core Qt6::Network Qt6::DBus)
 target_compile_definitions(taosnotifyd_core PUBLIC TAOS_NOTIFYD_VERSION="${PROJECT_VERSION}")
 

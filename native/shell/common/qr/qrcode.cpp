@@ -4,7 +4,7 @@
 #include <QObject>
 #include <vector>
 
-namespace Taos::Survival {
+namespace Taos::Qr {
 
 namespace {
 
@@ -360,4 +360,4 @@ QStringList qrRows(const QrResult &r)
     return rows;
 }
 
-} // namespace Taos::Survival
+} // namespace Taos::Qr
