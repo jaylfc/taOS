@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import httpx
 
+from tinyagentos.session_collector.pinning import MISMATCH
 from tinyagentos.session_collector.tuiui import Instance
 
 logger = logging.getLogger(__name__)
@@ -19,16 +20,19 @@ _REVOKED_TRIES = 10  # a revoked credential is retried this many times less ofte
 
 class Collector:
     """``http`` carries the credential; ``address``, when given, says where
-    the controller is now."""
+    the controller is now, and ``accepts`` whether a changed address is it."""
 
     def __init__(self, http: httpx.AsyncClient, *, tuiui: str = "tuiui",
                  instances: list[str | None] | None = None, home: str | None = None,
                  heartbeat: float = 20.0, min_gap: float = 1.0, retry_after: float = 30.0,
                  restart_after: float = 1.0, silence: float = 60.0,
-                 address: Callable[[], str] | None = None):
+                 address: Callable[[], str | None] | None = None,
+                 accepts: Callable[[str], Awaitable[bool]] | None = None):
         self.http = http
         self.address = address
+        self.accepts = accepts
         self._url: str | None = None
+        self._declined: str | None = None
         self.heartbeat = heartbeat
         self.min_gap = min_gap
         self.retry_after = retry_after
@@ -75,21 +79,44 @@ class Collector:
             "gone": [dict(zip(("instance", "run", "id"), k)) for k in self._sent if k not in now],
         }, now
 
+    async def _move_to(self, url: str) -> None:
+        """Take a changed address, unless it is shown not to be our controller."""
+        if url == self._url:
+            self._declined = None
+            return
+        if self._url is not None and self.accepts is not None and not await self.accepts(url):
+            if url != self._declined:
+                self._declined = url
+                logger.warning("the new address does not show the pinned certificate or is "
+                               "not reached; still using the last one")
+            return
+        self._url = self.http.base_url = url
+        self._declined = None
+        self._sent = None  # a controller new to us has no list to add to
+
     async def _send_once(self) -> tuple[float, bool]:
         """Send if there is anything to say. Returns the longest wait until the
         next look, and whether a change may cut it short."""
-        if self.address is not None and (url := self.address()) != self._url:
-            self._url = self.http.base_url = url
-            self._sent = None  # a controller new to us has no list to add to
+        if self.address is not None:
+            url = self.address()
+            if url is None:
+                return self.retry_after, False
+            await self._move_to(url)
         built = self._message()
         if built is None:
             return self.min_gap, True
         body, now = built
         try:
-            response = await self.http.post(SYNC_PATH, json=body)
+            response = await self.http.post(SYNC_PATH, json=body, follow_redirects=False)
         except httpx.HTTPError as exc:
             self._sent = None
-            logger.warning("controller not reached (%s)", type(exc).__name__)
+            if MISMATCH in str(exc):
+                logger.warning("%s; nothing was sent", MISMATCH)
+            elif "CERTIFICATE_VERIFY_FAILED" in str(exc):
+                logger.warning("the controller's certificate is not trusted and no fingerprint "
+                               "is pinned in the credential file; nothing was sent")
+            else:
+                logger.warning("controller not reached (%s)", type(exc).__name__)
             return self.retry_after, False
         status = response.status_code
         if status == 200:

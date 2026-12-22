@@ -42,6 +42,8 @@ async def rig(app, client, fake_tuiui):
         requests = seen_requests
         store = app.state.coding_live_store
         collector_id = made["collector_id"]
+        created = made
+        controller = app
         user_id = uid
         task = None
 
@@ -162,8 +164,8 @@ async def test_after_a_refusal_the_next_message_is_full(rig):
 
 
 def test_credential_file_and_plain_http_are_checked(tmp_path):
-    from tinyagentos.session_collector.__main__ import read_credential
     from tinyagentos.session_collector.address import check_url
+    from tinyagentos.session_collector.credential import read_credential
 
     path = tmp_path / "credential"
     path.write_text("taoscol_abc\n")
@@ -171,13 +173,12 @@ def test_credential_file_and_plain_http_are_checked(tmp_path):
     with pytest.raises(SystemExit):
         read_credential(path)
     os.chmod(path, 0o600)
-    assert read_credential(path) == "taoscol_abc"
+    assert read_credential(path) == ("taoscol_abc", None, None)
     assert check_url("https://taos.example", False) == "https://taos.example"
-    assert check_url("http://localhost:6969/", False) == "http://localhost:6969"
+    assert check_url("http://localhost:6969/", True) == "http://localhost:6969"
     for bad in ("http://taos.example:6969", "ftp://x", "taos.example"):
         with pytest.raises(SystemExit):
-            check_url(bad, False)
-    assert check_url("http://taos.example:6969", True) == "http://taos.example:6969"
+            check_url(bad, True)
 
 
 @pytest.mark.asyncio
@@ -205,10 +206,10 @@ def test_the_address_file_is_checked_and_a_bad_edit_keeps_the_last(tmp_path):
     where = tmp_path / "controller"
     where.write_text("https://one.example")
     os.chmod(where, 0o666)
-    with pytest.raises(SystemExit):  # anyone could redirect the credential
-        controller_address(None, where, False)
-    os.chmod(where, 0o600)
     current = controller_address(None, where, False)
+    assert current() is None  # anyone could redirect the collector
+    os.chmod(where, 0o600)
+    assert current() == "https://one.example"
     for bad in ("http://plain.example", ""):
         where.write_text(bad)
         assert current() == "https://one.example"

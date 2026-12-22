@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 _FAKE = '''#!{python}
-import json, pathlib, sys, time
+import json, os, pathlib, sys, time
+parent = os.getppid()
 root = pathlib.Path({root!r})
 name = "default"
 args = sys.argv[1:]
@@ -21,14 +22,23 @@ n = int(starts.read_text()) + 1 if starts.exists() else 1
 starts.write_text(str(n))
 feed = root / f"{{name}}-{{n}}.jsonl"
 done = 0
-while True:
+flood = None
+while os.getppid() == parent:
     lines = feed.read_text().split("\\n")[:-1] if feed.exists() else []
     for line in lines[done:]:
-        msg = json.loads(line)
-        if "exit" in msg:
+        try:
+            msg = json.loads(line)
+        except (ValueError, RecursionError):
+            msg = None
+        if isinstance(msg, dict) and "exit" in msg:
             sys.exit(msg["exit"])
+        if isinstance(msg, dict) and "flood" in msg:
+            flood = msg["flood"]
+            continue
         print(line, flush=True)
     done = len(lines)
+    if flood is not None:
+        print(flood, flush=True)
     time.sleep(0.02)
 '''
 
@@ -43,6 +53,10 @@ class FakeTuiui:
     def say(self, *lines: dict, run: int = 1, instance: str = "default") -> None:
         with (self.root / f"{instance}-{run}.jsonl").open("a") as f:
             f.write("".join(json.dumps(line) + "\n" for line in lines))
+
+    def raw(self, line: str, run: int = 1, instance: str = "default") -> None:
+        with (self.root / f"{instance}-{run}.jsonl").open("a") as f:
+            f.write(line + "\n")
 
     def starts(self, instance: str = "default") -> int:
         marker = self.root / f"{instance}.starts"

@@ -4,26 +4,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import stat
 from pathlib import Path
 
 import httpx
 
 from tinyagentos.session_collector.address import controller_address
+from tinyagentos.session_collector.credential import read_credential
+from tinyagentos.session_collector.pinning import pinned_context, shows_pin
 from tinyagentos.session_collector.run import Collector
-
-
-def read_credential(path: Path) -> str:
-    """The credential, from a file only this OS user can read."""
-    try:
-        if stat.S_IMODE(path.stat().st_mode) & 0o077:
-            raise SystemExit("the credential file is readable by others; chmod 600 it")
-        credential = path.read_text().strip()
-    except OSError as exc:
-        raise SystemExit(f"cannot read the credential file: {exc.strerror}") from None
-    if not credential.startswith("taoscol_"):
-        raise SystemExit("the credential file does not hold a collector credential")
-    return credential
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -36,21 +24,31 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--instance", action="append", metavar="DIR",
                         help="a further tuiui instance to watch (repeatable)")
     parser.add_argument("--tuiui", default="tuiui", help="the tuiui executable")
-    parser.add_argument("--allow-http", action="store_true")
+    parser.add_argument("--allow-http", action="store_true",
+                        help="plain http, to a controller on this machine only")
     args = parser.parse_args(argv)
-    address = controller_address(args.controller, args.controller_file, args.allow_http)
-    credential = read_credential(args.credential_file)
+    credential, pin, tls_port = read_credential(args.credential_file)
+    if args.controller_file and pin is None:
+        raise SystemExit("--controller-file needs the controller's certificate fingerprint "
+                         "as the second line of the credential file")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    address = controller_address(args.controller, args.controller_file, args.allow_http,
+                                 pinned=pin is not None, tls_port=tls_port)
+    context = pinned_context(pin) if pin else None
+
+    async def accepts(url: str) -> bool:
+        return await shows_pin(url, context)
 
     async def run() -> None:
         async with httpx.AsyncClient(
             headers={"Authorization": f"Bearer {credential}"},
-            timeout=15.0, trust_env=False,
+            timeout=15.0, trust_env=False, follow_redirects=False,
+            verify=context if context else True,
         ) as http:
             instances = [None, *args.instance] if args.instance else [None]
             await Collector(http, tuiui=args.tuiui, instances=instances,
-                            address=address).run()
+                            address=address, accepts=accepts if context else None).run()
 
     try:
         asyncio.run(run())

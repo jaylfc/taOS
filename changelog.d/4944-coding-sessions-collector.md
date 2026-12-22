@@ -12,3 +12,11 @@
 - A line from tuiui that cannot be read, or a tuiui that goes away, does not
   stop the collector; rows it can no longer vouch for show as `unknown`. Only
   known states are sent, and a user name is never sent as the project.
+- A controller with its own certificate is used over https by pinning its
+  fingerprint (line 2 of the credential file, the TLS port on line 3). The
+  credential is sent only to a server that shows that certificate, and
+  redirects are not followed. `--controller-file` needs the fingerprint.
+- `--allow-http` covers only a controller on the same machine.
+- A bad or missing address file keeps the last good address and logs one line.
+- Upgrade: none. To remove the collector, stop it, revoke its credential and
+  delete the credential file.
