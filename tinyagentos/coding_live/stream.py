@@ -52,8 +52,20 @@ class _SessionFeed:
         else:
             out = [_frame("coding_session.upsert", r) for r in rows if before.get(r["id"]) != r]
             out += [_frame("coding_session.remove", {"id": i}) for i in before if i not in now]
-        # The right may have been switched off while the rows were read.
-        return out if out and await self._allowed() else []
+        return out
+
+    async def may_send(self) -> bool:
+        """Asked before every frame: the right may go while rows are read or
+        between two frames. A refusal drops the baseline, so what was not sent
+        comes back in a new snapshot."""
+        try:
+            allowed = await self._allowed()
+        except Exception:
+            logger.warning("the device right could not be checked", exc_info=True)
+            allowed = False
+        if not allowed:
+            self.sent = None
+        return allowed
 
 
 async def with_session_events(request, owner_id: str, inner, *, poll: float, step: float):
@@ -84,6 +96,8 @@ async def with_session_events(request, owner_id: str, inner, *, poll: float, ste
                     frames = []
                     feed.sent = None  # what was not sent goes in a new snapshot
                 for frame in frames:
+                    if not await feed.may_send():
+                        break
                     yield frame
     finally:
         if pending is not None:

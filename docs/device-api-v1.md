@@ -187,9 +187,13 @@ The signed-in owner sees and changes them under Cluster, Devices, or with:
   `decisions:answer`, `sessions:read` and `tasks:read`.
 - `PUT /api/devices/{device_id}/rights` `{"right", "enabled"}` changes one and
   returns the same shape. An open event stream follows the change at once.
+- `PUT /api/devices/{device_id}/sessions-read` and `.../tasks-read`
+  `{"enabled": true|false}` switch those two rights alone.
 
+Each change alters one right and keeps the rest, also when two arrive at once.
 Session cookie and CSRF token only; the host token, agents and devices are
-refused, and another person's device is `404`.
+refused, and another person's device is `404`. `sessions:read` and `tasks:read`
+are off by default.
 
 The card that approves a pairing request says what the device will get, and
 offers `sessions:read` and `tasks:read`, both off. The answer may carry them as

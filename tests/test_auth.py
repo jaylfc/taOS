@@ -286,16 +286,16 @@ async def auth_client(app):
     if agent_grants._db is not None:
         await agent_grants.close()
     await agent_grants.init()
+    await app.state.coding_live_store.init()  # removing a person clears it
     transport = ASGITransport(app=app)
     async with AsyncClient(
         transport=transport,
         base_url="http://test",
-        # Tests here pass `cookies=login.cookies` per request rather than
-        # seeding the jar, so the hook is the only place that sees the
-        # csrf_token this client actually carries.
+        # Cookies are passed per request here, so only this hook sees the CSRF token.
         event_hooks=csrf_event_hooks(),
     ) as c:
         yield c
+    await app.state.coding_live_store.close()
     await relationship_mgr.close()
     await channel_store.close()
     await scheduler.close()
@@ -1511,7 +1511,7 @@ class TestAuthMeBearer:
     @pytest.mark.asyncio
     async def test_cookie_wins_over_bearer(self, app, auth_client):
         await self._setup_user(auth_client)
-        login = await auth_client.post(
+        await auth_client.post(
             "/auth/login",
             data={"password": "adminpass"},
             follow_redirects=False,
