@@ -28,6 +28,7 @@ _NO_STORE = {"Cache-Control": "no-store"}
 
 class PairDecision(BaseModel):
     approve: bool
+    closed: bool = False  # with approve false: the dialog was closed, not Deny
 
 
 async def _require_owner(request: Request) -> str:
@@ -88,4 +89,6 @@ async def decide_pair_request(request: Request, pair_request_id: str, body: Pair
     )
     if isinstance(answered, JSONResponse):
         return answered
+    if body.closed and not body.approve:
+        await store.closed_only(pair_request_id)
     return {"status": (await store.get(pair_request_id))["status"]}

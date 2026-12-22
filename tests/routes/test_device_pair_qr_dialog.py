@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 import pytest
+import pytest_asyncio
 
 from helpers.pair_qr import (
     _ACTIVE,
@@ -25,8 +26,13 @@ from helpers.pair_qr import (
     _scan,
     _secret_of,
     _view,
-    device,
 )
+
+
+@pytest_asyncio.fixture
+async def device(client, app):
+    async with _at(app) as c:
+        yield c
 
 
 @pytest.mark.asyncio
@@ -151,12 +157,12 @@ class TestOneDialogAtATime:
 
     @pytest.mark.parametrize("how", ["dialog", "decisions"])
     async def test_deny_silences_that_address_for_ten_minutes(self, client, app, device, how):
-        first, _ = await _ask(device, 1), await _ask(device, 2)
+        first = await _ask(device, 1)
         if how == "dialog":
             assert (await _decide(client, first, False)).status_code == 200
         else:
             await _answer(client, await _card(client, first), "deny")
-        assert await _active(client) is None  # the queued one from there too
+        assert await _active(client) is None
         seen = _record_events(app)
         again = await _ask(device, 3)
         assert await _active(client) is None

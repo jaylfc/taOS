@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 
 from helpers.pair_qr import (
     _BASE,
@@ -25,8 +26,13 @@ from helpers.pair_qr import (
     _secret_of,
     _still_locked,
     _view,
-    device,
 )
+
+
+@pytest_asyncio.fixture
+async def device(client, app):
+    async with _at(app) as c:
+        yield c
 
 
 @pytest.mark.asyncio
@@ -218,7 +224,9 @@ class TestScan:
         assert await _active(client) is None
 
     async def test_secrets_of_one_request_on_another(self, client, app, device):
-        a, b = await _ask(device, 1), await _ask(device, 2)
+        a = await _ask(device, 1)
+        async with _at(app, address="198.51.100.8") as elsewhere:
+            b = await _ask(elsewhere, 2)
         secret_a = _secret_of(await _view(client, a))
         secret_b = app.state.device_pair_requests.code_of(b)
         assert secret_a != secret_b

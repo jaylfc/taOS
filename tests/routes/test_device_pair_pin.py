@@ -7,6 +7,7 @@ import logging
 import re
 
 import pytest
+import pytest_asyncio
 
 from helpers.pair_qr import (
     _ACTIVE,
@@ -23,8 +24,13 @@ from helpers.pair_qr import (
     _raw,
     _record_events,
     _view,
-    device,  # noqa: F401  (pytest fixture)
 )
+
+
+@pytest_asyncio.fixture
+async def device(client, app):
+    async with _at(app) as c:
+        yield c
 
 
 async def _ask_pin(device, n=0):

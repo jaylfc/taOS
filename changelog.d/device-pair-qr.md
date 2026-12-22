@@ -14,6 +14,9 @@
   six digit PIN to type on the device (`pair_method: "pin"` when it asks). A PIN
   does not let the device check which controller it is talking to, so use the QR
   code where there is a camera.
+- A device that restarts pairing shows its new code at once. Closing the dialog
+  by accident silences the device for one minute only, and the Decision for a
+  phone or watch says that no code was checked.
 - A paired device can remove its own pairing with `DELETE /api/device/v1/self`:
   its key stops working and it leaves your device list.
 

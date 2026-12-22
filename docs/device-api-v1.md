@@ -66,8 +66,16 @@ fingerprint it computes from its own TLS handshake, and MUST abort with
 - `422` -- a field over its length cap, or a body not sent as `application/json`.
 - `409` -- no admin user exists yet (instance not onboarded).
 - `429` -- too many pending requests (the pending cap, 5), or more than 3 in 10
-  minutes from one address without a sign-in (with `Retry-After`). IPv6 callers are
-  counted per /64.
+  minutes from one address without a sign-in (with `Retry-After`). Callers on a
+  local network (IPv4, IPv6 link-local or ULA, or a /64 the controller is in) are
+  counted by exact address, other IPv6 callers per /64.
+
+A new `embedded` request without a sign-in ends the open `embedded` requests from
+the same exact address (they read `expired`), so a device that restarted or was
+locked shows its new code at once. Behind a proxy, where several devices share
+one address, nothing is ended.
+
+The Decision for a platform that sends no code back says that no code was checked.
 
 A request expires after 10 minutes and then no longer counts towards the cap.
 While five are waiting no new device can pair, and the Decision each one raised
@@ -201,17 +209,20 @@ tokens of every kind are refused.
   itself, or when both ends of the connection are tailnet addresses; otherwise
   `qr_unavailable_reason` says where to open it. Behind a proxy it needs https
   declared by `TAOS_TRUST_FORWARDED_PROTO=1`.
-- `POST /api/devices/pair-requests/{id}/decision` with `{"approve": true|false}`
+- `POST /api/devices/pair-requests/{id}/decision` with `{"approve": true|false}`,
+  plus `"closed": true` when the dialog was closed rather than Deny pressed
   (CSRF token required) returns `{"status": "accepted"|"denied"}`, `404` for a
   request that is not yours, `409` for an approval before the scan or for a
   request that has ended. It answers the same Decision as the Decisions app.
-  Closing the dialog is a Deny.
+  Closing the dialog is a Deny with `closed`.
 - Event `device_pair_request` on the owner's `/api/events/stream`, payload
   `{"id", "state": "new"|"scanned"|"ended"}`. On it, and on start, call
   `active`. A request that times out sends no event: watch `expires_at`.
 
-After a Deny, requests from the same address open no dialog for 10 minutes; they
-still appear in Decisions.
+After a Deny, requests from the same exact address open no dialog for 10
+minutes; they still appear in Decisions. After a plain close it is one minute.
+A client that wants to show a request made during that minute asks `active`
+again when it is over.
 
 ## Removing the pairing: DELETE /api/device/v1/self
 

@@ -59,6 +59,7 @@ from tinyagentos.device_pairing_qr import (
     new_pin,
     new_scan_secret,
     publish,
+    relayed,
 )
 from tinyagentos.rate_limit import MovingWindowLimiter
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
@@ -227,7 +228,14 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
     # loudly rather than fall back to the racy count-then-create this fix
     # removed.
     async with store._create_lock:
-        pending_count = await store.count_pending()
+        # A device that starts again (restarted, or locked after wrong codes)
+        # replaces its own open request. Not behind a proxy, where one address
+        # stands for several devices.
+        replaced = []
+        if (body.platform == "embedded" and requester_ip
+                and _without_sign_in(request) and not relayed(request)):
+            replaced = await store.open_from(requester_ip)
+        pending_count = await store.count_pending() - len(replaced)
         if pending_count >= _PENDING_CAP:
             raise HTTPException(
                 status_code=429,
@@ -245,6 +253,8 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     detail="too many pair requests from this address; try again later",
                     headers={"Retry-After": str(limiter.retry_after(key))},
                 )
+        for old in replaced:  # only now: a refused request ends nothing
+            await store.set_decision(old["id"], "expired", decided_by="replaced")
         # A small device is approved only after it has sent back the code on
         # the owner's screen: a scanned QR, or a typed PIN.
         scans = body.platform == "embedded"
@@ -263,6 +273,8 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
             cert_fingerprint=fingerprint_hex(request.app.state) if scans else "",
         )
     pair_request_id = record["id"]
+    for old in replaced:
+        await publish(request.app.state, old, "ended")
 
     # Raise a Decision to the instance admin.  The metadata binds the approval to
     # THIS pair_request (F2) so a racing attacker's request cannot ride the
@@ -292,7 +304,9 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     f"Pairing request from {body.platform} device "
                     f"at {requester_ip or 'unknown IP'}"
                     + (". It can be approved once the device has sent back the "
-                       "code shown on your desktop." if scans else "")
+                       "code shown on your desktop." if scans else
+                       ". No code was checked for this device: approve only if "
+                       "you started this pairing yourself.")
                 ),
             )
             await store.set_decision_id(pair_request_id, decision["id"])

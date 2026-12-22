@@ -12,7 +12,9 @@ from __future__ import annotations
 import ipaddress
 import logging
 import secrets
+import socket
 
+import psutil
 from fastapi import Request
 
 from tinyagentos.auth import _FORWARDING_HEADERS, is_console_origin
@@ -40,17 +42,46 @@ _WRONG_PLACE = (
 )
 
 
-def limit_key(address: str) -> str:
-    """An IPv4 address, or an IPv6 address's /64."""
+_LOCAL_V6 = tuple(ipaddress.ip_network(n) for n in ("::1/128", "fc00::/7", "fe80::/10"))
+
+
+def exact_address(address: str) -> str:
+    """One address in one spelling: no zone, an IPv4-mapped one as IPv4."""
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
         return address
-    if ip.version == 4:
-        return str(ip)
-    if ip.ipv4_mapped is not None:
-        return str(ip.ipv4_mapped)
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return str(mapped or ip)
+
+
+def _own_networks() -> list:
+    """The IPv6 /64 networks this controller has an address in."""
+    return [
+        ipaddress.ip_network(f"{a.address.split('%', 1)[0]}/64", strict=False)
+        for addresses in psutil.net_if_addrs().values()
+        for a in addresses
+        if a.family == socket.AF_INET6
+    ]
+
+
+def limit_key(address: str) -> str:
+    """What requests are counted by. A caller on a local network (link-local,
+    ULA or one of our own /64s) is counted by its exact address, any other
+    IPv6 caller by its /64, so that it cannot take a new address each time."""
+    exact = exact_address(address)
+    try:
+        ip = ipaddress.ip_address(exact)
+    except ValueError:
+        return exact
+    if ip.version == 4 or any(ip in n for n in _LOCAL_V6) or any(ip in n for n in _own_networks()):
+        return exact
     return str(ipaddress.ip_network((int(ip) >> 64 << 64, 64)))
+
+
+def relayed(request: Request) -> bool:
+    """True when the connection is a proxy's: several devices share its address."""
+    return any(h in request.headers for h in _FORWARDING_HEADERS)
 
 
 def fingerprint_hex(app_state) -> str:

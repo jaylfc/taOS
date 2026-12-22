@@ -4,8 +4,6 @@ from __future__ import annotations
 import base64
 import hashlib
 
-import pytest
-import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 _BASE = "/api/devices/pair-requests"
@@ -29,12 +27,6 @@ def _proof(n=0) -> dict:
 def _at(app, base=_DEVICE, address="198.51.100.7", **kw):
     return AsyncClient(
         transport=ASGITransport(app=app, client=(address, 40000)), base_url=base, **kw)
-
-
-@pytest_asyncio.fixture
-async def device(client, app):
-    async with _at(app) as c:
-        yield c
 
 
 async def _ask(c, n=0, platform="embedded", name="Slate", **extra):

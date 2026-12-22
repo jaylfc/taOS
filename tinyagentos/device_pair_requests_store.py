@@ -33,7 +33,7 @@ from typing import Optional
 import aiosqlite
 
 from tinyagentos.base_store import BaseStore
-from tinyagentos.device_pairing_qr import SCAN_MAX_FAILURES, limit_key
+from tinyagentos.device_pairing_qr import SCAN_MAX_FAILURES, exact_address
 
 # Mirror the external-agent request cap (see routes/agent_auth_requests.py).
 _PENDING_CAP = 5
@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS device_pair_requests (
     poll_secret_sha256 TEXT NOT NULL DEFAULT '',
     dialog_user     TEXT NOT NULL DEFAULT '',
     pair_method     TEXT NOT NULL DEFAULT 'qr',
+    mute_secs       INTEGER NOT NULL DEFAULT 600,
     scan_failures   INTEGER NOT NULL DEFAULT 0,
     scanned_ts      TEXT,
     cert_fingerprint TEXT NOT NULL DEFAULT '',
@@ -70,18 +71,10 @@ CREATE INDEX IF NOT EXISTS idx_pair_requests_expires ON device_pair_requests(sta
 _VALID_DECISION_STATUSES = frozenset({"accepted", "denied", "expired"})
 
 # Added after the table first shipped, in this order.
-_ADDED_COLUMNS = (
-    ("poll_secret_sha256", "TEXT NOT NULL DEFAULT ''"),
-    ("dialog_user", "TEXT NOT NULL DEFAULT ''"),
-    ("pair_method", "TEXT NOT NULL DEFAULT 'qr'"),
-    ("scan_failures", "INTEGER NOT NULL DEFAULT 0"),
-    ("scanned_ts", "TEXT"),
-    ("cert_fingerprint", "TEXT NOT NULL DEFAULT ''"),
-    ("decision_id", "TEXT NOT NULL DEFAULT ''"),
-)
-
-# After a Deny, the same address opens no dialog for this long.
+# After a Deny, the same address opens no dialog for this long; after the
+# dialog was only closed, for much less.
 _MUTE_SECS = 600
+_CLOSE_MUTE_SECS = 60
 
 # Columns the route is allowed to surface (verify_code is deliberately excluded
 # from every read path other than the creation response -- see F3 / criterion 5).
@@ -149,10 +142,30 @@ class DevicePairRequestsStore(BaseStore):
     async def _post_init(self) -> None:
         cur = await self._db.execute("PRAGMA table_info(device_pair_requests)")
         have = {row[1] for row in await cur.fetchall()}
-        for name, kind in _ADDED_COLUMNS:
-            if name not in have:
-                await self._db.execute(
-                    f"ALTER TABLE device_pair_requests ADD COLUMN {name} {kind}")
+        if "poll_secret_sha256" not in have:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests ADD COLUMN poll_secret_sha256 TEXT NOT NULL DEFAULT ''")
+        if "dialog_user" not in have:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests ADD COLUMN dialog_user TEXT NOT NULL DEFAULT ''")
+        if "pair_method" not in have:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests ADD COLUMN pair_method TEXT NOT NULL DEFAULT 'qr'")
+        if "mute_secs" not in have:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests ADD COLUMN mute_secs INTEGER NOT NULL DEFAULT 600")
+        if "scan_failures" not in have:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests ADD COLUMN scan_failures INTEGER NOT NULL DEFAULT 0")
+        if "scanned_ts" not in have:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests ADD COLUMN scanned_ts TEXT")
+        if "cert_fingerprint" not in have:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests ADD COLUMN cert_fingerprint TEXT NOT NULL DEFAULT ''")
+        if "decision_id" not in have:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests ADD COLUMN decision_id TEXT NOT NULL DEFAULT ''")
         await self._db.commit()
 
     # ------------------------------------------------------------------
@@ -258,7 +271,7 @@ class DevicePairRequestsStore(BaseStore):
         if row is None:
             return "wrong"
         stored = self.code_of(pair_request_id)
-        matches = bool(stored) and hmac.compare_digest(stored.encode(), code.encode())
+        matches = bool(stored) and hmac.compare_digest(stored.encode(), code.encode("utf-8", "surrogatepass"))
         if matches and row["scanned_ts"]:
             return "repeat" if _live_status(dict(row)) in ("pending", "accepted") else "wrong"
         if row["scan_failures"] >= SCAN_MAX_FAILURES:
@@ -329,14 +342,39 @@ class DevicePairRequestsStore(BaseStore):
         return d
 
     async def is_muted(self, record: dict) -> bool:
-        """True when a request from the same address was denied at most ten
-        minutes before this one was made, or at any time since."""
+        """True while a refusal from this exact address keeps the dialog shut.
+        After a Deny: for a request made within ten minutes of it, or before it.
+        After a plain close: for one minute."""
+        now = _now()
         floor = _iso(datetime.fromisoformat(record["created_ts"]) - timedelta(seconds=_MUTE_SECS))
         cur = await self._db.execute(
-            "SELECT requester_ip FROM device_pair_requests "
+            "SELECT requester_ip, decided_ts, mute_secs FROM device_pair_requests "
             "WHERE status = 'denied' AND decided_ts >= ?", (floor,))
-        address = limit_key(record["requester_ip"])
-        return any(limit_key(row[0]) == address for row in await cur.fetchall())
+        address = exact_address(record["requester_ip"])
+        return any(
+            exact_address(ip) == address
+            and (secs >= _MUTE_SECS or _iso(now - timedelta(seconds=secs)) < decided)
+            for ip, decided, secs in await cur.fetchall())
+
+    async def closed_only(self, pair_request_id: str) -> None:
+        """The refusal was a closed dialog, not a pressed Deny."""
+        await self._db.execute(
+            "UPDATE device_pair_requests SET mute_secs = ? WHERE id = ? AND status = 'denied'",
+            (_CLOSE_MUTE_SECS, pair_request_id))
+        await self._db.commit()
+
+    async def open_from(self, address: str) -> list[dict]:
+        """The open small-device requests made from this exact address."""
+        cur = await self._db.execute(
+            f"SELECT {_SAFE_COLS} FROM device_pair_requests "
+            "WHERE status = 'pending' AND expires_at_ts > ? AND platform = 'embedded'",
+            (_iso(_now()),))
+        wanted = exact_address(address)
+        return [
+            {k: row[k] for k in row.keys()}
+            for row in await cur.fetchall()
+            if exact_address(row["requester_ip"]) == wanted
+        ]
 
     async def dialog_candidate(self, user_id: str) -> Optional[dict]:
         """The oldest request to show *user_id* now, or ``None``. For the
