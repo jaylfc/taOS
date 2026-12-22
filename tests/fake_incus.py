@@ -72,6 +72,9 @@ def incus(argv: list, state: dict) -> tuple[int, str, str]:
         }).encode()).decode()
         state["pending"].append(token)
         return 0, f"Client {argv[3]} certificate add token:\n{token}\n", ""
+    if head3 == "config trust list-tokens":
+        names = [json.loads(base64.b64decode(t))["client_name"] for t in state["pending"]]
+        return 0, "".join(f"{n},hidden,\n" for n in names), ""
     if head3 == "config trust revoke-token":
         if not state["pending"]:
             return 1, "", "no pending token"

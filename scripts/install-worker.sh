@@ -141,7 +141,7 @@ PORTS_TSV="/etc/taos/ports.tsv"
 # The root enrolment step runs this file from a root-owned copy, and only if it
 # matches this digest: the checkout belongs to `taos` on a re-run.
 ENROL_PYTHON="/usr/bin/python3"
-INCUS_ENROLL_SHA256="e094cdf0fa35c583200fceeaa632dc148dc75585435a59147d8f332b58e46cb2"
+INCUS_ENROLL_SHA256="0b3f9784f6e1a819d71cbfa25604171bc6a75184ce70c9a89ac84d6a2c1ca58a"
 BRANCH="${TAOS_BRANCH:-master}"
 REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS}"
 SERVICE_MODE="${TAOS_SERVICE:-auto}"

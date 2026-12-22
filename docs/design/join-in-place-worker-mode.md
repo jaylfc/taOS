@@ -201,7 +201,7 @@ dir `/var/lib/taos-cluster-worker/state`.
 - Enrolment: `incus config trust remove <fingerprint>` for
   `taos-controller-enroll`, unset `core.https_address` if nothing else uses it,
   remove the port's line from `/etc/taos/ports.tsv`, and `incus project delete
-  taos` once it is empty.
+  <project>` (the `TAOS_INCUS_PROJECT` used, default `taos`) once it is empty.
 - Controller side: remove the remote (`DELETE /api/cluster/remotes/<name>` or
   `incus remote remove`) and unregister the worker
   (`DELETE /api/cluster/workers/<name>`, which revokes the signing key and ends

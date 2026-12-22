@@ -40,7 +40,7 @@ class Incus:
     async def run_stdin(self, cmd, data, timeout=90):
         self.calls.append(cmd)
         self.stdin.append(data)
-        self.remotes[cmd[3]] = {"Addr": cmd[4]}
+        self.remotes[cmd[3]] = {"Addr": cmd[4], "Project": cmd[cmd.index("--project") + 1]}
         return 0, "Client certificate now trusted"
 
 
@@ -90,7 +90,7 @@ async def test_key_that_sees_default_is_not_accepted(client, app, incus):
 @pytest.mark.asyncio
 async def test_old_unrestricted_remote_is_replaced_not_reported_enrolled(client, app, incus):
     key = await _registered(client, app)
-    incus.remotes[NAME] = {"Addr": URL}
+    incus.remotes[NAME] = {"Addr": URL, "Project": "taos"}
     seen = iter([["default", "taos"], ["taos"]])
 
     async def visible(name):
@@ -104,11 +104,22 @@ async def test_old_unrestricted_remote_is_replaced_not_reported_enrolled(client,
 
 
 @pytest.mark.asyncio
+async def test_remote_with_another_selected_project_is_not_enrolled(client, app, incus):
+    """A limited key is not enough: calls go to the remote's stored project."""
+    key = await _registered(client, app)
+    incus.remotes[NAME] = {"Addr": URL, "Project": ""}
+    assert (await _post(client, key, incus_project="taos", check_only=True)).json()["enrolled"] is False
+    resp = await _post(client, key, token=TOKEN, incus_project="taos")
+    assert resp.status_code == 200, resp.text
+    assert incus.remotes[NAME]["Project"] == "taos"
+
+
+@pytest.mark.asyncio
 async def test_check_only_reports_and_writes_nothing(client, app, incus):
     key = await _registered(client, app)
     resp = await _post(client, key, incus_project="taos", check_only=True)
     assert resp.json()["enrolled"] is False
-    incus.remotes[NAME] = {"Addr": URL}
+    incus.remotes[NAME] = {"Addr": URL, "Project": "taos"}
     assert (await _post(client, key, incus_project="taos", check_only=True)).json()["enrolled"] is True
     incus.sees = ["default", "taos"]
     assert (await _post(client, key, incus_project="taos", check_only=True)).json()["enrolled"] is False
@@ -130,7 +141,7 @@ async def test_agent_access_says_yes_or_why_not(client, app, incus):
     url = f"/api/cluster/workers/{NAME}/agent-access"
     body = (await client.get(url)).json()
     assert body["ready"] is False and "TAOS_INCUS_ENROLL=1" in body["reason"]
-    incus.remotes[NAME] = {"Addr": URL}
+    incus.remotes[NAME] = {"Addr": URL, "Project": "taos"}
     # Today the deployer refuses every remote agent; say that, not "ready".
     assert (await client.get(url)).json() == {"ready": False, "reason": cutover.REMOTE_NO_GATEWAY_REASON}
     with patch.object(cutover, "REMOTE_NO_GATEWAY_REASON", ""):

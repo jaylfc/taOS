@@ -73,7 +73,12 @@ async def is_enrolled(name: str, url: str, project: str) -> bool:
     remote = ((await _remotes()) or {}).get(name)
     if not remote or (remote.get("Addr") or "").rstrip("/") != url.rstrip("/"):
         return False
-    return await visible_projects(name) == [project]
+    return await _limited_to(name, remote, project)
+
+
+async def _limited_to(name: str, remote: dict, project: str) -> bool:
+    """The key sees only *project*, and calls on the remote go to it."""
+    return (remote.get("Project") or "") == project and await visible_projects(name) == [project]
 
 
 async def add(name: str, url: str, token: str, project: str) -> dict:
@@ -92,7 +97,7 @@ async def add(name: str, url: str, token: str, project: str) -> dict:
                 "success": False,
                 "output": f"remote '{name}' already exists pointing to {old_url!r}, expected {url!r}",
             }
-        if await visible_projects(name) == [project]:
+        if await _limited_to(name, existing, project):
             return {"success": True, "output": "remote already enrolled"}
         code, out = await _run(["incus", "remote", "remove", name])
         if code != 0:

@@ -17,7 +17,7 @@
 - An earlier unrestricted trust entry for this controller is removed by the enrolment step and replaced by the limited one.
 - Containers in the `default` project are not reachable with the limited key. Moving them into the taOS project is separate work.
 - App installs on a project-limited worker that need a proxy device or a host path mount are refused by incus.
-- To roll back: on the controller `incus remote remove <worker>`; on the worker `incus config trust list`, then `incus config trust remove <fingerprint>` for `taos-controller-enroll`, `incus config unset core.https_address` if nothing else uses it, delete the port's line from `/etc/taos/ports.tsv`, and `incus project delete taos` once it is empty. The old unrestricted access is not restored by any taOS step.
+- To roll back: on the controller `incus remote remove <worker>`; on the worker `incus config trust list`, then `incus config trust remove <fingerprint>` for `taos-controller-enroll`, `incus config unset core.https_address` if nothing else uses it, delete the port's line from `/etc/taos/ports.tsv`, and `incus project delete <project>` (the `TAOS_INCUS_PROJECT` used, default `taos`) once it is empty. The old unrestricted access is not restored by any taOS step.
 
 ### Known limitations
 - Not yet run against a real incus daemon or worker.

@@ -327,6 +327,20 @@ def test_rejected_token_is_revoked_and_not_printed(box):
     assert box.state["pending"] == []
 
 
+@pytest.mark.parametrize("revoke_fails", [False, True])
+def test_leftover_token_is_revoked_or_the_step_fails(box, revoke_fails):
+    assert box.run().returncode == 0
+    leftover = base64.b64encode(json.dumps({"client_name": "taos-controller-enroll"}).encode()).decode()
+    fail = {"incus config trust revoke-token": "boom", "config trust revoke-token": "boom"}
+    box.patch(pending=[leftover], fail=fail if revoke_fails else {})
+    proc = box.run()
+    if revoke_fails:
+        assert proc.returncode != 0 and "cannot revoke" in proc.stderr
+    else:
+        assert proc.returncode == 0, proc.stderr
+        assert box.state["pending"] == []
+
+
 def test_existing_listener_is_not_replaced(box):
     box.patch(listener="10.9.9.9:30999")
     proc = box.run()

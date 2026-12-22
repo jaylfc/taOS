@@ -288,8 +288,16 @@ def _mint_token(project: str, run) -> str:
     return token
 
 
+def _token_pending(run) -> bool:
+    # stdout holds the tokens themselves: only the name column is looked at.
+    out = _incus(run, "config", "trust", "list-tokens", "--format=csv", what="cannot list pending incus tokens")
+    return any(line.split(",")[0] == CLIENT_NAME for line in out.splitlines())
+
+
 def _revoke_pending(run) -> None:
-    run(["incus", "config", "trust", "revoke-token", CLIENT_NAME])  # fails when none is pending
+    code, _out, err = run(["incus", "config", "trust", "revoke-token", CLIENT_NAME])
+    if code != 0 and _token_pending(run):  # it also fails when none is pending
+        raise Refused(f"cannot revoke the pending incus trust token: {err.strip()[:300]}")
 
 
 def enrol(
@@ -340,6 +348,8 @@ def enrol(
 
     removed = remove_open_trust(project, str(answer.get("client_fingerprint") or ""), run=run, say=say)
     if answer["enrolled"] is True and not removed:
+        if _token_pending(run):  # left over from a run that could not revoke it
+            _revoke_pending(run)
         return "already"
 
     _revoke_pending(run)

@@ -299,6 +299,7 @@ function WorkerDetail({
   onDrain: (name: string, draining: boolean) => void;
   busy: boolean;
 }) {
+  const [accessRound, setAccessRound] = useState(0); // Refresh asks again
   const [copied, setCopied] = useState<"name" | "url" | null>(null);
   const status = workerStatus(worker);
   const isDevice = worker.kind === "device";
@@ -371,7 +372,7 @@ function WorkerDetail({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {!isDevice && <AgentAccessLine workerName={worker.name} />}
+        {!isDevice && <AgentAccessLine key={accessRound} workerName={worker.name} />}
         {/* Hardware */}
         <Section title="Hardware" icon={<Cpu size={14} className="text-blue-400" />}>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -583,7 +584,7 @@ function WorkerDetail({
         {/* Actions */}
         <Section title="Actions" icon={<Wand2 size={14} className="text-white/70" />}>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={onRefresh} aria-label="Refresh cluster workers">
+            <Button size="sm" variant="outline" onClick={() => { setAccessRound((n) => n + 1); onRefresh(); }} aria-label="Refresh cluster workers">
               <RefreshCw size={13} />
               Refresh
             </Button>

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { ClusterApp } from "../ClusterApp";
 import { AgentAccessLine } from "../ClusterApp.agentAccess";
@@ -71,5 +71,9 @@ describe("AgentAccessLine", () => {
     expect(screen.queryByTestId("mobile-split-view") !== null).toBe(width < 768);
     (await screen.findAllByText("box"))[0]!.click();
     expect(await screen.findByText("taOS can run agents here")).toBeTruthy();
+    const checks = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/agent-access")).length;
+    const before = checks();
+    screen.getByRole("button", { name: "Refresh cluster workers", hidden: true }).click();
+    await waitFor(() => expect(checks()).toBeGreaterThan(before));
   });
 });
