@@ -25,7 +25,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def make_bundle(tmp_path, offer=True, carries_libzim=True):
+def make_bundle(tmp_path, offer=True, carries_libzim=True, filler=0):
     bundle, root = tmp_path / "bundle", tmp_path / "root"
     (bundle / "sources").mkdir(parents=True)
     licences = root / "opt/taos/apps/licenses"
@@ -33,18 +33,22 @@ def make_bundle(tmp_path, offer=True, carries_libzim=True):
     if carries_libzim:
         (root / "opt/taos/apps/lib").mkdir()
         (root / "opt/taos/apps/lib/libzim.so.8").write_text("stand-in")
+    # names that follow libzim in the archive listing, as the Qt runtime's do
+    (root / "opt/taos/qt").mkdir()
+    for number in range(filler):
+        (root / "opt/taos/qt" / f"{number:05d}-{'x' * 100}").touch()
     for name in SOURCES:
         (bundle / "sources" / name).write_text(name)
     if offer:
         lines = [f"source {digest(bundle / 'sources' / name)} {name}" for name in SOURCES]
         (licences / "SOURCES.txt").write_text("Libraries\n" + "\n".join(lines) + "\n")
-    subprocess.run(["tar", "--zstd", "-cf", str(bundle / ARCHIVE), "-C", str(root), "opt"], check=True)
+    subprocess.run(["tar", "--zstd", "--sort=name", "-cf", str(bundle / ARCHIVE), "-C", str(root), "opt"], check=True)
     (bundle / f"{ARCHIVE}.sha256").write_text(f"{digest(bundle / ARCHIVE)}  {ARCHIVE}\n")
     (bundle / "manifest.tsv").write_text("# manifest\n")
     return bundle
 
 
-def publish(tmp_path, bundle, existing="", **env):
+def publish(tmp_path, bundle, existing="", ignore_sigpipe=False, **env):
     stub = tmp_path / "stub" / "gh"
     stub.parent.mkdir(exist_ok=True)
     stub.write_text('#!/bin/sh\necho "$*" >>"$GH_LOG"\n[ "$2" != view ] || [ "$3" = "$GH_EXISTING" ]\n')
@@ -55,6 +59,7 @@ def publish(tmp_path, bundle, existing="", **env):
         ["sh", str(CI / "publish-native-bundle.sh"), str(bundle)], capture_output=True, text=True,
         env={**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}", "GH_LOG": str(log),
              "GH_EXISTING": existing, "GITHUB_SHA": "0123456789abcdef", **env},
+        restore_signals=not ignore_sigpipe,  # CI runner steps start with SIGPIPE ignored, as Python itself does
     )
     return result, log.read_text().splitlines()
 
@@ -87,6 +92,14 @@ def test_nothing_is_published_without_every_source(tmp_path, breakage):
     result, calls = publish(tmp_path, bundle)
     assert result.returncode != 0, result.stdout
     assert calls == []
+
+
+def test_a_long_archive_listing_is_read_without_an_io_error(tmp_path):
+    """grep -q stopped reading at libzim and the shell reported "printf: I/O error" in the publish log."""
+    result, calls = publish(tmp_path, make_bundle(tmp_path, filler=2000), ignore_sigpipe=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert calls
 
 
 def test_dry_run_prints_and_calls_nothing(tmp_path):
