@@ -436,6 +436,8 @@ after a minute. A newer request takes the place of the one shown.
 - Answered somewhere else (the web, another desktop) it goes away by itself, with no message; only the place
   where the person pressed shows a result. Too many wrong tries, or a state this desktop does not know, show
   "Start again on the device." with one button, Done.
+- After the window has gone, however it went, the bar keeps asking every ten seconds, so the next request
+  appears even if its event is lost.
 - Signed out, unlinked or refused: the window goes. The phone profile has no such window
   (`TAOS_DEVICE_PAIRING=off`).
 - Nothing to set up: the bar uses the desktop's sign-in. It listens to the controller's event stream

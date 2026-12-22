@@ -214,7 +214,6 @@ void PairingController::signedOut()
         clear();
         Q_EMIT changed();
     }
-    m_poll.start(m_o.idlePollMs);
 }
 
 void PairingController::answered(int status, QByteArray body)
@@ -517,7 +516,8 @@ void PairingController::dismiss()
 
 void PairingController::clear()
 {
-    m_poll.stop();
+    if (m_started)
+        m_poll.start(m_o.idlePollMs); // however it went, keep asking: the next request may come with no event
     m_expiry.stop();
     m_dismiss.stop();
     m_view = Hidden;

@@ -51,6 +51,17 @@ class TestPairing : public QObject
         int keyboard = 0; ///< times the dialog was handed the keyboard
     };
 
+    static QJsonObject request(const char *id, bool pin)
+    {
+        QJsonObject r = FakePairServer::make(id, kQr, "scanned");
+        if (pin) {
+            r.insert("pair_method", "pin");
+            r["state"] = "waiting";
+            r["qr_text"] = QJsonValue::Null;
+            r.insert("pin", "305917");
+        }
+        return r;
+    }
     void signIn(Desk &d, const QString &token = QStringLiteral("sess-1"))
     {
         QDir(d.runtime.path()).mkpath("taos");
@@ -598,14 +609,19 @@ private Q_SLOTS:
     void answeredElsewhereItGoesQuietly_data()
     {
         QTest::addColumn<QString>("way");
-        for (const char *way : {"approve", "deny", "close"})
-            QTest::newRow(way) << QString::fromLatin1(way);
+        QTest::addColumn<bool>("pin");
+        for (const char *way : {"approve", "deny", "close"}) {
+            QTest::newRow(way) << QString::fromLatin1(way) << false;
+            QTest::newRow(QByteArray(way).append("-pin").constData()) << QString::fromLatin1(way) << true;
+        }
     }
     void answeredElsewhereItGoesQuietly()
     {
         QFETCH(QString, way);
+        QFETCH(bool, pin);
         Desk d;
-        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.idlePollMs = 200;
+        d.server.current = request("r1", pin);
         start(d);
         QTRY_COMPARE(d.c->view(), PairingController::Open);
         d.c->setShareTasks(true); // half set
@@ -614,10 +630,10 @@ private Q_SLOTS:
         QTRY_COMPARE(d.c->view(), PairingController::Hidden);
         QTRY_VERIFY(!d.host->view());
         QVERIFY(d.c->message().isEmpty() && d.c->endedTitle().isEmpty() && !d.c->shareTasks());
+        QVERIFY(d.c->pin().isEmpty());
         QVERIFY(d.server.decisions.isEmpty());
-        // the next one starts clean, also when it arrives while this one was up
+        // the next one starts clean, and the poll finds it also when its event is lost
         d.server.current = FakePairServer::make("r2", kQr);
-        d.server.event("new", "r2");
         QTRY_COMPARE(d.c->requestId(), "r2");
         QVERIFY(!d.c->scanned() && !d.c->shareTasks() && d.c->message().isEmpty());
     }
@@ -628,21 +644,26 @@ private Q_SLOTS:
         QTest::newRow("409-approve") << 409 << true;
         QTest::newRow("404-approve") << 404 << true;
         QTest::newRow("409-deny") << 409 << false;
+        QTest::newRow("409-approve-pin") << 409 << true;
     }
     void anAnswerThatComesTooLateClosesQuietly()
     {
         QFETCH(int, status);
         QFETCH(bool, approve);
         Desk d;
-        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.idlePollMs = 200;
+        d.server.current = request("r1", QByteArray(QTest::currentDataTag()).endsWith("-pin"));
+        d.server.current["state"] = "scanned"; // Approve needs the scan, or the PIN typed on the device
         d.server.decisionStatus = status;
         d.server.goneOnDecision = true;
         start(d);
         QTRY_COMPARE(d.c->view(), PairingController::Open);
         approve ? d.c->approve() : d.c->deny();
         QTRY_COMPARE(d.c->view(), PairingController::Hidden);
-        QVERIFY(d.c->message().isEmpty() && d.c->endedTitle().isEmpty());
+        QVERIFY(d.c->message().isEmpty() && d.c->endedTitle().isEmpty() && d.c->pin().isEmpty());
         QCOMPARE(d.server.decisions.size(), 1);
+        d.server.current = FakePairServer::make("r2", kQr);
+        QTRY_COMPARE(d.c->requestId(), "r2");
     }
     void theStreamAndTheAnswerLostItAsksActiveAgain()
     {
@@ -687,6 +708,7 @@ private Q_SLOTS:
         QFETCH(QString, state);
         QFETCH(QString, title);
         Desk d;
+        d.idlePollMs = 200;
         d.server.current = FakePairServer::make("r1", kQr);
         start(d);
         QTRY_COMPARE(d.c->view(), PairingController::Open);
@@ -709,8 +731,7 @@ private Q_SLOTS:
         QTRY_VERIFY(d.server.activeCalls > asked);
         QTest::qWait(100);
         QCOMPARE(d.c->view(), PairingController::Hidden); // closed stays closed
-        d.server.current = FakePairServer::make("r2", kQr);
-        d.server.event("new", "r2");
+        d.server.current = FakePairServer::make("r2", kQr); // no event: the poll finds it
         QTRY_COMPARE(d.c->requestId(), "r2");
     }
     void aNewerRequestReplacesTheOneShownWithApproveLockedAgain()
@@ -870,17 +891,19 @@ private Q_SLOTS:
         const QString zbar = QStandardPaths::findExecutable("zbarimg");
         for (const QString variant : {"dark", "light"}) {
             useTheme(variant);
-            for (const QString state : {"waiting", "scanned", "unavailable", "expired"}) {
+            for (const QString state : {"waiting", "scanned", "unavailable", "expired", "locked"}) {
                 Desk d;
                 d.server.current = FakePairServer::make("r1", state == "unavailable" ? QString() : kQr,
                                                         state == "scanned" ? "scanned" : "waiting",
                                                         state == "expired" ? 1 : 300);
+                if (state == "locked")
+                    d.server.current["state"] = state;
                 if (state == "unavailable")
                     d.server.current["qr_unavailable_reason"] =
                         "Open taOS on this computer's own screen, or over a secure (https) or Tailscale "
                         "connection, to see the QR code.";
                 start(d);
-                QTRY_COMPARE(d.c->view(), PairingController::Open);
+                QTRY_COMPARE(d.c->view(), state == "locked" ? PairingController::Ended : PairingController::Open);
                 if (state == "expired") {
                     d.server.current = {};
                     QTRY_COMPARE_WITH_TIMEOUT(d.c->view(), PairingController::Ended, 5000);
