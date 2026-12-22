@@ -69,7 +69,7 @@ diff-match-patch==20241021
     # via tinyagentos (pyproject.toml)
 fastapi==0.136.1
     # via tinyagentos (pyproject.toml)
-filelock==3.29.0
+filelock==4.3.1
     # via
     #   tinyagentos (pyproject.toml)
     #   huggingface-hub
@@ -181,7 +181,7 @@ pydantic-core==2.46.3
     # via pydantic
 pygments==2.20.0
     # via rich
-pypdf==6.19.0
+pypdf==6.21.4
     # via tinyagentos (pyproject.toml)
 python-dateutil==2.9.0.post0
     # via croniter
