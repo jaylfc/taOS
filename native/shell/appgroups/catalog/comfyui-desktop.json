@@ -26,7 +26,7 @@
     "argv": ["/usr/bin/comfyui-desktop-2", "--ozone-platform=wayland", "--password-store=basic", "--class=comfyui-desktop-2"],
     "env": {}
   },
-  "window": {"app_id": "comfyui-desktop-2"},
+  "window": {"app_id": "comfyui-desktop-2", "single": true},
   "mime_types": ["x-scheme-handler/comfy"],
   "grants": {"network": true, "gpu": true, "gpu-compute": true, "documents": true, "downloads": true}
 }
