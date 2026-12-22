@@ -2120,6 +2120,11 @@ never from caller-supplied metadata.
 
 ## Device pair requests (S4e)
 
+Creating and polling a pair request need no sign-in; one address may raise 3 in
+10 minutes, and control characters in a device name are refused. An `embedded`
+device answers ordinary questions only (no metadata); see
+`docs/device-api-v1.md`, "What a small device may answer".
+
 Route module `tinyagentos/routes/device_pair_requests.py`:
 
 - `POST /api/devices/pair-requests` creates a pairing request for a device.

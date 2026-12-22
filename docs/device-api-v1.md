@@ -16,8 +16,9 @@ are bearer-authenticated. The following routes are public (no bearer token):
 **Length caps / validation:**
 
 - `platform`: required, one of `ios`, `android`, `watchos`, `wearos`,
-  `embedded`, `linux`, `windows`, `macos`. Unknown returns 400.
-- `display_name`: optional, max 120 chars.
+  `embedded`. Unknown returns 400.
+- `display_name`: optional, max 200 chars; control and formatting characters
+  (line breaks, direction overrides, zero width) return 400.
 - `push_token`: optional, max 4096 chars.
 
 **Request:**
@@ -48,9 +49,17 @@ fingerprint it computes from its own TLS handshake, and MUST abort with
 
 **Error codes:**
 
-- `400` -- invalid `platform` or request too large.
+- `400` -- invalid `platform`, or control characters in `display_name`.
+- `422` -- a field over its length cap, or a body not sent as `application/json`.
 - `409` -- no admin user exists yet (instance not onboarded).
-- `429` -- too many pending requests (the pending cap, 5).
+- `429` -- too many pending requests (the pending cap, 5), or more than 3 in 10
+  minutes from one address without a sign-in (with `Retry-After`).
+
+A request expires after 10 minutes and then no longer counts towards the cap.
+While five are waiting no new device can pair, and the Decision each one raised
+stays in the owner's list after it expires; approving an expired one mints
+nothing. Behind a reverse proxy all devices share the proxy's address and so
+one per-address allowance.
 
 ### GET /api/devices/pair-requests/{pair_request_id}
 
@@ -103,6 +112,15 @@ An expired request returns the same shape with `"status": "expired"`.
 
 - `404` -- `pair request not found`.
 
+## What a small device may answer
+
+An `embedded` device with `decisions:answer` answers ordinary questions only:
+type `approve_deny`, `single_select`, `multi_select` or `free_text`, with no
+metadata. Every other question (pairing, grants, gates, project creation, any
+other system question, and any kind it does not know) returns `403`
+`{"error": "this device can only answer ordinary questions; answer this one from a signed-in screen"}`
+and stays pending.
+
 ## TLS listener
 
 Embedded-platform devices (platform `embedded`) MUST connect to the controller
@@ -148,5 +166,6 @@ from its own handshake.
 | 409 | `{"error": "already answered or not pending"}` | Decision was already answered or is no longer pending (an expired pair request is NOT a 409: approval returns 200 and marks it expired). |
 | 422 | FastAPI validation error | Missing required field (e.g. `platform`) or a body field over `max_length` (e.g. `push_token` over 4096 chars). |
 | 429 | `too many pending pair requests (...)` | The pending-request cap (5) is reached. |
+| 429 | `too many pair requests from this address; try again later` | More than 3 in 10 minutes from one address without a sign-in. |
 
 Clients must match on HTTP status, not on the detail text.

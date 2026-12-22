@@ -29,6 +29,7 @@ Security notes (from the security review, bus 1490):
 
 import logging
 import secrets
+import unicodedata
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -38,6 +39,7 @@ from tinyagentos.device_pair_requests_store import (
     DevicePairRequestsStore,
     _live_status,
 )
+from tinyagentos.rate_limit import MovingWindowLimiter
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
 
 router = APIRouter()
@@ -50,6 +52,10 @@ _VALID_PLATFORMS = frozenset({"ios", "watchos", "android", "embedded", "wearos"}
 _NO_PUSH_PLATFORMS = frozenset({"embedded", "wearos"})
 _VERIFY_CODE_DIGITS = 6
 _MAX_DISPLAY_NAME = 200
+# Requests one address may raise without signing in, per request lifetime.
+# Below the pending cap, so that one address cannot hold every place.
+_PER_ADDRESS_MAX = 3
+_PER_ADDRESS_WINDOW_SECS = 600.0
 
 
 class CreatePairRequest(BaseModel):
@@ -88,6 +94,23 @@ def _requester_ip(request: Request) -> str:
     return client.host or ""
 
 
+def _address_limiter(request: Request) -> MovingWindowLimiter:
+    limiter = getattr(request.app.state, "device_pair_limiter", None)
+    if limiter is None:
+        limiter = request.app.state.device_pair_limiter = MovingWindowLimiter(
+            _PER_ADDRESS_MAX, _PER_ADDRESS_WINDOW_SECS
+        )
+    return limiter
+
+
+def _has_control_characters(text: str) -> bool:
+    """Controls, format characters (direction overrides, zero width),
+    unassigned code points and line or paragraph separators."""
+    return any(
+        (cat := unicodedata.category(ch))[0] == "C" or cat in ("Zl", "Zp") for ch in text
+    )
+
+
 def _admin_user_id(request: Request) -> str:
     """Resolve the instance user the pairing Decision is addressed to (the
     primary admin), mirroring the OS-level decider in routes/decisions.py."""
@@ -119,6 +142,12 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
             detail=f"push_token is not accepted for {body.platform} devices",
         )
 
+    # Shown on the owner's screen, and anyone on the network may send it.
+    if _has_control_characters(body.display_name):
+        raise HTTPException(
+            status_code=400, detail="display_name must not contain control characters"
+        )
+
     store = _get_pair_requests_store(request)
 
     if not _admin_user_id(request):
@@ -144,6 +173,14 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     f"resolve existing requests first)"
                 ),
             )
+        if getattr(request.state, "user_id", None) is None:
+            limiter = _address_limiter(request)
+            if not limiter.check(requester_ip):
+                raise HTTPException(
+                    status_code=429,
+                    detail="too many pair requests from this address; try again later",
+                    headers={"Retry-After": str(limiter.retry_after(requester_ip))},
+                )
         record = await store.create(
             platform=body.platform,
             display_name=display,

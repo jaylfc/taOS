@@ -723,6 +723,11 @@ EXEMPT_PREFIXES = (
 _AUTH_REQUEST_BASE = "/api/agents/auth-requests"
 _AUTH_REQUEST_PREFIX = "/api/agents/auth-requests/"
 
+# Device pairing (docs/device-api-v1.md): a new device has no credential yet.
+# It creates a request and polls it; the opaque request id is the capability.
+# The approval is a Decision, which needs a signed-in admin.
+_DEVICE_PAIR_BASE = "/api/devices/pair-requests"
+
 # Cluster pairing: announce and claim are unauthenticated (the pairing code is
 # the proof of possession).  Pending and confirm require an admin session and
 # are NOT exempt.  Worker register and heartbeat are session-exempt because the
@@ -996,6 +1001,12 @@ def _is_exempt(method: str, path: str) -> bool:
     # single path segment after the prefix (no further slashes → not a subaction).
     if method == "GET" and path.startswith(_AUTH_REQUEST_PREFIX):
         tail = path[len(_AUTH_REQUEST_PREFIX):]
+        if tail and "/" not in tail:
+            return True
+    if method == "POST" and path == _DEVICE_PAIR_BASE:
+        return True
+    if method == "GET" and path.startswith(_DEVICE_PAIR_BASE + "/"):
+        tail = path[len(_DEVICE_PAIR_BASE) + 1:]
         if tail and "/" not in tail:
             return True
     # Cluster pairing — announce and claim are unauthenticated.

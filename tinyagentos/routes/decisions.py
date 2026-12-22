@@ -29,6 +29,7 @@ from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
 from tinyagentos import decision_events as _decision_events
 from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
+from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label
 
@@ -966,6 +967,10 @@ async def answer_decision(
     # agents are covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
     if existing is None or ((not user.is_admin or (existing.get("metadata") or {}).get("kind") == "node_signin_link") and existing["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
+
+    device = getattr(request.state, "_device", None)
+    if device and device["platform"] == "embedded" and not embedded_may_answer(existing):
+        return JSONResponse({"error": EMBEDDED_REFUSAL}, status_code=403)
 
     # A session-only card (memory store conversion, node sign-in link): only a signed-in
     # owner or admin session may answer its card, never a token (the local
