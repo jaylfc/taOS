@@ -1560,6 +1560,20 @@ covers:
 - `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list)
 - `GET /api/device/v1/events` -- scope `agents:read` (SSE of owner-filtered agent changes; `Last-Event-ID` resume, closes on revoke or scope loss; see docs/routes.d/16-device-v1.md)
 
+## Platform search (`GET /api/search`)
+
+Results are limited to the signed-in person (`tinyagentos/routes/search.py`):
+
+| Caller | Agents | Agent messages | Shared folders |
+|---|---|---|---|
+| admin session, host token, single-password owner | all | all | all |
+| member session | own, plus agents shared with them | sent or received by an agent they own, under its name, canonical id or handle | folders one of their agents has access to |
+| per-agent local token | itself | its own | folders it has access to |
+
+Ownership is the registry's (`can_access_agent`). An agent shared with a member
+is listed by name only; its messages and folders are not. A folder with no agent
+assigned is found by admins only. Catalog apps are the same for everybody.
+
 ## Agent conversation sessions
 
 A conversation session with an agent is a DM channel between one person
@@ -3572,6 +3586,45 @@ and
   (translated) are served; any other backend type is a 501 naming the model.
   Upstream failures and timeouts are a 502; the backend's key and URL never
   appear in a response or a log line.
+
+**Strata priority and client name.** Strata, the local model engine, has one
+slot. A chat request (streaming or not) may carry
+`X-Strata-Priority: interactive` (only that value, in any case; anything else
+is ignored) to go ahead of normal requests in Strata's queue. Any caller
+permitted to use the model may ask: there is no separate permission for it yet,
+so set it only when a person is waiting for the answer. The gateway also sends
+`X-Client: <caller id>` (the agent id, `node:<id>`, `user:<id>` or `local`,
+reduced to `A-Z a-z 0-9 . _ : @ -` and 64 characters) for Strata's log; an
+`X-Client` sent by the caller is ignored. Both headers go ONLY to a backend
+whose config entry says `engine: strata`, decided per attempt, so a failover to
+another backend drops them. The other request headers are never passed on.
+Embeddings, images and speech are not affected.
+
+The owner sets this once on the Strata backend's entry under `backends:` in
+the controller config:
+
+```yaml
+backends:
+- name: <your Strata backend>
+  type: openai-compatible   # or another self-hosted type such as llama-cpp
+  url: <its URL>
+  engine: strata
+```
+
+Save it with `PUT /api/config` (an administrator's session or the host's local
+token; applies to the next request, no restart). To edit `config.yaml` by hand
+instead, stop the controller, edit, then start it: a running controller can
+overwrite the file. A hosted provider type (`openai`, `anthropic`, `openrouter`,
+`kilocode`, `deepseek`, `nous`) never gets the headers, marked or not, and
+neither does an entry with an empty `url` (for most types, requests for it go to
+the provider's hosted default; an LM Studio one just fails). `openai-compatible` can be either, so mark it only when it
+really is your Strata.
+
+The mark is about one endpoint. Changing the address with
+`PATCH /api/providers/{name}` removes it; `PUT /api/config` saves exactly what
+you send, so take the line out yourself if you move the address there. Editing
+the provider in the Providers app removes it too (the app deletes and re-adds
+the entry), even with the address unchanged. Add the line again afterwards.
 
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and

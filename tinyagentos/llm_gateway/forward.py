@@ -39,6 +39,7 @@ from tinyagentos.cluster.worker_link_transport import make_http_client
 from tinyagentos.llm_gateway import engine_hold
 from tinyagentos.llm_gateway.errors import GatewayError, model_not_found, upstream_error
 from tinyagentos.llm_gateway.resolve import Route
+from tinyagentos.llm_gateway.upstream_headers import upstream_headers
 from tinyagentos.llm_gateway.reasoning_mirror import mirror_choices as _mirror_choices
 from tinyagentos.llm_usage.pricing import Cost, cost_of, find_price, price_usage
 from tinyagentos.llm_usage.usage import UNKNOWN, OpenAIStreamUsage, Usage, ensure_stream_usage, from_openai
@@ -519,6 +520,7 @@ async def _chat_completion_one(
     body: dict,
     principal: str,
     state: Any,
+    interactive: bool = False,
 ) -> dict:
     """Single non-streaming attempt against one backend, with ITS OWN key."""
     # Handle offline model: ensure it's running and add enable_thinking=false
@@ -532,9 +534,7 @@ async def _chat_completion_one(
     payload["model"] = route.upstream_model
     if metadata.get("offline"):
         payload["chat_template_kwargs"] = {"enable_thinking": False}
-    headers = {"content-type": "application/json"}
-    if api_key:
-        headers["authorization"] = f"Bearer {api_key}"
+    headers = upstream_headers(route, api_key, principal, interactive)
     what = f"the backend for model {route.model_name!r}"
 
     with _SchedulerInUse(state, route):
@@ -601,6 +601,7 @@ def _event_stream_for_route(
     body: dict,
     principal: str,
     state: Any,
+    interactive: bool = False,
 ) -> AsyncGenerator[bytes, None]:
     """Single streaming attempt against one backend, with ITS OWN key."""
     url = _build_url(route)
@@ -645,9 +646,7 @@ def _event_stream_for_route(
                     _finish(reason="offline_model_not_ready")
                     raise
             api_key = await resolve_api_key(state, route.api_key_ref)
-            headers = {"content-type": "application/json"}
-            if api_key:
-                headers["authorization"] = f"Bearer {api_key}"
+            headers = upstream_headers(route, api_key, principal, interactive)
             usage_tracker = OpenAIStreamUsage()
             completion_text: list[str] = []
             _buf = b""
@@ -988,7 +987,8 @@ def _caller_error(resp: httpx.Response, route: Route, api_key: str | None) -> Ga
     return GatewayError(status, _redact(message, api_key, route.api_base), type=type_, code=code)
 
 
-async def chat_completion(routes: list[Route], body: dict, principal: str, state: Any) -> dict:
+async def chat_completion(routes: list[Route], body: dict, principal: str, state: Any,
+                          *, interactive: bool = False) -> dict:
     """One non-streaming POST with retry/failover across backends.
 
     Tries each candidate in order on connect error, timeout, or upstream 5xx.
@@ -998,7 +998,7 @@ async def chat_completion(routes: list[Route], body: dict, principal: str, state
     """
     return await _call_with_retry(
         routes,
-        lambda route: _chat_completion_one(route, body, principal, state),
+        lambda route: _chat_completion_one(route, body, principal, state, interactive),
         state,
         principal,
     )
@@ -1015,6 +1015,8 @@ async def chat_completion_stream(
     body: dict,
     principal: str,
     state: Any,
+    *,
+    interactive: bool = False,
 ) -> Any:
     """One SSE stream with retry/failover across backends.
 
@@ -1026,7 +1028,7 @@ async def chat_completion_stream(
 
     gen = _stream_with_retry(
         routes,
-        lambda route: _event_stream_for_route(route, body, principal, state),
+        lambda route: _event_stream_for_route(route, body, principal, state, interactive),
         state,
         principal,
     )
