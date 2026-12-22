@@ -181,8 +181,14 @@ write_credential(path, made["credential"],
                  made.get("server_cert_fingerprint"), made.get("tls_port"))
 ```
 
-That set-up step does not exist yet, and nobody should have to edit the file by
-hand once it does.
+The set-up step is one command on the machine; the owner answers one question
+on their taOS and nobody copies or edits anything:
+
+```sh
+python -m tinyagentos.session_collector.ask \
+  --controller https://CONTROLLER --fingerprint SHA256 \
+  --credential-file ~/.config/taos/collector-credential --machine NAME
+```
 
 **A controller that moves.** `--controller-file PATH` (in place of
 `--controller`) names a file holding the address, read before each message. It
