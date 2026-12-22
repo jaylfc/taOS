@@ -7,6 +7,9 @@ every write route, including the ones project_tasks allows, stays shut.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 from test_routes_projects_agent_tasks import (  # noqa: F401 - ctx is a fixture
@@ -16,6 +19,10 @@ from test_routes_projects_agent_tasks import (  # noqa: F401 - ctx is a fixture
     _new_project,
     _new_task,
     ctx,
+)
+from tinyagentos.delegation_handler import (
+    _validate_delegation_envelope_body,
+    complete_delegation_approval,
 )
 from tinyagentos.routes.agent_auth_requests import _PROJECT_SCOPES, VALID_SCOPES
 from tinyagentos.routes.agent_registry import _ALLOWED_SCOPES
@@ -156,3 +163,26 @@ async def test_project_invite_cannot_be_read_only(ctx):  # noqa: F811
     )
     assert refused.status_code == 400 and "read only" in refused.json()["error"], refused.text
     assert both.status_code == 200, both.text
+
+
+@pytest.mark.asyncio
+async def test_delegated_invite_cannot_be_read_only():
+    """The Decisions card would show read only, but redeeming gives write access."""
+    asked = {"agent_slug": "helper", "display_name": "Helper", "project_id": "p1"}
+    ok, why, _ = _validate_delegation_envelope_body({**asked, "requested_scopes": list(READ)})
+    assert not ok and "read only" in why
+    ok, why, _ = _validate_delegation_envelope_body(
+        {**asked, "requested_scopes": ["project_tasks", *READ]}
+    )
+    assert ok, why
+
+    # A card stored before the check existed is refused when it is approved.
+    invites = SimpleNamespace(mint=AsyncMock())
+    projects = SimpleNamespace(is_project_member=AsyncMock(return_value=True))
+    state = SimpleNamespace(project_store=projects, project_invites=invites)
+    result = await complete_delegation_approval(
+        SimpleNamespace(app=SimpleNamespace(state=state)),
+        decision_metadata={**asked, "contact_id": "c1", "elevated_scopes": list(READ)},
+    )
+    assert result["status"] == "error" and "read only" in result["error"]
+    invites.mint.assert_not_awaited()

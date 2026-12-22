@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from tinyagentos.agent_any_scope import project_invite_scope_error
 from tinyagentos.routes.agent_auth_requests import VALID_SCOPES
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
 
@@ -91,9 +92,9 @@ def _validate_delegation_envelope_body(body: dict) -> tuple[bool, str, Optional[
     # unknown scope would ride through to the mint with no human awareness.
     # Tightening to the closed vocabulary ensures only scopes the system
     # actually enforces can be requested.
-    unknown = sorted(set(requested_scopes) - VALID_SCOPES)
-    if unknown:
-        return False, f"unknown scopes: {unknown}; valid: {sorted(VALID_SCOPES)}", None
+    scope_error = project_invite_scope_error(requested_scopes, VALID_SCOPES)
+    if scope_error:
+        return False, scope_error, None
 
     parsed = {
         "agent_slug": body["agent_slug"].strip(),
@@ -370,6 +371,11 @@ async def complete_delegation_approval(
             "complete_delegation_approval: re-stripped hard-denied scopes %r from stored grant",
             re_denied,
         )
+
+    # A decision stored before this check, or one that lost project_tasks on the way.
+    scope_error = project_invite_scope_error(safe_scopes, VALID_SCOPES)
+    if scope_error:
+        return {"status": "error", "error": scope_error}
 
     try:
         invite = await invite_store.mint(
