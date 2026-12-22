@@ -1,0 +1,1 @@
+- A second Allow on an approved coding sessions request no longer says it expired. A request or pairing card that runs out is now taken away even if the first try fails, or the device restarted its pairing.
