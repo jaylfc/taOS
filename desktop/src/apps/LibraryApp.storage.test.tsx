@@ -56,9 +56,12 @@ function jsonResponse(body: unknown, status = 200) {
   } as Response);
 }
 
-function createFetchMock(usage: Record<string, unknown> = MOCK_USAGE) {
+function createFetchMock(usage: Record<string, unknown> = MOCK_USAGE, isAdmin = true) {
   return vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
+    if (url === "/auth/status") {
+      return jsonResponse({ user: { is_admin: isAdmin } });
+    }
     if (url.startsWith("/api/knowledge/items")) {
       return jsonResponse({ items: MOCK_ITEMS, count: MOCK_ITEMS.length });
     }
@@ -135,5 +138,12 @@ describe("LibraryApp storage view", () => {
     render(<LibraryApp windowId="test-win" />);
     await openStorage();
     await waitFor(() => screen.getByText(/Paused at cap/), { timeout: 5000 });
+  });
+
+  it("tells a member the figure counts only their own items", async () => {
+    vi.stubGlobal("fetch", createFetchMock(MOCK_USAGE, false) as unknown as typeof fetch);
+    render(<LibraryApp windowId="test-win" />);
+    await openStorage();
+    await waitFor(() => screen.getByText(/used by your items.*for the whole library/), { timeout: 5000 });
   });
 });

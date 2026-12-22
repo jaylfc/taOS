@@ -15,6 +15,9 @@ from fastapi import HTTPException, Request
 from tinyagentos.auth_context import current_user, is_human_admin, require_owner_or_admin
 
 
+_CAP_SIZES = re.compile(r": \d+ of \d+ bytes used")
+
+
 def owner_scope(request: Request) -> str | None:
     """``None`` for an admin (no filter), else the owner id to filter by."""
     if is_human_admin(request):
@@ -34,6 +37,20 @@ async def get_visible_item(request: Request, store, item_id: str) -> dict | None
             raise
         return None
     return item
+
+
+async def cap_status_for(request: Request, store) -> dict:
+    """The storage cap as the caller may see it.
+
+    The cap and whether it is reached apply to the whole library; a member's
+    ``total_bytes`` counts only their own items.
+    """
+    status = await store.storage_cap_status()
+    scope = owner_scope(request)
+    if scope is None:
+        return status
+    own = await store.get_storage_summary(user_id=scope)
+    return {**status, "total_bytes": own["total_bytes"]}
 
 
 def _without_locations(value, roots: tuple[str, ...]):
@@ -90,8 +107,12 @@ def present_artifacts(request: Request, artifacts: list[dict], library_dir: Path
 
 
 def present_jobs(request: Request, jobs: list[dict], library_dir: Path) -> list[dict]:
-    """Jobs as the caller may see them: error text without storage locations."""
+    """Jobs as the caller may see them: error text without storage locations
+    or library-wide sizes (older pause messages quoted the whole total)."""
     if is_human_admin(request):
         return jobs
     roots = _roots(library_dir)
-    return [{**job, "error": _without_locations(job.get("error", ""), roots)} for job in jobs]
+    return [
+        {**job, "error": _CAP_SIZES.sub("", _without_locations(job.get("error", ""), roots))}
+        for job in jobs
+    ]

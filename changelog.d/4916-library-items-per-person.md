@@ -4,7 +4,18 @@
   only their own items, and jobs and storage usage are counted the same way; a
   per-agent token acts for the agent's owner. Members are not shown where files
   are stored. Admins and the host token see and manage everything, as
-  before. Source rules and Library settings remain library-wide.
+  before.
+- Library items and totals are kept per member. The sizes a member sees (storage
+  view, download status, paused downloads) count only their own items; the
+  storage cap and whether it is reached still apply to the whole Library, and
+  pause messages no longer quote sizes. Admins see the whole.
+- Source rules and Library settings are library-wide, and only an admin can
+  change them (`POST` and `DELETE /api/library/rules`, `PUT
+  /api/library/settings`). Members and agent tokens can read them; in the app
+  members see them read-only with a note saying so.
+- Each download and video thumbnail now goes in a folder for its item. Existing
+  libraries are not moved: a file two items share is kept until the last of
+  them is deleted.
   Upgrade: the database gains an owner column automatically on first use, with
   nothing to run. Items added before this update have no recorded owner, so only
   admins see them, including items a member added earlier. There is no sharing

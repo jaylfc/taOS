@@ -22,11 +22,17 @@ from fastapi.responses import JSONResponse
 from tinyagentos.auth_context import CurrentUser, require_admin
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.library_access import (
+    cap_status_for,
     get_visible_item,
     owner_scope,
     present_artifacts,
     present_item,
     present_jobs,
+)
+from tinyagentos.library_files import (
+    delete_item_and_files,
+    file_lock,
+    remove_unshared,
 )
 from tinyagentos.library_ingest import (
     _detect_kind_from_filename,
@@ -244,26 +250,6 @@ async def delete_item(request: Request, item_id: str):
     if not item:
         return JSONResponse({"error": f"Item {item_id!r} not found"}, status_code=404)
 
-    # Remove on-disk files
-    storage_path = item.get("storage_path", "")
-    if storage_path and (p := Path(storage_path)).exists():
-        try:
-            p.unlink()
-        except OSError:
-            logger.warning("Failed to remove storage file %s for item %s",
-                           storage_path, item_id)
-
-    # Remove artifacts from disk
-    artifacts = await store.get_artifacts(item_id)
-    for art in artifacts:
-        art_path = art.get("path", "")
-        if art_path and (ap := Path(art_path)).exists():
-            try:
-                ap.unlink()
-            except OSError:
-                logger.warning("Failed to remove artifact %s for item %s",
-                               art_path, item_id)
-
     # Remove collections folder
     storage_dir = _library_dir(request)
     item_collection_dir = storage_dir.parent / "collections" / item_id
@@ -275,7 +261,7 @@ async def delete_item(request: Request, item_id: str):
             logger.warning("Failed to remove collection dir %s for item %s",
                            item_collection_dir, item_id)
 
-    await store.delete_item(item_id)
+    await delete_item_and_files(store, item, storage_dir)
     return {"status": "deleted", "item_id": item_id}
 
 
@@ -337,19 +323,14 @@ async def reprocess_item(request: Request, item_id: str):
     storage_dir = _library_dir(request)
     old_artifacts = await store.get_artifacts(item_id)
     item_storage_path = item.get("storage_path", "")
-    for art in old_artifacts:
-        art_path = art.get("path", "")
-        if art_path and art_path == item_storage_path:
-            # This artifact records the source file — skip deletion.
-            logger.debug("Skipping unlink of source file %s for item %s",
-                         art_path, item_id)
-        elif art_path and (ap := Path(art_path)).exists():
-            try:
-                ap.unlink()
-            except OSError:
-                logger.warning("Failed to remove artifact %s for item %s",
-                               art_path, item_id)
-        await store.delete_artifact(art["id"])
+    async with file_lock(store):
+        # This artifact may record the source file, which is never removed.
+        await remove_unshared(store, item_id, [
+            art["path"] for art in old_artifacts
+            if art.get("path") != item_storage_path
+        ])
+        for art in old_artifacts:
+            await store.delete_artifact(art["id"])
 
     # Status was already atomically set to pending by try_update_item_status above;
     # re-queue the pipeline now.  If scheduling fails, roll back to ready so the
@@ -402,16 +383,13 @@ async def trigger_download(
     # queueing a download that cannot run. run_heavy_pipeline enforces
     # the same check for the auto-download path; this pre-check keeps
     # the manual trigger honest in its response and job record.
-    cap_status = await store.storage_cap_status()
+    cap_status = await cap_status_for(request, store)
     if cap_status["paused_at_cap"]:
         job_id = await store.create_job(item_id, "heavy_download")
         await store.update_job(
             job_id,
             state="paused",
-            error=(
-                f"Storage cap reached: {cap_status['total_bytes']} of "
-                f"{cap_status['cap_bytes']} bytes used; download paused."
-            ),
+            error="Storage cap reached; download paused.",
         )
         return JSONResponse(
             {
@@ -484,7 +462,7 @@ async def download_status(request: Request, item_id: str):
     download_path = item.get("download_path", "")
     download_bytes = item.get("download_bytes", 0)
 
-    cap_status = await store.storage_cap_status()
+    cap_status = await cap_status_for(request, store)
     return {
         "item_id": item_id,
         "downloaded": bool(download_path),
@@ -502,14 +480,17 @@ async def download_status(request: Request, item_id: str):
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/library/rules")
+@router.post("/api/library/rules", dependencies=[Depends(require_admin)])
 async def create_rule(
     request: Request,
     source_pattern: str = Form(...),
     quality: str | None = Form("720"),
     auto_download: bool = Form(False),
 ):
-    """Create a source rule for automatic heavy download triggers."""
+    """Create a source rule for automatic heavy download triggers.
+
+    Admin-only, as is deletion: a rule acts on everyone's items.
+    """
     store = await _get_library_store(request)
     existing = await store.list_rules()
     if any(
@@ -544,7 +525,7 @@ async def list_rules(request: Request):
     return {"rules": rules, "count": len(rules)}
 
 
-@router.delete("/api/library/rules/{rule_id}")
+@router.delete("/api/library/rules/{rule_id}", dependencies=[Depends(require_admin)])
 async def delete_rule(request: Request, rule_id: str):
     """Delete a source rule."""
     store = await _get_library_store(request)

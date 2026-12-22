@@ -11,6 +11,8 @@ export interface SourceRuleDraft {
 }
 
 interface Props {
+  /** False for members: the rules are listed with no controls. */
+  canEdit: boolean;
   rules: LibrarySourceRule[];
   draft: SourceRuleDraft;
   onDraftChange: Dispatch<SetStateAction<SourceRuleDraft>>;
@@ -20,7 +22,7 @@ interface Props {
 }
 
 /** Library settings: the per-source download rules. */
-export function SourceRulesSection({ rules, draft, onDraftChange, error, onAdd, onDelete }: Props) {
+export function SourceRulesSection({ canEdit, rules, draft, onDraftChange, error, onAdd, onDelete }: Props) {
   return (
     <section>
       <p className="text-[10px] uppercase tracking-wider text-shell-text-tertiary mb-2">Per-source Rules</p>
@@ -47,7 +49,7 @@ export function SourceRulesSection({ rules, draft, onDraftChange, error, onAdd, 
                 <td className="py-1.5 pr-2 text-shell-text-secondary">{rule.quality}</td>
                 <td className="py-1.5 pr-2 text-shell-text-secondary">{rule.auto_download ? "Yes" : "No"}</td>
                 <td className="py-1.5">
-                  <Button
+                  {canEdit && <Button
                     variant="ghost"
                     size="icon"
                     className="h-6 w-6 hover:text-red-400 hover:bg-red-500/15"
@@ -55,7 +57,7 @@ export function SourceRulesSection({ rules, draft, onDraftChange, error, onAdd, 
                     aria-label={`Delete rule for ${rule.source_pattern}`}
                   >
                     <Trash2 size={11} />
-                  </Button>
+                  </Button>}
                 </td>
               </tr>
             ))}
@@ -66,7 +68,7 @@ export function SourceRulesSection({ rules, draft, onDraftChange, error, onAdd, 
       )}
 
       {/* Add rule form */}
-      <div className="border-t border-white/5 pt-3 mt-3 space-y-2">
+      {canEdit && <div className="border-t border-white/5 pt-3 mt-3 space-y-2">
         <p className="text-[10px] text-shell-text-tertiary uppercase tracking-wider">Add rule</p>
         <div className="grid grid-cols-3 gap-2">
           <div className="space-y-1">
@@ -113,7 +115,7 @@ export function SourceRulesSection({ rules, draft, onDraftChange, error, onAdd, 
         >
           Add rule
         </Button>
-      </div>
+      </div>}
     </section>
   );
 }

@@ -71,6 +71,7 @@ import { withCsrf } from "@/lib/csrf";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { useDragSource } from "@/shell/dnd/use-drag-source";
 import { SourceRulesSection } from "./library/SourceRulesSection";
+import { useIsAdmin } from "./library/useIsAdmin";
 import type { SourceRuleDraft } from "./library/SourceRulesSection";
 
 /* ------------------------------------------------------------------ */
@@ -275,6 +276,7 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
   const jobsLoadedRef = useRef(false);
 
   /* ---------- settings (#2060: server-persisted) ---------- */
+  const isAdmin = useIsAdmin();
   const [settings, setSettings] = useState<LibrarySettings>({ ...DEFAULT_LIBRARY_SETTINGS });
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [capDraft, setCapDraft] = useState<string>(String(DEFAULT_LIBRARY_SETTINGS.storage_cap_bytes));
@@ -1561,7 +1563,9 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs">
               <span className="text-shell-text-secondary">
-                {data.cap_bytes > 0
+                {isAdmin === false && data.cap_bytes > 0
+                  ? `${fmtBytes(data.total_bytes)} used by your items, ${fmtBytes(data.cap_bytes)} cap for the whole library`
+                  : data.cap_bytes > 0
                   ? `${fmtBytes(data.total_bytes)} used of ${fmtBytes(data.cap_bytes)} cap`
                   : `${fmtBytes(data.total_bytes)} used (no cap set)`}
               </span>
@@ -1663,6 +1667,11 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
             {settingsError}
           </div>
         )}
+        {isAdmin === false && (
+          <p className="text-xs text-shell-text-secondary">
+            Only an administrator can change Library settings and source rules.
+          </p>
+        )}
         {/* Preferred Quality */}
         <section>
           <p className="text-[10px] uppercase tracking-wider text-shell-text-tertiary mb-2">Preferred Quality</p>
@@ -1672,6 +1681,7 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
             </label>
             <select
               id="preferred-quality"
+              disabled={!isAdmin}
               value={settings.preferred_quality}
               onChange={(e) => void handleQualityChange(e.target.value)}
               className="flex h-9 w-full rounded-lg border border-white/10 bg-shell-bg-deep px-3 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40"
@@ -1692,6 +1702,7 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
             </label>
             <Input
               id="storage-cap"
+              disabled={!isAdmin}
               type="number"
               min={0}
               value={capDraft}
@@ -1705,6 +1716,7 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
         </section>
 
         <SourceRulesSection
+          canEdit={isAdmin === true}
           rules={sourceRules}
           draft={newSourceRule}
           onDraftChange={setNewSourceRule}
