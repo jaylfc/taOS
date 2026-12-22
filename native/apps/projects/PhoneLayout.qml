@@ -13,6 +13,7 @@ Item {
     required property var registry
     readonly property bool inProject: !engine.myWork && engine.selectedProjectId !== ""
     readonly property bool onBoard: registry.currentId === "board"
+    readonly property bool pageShown: body.currentIndex === 2   // a tab page is what is on screen
     property alias pageSlot: pageArea
     objectName: "phoneLayout"
     signal membersRequested()
@@ -29,8 +30,10 @@ Item {
         moveMenu.open()
     }
     function showTab(t) {
+        const fromSearch = root.tab === "search"
         root.tab = t
-        if (t === "board") registry.show("board")
+        // coming back from Search returns to the project as it was left; Board again goes to the board
+        if (t === "board" && !fromSearch) registry.show("board")
         if (t === "mine") engine.selectProject("__mine__")
         else if (t === "board" && engine.myWork) engine.selectProject(projectPick.lastReal)
     }
@@ -47,7 +50,10 @@ Item {
         }
     }
     Timer { id: flagsTimer; interval: 700; onTriggered: root.runFlags() }
-    Component.onCompleted: if (engine.state === "ready") flagsTimer.start()
+    // a window that turns narrow builds this layout with a project already chosen: remember it too, or
+    // "Board" after "My work" has nowhere to go back to
+    function noteProject() { if (!engine.myWork && engine.selectedProjectId !== "") projectPick.lastReal = engine.selectedProjectId }
+    Component.onCompleted: { noteProject(); if (engine.state === "ready") flagsTimer.start() }
     Connections {
         target: root.engine
         function onStateChanged() { if (root.engine.state === "ready") flagsTimer.start() }
@@ -55,7 +61,7 @@ Item {
     Connections {
         target: root.engine
         function onSelectedProjectIdChanged() {}
-        function onProjectChanged() { if (!root.engine.myWork && root.engine.selectedProjectId !== "") projectPick.lastReal = root.engine.selectedProjectId }
+        function onProjectChanged() { root.noteProject() }
         function onCardCreated(id) { root.engine.selectCard(id) }
     }
     QtObject { id: projectPick; property string lastReal: "" }
@@ -166,6 +172,7 @@ Item {
 
         // ---- body -----------------------------------------------------------------------------
         StackLayout {
+            id: body
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: root.tab === "search" ? 1 : root.inProject && !root.onBoard ? 2 : 0

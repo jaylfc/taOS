@@ -4,9 +4,12 @@
 // all unready, so the tests swap in a registry of their own with tiny pages.
 // With TAOS_SHELL_SHOTS=<dir> the shell with several tabs is also saved as pictures. The test sets no theme, so they
 // show the built-in dark colours; tests/shots.sh takes dark and light from the real app.
+#include <QAbstractItemModel>
 #include <QAccessible>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 
@@ -99,6 +102,52 @@ class TstProjectsShell : public QObject
         w->grabWindow().save(dir + u'/' + name + u".png"_s);
     }
 
+    QJsonArray reqs() { return jsonOf(httpRaw(m_port, "GET", "/__fake/projects", {})).value(u"reqs"_s).toArray(); }
+    int projectRows(QQuickWindow *w)
+    {
+        auto *m = qobject_cast<QAbstractItemModel *>(engineOf(w)->property("projects").value<QObject *>());
+        return m ? m->rowCount() : -1;
+    }
+    bool signIn()
+    {
+        m_host->session().signIn(u"alex"_s, u"hunter2-secret-pw"_s);
+        return m_host->waitSignedIn();
+    }
+    // nothing of the person who was signed in is left in the window
+    void verifyForgotten(QQuickWindow *w)
+    {
+        QObject *c = context(w), *e = engineOf(w);
+        QVERIFY(waitFor([&] { return c->property("projectId").toString().isEmpty(); }));
+        for (const char *p : {"slug", "name", "description", "status", "leadMemberId", "elementId", "elementSlug"})
+            QCOMPARE(c->property(p).toString(), QString());
+        QCOMPARE(c->property("state").toString(), u"none"_s);
+        QCOMPARE(c->property("startupArgs").toStringList(), QStringList());
+        QCOMPARE(e->property("selectedProjectId").toString(), QString());
+        QCOMPARE(e->property("selectedProjectName").toString(), QString());
+        QCOMPARE(e->property("selectedCardId").toString(), QString());
+        QCOMPARE(e->property("selected").toMap(), QVariantMap());
+        QCOMPARE(e->property("filterSearch").toString(), QString());
+        QCOMPARE(e->property("currentUserId").toString(), QString());
+        QCOMPARE(projectRows(w), 0);
+        QCOMPARE(e->property("totalCount").toInt(), 0);
+        QCOMPARE(e->property("readyCount").toInt(), 0);
+        QObject *panel = named(w, "membersPanel");
+        QCOMPARE(panel->property("projectId").toString(), QString());
+        QVERIFY(waitFor([&] { return !panel->property("visible").toBool(); }));
+        QCOMPARE(named(w, "membersEngine")->property("members").toList().size(), 0);
+        QCOMPARE(current(w), u"board"_s);
+        QCOMPARE(QDir(m_cache.path()).entryList({u"*.json"_s}, QDir::Files), QStringList());
+    }
+    // a button of the phone's bottom bar, by the name a screen reader hears
+    QQuickItem *section(QQuickWindow *w, const QString &name)
+    {
+        QQuickItem *bar = shown(w, u"phoneTabs"_s);
+        return findItem(bar, [&](QQuickItem *i) {
+            QAccessibleInterface *a = QAccessible::queryAccessibleInterface(i);
+            return a && a->role() == QAccessible::PageTab && a->text(QAccessible::Name) == name;
+        });
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -107,12 +156,17 @@ private Q_SLOTS:
         QDir().mkpath(m_tmp.filePath(u"plug/tests"_s));
         QFile f(m_tmp.filePath(u"plug/tests/fake_shellprobe.py"_s));
         QVERIFY(f.open(QIODevice::WriteOnly));
+        // "mine" gives the project list of a second person, so that signing in again is somebody else
         f.write("state = {'seeds': 0, 'knob': None}\n"
-                "def seed():\n    state['seeds'] += 1\n    state['knob'] = None\n"
+                "other = {'mine': None}\n"
+                "def seed():\n    state['seeds'] += 1\n    state['knob'] = None\n    other['mine'] = None\n"
                 "def handle(handler, verb, path, query, body):\n"
+                "    if other['mine'] and verb == 'GET' and path == '/api/projects':\n"
+                "        handler.send_json({'items': other['mine']})\n        return True\n"
                 "    if 'probe' not in path:\n        return False\n"
                 "    handler.send_json({'verb': verb, 'path': path, 'body': body})\n    return True\n"
                 "def control(body):\n    if 'probe' in body:\n        state['knob'] = body['probe']\n"
+                "    if 'mine' in body:\n        other['mine'] = body['mine']\n"
                 "def stats():\n    return {'probe': dict(state)}\n");
         f.close();
         qputenv("TAOS_PROJECTS_FAKE_PLUGINS", m_tmp.filePath(u"plug"_s).toUtf8());
@@ -130,7 +184,9 @@ private Q_SLOTS:
     void init()
     {
         m_host->unload();
-        control({{u"seed"_s, true}, {u"unreachable"_s, false}, {u"forbid"_s, QJsonArray()}, {u"delay_ms"_s, 0}});
+        control({{u"seed"_s, true}, {u"unreachable"_s, false}, {u"forbid"_s, QJsonArray()}, {u"delay_ms"_s, 0}, {u"fail_next"_s, QJsonValue()}});
+        if (m_host->session().state() != Taos::Session::SignedIn)
+            QVERIFY(signIn());
         for (const QString &f : QDir(m_cache.path()).entryList(QDir::Files))
             QFile::remove(m_cache.path() + u'/' + f);
     }
@@ -420,6 +476,8 @@ private Q_SLOTS:
         QCOMPARE(c->property("leadMemberId").toString(), u"taos-dev"_s);
         QVERIFY(c->property("createdAt").toDouble() > 0);
         QCOMPARE(c->property("elementId").toString(), QString());
+        QVERIFY2(c->property("elementSlug").isValid(), "no elementSlug beside elementId");
+        QCOMPARE(c->property("elementSlug").toString(), QString());
 
         control({{u"delay_ms"_s, 600}});
         select(w, u"prj-site"_s);
@@ -464,6 +522,172 @@ private Q_SLOTS:
             QVERIFY(waitFor([&] { return done; }));
             QCOMPARE(got.value(u"path"_s).toString(), path);
         }
+    }
+
+    void sign_out_forgets_the_project_and_unloads_pages()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(useTabs(w, {u"files"_s}));
+        QObject *e = engineOf(w);
+        QString card;
+        QMetaObject::invokeMethod(e->property("readyModel").value<QObject *>(), "idAt", Q_RETURN_ARG(QString, card), Q_ARG(int, 0));
+        QMetaObject::invokeMethod(e, "selectCard", Q_ARG(QString, card));
+        QMetaObject::invokeMethod(e, "setSearch", Q_ARG(QString, u"e"_s));
+        launch({u"--file"_s, u"docs/plan.md"_s});
+        QPointer<QQuickItem> page;
+        QVERIFY(waitFor([&] { page = byName(w, u"testPage-files"_s); return page != nullptr; }));
+        QObject *panel = named(w, "membersPanel");
+        QMetaObject::invokeMethod(panel, "open");
+        QVERIFY(waitFor([&] { return !named(w, "membersEngine")->property("members").toList().isEmpty(); }));
+        shot(w, u"signout-before-1280x820"_s);
+
+        m_host->session().signOut();
+        verifyForgotten(w);
+        QVERIFY2(waitFor([&] { return page.isNull(); }), "the tab page is still loaded");
+        shot(w, u"signout-after-1280x820"_s);
+
+        // an answer still on its way when the person leaves brings nothing back
+        control({{u"delay_ms"_s, 700}});
+        QVERIFY(signIn());
+        QTest::qWait(150);
+        m_host->session().signOut();
+        QTest::qWait(2000);
+        verifyForgotten(w);
+    }
+
+    void an_expired_session_forgets_the_project()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(useTabs(w, {u"files"_s}));
+        clickTab(w, u"files"_s);
+        QPointer<QQuickItem> page;
+        QVERIFY(waitFor([&] { page = byName(w, u"testPage-files"_s); return page != nullptr; }));
+        control({{u"fail_next"_s, QJsonObject{{u"path"_s, u"/api/projects"_s}, {u"status"_s, 401}, {u"times"_s, 1}}}});
+        QMetaObject::invokeMethod(engineOf(w), "refresh");
+        QVERIFY(waitFor([&] { return m_host->session().state() == Taos::Session::SignedOut; }));
+        verifyForgotten(w);
+        QVERIFY2(waitFor([&] { return page.isNull(); }), "the tab page is still loaded");
+        QCOMPARE(engineOf(w)->property("state").toString(), u"signedout"_s);
+    }
+
+    void the_next_person_never_requests_the_old_project()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QObject *e = engineOf(w);
+        QCOMPARE(e->property("selectedProjectId").toString(), u"prj-taos"_s);
+        m_host->session().signOut();
+        QTest::qWait(400); // the old person's requests are done
+        control({{u"mine"_s, QJsonArray{QJsonObject{{u"id"_s, u"prj-site"_s}, {u"name"_s, u"Website"_s}, {u"slug"_s, u"site"_s},
+                                                     {u"status"_s, u"active"_s}}}}});
+        const int mark = reqs().size();
+        QVERIFY(signIn());
+        QVERIFY(waitFor([&] { return e->property("selectedProjectId").toString() == u"prj-site"_s
+                                  && context(w)->property("name").toString() == u"Website"_s; }));
+        QTest::qWait(500);
+        const QJsonArray all = reqs();
+        QVERIFY(all.size() > mark);
+        for (int i = mark; i < all.size(); ++i) {
+            const QString path = all.at(i).toObject().value(u"path"_s).toString();
+            QVERIFY2(!path.contains(u"prj-taos"_s), qPrintable(u"the next person asked for "_s + path));
+        }
+        QCOMPARE(projectRows(w), 1);
+        shot(w, u"signout-second-person-1280x820"_s);
+    }
+
+    void a_launch_made_while_signed_out_is_kept()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(useTabs(w, {u"files"_s}));
+        m_host->session().signOut();
+        QTest::qWait(400); // the sign-out is answered: a sign-in that overtook it would be forgotten with it
+        launch({u"--project"_s, u"prj-site"_s, u"--tab"_s, u"files"_s});
+        QVERIFY(signIn());
+        QVERIFY(waitFor([&] { return engineOf(w)->property("selectedProjectId").toString() == u"prj-site"_s && current(w) == u"files"_s; }));
+    }
+
+    void a_tab_behind_phone_search_is_not_active()
+    {
+        QQuickWindow *w = open(390, 844);
+        QVERIFY(w);
+        QVERIFY(useTabs(w, {u"files"_s, u"lists"_s}));
+        clickTab(w, u"files"_s);
+        QPointer<QQuickItem> page;
+        QVERIFY(waitFor([&] { page = byName(w, u"testPage-files"_s); return page && page->property("active").toBool(); }));
+        shot(w, u"phone-files-390x844"_s);
+
+        QQuickItem *search = section(w, u"Search"_s);
+        QVERIFY(search);
+        clickItem(w, search);
+        QVERIFY(waitFor([&] { return shown(w, u"phoneSearch"_s) != nullptr; }));
+        QVERIFY(waitFor([&] { return !page->property("active").toBool(); }));
+        shot(w, u"phone-files-behind-search-390x844"_s);
+        // a tab chosen from the keyboard while Search covers it is loaded, but not active
+        QTest::keyClick(w, Qt::Key_PageDown, Qt::ControlModifier);
+        QCOMPARE(current(w), u"lists"_s);
+        QQuickItem *other = nullptr;
+        QVERIFY(waitFor([&] { other = byName(w, u"testPage-lists"_s); return other != nullptr; }));
+        QCOMPARE(other->property("active").toBool(), false);
+        QTest::keyClick(w, Qt::Key_PageUp, Qt::ControlModifier);
+        QCOMPARE(current(w), u"files"_s);
+        QCOMPARE(page->property("active").toBool(), false);
+
+        // back from Search is back to the tab that was left, with the same page
+        QQuickItem *board = section(w, u"Board"_s);
+        QVERIFY(board);
+        clickItem(w, board);
+        QVERIFY(waitFor([&] { return page->property("active").toBool(); }));
+        QCOMPARE(current(w), u"files"_s);
+        QCOMPARE(byName(w, u"testPage-files"_s), page.data());
+        shot(w, u"phone-files-back-390x844"_s);
+        // Board again, already on the project, goes to the board
+        board = section(w, u"Board"_s);
+        QVERIFY(board);
+        clickItem(w, board);
+        QVERIFY(waitFor([&] { return current(w) == u"board"_s; }));
+        QCOMPARE(page->property("active").toBool(), false);
+
+        // My work is no project either
+        clickTab(w, u"files"_s);
+        QQuickItem *mine = section(w, u"My work"_s);
+        QVERIFY(mine);
+        clickItem(w, mine);
+        QVERIFY(waitFor([&] { return !page->property("active").toBool(); }));
+        // and a wide window has no Search to hide behind
+        board = section(w, u"Board"_s);
+        QVERIFY(board);
+        clickItem(w, board);
+        QVERIFY(waitFor([&] { return current(w) == u"files"_s && page->property("active").toBool(); }));
+        search = section(w, u"Search"_s);
+        QVERIFY(search);
+        clickItem(w, search);
+        QVERIFY(waitFor([&] { return !page->property("active").toBool(); }));
+        w->resize(1280, 820);
+        QVERIFY(waitFor([&] { return page->property("active").toBool(); }));
+    }
+
+    void tab_labels_are_measured_again_on_a_font_change()
+    {
+        QQuickWindow *w = open(800, 900);
+        QVERIFY(w);
+        QVERIFY(useTabs(w, kAll));
+        QVERIFY(waitFor([&] { return shown(w, u"tabMore"_s) != nullptr; }));
+        QQuickItem *strip = shown(w, u"tabStrip"_s);
+        QObject *metrics = nullptr;
+        for (QObject *o : strip->findChildren<QObject *>())
+            if (QByteArray(o->metaObject()->className()).contains("FontMetrics"))
+                metrics = o;
+        QVERIFY2(metrics, "no font metrics in the strip");
+        const qreal width = steady(w, {u"tab-board"_s})->width();
+        const int over = strip->property("overflowIds").toStringList().size();
+        QFont font = metrics->property("font").value<QFont>();
+        font.setPixelSize(font.pixelSize() * 2);
+        QVERIFY(metrics->setProperty("font", font));
+        QVERIFY(waitFor([&] { return tab(w, u"board"_s) && tab(w, u"board"_s)->width() > width; }));
+        QVERIFY(waitFor([&] { return strip->property("overflowIds").toStringList().size() > over; }));
     }
 
     void pictures_of_the_shell()

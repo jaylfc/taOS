@@ -67,6 +67,17 @@ void ProjectContext::setProjectId(const QString &id)
     refresh();
 }
 
+void ProjectContext::forget()
+{
+    m_launch = {};
+    m_argsProject.clear();
+    if (!m_args.isEmpty()) {
+        m_args.clear();
+        Q_EMIT startupArgsChanged();
+    }
+    setProjectId(QString());
+}
+
 void ProjectContext::refresh()
 {
     if (m_projectId.isEmpty() || !client())

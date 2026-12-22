@@ -276,6 +276,7 @@ private:
     QStringList m_flags;
     bool m_loaded = false;
     int m_gen = 0;   ///< bumped on every project switch: replies of an older project are dropped
+    int m_session = 0;   ///< bumped on sign-out: replies asked for the previous person are dropped
 };
 
 } // namespace Taos::ProjectsApp

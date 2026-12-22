@@ -23,6 +23,8 @@ class ProjectContext : public QObject
     Q_PROPERTY(QString leadMemberId READ leadMemberId NOTIFY projectChanged)
     /// The element the tabs are scoped to; empty until elements exist here.
     Q_PROPERTY(QString elementId READ elementId NOTIFY projectChanged)
+    /// That element's slug (files routes take slugs); empty with elementId.
+    Q_PROPERTY(QString elementSlug READ elementSlug NOTIFY projectChanged)
     /// none | loading | ready | refused | error
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged)
@@ -43,11 +45,14 @@ public:
     double createdAt() const { return m_createdAt; }
     QString leadMemberId() const { return m_lead; }
     QString elementId() const { return {}; }
+    QString elementSlug() const { return {}; }
     QString state() const { return m_state; }
     QString errorText() const { return m_error; }
     QStringList startupArgs() const { return m_args; }
 
     Q_INVOKABLE void refresh();
+    /// Signed out: no project, no launch arguments, no launch waiting.
+    Q_INVOKABLE void forget();
     /// Read a launch or a second launch's command line. True when it says which tab to open; openingTab() answers.
     Q_INVOKABLE bool takeArguments(const QStringList &args);
     /// The tab to open for the current project, out of `available`: what the launch asked for (once), else the one

@@ -3,7 +3,9 @@
 # Offscreen screenshots of the Projects app against the fake controller (effects such as blur do not render
 # offscreen; the rest does).
 #   shots.sh <build dir> <out dir> [matrix|quick|probe]
-#   shots.sh <build dir> <out dir> tab <tab id>    that tab on desktop, mid and phone, dark and light (--tab)
+#   shots.sh <build dir> <out dir> tab <tab id>    that tab on desktop, ultrawide, mid and phone, dark and light (--tab)
+# THEMES="a b" repeats the tab shots for each of those themes (TAOS_THEME); unset, the default theme. The themes
+# are the shipped ones in native/shell/themes unless TAOS_THEME_DIR says otherwise.
 # Needs python3. Starts the fake controller on a free port, seeds a desktop session, takes the shots, stops it.
 set -euo pipefail
 B=$1; OUT=$2; MODE=${3:-matrix}
@@ -40,10 +42,16 @@ fi
 
 if [ "$MODE" = tab ]; then
   TAB=${4:?tab id}
-  for size in 1280x820 1920x1080 800x900 390x844; do
-    for variant in dark light; do
-      ctl '{"seed":true}'
-      shot "tab-$TAB-$size-$variant" "$size" "$variant" --project prj-taos --tab "$TAB"
+  for theme in ${THEMES:-default}; do
+    suffix=""
+    if [ -n "${THEMES:-}" ]; then
+      export TAOS_THEME=$theme TAOS_THEME_DIR=${TAOS_THEME_DIR:-$HERE/../../../shell/themes}; suffix="-$theme"
+    fi
+    for size in 1280x820 1920x1080 3840x1200 800x900 390x844; do
+      for variant in dark light; do
+        ctl '{"seed":true}'
+        shot "tab-$TAB-$size-$variant$suffix" "$size" "$variant" --project prj-taos --tab "$TAB"
+      done
     done
   done
   exit 0

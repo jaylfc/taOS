@@ -98,6 +98,7 @@ void BoardEngine::setWindowActive(bool on)
 
 void BoardEngine::start()
 {
+    setState(u"loading"_s);   // "signedout" is left from the last person
     m_clock.start();
     m_retry.start();
     if (client())
@@ -142,11 +143,41 @@ void BoardEngine::loadProjectCache()
     fetchProjects();
 }
 
+// The session is over, by sign-out or by a 401: nothing of this person stays, in memory or on the disk.
 void BoardEngine::stop()
 {
     m_clock.stop();
     m_retry.stop();
     closeStream();
+    ++m_session;
+    ++m_gen;
+    ++m_loadSeq;
+    ++m_detailSeq;
+    BoardCache::clear();
+    m_cards.clear();
+    m_pending.clear();
+    m_ownTouch.clear();
+    m_projects.setRows({});
+    for (QString *s : {&m_projectId, &m_selected, &m_userId, &m_wantProject, &m_wantCard, &m_editing, &m_actionError, &m_error})
+        s->clear();
+    for (QVariantList *l : {&m_comments, &m_checklist, &m_activity, &m_ancestry})
+        l->clear();
+    m_flags.clear();
+    m_filters = {};
+    m_mine = m_loading = m_loaded = m_stale = false;
+    m_detailLoading = m_changedAway = 0;
+    m_doneLimit = 50;
+    m_cacheTime = 0;
+    setState(u"loading"_s);
+    rebuild();
+    Q_EMIT projectChanged();
+    Q_EMIT selectedChanged();
+    Q_EMIT detailChanged();
+    Q_EMIT filtersChanged();
+    Q_EMIT userChanged();
+    Q_EMIT editingChanged();
+    Q_EMIT actionErrorChanged();
+    Q_EMIT changedAwayChanged();
 }
 
 void BoardEngine::closeStream()
@@ -163,8 +194,8 @@ void BoardEngine::closeStream()
 
 void BoardEngine::fetchUser()
 {
-    client()->call(u"auth.me"_s)->then(this, [this](const Taos::Result &r) {
-        if (!r.ok())
+    client()->call(u"auth.me"_s)->then(this, [this, session = m_session](const Taos::Result &r) {
+        if (session != m_session || !r.ok())
             return;
         const QString id = r.value.toObject().value(u"id"_s).toString();
         if (id != m_userId) {
@@ -189,7 +220,9 @@ QString BoardEngine::selectedProjectName() const
 
 void BoardEngine::fetchProjects()
 {
-    Taos::Projects(client()).list(u"active"_s)->then(this, [this](const Taos::Result &r) {
+    Taos::Projects(client()).list(u"active"_s)->then(this, [this, session = m_session](const Taos::Result &r) {
+        if (session != m_session)
+            return;
         if (!r.ok()) {
             if (m_projectId.isEmpty())
                 failFetch(r.error);
@@ -236,11 +269,13 @@ void BoardEngine::fetchCounts()
         }
         return true;
     };
-    Taos::Projects(client()).aggregate(u"open"_s)->then(this, [this, apply](const Taos::Result &r) {
+    Taos::Projects(client()).aggregate(u"open"_s)->then(this, [this, apply, session = m_session](const Taos::Result &r) {
         auto ready = std::make_shared<QHash<QString, int>>();
-        if (!apply(u"open"_s, r, ready.get()))
+        if (session != m_session || !apply(u"open"_s, r, ready.get()))
             return;
-        Taos::Projects(client()).aggregate(u"claimed"_s)->then(this, [this, apply, ready](const Taos::Result &r2) {
+        Taos::Projects(client()).aggregate(u"claimed"_s)->then(this, [this, apply, ready, session](const Taos::Result &r2) {
+            if (session != m_session)
+                return;
             QHash<QString, int> prog;
             if (apply(u"claimed"_s, r2, &prog))
                 for (const ProjectModel::Row &row : m_projects.rows())
@@ -1186,7 +1221,9 @@ void BoardEngine::addComment(const QString &text)
     }
     const QString id = m_selected;
     Taos::Projects(client()).addComment(m_cards[id].projectId, id, m_userId.isEmpty() ? u"user"_s : m_userId, text.trimmed())
-        ->then(this, [this, id](const Taos::Result &r) {
+        ->then(this, [this, id, session = m_session](const Taos::Result &r) {
+            if (session != m_session)
+                return;
             if (!r.ok()) {
                 setActionError(refusalText(r.error.kind() == Taos::Error::Network ? 0 : r.error.httpStatus(), r.error.message()));
                 return;
@@ -1205,7 +1242,9 @@ void BoardEngine::addChecklistItem(const QString &text)
         return;
     }
     const QString id = m_selected;
-    Taos::Projects(client()).addChecklistItem(m_cards[id].projectId, id, text.trimmed())->then(this, [this, id](const Taos::Result &r) {
+    Taos::Projects(client()).addChecklistItem(m_cards[id].projectId, id, text.trimmed())->then(this, [this, id, session = m_session](const Taos::Result &r) {
+        if (session != m_session)
+            return;
         if (!r.ok()) {
             setActionError(refusalText(r.error.kind() == Taos::Error::Network ? 0 : r.error.httpStatus(), r.error.message()));
             return;
