@@ -1100,6 +1100,19 @@ COW_EFFECTIVE_MODE="n/a"
 # A failed Incus install is non-fatal: taOS still starts; cluster and
 # worker-container features are simply unavailable until one is added.
 
+# Incus needs an ID range for root to create containers. Some systems, Fedora
+# for one, give root none
+# (https://linuxcontainers.org/incus/docs/main/installing/#machine-setup).
+# Must run before the first start. An existing range is kept.
+_incus_root_ids() {
+    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f
+    for _f in "$_dir/subuid" "$_dir/subgid"; do
+        grep -qs '^root:' "$_f" && continue
+        echo "root:1000000:1000000000" | sudo tee -a "$_f" >/dev/null \
+            || warn "could not give root an ID range in $_f - agent containers may not start"
+    done
+}
+
 _start_incusd() {
     local _systemd_run_dir="${TAOS_SYSTEMD_RUN_DIR:-/run/systemd/system}"
     local _openrc_run_dir="${TAOS_OPENRC_RUN_DIR:-/run/openrc}"
@@ -1148,6 +1161,7 @@ ensure_container_runtime() {
         # an Incus somebody configured stays as it is.
         if ! sudo incus storage list -f csv >/dev/null 2>&1; then
             log "container runtime: incus is not running - starting it"
+            _incus_root_ids
             _start_incusd || return 0
         fi
         if [[ -z "$(sudo incus storage list -f csv 2>/dev/null)" ]]; then
@@ -1346,7 +1360,10 @@ ensure_container_runtime() {
         warn "  worker containers will be unavailable until a runtime is installed"
     fi
 
-    if (( installed && _incus_start_service )); then _start_incusd || installed=0; fi
+    if (( installed && _incus_start_service )); then
+        _incus_root_ids
+        _start_incusd || installed=0
+    fi
 
     if (( installed )); then
         if command -v incus >/dev/null 2>&1; then

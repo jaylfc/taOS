@@ -21,7 +21,7 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
     b = tmp_path / "bin"
     b.mkdir()
     log = tmp_path / "calls.log"
-    for tool in ["grep", "sed", "head", "awk", "cat", "mktemp", "mv", "rm", "tr", "chmod", "bash", "sh", "env", "mkdir", "rmdir"]:
+    for tool in ["tee", "grep", "sed", "head", "awk", "cat", "mktemp", "mv", "rm", "tr", "chmod", "bash", "sh", "env", "mkdir", "rmdir"]:
         p = shutil.which(tool)
         if p:
             os.symlink(p, b / tool)
@@ -57,6 +57,8 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
         stub("rc-service", f"exit {rc_service_rc}")
     text = SCRIPT.read_text()
     fns = _extract(text, "ensure_container_runtime")
+    if "_incus_root_ids()" in text:
+        fns = _extract(text, "_incus_root_ids") + "\n" + fns
     if "_start_incusd()" in text:
         fns = _extract(text, "_start_incusd") + "\n" + fns
     w = tmp_path / "w.sh"
@@ -84,6 +86,7 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
             "HOME": str(tmp_path),
             "TAOS_SYSTEMD_RUN_DIR": str(systemd_run_dir),
             "TAOS_OPENRC_RUN_DIR": str(openrc_run_dir),
+            "TAOS_ID_RANGE_DIR": str(tmp_path / "etc"),
         },
         capture_output=True,
         text=True,
@@ -174,3 +177,17 @@ def test_a_rerun_leaves_a_configured_incus_alone(tmp_path):
     assert "admin init" not in log, log
     assert "systemctl enable" not in log, log
     assert r.stdout.strip().endswith("RC=0")
+
+
+@pytest.mark.parametrize("pm", ["dnf", "pacman"])
+def test_root_gets_the_id_range_that_incus_needs(tmp_path, pm):
+    """Fedora gives root no range. Incus then starts, but refuses every
+    container: "System doesn't have a functional idmap setup"."""
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "subuid").write_text("user:524288:65536\n")
+    (etc / "subgid").write_text("user:524288:65536\nroot:65536:900000\n")
+    _r, log = _run(tmp_path, pm, "systemd")
+    assert (etc / "subuid").read_text() == "user:524288:65536\nroot:1000000:1000000000\n"
+    assert (etc / "subgid").read_text() == "user:524288:65536\nroot:65536:900000\n"  # kept
+    assert "systemctl enable --now incus.service" in log, log
