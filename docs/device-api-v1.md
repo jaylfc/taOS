@@ -231,11 +231,28 @@ The device's own key (`Authorization: Bearer taosdev_...`), no body. An
 
 | Status | Meaning |
 |---|---|
-| 204 | The key is revoked and the device is gone from the owner's list. Open event streams of that key end. |
+| 204 | The pairing is removed and the device is gone from the owner's list. Open event streams of that key end. |
 | 401 (`detail`) | The key is already gone, or is not a device key. A sign-in or an agent token cannot use this route. |
 
 It removes only the device the key belongs to; nothing in the request names one.
 The owner removes a device with `DELETE /api/devices/{device_id}`.
+
+Either way the association is removed completely: the device's row (key, push
+token, name, rights), the pairing requests that made it (address, name, poll
+secret hash) and any screen cast bound to it. A request already running with the
+old key gets `401` and writes nothing. Answered Decisions and notifications keep
+their text. Pairing again is a fresh pairing: a new `device_id`, a new key and
+only the default rights. An approved pairing also clears the count of starts
+from that address, so unpairing and pairing again is not rate limited; refused,
+closed and expired starts still count. A block keeps the platform, name and push
+token, which is what refuses that phone; unblocking removes those too.
+
+### Device events
+
+`GET /api/events/stream` (the signed-in owner's event stream) sends
+`device.added`, `device.removed` and `device.changed` (blocked, or a right
+switched), each with the payload `{"device_id": "..."}`. A client reads
+`GET /api/devices` again on any of them.
 
 ## What a small device may answer
 

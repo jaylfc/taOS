@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.device_scopes import (
     AGENTS_READ,
     DECISIONS_ANSWER,
@@ -99,4 +100,5 @@ async def set_right(
     changed = await store.change_scope(device_id, body.right, body.enabled)
     if changed is None:  # deleted since it was read
         return JSONResponse({"error": "not found"}, status_code=404)
+    await announce(request.app.state, user_id, CHANGED, device_id)
     return _view(changed)

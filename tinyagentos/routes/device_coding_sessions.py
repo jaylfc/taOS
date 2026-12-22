@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from tinyagentos.coding_live.limits import list_limited
 from tinyagentos.device_auth import device_scope
+from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.device_scopes import SESSIONS_READ, effective_scopes
 from tinyagentos.routes.coding_collectors import signed_in_person
 from tinyagentos.routes.device_state import _get_owner_buffer
@@ -49,5 +50,6 @@ async def set_sessions_read(
     stored = await store.change_scope(device_id, SESSIONS_READ, body.enabled)
     if stored is None:  # deleted since it was read
         return JSONResponse({"error": "not found"}, status_code=404)
+    await announce(request.app.state, user_id, CHANGED, device_id)
     scopes = sorted(effective_scopes(stored))
     return {"device_id": device_id, "sessions_read": SESSIONS_READ in scopes, "scopes": scopes}

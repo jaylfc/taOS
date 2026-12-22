@@ -3,9 +3,14 @@ import { useNotificationStore } from "@/stores/notification-store";
 import { useDecisionEventsStore } from "@/stores/decision-events-store";
 import { mapRow, ServerNotificationRow } from "@/lib/server-notifications";
 import { createSseConnection, MAX_SEEN_IDS } from "@/lib/sse";
+import { DEVICES_CHANGED } from "@/lib/devices-changed";
 
 type EventPayload = Record<string, unknown>;
 type EventHandler = (payload: EventPayload) => void;
+
+const devicesChanged: EventHandler = () => {
+  window.dispatchEvent(new Event(DEVICES_CHANGED));
+};
 
 /**
  * Dispatch table: maps SSE event type → handler.
@@ -27,6 +32,9 @@ const handlers: Record<string, EventHandler> = {
     const decisionId = payload["decision_id"] as string | undefined;
     if (decisionId) useDecisionEventsStore.getState().recordAnswered(decisionId);
   },
+  "device.added": devicesChanged,
+  "device.removed": devicesChanged,
+  "device.changed": devicesChanged,
   "decision.note": (payload) => {
     const decisionId = payload["decision_id"] as string | undefined;
     if (decisionId) useDecisionEventsStore.getState().recordNote(decisionId);

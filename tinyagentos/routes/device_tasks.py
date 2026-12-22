@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from tinyagentos.device_auth import device_scope
+from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.device_scopes import TASKS_READ, effective_scopes
 from tinyagentos.device_tasks import BadCursor, list_device_tasks, parse_cursor
 
@@ -55,5 +56,6 @@ async def set_tasks_read(
     stored = await store.change_scope(device_id, TASKS_READ, body.enabled)
     if stored is None:  # deleted since it was read
         return JSONResponse({"error": "not found"}, status_code=404)
+    await announce(request.app.state, user_id, CHANGED, device_id)
     scopes = sorted(effective_scopes(stored))
     return {"device_id": device_id, "tasks_read": TASKS_READ in scopes, "scopes": scopes}
