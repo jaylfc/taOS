@@ -306,6 +306,17 @@ private slots:
 
     static QString theAccount() { return QString::fromLocal8Bit(::getpwuid(::geteuid())->pw_name); }
     QString callsLog() { return QString::fromUtf8(readAll(fakeDir + u"/calls.log"_s)); }
+    // Device removals other than a launch's own display link (wl-<session>-<launch>, which a launch removes when it
+    // ends and nothing of it runs; see tst_launchdisplay).
+    QStringList foreignRemovals()
+    {
+        static const QRegularExpression own(u"^config device remove \\S+ wl-[0-9a-f]{8}-[0-9a-f]{8}$"_s);
+        QStringList l;
+        for (const QString &line : callsLog().split(u'\n'))
+            if (line.startsWith(u"config device remove"_s) && !own.match(line).hasMatch())
+                l << line;
+        return l;
+    }
     QJsonObject indexRec(const QString &id)
     {
         return QJsonDocument::fromJson(readAll(dataDir + u"/installed.json"_s)).object().value(u"apps"_s).toObject().value(id).toObject();
@@ -810,14 +821,15 @@ private slots:
         QVERIFY(QFile::remove(a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s));
         QFile::remove(fakeDir + u"/calls.log"_s);
         QCOMPARE(cli({u"run"_s, u"chromium"_s}, b).code, 0);
-        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable(callsLog()));
+        QVERIFY2(foreignRemovals().isEmpty(), qPrintable(callsLog()));
         QVERIFY2(callsLog().contains(u"config device add user-apps wl-"_s + sockHash(b)), qPrintable(callsLog()));   // B gets its own device
     }
     void aDeviceWhoseSocketIsGoneIsRemovedByTheSessionThatMadeItAfterChecking()
     {
         QCOMPARE(cli({u"install"_s, u"chromium"_s}).code, 0);
         const QMap<QString, QString> a = sessionAt(u"rtA"_s);
-        QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);
+        // session A's group device and its record (a launch's own link is removed when it ends; the session start check's stays)
+        QCOMPARE(cli({u"health"_s}, a).code, 0);
         const QString devA = u"wl-"_s + sockHash(a);
         const QString oldSock = a.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-test"_s;
         // the same login, a new compositor: the old socket is gone from the runtime dir that made the device
@@ -832,7 +844,7 @@ private slots:
         setDevices({{u"wl-"_s + sockHash(a2), a2.value(u"XDG_RUNTIME_DIR"_s) + u"/wayland-new"_s}});
         QFile::remove(fakeDir + u"/calls.log"_s);
         QCOMPARE(cli({u"run"_s, u"chromium"_s}, a2).code, 0);
-        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable(callsLog()));
+        QVERIFY2(foreignRemovals().isEmpty(), qPrintable(callsLog()));
     }
     void devicesWithoutCreatorRecordsSurviveAutomaticCleanupAndOnlyAForcedPruneRemovesThem()
     {
@@ -841,12 +853,12 @@ private slots:
         setDevices({{u"wl-deadbeef"_s, m_tmp.path() + u"/gone/wayland-0"_s}, {u"pa-deadbeef"_s, m_tmp.path() + u"/gone/pulse/native"_s}});
         QFile::remove(fakeDir + u"/calls.log"_s);
         QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);
-        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable(callsLog()));
+        QVERIFY2(foreignRemovals().isEmpty(), qPrintable(callsLog()));
         // a prune without --force only lists
         const Run l = cli({u"devices"_s, u"prune"_s, u"--json"_s}, a);
         QCOMPARE(l.code, 0);
         QVERIFY2(l.raw.contains(u"wl-deadbeef"_s) && l.raw.contains(u"pa-deadbeef"_s), qPrintable(l.raw));
-        QVERIFY2(!callsLog().contains(u"config device remove"_s), qPrintable(callsLog()));
+        QVERIFY2(foreignRemovals().isEmpty(), qPrintable(callsLog()));
         // --force lists, then removes, and logs
         const Run f = cli({u"devices"_s, u"prune"_s, u"--force"_s, u"--json"_s}, a);
         QCOMPARE(f.code, 0);
@@ -1421,7 +1433,7 @@ private slots:
         const QMap<QString, QString> a = sessionAt(u"rtA"_s);
         QCOMPARE(cli({u"run"_s, u"chromium"_s}, a).code, 0);
         const QString c = callsLog();
-        QVERIFY2(QRegularExpression(u"config device add user-apps wl-\\w+ proxy .*listen=unix:/var/lib/taos/session/wl-\\w+"_s).match(c).hasMatch(), qPrintable(c));
+        QVERIFY2(QRegularExpression(u"config device add user-apps wl-[\\w-]+ proxy .*listen=unix:/var/lib/taos/session/wl-[\\w-]+"_s).match(c).hasMatch(), qPrintable(c));
         QVERIFY2(!c.contains(u"listen=unix:/run/"_s), qPrintable("nothing listens under /run: " + c));
         QFile::remove(fakeDir + u"/calls.log"_s);
         const Run h = cli({u"health"_s, u"--json"_s}, a);

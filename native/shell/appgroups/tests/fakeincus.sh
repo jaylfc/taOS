@@ -17,6 +17,21 @@ if [ "$1" = config ] && [ "$2" = device ]; then
     else echo conflict >> "$FAKE_DIR/conflicts"; echo "Error: Failed to update device: ETag doesn't match" >&2; exit 1; fi
   fi
 fi
+# FAKE_TRACK_DEVICES: proxy devices behave like incus ones (show up in `list`, get a stand-in forkproxy under
+# $FAKE_PROC); see tests/fakedevices.py. FAKE_APP_HOLD: the app an exec starts needs its display proxy and keeps running.
+if [ -n "$FAKE_TRACK_DEVICES" ] && [ "$1" = config ] && [ "$2" = device ]; then
+  python3 "$(dirname "$0")/fakedevices.py" "$@" || exit 1
+fi
+if [ "$1" = exec ]; then
+  for a; do last="$a"; done
+  case "$*" in
+    # the engine's in-group kill of one launch: what it would kill is the launch's own processes, nothing else
+    *taos-launch-kill*) mkdir -p "$FAKE_DIR/apps"; touch "$FAKE_DIR/apps/$last.killed"; echo 1; exit 0 ;;
+    # the processes still running with one launch's marker (FAKE_LAUNCH_LEFT: one is left after the app exited)
+    *taos-launch-procs*) [ -n "$FAKE_LAUNCH_LEFT" ] && echo 4242; exit 0 ;;
+    *WAYLAND_DISPLAY=*) [ -n "$FAKE_APP_HOLD" ] && exec python3 "$(dirname "$0")/fakedevices.py" app "$@" ;;
+  esac
+fi
 case "$1" in
   list) cat "$FAKE_DIR/list.json" ;;
   file)

@@ -17,7 +17,7 @@ endif()
 file(GLOB TAOS_APPGROUPS_CATALOG CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/catalog/*.json)
 file(GLOB TAOS_APPGROUPS_ICONS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/icons/*.svg)
 
-add_library(taos_appgroups_core STATIC src/appgroups.cpp src/appgroups.h src/manifest.cpp src/manifest.h src/placement.cpp src/placement.h src/owner.cpp src/owner.h src/callbackbroker.cpp src/callbackbroker.h)
+add_library(taos_appgroups_core STATIC src/appgroups.cpp src/appgroups.h src/manifest.cpp src/manifest.h src/placement.cpp src/placement.h src/owner.cpp src/owner.h src/callbackbroker.cpp src/callbackbroker.h src/sessiondevices.cpp src/sessiondevices.h src/launchdisplay.cpp src/launchdisplay.h)
 target_include_directories(taos_appgroups_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(taos_appgroups_core PUBLIC Qt6::Core)
 set_target_properties(taos_appgroups_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -45,3 +45,11 @@ target_compile_definitions(tst_gpucompute PRIVATE FAKE_INCUS="${CMAKE_CURRENT_SO
 add_dependencies(tst_gpucompute taos-appgroups)
 add_test(NAME tst_gpucompute COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_gpucompute>)
 set_tests_properties(tst_gpucompute PROPERTIES TIMEOUT 120)
+
+add_executable(tst_launchdisplay tests/tst_launchdisplay.cpp)
+target_link_libraries(tst_launchdisplay PRIVATE Qt6::Core Qt6::Test)
+target_compile_definitions(tst_launchdisplay PRIVATE FAKE_INCUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/fakeincus.sh"
+                           APPGROUPS_CLI="$<TARGET_FILE:taos-appgroups>")
+add_dependencies(tst_launchdisplay taos-appgroups)
+add_test(NAME tst_launchdisplay COMMAND $<TARGET_FILE:tst_launchdisplay>)
+set_tests_properties(tst_launchdisplay PROPERTIES TIMEOUT 300)

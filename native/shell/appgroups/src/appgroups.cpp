@@ -2,6 +2,8 @@
 #include "appgroups.h"
 #include "placement.h"
 #include "callbackbroker.h"
+#include "sessiondevices.h"
+#include "launchdisplay.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -1983,90 +1985,6 @@ Result Engine::update(const QString &appId, bool checkOnly, const Progress &p, c
 
 // ------------------------------------------------------------------ run
 
-namespace {
-
-// Who made each per-session socket device (wl-*, pa-*). The device itself cannot carry it (incus rejects unknown proxy
-// keys), so it is kept beside the data, one file per container: device -> {session, runtime, connect, created_at}.
-// A device without a record (made by an earlier version) is never removed automatically.
-QString sessionRecordPath(const QString &ct) { return Engine::dataRoot() + u"/sessions/"_s + ct + u".json"_s; }
-
-QJsonObject readSessionRecords(const QString &ct)
-{
-    QFile f(sessionRecordPath(ct));
-    return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
-}
-
-bool writeSessionRecords(const QString &ct, const QJsonObject &o, QString *err)
-{
-    QDir().mkpath(Engine::dataRoot() + u"/sessions"_s);
-    QSaveFile f(sessionRecordPath(ct));
-    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit()) {
-        *err = u"cannot write %1"_s.arg(sessionRecordPath(ct));
-        return false;
-    }
-    return true;
-}
-
-// Every removal of a session socket device leaves a line saying why (what: "removed" or "removal failed").
-void logDeviceEvent(const QString &ct, const QString &name, const QString &what, const QString &reason)
-{
-    QDir().mkpath(Engine::dataRoot() + u"/logs"_s);
-    QFile f(Engine::dataRoot() + u"/logs/devices.log"_s);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Append))
-        f.write(u"%1 %2 %3 %4: %5\n"_s.arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate), ct, name, what, reason).toUtf8());
-}
-
-bool isSessionDevice(const QString &name) { return name.startsWith(u"wl-"_s) || name.startsWith(u"pa-"_s); }
-
-// The session directory the proxy devices listen in. It is the LISTEN path INSIDE each container (every session
-// device is bind=container), so the host never creates it; redirected under a temp dir for tests.
-QString sessionDir()
-{
-    const QString e = qEnvironmentVariable("TAOS_APPGROUPS_SESSION_DIR");
-    if (!e.isEmpty())
-        return e;
-    return kSessionDir;
-}
-
-// A session socket device's listen path must live in the session dir: never under the container's /run (a proxy
-// that listens under /run dies with the container's tmpfs, which is how a reboot took the group's Wayland socket).
-bool listenUnderSessionDir(const QString &path)
-{
-    const QString sd = sessionDir();
-    return path.startsWith(sd + u"/"_s) || path == sd;
-}
-
-// A session socket device's host end must be a runtime socket of the person's session, never a path under /run of
-// the container (the strata-engine failure: its proxy listened under the container's empty /run).
-bool hostEndIsSessionSocket(const QString &conn)
-{
-    if (!conn.startsWith(u"unix:"_s))
-        return false;
-    const QString p = conn.mid(5);
-    if (p.startsWith(u"/run/"_s))
-        return false;
-    return true;
-}
-
-// A session socket device may be removed by a launch only when this launch's own session made it (same runtime dir) and
-// the socket is verifiably missing from that runtime dir. A caller that cannot see the runtime dir, or a device that
-// another session made, or one with no record, is never touched. Returns the reason to log, or empty to keep it.
-QString removableByThisSession(const QJsonObject &record, const QString &conn, const QString &runtime)
-{
-    if (record.isEmpty() || runtime.isEmpty())
-        return {};
-    if (record.value(u"runtime"_s).toString() != runtime || record.value(u"connect"_s).toString() != conn)
-        return {};
-    const QFileInfo rt(runtime);
-    if (!rt.isDir() || !rt.isReadable() || !rt.isExecutable() || !conn.startsWith(runtime + u"/"_s))
-        return {};
-    if (QFileInfo::exists(conn) || QFileInfo(conn).isSymLink())
-        return {};
-    return u"the socket %1 is missing from the runtime dir %2 of the session that made it"_s.arg(conn, runtime);
-}
-
-} // namespace
-
 // Defined with the health check below; `Engine::health` holds the container lock and calls it (tsk-maaqnm).
 void healthContainer(const Engine::Impl *d, const QString &ct, const Session *s, QJsonArray &report);
 
@@ -2136,12 +2054,25 @@ Result Engine::run(const QString &appId, const QStringList &extra)
             records.remove(k);
             recordsChanged = true;
         }
-    const QString wl = u"wl-"_s + s.hash, pa = u"pa-"_s + s.hash;
+    // One Wayland link per launch (launchdisplay.h): the compositor's kill of a frozen window can only ever reach it.
+    const LaunchIo io{ct, [&](const QStringList &argv, QString *out) {
+        const Proc pr = d->incusRun(QStringList{u"exec"_s, ct, u"--"_s} + argv);
+        *out = pr.out;
+        return pr.ok();
+    }, [&](const QString &dev, QString *e) { return removeDevice(d, ct, dev, e); }};
+    sweepLaunchLinks(io, records, devs, &recordsChanged);
+    QString launchId = newLaunchId();
+    while (hasDevice(c, launchDisplayDevice(s.hash, launchId)))
+        launchId = newLaunchId();
+    const QString wl = launchDisplayDevice(s.hash, launchId), pa = u"pa-"_s + s.hash;
     const QStringList common = {u"proxy"_s, u"bind=container"_s, u"uid=1000"_s, u"gid=1000"_s, u"mode=0700"_s,
                                 u"security.uid=1000"_s, u"security.gid=1000"_s};
-    const auto record = [&](const QString &name, const QString &conn, const QString &listen) {
-        records[name] = QJsonObject{{u"session"_s, s.hash}, {u"runtime"_s, s.runtime}, {u"connect"_s, conn},
-                                    {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+    const auto record = [&](const QString &name, const QString &conn, const QString &listen, const QJsonObject &more = {}) {
+        QJsonObject o{{u"session"_s, s.hash}, {u"runtime"_s, s.runtime}, {u"connect"_s, conn},
+                      {u"listen"_s, listen}, {u"created_at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+        for (auto it = more.begin(); it != more.end(); ++it)
+            o.insert(it.key(), it.value());
+        records[name] = o;
         recordsChanged = true;
     };
     if (!hasDevice(c, wl)) {
@@ -2150,7 +2081,7 @@ Result Engine::run(const QString &appId, const QStringList &extra)
             return Result::fail(ExitRefused, u"the Wayland socket device would listen outside the session dir; refusing"_s);
         if (!addDevice(d, ct, wl, common + QStringList{u"connect=unix:"_s + s.socket, u"listen=unix:"_s + listen}, &err))
             return Result::fail(ExitIncus, u"cannot give the container the Wayland socket: %1"_s.arg(err));
-        record(wl, s.socket, listen);
+        record(wl, s.socket, listen, launchRecordFields(launchId, appId));
     }
     const QString pulse = s.runtime + u"/pulse/native"_s;
     const bool audio = m.grants.audio && QFileInfo::exists(pulse);
@@ -2180,7 +2111,7 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     QStringList a = {u"exec"_s, ct, u"--user"_s, u"1000"_s, u"--group"_s, u"1000"_s, u"--cwd"_s, home,
                      u"--env"_s, u"HOME="_s + home, u"--env"_s, u"XDG_RUNTIME_DIR=/run/user/1000"_s,
                      u"--env"_s, u"WAYLAND_DISPLAY="_s + kSessionDir + u"/"_s + wl, u"--env"_s, u"XDG_SESSION_TYPE=wayland"_s,
-                     u"--env"_s, u"LANG=C.UTF-8"_s, u"--env"_s, u"XDG_CURRENT_DESKTOP=taOS"_s,
+                     u"--env"_s, QLatin1String(kLaunchEnv) + u"="_s + launchId, u"--env"_s, u"LANG=C.UTF-8"_s, u"--env"_s, u"XDG_CURRENT_DESKTOP=taOS"_s,
                      u"--env"_s, u"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"_s};
     if (audio)
         a << u"--env"_s << u"PULSE_SERVER=unix:"_s + kSessionDir + u"/"_s + pa;
@@ -2205,17 +2136,59 @@ Result Engine::run(const QString &appId, const QStringList &extra)
         a << u"--env"_s << it.key() + u"="_s + it.value().toString();
     a << u"--"_s << m.launchArgv << extra;
     lock.reset();
+    // The proxy is up once its device is added: seen here, before the app starts, so a kill that lands before the first
+    // check is still a loss and never mistaken for a proxy that was never there.
+    ProxyWatch watch(sessionDir() + u"/"_s + wl);
+    QElapsedTimer t;
+    t.start();
+    watch.poll(0);
     QProcess p;
     p.setProcessEnvironment(d->penv);
     p.setProcessChannelMode(QProcess::ForwardedChannels);
     p.start(d->incus, a);
     if (!p.waitForStarted(5000))
         return Result::fail(ExitIncus, u"cannot start incus"_s);
-    p.waitForFinished(-1);
+    // Watch this launch's proxy while the app runs. Gone (the compositor's Terminate for a frozen window lands on it):
+    // end exactly this launch inside the group; every other app of the group keeps its own link.
+    bool lost = false;
+    while (p.state() != QProcess::NotRunning && !p.waitForFinished(superviseIntervalMs()))
+        if (p.state() != QProcess::NotRunning && watch.poll(t.elapsed()) == ProxyWatch::Lost) {
+            lost = true;
+            break;
+        }
+    if (!lost && watch.goneNow())   // the proxy died as the app exited: its stragglers must not keep a dead link
+        lost = true;
+    int killed = 0, left = 0;
+    if (lost) {
+        logDeviceEvent(ct, wl, u"display link lost"_s, u"its proxy (pid %1) ended while %2 ran (the desktop's Terminate for a window that stopped responding); ending this launch inside the group"_s.arg(watch.lastPid()).arg(m.name));
+        killed = terminateLaunch(io, launchId);
+        if (!p.waitForFinished(10000)) {
+            p.kill();
+            p.waitForFinished(2000);
+        }
+        left = launchProcessesLeft(io, launchId);
+    }
+    if (DeviceLock rl(ct); rl.held && releaseLaunchLink(io, wl, launchId, lost)) {
+        QJsonObject now = readSessionRecords(ct);
+        now.remove(wl);
+        QString rerr;
+        if (!writeSessionRecords(ct, now, &rerr))
+            logDeviceEvent(ct, wl, u"not recorded"_s, u"could not drop the record of the removed device: "_s + rerr);
+    } else if (!rl.held) {
+        logDeviceEvent(ct, wl, u"kept"_s, u"another taos-appgroups held the group's devices; a later launch removes it"_s);
+    }
     Result r;
     r.data[u"exit_code"_s] = p.exitCode();
     r.data[u"id"_s] = appId;
-    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+    if (lost) {
+        r.ok = false;
+        r.exit = ExitFailed;
+        r.data[u"terminated"_s] = u"display_link_lost"_s;
+        r.data[u"killed"_s] = killed;
+        r.data[u"left"_s] = left;
+        r.error = left == 0 ? u"%1 stopped responding and was ended inside its group (the desktop's Terminate); the group's other apps keep running"_s.arg(m.name)
+                            : u"%1 lost its display (the desktop's Terminate) but %2 of its processes could not be confirmed ended in its group"_s.arg(m.name, left < 0 ? u"some"_s : QString::number(left));
+    } else if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
         r.ok = false;
         r.exit = p.exitCode() > 0 && p.exitCode() < 256 ? ExitFailed : ExitFailed;
         r.error = u"%1 exited with code %2"_s.arg(m.name).arg(p.exitCode());
