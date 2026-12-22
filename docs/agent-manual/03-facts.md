@@ -10,7 +10,6 @@
 | Controller port | 6969 |
 | Browser proxy port | 6970 |
 | Device TLS port | 6974 (`TAOS_DEVICE_TLS_PORT`) |
-| Agents a paired device lists | deployed ones, plus your outside agents that posted on the agent bus in the last 7 days (at most 64) |
 | qmd model service | port 7832 |
 | rkllama (NPU models) | port 7833 on new installs; 8080 on installs from before June 2026 |
 | Model routing | LLM gateway (in-process) `127.0.0.1:4000/v1` chat+embeddings; host listener 7838 |
