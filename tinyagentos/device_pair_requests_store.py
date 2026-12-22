@@ -225,6 +225,7 @@ class DevicePairRequestsStore(BaseStore):
         *,
         device_id: Optional[str] = None,
         decided_by: str,
+        closed: bool = False,
     ) -> Optional[dict]:
         """Atomically transition a pending request to accepted / denied / expired.
 
@@ -247,12 +248,14 @@ class DevicePairRequestsStore(BaseStore):
                SET status       = ?,
                    device_id    = ?,
                    decided_ts   = ?,
-                   decided_by   = ?
+                   decided_by   = ?,
+                   mute_secs    = ?
              WHERE id = ? AND status = 'pending'
                AND (? != 'accepted' OR platform != 'embedded' OR scanned_ts IS NOT NULL)
             """,
             (status, device_id if status == "accepted" else None,
-             now_iso, decided_by, pair_request_id, status),
+             now_iso, decided_by, _CLOSE_MUTE_SECS if closed else _MUTE_SECS,
+             pair_request_id, status),
         )
         await self._db.commit()
         if cur.rowcount == 0:
@@ -379,14 +382,6 @@ class DevicePairRequestsStore(BaseStore):
             exact_address(ip) == address
             and (secs >= _MUTE_SECS or _iso(now - timedelta(seconds=secs)) < decided)
             for ip, decided, secs in await cur.fetchall())
-
-    async def how_refused(self, pair_request_id: str, closed: bool) -> None:
-        """Say before the refusal is recorded whether it comes from a closed
-        dialog or from Deny, so that the device never reads the wrong one."""
-        await self._db.execute(
-            "UPDATE device_pair_requests SET mute_secs = ? WHERE id = ? AND status = 'pending'",
-            (_CLOSE_MUTE_SECS if closed else _MUTE_SECS, pair_request_id))
-        await self._db.commit()
 
     def refusal_reason(self, record: dict) -> str:
         """``"closed"`` or ``"denied"``, for a refused request."""

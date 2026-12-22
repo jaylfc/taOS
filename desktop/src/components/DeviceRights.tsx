@@ -21,6 +21,8 @@ interface Right {
   on: boolean;
 }
 
+const LOAD_FAILED = "Could not load what this device may do.";
+
 export function DeviceRights({ deviceId }: { deviceId: string }) {
   const [rights, setRights] = useState<Right[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +44,7 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
     setError(null);
     read().then(
       (r) => current && setRights(r),
-      () => current && setError("Could not load what this device may do."),
+      () => current && setError(LOAD_FAILED),
     );
     return () => {
       current = false;
@@ -77,7 +79,8 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
     <Card className="p-4">
       <CardContent className="p-0 space-y-2">
         <h3 className="text-xs font-semibold text-shell-text">What it may do</h3>
-      {error && (
+      {/* a later reread that worked outdates the load error */}
+      {error && !(rights && error === LOAD_FAILED) && (
         <p role="alert" className="text-xs text-red-300">
           {error}
         </p>

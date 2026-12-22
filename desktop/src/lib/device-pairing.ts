@@ -31,6 +31,8 @@ export async function fetchActivePairing(): Promise<PairRequest | null | undefin
     const res = await fetch(`${BASE}/active`, {
       credentials: "include",
       headers: { Accept: "application/json" },
+      // Questions wait for each other: one that hangs must not block the next.
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) return undefined;
     const data = (await res.json()) as { request?: PairRequest | null };

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { CheckCircle2, CircleSlash, MonitorSmartphone, ScanLine, TriangleAlert } from "lucide-react";
+import { CheckCircle2, CircleSlash, MonitorSmartphone, ScanLine, TriangleAlert, X } from "lucide-react";
 import { PairingRights } from "@/components/DeviceRights";
 import { Button } from "@/components/ui/button";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
@@ -60,7 +60,7 @@ export function DevicePairingDialog({
   // panel, not a button, so a stray Enter or Space answers nothing.
   useEffect(() => {
     panel.current?.focus();
-  }, [request.id]);
+  }, [request.id, outcome, locked]);
 
   // Closing is refusing, but a slip: the silence after it is short.
   const close = outcome || locked ? onDone : onClose;
@@ -88,13 +88,22 @@ export function DevicePairingDialog({
         onKeyDown={(e) => {
           if (e.key === "Escape" && !busy) close();
         }}
-        className="flex max-h-[100dvh] w-full flex-col overflow-y-auto rounded-t-2xl border border-shell-border-strong bg-shell-bg-deep p-6 text-shell-text shadow-2xl outline-none sm:max-w-sm sm:rounded-2xl"
+        className="relative flex max-h-[100dvh] w-full flex-col overflow-y-auto rounded-t-2xl border border-shell-border-strong bg-shell-bg-deep p-6 text-shell-text shadow-2xl outline-none sm:max-w-sm sm:rounded-2xl"
       >
         <span role="status" className="sr-only">{status}</span>
         {shown ? (
           <Outcome outcome={shown} onDone={onDone} />
         ) : (
           <>
+            <button
+              type="button"
+              aria-label="Close"
+              disabled={busy}
+              onClick={onClose}
+              className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full text-shell-text-secondary hover:bg-shell-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
+            >
+              <X size={18} aria-hidden />
+            </button>
             <h2 id="pairing-title" className="text-center text-[22px] font-semibold leading-tight">
               Add this device?
             </h2>

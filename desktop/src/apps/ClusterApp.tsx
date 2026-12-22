@@ -947,6 +947,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
           setSelectedDevice((cur) => {
             if (cur && json.items.some((d: ClusterDevice) => d.device_id === cur))
               return cur;
+            if (userNavigatedBack.current) return null;
             return json.items.length > 0 ? json.items[0].device_id : null;
           });
         }

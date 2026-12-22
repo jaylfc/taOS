@@ -256,4 +256,67 @@ describe("DevicePairingHost", () => {
     await screen.findByRole("dialog");
   });
 
+  it("keeps Shift+Tab inside when the dialog has just opened", async () => {
+    active = request();
+    render(<DevicePairingHost />);
+    const dialog = await screen.findByRole("dialog");
+    expect(document.activeElement).toBe(dialog);
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(dialog);
+  });
+
+  it("keeps the focus in the dialog when the result replaces the buttons", async () => {
+    active = request();
+    render(<DevicePairingHost />);
+    const dialog = await screen.findByRole("dialog");
+    const deny = screen.getByRole("button", { name: "Deny" });
+    deny.focus();
+    fireEvent.click(deny);
+    await screen.findByRole("heading", { name: "Request refused" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("has a visible Close that only closes", async () => {
+    active = request();
+    render(<DevicePairingHost />);
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await screen.findByRole("heading", { name: "Pairing closed" });
+    expect(decisions.map((d) => [d.approve, d.closed])).toEqual([[false, true]]);
+  });
+
+  it("finds a new request by itself, on a page that pressed nothing", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<DevicePairingHost />);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      active = request(); // made while muted: no event is ever sent for it
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still unlocks when every answer is slower than the poll", async () => {
+    vi.useFakeTimers();
+    try {
+      active = request();
+      vi.stubGlobal("fetch", vi.fn(() => {
+        const now = active;
+        return new Promise((done) =>
+          setTimeout(() => done({ ok: true, json: async () => ({ request: now }) }), 4000));
+      }));
+      render(<DevicePairingHost />);
+      await act(() => vi.advanceTimersByTimeAsync(4100));
+      active = request({ state: "scanned", qr_text: null });
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      const approve = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+      expect(approve.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeviceRights } from "../DeviceRights";
+import { DEVICES_CHANGED } from "@/lib/devices-changed";
 
 const rights = (tasks: boolean) => [
   { right: "agents:read", on: true },
@@ -46,5 +47,20 @@ describe("DeviceRights", () => {
     fireEvent.click(tasks);
     expect((await screen.findByRole("alert")).textContent).toContain("Could not save");
     expect(tasks.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("drops the load error once a later reread works", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementationOnce(() => reply({}, false))
+        .mockImplementation(() => reply({ rights: rights(false) })),
+    );
+    render(<DeviceRights deviceId="d1" />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not load");
+    fireEvent(window, new Event(DEVICES_CHANGED));
+    await screen.findByRole("switch", { name: "See your tasks" });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
