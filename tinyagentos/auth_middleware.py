@@ -726,6 +726,11 @@ EXEMPT_PREFIXES = (
 _AUTH_REQUEST_BASE = "/api/agents/auth-requests"
 _AUTH_REQUEST_PREFIX = "/api/agents/auth-requests/"
 
+# Device pairing (docs/device-api-v1.md): a new device has no credential yet.
+# It creates a request and polls it; the opaque request id is the capability.
+# The approval is a Decision, which needs a signed-in admin.
+_DEVICE_PAIR_BASE = "/api/devices/pair-requests"
+
 # Cluster pairing: announce and claim are unauthenticated (the pairing code is
 # the proof of possession).  Pending and confirm require an admin session and
 # are NOT exempt.  Worker register and heartbeat are session-exempt because the
@@ -966,6 +971,14 @@ def _drop_session_cookie(request: Request) -> None:
         request.__dict__.pop(cached, None)
 
 
+def _pair_call_with_sign_in(request: Request, path: str) -> bool:
+    """A pair call that carries a credential goes through the gate like any
+    other; only a device with none takes the exemption."""
+    return path.startswith(_DEVICE_PAIR_BASE) and (
+        "authorization" in request.headers or "taos_session" in request.cookies
+    )
+
+
 def _is_exempt(method: str, path: str) -> bool:
     """Return True if this request should bypass the auth gate.
 
@@ -999,6 +1012,12 @@ def _is_exempt(method: str, path: str) -> bool:
     # single path segment after the prefix (no further slashes → not a subaction).
     if method == "GET" and path.startswith(_AUTH_REQUEST_PREFIX):
         tail = path[len(_AUTH_REQUEST_PREFIX):]
+        if tail and "/" not in tail:
+            return True
+    if method == "POST" and path == _DEVICE_PAIR_BASE:
+        return True
+    if method == "GET" and path.startswith(_DEVICE_PAIR_BASE + "/"):
+        tail = path[len(_DEVICE_PAIR_BASE) + 1:]
         if tail and "/" not in tail:
             return True
     # Cluster pairing — announce and claim are unauthenticated.
@@ -1160,7 +1179,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # present we preserve the caller's identity so route handlers can serve
         # a reduced view to unauthenticated callers and the full view to
         # authenticated admins (e.g. GET /api/cluster/workers).
-        if _is_exempt(request.method, path):
+        if _is_exempt(request.method, path) and not _pair_call_with_sign_in(request, path):
             token = request.cookies.get("taos_session")
             if token:
                 user_agent = request.headers.get("user-agent", "")
