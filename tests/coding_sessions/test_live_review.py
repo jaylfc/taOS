@@ -210,12 +210,11 @@ async def test_the_certificate_and_port_come_with_the_credential(live, clock, mo
 
 
 @pytest.mark.asyncio
-async def test_without_a_certificate_neither_is_sent(live, clock):
+async def test_without_a_certificate_there_is_no_credential(live, clock):
     live.app.state.device_tls_fingerprint = None
-    made = await live.collector(live.admin, approve=False)
-    assert not {"server_cert_fingerprint", "tls_port"} & set(made)
-    r = await live.admin.post(f"{_CREDS}/{made['collector_id']}/approve")
-    assert r.json() == {"approved": True}
+    r = await live.admin.post(_CREDS, json={"machine": "workbench"})
+    assert r.status_code == 503
+    assert (await live.admin.get(_CREDS)).json() == {"collectors": []}
 
 
 @pytest.mark.asyncio
@@ -244,3 +243,38 @@ async def test_a_change_is_not_lost_to_one_read_error(live, clock, monkeypatch):
     events = _session_events(await stream.end())
     states = [r["state"] for e, d in events for r in (d["sessions"] if "sessions" in d else [d])]
     assert states[-1] == "waiting", events
+
+
+@pytest.mark.asyncio
+async def test_no_credential_is_handed_out_while_the_secure_port_is_off(live):
+    made = await live.collector(live.admin, approve=False)
+    error = {"error": "the secure device port is not running"}
+    for running in (None, lambda: False):
+        live.app.state.device_tls_running = running
+        r = await live.admin.post(_CREDS, json={"machine": "second"})
+        assert (r.status_code, r.json()) == (503, error)
+        r = await live.admin.post(f"{_CREDS}/{made['collector_id']}/approve")
+        assert (r.status_code, r.json()) == (503, error)
+    listed = (await live.admin.get(_CREDS)).json()["collectors"]
+    assert [c["status"] for c in listed] == ["waiting_approval"]
+
+
+def test_the_server_runner_says_whether_the_secure_port_runs(monkeypatch):
+    from types import SimpleNamespace
+
+    from tinyagentos import __main__ as runner
+
+    seen = {}
+
+    async def serve(main_server, proxy_server=None, *, sidecars=(), tls_server=None):
+        seen["tls"] = tls_server
+        return True
+
+    monkeypatch.setattr(runner, "_serve_until_first_exit", serve)
+    app = SimpleNamespace(state=SimpleNamespace(device_tls_cert_path="c", device_tls_key_path="k"))
+    runner._serve_dual_port(app, host="127.0.0.1", port=30001, proxy_port=0, tls_port=30002)
+    assert app.state.device_tls_running() is False  # not bound yet
+    seen["tls"].started = True
+    assert app.state.device_tls_running() is True
+    seen["tls"].should_exit = True
+    assert app.state.device_tls_running() is False

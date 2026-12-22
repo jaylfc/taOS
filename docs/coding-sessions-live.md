@@ -25,7 +25,9 @@ token, agent tokens, device tokens and collector credentials are refused.
   `status` `waiting_approval`, `online` or `offline`.
   The create and approve answers also carry `server_cert_fingerprint` (the
   controller's certificate, SHA-256 colon-hex, as in device pairing) and
-  `tls_port` (the TLS listener). Both are left out when there is no certificate.
+  `tls_port` (the TLS listener). While the secure device port is not running
+  (no certificate, or another port has taken its number), create and approve
+  answer 503 and change nothing.
 - `DELETE /api/coding-sessions/collector/credentials/{collector_id}` revokes it
   and removes its rows at once.
 
