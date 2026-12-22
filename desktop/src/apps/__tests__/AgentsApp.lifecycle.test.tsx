@@ -218,4 +218,18 @@ describe("AgentsApp lifecycle controls", () => {
       expect(fetchMock.mock.calls.filter(([u]) => u === "/api/agents").length).toBeGreaterThan(1),
     );
   });
+
+  it("passes on what Delete left behind on another machine", async () => {
+    const warning = "The container taos-agent-alpha still exists on bigbox, stopped.";
+    const fetchMock = mockFetch([agent("alpha", "running")], { alpha: "Running" });
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      init?.method === "DELETE" ? json({ status: "archived", warning }) : base(url, init));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<AgentsApp windowId="test" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete alpha" }));
+
+    await waitFor(() =>
+      expect(useNotificationStore.getState().notifications.map((n) => n.body)).toContain(warning));
+  });
 });

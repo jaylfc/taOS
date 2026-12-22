@@ -413,6 +413,8 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
         window.alert(msg);
         return;
       }
+      const warning = (await res.json().catch(() => null))?.warning;
+      if (warning) useNotificationStore.getState().addNotification({ source: name, title: "Archived", body: String(warning), level: "warning" });
       if (detail?.name === name) setDetail(null);
       fetchAgents();
       fetchArchived();

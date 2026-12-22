@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from tinyagentos import remote_agent_lifecycle
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.agent_token_auth import _get_grants_store, _get_keypair
@@ -1206,6 +1207,8 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                             await agent_import._ensure_dm_channel(request, body.name, agent)
                     deploy_tasks[body.name] = {"status": "success", "name": body.name, "result": result}
                 else:
+                    if deploy_remote:
+                        await remote_agent_lifecycle.revoke_failed_deploy(request, body.name, canonical_id)
                     if agent is not None:
                         agent["status"] = "failed"
                     err_msg = result.get("error", "unknown error")
@@ -1228,6 +1231,8 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                             source="agents.deploy",
                         )
             except Exception as exc:  # noqa: BLE001
+                if deploy_remote:
+                    await remote_agent_lifecycle.revoke_failed_deploy(request, body.name, canonical_id)
                 agent = find_agent(config, body.name)
                 if agent is not None:
                     agent["status"] = "failed"
