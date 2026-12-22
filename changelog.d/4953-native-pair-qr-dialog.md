@@ -8,8 +8,7 @@
     go looking for the request.
   - **What the device may do:** after the scan you can switch on "See your coding sessions" and "See your tasks"
     before approving. Both start off. Without them the device can see your agents and answer questions.
-  - **Devices without a camera:** the window shows a PIN to type on the device in place of the QR code, then asks
-    "PIN entered. Allow <name>?". Needs a controller with PIN pairing.
+    Applying them needs a controller that knows these rights.
   - **Devices without a camera:** the window shows a PIN to type on the device in place of the QR code, then asks
     "PIN entered. Allow <name>?". Needs a controller with PIN pairing.
   - **How:** there is nothing to set up. Approve stays inactive until the scan. **Deny** or Esc refuses the request.
