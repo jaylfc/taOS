@@ -6,7 +6,9 @@ unread, mark-read, typing, POST /api/chat/messages (broadcast to joined sockets)
 and the websocket (cookie auth, join/leave, frames fan out to joined sockets only).
 Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} | {"drop": true}
          | {"unread": {"id": n}} | {"fail_send": "text"}
-         | {"missed": n, "channel_id": "x"} ; GET /__fake/chat -> posts and joins.
+         | {"missed": n, "channel_id": "x"} | {"delete": id, "channel_id": "x"}
+         | {"tie": n, "channel_id": "x"} (the row before the newest n gets the time of the oldest of them)
+         | {"ws_down": bool} (refuse new sockets) ; GET /__fake/chat -> posts and joins.
 """
 import base64
 import hashlib
@@ -58,6 +60,7 @@ def seed():
         messages={},
         posts=[],
         fail_send=None,
+        ws_down=False,
         seq=100,
     )
 
@@ -205,8 +208,8 @@ class H(fc.H):
 
     def ws(self):
         ck = self.cookies().get("taos_session")
-        if not ck:
-            self.send_response(403)
+        if not ck or chat["ws_down"]:
+            self.send_response(503 if ck else 403)  # down is retried, signed out is not
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
@@ -276,9 +279,22 @@ class H(fc.H):
                     rows = chat["messages"][b["channel_id"]]
                     for _ in range(b["missed"]):
                         chat["seq"] += 1
+                        # distinct times by construction: the `before` cursor is strict
+                        at = max(time.time(), rows[-1]["created_at"] + 1e-6)
                         rows.append(dict(id="n%d" % chat["seq"], channel_id=b["channel_id"], author_id="alpha",
                                          author_type="agent", content="missed", content_type="text",
-                                         created_at=time.time(), state="complete"))
+                                         created_at=at, state="complete"))
+            if "delete" in b:  # soft delete, as message_store does: the row is still served
+                with lk:
+                    for x in chat["messages"][b["channel_id"]]:
+                        if x["id"] == b["delete"]:
+                            x["deleted_at"] = time.time()
+            if "tie" in b:
+                with lk:
+                    rows = chat["messages"][b["channel_id"]]
+                    rows[-b["tie"] - 1]["created_at"] = rows[-b["tie"]]["created_at"]
+            if "ws_down" in b:
+                chat["ws_down"] = b["ws_down"]
             if "fail_send" in b:
                 chat["fail_send"] = b["fail_send"]
             if "channels" in b:

@@ -142,6 +142,7 @@ private:
     void updateStall();
     void joinSelected();
     void sendLocal(const QString &localId, const QString &text);
+    void markGap(); // the socket dropped: what arrives from now on may have a hole before it
     QString agentDisplayName(const QString &slug) const;
     void applyPendingOpen();
     void tickTimers();
@@ -181,6 +182,8 @@ private:
     int m_openSeq = 0;  // the conversation on screen: replies for another one are dropped
     int m_fetchSeq = 0; // the newest-page fetch: only the latest one is applied
     int m_localSeq = 0;
+    double m_gapAt = 0; // newest message known to have nothing missing before it, 0 = no gap
+    int m_gapOpen = 0;  // the conversation m_gapAt belongs to
     qint64 m_lastTypingSent = 0;
     QTimer m_clock;
     QTimer m_poll;

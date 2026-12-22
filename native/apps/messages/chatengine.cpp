@@ -221,6 +221,8 @@ void ChatEngine::openStream()
         const bool live = m_stream && m_stream->state() == Taos::EventStream::Live;
         if (live != m_live) {
             m_live = live;
+            if (!live)
+                markGap();
             Q_EMIT liveChanged();
         }
     });

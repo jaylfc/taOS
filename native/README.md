@@ -151,6 +151,18 @@ TAOS_URL=http://127.0.0.1:6969 TAOS_USER=alex TAOS_PASS=... cargo run --example 
 controller source (`tinyagentos/routes/*.py`), including the places where the
 source and the port specs disagree.
 
+## Messages: history and the reader's place across a reload
+
+A reload (reconnect or refresh) fetches the newest page of 50. Older pages
+already shown are kept only when that page's oldest message is on screen and did
+not arrive after the socket dropped (`apps/messages/chathistory.cpp`);
+otherwise the history restarts from the page, so it never has a silent gap. A
+kept history is updated row by row (`messagemerge.cpp`), not by resetting the
+model, so the view stays on the message being read, or at the end if the reader
+was there. Kept older rows are not refetched: edits and deletions made while
+offline show there only after the conversation is opened again. Covered by
+`apps_tst_history` and `apps_tst_scroll`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20

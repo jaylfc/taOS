@@ -4,7 +4,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
-#include <algorithm>
+#include <QSet>
 
 using namespace Qt::StringLiterals;
 
@@ -37,20 +37,34 @@ void ChatEngine::fetchMessages()
             for (const Msg &m : m_messageModel.msgs())
                 if (!m.localId.isEmpty())
                     locals.append(m);
-            // Older pages already shown stay, as long as this newest page still
-            // joins on to them. With more than a page missed there would be a
-            // hole, so it replaces them and paging starts again from here.
+            // Older pages already shown stay only when this newest page reaches
+            // back to them: its oldest message is on screen, and is not one that
+            // arrived after the socket dropped (markGap). Otherwise there may be
+            // a hole, so the page replaces them and paging starts again from here.
             QList<Msg> older;
-            const bool joins = std::any_of(msgs.cbegin(), msgs.cend(),
-                                           [this](const Msg &m) { return m_messageModel.indexOfId(m.id) >= 0; });
+            const bool gap = m_gapOpen == seq && m_gapAt > 0;
+            const bool joins = !msgs.isEmpty() && m_messageModel.indexOfId(msgs.first().id) >= 0
+                && (!gap || msgs.first().createdAt <= m_gapAt);
             if (joins) {
+                QSet<QString> fresh;
+                for (const Msg &m : std::as_const(msgs))
+                    fresh.insert(m.id);
+                // `<=`: a row with the same time as the page's oldest may be outside the page
                 for (const Msg &m : m_messageModel.msgs())
-                    if (m.localId.isEmpty() && m.createdAt < msgs.first().createdAt)
+                    if (m.localId.isEmpty() && m.createdAt <= msgs.first().createdAt && !fresh.contains(m.id))
                         older.append(m);
             }
-            m_messageModel.setAll(older + msgs, m_unreadAtOpen);
-            for (const Msg &l : std::as_const(locals))
-                m_messageModel.add(l);
+            // Fetched over a live socket, nothing is missing. Without one, the
+            // history is only known to be whole up to this page.
+            m_gapAt = m_live || msgs.isEmpty() ? 0 : msgs.last().createdAt;
+            m_gapOpen = seq;
+            if (joins) {
+                m_messageModel.merge(older + msgs, locals); // the reader keeps their place
+            } else {
+                m_messageModel.setAll(msgs, m_unreadAtOpen);
+                for (const Msg &l : std::as_const(locals))
+                    m_messageModel.add(l);
+            }
             m_unreadAtOpen = 0;
             if (older.isEmpty())
                 m_hasOlder = arr.size() >= 50;
@@ -58,6 +72,17 @@ void ChatEngine::fetchMessages()
             Q_EMIT conversationLoaded();
             markRead();
         });
+}
+
+void ChatEngine::markGap()
+{
+    if (m_gapOpen == m_openSeq && m_gapAt > 0)
+        return; // the first drop since the last whole page is the one that counts
+    m_gapOpen = m_openSeq;
+    m_gapAt = 0;
+    for (const Msg &m : m_messageModel.msgs())
+        if (m.localId.isEmpty())
+            m_gapAt = m.createdAt;
 }
 
 void ChatEngine::reloadMessages()

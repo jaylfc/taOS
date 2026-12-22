@@ -15,7 +15,7 @@ Item {
     objectName: "conversation"
 
     property int newCount: 0
-    readonly property bool atBottom: view.contentHeight - view.contentY - view.height < 60
+    readonly property bool atBottom: view.originY + view.contentHeight - view.contentY - view.height < 60
 
     Rectangle { anchors.fill: parent; color: Look.ground }
 
@@ -105,12 +105,41 @@ Item {
                 footer: Item { width: view.width; height: 8 }
                 delegate: MessageRow { engine: root.engine }
                 property real heightBefore: 0
-                onContentYChanged: if (contentY < 40 && !root.engine.loadingOlder && root.engine.hasOlder && moving) { heightBefore = contentHeight; root.engine.loadOlder() }
+                // Where the reader last put the view. Rows that grow as they are laid out
+                // move the end away without moving contentY, so it cannot be measured later.
+                property bool stick: true
+                // Go to the newest after a load? Yes for a fresh history; for a reload
+                // applied in place, only if the reader was already there.
+                property bool follow: true
+                // for a moment after such a load, keep the end in view while rows settle
+                Timer { id: settling; interval: 1500 }
+                // decided once the event is over: a jump elsewhere changes these sizes before contentY
+                function holdEnd() { if (settling.running) Qt.callLater(pin) }
+                function pin() { if (settling.running && stick && !moving) positionViewAtEnd() }
+                onStickChanged: if (!stick) settling.stop()
+                Connections {
+                    target: root.engine.messages
+                    function onModelAboutToBeReset() { view.follow = true }
+                    function onAboutToMerge() { view.follow = view.stick }
+                }
+                onContentHeightChanged: holdEnd()
+                onOriginYChanged: holdEnd()
+                onMovingChanged: if (moving) settling.stop()
+                onContentYChanged: {
+                    stick = originY + contentHeight - contentY - height < 60
+                    if (contentY < 40 && !root.engine.loadingOlder && root.engine.hasOlder && moving) { heightBefore = contentHeight; root.engine.loadOlder() }
+                }
                 onAtYEndChanged: if (atYEnd) root.newCount = 0
 
                 Connections {
                     target: root.engine
-                    function onConversationLoaded() { root.newCount = 0; snap.restart() }
+                    function onConversationLoaded() {
+                        if (!view.follow) return
+                        root.newCount = 0
+                        view.stick = true
+                        settling.restart()
+                        snap.restart()
+                    }
                     function onMessageAppended(own) {
                         if (own || root.atBottom) snap.restart()
                         else root.newCount += 1

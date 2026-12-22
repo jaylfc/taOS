@@ -119,7 +119,7 @@ Transport facts the engine is built on:
 | Web feature | Status | Route / event / code |
 |---|---|---|
 | Reconnect with backoff: 1 s doubling to 30 s plus jitter, give up after 20 tries | first cut (native: 0.5 s doubling to 30 s, equal jitter, never gives up while signed in; a 401/403 handshake means sign-in required and waits for credentials) | `index.tsx:1359-1378`; `taos-client` `events::Backoff` |
-| Rejoin the selected channel after reconnect, refetch messages | first cut (beyond: the web app does not refetch after a gap; native refetches the open conversation and the channel list on every reconnect so nothing is lost; older pages already scrolled to stay, unless more than a page was missed, and a page or send in flight is not dropped) | `index.tsx:1181-1186` |
+| Rejoin the selected channel after reconnect, refetch messages | first cut (beyond: the web app does not refetch after a gap; native refetches the open conversation and the channel list on every reconnect so nothing is lost; older pages already scrolled to stay while the newest page of 50 still reaches back to them, and the reader stays on the same message (or at the bottom); edits and deletions made offline do not reach those older pages until the conversation is opened again; a page or send in flight is not dropped) | `index.tsx:1181-1186` |
 | Connection banner while the controller is unreachable | first cut | `TaosWindow.connectionText` |
 | Agent lists `GET /api/agents?include_guests=1` and `GET /api/agents/archived`, refetch on focus (10 s throttle) | first cut | `index.tsx:1066-1099,1425-1455` |
 | Current user `GET /auth/me` -> `user.id`, `full_name`, `username` | first cut (`auth.me` op) | `index.tsx:1534-1545` |
