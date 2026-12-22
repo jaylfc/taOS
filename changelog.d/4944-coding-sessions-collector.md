@@ -8,3 +8,4 @@
   in the routes reference.
 - Known limits: not installed or started by taOS yet, and it watches only the
   default tuiui instance unless you add others with `--instance`.
+- `--controller-file PATH` follows a controller whose address changes, with the same credential.

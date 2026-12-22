@@ -1,16 +1,15 @@
-"""``python -m tinyagentos.session_collector --controller URL --credential-file PATH``"""
+"""``python -m tinyagentos.session_collector (--controller URL | --controller-file PATH) --credential-file PATH``"""
 from __future__ import annotations
 
 import argparse
 import asyncio
-import ipaddress
 import logging
 import stat
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 
+from tinyagentos.session_collector.address import controller_address
 from tinyagentos.session_collector.run import Collector
 
 
@@ -27,46 +26,31 @@ def read_credential(path: Path) -> str:
     return credential
 
 
-def _loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def check_url(url: str, allow_http: bool) -> str:
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise SystemExit("--controller must be an http or https address")
-    if parts.scheme == "http" and not allow_http and not _loopback(parts.hostname):
-        raise SystemExit("plain http would send the credential in the clear; "
-                         "use https, or pass --allow-http on a network you trust")
-    return url.rstrip("/")
-
-
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="taos-session-collector", description=__doc__)
-    parser.add_argument("--controller", required=True, help="the taOS controller's address")
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--controller", help="the taOS controller's address")
+    where.add_argument("--controller-file", type=Path,
+                       help="a file holding the address, read again before each message")
     parser.add_argument("--credential-file", required=True, type=Path)
     parser.add_argument("--instance", action="append", metavar="DIR",
                         help="a further tuiui instance to watch (repeatable)")
     parser.add_argument("--tuiui", default="tuiui", help="the tuiui executable")
     parser.add_argument("--allow-http", action="store_true")
     args = parser.parse_args(argv)
-    url = check_url(args.controller, args.allow_http)
+    address = controller_address(args.controller, args.controller_file, args.allow_http)
     credential = read_credential(args.credential_file)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     async def run() -> None:
         async with httpx.AsyncClient(
-            base_url=url, headers={"Authorization": f"Bearer {credential}"},
+            headers={"Authorization": f"Bearer {credential}"},
             timeout=15.0, trust_env=False,
         ) as http:
             instances = [None, *args.instance] if args.instance else [None]
-            await Collector(http, tuiui=args.tuiui, instances=instances).run()
+            await Collector(http, tuiui=args.tuiui, instances=instances,
+                            address=address).run()
 
     try:
         asyncio.run(run())

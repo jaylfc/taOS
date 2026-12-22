@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Callable
 
 import httpx
 
@@ -17,13 +18,17 @@ _REVOKED_TRIES = 10  # a revoked credential is retried this many times less ofte
 
 
 class Collector:
-    """``http`` carries the controller's address and the credential."""
+    """``http`` carries the credential; ``address``, when given, says where
+    the controller is now."""
 
     def __init__(self, http: httpx.AsyncClient, *, tuiui: str = "tuiui",
                  instances: list[str | None] | None = None, home: str | None = None,
                  heartbeat: float = 20.0, min_gap: float = 1.0, retry_after: float = 30.0,
-                 restart_after: float = 1.0, silence: float = 60.0):
+                 restart_after: float = 1.0, silence: float = 60.0,
+                 address: Callable[[], str] | None = None):
         self.http = http
+        self.address = address
+        self._url: str | None = None
         self.heartbeat = heartbeat
         self.min_gap = min_gap
         self.retry_after = retry_after
@@ -73,6 +78,9 @@ class Collector:
     async def _send_once(self) -> tuple[float, bool]:
         """Send if there is anything to say. Returns the longest wait until the
         next look, and whether a change may cut it short."""
+        if self.address is not None and (url := self.address()) != self._url:
+            self._url = self.http.base_url = url
+            self._sent = None  # a controller new to us has no list to add to
         built = self._message()
         if built is None:
             return self.min_gap, True

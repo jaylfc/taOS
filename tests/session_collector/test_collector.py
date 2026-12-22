@@ -26,9 +26,11 @@ async def rig(app, client, fake_tuiui):
     device = await app.state.device_store.register(
         user_id=uid, platform="linux", scopes={"sessions:read"})
     bodies: list[dict] = []
+    seen_requests: list = []
 
     async def record(request):
         bodies.append(json.loads(request.content))
+        seen_requests.append(request)
 
     http = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver",
                        headers={"Authorization": f"Bearer {made['credential']}"},
@@ -37,6 +39,7 @@ async def rig(app, client, fake_tuiui):
     class Rig:
         tuiui = fake_tuiui
         sent = bodies
+        requests = seen_requests
         store = app.state.coding_live_store
         collector_id = made["collector_id"]
         user_id = uid
@@ -159,7 +162,8 @@ async def test_after_a_refusal_the_next_message_is_full(rig):
 
 
 def test_credential_file_and_plain_http_are_checked(tmp_path):
-    from tinyagentos.session_collector.__main__ import check_url, read_credential
+    from tinyagentos.session_collector.__main__ import read_credential
+    from tinyagentos.session_collector.address import check_url
 
     path = tmp_path / "credential"
     path.write_text("taoscol_abc\n")
@@ -174,3 +178,39 @@ def test_credential_file_and_plain_http_are_checked(tmp_path):
         with pytest.raises(SystemExit):
             check_url(bad, False)
     assert check_url("http://taos.example:6969", True) == "http://taos.example:6969"
+
+
+@pytest.mark.asyncio
+async def test_a_controller_that_moved_gets_a_full_list_with_the_same_credential(rig, tmp_path):
+    from tinyagentos.session_collector.address import controller_address
+
+    where = tmp_path / "controller"
+    where.write_text("https://old.example\n")
+    os.chmod(where, 0o600)
+    rig.tuiui.say(hello(), app_line(1), READY)
+    rig.start(address=controller_address(None, where, False))
+    await rig.until(lambda r: len(r) == 1)
+    assert rig.requests[-1].url.host == "old.example"
+    where.write_text("https://new.example\n")
+    seen = len(rig.requests)
+    await rig.until(lambda r: any(q.url.host == "new.example" for q in rig.requests))
+    moved = next(i for i, q in enumerate(rig.requests) if i >= seen and q.url.host == "new.example")
+    assert rig.sent[moved]["full"] is True
+    assert rig.requests[moved].headers["authorization"] == rig.requests[0].headers["authorization"]
+
+
+def test_the_address_file_is_checked_and_a_bad_edit_keeps_the_last(tmp_path):
+    from tinyagentos.session_collector.address import controller_address
+
+    where = tmp_path / "controller"
+    where.write_text("https://one.example")
+    os.chmod(where, 0o666)
+    with pytest.raises(SystemExit):  # anyone could redirect the credential
+        controller_address(None, where, False)
+    os.chmod(where, 0o600)
+    current = controller_address(None, where, False)
+    for bad in ("http://plain.example", ""):
+        where.write_text(bad)
+        assert current() == "https://one.example"
+    where.write_text("https://two.example/")
+    assert current() == "https://two.example"
