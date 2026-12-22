@@ -24,7 +24,7 @@ fingerprint), `apt-install`, `download-tar` and `download-deb` (https, allowlist
 `etc-default` (writes `/etc/default/<name>`, plain tokens only: how a vendor package is told not to register its own
 source), `remove-apt-source` (deletes `/etc/apt/sources.list.d/<name>.sources` and `/etc/apt/apt.conf.d/52<name>-unattended-upgrades`, the two files a vendor deb writes in its postinst when `etc-default` cannot stop it), `suid-helper`. No shell. `grants` may name `network gpu gpu-compute audio documents downloads nesting camera microphone`; camera and
 microphone are refused today. `launch.argv` starts with an absolute path; `window.app_id` is what the dock and window
-buttons match. Optional: `limits.memory` (a cap for the group, `12GiB`; absent means none) and `default_group` (`{name, display_name}`: the group the Store preselects, made on first use). `window.single: true` marks an app that only ever has one window (ComfyUI: a second start raises the first): its launcher entry says `SingleMainWindow=true`, so the dock offers no New window. An app installed before the flag existed gets the line at its next start, or with `taos-appgroups launchers sync`; the bundled catalogue decides, since the saved manifest predates the flag. Unknown fields, ops or grants make the manifest invalid.
+buttons match. Optional: `limits.memory` (a cap for the group, `12GiB`; absent means none) and `default_group` (`{name, display_name}`: the group the Store preselects, made on first use). Unknown fields, ops or grants make the manifest invalid.
 
 ## Grants
 
@@ -80,6 +80,11 @@ publisher's ToDesktop download host, pinned to one build and checked against a S
 recipe removes both, so updates arrive only through the catalogue. The app manages its own Python, PyTorch and ComfyUI
 server at first run and needs the network. Its models stay inside the container (in the app's home); a grant for a
 models folder on a storage area the person chooses is not built yet.
+
+ComfyUI only ever has one window: a second start raises the first. Its manifest says so with `window.single: true`
+(optional, default false, for any app like that), so its launcher entry carries `SingleMainWindow=true` and the dock
+offers no New window. An app installed before the flag existed gets the line at its next start, or with
+`taos-appgroups launchers sync`; the bundled catalogue decides, since the saved manifest predates the flag.
 
 ## Incus path
 
