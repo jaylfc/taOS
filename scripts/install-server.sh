@@ -1178,11 +1178,14 @@ _start_incusd() {
 # A start can return before the daemon answers (OpenRC, some units). Waits
 # about 60 s; "incus admin waitready" is not there in every version.
 _wait_incusd() {
-    local _end=$((SECONDS + 60)) _try
+    local _end=$((SECONDS + 60)) _try _left
     sudo incus admin waitready --timeout=60 >/dev/null 2>&1 && return 0
     for ((_try = 0; _try < 30; _try++)); do
-        sudo incus storage list -f csv >/dev/null 2>&1 && return 0
-        (( SECONDS < _end )) || break
+        # A daemon that takes the connection and never replies would hold the
+        # query for an hour, so it gets only the time that is left.
+        _left=$((_end - SECONDS))
+        (( _left > 0 )) || break
+        sudo timeout "$_left" incus storage list -f csv >/dev/null 2>&1 && return 0
         sleep 2
     done
     return 1

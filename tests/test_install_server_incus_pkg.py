@@ -17,7 +17,7 @@ def _extract(text, name):
         i += 1
 
 
-def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, rc_service_rc=0, incus_pools=None, had_run=False, incus_body=None):
+def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, rc_service_rc=0, incus_pools=None, had_run=False, incus_body=None, timeout_body='shift; exec "$@"'):
     b = tmp_path / "bin"
     b.mkdir()
     log = tmp_path / "calls.log"
@@ -35,6 +35,7 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
     )
     stub("sudo", 'eval "$*"')
     stub("sleep", ":")
+    stub("timeout", timeout_body)
     if pm == "apk":
         search_body = 'echo "incus-7.0.1-r1";' if resolvable else "exit 0;"
         stub("apk", f"case \"$1\" in search) {search_body} ;; add) {make_incus} ;; esac")
@@ -261,6 +262,18 @@ def test_a_started_incus_is_waited_for_and_set_up(tmp_path, waitready, answers_o
 def test_an_incus_that_never_answers_is_given_up_on(tmp_path):
     r, log = _run(tmp_path, "dnf", "systemd", incus_body=_fake_incus(tmp_path, 0))
     assert log.count("sleep 2") >= 29, log
+    assert "admin init" not in log, log
+    assert "left as it is" in r.stderr, r.stderr
+    assert r.stdout.strip().endswith("RC=0")
+
+
+def test_a_storage_query_that_hangs_does_not_outlast_the_wait(tmp_path):
+    """An Incus that takes the connection and never replies would hold a query
+    for an hour, so each one gets the time that is left of the wait."""
+    # 124 is what timeout answers when it had to stop the command
+    r, log = _run(tmp_path, "dnf", "systemd", incus_body=_fake_incus(tmp_path, 0), timeout_body="exit 124")
+    limits = [int(line.split()[1]) for line in log.splitlines() if line.startswith("timeout ")]
+    assert limits and all(0 < n <= 60 for n in limits), log
     assert "admin init" not in log, log
     assert "left as it is" in r.stderr, r.stderr
     assert r.stdout.strip().endswith("RC=0")
