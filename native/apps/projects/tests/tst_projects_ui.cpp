@@ -37,6 +37,19 @@ QQuickItem *byName(QQuickWindow *w, const QString &name)
 }
 QPoint centre(QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); }
 void clickItem(QQuickWindow *w, QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, centre(i)); }
+// The inspector slides in and a banner grows above its buttons: click only what has stopped moving.
+void clickWhenStill(QQuickWindow *w, QQuickItem *i)
+{
+    QPoint last(-1, -1);
+    waitFor([&] {
+        const bool still = centre(i) == last;
+        last = centre(i);
+        if (!still)
+            QTest::qWait(100);
+        return still;
+    });
+    clickItem(w, i);
+}
 } // namespace
 
 class TstProjectsUi : public QObject
@@ -230,21 +243,19 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(e, "selectCard", Q_ARG(QString, id));
         QQuickItem *edit = nullptr;
         QVERIFY(waitFor([&] { edit = byName(w, u"editButton"_s); return edit && edit->isVisible(); }));
-        clickItem(w, edit);
+        clickWhenStill(w, edit);
         auto *titleEdit = byName(w, u"titleEdit"_s);
         QVERIFY(waitFor([&] { return titleEdit->isVisible(); }));
         titleEdit->setProperty("text", u"My own title"_s);
         control({{u"act"_s, u"update"_s}, {u"task_id"_s, id}, {u"actor"_s, u"taos-dev"_s}, {u"patch"_s, QJsonObject{{u"title"_s, u"Their title"_s}}}});
         auto *banner = byName(w, u"conflictBanner"_s);
         QVERIFY(banner);
-        // wait for the banner to finish sliding in: it pushes "Keep mine" down while it grows, and a
-        // click whose press and release land either side of that move is not a click (flaky on CI)
-        QVERIFY(waitFor([&] { return banner->property("shown").toBool() && banner->height() >= banner->implicitHeight(); }));
+        QVERIFY(waitFor([&] { return banner->property("shown").toBool(); }));
         QCOMPARE(titleEdit->property("text").toString(), u"My own title"_s); // nothing is overwritten
         // keep mine: the notice goes, the text stays
         auto *keep = byName(w, u"keepMine"_s);
         QVERIFY(keep && keep->isVisible());
-        clickItem(w, keep);
+        clickWhenStill(w, keep);
         QVERIFY(waitFor([&] { return !banner->property("shown").toBool(); }));
         QCOMPARE(titleEdit->property("text").toString(), u"My own title"_s);
         // a second change shows the notice again; "Show theirs" takes their text
@@ -252,7 +263,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return banner->property("shown").toBool() && banner->height() >= 34; }));
         auto *theirs = findItem(banner, [](QQuickItem *i) { return i->property("text").toString() == u"Show theirs"_s && i->isVisible(); });
         QVERIFY(theirs);
-        clickItem(w, theirs);
+        clickWhenStill(w, theirs);
         QVERIFY(waitFor([&] { return titleEdit->property("text").toString() == u"Their second title"_s; }));
     }
 
