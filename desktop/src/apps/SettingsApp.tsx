@@ -56,6 +56,30 @@ import { MemoryStorePanel } from "@/apps/SettingsApp/MemoryStorePanel";
 import { copyText } from "@/lib/clipboard";
 
 /* ------------------------------------------------------------------ */
+/*  Download helper                                                    */
+/* ------------------------------------------------------------------ */
+
+export async function downloadBlob(
+  blob: Blob,
+  filename: string,
+): Promise<{ success: boolean; error?: string }> {
+  if (blob.size === 0) {
+    return { success: false, error: "Empty response — no file downloaded." };
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    return { success: true };
+  } catch (e) {
+    return { success: false, error: "Download failed." };
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -121,7 +145,7 @@ const SECTIONS: SectionDef[] = [
   { id: "bluetooth", label: "Bluetooth", icon: Bluetooth },
   { id: "storage", label: "Storage", icon: HardDrive },
   { id: "memory", label: "Memory", icon: Brain },
-  { id: "backup", label: "Backup & Restore", icon: Download },
+  { id: "backup", label: "Back up settings", icon: Download },
   { id: "updates", label: "Updates", icon: RefreshCw },
   { id: "advanced", label: "Advanced", icon: Code },
   { id: "shortcuts", label: "Keyboard Shortcuts", icon: Keyboard },
@@ -594,7 +618,7 @@ function MemorySection() {
 /*  Backup & Restore                                                   */
 /* ------------------------------------------------------------------ */
 
-function BackupSection() {
+export function BackupSection() {
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
@@ -607,12 +631,19 @@ function BackupSection() {
     try {
       const res = await fetch("/api/backup", { method: "POST" });
       if (res.ok) {
-        setBackupStatus("Backup created successfully.");
+        const blob = await res.blob();
+        const filename = `tinyagentos-backup-${Math.floor(Date.now() / 1000)}.tar.gz`;
+        const result = await downloadBlob(blob, filename);
+        if (result.success) {
+          setBackupStatus("Settings backup downloaded.");
+        } else {
+          setBackupStatus(result.error ?? "Download failed.");
+        }
       } else {
-        setBackupStatus(`Backup failed (${res.status}). API may not be available yet.`);
+        setBackupStatus(`Backup failed (${res.status}).`);
       }
     } catch {
-      setBackupStatus("Could not reach backup endpoint. API not available yet.");
+      setBackupStatus("Could not reach backup endpoint.");
     }
     setCreating(false);
   };
@@ -624,13 +655,13 @@ function BackupSection() {
       const res = await fetch("/api/settings/export");
       if (res.ok) {
         const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `taos-export-${Math.floor(Date.now() / 1000)}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        setExportStatus("Export downloaded successfully.");
+        const filename = `taos-export-${Math.floor(Date.now() / 1000)}.json`;
+        const result = await downloadBlob(blob, filename);
+        if (result.success) {
+          setExportStatus("Export downloaded successfully.");
+        } else {
+          setExportStatus(result.error ?? "Download failed.");
+        }
       } else {
         setExportStatus(`Export failed (${res.status}).`);
       }
@@ -665,20 +696,23 @@ function BackupSection() {
 
   return (
     <section aria-label="Backup and restore">
-      <h2 className="text-lg font-semibold mb-5">Backup & Restore</h2>
+      <h2 className="text-lg font-semibold mb-5">Back up settings</h2>
 
       <Card className="p-4 space-y-4">
         <div>
-          <h3 className="text-sm font-medium mb-2">Create Backup</h3>
+          <h3 className="text-sm font-medium mb-2">Back up settings</h3>
           <p className="text-xs text-shell-text-tertiary mb-3">
-            Export all agents, memory, and configuration as a backup archive.
+            Downloads your taOS configuration file and the list of installed apps. It does not include
+            memories, chats, files or saved secrets. The configuration file can contain private keys, so
+            keep the download somewhere safe. To back up everything, stop taOS and copy its whole data
+            folder to another drive.
           </p>
           <Button size="sm" onClick={createBackup} disabled={creating}>
             <Download size={14} className={creating ? "animate-bounce" : ""} />
-            {creating ? "Creating..." : "Create Backup"}
+            {creating ? "Creating..." : "Back up settings"}
           </Button>
           {backupStatus && (
-            <p className={`mt-2 text-xs ${backupStatus.includes("success") ? "text-emerald-400" : "text-amber-400"}`}>
+            <p className={`mt-2 text-xs ${backupStatus.includes("downloaded") ? "text-emerald-400" : "text-amber-400"}`}>
               {backupStatus}
             </p>
           )}

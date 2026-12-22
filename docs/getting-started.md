@@ -419,23 +419,32 @@ taOS stores your configuration, agent data, secrets, and memories in `~/tinyagen
 
 ### Backup via Settings
 
-Go to **Settings** and scroll to the **Backup** section. Click **Create Backup**. The platform bundles your configuration and data into a single archive file and offers it as a download. Store this file somewhere safe — on your laptop, a USB drive, or cloud storage.
+Go to **Settings** and scroll to the **Back up settings** section. Click **Back up settings**. The platform downloads a backup archive containing your configuration file and the list of installed apps. Store this file somewhere safe — on your laptop, a USB drive, or cloud storage.
 
-**What's included:** Agent configurations, secrets (encrypted), channel settings, scheduled tasks, system config.
+**What's included:** Configuration file (`config.yaml`), installed apps list (`installed.json`), hardware profile (`hardware.json`), and the app catalog.
 
-**What's not included:** Downloaded model files (these are large and can be re-downloaded) and LXC container filesystems (agents will need to be re-deployed from your saved config after a restore).
+**What's not included:** Memories, chats, files, saved secrets, downloaded model files, and LXC container filesystems (agents will need to be re-deployed from your saved config after a restore).
 
 ### Restore
 
-On a fresh taOS install, go to **Settings > Backup > Restore**, upload your backup file, and click **Restore**. Your agents, channels, and secrets will be recreated.
+On a fresh taOS install, go to **Settings > Back up settings > Restore**, upload your backup file, and click **Restore**. Your configuration and installed apps list will be restored. Secrets, memories, chats, and files are not included and must be backed up separately.
 
-### Manual Backup
+### Manual Backup (full backup)
 
-If you prefer to do it yourself:
+If you want a complete backup of everything — including memories, chats, files, secrets, and container data — you must stop taOS first and copy the entire data directory:
 
 ```bash
+# Stop taOS first
+sudo systemctl stop tinyagentos
+
+# Copy the entire data directory
 cp -r ~/tinyagentos/data /your/backup/location/tinyagentos-data-$(date +%Y%m%d)
+
+# Restart taOS
+sudo systemctl start tinyagentos
 ```
+
+This manual copy is the only way to get a full backup today. The scheduled automatic backup (Settings > Back up settings > Schedule) writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive.
 
 ### Data directory precedence
 
