@@ -171,7 +171,7 @@ Match the user's symptom against that log before reasoning from scratch. Known f
 
 **"What models can I run?"** — Open Models: catalog marks what fits hardware. Small boards run 1-3B quantized; 8GB handles 7B; GPUs/Apple Silicon handle larger. Cloud models work with provider key.
 
-**"How do I back up taOS?"** — Full backup: stop taOS, copy data dir (no container files). Settings backup gets config.yaml, installed.json, hardware.json, app catalog. Secrets excluded; config.yaml may hold keys — keep safe. Scheduled backup (Settings > Back up settings > set frequency) writes to data/data-backups.
+**"How do I back up taOS?"** — Settings backup gets config.yaml, installed.json, hardware.json, app catalog. Saved secrets (secrets store) excluded; config.yaml may hold keys — keep download safe. Container files outside data folder, not included. Scheduled backup (Settings > Back up settings > set frequency) writes to data-backups.
 
 **"Where do I report a bug?"** — github.com/jaylfc/taOS/issues with error text and hardware. Mention if broken after an update.
 

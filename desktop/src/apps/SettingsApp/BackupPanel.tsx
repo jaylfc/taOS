@@ -118,8 +118,8 @@ export function BackupPanel() {
             and the app catalog. Saved secrets (the secrets store) are left out, but the
             configuration file can contain private keys, so keep the download somewhere safe. Files
             inside agent containers live in the container storage pool, outside the data folder, so
-            they are not included. To back up everything, stop taOS and copy its data folder to
-            another drive — this still does not capture container filesystems.
+            they are not included. Copying the data folder captures most local state but not
+            container filesystems.
           </p>
           <Button size="sm" onClick={createBackup} disabled={creating}>
             <Download size={14} className={creating ? "animate-bounce" : ""} />

@@ -51,7 +51,10 @@ function mockAuthAndBackup(isAdmin: boolean, backupResponse: { status: number; b
 }
 
 describe("downloadBlob helper", () => {
+  let originalCreateElement: typeof document.createElement;
+
   beforeEach(() => {
+    originalCreateElement = document.createElement.bind(document);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
@@ -82,15 +85,47 @@ describe("downloadBlob helper", () => {
     await downloadBlob(blob, "custom-name.tar.gz");
     expect(URL.createObjectURL).toHaveBeenCalled();
   });
+
+  it("creates anchor with correct href, download, and clicks with the blob", async () => {
+    const blob = new Blob(["content"], { type: "application/gzip" });
+    const filename = "test.tar.gz";
+
+    const createElementSpy = vi.spyOn(document, "createElement");
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
+    const clickSpy = vi.fn();
+
+    createElementSpy.mockImplementation((tag: string, options?: ElementCreationOptions) => {
+      if (tag === "a") {
+        const a = originalCreateElement("a") as HTMLAnchorElement;
+        a.click = clickSpy;
+        return a;
+      }
+      return originalCreateElement(tag, options);
+    });
+
+    const result = await downloadBlob(blob, filename);
+
+    expect(result.success).toBe(true);
+    expect(createObjectURLSpy).toHaveBeenCalledWith(blob);
+
+    const anchorResults = createElementSpy.mock.results.filter((r) => r.value instanceof HTMLAnchorElement);
+    expect(anchorResults.length).toBeGreaterThanOrEqual(1);
+    const anchor = anchorResults[anchorResults.length - 1].value as HTMLAnchorElement;
+    expect(anchor.href).toBe("blob:mock-url");
+    expect(anchor.download).toBe(filename);
+    expect(clickSpy).toHaveBeenCalled();
+  });
 });
 
 describe("BackupPanel createBackup download", () => {
   let originalDateNow: () => number;
+  let originalCreateElement: typeof document.createElement;
   const fixedTimestamp = 1704067200; // 2024-01-01 00:00:00 UTC
 
   beforeEach(() => {
     originalDateNow = Date.now;
     Date.now = vi.fn(() => fixedTimestamp * 1000);
+    originalCreateElement = document.createElement.bind(document);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
@@ -127,6 +162,7 @@ describe("BackupPanel createBackup download", () => {
 
   it("(b) an empty blob shows a failure and no success text", async () => {
     vi.restoreAllMocks();
+    originalCreateElement = document.createElement.bind(document);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
@@ -147,6 +183,7 @@ describe("BackupPanel createBackup download", () => {
 
   it("(c) a 500 shows a failure and starts no download", async () => {
     vi.restoreAllMocks();
+    originalCreateElement = document.createElement.bind(document);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
@@ -171,9 +208,18 @@ describe("BackupPanel createBackup download", () => {
     const responseBlob = new Blob(["backup content"], { type: "application/gzip" });
     const button = await renderBackupPanelAdmin({ status: 200, blob: responseBlob });
 
-    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL");
+    const createElementSpy = vi.spyOn(document, "createElement");
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     const clickSpy = vi.fn();
-    HTMLAnchorElement.prototype.click = clickSpy;
+
+    createElementSpy.mockImplementation((tag: string, options?: ElementCreationOptions) => {
+      if (tag === "a") {
+        const a = originalCreateElement("a") as HTMLAnchorElement;
+        a.click = clickSpy;
+        return a;
+      }
+      return originalCreateElement(tag, options);
+    });
 
     fireEvent.click(button);
 
@@ -189,12 +235,29 @@ describe("BackupPanel createBackup download", () => {
       expect(clickSpy).toHaveBeenCalled();
     });
 
+    // Verify anchor attributes
+    const anchorResults = createElementSpy.mock.results.filter((r) => r.value instanceof HTMLAnchorElement);
+    expect(anchorResults.length).toBeGreaterThanOrEqual(1);
+    const anchor = anchorResults[anchorResults.length - 1].value as HTMLAnchorElement;
+    expect(anchor.href).toBe("blob:mock-url");
+    expect(anchor.download).toBe("tinyagentos-backup-1704067200.tar.gz");
+
     expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
   });
 
   it("(e) filename matches the exact fixed timestamp", async () => {
     const responseBlob = new Blob(["backup content"], { type: "application/gzip" });
     const button = await renderBackupPanelAdmin({ status: 200, blob: responseBlob });
+
+    const createElementSpy = vi.spyOn(document, "createElement");
+    createElementSpy.mockImplementation((tag: string, options?: ElementCreationOptions) => {
+      if (tag === "a") {
+        const a = originalCreateElement("a") as HTMLAnchorElement;
+        a.click = vi.fn();
+        return a;
+      }
+      return originalCreateElement(tag, options);
+    });
 
     fireEvent.click(button);
 
@@ -205,6 +268,12 @@ describe("BackupPanel createBackup download", () => {
     await waitFor(() => {
       expect(screen.getByText("Settings backup downloaded.")).toBeInTheDocument();
     });
+
+    // Verify exact filename
+    const anchorResults = createElementSpy.mock.results.filter((r) => r.value instanceof HTMLAnchorElement);
+    expect(anchorResults.length).toBeGreaterThanOrEqual(1);
+    const anchor = anchorResults[anchorResults.length - 1].value as HTMLAnchorElement;
+    expect(anchor.download).toBe("tinyagentos-backup-1704067200.tar.gz");
   });
 });
 
@@ -229,11 +298,13 @@ describe("BackupPanel content", () => {
 
 describe("BackupPanel exportBundle still works", () => {
   let originalDateNow: () => number;
+  let originalCreateElement: typeof document.createElement;
   const fixedTimestamp = 1704067200;
 
   beforeEach(() => {
     originalDateNow = Date.now;
     Date.now = vi.fn(() => fixedTimestamp * 1000);
+    originalCreateElement = document.createElement.bind(document);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     HTMLAnchorElement.prototype.click = vi.fn();
@@ -272,9 +343,18 @@ describe("BackupPanel exportBundle still works", () => {
       expect(screen.getByRole("heading", { name: "Back up settings", level: 2 })).toBeInTheDocument();
     });
 
-    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL");
+    const createElementSpy = vi.spyOn(document, "createElement");
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     const clickSpy = vi.fn();
-    HTMLAnchorElement.prototype.click = clickSpy;
+
+    createElementSpy.mockImplementation((tag: string, options?: ElementCreationOptions) => {
+      if (tag === "a") {
+        const a = originalCreateElement("a") as HTMLAnchorElement;
+        a.click = clickSpy;
+        return a;
+      }
+      return originalCreateElement(tag, options);
+    });
 
     const main = screen.getByRole("main");
     const exportButton = within(main).getByRole("button", { name: /export bundle/i });
@@ -291,6 +371,13 @@ describe("BackupPanel exportBundle still works", () => {
     await waitFor(() => {
       expect(clickSpy).toHaveBeenCalled();
     });
+
+    // Verify anchor attributes
+    const anchorResults = createElementSpy.mock.results.filter((r) => r.value instanceof HTMLAnchorElement);
+    expect(anchorResults.length).toBeGreaterThanOrEqual(1);
+    const anchor = anchorResults[anchorResults.length - 1].value as HTMLAnchorElement;
+    expect(anchor.href).toBe("blob:mock-url");
+    expect(anchor.download).toBe("taos-export-1704067200.json");
   });
 
   it("(i) export filename matches the exact fixed timestamp", async () => {
@@ -300,6 +387,16 @@ describe("BackupPanel exportBundle still works", () => {
       expect(screen.getByRole("heading", { name: "Back up settings", level: 2 })).toBeInTheDocument();
     });
 
+    const createElementSpy = vi.spyOn(document, "createElement");
+    createElementSpy.mockImplementation((tag: string, options?: ElementCreationOptions) => {
+      if (tag === "a") {
+        const a = originalCreateElement("a") as HTMLAnchorElement;
+        a.click = vi.fn();
+        return a;
+      }
+      return originalCreateElement(tag, options);
+    });
+
     const main = screen.getByRole("main");
     const exportButton = within(main).getByRole("button", { name: /export bundle/i });
     fireEvent.click(exportButton);
@@ -307,6 +404,12 @@ describe("BackupPanel exportBundle still works", () => {
     await waitFor(() => {
       expect(screen.getByText("Export downloaded successfully.")).toBeInTheDocument();
     });
+
+    // Verify exact filename
+    const anchorResults = createElementSpy.mock.results.filter((r) => r.value instanceof HTMLAnchorElement);
+    expect(anchorResults.length).toBeGreaterThanOrEqual(1);
+    const anchor = anchorResults[anchorResults.length - 1].value as HTMLAnchorElement;
+    expect(anchor.download).toBe("taos-export-1704067200.json");
   });
 
   it("(j) empty export blob shows failure state (not just text)", async () => {
@@ -325,5 +428,9 @@ describe("BackupPanel exportBundle still works", () => {
     }, { timeout: 3000 });
 
     expect(screen.queryByText("Export downloaded successfully.")).not.toBeInTheDocument();
+
+    // Verify explicit failure state - the error message should have amber color (failure)
+    const errorMsg = screen.getByText("Empty response — no file downloaded.");
+    expect(errorMsg).toHaveClass("text-amber-400");
   });
 });

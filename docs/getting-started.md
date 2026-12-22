@@ -429,9 +429,9 @@ Go to **Settings** and scroll to the **Back up settings** section. Click **Back 
 
 On a fresh taOS install, go to **Settings > Back up settings > Restore**, upload your backup file, and click **Restore**. Your configuration and installed apps list will be restored. Secrets, memories, chats, and files are not included and must be backed up separately.
 
-### Manual Backup (full backup)
+### Manual Backup (data folder copy)
 
-If you want a complete backup of everything — including memories, chats, files, secrets, and container data — you must stop taOS first and copy the entire data directory. Note that files inside agent containers live in the container storage pool, outside the data folder, so they are not included in this copy either; you would need to use `incus export` or similar for container filesystems.
+Copying the data directory captures your configuration, memories, chats, files, and secrets — but not files inside agent containers (those live in the container storage pool, outside the data folder). For container filesystems you would need `incus export` or similar.
 
 ```bash
 # Stop taOS first
@@ -444,7 +444,7 @@ cp -r ~/tinyagentos/data /your/backup/location/tinyagentos-data-$(date +%Y%m%d)
 sudo systemctl start tinyagentos
 ```
 
-This manual copy is the only way to get a full backup today. The scheduled automatic backup (configured in **Settings > Back up settings > set frequency**) writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive.
+This captures most local state but still does not include container filesystems. The scheduled automatic backup (configured in **Settings > Back up settings > set frequency**) writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive.
 
 ### Data directory precedence
 
