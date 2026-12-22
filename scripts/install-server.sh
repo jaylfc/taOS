@@ -86,6 +86,10 @@ if [ -z "${BASH_VERSION:-}" ]; then
     exec bash "$_taos_self" "$@"
 fi
 
+# Where sh IS bash (Fedora, Arch) the gate above is skipped and bash stays in
+# POSIX mode, in which a failed redirection on `:` ends the script silently.
+set +o posix
+
 set -euo pipefail
 
 # Determine controller extras (none, or ble on a handset)
@@ -2245,6 +2249,10 @@ if [[ "$_prebuilt_done" == "0" ]]; then
         fi
         _spa_deps_ok=1
         _spa_deps_lock
+        # A still-running older service may have rebuilt the desktop during this
+        # update and written its own lock file over the released one.
+        _git_ro checkout -- desktop/package-lock.json >/dev/null 2>&1 \
+            || warn "could not restore desktop/package-lock.json before npm ci"
         if ! (cd "$INSTALL_DIR/desktop" && npm ci --silent); then
             warn "npm ci failed — falling back to npm install (the lockfile will be restored afterwards)"
             rm -f "$INSTALL_DIR/desktop/node_modules/.taos-deps-shell-lock" 2>/dev/null || true
