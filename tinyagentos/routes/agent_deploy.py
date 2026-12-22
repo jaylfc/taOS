@@ -6,6 +6,10 @@ from typing import TYPE_CHECKING
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.agent_controller_listener import agent_controller_live_port
+from tinyagentos.deploy_remote import controller_main_port, own_model_sign_in
+from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
+
 if TYPE_CHECKING:
     from tinyagentos.routes.agents import DeployAgentRequest
 
@@ -30,7 +34,9 @@ def validate_framework_and_ram(request: Request, body: "DeployAgentRequest") -> 
         # state so the user gets an actionable message, not a generic
         # "failed" with no diagnostic.  (#384)
         hw = getattr(request.app.state, "hardware_profile", None)
-        if hw is not None and hw.ram_mb > 0:
+        # An agent with its own sign-in on a worker uses none of this machine's RAM.
+        elsewhere = body.target_worker and own_model_sign_in(body.framework)
+        if hw is not None and hw.ram_mb > 0 and not elsewhere:
             framework = registry.get(body.framework)
             framework_ram = framework.requires.get("ram_mb", 0) if framework else 0
             # Controller overhead ~500 MB + framework dependencies +
@@ -70,6 +76,10 @@ def resolve_deploy_routing(request: Request, body: "DeployAgentRequest") -> "JSO
     Returns a JSONResponse to short-circuit, or None to continue the
     controller-local deploy path.
     """
+    # A framework with its own sign-in picks its own models, not the cluster's.
+    if body.target_worker and own_model_sign_in(body.framework):
+        return None
+
     if body.model:
         from tinyagentos.cluster.model_resolver import (
             describe_downloaded_backend_down,
@@ -284,6 +294,19 @@ async def prefetch_base_onto_worker(request: Request, body: "DeployAgentRequest"
             "remote prefetch of base image for %s onto %s failed (non-fatal)",
             body.framework, body.target_worker,
         )
+
+
+def deploy_extra_config(request: Request) -> dict:
+    """What the deployer needs to know about this controller."""
+    state = request.app.state
+    return {
+        "llm_proxy": getattr(state, "llm_proxy", None),
+        "registry": state.registry,
+        "llm_gateway_port": llm_gateway_live_port(state),
+        "agent_controller_port": agent_controller_live_port(state),
+        "llm_gateway_models_problem": llm_gateway_models_check(state),
+        "controller_port": controller_main_port(state.config),
+    }
 
 
 async def archive_smoke_check(request: Request, unique_slug: str, framework: str) -> bool:

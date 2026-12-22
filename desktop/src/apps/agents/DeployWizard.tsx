@@ -19,6 +19,7 @@ import { COLORS, MEMORY_STEPS_MB } from "./constants";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
 import { MemoryWizardStep } from "./MemoryWizardStep";
+import { RunsOn, useDeployTargets } from "./RunsOn";
 
 export { MemoryWizardStep, type MemoryWizardStepProps } from "./MemoryWizardStep";
 
@@ -69,6 +70,12 @@ export function DeployWizard({
   const [modelsRefreshing, setModelsRefreshing] = useState(false);
   const [modelsCachedAt, setModelsCachedAt] = useState<number>(0);
   const [selectedModel, setSelectedModel] = useState<string>("");
+
+  const [runsOn, setRunsOn] = useState("");
+  const { targets, ownSignIn, failed: targetsFailed } = useDeployTargets(open);
+  const canRunElsewhere = ownSignIn.includes(selectedFramework);
+  // Empty means this controller, also after switching to a framework that cannot move.
+  const targetWorker = canRunElsewhere ? runsOn : "";
 
   // Advanced (no wizard step — defaults to unlimited)
   const [memory, setMemory] = useState("");
@@ -507,6 +514,7 @@ export function DeployWizard({
       setExperimentalAcknowledged(false);
       setRecommendedFramework("");
       setSelectedModel("");
+      setRunsOn("");
       setModels([]);
       setModelsLoaded(false);
       setModelsRefreshing(false);
@@ -561,7 +569,7 @@ export function DeployWizard({
       return true;
     }
     if (step === 2) return selectedFramework.length > 0;
-    if (step === 3) return selectedModel.length > 0;
+    if (step === 3) return targetWorker !== "" || selectedModel.length > 0;
     // Step 4 (Memory): always advanceable — user can skip
     if (step === 4) {
       // Block only while a setup task is actively running
@@ -586,7 +594,8 @@ export function DeployWizard({
         body: JSON.stringify({
           name: customSlug || name.trim(),
           framework: selectedFramework,
-          model: selectedModel,
+          model: targetWorker ? null : selectedModel,
+          target_worker: targetWorker || undefined,
           color,
           emoji: emoji.trim() || null,
           memory_limit: memoryLimit,
@@ -972,11 +981,24 @@ export function DeployWizard({
                   </label>
                 </div>
               )}
+              <RunsOn
+                targets={targets}
+                failed={targetsFailed}
+                canRunElsewhere={canRunElsewhere}
+                value={targetWorker}
+                onChange={setRunsOn}
+              />
             </div>
           )}
 
           {/* Step 3: Model */}
-          {step === 3 && (
+          {step === 3 && targetWorker !== "" && (
+            <p className="text-sm text-shell-text-secondary">
+              This framework signs in to its own model, so no taOS model is chosen here.
+              Sign in from the agent&apos;s shell once it is running.
+            </p>
+          )}
+          {step === 3 && targetWorker === "" && (
             <div className="space-y-2">
               {selectedModel ? (
                 /* Summary card — shown after a model is picked */
@@ -1306,7 +1328,8 @@ export function DeployWizard({
                   ["Color", color],
                   ["Emoji", emoji.trim() || "—"],
                   ["Framework", frameworks.find((f) => f.id === selectedFramework)?.name ?? selectedFramework],
-                  ["Model", models.find((m) => m.id === selectedModel)?.name ?? selectedModel],
+                  ["Runs on", targets.find((t) => t.id === targetWorker)?.name ?? "This controller"],
+                  ["Model", targetWorker ? "The framework's own account" : models.find((m) => m.id === selectedModel)?.name ?? selectedModel],
                   ["Memory layer", memoryPlugin === null ? "Skipped" : memoryTierId ? `taOSmd · ${memoryTierId} on ${memoryDeviceId}` : "taOSmd (global default)"],
                   ["Memory mode", memoryMode],
                   ["RAM limit", memory ? (parseInt(memory, 10) >= 1024 ? `${Math.round(parseInt(memory, 10) / 1024)} GB` : `${memory} MB`) : "Unlimited"],
@@ -1412,7 +1435,7 @@ export function DeployWizard({
         )}
 
         {/* Footer — hidden while the inline model picker is active (has its own nav) */}
-        {!(step === 3 && !selectedModel) && (
+        {!(step === 3 && !selectedModel && !targetWorker) && (
         <div className="flex items-center justify-between px-5 py-3 border-t border-white/5 shrink-0">
           <Button
             variant="outline"

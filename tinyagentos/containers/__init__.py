@@ -55,15 +55,16 @@ async def _run(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
 # ---------------------------------------------------------------------------
 
 async def _resolve_container_project(name: str, timeout: float = 120) -> str | None:
-    """Return the incus project a container lives in, or None if not found.
+    """Return the incus project a container (or ``remote:container``) lives in.
 
-    Searches ALL projects the client can see (``--all-projects``), not just the
+    None if not found. Searches ALL projects the client can see (``--all-projects``), not just the
     ambient default. Multi-user installs place agent containers in a restricted
     project (e.g. ``user-999``) while other agents sit in ``default``; a lookup
     scoped to the ambient project alone misses the others, which is how undeploy
     left orphaned containers behind. Errors return None (treated as "unknown").
     """
-    code, output = await _run(["incus", "list", "--all-projects", "-f", "json"], timeout=timeout)
+    remote = name[: name.find(":") + 1]  # "worker:" or "", looked up on that machine
+    code, output = await _run(["incus", "list", *remote.split(), "--all-projects", "-f", "json"], timeout=timeout)
     if code != 0:
         return None
     try:
@@ -71,7 +72,7 @@ async def _resolve_container_project(name: str, timeout: float = 120) -> str | N
     except (json.JSONDecodeError, TypeError):
         return None
     for inst in instances:
-        if isinstance(inst, dict) and inst.get("name") == name:
+        if isinstance(inst, dict) and inst.get("name") == name[len(remote):]:
             return inst.get("project") or "default"
     return None
 
@@ -577,7 +578,7 @@ async def add_proxy_device(
         # per-user project was provisioned (the provisioning is outside taOS).
         m = re.search(r'project "([^"]+)"', output or "")
         if m:
-            project = m.group(1)
+            project = name[: name.find(":") + 1] + m.group(1)  # on the container's machine
             allow_code, _ = await _run([
                 "incus", "project", "set", project,
                 "restricted.devices.proxy", "allow",

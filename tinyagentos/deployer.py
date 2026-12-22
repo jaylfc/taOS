@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -45,6 +45,7 @@ from tinyagentos.containers import (
     push_file,
 )
 from tinyagentos.cli_agent_provision import provision_cli_agent, split_cli_agent_secret
+from tinyagentos import deploy_remote
 from tinyagentos.deploy_ssh_keys import materialize_ssh_keys
 from tinyagentos.llm_proxy import EMBEDDING_ALIAS
 
@@ -304,20 +305,28 @@ async def deploy_agent(req: DeployRequest) -> dict:
     container_name = f"taos-agent-{req.name}"
     steps = []
 
-    # Decision dec-26f4cw: the gateway's agent listener is loopback-only and a
-    # remote worker has no proxy device, so a remote agent has no LLM path.
-    # Refuse before anything is created rather than hand it a dead URL.
-    if req.remote:
+    # Decision dec-26f4cw: a remote agent cannot reach the taOS model gateway,
+    # so only a framework with its own model sign-in may go to a worker. Refuse
+    # anything else before anything is created.
+    own_sign_in = bool(req.remote) and deploy_remote.own_model_sign_in(req.framework)
+    controller_host, problem = req.taos_host, None
+    if req.remote and not own_sign_in:
         from tinyagentos.llm_gateway.cutover import REMOTE_NO_GATEWAY_REASON
 
-        msg = f"remote deploy of {req.name} to {req.remote} refused: {REMOTE_NO_GATEWAY_REASON}"
+        problem = REMOTE_NO_GATEWAY_REASON
+    elif own_sign_in:
+        problem = deploy_remote.address_problem(controller_host)
+        # Inside the container everything is on loopback, behind proxy devices.
+        req = replace(req, taos_host=deploy_remote.CONTAINER_HOST)
+    if problem:
+        msg = f"remote deploy of {req.name} to {req.remote} refused: {problem}"
         logger.error("deploy %s: %s", req.name, msg)
         return {"success": False, "error": msg, "steps": steps}
 
     # The agent's route back to the controller is the dedicated agent
     # controller listener. Refuse before anything is created if it is not live.
     agent_controller_port = _agent_controller_port_for(req)
-    if not agent_controller_port:
+    if not agent_controller_port and not req.remote:
         msg = (
             "the agent controller listener is not verified on this controller "
             "start (still starting, its port is taken, or it is disabled), so "
@@ -346,7 +355,7 @@ async def deploy_agent(req: DeployRequest) -> dict:
     # gateway authenticates it.
     llm_key = None
     gateway_port = 0
-    if req.extra_config and req.extra_config.get("llm_proxy"):
+    if req.extra_config and req.extra_config.get("llm_proxy") and not own_sign_in:
         proxy = req.extra_config["llm_proxy"]
         gateway_port = _gateway_port_for(req)
         if not gateway_port:
@@ -442,14 +451,14 @@ async def deploy_agent(req: DeployRequest) -> dict:
     # /root/.openclaw/openclaw.json and /root/.openclaw/env inside the container
     # from these env vars. Bridge URL is how the openclaw service phones home.
     env["TAOS_BRIDGE_URL"] = f"http://{req.taos_host}:{req.taos_port}"
-    # OPENAI_BASE_URL is the agent's own proxy-device address even with no
-    # llm_proxy in the config (remote deploys were refused above).
-    if "OPENAI_BASE_URL" not in env:
-        env["OPENAI_BASE_URL"] = f"{AGENT_LLM_BASE_URL}/v1"
-    if "OPENAI_API_KEY" not in env:
-        env["OPENAI_API_KEY"] = ""
-    if "LITELLM_API_KEY" not in env:
-        env["LITELLM_API_KEY"] = ""
+    if own_sign_in:
+        env.update(deploy_remote.container_env())
+    else:
+        # OPENAI_BASE_URL is the agent's own proxy-device address even with no
+        # llm_proxy in the config.
+        env.setdefault("OPENAI_BASE_URL", f"{AGENT_LLM_BASE_URL}/v1")
+        env.setdefault("OPENAI_API_KEY", "")
+        env.setdefault("LITELLM_API_KEY", "")
 
     # Agent-granted secrets — injected as env vars so frameworks pick them up
     # at startup (e.g. OPENROUTER_API_KEY for Hermes). Each secret name is
@@ -561,6 +570,13 @@ async def deploy_agent(req: DeployRequest) -> dict:
         return {"success": False, "error": _explain_container_failure(result.get("error")), "steps": steps}
     steps.append("container_created")
 
+    # Keep the bare name for the agent record, then qualify container_name with
+    # the remote so every downstream incus op (exec/push/destroy) targets the
+    # worker's nested incus. Local deploys leave it unchanged.
+    record_container = container_name
+    if req.remote:
+        container_name = f"{req.remote}:{container_name}"
+
     # Resolve the Incus project the container actually lives in so the agent
     # record can pin it. Multi-user installs place agent containers in a
     # restricted project (e.g. user-999); recording it lets
@@ -574,13 +590,6 @@ async def deploy_agent(req: DeployRequest) -> dict:
     if incus_project:
         steps.append(f"project:{incus_project}")
 
-    # Keep the bare name for the agent record, then qualify container_name with
-    # the remote so every downstream incus op (exec/push/destroy) targets the
-    # worker's nested incus. Local deploys leave it unchanged.
-    record_container = container_name
-    if req.remote:
-        container_name = f"{req.remote}:{container_name}"
-
     try:
         # Incus proxy devices: let the container reach host services via
         # its own 127.0.0.1.
@@ -591,7 +600,7 @@ async def deploy_agent(req: DeployRequest) -> dict:
         # gateway's agent listener. The device keeps its historical
         # ``taos-proxy-litellm`` name (renaming would mean re-adding it on
         # every existing container). Proxy devices only work for a LOCAL
-        # deploy; remote deploys were refused above.
+        # deploy; a remote one gets its own route (deploy_remote).
         if not req.remote:
             from tinyagentos import llm_gateway
 
@@ -642,6 +651,12 @@ async def deploy_agent(req: DeployRequest) -> dict:
                         f"failed to attach proxy device {dev_name}: {res.get('output', '')}"
                     )
             steps.append("proxy_devices_attached")
+        else:
+            steps.extend(await deploy_remote.attach_route(
+                container_name, controller_host=controller_host, listen_port=req.taos_port,
+                controller_port=int((req.extra_config or {}).get("controller_port") or req.taos_port),
+                add_device=add_proxy_device,
+            ))
 
         # Step 2: Wait for network
         for _ in range(10):
@@ -679,6 +694,11 @@ async def deploy_agent(req: DeployRequest) -> dict:
             if code != 0:
                 raise RuntimeError(f"Dependency install failed: {output}")
             steps.append("deps_installed")
+
+        if own_sign_in:  # curl is there now; the framework's bridge needs the route
+            steps.extend(await deploy_remote.confirm_route(
+                container_name, listen_port=req.taos_port, run=exec_in_container,
+            ))
 
         # Step 4: Install agent framework (if specified and not just "none").
         if req.framework and req.framework != "none":
@@ -968,9 +988,12 @@ WantedBy=multi-user.target
     except Exception as exc:
         logger.error(f"Deploy failed at step {steps[-1] if steps else 'init'}: {exc}")
         logger.info(f"Rolling back: destroying container {container_name}")
-        await destroy_container(container_name)
-        steps.append("rolled_back")
-        return {"success": False, "error": str(exc), "steps": steps}
+        removed = await destroy_container(container_name)
+        steps.append("rolled_back" if removed.get("success", True) else "rollback_failed")
+        error = str(exc)
+        if not removed.get("success", True):
+            error += f"; the container {container_name} could not be removed, remove it by hand"
+        return {"success": False, "error": error, "steps": steps}
 
 
 async def undeploy_agent(name: str, *, data_dir: Path | None = None, delete_state: bool = False) -> dict:

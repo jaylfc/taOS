@@ -14,7 +14,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from tinyagentos.agent_controller_listener import agent_controller_live_port
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.agent_token_auth import _get_grants_store, _get_keypair
@@ -34,7 +33,6 @@ from tinyagentos.config import (
     slugify_agent_name,
     validate_agent_name,
 )
-from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
 from tinyagentos.routes import agent_archive, agent_deploy, agent_import
 
 logger = logging.getLogger(__name__)
@@ -1049,7 +1047,6 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
         deploy_tasks[body.name] = {"status": "deploying", "name": body.name}
 
         from tinyagentos.deployer import DeployRequest, deploy_agent
-        llm_proxy = getattr(request.app.state, "llm_proxy", None)
         secrets_store = getattr(request.app.state, "secrets", None)
         grants_store_for_revoke = grants_store_for_deploy
         if grants_store_for_revoke is None:
@@ -1143,13 +1140,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                     emoji=emoji,
                     memory_limit=body.memory_limit,
                     cpu_limit=body.cpu_limit,
-                    extra_config={
-                        "llm_proxy": llm_proxy,
-                        "registry": request.app.state.registry,
-                        "llm_gateway_port": llm_gateway_live_port(request.app.state),
-                        "agent_controller_port": agent_controller_live_port(request.app.state),
-                        "llm_gateway_models_problem": llm_gateway_models_check(request.app.state),
-                    },
+                    extra_config=agent_deploy.deploy_extra_config(request),
                     can_read_user_memory=body.can_read_user_memory,
                     secrets_store=secrets_store,
                     remote=deploy_remote,

@@ -2702,6 +2702,27 @@ or drops a bad per-agent entry and logs one warning naming the key.
 when `server` is not a mapping, `backends`/`agents` are not lists, or a list
 item is not a mapping; `PUT /api/config` answers `400` for it, with or without
 `?validate_only=true`.
+## Deploying to another cluster machine (admin-only)
+
+`GET /api/agents/deploy/targets` returns
+`{"targets": [{"id", "name", "free_mb", "total_mb"}], "own_sign_in_frameworks": [...]}`.
+`id` `""` is this controller; an unknown memory figure is `null`, never zero.
+taosctl: `taosctl agents targets`, `taosctl agents deploy <name> --framework <id> [--on <id>]`.
+
+`POST /api/agents/deploy` with `target_worker` works only for a framework marked
+`own_model_sign_in` in `tinyagentos/frameworks.py`. Such a deploy mints no
+gateway key, sets no `OPENAI_*`, `LITELLM_API_KEY` or `TAOS_EMBEDDING_URL`, and
+ignores cluster model routing. Every other framework is refused.
+
+Inside that container the controller is `http://127.0.0.1:6969` and the message
+bus `http://127.0.0.1:7900`, each an incus proxy device (`taos-proxy-taos`,
+`taos-proxy-bus`) connecting from the worker to the controller. The controller
+address comes from `TAOS_CONTROLLER_CALLBACK_HOST`, else the Tailscale IP, else
+the LAN IP; a loopback address is refused. The bus is the one in
+`TAOS_A2A_BUS_URL` (a loopback value means the controller machine). The deploy
+fails and removes the container unless the container gets an answer from
+`/api/version`. A silent bus is a `bus: warning:` step in the deploy result.
+
 ## Agent memory mode (deploy + `PATCH /api/agents/{slug}/memory`, session-only)
 
 Route module `tinyagentos/routes/agents.py`. Owner routes behind the session

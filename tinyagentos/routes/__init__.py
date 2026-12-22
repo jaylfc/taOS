@@ -175,6 +175,7 @@ def register_all_routers(app):
     from tinyagentos.routes.ollama_compat import router as ollama_compat_router  # noqa: F401
     from tinyagentos.routes.agent_model_keys import router as agent_model_keys_router  # noqa: F401
     from tinyagentos.routes.agent_images import router as agent_images_router  # noqa: F401
+    from tinyagentos.routes.agent_deploy_targets import router as deploy_targets_router  # noqa: F401
     from tinyagentos.routes.container_requests import router as container_requests_router  # noqa: F401
     from tinyagentos.routes.notes import router as notes_router  # noqa: F401
     from tinyagentos.routes.todo import router as todo_router  # noqa: F401
@@ -536,6 +537,8 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.agent_model_keys', _csrf)
 
     _mount(app, 'tinyagentos.routes.agent_images', _csrf)
+
+    _mount(app, 'tinyagentos.routes.agent_deploy_targets', _csrf)
 
     _mount(app, 'tinyagentos.routes.container_requests', _csrf)
 
