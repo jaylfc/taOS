@@ -108,4 +108,5 @@ async def decide_pair_request(request: Request, pair_request_id: str, body: Pair
     )
     if isinstance(answered, JSONResponse):
         return answered
-    return {"status": (await store.get(pair_request_id))["status"]}
+    # Not read again: a removed or blocked device takes the row with it.
+    return {"status": "approved" if body.approve else "denied"}

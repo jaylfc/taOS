@@ -92,7 +92,7 @@ class Instance:
                     logger.warning("tuiui sent an over-long line, starting again")
                     return None
                 if not line:
-                    return await child.wait()
+                    return await asyncio.wait_for(child.wait(), min(5.0, self.silence))
                 # Until `ready`, the listing as a whole has ``silence`` to finish.
                 if self._take(line) and self._ready:
                     last = self._usable = clock()
@@ -136,6 +136,9 @@ class Instance:
             key = str(app.get("id"))
             row = wire_row(app, self._name, self._run, home=self.home)
             target = self._pending if self._listing else self.rows
+            if row is None and app.get("tool") and app.get("alive") is True \
+                    and app.get("state") != "exited":
+                raise ValueError("app row")  # unreadable, which is not an ending
             if row is None:
                 target.pop(key, None)
             else:
@@ -146,8 +149,11 @@ class Instance:
             target = self._pending if self._listing else self.rows
             if target.pop(str(msg.get("id")), None) is not None and not self._listing:
                 self.changed()
-        elif event == "ready" and self._listing:
-            self.rows, self._pending, self._listing = self._pending, {}, False
-            self.settled = self._ready = True
-            self.generation += 1
-            self.changed()
+        elif event == "ready":
+            if self._listing:
+                self.rows, self._pending, self._listing = self._pending, {}, False
+                self.settled = self._ready = True
+                self.generation += 1
+                self.changed()
+        elif event != "ping":
+            raise ValueError("event")  # says nothing about the list

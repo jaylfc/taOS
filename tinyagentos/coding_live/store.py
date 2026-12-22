@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS coding_live_collectors (
     approved_at REAL,
     revoked_at REAL,
     last_sync_at REAL,
-    refused INTEGER NOT NULL DEFAULT 0
+    refused INTEGER NOT NULL DEFAULT 0,
+    syncs INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_clc_machine
     ON coding_live_collectors(user_id, machine) WHERE revoked_at IS NULL;
@@ -62,7 +63,7 @@ CREATE INDEX IF NOT EXISTS idx_cls_collector ON coding_live_sessions(collector_i
 
 _COLLECTOR_COLS = (
     "collector_id", "user_id", "machine", "created_at", "approved_at",
-    "revoked_at", "last_sync_at", "refused",
+    "revoked_at", "last_sync_at", "refused", "syncs",
 )
 
 
@@ -97,6 +98,10 @@ class CodingLiveStore(CollectorRequests, BaseStore):
         if "reported_since" not in {row[1] for row in await cur.fetchall()}:
             await self._db.execute(
                 "ALTER TABLE coding_live_sessions ADD COLUMN reported_since REAL")
+        cur = await self._db.execute("PRAGMA table_info(coding_live_collectors)")
+        if "syncs" not in {row[1] for row in await cur.fetchall()}:
+            await self._db.execute(
+                "ALTER TABLE coding_live_collectors ADD COLUMN syncs INTEGER NOT NULL DEFAULT 0")
 
     async def _write(self, work, *, what: str):
         """A write that runs to its end. A caller cancelled while SQLite makes
@@ -203,14 +208,14 @@ class CodingLiveStore(CollectorRequests, BaseStore):
 
     # -- sync -------------------------------------------------------------
 
-    async def mark_refused(self, collector_id: str, arrived: float) -> None:
+    async def mark_refused(self, collector_id: str, syncs: int) -> None:
         """A rejected message: the rows stay, shown offline, until a full list.
-        Not when a list was accepted after that message arrived."""
+        Not when a list was accepted since *syncs* was read: a count, because a
+        clock can be set back."""
         async def work():
             await self._db.execute(
                 "UPDATE coding_live_collectors SET refused = 1 WHERE collector_id = ? "
-                "AND (last_sync_at IS NULL OR last_sync_at <= ?)",
-                (collector_id, arrived))
+                "AND syncs = ?", (collector_id, syncs))
 
         await self._write(work, what="mark collector refused")
 
@@ -258,7 +263,7 @@ class CodingLiveStore(CollectorRequests, BaseStore):
             for row in message.sessions:
                 await self._upsert(who, row, held.get(row.key), now)
             await self._db.execute(
-                "UPDATE coding_live_collectors SET last_sync_at = ?, refused = 0 "
+                "UPDATE coding_live_collectors SET last_sync_at = ?, refused = 0, syncs = syncs + 1 "
                 "WHERE collector_id = ?", (now, collector_id))
             return len(keys)
 

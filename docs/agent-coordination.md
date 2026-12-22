@@ -1103,6 +1103,8 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   `stored_as`), `POST .../mkdir`, `DELETE .../files/{path}`,
   and the trash restore/purge/empty routes. NOTE: the files routes key on the
   project SLUG in the path, not the id.
+- Owner-only cards (`node_signin_link`, `collector_request`): only the person
+  the card is addressed to can answer; another admin gets 404.
 - **decisions_write**: `POST /api/decisions` (raise a human-in-the-loop
   decision; a `metadata.kind` naming a server-owned gate, `execution_gate`,
   `delegation_gate`, `device_pairing`, `app_grant`, `project_create` or

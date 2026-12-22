@@ -66,13 +66,17 @@ async def sweep_requests(app) -> None:
     pairs = getattr(state, "device_pair_requests", None)
     if pairs is None or pairs._db is None:
         return
-    for decision_id in await pairs.ran_out():
+    if (ended := getattr(state, "pair_cards_ended", None)) is None:
+        ended = state.pair_cards_ended = set()  # so that each is ended once
+    ran_out = [d for d in await pairs.ran_out() if d not in ended]
+    for decision_id in ran_out:
         try:
             await end_card(state, decision_id)
+            ended.add(decision_id)
         except Exception:
             logger.warning("could not end a pairing card", exc_info=True)
     open_now = await pairs.count_pending() > 0
-    if open_now or getattr(state, "pair_sweep_open", True):
+    if ran_out or open_now or getattr(state, "pair_sweep_open", True):
         from tinyagentos.device_pairing_qr import retire_notifications  # imports this module
 
         for owner in await pairs.dialog_users():

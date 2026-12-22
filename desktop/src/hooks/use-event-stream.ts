@@ -87,7 +87,10 @@ export function useEventStream(enabled: boolean = true): void {
     return createSseConnection({
       url: "/api/events/stream",
       // Events sent while the stream was down may be gone: ask again.
-      onOpen: () => useDevicePairingStore.getState().changed(),
+      onOpen: () => {
+        useDevicePairingStore.getState().changed();
+        window.dispatchEvent(new Event(DEVICES_CHANGED));
+      },
       getMessageId: (msg) => {
         let event: { id?: string } | null;
         try {

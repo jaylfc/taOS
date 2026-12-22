@@ -48,13 +48,15 @@ class CollectorRequests:
 
         return await self._write(work, what="collector request")
 
-    async def set_request_decision(self, request_id: str, decision_id: str) -> None:
+    async def set_request_decision(self, request_id: str, decision_id: str) -> bool:
+        """False when the request is no longer waiting for an answer."""
         async def work():
-            await self._db.execute(
-                "UPDATE coding_live_requests SET decision_id = ? WHERE request_id = ?",
-                (decision_id, request_id))
+            cur = await self._db.execute(
+                "UPDATE coding_live_requests SET decision_id = ? "
+                "WHERE request_id = ? AND status = 'pending'", (decision_id, request_id))
+            return cur.rowcount > 0
 
-        await self._write(work, what="collector request card")
+        return await self._write(work, what="collector request card")
 
     async def replace_requests(self, owner_id: str, machine: str,
                                requester_ip: str | None = None) -> list[str]:
@@ -167,3 +169,12 @@ class CollectorRequests:
             return cur.rowcount > 0
 
         return await self._write(work, what="claim collector request")
+
+    async def unclaim_request(self, request_id: str) -> None:
+        """No credential came of the claim: it can be collected again."""
+        async def work():
+            await self._db.execute(
+                "UPDATE coding_live_requests SET status = 'accepted' "
+                "WHERE request_id = ? AND status = 'collected'", (request_id,))
+
+        await self._write(work, what="unclaim collector request")

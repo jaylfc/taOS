@@ -435,12 +435,11 @@ class DevicePairRequestsStore(BaseStore):
         return [row["id"] for row in await cur.fetchall()]
 
     async def ran_out(self) -> list[str]:
-        """Decision ids of the requests that ran out unanswered in the last day."""
-        now = _now()
+        """Decision ids of every request that ran out unanswered."""
         cur = await self._db.execute(
             "SELECT decision_id FROM device_pair_requests WHERE status IN ('pending', 'expired') "
-            "AND expires_at_ts <= ? AND expires_at_ts > ? AND decision_id != ''",
-            (_iso(now), _iso(now - timedelta(days=1))))
+            "AND expires_at_ts <= ? AND decision_id != ''",
+            (_iso(_now()),))
         return [row["decision_id"] for row in await cur.fetchall()]
 
     async def dialog_users(self) -> list[str]:
