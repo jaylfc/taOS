@@ -459,6 +459,19 @@ pins the proven fingerprint in its state directory (`controller_fingerprint`,
 use: the fingerprint is computed from the returned key, never read from the
 reply.
 
+## What the controller announces over mDNS
+
+`taos.local` (the `_http._tcp` and `_tinyagentos._tcp` services) carries only
+the addresses of real network cards, including a LAN bridge, bond or VLAN on
+top of a card. Container bridges and VPN tunnels are not announced, so reach a
+controller over a VPN by the address or name the VPN gives it. With several
+cards each network is told only its own card's address. A port of a bridge
+that has an address of its own is left out in favour of the bridge. A host
+with no card (a container, macOS) announces its default-route address, and
+nothing without a default route. Addresses are read once at start: restart the
+controller after the host's address changes. Code:
+`tinyagentos/services/lan_addresses.py`.
+
 ## Spend model tokens on judgement, not on waiting
 
 An agent working this repo pays for every turn it takes. Reserve those turns for
