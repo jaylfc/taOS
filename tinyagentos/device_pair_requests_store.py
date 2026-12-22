@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS device_pair_requests (
     created_ts      TEXT NOT NULL,
     expires_at_ts   TEXT NOT NULL,
     decided_ts      TEXT,
-    decided_by      TEXT
+    decided_by      TEXT,
+    poll_secret_sha256 TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_pair_requests_status ON device_pair_requests(status);
 CREATE INDEX IF NOT EXISTS idx_pair_requests_expires ON device_pair_requests(status, expires_at_ts);
@@ -114,6 +115,14 @@ class DevicePairRequestsStore(BaseStore):
         if self._db is not None:
             self._db.row_factory = aiosqlite.Row
 
+    async def _post_init(self) -> None:
+        cur = await self._db.execute("PRAGMA table_info(device_pair_requests)")
+        if "poll_secret_sha256" not in {row[1] for row in await cur.fetchall()}:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests "
+                "ADD COLUMN poll_secret_sha256 TEXT NOT NULL DEFAULT ''")
+            await self._db.commit()
+
     # ------------------------------------------------------------------
     # Write
     # ------------------------------------------------------------------
@@ -125,6 +134,7 @@ class DevicePairRequestsStore(BaseStore):
         display_name: str = "",
         verify_code: str = "",
         requester_ip: str = "",
+        poll_secret_sha256: str = "",
     ) -> dict:
         """Create a new pending pair request. Returns the stored record via
         ``get``, i.e. WITHOUT ``verify_code`` -- callers that need the code
@@ -140,11 +150,11 @@ class DevicePairRequestsStore(BaseStore):
             """
             INSERT INTO device_pair_requests
                 (id, platform, display_name, verify_code, requester_ip,
-                 status, token_claimed, created_ts, expires_at_ts)
-            VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)
+                 status, token_claimed, created_ts, expires_at_ts, poll_secret_sha256)
+            VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)
             """,
             (pair_request_id, platform, display_name, verify_code, requester_ip,
-             _iso(now), expires_at),
+             _iso(now), expires_at, poll_secret_sha256),
         )
         await self._db.commit()
         return await self.get(pair_request_id)
@@ -228,6 +238,14 @@ class DevicePairRequestsStore(BaseStore):
         # Defensive: never surface the code through this read path.
         d.pop("verify_code", None)
         return d
+
+    async def poll_secret_hash(self, pair_request_id: str) -> str:
+        """The hash the creating device sent, or ``""``. Kept out of ``get``."""
+        cur = await self._db.execute(
+            "SELECT poll_secret_sha256 FROM device_pair_requests WHERE id = ?",
+            (pair_request_id,))
+        row = await cur.fetchone()
+        return row[0] if row else ""
 
     async def count_pending(self) -> int:
         """Return the TOTAL number of live pending requests (across all

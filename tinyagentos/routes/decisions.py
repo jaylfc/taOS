@@ -30,6 +30,7 @@ from tinyagentos import decision_events as _decision_events
 from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.device_scopes import default_scopes
+from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer, PairIdForSignedInOnly
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.routes.device_rights import pairing_extras
 from tinyagentos.notification_labels import actor_label
@@ -48,7 +49,7 @@ async def _bind_request(request: Request) -> None:
     _CURRENT_REQUEST.set(request)
 
 
-router = APIRouter(dependencies=[Depends(_bind_request)])
+router = APIRouter(dependencies=[Depends(_bind_request)], route_class=PairIdForSignedInOnly)
 
 # Answer-routing: when a decision is answered, post the answer back to the
 # asking agent on the A2A bus so off-session agents (taOSmd-dev, owl lanes,
@@ -968,6 +969,10 @@ async def answer_decision(
     # agents are covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
     if existing is None or ((not user.is_admin or (existing.get("metadata") or {}).get("kind") == "node_signin_link") and existing["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
+
+    device = getattr(request.state, "_device", None)
+    if device and device["platform"] == "embedded" and not embedded_may_answer(existing):
+        return JSONResponse({"error": EMBEDDED_REFUSAL}, status_code=403)
 
     # A session-only card (memory store conversion, node sign-in link): only a signed-in
     # owner or admin session may answer its card, never a token (the local
