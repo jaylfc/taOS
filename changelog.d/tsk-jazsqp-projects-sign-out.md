@@ -9,8 +9,6 @@
 - Projects (native app, phone): a tab hidden behind Search or My work no longer counts as on screen, so it does no
   work there. From Search, the Board button at the bottom now returns to the tab you were on; press it again for
   the board.
-- Projects (native app, narrow window): after My work, the Board button returns to your project even when the
-  window was made narrow after the project was chosen.
 - Projects (native app): the tab row measures its labels again when the font it draws with changes. No shipped
   theme changes that font in the native apps yet.
 - For contributors and agents: a tab page can read `context.elementSlug` beside `context.elementId` (both empty for

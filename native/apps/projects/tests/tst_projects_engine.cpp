@@ -197,6 +197,26 @@ private Q_SLOTS:
         QVERIFY(e.cardInfo(id).value(u"error"_s).toString().isEmpty());
     }
 
+    // the same, for a read asked while the change was still on its way: something else was heard about the card
+    void a_read_asked_during_a_claim_does_not_undo_it()
+    {
+        BoardEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); }));
+        const QString id = firstId(e.readyModelPtr());
+        control({{u"delay_ms"_s, 1000}});
+        e.claim(id);
+        QVERIFY(waitFor([&] { return countReqs(u"POST"_s, id + u"/claim"_s) == 1; }));
+        control({{u"delay_ms"_s, 0}, {u"hold"_s, QJsonObject{{u"path"_s, u"/tasks/"_s + id}, {u"ms"_s, 2000}}}});
+        control({{u"project_id"_s, u"prj-taos"_s},
+                 {u"event"_s, QJsonObject{{u"kind"_s, u"task.touched"_s}, {u"payload"_s, QJsonObject{{u"id"_s, id}}}}}});
+        QVERIFY(waitFor([&] { return countReqs(u"GET"_s, id) == 1; }));
+        const auto mine = [&] { return e.cardInfo(id).value(u"holder"_s).toString() == u"usr_1"_s && !e.cardInfo(id).value(u"pending"_s).toBool(); };
+        QVERIFY(waitFor(mine));
+        QTest::qWait(2000); // the late answer has arrived
+        QVERIFY(mine());
+    }
+
     // ---- an answer that arrives after sign-out reaches nobody --------------------------------
     void a_late_answer_about_who_is_signed_in_is_dropped()
     {

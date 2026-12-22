@@ -137,7 +137,7 @@ public:
     QString editingCardId() const { return m_editing; }
     void setEditingCardId(const QString &id);
 
-    Q_INVOKABLE void selectProject(const QString &id);   ///< a project id, or "__mine__" for My work
+    Q_INVOKABLE void selectProject(const QString &id);   ///< a project id, "__mine__" for My work, "" to leave My work
     Q_INVOKABLE void selectCard(const QString &id);
     Q_INVOKABLE void clearSelection() { selectCard(QString()); }
     Q_INVOKABLE void refresh();

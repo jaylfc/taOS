@@ -156,6 +156,7 @@ void BoardEngine::stop()
     BoardCache::clear();
     m_cards.clear();
     m_pending.clear();
+    m_cardRev.clear();
     m_ownTouch.clear();
     m_projects.setRows({});
     for (QString *s : {&m_projectId, &m_lastProject, &m_selected, &m_userId, &m_wantProject, &m_wantCard, &m_editing, &m_actionError, &m_error})
@@ -298,6 +299,7 @@ void BoardEngine::selectProject(const QString &wanted)
     closeStream();
     m_cards.clear();
     m_pending.clear();
+    m_cardRev.clear(); // the reads they stood for are dropped by m_gen
     m_selected.clear();
     m_comments.clear();
     m_checklist.clear();
@@ -1119,6 +1121,7 @@ void BoardEngine::runOps(const QString &id, const QList<Op> &ops, int at, const 
             return;
         }
         m_pending.remove(id);
+        ++m_cardRev[id]; // a read asked while this was on its way is out of date too
         Card c = now;
         c.pending = false;
         c.pendingText.clear();
@@ -1134,6 +1137,7 @@ void BoardEngine::runOps(const QString &id, const QList<Op> &ops, int at, const 
 void BoardEngine::rollback(const QString &id, const Card &original, const Taos::Error &e)
 {
     m_pending.remove(id);
+    ++m_cardRev[id];
     Card c = original;
     c.pending = false;
     c.pendingText.clear();
@@ -1215,6 +1219,7 @@ void BoardEngine::updateCard(const QString &id, const QVariantMap &patch)
         if (gen != m_gen)
             return;
         m_pending.remove(id);
+        ++m_cardRev[id];
         m_ownTouch[id] = nowMs();
         if (!r.ok()) {
             m_cards.insert(id, original);
