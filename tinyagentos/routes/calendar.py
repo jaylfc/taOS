@@ -5,17 +5,28 @@ Multi-user account-scoped with live SSE events on /api/events/stream.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from tinyagentos.auth_context import CurrentUser, current_user
-from tinyagentos.calendar_store import CalendarStore
+from tinyagentos.auth_context import CurrentUser, agent_bound_name, current_user, is_agent_token
+from tinyagentos.calendar_store import CalendarGone, CalendarNotEmpty, CalendarStore
 
-router = APIRouter()
+
+def _people_only(request: Request) -> None:
+    """403 for an agent: there is no calendar permission for agents yet."""
+    via = str(getattr(request.state, "via", None) or "")
+    if is_agent_token(request) or agent_bound_name(request) or via.startswith("registry_jwt"):
+        raise HTTPException(status_code=403, detail="agents have no access to the calendar")
+
+
+router = APIRouter(dependencies=[Depends(_people_only)])
+
+_HEX_COLOR = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 
 
 # --------------------------------------------------------------------- models
@@ -39,7 +50,7 @@ class CalendarCreate(BaseModel):
     @classmethod
     def _validate_color(cls, v: str) -> str:
         v = v.strip()
-        if not v.startswith("#") or len(v) not in (4, 7):
+        if not _HEX_COLOR.fullmatch(v):
             raise ValueError("color must be a hex color like #3b82f6 or #fff")
         return v
 
@@ -64,7 +75,7 @@ class CalendarPatch(BaseModel):
     def _validate_color(cls, v: Optional[str]) -> Optional[str]:
         if v is not None:
             v = v.strip()
-            if not v.startswith("#") or len(v) not in (4, 7):
+            if not _HEX_COLOR.fullmatch(v):
                 raise ValueError("color must be a hex color like #3b82f6 or #fff")
         return v
 
@@ -110,8 +121,6 @@ class EventMove(BaseModel):
 def _get_store(request: Request) -> CalendarStore:
     store = getattr(request.app.state, "calendar_store", None)
     if store is None:
-        from fastapi import HTTPException
-
         raise HTTPException(status_code=500, detail="calendar_store not available")
     return store
 
@@ -195,7 +204,10 @@ async def delete_calendar(
     user: CurrentUser = Depends(current_user),
 ):
     store = _get_store(request)
-    deleted = await store.delete_calendar(calendar_id, user.user_id)
+    try:
+        deleted = await store.delete_calendar(calendar_id, user.user_id)
+    except CalendarNotEmpty as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
     if not deleted:
         return JSONResponse({"error": "not found"}, status_code=404)
     return {"status": "deleted"}
@@ -327,13 +339,10 @@ async def patch_event(
                 a["status"] = "pending"
         kwargs["attendees"] = body.attendees
 
-    # Validate start <= end if both provided
-    if "start" in kwargs and "end" in kwargs and kwargs["start"] > kwargs["end"]:
-        return JSONResponse(
-            {"error": "start must be before or equal to end"}, status_code=400
-        )
-
-    evt = await store.update_event(event_id, user.user_id, **kwargs)
+    try:
+        evt = await store.update_event(event_id, user.user_id, **kwargs)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
     if evt is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     return evt
@@ -389,7 +398,10 @@ async def restore_event(
     user: CurrentUser = Depends(current_user),
 ):
     store = _get_store(request)
-    evt = await store.restore_event(event_id, user.user_id)
+    try:
+        evt = await store.restore_event(event_id, user.user_id)
+    except CalendarGone as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
     if evt is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     return {"status": "restored", "event": evt}

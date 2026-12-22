@@ -4072,13 +4072,14 @@ is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.
 
 ## Calendar (`/api/calendar/*`)
 
-Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; another person's calendar or event answers 404.
+Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; another person's calendar or event answers 404. An agent gets 403: there is no calendar permission for agents yet.
 
 - `GET`/`POST /api/calendar/calendars`, `GET`/`PATCH`/`DELETE /api/calendar/calendars/{id}`
 - `GET /api/calendar/events?start=&end=` (optional `calendar_id`, `include_deleted`), `POST /api/calendar/events`
 - `GET`/`PATCH`/`DELETE /api/calendar/events/{id}`; delete can be undone with `POST /api/calendar/events/{id}/restore`
 - `POST /api/calendar/events/{id}/move`: `{"start", "end"}` or `{"shift_days": 7}`
-- Times are ISO 8601 with a time zone offset; a time without one answers 400.
+- Request times are ISO 8601 with a time zone offset; a time without one answers 400. In answers `start` and `end` are Unix timestamps in seconds.
+- A calendar that still has events is not deleted (409). An event whose calendar is gone cannot be restored (409).
 - Attendees are `{"name", "email"}`; `status` is `pending` when it is left out.
-- Changes are sent to the person's own event stream (`GET /api/events/stream`) as `calendar.event_created`, `calendar.event_updated` and `calendar.event_deleted`.
+- Changes are sent to the person's own event stream (`GET /api/events/stream`) as `calendar.event_created`, `calendar.event_updated` and `calendar.event_deleted`, with only `entity_type` (`calendars` or `events`) and `id`; read the new state from the API.
 - CLI: `taosctl calendar list|create|list-events|create-event|move|delete|seed-demo`

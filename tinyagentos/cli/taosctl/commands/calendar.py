@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timezone
 
 NOUN = "calendar"
@@ -145,7 +146,7 @@ def _seed_demo(args, client):
         body={"name": "Personal", "color": "#3b82f6", "description": "Personal calendar", "is_default": True},
     )
     cal_id = cal["id"]
-    print(f"Created calendar: {cal['name']} ({cal_id})")
+    print(f"Created calendar: {cal['name']} ({cal_id})", file=sys.stderr)
 
     # Create work calendar
     cal2 = client.post(
@@ -153,7 +154,7 @@ def _seed_demo(args, client):
         body={"name": "Work", "color": "#ef4444", "description": "Work calendar", "is_default": False},
     )
     cal2_id = cal2["id"]
-    print(f"Created calendar: {cal2['name']} ({cal2_id})")
+    print(f"Created calendar: {cal2['name']} ({cal2_id})", file=sys.stderr)
 
     # Create events
     events = [
@@ -188,6 +189,6 @@ def _seed_demo(args, client):
 
     for ev in events:
         created = client.post("/api/calendar/events", body=ev)
-        print(f"Created event: {created['title']} ({created['id']})")
+        print(f"Created event: {created['title']} ({created['id']})", file=sys.stderr)
 
     return {"calendars": [cal, cal2], "events": events}

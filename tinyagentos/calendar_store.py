@@ -89,6 +89,14 @@ _EVT_COLUMNS = (
 )
 
 
+class CalendarNotEmpty(Exception):
+    """The calendar still has events."""
+
+
+class CalendarGone(Exception):
+    """The calendar of a deleted event no longer exists."""
+
+
 class CalendarStore(BaseStore):
     """Multi-user SQLite store for calendars and events."""
 
@@ -130,29 +138,22 @@ class CalendarStore(BaseStore):
     ) -> dict:
         calendar_id = f"cal-{uuid.uuid4().hex[:12]}"
         now = int(time.time())
-        if is_default:
+
+        async def work() -> dict:
+            if is_default:
+                await self._clear_default(user_id)
             await self._db.execute(
-                "UPDATE calendars SET is_default = 0 WHERE user_id = ?", (user_id,)
+                f"INSERT INTO calendars ({_CAL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (calendar_id, user_id, name, color, description, 1 if is_default else 0, now, now),
             )
-        await self._db.execute(
-            f"INSERT INTO calendars ({_CAL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                calendar_id,
-                user_id,
-                name,
-                color,
-                description,
-                1 if is_default else 0,
-                now,
-                now,
-            ),
-        )
-        await self._db.commit()
-        cal = await self.get_calendar(calendar_id, user_id)
-        assert cal is not None
-        if self._event_bus:
-            await self._emit("calendar.event_created", "calendars", user_id, cal)
+            return await self.get_calendar(calendar_id, user_id)
+
+        cal = await self._immediate_write(work, what="calendar create")
+        await self._emit("calendar.event_created", "calendars", user_id, calendar_id)
         return cal
+
+    async def _clear_default(self, user_id: str) -> None:
+        await self._db.execute("UPDATE calendars SET is_default = 0 WHERE user_id = ?", (user_id,))
 
     async def update_calendar(
         self,
@@ -164,50 +165,52 @@ class CalendarStore(BaseStore):
         description: str | None = None,
         is_default: bool | None = None,
     ) -> dict | None:
-        cal = await self.get_calendar(calendar_id, user_id)
-        if cal is None:
-            return None
-        updates = []
-        params = []
-        if name is not None:
-            updates.append("name = ?")
-            params.append(name)
-        if color is not None:
-            updates.append("color = ?")
-            params.append(color)
-        if description is not None:
-            updates.append("description = ?")
-            params.append(description)
+        fields = {"name": name, "color": color, "description": description}
         if is_default is not None:
-            updates.append("is_default = ?")
-            params.append(1 if is_default else 0)
+            fields["is_default"] = 1 if is_default else 0
+        fields = {k: v for k, v in fields.items() if v is not None}
+        if not fields:
+            return await self.get_calendar(calendar_id, user_id)
+
+        async def work() -> dict | None:
+            if await self.get_calendar(calendar_id, user_id) is None:
+                return None
             if is_default:
-                await self._db.execute(
-                    "UPDATE calendars SET is_default = 0 WHERE user_id = ?", (user_id,)
-                )
-        if not updates:
-            return cal
-        updates.append("updated_at = ?")
-        params.append(int(time.time()))
-        params.extend([calendar_id, user_id])
-        await self._db.execute(
-            f"UPDATE calendars SET {', '.join(updates)} WHERE id = ? AND user_id = ?",
-            params,
-        )
-        await self._db.commit()
-        cal = await self.get_calendar(calendar_id, user_id)
-        if cal and self._event_bus:
-            await self._emit("calendar.event_updated", "calendars", user_id, cal)
+                await self._clear_default(user_id)
+            await self._set("calendars", calendar_id, user_id, fields)
+            return await self.get_calendar(calendar_id, user_id)
+
+        cal = await self._immediate_write(work, what="calendar update")
+        if cal:
+            await self._emit("calendar.event_updated", "calendars", user_id, calendar_id)
         return cal
 
-    async def delete_calendar(self, calendar_id: str, user_id: str) -> bool:
-        cursor = await self._db.execute(
-            "DELETE FROM calendars WHERE id = ? AND user_id = ?", (calendar_id, user_id)
+    async def _set(self, table: str, row_id: str, user_id: str, fields: dict) -> None:
+        """Write *fields* (column names from this file, never from a request) to one row."""
+        cols = ", ".join(f"{c} = ?" for c in fields)
+        await self._db.execute(
+            f"UPDATE {table} SET {cols}, updated_at = ? WHERE id = ? AND user_id = ?",
+            (*fields.values(), int(time.time()), row_id, user_id),
         )
-        await self._db.commit()
-        deleted = cursor.rowcount > 0
-        if deleted and self._event_bus:
-            await self._emit("calendar.event_deleted", "calendars", user_id, {"id": calendar_id})
+
+    async def delete_calendar(self, calendar_id: str, user_id: str) -> bool:
+        """Delete an empty calendar. Raises CalendarNotEmpty while it still has events."""
+
+        async def work() -> bool:
+            async with self._db.execute(
+                "SELECT 1 FROM events WHERE calendar_id = ? AND user_id = ? AND deleted = 0 LIMIT 1",
+                (calendar_id, user_id),
+            ) as cursor:
+                if await cursor.fetchone():
+                    raise CalendarNotEmpty("the calendar still has events")
+            cursor = await self._db.execute(
+                "DELETE FROM calendars WHERE id = ? AND user_id = ?", (calendar_id, user_id)
+            )
+            return cursor.rowcount > 0
+
+        deleted = await self._immediate_write(work, what="calendar delete")
+        if deleted:
+            await self._emit("calendar.event_deleted", "calendars", user_id, calendar_id)
         return deleted
 
     # ----------------------------------- events -----------------------------------
@@ -263,34 +266,21 @@ class CalendarStore(BaseStore):
         notes: str = "",
         attendees: list[dict] | None = None,
     ) -> dict:
-        cal = await self.get_calendar(calendar_id, user_id)
-        if cal is None:
-            raise ValueError("calendar not found")
         event_id = f"evt-{uuid.uuid4().hex[:12]}"
         now = int(time.time())
-        attendees_json = json.dumps(attendees or [])
-        await self._db.execute(
-            f"INSERT INTO events ({_EVT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)",
-            (
-                event_id,
-                calendar_id,
-                user_id,
-                title,
-                start,
-                end,
-                1 if all_day else 0,
-                location,
-                notes,
-                attendees_json,
-                now,
-                now,
-            ),
-        )
-        await self._db.commit()
-        evt = await self.get_event(event_id, user_id)
-        assert evt is not None
-        if self._event_bus:
-            await self._emit("calendar.event_created", "events", user_id, evt)
+
+        async def work() -> dict:
+            if await self.get_calendar(calendar_id, user_id) is None:
+                raise ValueError("calendar not found")
+            await self._db.execute(
+                f"INSERT INTO events ({_EVT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)",
+                (event_id, calendar_id, user_id, title, start, end, 1 if all_day else 0,
+                 location, notes, json.dumps(attendees or []), now, now),
+            )
+            return await self.get_event(event_id, user_id)
+
+        evt = await self._immediate_write(work, what="calendar event create")
+        await self._emit("calendar.event_created", "events", user_id, event_id)
         return evt
 
     async def update_event(
@@ -306,44 +296,36 @@ class CalendarStore(BaseStore):
         notes: str | None = None,
         attendees: list[dict] | None = None,
     ) -> dict | None:
-        evt = await self.get_event(event_id, user_id)
-        if evt is None:
-            return None
-        updates = []
-        params = []
-        if title is not None:
-            updates.append("title = ?")
-            params.append(title)
-        if start is not None:
-            updates.append("start_ts = ?")
-            params.append(start)
-        if end is not None:
-            updates.append("end_ts = ?")
-            params.append(end)
+        """Change an event. Raises ValueError when it would start after it ends."""
+        fields = {"title": title, "start_ts": start, "end_ts": end, "location": location, "notes": notes}
         if all_day is not None:
-            updates.append("all_day = ?")
-            params.append(1 if all_day else 0)
-        if location is not None:
-            updates.append("location = ?")
-            params.append(location)
-        if notes is not None:
-            updates.append("notes = ?")
-            params.append(notes)
+            fields["all_day"] = 1 if all_day else 0
         if attendees is not None:
-            updates.append("attendees_json = ?")
-            params.append(json.dumps(attendees))
-        if not updates:
-            return evt
-        updates.append("updated_at = ?")
-        params.append(int(time.time()))
-        params.extend([event_id, user_id])
-        await self._db.execute(
-            f"UPDATE events SET {', '.join(updates)} WHERE id = ? AND user_id = ?", params
-        )
-        await self._db.commit()
-        evt = await self.get_event(event_id, user_id)
-        if evt and self._event_bus:
-            await self._emit("calendar.event_updated", "events", user_id, evt)
+            fields["attendees_json"] = json.dumps(attendees)
+        fields = {k: v for k, v in fields.items() if v is not None}
+        if not fields:
+            return await self.get_event(event_id, user_id)
+
+        def change(evt: dict) -> dict:
+            if fields.get("start_ts", evt["start"]) > fields.get("end_ts", evt["end"]):
+                raise ValueError("start must be before or equal to end")
+            return fields
+
+        return await self._change_event(event_id, user_id, change)
+
+    async def _change_event(self, event_id: str, user_id: str, change) -> dict | None:
+        """Read an event, let *change* work out the new columns from it, and write them, as one step."""
+
+        async def work() -> dict | None:
+            evt = await self.get_event(event_id, user_id)
+            if evt is None:
+                return None
+            await self._set("events", event_id, user_id, change(evt))
+            return await self.get_event(event_id, user_id)
+
+        evt = await self._immediate_write(work, what="calendar event update")
+        if evt:
+            await self._emit("calendar.event_updated", "events", user_id, event_id)
         return evt
 
     async def move_event(
@@ -354,43 +336,44 @@ class CalendarStore(BaseStore):
     async def shift_event(
         self, event_id: str, user_id: str, shift_days: int
     ) -> dict | None:
-        evt = await self.get_event(event_id, user_id)
-        if evt is None:
-            return None
-        shift_seconds = shift_days * 86400
-        new_start = evt["start"] + shift_seconds
-        new_end = evt["end"] + shift_seconds
-        return await self.move_event(event_id, user_id, start=new_start, end=new_end)
+        shift = shift_days * 86400
+        return await self._change_event(
+            event_id, user_id, lambda evt: {"start_ts": evt["start"] + shift, "end_ts": evt["end"] + shift}
+        )
 
     async def delete_event(self, event_id: str, user_id: str) -> dict | None:
-        evt = await self.get_event(event_id, user_id)
-        if evt is None:
-            return None
-        now = time.time()
-        await self._db.execute(
-            "UPDATE events SET deleted = 1, deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-            (now, int(now), event_id, user_id),
-        )
-        await self._db.commit()
-        evt = await self.get_event(event_id, user_id, include_deleted=True)
-        if evt and self._event_bus:
-            await self._emit("calendar.event_deleted", "events", user_id, evt)
+        async def work() -> dict | None:
+            if await self.get_event(event_id, user_id) is None:
+                return None
+            await self._set("events", event_id, user_id, {"deleted": 1, "deleted_at": time.time()})
+            return await self.get_event(event_id, user_id, include_deleted=True)
+
+        evt = await self._immediate_write(work, what="calendar event delete")
+        if evt:
+            await self._emit("calendar.event_deleted", "events", user_id, event_id)
         return evt
 
     async def restore_event(self, event_id: str, user_id: str) -> dict | None:
-        await self._db.execute(
-            "UPDATE events SET deleted = 0, deleted_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?",
-            (int(time.time()), event_id, user_id),
-        )
-        await self._db.commit()
-        evt = await self.get_event(event_id, user_id)
-        if evt and self._event_bus:
-            await self._emit("calendar.event_updated", "events", user_id, evt)
+        """Undo a delete. Raises CalendarGone when the event's calendar no longer exists."""
+
+        async def work() -> dict | None:
+            evt = await self.get_event(event_id, user_id, include_deleted=True)
+            if evt is None:
+                return None
+            if await self.get_calendar(evt["calendar_id"], user_id) is None:
+                raise CalendarGone("the calendar of this event was deleted")
+            await self._set("events", event_id, user_id, {"deleted": 0, "deleted_at": None})
+            return await self.get_event(event_id, user_id)
+
+        evt = await self._immediate_write(work, what="calendar event restore")
+        if evt:
+            await self._emit("calendar.event_updated", "events", user_id, event_id)
         return evt
 
     # ---------------------------------- SSE emit ----------------------------------
 
-    async def _emit(self, kind: str, entity_type: str, user_id: str, payload: dict) -> None:
+    async def _emit(self, kind: str, entity_type: str, user_id: str, row_id: str) -> None:
+        """Say what changed, never what it contains: the stream also reaches the person's agents."""
         if self._event_bus is None:
             return
         channel = f"user:{user_id}"
@@ -400,6 +383,6 @@ class CalendarStore(BaseStore):
                 kind=kind,
                 source="calendar",
                 targets=[channel],
-                payload={"entity_type": entity_type, **payload},
+                payload={"entity_type": entity_type, "id": row_id},
             ),
         )

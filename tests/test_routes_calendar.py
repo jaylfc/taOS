@@ -353,3 +353,71 @@ async def test_move_event_shift_days(client, app):
     assert resp.status_code == 200
     moved = resp.json()
     assert abs(moved["start"] - (original_start + 7 * 86400)) < 1
+
+
+async def _new_event(client, start="2026-12-22T09:00:00+00:00", end="2026-12-22T10:00:00+00:00"):
+    cal = (await client.post("/api/calendar/calendars", json={"name": "C"})).json()
+    resp = await client.post(
+        "/api/calendar/events",
+        json={"calendar_id": cal["id"], "title": "T", "start": start, "end": end},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+@pytest.mark.asyncio
+async def test_an_agent_does_not_get_its_owners_calendar(client, app):
+    """There is no calendar permission for agents yet, so an agent gets 403."""
+    evt = await _new_event(client)
+    registry = app.state.agent_registry
+    if getattr(registry, "_db", None) is None:
+        await registry.init()
+    rec = await registry.register(framework="none", display_name="helper", user_id=evt["user_id"])
+    app.state.config.agents.append(
+        {"name": "helper", "host": "", "qmd_index": "helper", "registry_canonical_id": rec["canonical_id"]}
+    )
+    token = app.state.auth.mint_agent_local_token("helper", rec["canonical_id"])
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+    ) as agent:
+        for method, path in (
+            ("GET", "/api/calendar/calendars"),
+            ("GET", f"/api/calendar/events/{evt['id']}"),
+            ("DELETE", f"/api/calendar/events/{evt['id']}"),
+        ):
+            resp = await agent.request(method, path)
+            assert resp.status_code == 403, f"{method} {path}: {resp.status_code} {resp.text}"
+    assert (await client.get(f"/api/calendar/events/{evt['id']}")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_patch_of_one_end_is_checked_against_the_other(client):
+    evt = await _new_event(client)
+    url = f"/api/calendar/events/{evt['id']}"
+    resp = await client.patch(url, json={"start": "2026-12-22T11:00:00+00:00"})
+    assert resp.status_code == 400, resp.text
+    resp = await client.patch(url, json={"end": "2026-12-22T12:00:00+00:00"})
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_colour_must_be_hex(client):
+    for bad in ("#ggg", "#zzzzzz", "red"):
+        resp = await client.post("/api/calendar/calendars", json={"name": "C", "color": bad})
+        assert resp.status_code == 422, bad
+    cal = (await client.post("/api/calendar/calendars", json={"name": "C", "color": "#FFF"})).json()
+    resp = await client.patch(f"/api/calendar/calendars/{cal['id']}", json={"color": "#ggg"})
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_calendar_that_has_events_answers_409(client):
+    evt = await _new_event(client)
+    cal = f"/api/calendar/calendars/{evt['calendar_id']}"
+    assert (await client.delete(cal)).status_code == 409
+    await client.delete(f"/api/calendar/events/{evt['id']}")
+    assert (await client.delete(cal)).status_code == 200
+    resp = await client.post(f"/api/calendar/events/{evt['id']}/restore")
+    assert resp.status_code == 409, resp.text

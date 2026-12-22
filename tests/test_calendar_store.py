@@ -1,10 +1,13 @@
 """Tests for CalendarStore."""
 from __future__ import annotations
 
+import asyncio
+import sqlite3
+
 import pytest
 import pytest_asyncio
 
-from tinyagentos.calendar_store import CalendarStore
+from tinyagentos.calendar_store import CalendarGone, CalendarNotEmpty, CalendarStore
 from tinyagentos.events.bus import EventBus
 
 
@@ -292,7 +295,6 @@ class TestSSEEvents:
         ev = await q.get()
         assert ev.kind == "calendar.event_created"
         assert ev.payload["entity_type"] == "events"
-        assert ev.payload["title"] == "Test"
 
     @pytest.mark.asyncio
     async def test_event_emitted_on_update(self, store):
@@ -313,7 +315,6 @@ class TestSSEEvents:
         ev = await q.get()
         assert ev.kind == "calendar.event_updated"
         assert ev.payload["entity_type"] == "events"
-        assert ev.payload["title"] == "New"
 
     @pytest.mark.asyncio
     async def test_event_emitted_on_delete(self, store):
@@ -345,10 +346,72 @@ class TestSSEEvents:
         ev = await q.get()
         assert ev.kind == "calendar.event_created"
         assert ev.payload["entity_type"] == "calendars"
-        assert ev.payload["name"] == "NewCal"
 
     @pytest.mark.asyncio
     async def test_no_bus_no_crash(self, store_no_bus):
         # Should not crash when event_bus is None
         cal = await store_no_bus.create_calendar(user_id="user1", name="NoBus")
         assert cal["name"] == "NoBus"
+
+
+async def _event(store, start=1000.0, end=2000.0, cal=None):
+    cal = cal or await store.create_calendar(user_id="user1", name="C")
+    return await store.create_event(
+        user_id="user1", calendar_id=cal["id"], title="Secret title", start=start, end=end
+    )
+
+
+@pytest.mark.asyncio
+async def test_two_defaults_at_once_leave_one(store):
+    await asyncio.gather(
+        *(store.create_calendar(user_id="user1", name=f"C{i}", is_default=True) for i in range(8))
+    )
+    assert sum(c["is_default"] for c in await store.list_calendars("user1")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_change_keeps_the_old_default(store):
+    cal = await store.create_calendar(user_id="user1", name="Main", is_default=True)
+    with pytest.raises(sqlite3.Error):
+        await store.create_calendar(user_id="user1", name=None, is_default=True)
+    await store.create_calendar(user_id="user2", name="Other")
+    assert (await store.get_calendar(cal["id"], "user1"))["is_default"] is True
+
+
+@pytest.mark.asyncio
+async def test_two_shifts_at_once_both_count(store):
+    evt = await _event(store)
+    await asyncio.gather(*(store.shift_event(evt["id"], "user1", 7) for _ in range(2)))
+    after = await store.get_event(evt["id"], "user1")
+    assert (after["start"], after["end"]) == (1000.0 + 14 * 86400, 2000.0 + 14 * 86400)
+
+
+@pytest.mark.asyncio
+async def test_a_start_after_the_stored_end_is_refused(store):
+    evt = await _event(store)
+    with pytest.raises(ValueError, match="start must be before"):
+        await store.update_event(evt["id"], "user1", start=3000.0)
+    assert (await store.get_event(evt["id"], "user1"))["start"] == 1000.0
+    assert (await store.update_event(evt["id"], "user1", end=2500.0))["end"] == 2500.0
+
+
+@pytest.mark.asyncio
+async def test_a_calendar_with_events_is_not_deleted(store):
+    evt = await _event(store)
+    with pytest.raises(CalendarNotEmpty):
+        await store.delete_calendar(evt["calendar_id"], "user1")
+    await store.delete_event(evt["id"], "user1")
+    assert await store.delete_calendar(evt["calendar_id"], "user1") is True
+    with pytest.raises(CalendarGone):
+        await store.restore_event(evt["id"], "user1")
+
+
+@pytest.mark.asyncio
+async def test_the_stream_says_what_changed_but_not_what_it_contains(store):
+    q = await store._event_bus.subscribe("user:user1")
+    evt = await _event(store)
+    await store.update_event(evt["id"], "user1", title="Other title")
+    await store.delete_event(evt["id"], "user1")
+    seen = [q.get_nowait() for _ in range(q.qsize())]
+    assert len(seen) == 4
+    assert all(set(e.payload) == {"entity_type", "id"} for e in seen)

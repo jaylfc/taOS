@@ -308,3 +308,16 @@ def test_delete_event_func():
         event_id = "evt-123"
     _delete_event(Args(), fake)
     assert ("DELETE", "/api/calendar/events/evt-123") in fake.calls
+
+
+def test_seed_demo_keeps_stdout_for_the_result(capsys):
+    from tinyagentos.cli.taosctl.commands.calendar import _seed_demo
+
+    class Client:
+        def post(self, path, body=None):
+            return {"id": "x", "name": "n", "title": "t"}
+
+    _seed_demo(None, Client())
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert "Created calendar" in out.err
