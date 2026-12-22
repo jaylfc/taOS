@@ -26,6 +26,7 @@
 #include "bluezclient.h"
 #include "pluginfaces.h"
 #include "dialoghost.h"
+#include "focuskey.h"
 #include "lockwatch.h"
 #include "pairingcontroller.h"
 #include "launcher.h"
@@ -251,8 +252,16 @@ int main(int argc, char **argv) {
         w->setScope(QStringLiteral("taos-pairing"));
         w->setAnchors({});  // no edge: the compositor centres it
         w->setExclusiveZone(0);
-        w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        // KWin hands an on-demand surface the keyboard as soon as it appears, so it starts with none.
+        w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+    }, [](QQuickView *v) {
+        if (auto *w = LayerShellQt::Window::get(v))
+            w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        v->requestUpdate();  // the change goes out with the next frame
     });
+    Taos::Pairing::FocusKey focusKey(QDBusConnection::sessionBus());
+    QObject::connect(&focusKey, &Taos::Pairing::FocusKey::pressed, &pairDialog, &Taos::Pairing::DialogHost::takeKeyboard);
+    focusKey.start();
     QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, &pairing, &Taos::Pairing::PairingController::setLocked);
     lockWatch.start();
     pairing.start();

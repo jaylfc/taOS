@@ -46,6 +46,7 @@ class TestPairing : public QObject
         QTemporaryDir runtime;
         std::unique_ptr<PairingController> c;
         std::unique_ptr<DialogHost> host;
+        int keyboard = 0; ///< times the dialog was handed the keyboard
     };
 
     void signIn(Desk &d, const QString &token = QStringLiteral("sess-1"))
@@ -71,7 +72,8 @@ class TestPairing : public QObject
         o.pollMs = 60000; // the tests drive the dialog by events; the poll has its own test
         o.endedMs = 60000;
         d.c = std::make_unique<PairingController>(o);
-        d.host = std::make_unique<DialogHost>(d.c.get(), m_engine, nullptr);
+        d.host = std::make_unique<DialogHost>(d.c.get(), m_engine, nullptr,
+                                              [&d](QQuickView *) { ++d.keyboard; });
         if (unlock)
             d.c->setLocked(false);
         d.c->start();
@@ -183,6 +185,22 @@ private Q_SLOTS:
         QTRY_COMPARE(d.server.activeCalls, 1);
         QTest::qWait(150);
         QCOMPARE(d.c->view(), PairingController::Hidden);
+    }
+    void theKeyboardIsTakenOnlyWhenThePersonAsks()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(QTest::qWaitForWindowExposed(d.host->view()));
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.server.event("scanned", "r1");
+        QTRY_VERIFY(d.c->scanned());
+        QCOMPARE(d.keyboard, 0); // appearing and changing ask for nothing
+        click(d, "pairTitle");
+        QCOMPARE(d.keyboard, 1);
+        click(d, "pairTitle");
+        QCOMPARE(d.keyboard, 1);
     }
     void approveIsInactiveUntilTheScan()
     {

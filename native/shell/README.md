@@ -435,8 +435,9 @@ scan. **Deny** (or Esc) refuses the request.
   after a reconnect. It answers with `POST /api/devices/pair-requests/{id}/decision`.
 - Nothing is shown, fetched or sent while the desktop is locked (`org.freedesktop.ScreenSaver` on the session bus);
   it asks again after unlock.
-- Keyboard: Tab moves between Deny and Approve, Return or Space presses, Esc denies. Deny has the focus when the
-  dialog has it.
+- The dialog appears without the keyboard, so what you are typing stays in your window. Click it, or press
+  **Super+Alt+P**, to use the keyboard: Tab moves between the switches, Deny and Approve, Return or Space presses,
+  Esc denies. Deny has the focus first.
 - Screen readers and agents can read every line and the state of both buttons. Approve has no press action in the
   accessibility tree and there is no command or IPC verb for it: approving is a person's own act. The text inside the
   QR code is not readable from the tree, the log or the clipboard.

@@ -290,14 +290,24 @@ Rectangle {
         Item {
             width: parent.width
             height: denyButton.height
-            Label {
-                objectName: "pairState"
+            Column {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: card.pairing.hasQr
-                text: qsTr("Waiting for the scan")
-                font.pixelSize: 13
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
+                Label {
+                    objectName: "pairState"
+                    visible: card.pairing.hasQr
+                    text: qsTr("Waiting for the scan")
+                    font.pixelSize: 13
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+                // The window does not take the keyboard by itself.
+                Label {
+                    objectName: "pairKeyHint"
+                    visible: !card.Window.active
+                    text: qsTr("Super+Alt+P to use the keyboard")
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
             }
             Row {
                 anchors.right: parent.right

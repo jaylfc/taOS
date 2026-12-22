@@ -20,8 +20,10 @@ void registerQmlTypes()
     qmlRegisterType<QrItem>("Taos.Pairing", 1, 0, "QrView");
 }
 
-DialogHost::DialogHost(PairingController *pairing, QQmlEngine *engine, Placer placeSurface, QObject *parent)
-    : QObject(parent), m_pairing(pairing), m_engine(engine), m_place(std::move(placeSurface))
+DialogHost::DialogHost(PairingController *pairing, QQmlEngine *engine, Placer placeSurface, Keyboard giveKeyboard,
+                       QObject *parent)
+    : QObject(parent), m_pairing(pairing), m_engine(engine), m_place(std::move(placeSurface)),
+      m_keyboard(std::move(giveKeyboard))
 {
     connect(pairing, &PairingController::changed, this, &DialogHost::sync);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *s) {
@@ -69,7 +71,26 @@ void DialogHost::open(QScreen *screen)
     if (m_place)
         m_place(v, screen);
     m_view = v;
+    m_hasKeyboard = false;
+    v->installEventFilter(this);
     v->show();
+}
+
+void DialogHost::takeKeyboard()
+{
+    if (!m_view || m_hasKeyboard)
+        return;
+    m_hasKeyboard = true;
+    if (m_keyboard)
+        m_keyboard(m_view);
+    m_view->requestActivate();
+}
+
+bool DialogHost::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_view && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TouchBegin))
+        takeKeyboard();
+    return false; // the press still reaches the button under it
 }
 
 void DialogHost::close()

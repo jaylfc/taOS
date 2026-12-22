@@ -8,6 +8,7 @@ add_library(taospairing STATIC
     src/lockwatch.cpp src/lockwatch.h
     src/qritem.cpp src/qritem.h
     src/dialoghost.cpp src/dialoghost.h
+    src/focuskey.cpp src/focuskey.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h
     ../common/qr/qrcode.cpp ../common/qr/qrcode.h)
 target_include_directories(taospairing PUBLIC src ../common/session ../common/qr)

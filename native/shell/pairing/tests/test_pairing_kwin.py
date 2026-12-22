@@ -7,6 +7,9 @@ keyboard keeps it, the code in KWin's own screenshot decodes, and locking the de
 
 Needs kwin_wayland, dbus-daemon, dbus-send, python3-dbus, foot and zbarimg.
 
+A machine with no GPU (a CI container) cannot screenshot KWin from inside: with sway and grim installed, KWin
+then runs nested in a headless sway and grim takes the picture of what KWin drew (--nested).
+
     python3 test_pairing_kwin.py <taos-bar> [--scale 1] [--variant dark] [--shots DIR]
 
 The environment must already let taos-bar find Qt (LD_LIBRARY_PATH, QT_PLUGIN_PATH, QML_IMPORT_PATH).
@@ -96,7 +99,7 @@ def until(cond, what, seconds=30):
 
 
 class Desktop:
-    def __init__(self, bar, scale, variant):
+    def __init__(self, bar, scale, variant, nested):
         self.dir = tempfile.mkdtemp(prefix="taos-pair-kwin.")
         self.procs = []
         self.seq = 0
@@ -113,8 +116,13 @@ class Desktop:
         address = bus.stdout.readline().strip()
         env["DBUS_SESSION_BUS_ADDRESS"] = system["DBUS_SESSION_BUS_ADDRESS"] = address
         self.env, self.system = env, system
-        self.spawn(["kwin_wayland", "--virtual", "--width", str(int(1920 * 1)), "--height", "1080",
-                    "--scale", str(scale), "--socket", "wayland-t"], "kwin.log", system)
+        self.outer = None
+        backend = ["--virtual"]
+        if nested:
+            self.outer = self.start_sway(int(1920 * float(scale)), int(1080 * float(scale)))
+            backend = ["--wayland-display", self.outer]
+        self.spawn(["kwin_wayland", *backend, "--width", "1920", "--height", "1080", "--scale", str(scale),
+                    "--socket", "wayland-t"], "kwin.log", system)
         until(lambda: os.path.exists(os.path.join(env["XDG_RUNTIME_DIR"], "wayland-t")), "KWin's socket")
         env["WAYLAND_DISPLAY"] = system["WAYLAND_DISPLAY"] = "wayland-t"
         until(lambda: self.dbus("org.kde.KWin", "/Scripting", "org.freedesktop.DBus.Peer.Ping") is not None,
@@ -132,6 +140,17 @@ class Desktop:
         bar_env = dict(env, QT_LOGGING_RULES="*.debug=true", TAOS_THEME_VARIANT=variant)
         self.spawn([bar, "--variant", variant, "--reduce-motion"], "bar.log", bar_env)
         until(lambda: state["active"] > 0, "the bar asking the controller")
+
+    def start_sway(self, width, height):
+        config = os.path.join(self.dir, "sway.conf")
+        with open(config, "w") as f:
+            f.write("output * resolution %dx%d\ndefault_border none\nfor_window [title=\".*\"] fullscreen enable\n"
+                    % (width, height))
+        env = dict(self.system, WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1")
+        self.spawn(["sway", "-c", config], "sway.log", env)
+        run = self.env["XDG_RUNTIME_DIR"]
+        until(lambda: any(n.startswith("wayland-") and not n.endswith(".lock") for n in os.listdir(run)), "sway")
+        return next(n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock"))
 
     def spawn(self, argv, log, env):
         with open(os.path.join(self.dir, log), "ab") as f:
@@ -155,7 +174,7 @@ class Desktop:
         path = os.path.join(self.dir, token + ".js")
         with open(path, "w") as f:
             f.write('var a = workspace.activeWindow; print("%s " + JSON.stringify({active: a ? String(a.resourceClass) + "/" '
-                    '+ a.caption : "", windows: workspace.windowList().map(function (w) { var g = w.frameGeometry; '
+                    '+ a.caption : "", screen: [workspace.virtualScreenSize.width, workspace.virtualScreenSize.height], windows: workspace.windowList().map(function (w) { var g = w.frameGeometry; '
                     'return {app: String(w.resourceClass), title: w.caption, layer: w.layer, x: g.x, y: g.y, '
                     'w: g.width, h: g.height}; })}));' % token)
         out = self.dbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", "string:" + path,
@@ -168,7 +187,10 @@ class Desktop:
         return json.loads(self.read("kwin.log").split(token + " ", 1)[1].split("\n")[0])
 
     def screenshot(self, png):
-        """KWin's own picture of the workspace, in device pixels."""
+        """A picture of the workspace, in device pixels."""
+        if self.outer:
+            subprocess.run(["grim", png], env=dict(self.system, WAYLAND_DISPLAY=self.outer), check=True, timeout=60)
+            return
         code = """
 import os, sys, dbus, zlib, struct
 bus = dbus.SessionBus()
@@ -223,8 +245,9 @@ def main():
     ap.add_argument("--scale", default="1")
     ap.add_argument("--variant", default="dark")
     ap.add_argument("--shots")
+    ap.add_argument("--nested", action="store_true")
     a = ap.parse_args()
-    d = Desktop(os.path.abspath(a.bar), a.scale, a.variant)
+    d = Desktop(os.path.abspath(a.bar), a.scale, a.variant, a.nested)
     shots = a.shots or d.dir
     os.makedirs(shots, exist_ok=True)
     ok = False
@@ -240,7 +263,7 @@ def main():
         print("windows:", json.dumps(seen))
         assert seen["active"].startswith("typing/"), "the dialog took the keyboard from %s" % seen["active"]
         box = dialog(d)[0]
-        assert abs(box["x"] + box["w"] / 2 - 1920 / float(a.scale) / 2) < 3, "not centred: %s" % box
+        assert abs(box["x"] + box["w"] / 2 - seen["screen"][0] / 2) < 3, "not centred: %s on %s" % (box, seen["screen"])
         png = os.path.join(shots, "kwin-waiting-%s-x%s.png" % (a.variant, a.scale))
         d.screenshot(png)
         got = subprocess.run(["zbarimg", "--quiet", "--raw", png], capture_output=True, text=True, timeout=60).stdout.strip()
@@ -253,6 +276,11 @@ def main():
         assert d.windows()["active"].startswith("typing/"), "the scan moved the keyboard"
         d.screenshot(os.path.join(shots, "kwin-scanned-%s-x%s.png" % (a.variant, a.scale)))
         print("ok   scanned state, keyboard still with the terminal")
+
+        d.dbus("org.kde.kglobalaccel", "/component/taos_pairing", "org.kde.kglobalaccel.Component.invokeShortcut",
+               "string:focus")
+        until(lambda: d.windows()["active"].startswith("taos-bar/"), "the dialog having the keyboard after its key", 10)
+        print("ok   its key hands the dialog the keyboard")
 
         d.dbus("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver.Lock")
         until(lambda: not dialog(d), "the dialog leaving on lock")
