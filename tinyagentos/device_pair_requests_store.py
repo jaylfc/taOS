@@ -114,12 +114,14 @@ class DevicePairRequestsStore(BaseStore):
         await super().init()
         if self._db is not None:
             self._db.row_factory = aiosqlite.Row
-            cur = await self._db.execute("PRAGMA table_info(device_pair_requests)")
-            if "poll_secret_sha256" not in {row[1] for row in await cur.fetchall()}:
-                await self._db.execute(
-                    "ALTER TABLE device_pair_requests "
-                    "ADD COLUMN poll_secret_sha256 TEXT NOT NULL DEFAULT ''")
-                await self._db.commit()
+
+    async def _post_init(self) -> None:
+        cur = await self._db.execute("PRAGMA table_info(device_pair_requests)")
+        if "poll_secret_sha256" not in {row[1] for row in await cur.fetchall()}:
+            await self._db.execute(
+                "ALTER TABLE device_pair_requests "
+                "ADD COLUMN poll_secret_sha256 TEXT NOT NULL DEFAULT ''")
+            await self._db.commit()
 
     # ------------------------------------------------------------------
     # Write
