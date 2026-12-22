@@ -3,8 +3,17 @@
 # taos-kwin-session: the taOS desktop on KWin (the greeter starts it through taos-session-select).
 #
 #   taos-kwin-session            start the desktop (what the login runs)
+#   taos-kwin-session --profile mobile
+#                                the phone: starts locked, one app at a time, taos-screen-guard owns the panel
 #   taos-kwin-session logout     end this desktop session (the launcher's Log out, Meta+Shift+E)
 #   taos-kwin-session inner      (internal) run by KWin once it is up: starts the taOS shell, waits
+#
+# The phone profile (profiles/mobile) differs from the desktop in four ways. Its KDE defaults are read through
+# XDG_CONFIG_DIRS and never written to ~/.config, because Plasma Mobile shares the account. The display layout is
+# left as KWin has it. An OLED panel must never stay lit unattended, so the session ends when taos-screen-guard is
+# gone, when the guard's health file says the panel did not go off (or stops moving), and when KWin does not answer.
+# And any end nobody asked for is a failure (exit 1), so the unit's OnFailure= brings the previous shell back. Only TERM
+# (systemctl stop) asks for one: a hangup means the session lost its terminal, and systemd takes a death by HUP for clean.
 #
 # Falls back to the sway desktop (taos-desktop-session) when KWin fails at once, so a broken KWin
 # never leaves the person at the login screen.
@@ -16,7 +25,77 @@ set -u
 PREFIX=${TAOS_KWIN_PREFIX:-/opt/taos/kwin}
 TEST=${TAOS_KWIN_TEST:-0}
 STATE=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/taos-kwin
+GUARD=taos-screen-guard.service
+if [ "${1:-}" = --profile ]; then
+    [ -n "${2:-}" ] || { echo "taos-kwin-session: --profile needs a name (desktop, mobile)" >&2; exit 2; }
+    TAOS_KWIN_PROFILE=$2
+    shift 2
+fi
+# Exported: KWin starts the inner program with no arguments of its own.
+export TAOS_KWIN_PROFILE="${TAOS_KWIN_PROFILE:-desktop}"
+case $TAOS_KWIN_PROFILE in
+desktop) SHELL_ENV=$PREFIX/shell.env ;;
+mobile) SHELL_ENV=$PREFIX/share/profiles/mobile/shell.env ;;
+*) echo "taos-kwin-session: unknown profile '$TAOS_KWIN_PROFILE' (desktop, mobile)" >&2; exit 2 ;;
+esac
+mobile() { [ "$TAOS_KWIN_PROFILE" = mobile ]; }
+mobile && trap 'exit 1' INT HUP  # until KWin runs, see the traps below
+guard_active() { systemctl --user is-active --quiet "$GUARD"; }
 log() { printf 'taos-kwin-session: %s\n' "$*" >&2; }
+# The guard writes "<pid> <counter> <ok|lit|blind>" here on every tick (taOSmobile pmos/kwin/README.md).
+HEALTH=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/taos-screen-guard.health
+# check_panel: sets $why to what is wrong now, or to nothing. Notes when the guard restarted in $restarts and keeps
+# only the last hour, so a few restarts spread over weeks never end a healthy session.
+check_panel() {
+    why=
+    h_pid= h_count= h_word=
+    { read -r h_pid h_count h_word; } 2>/dev/null <"$HEALTH"
+    if [ -z "$h_word" ]; then why="the screen guard reports nothing"
+    elif [ "$h_pid $h_count" = "$seen" ]; then why="the screen guard stands still"
+    elif [ "$h_word" != ok ]; then why="the screen guard says: $h_word"
+    fi
+    seen="$h_pid $h_count"
+    if [ -n "$h_pid" ]; then
+        read -r now _ </proc/uptime
+        now=${now%%.*}
+        [ -z "$guard_pid" ] || [ "$guard_pid" = "$h_pid" ] || restarts="$restarts $now"
+        guard_pid=$h_pid
+        recent=
+        for t in $restarts; do [ $((now - t)) -ge "${TAOS_KWIN_GUARD_WINDOW:-3600}" ] || recent="$recent $t"; done
+        restarts=$recent
+    fi
+    # Answered by KWin's own event loop (the lock is part of KWin), so a hung KWin does not answer.
+    timeout 5 busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver \
+        GetActive >/dev/null 2>&1 || why="${why:+$why, }KWin does not answer"
+}
+# kill_kwin_soon PID: KWin normally quits by itself. A hung one does not, and systemd cannot be relied on to kill it:
+# the login moves the whole session out of the unit's own cgroup.
+kill_kwin_soon() {
+    (
+        trap '' TERM INT HUP
+        for s in TERM KILL; do
+            sleep "${TAOS_KWIN_KILL_AFTER:-5}"
+            tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -q kwin_wayland || exit 0
+            log "KWin is still there: SIG$s"
+            kill -s "$s" "$1"
+        done
+    ) &
+}
+# leave_if_orphaned: KWin is this program's parent ($KWIN). Once it is gone, a newer session may already use the shell,
+# the guard and the files in $STATE, so nothing is stopped or killed here.
+leave_if_orphaned() {
+    grep -q "^PPid:[[:space:]]*$KWIN\$" /proc/$$/status && return
+    log "this session's KWin is gone: leaving"
+    exit 1
+}
+# end_session WHY: the phone session cannot go on. KWin quits when this program does, or is killed.
+end_session() {
+    leave_if_orphaned
+    log "$1: ending the session, the panel would stay lit"
+    kill_kwin_soon "$KWIN"
+    timeout 10 taos-shell-session stop
+    exit 1
+}
 
 case ${1:-start} in
 logout)
@@ -31,6 +110,7 @@ logout)
     exit 1 ;;
 inner)
     # Started by KWin (--exit-with-session): WAYLAND_DISPLAY and DISPLAY are set. KWin quits when this exits.
+    KWIN=$PPID
     mkdir -p "$STATE" && chmod 700 "$STATE"
     echo $$ >"$STATE/inner.pid"
     if [ "$TEST" != 1 ]; then
@@ -40,14 +120,21 @@ inner)
         # Portals left over from an earlier (sway) session hold that session's environment: let them start again on demand.
         systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-kde.service 2>/dev/null
     fi
-    "$PREFIX/bin/taos-kwin-display" apply || log "display setup failed (see above)"
+    if mobile; then
+        # Before anything is drawn for long. It must still be up two seconds later: Restart=always hides a crash loop.
+        rm -f "$HEALTH"
+        systemctl --user restart "$GUARD"
+        sleep "${TAOS_KWIN_GUARD_SETTLE:-2}"
+        guard_active || end_session "$GUARD is not running"
+    fi
+    mobile || "$PREFIX/bin/taos-kwin-display" apply || log "display setup failed (see above)"
     # App group session sockets: a reboot moved the runtime dirs, so any group whose Wayland or audio socket is
     # gone gets its device re-applied here, before the shell starts (best effort; never blocks the session).
     if command -v taos-appgroups >/dev/null 2>&1; then
         taos-appgroups health >/dev/null 2>&1 || log "app group health check did not finish (see taos-appgroups health)"
     fi
-    TAOS_SHELL_ENV_FILE="$PREFIX/shell.env"
-    TAOS_SHELL_SESSION_PID=$PPID
+    TAOS_SHELL_ENV_FILE=$SHELL_ENV
+    TAOS_SHELL_SESSION_PID=$KWIN
     export TAOS_SHELL_ENV_FILE TAOS_SHELL_SESSION_PID
     taos-shell-session start
     if [ "$TEST" != 1 ]; then
@@ -75,10 +162,39 @@ inner)
             ticks=$((ticks + 1))
         done
     }
-    trap 'log "logging out"; close_windows; taos-shell-session stop; exit 0' TERM INT HUP
+    # log_out RC: told to end. On the phone a hangup is a failure, as in the outer program below.
+    log_out() {
+        leave_if_orphaned
+        log "logging out"
+        close_windows
+        taos-shell-session stop
+        mobile && systemctl --user stop "$GUARD"
+        exit "$1"
+    }
+    trap 'log_out 0' TERM INT HUP
+    mobile && trap 'log_out 1' INT HUP
+    if mobile; then
+        # Checked for as long as the session lives. One retry for a guard that is not running, because a restart takes
+        # it 2 s. Three bad checks in a row for the rest: one tick of the guard can take 55 s when KWin is slow. A guard
+        # that keeps restarting looks healthy but gives the panel a new five minutes each time.
+        seen= guard_pid= restarts= bad=0
+        while :; do
+            sleep "${TAOS_KWIN_GUARD_CHECK:-20}" & wait $!
+            leave_if_orphaned
+            guard_active || { sleep 3; guard_active; } || end_session "$GUARD stopped and did not come back"
+            check_panel
+            # shellcheck disable=SC2086
+            set -- $restarts
+            [ $# -le 3 ] || end_session "$GUARD keeps restarting"
+            if [ -z "$why" ]; then bad=0; continue; fi
+            bad=$((bad + 1))
+            log "$why ($bad of 3)"
+            [ "$bad" -lt 3 ] || end_session "$why"
+        done
+    fi
     while :; do sleep 3600 & wait $!; done ;;
 start) ;;
-*) echo "usage: taos-kwin-session [start|logout]" >&2; exit 2 ;;
+*) echo "usage: taos-kwin-session [--profile desktop|mobile] [start|logout]" >&2; exit 2 ;;
 esac
 
 # ---- start: before KWin ------------------------------------------------------------------------
@@ -102,6 +218,7 @@ XDG_DATA_DIRS=$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 # menus/applications.menu: without it the KDE service cache lists no apps, so KWin cannot see that
 # Spectacle may take screenshots (X-KDE-DBUS-Restricted-Interfaces) and refuses the Print key.
 XDG_CONFIG_DIRS=$PREFIX/etc/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}
+mobile && XDG_CONFIG_DIRS=$PREFIX/share/profiles/mobile:$XDG_CONFIG_DIRS
 PATH=$PREFIX/session-bin:$HOME/.local/bin:$PATH
 export XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE MOZ_ENABLE_WAYLAND QT_QPA_PLATFORM XDG_DATA_DIRS XDG_CONFIG_DIRS PATH
 # KWin and the KDE tools use the system Qt: never the shell's private Qt.
@@ -126,9 +243,10 @@ else
 fi
 
 # taOS defaults for KWin (kwinrc, shortcuts, keyboard, fonts): missing keys only, the person's own settings win.
-TAOS_KWIN_PREFIX=$PREFIX "$PREFIX/bin/taos-kwin-seed" || log "could not seed the KWin defaults"
+mobile || TAOS_KWIN_PREFIX=$PREFIX "$PREFIX/bin/taos-kwin-seed" || log "could not seed the KWin defaults"
 # Rebuild the KDE service cache with the menu above (a cache from a login without it lists no apps).
 command -v kbuildsycoca6 >/dev/null 2>&1 && { kbuildsycoca6 --noincremental >/dev/null 2>&1 || log "could not rebuild the KDE service cache"; }
+mobile && backend="$backend --lockscreen"
 log "starting kwin_wayland ($backend)"
 start=$(date +%s)
 # shellcheck disable=SC2086
@@ -136,12 +254,32 @@ kwin_wayland $backend --socket wayland-1 --xwayland \
     --exit-with-session "$PREFIX/bin/taos-kwin-session-inner" &
 kpid=$!
 echo "$kpid" >"$STATE/kwin.pid"
+stopping=0 asked=0
+if mobile; then
+    stop_kwin() { stopping=1; kill "$kpid" 2>/dev/null; kill_kwin_soon "$kpid"; }
+    # Stopped on purpose (systemctl stop, or switching to another shell): a clean end, not a failure. It also wins over a
+    # hangup that comes with it, as at a shutdown.
+    trap 'asked=1; stop_kwin' TERM
+    trap 'log "hung up or interrupted"; stop_kwin' INT HUP
+fi
 wait "$kpid"
 rc=$?
+# A trapped signal ends wait early: wait again for KWin itself.
+while [ "$stopping" = 1 ] && kill -0 "$kpid" 2>/dev/null; do wait "$kpid"; rc=$?; done
 elapsed=$(( $(date +%s) - start ))
 log "kwin_wayland ended with status $rc after ${elapsed}s"
-TAOS_SHELL_ENV_FILE="$PREFIX/shell.env" taos-shell-session stop >/dev/null 2>&1
+TAOS_SHELL_ENV_FILE=$SHELL_ENV taos-shell-session stop >/dev/null 2>&1
 rm -f "$STATE/kwin.pid" "$STATE/inner.pid"
+
+if mobile; then
+    systemctl --user stop "$GUARD" 2>/dev/null
+    rm -f "$STATE/logout-requested"
+    [ "$asked" = 1 ] && exit 0
+    [ "$stopping" = 0 ] || rc=1
+    log "the session ended by itself: reporting a failure so the previous shell comes back"
+    [ "$rc" -ne 0 ] || rc=1
+    exit "$rc"
+fi
 
 FALLBACK=${TAOS_KWIN_FALLBACK_CMD:-none}  # sway is removed from the taOS desktop: no fallback unless a test sets one
 if { [ "$TEST" != 1 ] || [ -n "${TAOS_KWIN_FALLBACK_CMD:-}" ]; } && [ ! -e "$STATE/logout-requested" ] \

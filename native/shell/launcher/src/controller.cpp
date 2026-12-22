@@ -65,7 +65,8 @@ void Controller::announce(const QString &text) {
 }
 
 void Controller::show() {
-    if (m_open) return;
+    if (m_open && !m_home) return;
+    const bool opened = !m_open;
     m_open = true;
     m_visible = true;
     m_query.clear();
@@ -87,11 +88,12 @@ void Controller::show() {
     emit noticeChanged();
     emit launchingChanged();
     emit showWindow();
-    emit openChanged();
+    if (opened) emit openChanged();
 }
 
 void Controller::hide() {
     if (!m_open) return;
+    if (m_home) { m_launchTimer.stop(); show(); return; }
     m_open = false;
     m_engine->cancel();
     m_launchTimer.stop();
@@ -103,9 +105,10 @@ void Controller::closeFinished() {
     if (m_visible) { m_visible = false; emit hideWindow(); }
 }
 
-void Controller::toggle() { if (m_open) hide(); else show(); }
+void Controller::toggle() { if (m_open && !m_home) hide(); else show(); }
 
 void Controller::windowDeactivated() {
+    if (m_home) return;   // an app opened over the home screen: it stays, and so does what was typed
     // a compositor that hands the keyboard over at show time may report a deactivation first
     if (m_open && QDateTime::currentMSecsSinceEpoch() - m_shownAt > 400) hide();
 }

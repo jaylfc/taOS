@@ -55,6 +55,9 @@ downgrade to `ws://`, and there is no private-CA support yet.
 
 ### Sessions
 
+* The sign-in form (`Taos.Apps` `SignInForm`, and Activity's own `SignIn`) holds nothing of the last person: the
+  password leaves the field as it is sent, and both fields are empty after a sign-in, when the session ends for any
+  reason, and when the form is put away. A new form that takes a password does the same.
 * Sign-in is the web UI's cookie path: `POST /auth/login` (JSON) sets
   `taos_session` and `csrf_token`. The client keeps them in a private jar and
   copies `csrf_token` into `X-CSRF-Token` on every POST, PUT, PATCH and

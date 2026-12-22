@@ -99,6 +99,7 @@ jobs:
           native/kwin/tests/test_grants.sh
           native/kwin/tests/test_repo_hygiene.sh
           native/kwin/tests/test_static_check.sh
+          native/kwin/tests/test_mobile_session.sh
       - name: Desktop installer on KWin (fake root)
         run: |
           sudo apt-get update

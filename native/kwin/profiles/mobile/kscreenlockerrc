@@ -1,0 +1,8 @@
+# The phone locks after a minute without input and on resume, with no grace period. The panel itself is switched
+# off by taos-screen-guard (30 s on the lock, 60 s unlocked), the one owner of screen off on a phone.
+# [$i]: the account's own ~/.config/kscreenlockerrc cannot change these, a phone that goes dark must be locked.
+[Daemon][$i]
+Autolock=true
+Timeout=1
+LockGrace=0
+LockOnResume=true

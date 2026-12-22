@@ -39,7 +39,8 @@ static const char *kUsage =
     "  status             print the daemon's state as JSON\n"
     "  menu | pinned | recent | pin ID | unpin ID | move-pin ID N | actions [PATH] | run ACTION [confirm] | show-actions\n"
     "                     the app menu and the system actions, as JSON (agents); `taos-search menu` does the same without a daemon\n"
-    "daemon options: [--variant dark|light|auto] [--theme id] [--style centered|anchored|ring|text|phone] [--reduce-motion]\n"
+    "daemon options: [--variant dark|light|auto] [--theme id] [--style centered|anchored|ring|text|phone] [--reduce-motion] [--home]\n"
+    "  --home makes it the home screen of a phone: always there, under the apps, never closed.\n"
     "  --style forces a launcher style whatever the theme says (a phone home screen: --style text).\n";
 
 static int runClient(const QStringList &words) {
@@ -72,7 +73,8 @@ int main(int argc, char **argv) {
     QCommandLineOption optTheme(QStringLiteral("theme"), QStringLiteral("Theme id; overrides appearance."), QStringLiteral("id"));
     QCommandLineOption optStyle(QStringLiteral("style"), QStringLiteral("Force a launcher style: centered, anchored, ring, text or phone."), QStringLiteral("style"));
     QCommandLineOption optReduce(QStringLiteral("reduce-motion"), QStringLiteral("No animations."));
-    p.addOptions({ optVariant, optTheme, optStyle, optReduce });
+    QCommandLineOption optHome(QStringLiteral("home"), QStringLiteral("The home screen: always shown, under the apps."));
+    p.addOptions({ optVariant, optTheme, optStyle, optReduce, optHome });
     if (!p.parse(args)) { fprintf(stderr, "taos-launcher: %s\n%s", qPrintable(p.errorText()), kUsage); return 2; }
     QString variant = p.isSet(optVariant) ? p.value(optVariant) : qEnvironmentVariable("TAOS_THEME_VARIANT");
     if (!variant.isEmpty() && !AppearanceFile::validMode(variant)) { fprintf(stderr, "taos-launcher: variant must be dark, light or auto\n"); return 2; }
@@ -122,6 +124,7 @@ int main(int argc, char **argv) {
     launcher::Controller controller(&engine, installed.frecency);
     controller.setConfig(installed.config);
     controller.setStyleOverride(styleOverride);
+    controller.setHome(p.isSet(optHome));
     controller.setMenu(std::make_shared<search::AppMenu>(installed.apps, installed.frecency), std::make_shared<search::ActionMenu>());
     controller.setSender(std::make_shared<search::UnavailableSender>());
     controller.setLaunchDelay(theme.reduceMotion() ? 0 : 170);
@@ -141,5 +144,6 @@ int main(int argc, char **argv) {
     if (!server.listen(launcher::socketPath(), &err)) { fprintf(stderr, "taos-launcher: %s\n", qPrintable(err)); return 1; }
     fprintf(stderr, "taos-launcher %s theme=%s/%s reduce-motion=%d ready in %lld ms\n", TAOS_LAUNCHER_VERSION, qPrintable(theme.id()),
             qPrintable(theme.variant()), int(theme.reduceMotion()), static_cast<long long>(startup.elapsed()));
+    if (controller.home()) controller.show();
     return app.exec();
 }

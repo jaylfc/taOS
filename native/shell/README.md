@@ -44,7 +44,7 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Audio` | PipeWire through libpulse (`pipewire-pulse`), subscribed to server events; output picker lists live sinks and filters unplugged card ports/profiles | on events only, never on a timer |
 | `Battery` | `/sys/class/power_supply/BAT*`; hidden when none | every 30 s |
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
-| `Launcher` | the command of the taOS button | on click |
+| `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
 ### Theme
 
@@ -462,6 +462,9 @@ and `test_pulsebackend`, which starts a private PipeWire, WirePlumber and
 pipewire-pulse in a temporary runtime directory and is skipped when those
 tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
+
+A screen that reports no physical size (a phone panel) has no recommended scale: `taos-bar` and `taos-display` keep the
+scale the compositor chose (sway only: on KWin the bar leaves the scale alone, and KWin keeps its own).
 
 ## Bluetooth headphones and speakers (`shell/bluetooth`)
 
