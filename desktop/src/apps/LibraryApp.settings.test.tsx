@@ -343,4 +343,34 @@ describe("LibraryApp settings view", () => {
     expect(screen.getByLabelText("Default download quality")).toBeDisabled();
     expect(screen.getByLabelText("Maximum storage (bytes)")).toBeDisabled();
   });
+
+  it("says when permissions could not be checked, and lets you try again", async () => {
+    const { fetchMock, state } = createFetchMock();
+    let failures = 1;
+    vi.stubGlobal("fetch", ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/auth/status" && failures > 0) {
+        failures -= 1;
+        return jsonResponse({}, 503);
+      }
+      return fetchMock(input, init);
+    }) as unknown as typeof fetch);
+    state.isAdmin = true;
+    render(<LibraryApp windowId="test-win" />);
+    await openSettings();
+    await waitFor(() => screen.getByText(/could not check your permissions/i));
+    expect(screen.queryByText(/only an administrator/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => screen.getByRole("button", { name: "Add source rule" }));
+  });
+
+  it("offers the single-password owner the rule controls", async () => {
+    const { fetchMock } = createFetchMock();
+    vi.stubGlobal("fetch", ((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/auth/status"
+        ? jsonResponse({ user: { username: "admin", legacy: true } })
+        : fetchMock(input, init)) as unknown as typeof fetch);
+    render(<LibraryApp windowId="test-win" />);
+    await openSettings();
+    await waitFor(() => screen.getByRole("button", { name: "Add source rule" }));
+  });
 });

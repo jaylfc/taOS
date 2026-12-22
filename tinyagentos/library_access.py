@@ -18,6 +18,13 @@ from tinyagentos.auth_context import current_user, is_human_admin, require_owner
 _CAP_SIZES = re.compile(r": \d+ of \d+ bytes used")
 
 
+def require_library_admin(request: Request) -> None:
+    """403 unless the caller is an admin, the host token or the owner of a
+    single-password install. Never an agent token."""
+    if not is_human_admin(request):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
 def owner_scope(request: Request) -> str | None:
     """``None`` for an admin (no filter), else the owner id to filter by."""
     if is_human_admin(request):

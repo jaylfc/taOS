@@ -28,11 +28,11 @@ from tinyagentos.library_access import (
     present_artifacts,
     present_item,
     present_jobs,
+    require_library_admin,
 )
 from tinyagentos.library_files import (
     delete_item_and_files,
-    file_lock,
-    remove_unshared,
+    release_artifacts,
 )
 from tinyagentos.library_ingest import (
     _detect_kind_from_filename,
@@ -319,18 +319,8 @@ async def reprocess_item(request: Request, item_id: str):
         )
 
     # Delete old artifacts so reprocess is idempotent.
-    # Guard: never unlink the user's original uploaded file (storage_path).
     storage_dir = _library_dir(request)
-    old_artifacts = await store.get_artifacts(item_id)
-    item_storage_path = item.get("storage_path", "")
-    async with file_lock(store):
-        # This artifact may record the source file, which is never removed.
-        await remove_unshared(store, item_id, [
-            art["path"] for art in old_artifacts
-            if art.get("path") != item_storage_path
-        ])
-        for art in old_artifacts:
-            await store.delete_artifact(art["id"])
+    await release_artifacts(store, item, await store.get_artifacts(item_id))
 
     # Status was already atomically set to pending by try_update_item_status above;
     # re-queue the pipeline now.  If scheduling fails, roll back to ready so the
@@ -480,7 +470,7 @@ async def download_status(request: Request, item_id: str):
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/library/rules", dependencies=[Depends(require_admin)])
+@router.post("/api/library/rules", dependencies=[Depends(require_library_admin)])
 async def create_rule(
     request: Request,
     source_pattern: str = Form(...),
@@ -525,7 +515,7 @@ async def list_rules(request: Request):
     return {"rules": rules, "count": len(rules)}
 
 
-@router.delete("/api/library/rules/{rule_id}", dependencies=[Depends(require_admin)])
+@router.delete("/api/library/rules/{rule_id}", dependencies=[Depends(require_library_admin)])
 async def delete_rule(request: Request, rule_id: str):
     """Delete a source rule."""
     store = await _get_library_store(request)

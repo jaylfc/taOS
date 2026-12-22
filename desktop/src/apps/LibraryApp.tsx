@@ -276,7 +276,7 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
   const jobsLoadedRef = useRef(false);
 
   /* ---------- settings (#2060: server-persisted) ---------- */
-  const isAdmin = useIsAdmin();
+  const { isAdmin, failed: adminUnknown, retry: recheckAdmin } = useIsAdmin();
   const [settings, setSettings] = useState<LibrarySettings>({ ...DEFAULT_LIBRARY_SETTINGS });
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [capDraft, setCapDraft] = useState<string>(String(DEFAULT_LIBRARY_SETTINGS.storage_cap_bytes));
@@ -1563,7 +1563,7 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs">
               <span className="text-shell-text-secondary">
-                {isAdmin === false && data.cap_bytes > 0
+                {isAdmin !== true && data.cap_bytes > 0
                   ? `${fmtBytes(data.total_bytes)} used by your items, ${fmtBytes(data.cap_bytes)} cap for the whole library`
                   : data.cap_bytes > 0
                   ? `${fmtBytes(data.total_bytes)} used of ${fmtBytes(data.cap_bytes)} cap`
@@ -1670,6 +1670,14 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
         {isAdmin === false && (
           <p className="text-xs text-shell-text-secondary">
             Only an administrator can change Library settings and source rules.
+          </p>
+        )}
+        {adminUnknown && (
+          <p className="text-xs text-shell-text-secondary">
+            Could not check your permissions.{" "}
+            <Button size="sm" variant="ghost" className="text-xs" onClick={recheckAdmin}>
+              Try again
+            </Button>
           </p>
         )}
         {/* Preferred Quality */}

@@ -57,6 +57,26 @@ async def remove_unshared(store, item_id: str, paths) -> None:
             logger.warning("Failed to remove file %s for item %s", path, item_id)
 
 
+async def release_artifacts(store, item: dict, artifacts: list[dict]) -> None:
+    """Drop an item's artifacts before it is processed again.
+
+    The uploaded source file is kept. An item whose download is dropped no
+    longer records it, so a file it shared is removed with its last other user
+    and the item does not count or claim a download it has given up.
+    """
+    item_id, source = item["id"], item.get("storage_path", "")
+    paths = [art["path"] for art in artifacts if art.get("path") != source]
+    async with file_lock(store):
+        await remove_unshared(store, item_id, paths)
+        for art in artifacts:
+            await store.delete_artifact(art["id"])
+        if item.get("download_path") and item["download_path"] in paths:
+            gone = {"download_path": "", "download_bytes": 0, "downloaded_at": None}
+            if not source:
+                gone["bytes"] = 0
+            await store.update_item(item_id, **gone)
+
+
 async def delete_item_and_files(store, item: dict, library_dir: Path) -> None:
     """Delete an item's rows, its own folders and every file only it uses."""
     item_id = item["id"]
@@ -68,6 +88,10 @@ async def delete_item_and_files(store, item: dict, library_dir: Path) -> None:
         paths += [str(f) for d in folders if d.is_dir() for f in d.iterdir()]
         await remove_unshared(store, item_id, paths)
         for folder in folders:
-            if folder.is_dir() and not any(folder.iterdir()):
-                folder.rmdir()
+            try:
+                if folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+            except OSError:
+                logger.warning("Failed to remove folder %s for item %s",
+                               folder, item_id)
         await store.delete_item(item_id)

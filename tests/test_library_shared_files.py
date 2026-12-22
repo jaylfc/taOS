@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from httpx import ASGITransport, AsyncClient
+from taos_test_csrf import csrf_event_hooks
 from test_library_owner import OLD_SCHEMA, _add_member, _bearer, _session
 
 VIDEO = "vid123"
@@ -191,9 +193,11 @@ async def test_upgrade_keeps_a_file_two_items_share_until_the_last_one(w, how):
     assert w["video"].exists() and w["thumb"].exists()
     detail = (await _call(w, "admin", "GET", "/api/library/items/old2")).json()
     assert detail["item"]["download_path"] == str(w["video"])
-    # old1 still records the file after a reprocess, so it goes first.
     if how == "reprocess":
-        await _remove(w, "admin", "delete", "old1")
+        # old1 gave the download up, so it no longer holds the file.
+        old1 = (await _call(w, "admin", "GET",
+                            "/api/library/items/old1/download/status")).json()
+        assert old1["downloaded"] is False and old1["download_bytes"] == 0
     await _remove(w, "admin", "delete", "old2")
     assert not w["video"].exists() and not w["thumb"].exists()
 
@@ -217,6 +221,19 @@ async def test_deleting_both_sharers_at_once_removes_the_file_once(w):
     await asyncio.gather(_remove(w, "admin", "delete", "old1"),
                          _remove(w, "admin", "delete", "old2"))
     assert not w["video"].exists() and not w["thumb"].exists()
+
+
+@pytest.mark.asyncio
+async def test_a_folder_that_cannot_be_removed_does_not_block_delete(w, monkeypatch):
+    item = await _add_video(w, "alice")
+
+    def refuse(self):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "rmdir", refuse)
+    await _remove(w, "alice", "delete", item)
+    gone = await _call(w, "admin", "GET", f"/api/library/items/{item}")
+    assert gone.status_code == 404
 
 
 # -- source rules ---------------------------------------------------------
@@ -321,3 +338,38 @@ async def test_pause_text_already_in_the_database_is_cleaned_for_members(w):
     text = (await _call(w, "alice", "GET", "/api/library/jobs")).text
     assert "987654" not in text and "Storage cap reached" in text
     assert "987654" in (await _call(w, "admin", "GET", "/api/library/jobs")).text
+
+
+@pytest.mark.asyncio
+async def test_single_password_owner_still_manages_source_rules(app):
+    app.state.auth.set_password("legacypass123")
+    app.state.library_store = None
+    app.state._startup_complete = True
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           event_hooks=csrf_event_hooks()) as c:
+        login = await c.post("/auth/login", json={"password": "legacypass123"})
+        assert login.status_code == 200, login.text
+        status = (await c.get("/auth/status")).json()
+        assert status["user"]["legacy"] is True
+        made = await c.post("/api/library/rules",
+                            data={"source_pattern": "*.example.test/*"})
+        assert made.status_code == 201, made.text
+        gone = await c.delete(f"/api/library/rules/{made.json()['rule_id']}")
+        assert gone.status_code == 200, gone.text
+    await app.state.library_store.close()
+
+
+@pytest.mark.asyncio
+async def test_summary_pause_flag_matches_the_total_it_returns(w, monkeypatch):
+    await _call(w, "admin", "PUT", "/api/library/settings",
+                json={"storage_cap_bytes": 1000})
+    store = w["app"].state.library_store
+
+    async def moved_on():  # an upload landed between the two queries
+        return {"cap_bytes": 1000, "total_bytes": 1100, "paused_at_cap": True}
+
+    monkeypatch.setattr(store, "storage_cap_status", moved_on)
+    whole = (await _call(w, "admin", "GET", "/api/library/usage")).json()
+    assert whole["total_bytes"] < 1000 and whole["paused_at_cap"] is False
+    own = (await _call(w, "alice", "GET", "/api/library/usage")).json()
+    assert own["paused_at_cap"] is True

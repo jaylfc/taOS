@@ -499,7 +499,9 @@ class LibraryStore(LibraryRulesMixin, BaseStore):
             "sources": sources,
             "items": top_items,
             "cap_bytes": cap_bytes,
-            "paused_at_cap": cap["paused_at_cap"],
+            # The whole-library view agrees with the total it returns.
+            "paused_at_cap": cap["paused_at_cap"] if user_id is not None
+            else bool(cap_bytes > 0 and total_bytes >= cap_bytes),
         }
 
     @staticmethod

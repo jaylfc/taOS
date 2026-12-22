@@ -15,9 +15,11 @@
   and settings read-only, with a note saying so.
 - Each download and video thumbnail now goes in a folder for its item. Existing
   libraries are not moved: a file two items share is kept until the last of
-  them is deleted.
+  them is deleted. Reprocessing an item now also clears its downloaded state;
+  download it again if you want the media back.
 - Upgrade: the database gains an owner column automatically on first use, with
   nothing to run. Items added before this update have no recorded owner, so only
   admins see them, including items a member added earlier. There is no sharing
   or reassignment of Library items yet. Rolling back to an earlier version
-  keeps the data readable.
+  keeps the data readable. Source rules saved before this update stay active,
+  whoever added them: admins should look through them once.

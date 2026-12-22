@@ -1650,7 +1650,8 @@ A member (or agent token):
   messages on jobs carry no sizes);
 - reads source rules and library settings, but cannot change them: `POST` and
   `DELETE /api/library/rules` and `PUT /api/library/settings` need an admin and
-  answer `403` to a member or an agent token;
+  answer `403` to a member or an agent token (the owner of a single-password
+  install may change the rules);
 - never gets a storage location: `storage_path`, `download_path` and artifact
   `path` are empty (a web address in `path` is kept), and file locations inside
   `meta_json` and job errors read `[file]`.
@@ -1662,6 +1663,8 @@ Downloads and video thumbnails are kept in a folder per item
 (`library/downloads/<item_id>/`, `library/youtube/<item_id>/`). Files an older
 install keeps directly in those folders stay where they are; deleting or
 reprocessing an item removes one only when no other item points to it.
+Reprocessing drops the item's download: `downloaded` reads false until it is
+downloaded again.
 
 ## Requesting more scope for an existing identity (scope requests)
 
