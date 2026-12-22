@@ -123,5 +123,8 @@ def test_bundle_job_checks_before_anything_is_published():
     bundle = text.split("\n  native-bundle:")[1].split("\n  native-bundle-publish:")[0]
     assert "native/ci/check-bundle-libs.py" in bundle
     assert "gh release" not in bundle
+    assert "PUBLISH_DRY_RUN=1 sh native/ci/publish-native-bundle.sh" in bundle
+    assert "bundle/sources/*" in bundle
     publish = text.split("\n  native-bundle-publish:")[1]
     assert "needs: native-bundle" in publish and "refs/heads/native" in publish
+    assert "native/ci/publish-native-bundle.sh" in publish

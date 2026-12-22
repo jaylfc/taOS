@@ -1,10 +1,10 @@
 Survival Studio: third-party material
 
 Code
-  libzim (GPL-2.0-or-later) reads ZIM files. It comes from the distribution package (libzim-dev) and is linked
+  libzim (GPL-2.0-or-later, some files GPL-3.0-or-later) reads ZIM files. It comes from the distribution package (libzim-dev) and is linked
   dynamically; its dependency libxapian (GPL-2.0-or-later) comes with it. Neither is copied into this repository.
-  The CI-built desktop bundle does carry libzim (and the ICU it uses), with licence texts and source versions in
-  /opt/taos/apps/licenses; libxapian is installed from the distribution.
+  The CI-built desktop bundle does carry libzim (and the ICU it uses), with licence texts in
+  /opt/taos/apps/licenses and the source archives attached to the same release; libxapian is installed from the distribution.
   zlib (zlib licence) inflates PMTiles directories and tiles.
 
 Formats

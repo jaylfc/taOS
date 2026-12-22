@@ -14,7 +14,7 @@
 | apps | Builds `native/qt`, `native/apps`, `native/apps/activity`, `native/apps/settings`; runs their ctest tests offscreen; renders screenshots of every app (`shots.sh`) and uploads them as the `native-screenshots` artifact. Look at it before you ask for review and attach the relevant images to your PR. |
 | apps-musl-aarch64 | Compiles the same four trees as `apps` in an `alpine:edge` container on an arm64 runner (musl, aarch64: what the phone runs, postmarketOS). Compile only; the tests run in `apps`. |
 | native-bundle | Builds the desktop bundle, adds the build machine's libraries Debian 13 has no package for (`bundle-distro-libs.sh`) and runs `check-bundle-libs.py` on the archive. Runs on pull requests too and uploads the archive as the `native-bundle` artifact. |
-| native-bundle-publish | Only on the `native` branch: publishes that artifact to `native-latest`. |
+| native-bundle-publish | Only on the `native` branch: `publish-native-bundle.sh` publishes that artifact, with the source archives it names, to `native-latest` and `native-<sha>`. |
 
 ## Libraries in the bundle
 
@@ -31,6 +31,15 @@ When you link a new library:
    versions into `/opt/taos/apps/lib` and `/opt/taos/apps/licenses`, and check its licence in `native/THIRD-PARTY.md`.
 
 Libraries opened by name at run time (dlopen) are not visible to the check: list them by hand.
+
+## Source of the GPL libraries
+
+The bundle carries libzim (GPL), so its source is offered beside it. `bundle-distro-libs.sh` downloads the source
+package of exactly the installed version (`fetch-source.sh`, checked against the `.dsc` sums), packs our build scripts,
+and names every file with its SHA-256 in `opt/taos/apps/licenses/SOURCES.txt`. `publish-native-bundle.sh` reads that
+list from inside the archive and refuses to publish anything unless every file is there and matches; sources are
+uploaded first, to both releases. Every pull request runs it as a dry run (`PUBLISH_DRY_RUN=1`). A new carried source
+package stops the build until its licence and source are decided in `bundle-distro-libs.sh`.
 
 ## Tokens gate
 

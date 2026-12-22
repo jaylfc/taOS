@@ -353,8 +353,10 @@ jobs:
           stage="$RUNNER_TEMP/staging"
           mkdir -p "$stage"
           # Debian 13 has no libzim.so.8 (what this runner links Survival against): carry it, with its licences
+          # its source goes into bundle/sources/ and is published with the bundle
           sh native/ci/bundle-distro-libs.sh --libs "$RUNNER_TEMP/apps-lib" \
-            --licences "$stage/opt/taos/apps/licenses" /usr/lib/x86_64-linux-gnu/libzim.so.8
+            --licences "$stage/opt/taos/apps/licenses" --sources "$RUNNER_TEMP/bundle/sources" \
+            /usr/lib/x86_64-linux-gnu/libzim.so.8
           sh native/install-desktop.sh --root "$stage" \
             --shell-build build-shell --apps-lib "$RUNNER_TEMP/apps-lib" \
             --apps-build build-apps --apps-build build-activity --apps-build build-settings
@@ -362,13 +364,16 @@ jobs:
           sh native/ci/build-native-bundle.sh --root "$stage" --out "$RUNNER_TEMP/bundle"
       - name: Every library the bundle needs is in it or required by the installer
         run: python3 native/ci/check-bundle-libs.py "$RUNNER_TEMP"/bundle/taos-native-*-amd64.tar.zst
+      - name: Publish step, dry run (every source archive the bundle names must be here)
+        run: PUBLISH_DRY_RUN=1 sh native/ci/publish-native-bundle.sh "$RUNNER_TEMP/bundle"
       - name: Upload the bundle as an artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: native-bundle
           path: |
             ${{ runner.temp }}/bundle/taos-native-*-amd64.tar.zst
-            ${{ runner.temp }}/bundle/*.sha256
+            ${{ runner.temp }}/bundle/taos-native-*-amd64.tar.zst.sha256
+            ${{ runner.temp }}/bundle/sources/*
             ${{ runner.temp }}/bundle/manifest.tsv
           if-no-files-found: error
 
@@ -389,27 +394,4 @@ jobs:
       - name: Publish to the rolling native-latest prerelease (and keep the dated asset)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          bundle="$RUNNER_TEMP/bundle"
-          archive=$(ls "$bundle"/taos-native-*-amd64.tar.zst)
-          dated="$(basename "$archive" .tar.zst)-$(git rev-parse --short HEAD).tar.zst"
-          cp "$archive" "$bundle/$dated"
-          cp "$archive.sha256" "$bundle/$dated.sha256"
-          notes="Auto-built native desktop bundle from ${GITHUB_SHA}. Relocatable /opt/taos runtime (Qt 6.12); the netinst first boot downloads native-latest, verifies the sha256 and unpacks it into /."
-          if gh release view native-latest >/dev/null 2>&1; then
-            gh release upload native-latest "$archive" "$archive.sha256" "$bundle/manifest.tsv" --clobber
-            gh release edit native-latest --notes "$notes"
-          else
-            gh release create native-latest --prerelease \
-              --title "Native desktop bundle (rolling)" --notes "$notes" \
-              "$archive" "$archive.sha256" "$bundle/manifest.tsv"
-          fi
-          # keep the dated asset on a dated prerelease tag so each build stays downloadable
-          dated_tag="native-$(git rev-parse --short HEAD)"
-          if gh release view "$dated_tag" >/dev/null 2>&1; then
-            gh release upload "$dated_tag" "$bundle/$dated" "$bundle/$dated.sha256" --clobber
-          else
-            gh release create "$dated_tag" --prerelease \
-              --title "Native desktop bundle $dated_tag" --notes "$notes" \
-              "$bundle/$dated" "$bundle/$dated.sha256"
-          fi
+        run: sh native/ci/publish-native-bundle.sh "$RUNNER_TEMP/bundle"

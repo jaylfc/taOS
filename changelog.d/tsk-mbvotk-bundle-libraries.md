@@ -5,7 +5,10 @@
   copying nothing; it now stops if the library does not arrive.
 - Survival Studio and its `taos-survival-cli` command now start: the bundle carries the offline library reader they are
   built against (`libzim.so.8` with its ICU libraries), which Debian 13 does not provide, together with its licence texts
-  and source versions in `/opt/taos/apps/licenses`. The bundle download grows by the size of the ICU data.
+  in `/opt/taos/apps/licenses`. The bundle download grows by about 18 MB, mostly the ICU data.
+- Every release of the desktop bundle now also carries the source archives of the GPL library in it (libzim, exact version,
+  with its patches and our build scripts), named with their checksums in `/opt/taos/apps/licenses/SOURCES.txt`. A release
+  with a source archive missing is not published.
 - The AirPods plugin program no longer looks for Qt in the build machine's folders; it uses `/opt/taos/qt/lib`.
 
 ### Changed
