@@ -156,6 +156,12 @@ def resolve_backend_model_dir(backend_id: str, manifest_or_id: object) -> Path:
     return wanted
 
 
+def find_installed(backend_id: str, manifest_or_id: object, filename: str) -> Path | None:
+    """This exact file in any models root (home first), else None."""
+    rel = backend_model_dir(backend_id, manifest_or_id).relative_to(models_root()) / filename
+    return next((root / rel for root in model_roots() if (root / rel).exists()), None)
+
+
 _FILENAME_BAD = re.compile(r"[^A-Za-z0-9._+\-]")
 
 

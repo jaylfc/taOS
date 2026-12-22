@@ -19,7 +19,11 @@ def register(subparsers) -> None:
                     help="Comma-separated kinds: models, model-archive, backups, media")
     ap.set_defaults(func=_adopt)
 
-    hp = verbs.add_parser("set-home", help="Choose where NEW data of a kind lands")
+    hp = verbs.add_parser(
+        "set-home", help="Choose where NEW data of a kind lands",
+        description="Choose where NEW data of a kind lands. models and model-archive take "
+                    "effect at once. backups and media are recorded but not active yet: "
+                    "taOS does not put them there yet.")
     hp.add_argument("kind", help="models, model-archive, backups or media")
     hp.add_argument("area_id", help="An adopted area id")
     hp.set_defaults(func=_set_home)

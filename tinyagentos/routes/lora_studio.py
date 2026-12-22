@@ -28,7 +28,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from tinyagentos.installers.download_installer import download_file
-from tinyagentos.installers.model_paths import existing_subdir
+from tinyagentos.installers.model_paths import existing_subdir, model_roots
 from tinyagentos.lora_civitai_urls import (  # noqa: F401  (re-exported)
     ALLOWED_CIVITAI_HOSTS,
     CivitaiUrlError,
@@ -38,6 +38,7 @@ from tinyagentos.lora_civitai_urls import (  # noqa: F401  (re-exported)
     slug_from_lora_id,
 )
 from tinyagentos.lora_store import LoraStore
+from tinyagentos.storage import connected
 from tinyagentos.task_utils import _create_supervised_task
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,15 @@ def _schedule(request: Request, coro) -> None:
 def loras_root() -> Path:
     """LoRA Studio owns <root>/loras/ (routes/models.py excludes it); stays with the root that has it."""
     return existing_subdir("loras")
+
+
+def _owning_root(path: str | Path) -> Path:
+    """The ``loras`` folder, in any models root, that a stored file belongs to."""
+    resolved = Path(path).resolve()
+    for root in model_roots():
+        if resolved.is_relative_to((root / "loras").resolve()):
+            return root / "loras"
+    return loras_root()
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +216,13 @@ async def run_civitai_ingest(store: LoraStore, lora_id: str, proxy_url: str) -> 
 
     slug = slug_from_lora_id(lora_id)
     lora_dir = loras_root() / slug
+
+    try:
+        # Outside the cleanup below: nothing was written, so nothing to remove.
+        await asyncio.to_thread(connected.require, lora_dir)
+    except connected.DriveNotConnected as exc:
+        await store.update(lora_id, status="failed", error=str(exc))
+        raise CivitaiIngestError(str(exc)) from exc
 
     try:
         await store.update(lora_id, status="downloading", error="")
@@ -379,7 +396,7 @@ async def get_lora_preview(request: Request, lora_id: str, n: int):
         return JSONResponse({"error": "Preview not found"}, status_code=404)
 
     path = Path(previews[n])
-    root = loras_root().resolve()
+    root = _owning_root(path).resolve()
     try:
         resolved = path.resolve()
         resolved.relative_to(root)
@@ -397,11 +414,16 @@ async def delete_lora(request: Request, lora_id: str):
     if not row:
         return JSONResponse({"error": f"LoRA {lora_id!r} not found"}, status_code=404)
 
-    root = loras_root().resolve()
-    lora_dir = loras_root() / slug_from_lora_id(lora_id)
+    file_path = row.get("file_path") or ""
+    owner = _owning_root(file_path) if file_path else loras_root()
+    root = owner.resolve()
+    lora_dir = owner / slug_from_lora_id(lora_id)
+    try:
+        await asyncio.to_thread(connected.require, lora_dir)
+    except connected.DriveNotConnected as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
 
     paths_to_check: list[Path] = [lora_dir]
-    file_path = row.get("file_path") or ""
     if file_path:
         paths_to_check.append(Path(file_path))
 

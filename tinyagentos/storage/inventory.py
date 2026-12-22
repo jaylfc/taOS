@@ -155,9 +155,10 @@ def _area(row: dict, ctx: dict, mounts: dict, system_disks: dict, statvfs: Calla
         fstype = fstype if mounted_fs.startswith("fuse") else mounted_fs
     points = [m["mount_point"] for m in live] or _mount_points(node)
     real = [p for p in points if p.startswith("/")]
-    top = next((m["mount_point"] for m in live if m["root"] == "/"), None)
-    mount_point = top or (real[0] if real else None)
-    read_only = row["ro_dev"] or any(m["read_only"] for m in live[:1])
+    # One record decides both where the area is and whether it is read-only.
+    shown = next((m for m in live if m["root"] == "/"), live[0] if live else None)
+    mount_point = shown["mount_point"] if shown else (real[0] if real else None)
+    read_only = row["ro_dev"] or bool(shown and shown["read_only"])
     uuid, serial = node.get("uuid"), ctx.get("serial")
     stable = bool(uuid or serial)
     area_id = uuid or (f"serial:{serial}:{node['name']}" if serial else f"dev:{node['name']}")

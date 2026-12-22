@@ -9,7 +9,7 @@ import asyncio
 import os
 from pathlib import Path
 
-from tinyagentos.storage import eligibility, homes, inventory
+from tinyagentos.storage import connected, eligibility, homes, inventory
 from tinyagentos.storage.store import AlreadyAdopted, StorageAreaStore
 
 # Environment variables that override a stored home (and so make set-home a no-op).
@@ -20,6 +20,21 @@ KIND_DIRS = {
     "models": "taos/models", "model-archive": "taos/model-archive",
     "backups": "taos/backups", "media": "taos/media",
 }
+
+
+# Kinds whose home is recorded but that no part of taOS reads or writes yet.
+INACTIVE_KINDS = ("backups", "media")
+
+
+def _inactive(content: list[str]) -> list[str]:
+    return [k for k in content if k in INACTIVE_KINDS]
+
+
+def _activity(kind: str) -> dict:
+    if kind not in INACTIVE_KINDS:
+        return {"active": True, "note": None}
+    return {"active": False, "note": f"not active yet: the {kind} home is recorded, but taOS "
+                                     f"does not put {kind} there yet; nothing has moved"}
 
 
 class StorageError(Exception):
@@ -50,7 +65,8 @@ async def list_areas(store: StorageAreaStore) -> list[dict]:
         rec = adopted.get(area["id"])
         out.append({**area, "adopted": rec is not None,
                     "adopted_name": rec["name"] if rec else None,
-                    "content": rec["content"] if rec else []})
+                    "content": rec["content"] if rec else [],
+                    "not_active_yet": _inactive(rec["content"]) if rec else []})
     return out
 
 
@@ -73,8 +89,9 @@ async def adopt(store: StorageAreaStore, area_id: str, name: str, content: list[
     except ValueError as exc:
         raise StorageError(422, str(exc)) from exc
     try:
-        return await store.adopt(area_id=area_id, name=name, mount_point=area["mount_point"],
-                                 fstype=area["fstype"], encrypted=area["encrypted"], content=kinds)
+        rec = await store.adopt(area_id=area_id, name=name, mount_point=area["mount_point"],
+                                fstype=area["fstype"], encrypted=area["encrypted"], content=kinds)
+        return {**rec, "not_active_yet": _inactive(kinds)}
     except AlreadyAdopted as exc:
         raise StorageError(409, f"{area_id} is already adopted") from exc
 
@@ -107,15 +124,33 @@ async def set_home(store: StorageAreaStore, kind: str, area_id: str) -> dict:
         raise StorageError(409, f"{rec['name']} is not mounted at {rec['mount_point']} (or is read-only); "
                                 "refusing to place data on it")
     target = Path(rec["mount_point"]) / KIND_DIRS[kind]
+    # Blocking work (lsblk, mkdir, a durable write) stays off the event loop.
+    entry = await asyncio.to_thread(_place, kind, rec, target)
+    return {"kind": kind, **entry, **_activity(kind)}
+
+
+def _place(kind: str, rec: dict, target: Path) -> dict:
+    drive = {"area_id": rec["id"], "mount_point": rec["mount_point"], "name": rec["name"]}
     try:
+        connected.check(drive, target)
         target.mkdir(parents=True, exist_ok=True)
+    except connected.DriveNotConnected as exc:
+        raise StorageError(409, str(exc)) from exc
     except OSError as exc:
         raise StorageError(409, f"cannot create {target}: {exc}") from exc
     if not os.access(target, os.W_OK):
         raise StorageError(409, f"{target} is not writable by taOS")
-    entry = homes.set_home(kind, target, area_id=area_id, mount_point=rec["mount_point"],
-                           seed_roots=_seed(kind))
-    return {"kind": kind, **entry}
+    return homes.set_home(kind, target, area_id=rec["id"], mount_point=rec["mount_point"],
+                          name=rec["name"], seed_roots=_seed(kind))
+
+
+def _available(home: str) -> bool:
+    """True only when the drive the home was put on is the one mounted there."""
+    try:
+        connected.require(home)
+    except connected.DriveNotConnected:
+        return False
+    return True
 
 
 def describe_content() -> dict:
@@ -125,6 +160,6 @@ def describe_content() -> dict:
         if e is None:
             continue
         env = ENV_OVERRIDES.get(kind)
-        out[kind] = {**e, "available": os.path.ismount(e["mount_point"]),
+        out[kind] = {**e, "available": _available(e["home"]), **_activity(kind),
                      "env_override": env if env and os.environ.get(env) else None}
     return {"kinds": list(eligibility.PHASE1_KINDS), "content": out}

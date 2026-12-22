@@ -1,8 +1,8 @@
 """Stored, hot-reloaded homes for content kinds.
 
 One small JSON file (``<data dir>/storage-homes.json``) records, per content
-kind, where NEW data lands (``home``) and every root that may hold existing
-data (``roots``, home first).  It is re-read whenever the file changes, so a
+kind, where NEW data lands (``home``), every root that may hold existing data
+(``roots``, home first) and which drive each root is on (``drives``).  It is re-read whenever the file changes, so a
 change made through the API is seen by every reader in the same process with
 no restart.  Writes are atomic.  A corrupt file raises ``HomesFileError``
 rather than silently sending data to the default location.
@@ -19,6 +19,7 @@ from tinyagentos.atomic_io import atomic_write_text
 HOMES_FILE_ENV = "TAOS_STORAGE_HOMES_FILE"
 _PROJECT_DIR = Path(__file__).resolve().parents[2]
 _lock = threading.Lock()
+_write_lock = threading.Lock()
 _cache: dict = {"key": None, "data": {"content": {}}}
 
 
@@ -74,16 +75,36 @@ def all_entries() -> dict:
     return dict(_load()["content"])
 
 
+def root_drives() -> list[tuple[str, dict]]:
+    """``(root, {area_id, mount_point, name})`` for every root on an adopted drive."""
+    found = []
+    for e in all_entries().values():
+        drives = dict(e.get("drives") or {})
+        if e.get("home") and e.get("mount_point"):
+            drives.setdefault(e["home"], {
+                "area_id": e.get("area_id"), "mount_point": e["mount_point"],
+                "name": e["mount_point"],
+            })
+        found.extend(drives.items())
+    return found
+
+
 def set_home(kind: str, home: Path, *, area_id: str, mount_point: str,
-             seed_roots: list[Path] | None = None) -> dict:
+             name: str | None = None, seed_roots: list[Path] | None = None) -> dict:
     """Make ``home`` the home for ``kind``; every earlier root stays readable."""
-    data = {"content": all_entries()}
-    prior = [str(r) for r in roots_for(kind)] or [str(r) for r in (seed_roots or [])]
-    roots = [str(home)] + [r for r in prior if r != str(home)]
-    data["content"][kind] = {
-        "home": str(home), "roots": roots, "area_id": area_id, "mount_point": mount_point,
-    }
-    path = homes_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
-    return data["content"][kind]
+    with _write_lock:
+        data = {"content": all_entries()}
+        prior = [str(r) for r in roots_for(kind)] or [str(r) for r in (seed_roots or [])]
+        roots = [str(home)] + [r for r in prior if r != str(home)]
+        drives = dict((entry(kind) or {}).get("drives") or {})
+        drives[str(home)] = {
+            "area_id": area_id, "mount_point": mount_point, "name": name or mount_point,
+        }
+        data["content"][kind] = {
+            "home": str(home), "roots": roots, "area_id": area_id,
+            "mount_point": mount_point, "drives": drives,
+        }
+        path = homes_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+        return data["content"][kind]

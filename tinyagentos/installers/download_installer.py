@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Callable
 import httpx
 
 from tinyagentos.installers.base import AppInstaller
+from tinyagentos.storage import connected
 
 logger = logging.getLogger(__name__)
 
@@ -234,11 +236,15 @@ class DownloadInstaller(AppInstaller):
             return {"success": True, "path": str(dest), "cached": True}
         if self._root_override is None:
             # Installed before the models home moved: reuse it, never fetch twice.
-            from tinyagentos.installers.model_paths import resolve_backend_model_dir
+            from tinyagentos.installers.model_paths import find_installed
 
-            elsewhere = resolve_backend_model_dir(backend_id, app_id) / filename
-            if elsewhere.exists():
+            elsewhere = find_installed(backend_id, app_id, filename)
+            if elsewhere is not None:
                 return {"success": True, "path": str(elsewhere), "cached": True}
+        try:
+            await asyncio.to_thread(connected.require, target_dir)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc)}
         target_dir.mkdir(parents=True, exist_ok=True)
 
         # Optional progress hook from the dispatcher. The Store route
@@ -271,6 +277,11 @@ class DownloadInstaller(AppInstaller):
         family = family_from_manifest(app_id)
         # Walk one level deep under every models root to find every backend.
         roots = [self._root_override] if self._root_override is not None else model_roots()
+        try:
+            # A missing drive may hold copies: do not report them as removed.
+            await asyncio.to_thread(connected.require, *roots)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc), "deleted": deleted}
         backend_dirs = [d for r in roots if r.exists() for d in sorted(r.iterdir())]
         if not backend_dirs:
             return {"success": True, "deleted": deleted}

@@ -2440,7 +2440,9 @@ same posture as `/api/memory`.
   are re-checked against the archive root before the file is served.
 - `DELETE /api/loras/{id}` -- removes the row, the safetensors file, and the
   LoRA directory. Refuses with `400` if a stored path resolves outside the
-  archive root rather than deleting it.
+  archive root rather than deleting it. Answers `409` ("drive <name> is not
+  connected") and keeps the row when the drive holding the files is missing;
+  an ingest onto a missing drive ends `failed` with the same message.
 - `POST /api/loras/{id}/retry` -- re-runs a `failed` ingest. The `failed →
   pending` transition is a single atomic UPDATE, so concurrent retries get one
   `202` and one `409`, never two download jobs in one directory.

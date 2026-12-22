@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlparse
 ALLOWED_CIVITAI_HOSTS = frozenset({"civitai.com", "civitai.red"})
 
 
-
 class CivitaiUrlError(ValueError):
     """A Civitai URL failed the host allowlist or the /models/<id> shape."""
 

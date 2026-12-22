@@ -114,6 +114,8 @@ from tinyagentos.lazy_backend_wiring import (
 from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.llm_proxy import LLMProxy
 from tinyagentos.lora_store import LoraStore
+from tinyagentos.storage import connected
+from tinyagentos.storage.store import StorageAreaStore
 from tinyagentos.mail_store import MailAccountStore
 from tinyagentos.mcp import MCPServerStore, MCPSupervisor
 from tinyagentos.mcp.marketplace import (
@@ -614,6 +616,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     web_sites = WebSiteStore(data_dir / "web_sites.db")
     song_store = SongStore(data_dir / "songs.db")
     lora_store = LoraStore(data_dir / "loras.db")
+    storage_areas = StorageAreaStore(data_dir / "storage_areas.db")
     design_docs = DesignStore(data_dir / "design_docs.db")
     contacts_store = ContactsStore(data_dir / "contacts.db")
     coding_workspaces_store = CodingWorkspaceStore(
@@ -691,7 +694,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.exception("could not end console sessions at startup")
         await _store_registry.init_all([
             agent_registry_store, auth_requests_store, password_reset_store,
-            agent_scope_requests_store, agent_grants_store, x_watch_store,
+            agent_scope_requests_store, agent_grants_store, x_watch_store, storage_areas,
         ])
         app.state.agent_grants = agent_grants_store
         app.state.x_watch_store = x_watch_store
@@ -1156,7 +1159,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # files there still get discovered.
         from tinyagentos.installers.model_paths import models_root
         app.state.models_root = models_root()
-        app.state.models_root.mkdir(parents=True, exist_ok=True)
+        connected.mkdir_if_connected(app.state.models_root)
         app.state.torrent_settings_store = torrent_settings_store
 
         # Ensure the local token file exists before any request can arrive.
@@ -2017,6 +2020,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await web_sites.close()
         await song_store.close()
         await lora_store.close()
+        await storage_areas.close()
         await design_docs.close()
         await contacts_store.close()
         await coding_workspaces_store.close()
@@ -2376,6 +2380,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.web_sites = web_sites
     app.state.song_store = song_store
     app.state.lora_store = lora_store
+    app.state.storage_areas = storage_areas
     app.state.design_docs = design_docs
     app.state.contacts_store = contacts_store
     app.state.peer_outbox = peer_outbox_store

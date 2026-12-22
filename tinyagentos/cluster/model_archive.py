@@ -23,6 +23,9 @@ import os
 import shutil
 from pathlib import Path
 
+from tinyagentos.storage import connected
+from tinyagentos.storage.durable_move import move_tree
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +43,16 @@ def _archive_root() -> Path:
     return homes.home_for("model-archive") or Path.home() / "taos" / "archive" / "models"
 
 
+def _archive_roots() -> list[Path]:
+    """Every folder that may hold archived models, the home first."""
+    home = _archive_root()
+    if os.environ.get("TAOS_ARCHIVE_ROOT"):
+        return [home]
+    from tinyagentos.storage import homes
+
+    return list(dict.fromkeys([home, *homes.roots_for("model-archive")]))
+
+
 def _active_models_root() -> Path:
     """The active models tree — same as all backend installers write into."""
     from tinyagentos.installers.model_paths import models_root
@@ -53,18 +66,18 @@ def list_archived_models(archive_dir: Path | None = None) -> list[dict]:
     Returns a list of dicts with keys: ``model_id``, ``files``,
     ``requirements``, ``archived_at``, ``backend``, ``manifest_path``.
     """
-    root = archive_dir or _archive_root()
-    if not root.is_dir():
-        return []
     models: list[dict] = []
-    for manifest_path in sorted(root.glob("*.json")):
-        try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            logger.warning("model_archive: skipping unreadable manifest %s", manifest_path)
+    for root in [archive_dir] if archive_dir else _archive_roots():
+        if not root.is_dir():
             continue
-        data["manifest_path"] = str(manifest_path)
-        models.append(data)
+        for manifest_path in sorted(root.glob("*.json")):
+            try:
+                data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                logger.warning("model_archive: skipping unreadable manifest %s", manifest_path)
+                continue
+            data["manifest_path"] = str(manifest_path)
+            models.append(data)
     return models
 
 
@@ -174,6 +187,8 @@ def promote_model(model: dict) -> bool:
         model: A manifest dict from :func:`list_archived_models`.
 
     Returns True on success, False if the move fails (model stays archived).
+    Raises :class:`~tinyagentos.storage.connected.DriveNotConnected`, having
+    changed nothing, when a drive it would write to or move from is missing.
     """
     model_id = model.get("model_id", "")
     manifest_path_str = model.get("manifest_path", "")
@@ -226,6 +241,10 @@ def promote_model(model: dict) -> bool:
         )
         return False
 
+    # Before the first change: with a drive missing, both paths still "work"
+    # but land on the system disk.
+    connected.require(manifest_path, target_dir)
+
     try:
         target_dir.parent.mkdir(parents=True, exist_ok=True)
         # If target already exists, don't overwrite — but still remove
@@ -244,7 +263,8 @@ def promote_model(model: dict) -> bool:
                     pass
             return True
 
-        shutil.move(str(model_files_dir), str(target_dir))
+        move_tree(model_files_dir, target_dir,
+                  before_delete=lambda: connected.require(manifest_path, target_dir))
         # Remove the archive manifest after successful move
         manifest_path.unlink(missing_ok=True)
         logger.info("model_archive: promoted %s -> %s", model_id, target_dir)
@@ -269,9 +289,16 @@ async def promote_compatible_models(
     """
     promotable = find_promotable(worker_hardware, worker_name, archive_dir)
     promoted: list[str] = []
+    refused: dict[str, list[str]] = {}
     for model in promotable:
         model_id = model.get("model_id", "?")
-        if promote_model(model):
+        try:
+            moved = promote_model(model)
+        except connected.DriveNotConnected as exc:
+            logger.warning("model_archive: %s stays archived: %s", model_id, exc)
+            refused.setdefault(str(exc), []).append(model_id)
+            continue
+        if moved:
             promoted.append(model_id)
             if notifications:
                 try:
@@ -287,6 +314,17 @@ async def promote_compatible_models(
                         "model_archive: notification emit failed for promoted model '%s'",
                         model_id,
                     )
+    if notifications:
+        for reason, model_ids in refused.items():
+            try:
+                await notifications.emit_event(
+                    "model.promoted",
+                    "Archived models were not promoted",
+                    f"{reason}. Still archived: {', '.join(model_ids)}.",
+                    level="warning",
+                )
+            except Exception:
+                logger.exception("model_archive: notification emit failed for a refused promotion")
     if promoted:
         logger.info(
             "model_archive: worker '%s' promoted %d model(s): %s",

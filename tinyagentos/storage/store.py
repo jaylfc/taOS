@@ -43,8 +43,13 @@ class StorageAreaStore(BaseStore):
                 (area_id, name, mount_point, fstype, int(encrypted), json.dumps(content), time.time()),
             )
             await self._db.commit()
-        except sqlite3.IntegrityError as exc:
-            raise AlreadyAdopted(area_id) from exc
+        except BaseException as exc:
+            # A failed insert leaves a write transaction open, which would hold
+            # the database lock.
+            await self._db.rollback()
+            if isinstance(exc, sqlite3.IntegrityError):
+                raise AlreadyAdopted(area_id) from exc
+            raise
         return await self.get(area_id)
 
     async def get(self, area_id: str) -> dict | None:

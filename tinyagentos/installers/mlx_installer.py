@@ -102,6 +102,7 @@ from tinyagentos.installers.model_paths import (
     models_root,
 )
 from tinyagentos.installers.port_allocator import allocate_host_port
+from tinyagentos.storage import connected
 
 logger = logging.getLogger(__name__)
 
@@ -711,6 +712,11 @@ class MLXInstaller(AppInstaller):
                 "error": f"refusing to install {app_id!r}: target {target} is outside the mlx root",
             }
 
+        try:
+            await asyncio.to_thread(connected.require, target)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc)}
+
         ok, err = await self._ensure_mlx_lm()
         if not ok:
             return {"success": False, "error": err}
@@ -809,6 +815,10 @@ class MLXInstaller(AppInstaller):
         on several backends keeps its copies for the others. The shared runtime
         venv is deliberately left alone.
         """
+        try:
+            await asyncio.to_thread(connected.require, self._root() / BACKEND_ID)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc)}
         backend_root = (self._root() / BACKEND_ID).resolve()
         target = (
             self._contained(self._target_dir(app_id))

@@ -1396,6 +1396,9 @@ async def promote_archived_models(request: Request):
         find_promotable,
         promote_model,
     )
+    from tinyagentos.storage.connected import DriveNotConnected
+
+    refused: dict[str, str] = {}
 
     promoted_by_worker: dict[str, list[str]] = {}
     total = 0
@@ -1407,7 +1410,12 @@ async def promote_archived_models(request: Request):
         )
         for model in promotable:
             model_id = model.get("model_id", "?")
-            if promote_model(model):
+            try:
+                moved = promote_model(model)
+            except DriveNotConnected as exc:
+                refused[model_id] = str(exc)
+                continue
+            if moved:
                 promoted_by_worker.setdefault(w.name, []).append(model_id)
                 total += 1
                 if notifications:
@@ -1428,6 +1436,7 @@ async def promote_archived_models(request: Request):
     return {
         "promoted": total,
         "by_worker": promoted_by_worker,
+        "refused": refused,
         "workers_scanned": len(online),
     }
 
