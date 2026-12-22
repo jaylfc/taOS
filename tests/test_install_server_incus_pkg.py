@@ -1,6 +1,8 @@
 import os, re, shutil, subprocess
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-server.sh"
 
 
@@ -15,7 +17,7 @@ def _extract(text, name):
         i += 1
 
 
-def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, rc_service_rc=0):
+def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, rc_service_rc=0, incus_pools=None):
     b = tmp_path / "bin"
     b.mkdir()
     log = tmp_path / "calls.log"
@@ -42,8 +44,14 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
     elif pm == "apt-get":
         stub("apt-get", f'case "$*" in *install*) {make_incus} ;; esac')
         stub("apt-cache", "echo \"incus-base | 6.0 | http://deb\"")
+    started = tmp_path / "started"
+    if incus_pools is not None:  # installed earlier
+        running, pools = incus_pools
+        if running:
+            started.touch()
+        stub("incus", f'case "$1 $2" in "storage list") [ -e {started} ] || exit 1; printf "%s" "{pools}" ;; esac')
     if init == "systemd":
-        stub("systemctl", f'case "$1" in cat) exit {0 if unit else 1} ;; enable) exit {systemctl_enable_rc} ;; esac')
+        stub("systemctl", f'case "$1" in cat) exit {0 if unit else 1} ;; enable) : > {started}; exit {systemctl_enable_rc} ;; esac')
     elif init == "openrc":
         stub("rc-update", "")
         stub("rc-service", f"exit {rc_service_rc}")
@@ -147,4 +155,22 @@ def test_openrc_rc_service_fails_no_incus_init(tmp_path):
     assert "rc-update add" in log, log
     assert "rc-service" in log, log
     assert "incus admin init --auto" not in log, log
+    assert r.stdout.strip().endswith("RC=0")
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_a_rerun_finishes_an_incus_setup_that_was_cut_off(tmp_path, running):
+    """The first run can stop between the package and its setup, and beta.63
+    never started Incus on Fedora. A rerun must not take that as finished."""
+    r, log = _run(tmp_path, "dnf", "systemd", incus_pools=(running, ""))
+    assert "dnf install" not in log, log
+    assert ("systemctl enable --now incus.service" in log) is (not running), log
+    assert "incus admin init --auto" in log, log
+    assert r.stdout.strip().endswith("RC=0")
+
+
+def test_a_rerun_leaves_a_configured_incus_alone(tmp_path):
+    r, log = _run(tmp_path, "dnf", "systemd", incus_pools=(True, "mypool,dir,,,CREATED"))
+    assert "admin init" not in log, log
+    assert "systemctl enable" not in log, log
     assert r.stdout.strip().endswith("RC=0")

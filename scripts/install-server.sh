@@ -1141,6 +1141,19 @@ ensure_container_runtime() {
     # Check if any supported runtime is already present
     if command -v incus >/dev/null 2>&1; then
         log "container runtime: incus $(incus --version 2>/dev/null | head -1) — ok"
+        # Installed is not set up: an earlier run may have stopped right after
+        # the package. Finish that, but only while no storage pool exists, so
+        # an Incus somebody configured stays as it is.
+        if ! sudo incus storage list -f csv >/dev/null 2>&1; then
+            log "container runtime: incus is not running - starting it"
+            _start_incusd || return 0
+        fi
+        if [[ -z "$(sudo incus storage list -f csv 2>/dev/null)" ]]; then
+            log "container runtime: incus has no storage yet - initialising it"
+            _incus_storage_init "$COW_FS_TYPE"
+            sudo incus admin init --auto >/dev/null 2>&1 \
+                || warn "incus admin init --auto failed - you may need to configure storage manually"
+        fi
         # incus pre-existed, so _incus_storage_init below never runs and
         # COW_EFFECTIVE_MODE would stay "n/a" (which reads as "no incus").
         # Reflect the existing default pool's driver in the summary instead.
