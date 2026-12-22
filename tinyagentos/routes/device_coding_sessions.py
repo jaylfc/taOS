@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from tinyagentos.coding_live.limits import list_limited
 from tinyagentos.device_auth import device_scope
 from tinyagentos.device_scopes import SESSIONS_READ, effective_scopes
 from tinyagentos.routes.coding_collectors import signed_in_person
@@ -22,6 +23,8 @@ async def device_coding_sessions(
     request: Request, device: dict = Depends(device_scope(SESSIONS_READ))
 ):
     owner_id = device["user_id"]
+    if (limited := list_limited(request, owner_id)) is not None:
+        return limited
     # Taken before the read, so a resume from it repeats rather than misses.
     cursor = _get_owner_buffer(owner_id)["next_id"] - 1
     sessions = await request.app.state.coding_live_store.list_sessions(owner_id)

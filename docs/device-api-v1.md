@@ -143,7 +143,7 @@ from its own handshake.
 platform's default: the signed-in owner switches it on per device. Without it
 the list answers `403` `{"detail": {"error": "device_scope_missing", "scope":
 "sessions:read"}}`. Request and response shapes are in
-`docs/routes.d/17-coding-sessions-live.md`.
+[coding-sessions-live.md](coding-sessions-live.md).
 
 ## Errors
 

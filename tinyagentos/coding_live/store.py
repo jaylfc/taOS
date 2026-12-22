@@ -6,6 +6,7 @@ controller's clock. Only the hash of a collector credential is kept.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import time
@@ -18,7 +19,8 @@ from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
 CREDENTIAL_PREFIX = "taoscol_"
 ONLINE_S = 60
 FORGET_S = 24 * 3600
-MAX_COLLECTORS_PER_USER = 100
+MAX_COLLECTORS_PER_USER = 20
+MAX_SESSIONS_PER_USER = 500
 
 _clock = time.time  # the controller's clock; replaced in tests
 
@@ -80,12 +82,20 @@ def _iso(stamp: float | None) -> str | None:
 
 
 def _online(last_sync_at: float | None, refused: int, now: float) -> bool:
-    return not refused and last_sync_at is not None and now - last_sync_at <= ONLINE_S
+    # A clock that has gone back gives a negative age: not online.
+    return not refused and last_sync_at is not None and 0 <= now - last_sync_at <= ONLINE_S
 
 
 class CodingLiveStore(BaseStore):
     SCHEMA = _SCHEMA
     AUTOCOMMIT = True  # every write goes through _immediate_write
+
+    async def _write(self, work, *, what: str):
+        """A write that runs to its end. A caller cancelled while SQLite makes
+        BEGIN wait would otherwise leave the transaction open for good."""
+        task = asyncio.ensure_future(self._immediate_write(work, what=what))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        return await asyncio.shield(task)
 
     async def _all(self, sql: str, params: tuple = ()) -> list:
         async with await self._db.execute(sql, params) as cur:
@@ -125,7 +135,7 @@ class CodingLiveStore(BaseStore):
             return {"collector_id": collector_id, "machine": machine,
                     "status": "waiting_approval", "credential": credential}
 
-        return await self._immediate_write(work, what="create collector")
+        return await self._write(work, what="create collector")
 
     async def list_collectors(self, user_id: str) -> list[dict]:
         now = _clock()
@@ -151,7 +161,7 @@ class CodingLiveStore(BaseStore):
                 (_clock(), collector_id, user_id))
             return cur.rowcount > 0
 
-        return await self._immediate_write(work, what="approve collector")
+        return await self._write(work, what="approve collector")
 
     async def revoke(self, user_id: str, collector_id: str) -> bool:
         async def work():
@@ -165,12 +175,22 @@ class CodingLiveStore(BaseStore):
                 "DELETE FROM coding_live_sessions WHERE collector_id = ?", (collector_id,))
             return True
 
-        return await self._immediate_write(work, what="revoke collector")
+        return await self._write(work, what="revoke collector")
 
     async def by_credential(self, credential: str) -> dict | None:
         async with self._tx_lock:
             return await self._collector(
                 "token_hash = ? AND revoked_at IS NULL", (_hash(credential),))
+
+    async def remove_user(self, user_id: str) -> None:
+        """A person who is removed keeps no rows and no working credential."""
+        async def work():
+            await self._db.execute("DELETE FROM coding_live_sessions WHERE user_id = ?", (user_id,))
+            await self._db.execute(
+                "UPDATE coding_live_collectors SET revoked_at = ? "
+                "WHERE user_id = ? AND revoked_at IS NULL", (_clock(), user_id))
+
+        await self._write(work, what="remove user")
 
     # -- sync -------------------------------------------------------------
 
@@ -181,7 +201,7 @@ class CodingLiveStore(BaseStore):
                 "UPDATE coding_live_collectors SET refused = 1 WHERE collector_id = ?",
                 (collector_id,))
 
-        await self._immediate_write(work, what="mark collector refused")
+        await self._write(work, what="mark collector refused")
 
     async def _forget_expired(self, now: float) -> None:
         await self._db.execute(
@@ -215,6 +235,11 @@ class CodingLiveStore(BaseStore):
                 keys.add(row.key)
             if len(keys) > MAX_SESSIONS:
                 raise SyncRefused(413, "too_many_sessions", limit=MAX_SESSIONS)
+            others = await self._all(
+                "SELECT COUNT(*) FROM coding_live_sessions "
+                "WHERE user_id = ? AND collector_id != ?", (who["user_id"], collector_id))
+            if others[0][0] + len(keys) > MAX_SESSIONS_PER_USER:
+                raise SyncRefused(413, "too_many_sessions", limit=MAX_SESSIONS_PER_USER)
             for key in set(held) - keys:
                 await self._db.execute(
                     "DELETE FROM coding_live_sessions WHERE collector_id = ? "
@@ -226,7 +251,7 @@ class CodingLiveStore(BaseStore):
                 "WHERE collector_id = ?", (now, collector_id))
             return len(keys)
 
-        return await self._immediate_write(work, what="collector sync")
+        return await self._write(work, what="collector sync")
 
     async def _upsert(self, who: dict, row: Row, before: tuple | None, now: float) -> None:
         since = row.state_since
@@ -254,18 +279,13 @@ class CodingLiveStore(BaseStore):
     async def list_sessions(self, user_id: str) -> list[dict]:
         """This person's rows, as a device sees them."""
         now = _clock()
-        expired = await self._read(
-            "SELECT 1 FROM coding_live_sessions s JOIN coding_live_collectors c "
-            "USING (collector_id) WHERE c.last_sync_at < ? LIMIT 1", (now - FORGET_S,))
-        if expired:
-            await self._immediate_write(
-                lambda: self._forget_expired(now), what="forget offline sessions")
         rows = await self._read(
             "SELECT s.id, s.machine, s.tool, s.project, s.state, s.state_since, "
             "c.last_sync_at, c.refused FROM coding_live_sessions s "
             "JOIN coding_live_collectors c USING (collector_id) "
             "WHERE s.user_id = ? AND c.user_id = ? AND c.revoked_at IS NULL "
-            "ORDER BY s.machine, s.rowid", (user_id, user_id))
+            "AND c.last_sync_at >= ? "  # expired rows are deleted by a sync, not here
+            "ORDER BY s.machine, s.rowid", (user_id, user_id, now - FORGET_S))
         return [
             {
                 "id": sid, "machine": machine, "tool": tool, "project": project,

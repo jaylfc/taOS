@@ -197,6 +197,9 @@ async def test_offline_grey_back_without_doubles_then_removed(live, clock):
     assert await _rows(live) == before
     clock.t += 24 * 3600 + 1
     assert await _rows(live) == []
+    # Reading only hides them; a sync, here another machine's, deletes them.
+    other = (await live.collector(live.admin, "second"))["credential"]
+    assert (await live.sync(other, full())).status_code == 200
     db = sqlite3.connect(live.app.state.coding_live_store.db_path)
     try:
         assert db.execute("SELECT COUNT(*) FROM coding_live_sessions").fetchone()[0] == 0

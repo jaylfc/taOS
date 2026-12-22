@@ -17,3 +17,6 @@
   records are untouched. Nothing to do; an older release ignores the tables.
 - Known limits: no settings screen yet (API only), no collector ships with taOS
   yet, and a row's `agent_id` is always empty.
+- Limits per person: 500 sessions across machines, 20 collector credentials,
+  600 syncs and 120 list reads a minute. Removing a person removes their rows
+  and revokes their collector credentials.

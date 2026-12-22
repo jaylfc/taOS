@@ -14,8 +14,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from tinyagentos.coding_live import wire
+from tinyagentos.coding_live.limits import sync_limited
 from tinyagentos.coding_live.store import CREDENTIAL_PREFIX, SyncRefused
 from tinyagentos.device_auth import extract_bearer
+from tinyagentos.device_scopes import device_tls_port
 
 router = APIRouter()
 
@@ -33,6 +35,14 @@ def signed_in_person(request: Request) -> str:
     if via != "session":
         raise HTTPException(status_code=403, detail="a signed-in person is required")
     return user_id
+
+
+def _pin(request: Request) -> dict:
+    """The controller's certificate fingerprint, as device pairing hands it out."""
+    fingerprint = getattr(request.app.state, "device_tls_fingerprint", None)
+    if not fingerprint:
+        return {}
+    return {"server_cert_fingerprint": fingerprint, "tls_port": device_tls_port()}
 
 
 class CollectorIn(BaseModel):
@@ -60,7 +70,7 @@ async def create_credential(
     if made is None:
         return JSONResponse(
             {"error": "machine already has a credential, or too many machines"}, status_code=409)
-    return made  # the only time the credential is readable
+    return {**made, **_pin(request)}  # the only time the credential is readable
 
 
 @router.get(_CREDENTIALS)
@@ -74,7 +84,7 @@ async def approve_credential(
 ):
     if not await request.app.state.coding_live_store.approve(user_id, collector_id):
         return _not_found()
-    return {"approved": True}
+    return {"approved": True, **_pin(request)}
 
 
 @router.delete(_CREDENTIALS + "/{collector_id}")
@@ -108,6 +118,8 @@ async def collector_sync(request: Request):
         return JSONResponse({"error": "invalid_collector_credential"}, status_code=401)
     if who["approved_at"] is None:
         return JSONResponse({"error": "waiting_for_approval"}, status_code=403)
+    if (limited := sync_limited(request, who["user_id"])) is not None:
+        return limited
     try:
         body = await _capped_body(request)
         if body is None:

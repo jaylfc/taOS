@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 
 from tinyagentos.device_auth import extract_bearer
 from tinyagentos.device_scopes import AGENTS_READ, SESSIONS_READ, effective_scopes
+
+logger = logging.getLogger(__name__)
 
 
 def _frame(event: str, data: dict) -> bytes:
@@ -73,7 +76,13 @@ async def with_session_events(request, owner_id: str, inner, *, poll: float, ste
                 yield chunk
             if time.monotonic() >= due:
                 due = time.monotonic() + poll
-                for frame in await feed.frames():
+                try:
+                    frames = await feed.frames()
+                except Exception:
+                    # The agent events on this stream do not depend on this list.
+                    logger.warning("coding sessions could not be read for the stream", exc_info=True)
+                    frames = []
+                for frame in frames:
                     yield frame
     finally:
         if pending is not None:

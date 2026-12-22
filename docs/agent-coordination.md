@@ -1568,7 +1568,7 @@ checks its own `taoscol_` bearer, which works on no other route. Owner and
 machine come from the credential. The credential routes under
 `/api/coding-sessions/collector/credentials` need a session cookie: the host
 token, agent tokens and device tokens are refused. Agents have no access to the
-list. Full reference: `docs/routes.d/17-coding-sessions-live.md`.
+list. Full reference: [coding-sessions-live.md](coding-sessions-live.md).
 
 ## Platform search (`GET /api/search`)
 

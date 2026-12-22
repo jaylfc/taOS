@@ -1,5 +1,4 @@
-<!-- Coding sessions live list: collector credentials, sync, device list, events -->
-## Coding sessions: live list
+# Coding sessions: live list
 
 The CLI coding sessions running on a person's own machines, read only. A
 collector on each machine reports them; a paired device lists them. No session
@@ -17,13 +16,16 @@ token, agent tokens, device tokens and collector credentials are refused.
   returns `201` `{"collector_id", "machine", "status": "waiting_approval",
   "credential": "taoscol_..."}`. The credential is shown this once; taOS keeps
   its hash. One live credential per person and machine name (`409`), at most
-  100 per person. A machine name is letters, digits, space, `.`, `_`, `-`, up
+  20 per person. A machine name is letters, digits, space, `.`, `_`, `-`, up
   to 64 characters.
 - `POST /api/coding-sessions/collector/credentials/{collector_id}/approve`
   approves the machine. Until then its syncs are refused.
 - `GET /api/coding-sessions/collector/credentials` returns `{"collectors":
   [{"collector_id", "machine", "status", "created_at", "last_seen_at"}]}` with
   `status` `waiting_approval`, `online` or `offline`.
+  The create and approve answers also carry `server_cert_fingerprint` (the
+  controller's certificate, SHA-256 colon-hex, as in device pairing) and
+  `tls_port` (the TLS listener). Both are left out when there is no certificate.
 - `DELETE /api/coding-sessions/collector/credentials/{collector_id}` revokes it
   and removes its rows at once.
 
@@ -82,8 +84,9 @@ Rules for a collector:
 |---|---|---|
 | 401 | `invalid_collector_credential` | Unknown or revoked. |
 | 403 | `waiting_for_approval` | The owner has not approved this machine. |
+| 429 | `rate_limited` | Over 600 syncs a minute for one person; `Retry-After` says when. |
 | 409 | `full_list_required` | First sync, or more than 60 s of silence, or the last message was refused. |
-| 413 | `payload_too_large` / `too_many_sessions` | Over 256 KB or 200 sessions. |
+| 413 | `payload_too_large` / `too_many_sessions` | Over 256 KB, 200 sessions, or 500 for one person across machines. |
 | 422 | `invalid_message` (with `field`) | Not the shape above. |
 
 After `413` or `422` the rows already held stay as they were, shown offline,
@@ -120,6 +123,10 @@ Device bearer with `sessions:read`; embedded devices on the TLS listener only.
   clock) or had a message refused. A row leaves when the app is gone, the
   credential is revoked, or after 24 h offline.
 - `cursor` can be sent as `Last-Event-ID` to the event stream.
+
+One person may read the list 120 times a minute across devices (`429` with
+`Retry-After`). Removing a person removes their rows and revokes their
+credentials.
 
 `403` `{"detail": {"error": "device_scope_missing", "scope": "sessions:read"}}`
 without the right.
