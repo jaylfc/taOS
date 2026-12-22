@@ -18,7 +18,7 @@ from tinyagentos.catalog.resolver import (
     resolve,
 )
 from tinyagentos.installers.base import get_installer
-from tinyagentos.installers.packaged import installer_kwargs, installer_kwargs_for_uninstall, register_store_plugin_with_rollback
+from tinyagentos.installers.packaged import installer_kwargs, installer_kwargs_for_uninstall, register_store_plugin_with_rollback, require_model_drives
 from tinyagentos.routes.store_install import forget_install_location, get_device_capability
 from tinyagentos.store_popularity import (
     parse_repo,
@@ -537,7 +537,7 @@ async def resolve_models_batch(request: Request):
     return {"results": results}
 
 
-@router.post("/api/store/uninstall", dependencies=[Depends(require_admin)])
+@router.post("/api/store/uninstall", dependencies=[Depends(require_admin), Depends(require_model_drives)])
 async def uninstall_app(request: Request, body: UninstallRequest):
     """Uninstall an installed app.
 

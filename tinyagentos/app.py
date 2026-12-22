@@ -114,8 +114,6 @@ from tinyagentos.lazy_backend_wiring import (
 from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.llm_proxy import LLMProxy
 from tinyagentos.lora_store import LoraStore
-from tinyagentos.storage import connected
-from tinyagentos.storage.store import StorageAreaStore
 from tinyagentos.mail_store import MailAccountStore
 from tinyagentos.mcp import MCPServerStore, MCPSupervisor
 from tinyagentos.mcp.marketplace import (
@@ -136,6 +134,8 @@ from tinyagentos.scheduler.gpu_arbiter import GpuArbiter
 from tinyagentos.secrets import SecretsStore
 from tinyagentos.shared_folders import SharedFolderManager
 from tinyagentos.skills import SkillStore
+from tinyagentos.storage import connected
+from tinyagentos.storage.store import StorageAreaStore
 from tinyagentos.store_submissions import StoreSubmissionStore
 from tinyagentos.streaming import StreamingSessionStore
 from tinyagentos.torrent_settings import TorrentSettingsStore

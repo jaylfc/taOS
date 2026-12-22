@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import shutil
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse

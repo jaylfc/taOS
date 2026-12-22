@@ -28,6 +28,10 @@ from tinyagentos.storage.durable_move import move_tree
 
 logger = logging.getLogger(__name__)
 
+# Refusals already notified: a worker re-registers often, one notice is enough
+# until a scan finds nothing to refuse again.
+_notified_refusals: set[str] = set()
+
 
 def _archive_root() -> Path:
     """Root directory for archived models.
@@ -279,24 +283,28 @@ async def promote_compatible_models(
     worker_name: str,
     archive_dir: Path | None = None,
     notifications=None,
+    refused: dict[str, str] | None = None,
 ) -> list[str]:
     """Scan archive, promote every model compatible with this worker.
 
     Called by :meth:`ClusterManager.register_worker` when a new worker joins.
     Sends a notification for each promoted model.
 
-    Returns the list of promoted model IDs.
+    Returns the list of promoted model IDs. ``refused``, when given, is filled
+    with ``{model_id: reason}`` for models a missing drive kept archived.
     """
     promotable = find_promotable(worker_hardware, worker_name, archive_dir)
     promoted: list[str] = []
-    refused: dict[str, list[str]] = {}
+    blocked: dict[str, list[str]] = {}
     for model in promotable:
         model_id = model.get("model_id", "?")
         try:
             moved = promote_model(model)
         except connected.DriveNotConnected as exc:
             logger.warning("model_archive: %s stays archived: %s", model_id, exc)
-            refused.setdefault(str(exc), []).append(model_id)
+            blocked.setdefault(str(exc), []).append(model_id)
+            if refused is not None:
+                refused[model_id] = str(exc)
             continue
         if moved:
             promoted.append(model_id)
@@ -314,15 +322,20 @@ async def promote_compatible_models(
                         "model_archive: notification emit failed for promoted model '%s'",
                         model_id,
                     )
+    if not blocked:
+        _notified_refusals.clear()
     if notifications:
-        for reason, model_ids in refused.items():
+        for reason, model_ids in blocked.items():
+            if reason in _notified_refusals:
+                continue
             try:
                 await notifications.emit_event(
-                    "model.promoted",
+                    "model.promotion_refused",
                     "Archived models were not promoted",
                     f"{reason}. Still archived: {', '.join(model_ids)}.",
                     level="warning",
                 )
+                _notified_refusals.add(reason)
             except Exception:
                 logger.exception("model_archive: notification emit failed for a refused promotion")
     if promoted:

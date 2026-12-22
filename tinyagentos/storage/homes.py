@@ -96,7 +96,15 @@ def set_home(kind: str, home: Path, *, area_id: str, mount_point: str,
         data = {"content": all_entries()}
         prior = [str(r) for r in roots_for(kind)] or [str(r) for r in (seed_roots or [])]
         roots = [str(home)] + [r for r in prior if r != str(home)]
-        drives = dict((entry(kind) or {}).get("drives") or {})
+        old = entry(kind) or {}
+        drives = dict(old.get("drives") or {})
+        if old.get("home") and old.get("mount_point"):
+            # A file written without ``drives`` only knows the current home's
+            # drive; keep it, or that folder stops being checked.
+            drives.setdefault(old["home"], {
+                "area_id": old.get("area_id"), "mount_point": old["mount_point"],
+                "name": old["mount_point"],
+            })
         drives[str(home)] = {
             "area_id": area_id, "mount_point": mount_point, "name": name or mount_point,
         }

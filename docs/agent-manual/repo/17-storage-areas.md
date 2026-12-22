@@ -17,7 +17,7 @@ An admin (or the host local token) can see drives and choose where NEW data goes
 
 ## A drive that is not connected
 
-taOS checks the drive before every write or move. If it is missing, or a different drive is mounted at its path, the action is refused with `drive <name> is not connected` and nothing is changed: model and LoRA downloads, installs, uninstalls, LoRA delete, and promotion of archived models (the refusal is in the notification and in the `refused` field of `POST /api/cluster/promote-archived`; the model stays archived). Reads keep working, including models on other drives. Fix: connect and mount the drive, then retry.
+taOS checks the drive before every write or move. If it is missing, or a different drive is mounted at its path, the action is refused with `drive <name> is not connected` and nothing is changed: model and LoRA downloads, installs, uninstalls, LoRA delete, and promotion of archived models (the refusal is in a `model.promotion_refused` notification and in the `refused` field of `POST /api/cluster/promote-archived`; the model stays archived). `POST /api/store/uninstall` of a model answers 409 and leaves it installed. Reads keep working, including models on other drives. Fix: connect and mount the drive, then retry.
 
 Uninstalling a model is refused while ANY drive that ever was a models home is missing, because copies may be on it. There is no command yet to forget a drive that is gone for good.
 

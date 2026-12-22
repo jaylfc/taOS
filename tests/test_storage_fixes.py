@@ -167,3 +167,36 @@ def test_failed_cross_drive_move_keeps_the_archive_and_leaves_no_half_model(mach
     assert asyncio.run(model_archive.promote_compatible_models({}, "box")) == []
     assert files_under(archive) == ["qwen3.5-4b.json", "qwen3.5-4b/m.gguf"]
     assert files_under(home) == []
+
+
+def test_moving_the_home_keeps_an_older_homes_file_checked(machine):
+    """A file without ``drives`` (the first shape) still guards its old home."""
+    from tinyagentos.storage import connected, homes
+
+    first = machine.mount_a / "taos" / "models"
+    path = homes.homes_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"content": {"models": {
+        "home": str(first), "roots": [str(first)], "area_id": A_ID,
+        "mount_point": str(machine.mount_a)}}}))
+    machine.set_home("models", B_ID, machine.mount_b)
+    machine.unplug(A_ID)
+    with pytest.raises(connected.DriveNotConnected):
+        connected.require(first)
+
+
+def test_a_missing_drive_is_notified_once_until_it_returns(machine, monkeypatch):
+    archive = machine.tmp / "archive"
+    write_archive(archive)
+    monkeypatch.setenv("TAOS_ARCHIVE_ROOT", str(archive))
+    machine.set_home("models", A_ID, machine.mount_a)
+    machine.unplug(A_ID)
+    events = []
+
+    class Notes:
+        async def emit_event(self, *args, **kwargs):
+            events.append(args[0])
+
+    for _ in range(3):
+        asyncio.run(model_archive.promote_compatible_models({}, "box", notifications=Notes()))
+    assert events == ["model.promotion_refused"]
