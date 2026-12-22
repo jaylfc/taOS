@@ -31,6 +31,7 @@ from tinyagentos.device_scopes import (
     FILES_UPLOAD,
     LIBRARY_INGEST,
     PUSH_REGISTER,
+    TASKS_READ,
     VOICE_STT,
     VOICE_TTS,
     effective_scopes,
@@ -435,6 +436,8 @@ _DEVICE_BEARER_PATHS = (
     # P0 S3: device events SSE (agents read). Device-bearer only; the route names
     # its own scope via device_scope(), this entry is what lets the Bearer past.
     ("GET", re.compile(r"^/api/device/v1/events$"), AGENTS_READ),
+    # Read-only task list. Off until the owner grants tasks:read.
+    ("GET", re.compile(r"^/api/device/v1/tasks$"), TASKS_READ),
     # S2b/S3: device avatar (agents read). Device-bearer only; the route names
     # its own scope via device_scope(), this entry lets the Bearer past.
     ("GET", re.compile(r"^/api/device/v1/agents/[^/]+/avatar$"), AGENTS_READ),
