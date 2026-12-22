@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS gpu_queue_config (key TEXT PRIMARY KEY, value TEXT NO
 """
 _JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "app", "error",
              "result_path", "created_at", "updated_at", "band", "priority", "device", "model", "started_at",
-             "finished_at", "device", "model")
+             "finished_at")
 _UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at"}
 TERMINAL = ("done", "failed", "cancelled")
 
@@ -49,8 +49,7 @@ class QueueStore(BaseStore):
         await self._db.commit()
 
     async def create_job(self, *, prompt, size, chat_ref, agent, user_id, engine, app: str | None = None,
-                         band: int | None = None
-                         ) -> str:
+                         band: int | None = None) -> str:
         job_id, now = uuid.uuid4().hex[:12], time.time()
         await self._db.execute(
             "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,app,created_at,"
