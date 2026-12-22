@@ -7,7 +7,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | Directory | What it is |
 |---|---|
 | `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
-| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script) and the `swaymsg` stand-in for old callers. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
+| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below) and the `swaymsg` stand-in for old callers. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
@@ -40,6 +40,37 @@ The session looks every 20 s and ends itself when the panel could stay lit unatt
 KWin is then killed if it does not quit by itself, also when a stop was asked for: the login moves the session out of the
 unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute. The
 watcher only ever ends its own KWin: once that is gone it leaves and stops nothing, because a newer session may be running.
+
+## Window rule: a new window fits the usable area (`bridge/window-fit.js`)
+
+A new window never opens behind the dock or under the bar. If it is larger than the usable area of its screen, or
+partly outside it, it is shrunk to fit and moved inside. A window that already fits is not touched. KWin only tells a
+window how much room there is (`xdg_toplevel.configure_bounds`); Chromium and Electron do not read that, which is why
+the desktop enforces it, for every app, with nothing set per app.
+
+- **Area:** KWin's own area for a maximised window on that window's screen (`clientArea(MaximizeArea, window)`), so
+  the reserved space of the dock and bar, several monitors and scaling are KWin's business. A dock set to hide
+  itself reserves nothing, and new windows may then use the full height.
+- **When:** from the moment a window appears until it has settled, followed through the window's own signals (no
+  timer, no polling). It has settled when you start to move or resize it, when it goes full screen, maximised or tiled,
+  when the rule's own change has taken effect, when its geometry next changes and fits, or when you switch away from
+  it. After that it is yours: put it anywhere. So a window that already fits and has done none of these, and then grows
+  past the area by itself, is fitted once.
+- **Never touched:** full screen, maximised and tiled windows, dialogs no larger than the area, popups and menus,
+  panels, the dock, the desktop, notifications, the lock screen, the on-screen keyboard, X11 override-redirect windows
+  and a window being dragged. Windows already open when the script loads are left as they are.
+- **Minimum size:** an app's minimum size is respected; if it cannot fit, it starts at the top left of the area so its
+  title bar can be reached. An app that ignores the size it is given is asked once, and its title bar is kept in reach.
+- **Phone:** not loaded by the phone session (`TAOS_KWIN_PROFILE=mobile`), where every window is maximised.
+- **Restarting the bridge** (after a crash, or `restart-desktop-pieces.sh`) unloads both of its scripts, loads the
+  window list first and then the rule, starts them with `org.kde.kwin.Scripting.start`, and waits for `bridge.js` to
+  report; if it does not, it loads again and logs an error. `/Scripting/Script<n>` is never used: KWin numbers a
+  script by how many are loaded, so that path can belong to another script. A rule that is missing or broken does not
+  stop the window list or the taOS keys.
+- **Install or remove on a running desktop** (no sign-out), from a checkout, in the desktop user's own session:
+  `sudo native/kwin/install-window-fit.sh`, and `sudo native/kwin/install-window-fit.sh back` to undo. It changes
+  `bin/taos-kwin-bridge` and `share/kwin-scripts/window-fit.js` (keeping the old bridge beside it) and has the
+  session's supervisor restart the bridge. Windows already open are not changed.
 
 ## Display sleep, lock and sleep (`power/`)
 
@@ -123,7 +154,11 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     tests/test_distro_kwin_bridge_home.py   (python3 -m pytest) the home button: which windows it puts away
     native/kwin/tests/test_session_close.sh verifies taos-kwin-session asks open windows to close before tearing down the session
 
-Not here yet (spec tasks T1 and T5): the headless KWin harness and the session smoke test that needs it.
+    node native/kwin/tests/test_window_fit.js   the window rule against a stub of KWin's script API
+    native/kwin/tests/window-fit/test_window_fit_kwin.py   the same rule in a real KWin 6 on virtual outputs, with
+                                             Chromium when installed (skipped without kwin_wayland; CI requires it)
+
+Not here yet (spec tasks T1 and T5): the session smoke test.
 
 ## Not imported on purpose
 
