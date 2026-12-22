@@ -105,6 +105,7 @@ const TARGETS = {
     { id: "", name: "This controller", free_mb: 2048, total_mb: 8192 },
     { id: "bigbox", name: "bigbox", free_mb: 10240, total_mb: 16384 },
     { id: "mystery", name: "mystery", free_mb: null, total_mb: null },
+    { id: "asleep", name: "asleep", free_mb: null, total_mb: null, unavailable: "not answering" },
   ],
 };
 
@@ -146,6 +147,13 @@ describe("DeployWizard Runs on", () => {
     await waitFor(() => screen.getByRole("option", { name: /bigbox.*10\.0 GB free/i }));
     expect(screen.getByRole("option", { name: /This controller.*2\.0 GB free/i })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /mystery.*free memory unknown/i })).toBeInTheDocument();
+  });
+
+  it("shows why a machine cannot take the agent and does not offer it", async () => {
+    await toFrameworkStep();
+    fireEvent.click(screen.getByRole("button", { name: /grok build/i }));
+    await waitFor(() => screen.getByRole("option", { name: /bigbox/i }));
+    expect(screen.getByRole("option", { name: "asleep (not answering)" })).toBeDisabled();
   });
 
   it("offers other machines only to a framework with its own sign-in", async () => {

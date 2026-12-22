@@ -28,18 +28,24 @@ def _local_memory() -> tuple[int | None, int | None]:
     return mem.available // _MB, mem.total // _MB
 
 
-async def _worker_memory(name: str) -> tuple[int | None, int | None]:
-    """(free, total) MB as the worker's incus reports it; None when unknown."""
+async def _worker_state(name: str, enrolled: set[str]) -> tuple[int | None, int | None, str | None]:
+    """(free MB, total MB, why it cannot take a container) from the worker's incus."""
+    if name not in enrolled:
+        return None, None, "not set up for containers"
     try:
         code, output = await containers._run(["incus", "query", f"{name}:/1.0/resources"], timeout=10)
-        if code != 0:
-            return None, None
+    except (asyncio.TimeoutError, OSError):
+        code, output = 1, ""
+    if code != 0:
+        logger.info("deploy targets: %s did not answer: %s", name, output)
+        return None, None, "not answering"
+    try:
         mem = json.loads(output)["memory"]
         total, used = int(mem["total"]), int(mem["used"])
-    except (asyncio.TimeoutError, OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         logger.info("deploy targets: memory of %s is unknown", name, exc_info=True)
-        return None, None
-    return max(0, total - used) // _MB, total // _MB
+        return None, None, None
+    return max(0, total - used) // _MB, total // _MB, None
 
 
 @router.get("/api/agents/deploy/targets", dependencies=[Depends(require_admin)])
@@ -50,11 +56,14 @@ async def deploy_targets(request: Request):
         w for w in (cm.get_workers() if cm is not None else [])
         if w.name != "local" and w.kind == "worker" and w.status == "online"
     ]
-    memory = await asyncio.gather(*(_worker_memory(w.name) for w in workers))
+    enrolled = {r["name"] for r in await containers.remote_list()}
+    states = await asyncio.gather(*(_worker_state(w.name, enrolled) for w in workers))
     free, total = _local_memory()
-    targets = [{"id": "", "name": "This controller", "free_mb": free, "total_mb": total}]
+    targets = [
+        {"id": "", "name": "This controller", "free_mb": free, "total_mb": total, "unavailable": None}
+    ]
     targets += [
-        {"id": w.name, "name": w.name, "free_mb": f, "total_mb": t}
-        for w, (f, t) in zip(workers, memory)
+        {"id": w.name, "name": w.name, "free_mb": f, "total_mb": t, "unavailable": why}
+        for w, (f, t, why) in zip(workers, states)
     ]
     return {"targets": targets, "own_sign_in_frameworks": own_sign_in_frameworks()}

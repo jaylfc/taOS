@@ -9,6 +9,7 @@ export interface DeployTarget {
   name: string;
   free_mb: number | null;
   total_mb: number | null;
+  unavailable?: string | null; // why it cannot take an agent
 }
 
 export function useDeployTargets(open: boolean) {
@@ -60,8 +61,8 @@ export function RunsOn({ targets, failed, canRunElsewhere, value, onChange }: {
       >
         {targets.length === 0 && <option value="">This controller</option>}
         {targets.map((t) => (
-          <option key={t.id} value={t.id} disabled={t.id !== "" && !canRunElsewhere}>
-            {t.name} ({freeText(t)})
+          <option key={t.id} value={t.id} disabled={!!t.unavailable || (t.id !== "" && !canRunElsewhere)}>
+            {t.name} ({t.unavailable ?? freeText(t)})
           </option>
         ))}
       </select>
