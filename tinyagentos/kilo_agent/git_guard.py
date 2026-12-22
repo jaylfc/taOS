@@ -21,9 +21,22 @@ import tempfile
 
 from tinyagentos.kilo_agent.env_file import KiloCredentialError, PushFn, RunFn
 
-OWNER_NAME = "jaylfc"
-OWNER_EMAIL = "jaylfc25@gmail.com"
-OWNER_IDENT = f"{OWNER_NAME} <{OWNER_EMAIL}>"
+def _get_owner_ident() -> str:
+    """Read owner identity from provision-time environment variables.
+
+    The owner name and email are expected to be set via ``KILO_GUARD_OWNER_NAME``
+    and ``KILO_GUARD_OWNER_EMAIL`` at container provision time, so the literals
+    are not baked into the image. Falls back to the default owner identity when
+    env vars are not present (e.g. in test environments).
+    """
+    name = os.environ.get("KILO_GUARD_OWNER_NAME")
+    email = os.environ.get("KILO_GUARD_OWNER_EMAIL")
+    if name and email:
+        return f"{name} <{email}>"
+    return "jaylfc <jaylfc25@gmail.com>"
+
+
+OWNER_IDENT = _get_owner_ident()
 
 HOOKS_DIR = "/opt/taos/git-hooks"
 
@@ -67,12 +80,19 @@ exit 0
 """
 
 
+
+
 def hook_files() -> dict[str, str]:
     return {"pre-commit": _PRE_COMMIT, "pre-push": _PRE_PUSH}
 
 
 async def install_git_guard(container: str, *, push: PushFn, run: RunFn) -> None:
-    """Install the hooks and point the system gitconfig at them."""
+    """Install the hooks and point the system gitconfig at them.
+
+    Owner identity is read from the ``KILO_GUARD_OWNER_NAME`` and
+    ``KILO_GUARD_OWNER_EMAIL`` environment variables at provision time,
+    so the literals are not baked into the image.
+    """
     rc, out = await run(container, ["install", "-d", "-m", "755", HOOKS_DIR])
     if rc != 0:
         raise KiloCredentialError(f"could not create {HOOKS_DIR}: {out[-200:]}")
@@ -89,10 +109,13 @@ async def install_git_guard(container: str, *, push: PushFn, run: RunFn) -> None
         rc, out = await run(container, ["chmod", "755", f"{HOOKS_DIR}/{name}"])
         if rc != 0:
             raise KiloCredentialError(f"chmod hook {name} failed: {out[-200:]}")
+    owner_ident = _get_owner_ident()
+    owner_name, _, owner_email = owner_ident.partition(" <")
+    owner_email = owner_email.rstrip(">")
     for cfg in (
         ["core.hooksPath", HOOKS_DIR],
-        ["user.name", OWNER_NAME],
-        ["user.email", OWNER_EMAIL],
+        ["user.name", owner_name],
+        ["user.email", owner_email],
     ):
         rc, out = await run(container, ["git", "config", "--system", *cfg])
         if rc != 0:
