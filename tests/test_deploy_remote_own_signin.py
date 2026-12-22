@@ -69,7 +69,7 @@ class FakeIncus:
             if "/a2a/channels" in joined:
                 return (0, "200") if self.bus_answers else (7, "000")
             if "hostname -I" in joined:
-                return 0, "10.1.1.5 "
+                return 0, "192.0.2.50 "
             return 0, ""
         return 0, ""
 
