@@ -5,6 +5,7 @@ add_library(taos_common STATIC
     theme.cpp theme.h glass.cpp glass.h contrast.cpp contrast.h
     themedef.cpp themedef.h themecatalog.cpp themecatalog.h
     appearance.cpp appearance.h thememanager.cpp thememanager.h
+    formfactor.cpp formfactor.h
     desktopview.cpp desktopview.h
     cli/themecli.cpp cli/themecli.h)
 target_include_directories(taos_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/cli)
@@ -16,6 +17,14 @@ target_include_directories(taos_applaunch PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(taos_applaunch PUBLIC Qt6::Core)
 set_target_properties(taos_applaunch PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(taos_common PUBLIC taos_applaunch)
+
+# Loads a shell window's QML with that window's FormFactor. Apart from taos_common, so the command line tools
+# that link it do not pull in Qt Quick.
+if(TARGET Qt6::Quick AND TARGET Qt6::Qml)
+    add_library(taos_shell_view STATIC viewloader.cpp viewloader.h)
+    target_include_directories(taos_shell_view PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(taos_shell_view PUBLIC taos_common Qt6::Quick Qt6::Qml)
+endif()
 
 # The shipped themes travel inside every binary (":/taos/themes"), so nothing needs installing to run.
 file(GLOB TAOS_THEME_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/themes/*/theme.json)
@@ -41,6 +50,11 @@ if(TARGET Qt6::Test AND TARGET Qt6::Quick AND TARGET Qt6::Qml)
     taos_common_test(test_thememanager)
     taos_common_test(test_themecli)
     taos_common_test(test_skinlayout)
+    taos_common_test(test_formfactor)
+    if(TARGET Qt6::GuiPrivate)   # see native/shell/CMakeLists.txt
+        taos_common_test(test_viewloader)
+        target_link_libraries(test_viewloader PRIVATE taos_shell_view Qt6::GuiPrivate)
+    endif()
     taos_common_test(test_applaunch)
     taos_common_test(test_desktopview)
 endif()

@@ -72,7 +72,7 @@ qt_add_resources(taos-bar bar_resources
         qml/PluginButton.qml
         qml/MuteButton.qml
         qml/Osd.qml)
-target_link_libraries(taos-bar PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
+target_link_libraries(taos-bar PRIVATE taos_shell_view taosbar_core taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
 install(TARGETS taos-bar RUNTIME DESTINATION bin)
 
 function(taos_bar_test name)
@@ -110,3 +110,12 @@ qt_add_executable(qmlshot tests/qmlshot.cpp tests/fakeaudio.h src/menuhost.cpp s
 target_link_libraries(qmlshot PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
 target_include_directories(qmlshot PRIVATE tests ${CMAKE_CURRENT_SOURCE_DIR}/../display/tests)
 target_compile_definitions(qmlshot PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_COMMON_DIR="${TAOS_COMMON_DIR}" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")
+
+# Two outputs, offscreen (common/tests/twoscreens.h).
+if(TARGET Qt6::GuiPrivate)
+    qt_add_executable(test_barmanager tests/test_barmanager.cpp src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
+    target_include_directories(test_barmanager PRIVATE src)
+    target_link_libraries(test_barmanager PRIVATE taos_shell_view taosbar_core LayerShellQt::Interface Qt6::GuiPrivate Qt6::Test)
+    add_test(NAME test_barmanager COMMAND test_barmanager)
+    set_tests_properties(test_barmanager PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+endif()

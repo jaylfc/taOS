@@ -4,6 +4,7 @@
 #include <LayerShellQt/Window>
 #include "menuhost.h"
 #include "theme.h"
+#include "viewloader.h"
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickView>
@@ -70,13 +71,11 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     v->setTitle(QStringLiteral("taos-menu"));
     const bool trayMenu = m_o.theme && !m_o.theme->topBar();
     const bool atBottom = trayMenu ? m_o.theme->dockEdge() == QLatin1String("bottom") : bottomEdge(m_o.theme);
-    v->setInitialProperties({{QStringLiteral("barHeight"), trayMenu ? m_o.theme->taskbarHeight() : barHeight()},
+    const QVariantMap props{{QStringLiteral("barHeight"), trayMenu ? m_o.theme->taskbarHeight() : barHeight()},
                              {QStringLiteral("barEdge"), atBottom ? QStringLiteral("bottom") : QStringLiteral("top")},
-                             {QStringLiteral("anchorRight"), anchorRight}});
+                             {QStringLiteral("anchorRight"), anchorRight}};
     v->resize(s->geometry().size());
-    v->setSource(QUrl(url));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-bar: menu qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(url), "taos-bar: menu qml", props)) {
         delete v;
         return;
     }
@@ -114,9 +113,7 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
         v->setResizeMode(QQuickView::SizeRootObjectToView);
         v->setTitle(QStringLiteral("taos-osd"));
         v->resize(260, 84);
-        v->setSource(QUrl(m_o.osdUrl));
-        if (v->status() != QQuickView::Ready) {
-            for (const auto &e : v->errors()) fprintf(stderr, "taos-bar: osd qml: %s\n", qPrintable(e.toString()));
+        if (!taos::loadView(v, QUrl(m_o.osdUrl), "taos-bar: osd qml")) {
             delete v;
             return;
         }
@@ -173,11 +170,9 @@ void BarManager::addTray(QScreen *s) {
     v->setFlag(Qt::FramelessWindowHint);
     v->setResizeMode(QQuickView::SizeRootObjectToView);
     v->setTitle(QStringLiteral("taos-tray"));
-    v->setInitialProperties({{QStringLiteral("outputName"), s->name()}});
+    const QVariantMap props{{QStringLiteral("outputName"), s->name()}};
     v->resize(w, h);
-    v->setSource(QUrl(m_o.trayUrl));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-bar: tray qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(m_o.trayUrl), "taos-bar: tray qml", props)) {
         delete v;
         return;
     }
@@ -203,7 +198,7 @@ void BarManager::addTray(QScreen *s) {
 }
 
 void BarManager::addScreen(QScreen *s) {
-    if (m_views.contains(s)) return;
+    if (m_views.contains(s) || s->geometry().isEmpty()) return;   // empty: Qt's stand-in while no output is connected
     if (!m_o.onlyOutput.isEmpty() && s->name() != m_o.onlyOutput) return;
     if (m_o.theme && !m_o.theme->topBar()) {   // no top bar in this layout: only the tray (when the dock is a taskbar)
         if (m_o.theme->dockMode() == QLatin1String("taskbar")) addTray(s);
@@ -218,13 +213,11 @@ void BarManager::addScreen(QScreen *s) {
     v->setFlag(Qt::FramelessWindowHint);
     v->setResizeMode(QQuickView::SizeRootObjectToView);
     v->setTitle(QStringLiteral("taos-bar"));
-    v->setInitialProperties({{QStringLiteral("barHeight"), barH},
+    const QVariantMap props{{QStringLiteral("barHeight"), barH},
                              {QStringLiteral("barEdge"), atBottom ? QStringLiteral("bottom") : QStringLiteral("top")},
-                             {QStringLiteral("outputName"), s->name()}});
+                             {QStringLiteral("outputName"), s->name()}};
     v->resize(s->geometry().width(), barH);
-    v->setSource(QUrl(m_o.qmlUrl));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-bar: qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(m_o.qmlUrl), "taos-bar: qml", props)) {
         delete v;
         return;
     }

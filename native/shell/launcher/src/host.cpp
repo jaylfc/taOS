@@ -5,6 +5,8 @@
 #include <QGuiApplication>
 #include <QScreen>
 
+#include "viewloader.h"
+
 #include "runner.h"
 
 namespace taos::launcher {
@@ -26,13 +28,7 @@ bool Host::load(const QUrl &qml, QString *error) {
     m_view->setResizeMode(QQuickView::SizeRootObjectToView);
     m_view->setTitle(QStringLiteral("taos-launcher"));
     m_view->setPersistentSceneGraph(true);
-    m_view->setSource(qml);
-    if (m_view->status() != QQuickView::Ready) {
-        QStringList l;
-        for (const auto &e : m_view->errors()) l << e.toString();
-        if (error) *error = l.join(QLatin1Char('\n'));
-        return false;
-    }
+    if (!taos::loadView(m_view, qml, "taos-launcher: qml", {}, error)) return false;
     connect(m_view, &QQuickView::activeChanged, this, [this] {
         if (m_view->isActive()) m_c->windowActivated();
         else if (m_view->isVisible()) m_c->windowDeactivated();   // focus loss closes the launcher

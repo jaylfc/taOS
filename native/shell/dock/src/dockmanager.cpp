@@ -9,6 +9,7 @@
 #include <cstdio>
 
 #include "theme.h"
+#include "viewloader.h"
 
 DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent)
     : QObject(parent), m_c(c), m_engine(engine), m_theme(theme) {}
@@ -75,7 +76,7 @@ void DockManager::start() {
 }
 
 void DockManager::addScreen(QScreen *s) {
-    if (m_views.contains(s) || !wanted(s)) return;
+    if (m_views.contains(s) || !wanted(s) || s->geometry().isEmpty()) return;   // empty: Qt's stand-in, no output
     auto *v = new QQuickView(m_engine, nullptr);
     v->setScreen(s);
     v->setColor(Qt::transparent);
@@ -84,9 +85,7 @@ void DockManager::addScreen(QScreen *s) {
     v->setTitle(QStringLiteral("taos-dock"));
     m_c->setOutputSize(s->geometry().size());
     v->resize(taskbar() ? taskbarRect(s->geometry().size()).size() : m_c->layout().surface);
-    v->setSource(QUrl(taskbar() ? QStringLiteral("qrc:/taos/dock/qml/Taskbar.qml") : QStringLiteral("qrc:/taos/dock/qml/Dock.qml")));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(taskbar() ? QStringLiteral("qrc:/taos/dock/qml/Taskbar.qml") : QStringLiteral("qrc:/taos/dock/qml/Dock.qml")), "taos-dock: qml")) {
         delete v;
         return;
     }
@@ -187,11 +186,8 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
         props[QStringLiteral("edge")] = m_theme->dockEdge();
         props[QStringLiteral("clearance")] = m_theme->taskbarHeight() / 2 + 6;
     }
-    v->setInitialProperties(props);
     v->resize(s->geometry().size());
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: overlay qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml), "taos-dock: overlay qml", props)) {
         delete v;
         m_c->closeMenu();
         return;
@@ -237,10 +233,8 @@ void DockManager::showTip(const QString &text, qreal x, qreal y, const QString &
     v->setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
     v->setResizeMode(QQuickView::SizeViewToRootObject);
     v->setTitle(QStringLiteral("taos-dock-tip"));
-    v->setInitialProperties({{QStringLiteral("text"), text}, {QStringLiteral("detail"), detail}});
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/Tip.qml")));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: tip qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(QStringLiteral("qrc:/taos/dock/qml/Tip.qml")), "taos-dock: tip qml",
+              {{QStringLiteral("text"), text}, {QStringLiteral("detail"), detail}})) {
         delete v;
         return;
     }

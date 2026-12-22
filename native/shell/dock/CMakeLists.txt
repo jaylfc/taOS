@@ -40,7 +40,7 @@ qt_add_resources(taos-dock dock_resources
         qml/ItemFace.qml
         qml/ZoneGlyph.qml
         qml/ClockFace.qml)
-target_link_libraries(taos-dock PRIVATE taosdock_core LayerShellQt::Interface)
+target_link_libraries(taos-dock PRIVATE taos_shell_view taosdock_core LayerShellQt::Interface)
 install(TARGETS taos-dock RUNTIME DESTINATION bin)
 
 function(taos_dock_test name)
@@ -85,3 +85,30 @@ target_compile_definitions(test_dockmenuqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_dockmenuqml COMMAND test_dockmenuqml)
 set_tests_properties(test_dockmenuqml PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+
+# Two outputs, offscreen (common/tests/twoscreens.h).
+if(TARGET Qt6::GuiPrivate)
+    qt_add_executable(test_dockmanager tests/test_dockmanager.cpp src/dockmanager.cpp src/dockmanager.h)
+    target_include_directories(test_dockmanager PRIVATE src)
+    target_link_libraries(test_dockmanager PRIVATE taos_shell_view taosdock_core LayerShellQt::Interface Qt6::GuiPrivate Qt6::Test)
+    target_compile_definitions(test_dockmanager PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    qt_add_resources(test_dockmanager dockmanager_test_resources
+        PREFIX /taos/dock
+        BASE ${CMAKE_CURRENT_SOURCE_DIR}
+        FILES
+            qml/Dock.qml
+            qml/Taskbar.qml
+            qml/TaskbarButton.qml
+            qml/DockItem.qml
+            qml/DockMenu.qml
+            qml/DockSettings.qml
+            qml/Tip.qml
+            qml/MenuGlyph.qml
+            qml/MenuPanel.qml
+            qml/DockGlass.qml
+            qml/ItemFace.qml
+            qml/ZoneGlyph.qml
+            qml/ClockFace.qml)
+    add_test(NAME test_dockmanager COMMAND test_dockmanager)
+    set_tests_properties(test_dockmanager PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+endif()

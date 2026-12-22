@@ -9,6 +9,12 @@ set(CMAKE_AUTOMOC ON)
 # The Qt prefix and the LayerShellQt prefix come from CMAKE_PREFIX_PATH
 # (see dev-build.sh); nothing machine specific lives in this tree.
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick Test Network DBus)
+# The two-output tests unplug an offscreen screen, which Qt only offers through its platform headers. Qt 6.10
+# made that its own component; before, it comes with Gui.
+find_package(Qt6 QUIET OPTIONAL_COMPONENTS GuiPrivate)
+if(NOT TARGET Qt6::GuiPrivate)
+    message(WARNING "Qt's private Gui headers are missing: the two-output tests are not built")
+endif()
 find_package(LayerShellQt REQUIRED)
 
 # LayerShellQt 6.6 added Window::setScreen(QScreen*) and Window::setDesiredSize(QSize);

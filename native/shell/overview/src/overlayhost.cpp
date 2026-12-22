@@ -6,6 +6,8 @@
 #include <QGuiApplication>
 #include <QScreen>
 
+#include "viewloader.h"
+
 OverlayHost::OverlayHost(QQmlEngine *engine, Controller *c, QObject *parent) : QObject(parent), m_engine(engine), m_c(c) {
     connect(c, &Controller::showWindow, this, &OverlayHost::show);
     connect(c, &Controller::hideWindow, this, &OverlayHost::hide);
@@ -36,13 +38,7 @@ bool OverlayHost::load(const QUrl &qml, QString *error) {
     m_view->setResizeMode(QQuickView::SizeRootObjectToView);
     m_view->setTitle(QStringLiteral("taos-overview"));
     m_view->setPersistentSceneGraph(true);
-    m_view->setSource(qml);
-    if (m_view->status() != QQuickView::Ready) {
-        QStringList l;
-        for (const auto &e : m_view->errors()) l << e.toString();
-        if (error) *error = l.join(QLatin1Char('\n'));
-        return false;
-    }
+    if (!taos::loadView(m_view, qml, "taos-overview: qml", {}, error)) return false;
     m_view->installEventFilter(this);
     connect(m_view, &QQuickView::activeChanged, this, [this] {
         if (!m_view->isActive()) return;

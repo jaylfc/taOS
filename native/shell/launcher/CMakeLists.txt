@@ -51,7 +51,7 @@ qt_add_resources(taos-launcher launcher_resources
         qml/MenuRing.qml
         qml/MenuText.qml
         qml/MenuPhone.qml)
-target_link_libraries(taos-launcher PRIVATE taos_launcher_ui taos_search_core taos_common Qt6::Quick Qt6::Qml Qt6::Gui LayerShellQt::Interface)
+target_link_libraries(taos-launcher PRIVATE taos_shell_view taos_launcher_ui taos_search_core taos_common Qt6::Quick Qt6::Qml Qt6::Gui LayerShellQt::Interface)
 target_compile_definitions(taos-launcher PRIVATE TAOS_LAUNCHER_VERSION="${PROJECT_VERSION}")
 install(TARGETS taos-launcher RUNTIME DESTINATION bin)
 install(FILES sway/48-taos-launcher.conf DESTINATION share/taos/sway.d)
@@ -106,3 +106,12 @@ target_compile_definitions(launcher_test_cli PRIVATE TAOS_LAUNCHER_FIXTURES="${C
 add_dependencies(launcher_test_cli taos-search)
 add_test(NAME launcher_test_cli COMMAND launcher_test_cli)
 set_tests_properties(launcher_test_cli PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LC_ALL=C" TIMEOUT 120)
+
+# Two outputs, offscreen (common/tests/twoscreens.h).
+if(TARGET Qt6::GuiPrivate)
+    qt_add_executable(launcher_test_host tests/launcher_test_host.cpp src/host.cpp src/host.h)
+    target_include_directories(launcher_test_host PRIVATE src)
+    target_link_libraries(launcher_test_host PRIVATE taos_shell_view taos_launcher_ui taos_search_core LayerShellQt::Interface Qt6::GuiPrivate Qt6::Test)
+    add_test(NAME launcher_test_host COMMAND launcher_test_host)
+    set_tests_properties(launcher_test_host PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+endif()

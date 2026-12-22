@@ -65,7 +65,7 @@ qt_add_resources(taos-overview overview_resources
         qml/Monogram.qml
         qml/HelpView.qml
         resources/shortcuts.json)
-target_link_libraries(taos-overview PRIVATE taosoverview_core taos_overview_proto Qt6::Quick Qt6::Qml
+target_link_libraries(taos-overview PRIVATE taos_shell_view taosoverview_core taos_overview_proto Qt6::Quick Qt6::Qml
                       LayerShellQt::Interface)
 install(TARGETS taos-overview RUNTIME DESTINATION bin)
 install(FILES sway/40-overview.conf DESTINATION share/taos/sway.d)
@@ -86,3 +86,14 @@ taos_overview_test(test_spaces)
 taos_overview_test(test_icons)
 taos_overview_test(test_shortcuts)
 target_compile_definitions(test_shortcuts PRIVATE TAOS_SHORTCUTS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/resources/shortcuts.json" TAOS_SHELL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+# Two outputs, offscreen (common/tests/twoscreens.h).
+if(TARGET Qt6::GuiPrivate)
+    qt_add_executable(test_overlayhost tests/test_overlayhost.cpp src/overlayhost.cpp src/overlayhost.h
+        src/capture.cpp src/capture.h src/thumbnails.cpp src/thumbnails.h src/windowmodel.cpp src/windowmodel.h
+        src/controller.cpp src/controller.h src/iconprovider.cpp src/iconprovider.h src/watchdog.cpp src/watchdog.h)
+    target_include_directories(test_overlayhost PRIVATE src)
+    target_link_libraries(test_overlayhost PRIVATE taos_shell_view taosoverview_core taos_overview_proto LayerShellQt::Interface Qt6::GuiPrivate Qt6::Test)
+    add_test(NAME test_overlayhost COMMAND test_overlayhost)
+    set_tests_properties(test_overlayhost PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+endif()

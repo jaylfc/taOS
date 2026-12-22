@@ -192,7 +192,8 @@ void parseLayout(const QJsonObject &o, ThemeDef *d, QStringList &errors) {
     s.rejectUnknown({QStringLiteral("topBar"), QStringLiteral("barHeight"), QStringLiteral("barEdge"), QStringLiteral("clock"),
                      QStringLiteral("dock"), QStringLiteral("taskbarHeight"), QStringLiteral("dockEdge"),
                      QStringLiteral("launcher"), QStringLiteral("startLabel"), QStringLiteral("barStyle"), QStringLiteral("cellShape"),
-                     QStringLiteral("dockZones")});
+                     QStringLiteral("dockZones"),
+                     QStringLiteral("compact"), QStringLiteral("regular"), QStringLiteral("expanded")});
     LayoutSpec &l = d->layout;
     s.boolKey(QStringLiteral("topBar"), &l.topBar);
     s.intKey(QStringLiteral("barHeight"), 24, 64, &l.barHeight);
@@ -211,6 +212,24 @@ void parseLayout(const QJsonObject &o, ThemeDef *d, QStringList &errors) {
         if (!v.isString() || !re.match(v.toString()).hasMatch())
             errors << QStringLiteral("layout.startLabel must be 1 to 16 letters, digits or spaces");
         else l.startLabel = v.toString();
+    }
+    static const QStringList knownPieces = {QStringLiteral("topBar"), QStringLiteral("dock"), QStringLiteral("taskbar"),
+        QStringLiteral("launcher"), QStringLiteral("gestureBar"), QStringLiteral("tray")};
+    for (const char *klass : {"compact", "regular", "expanded"}) {
+        const QString key = QString::fromLatin1(klass);
+        if (!o.contains(key)) continue;
+        const QJsonValue v = o.value(key);
+        if (!v.isArray()) { errors << QStringLiteral("layout.%1 must be a list of pieces").arg(key); continue; }
+        QStringList list;
+        bool bad = v.toArray().isEmpty();   // [] could not be told from "not set"
+        if (bad) errors << QStringLiteral("layout.%1 must name at least one piece").arg(key);
+        for (const QJsonValue &x : v.toArray()) {
+            const QString p = x.toString();
+            if (!knownPieces.contains(p)) { bad = true; errors << QStringLiteral("layout.%1: unknown piece '%2' (known: %3)").arg(key, p, knownPieces.join(QStringLiteral(", "))); }
+            else if (list.contains(p)) { bad = true; errors << QStringLiteral("layout.%1: '%2' is listed twice").arg(key, p); }
+            else list << p;
+        }
+        if (!bad) l.pieces.insert(key, list);
     }
 }
 }  // namespace

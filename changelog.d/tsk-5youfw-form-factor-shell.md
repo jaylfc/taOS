@@ -1,0 +1,3 @@
+### Added
+
+- Native shell: each bar, dock, launcher, overview and window frame window now knows whether it is on a phone, tablet or desktop screen (`FormFactor`), and follows the window to another screen. A phone or tablet is recognised by the shorter side of its screen and a touch screen, so it stays what it is when turned, and a screen without touch counts as a desktop. With no monitor connected the last value stays. On Wayland, a mouse that is detached is not noticed yet and a keyboard does not count. Nothing uses it yet, so nothing looks different. Themes may list the shell pieces per size class; the lists are checked (an empty list or a repeated piece is refused) but not used yet.

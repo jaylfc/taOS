@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "theme.h"
+#include "viewloader.h"
 
 #include "framecontroller.h"
 
@@ -74,9 +75,7 @@ QQuickView *StripManager::make(const Strip &s)
     v->setResizeMode(QQuickView::SizeRootObjectToView);
     v->setTitle(QStringLiteral("taos-frame-strip"));
     v->resize(s.size);
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/frame/qml/Strip.qml")));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-frame: qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(QStringLiteral("qrc:/taos/frame/qml/Strip.qml")), "taos-frame: qml")) {
         delete v;
         return nullptr;
     }
@@ -189,10 +188,8 @@ void StripManager::showTip(int id, const QString &, const QString &text, qreal c
     v->setFlag(Qt::WindowTransparentForInput);
     v->setResizeMode(QQuickView::SizeRootObjectToView);
     v->setTitle(QStringLiteral("taos-frame-tip"));
-    v->setInitialProperties({{QStringLiteral("text"), text}});
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/frame/qml/StripTip.qml")));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-frame: tip qml: %s\n", qPrintable(e.toString()));
+    const QVariantMap props{{QStringLiteral("text"), text}};
+    if (!taos::loadView(v, QUrl(QStringLiteral("qrc:/taos/frame/qml/StripTip.qml")), "taos-frame: tip qml", props)) {
         delete v;
         return;
     }
@@ -226,11 +223,9 @@ QQuickView *StripManager::makeBracket(const QString &corner)
     v->setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
     v->setResizeMode(QQuickView::SizeRootObjectToView);
     v->setTitle(QStringLiteral("taos-frame-bracket"));
-    v->setInitialProperties({{QStringLiteral("corner"), corner}});
+    const QVariantMap props{{QStringLiteral("corner"), corner}};
     v->resize(16, 16);
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/frame/qml/Bracket.qml")));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-frame: bracket qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(QStringLiteral("qrc:/taos/frame/qml/Bracket.qml")), "taos-frame: bracket qml", props)) {
         delete v;
         return nullptr;
     }
@@ -313,12 +308,10 @@ void StripManager::openMenu(int id)
     v->setResizeMode(QQuickView::SizeRootObjectToView);
     v->setTitle(QStringLiteral("taos-frame-menu"));
     const qreal ax = strip->right ? strip->margin.x() + strip->size.width() - 168 : strip->margin.x();
-    v->setInitialProperties({{QStringLiteral("anchorX"), ax}, {QStringLiteral("anchorY"), strip->margin.y() + strip->size.height() + 4},
-                             {QStringLiteral("windowTitle"), strip->title}});
+    const QVariantMap props{{QStringLiteral("anchorX"), ax}, {QStringLiteral("anchorY"), strip->margin.y() + strip->size.height() + 4},
+                             {QStringLiteral("windowTitle"), strip->title}};
     v->resize(screen->geometry().size());
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/frame/qml/FrameMenu.qml")));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-frame: menu qml: %s\n", qPrintable(e.toString()));
+    if (!taos::loadView(v, QUrl(QStringLiteral("qrc:/taos/frame/qml/FrameMenu.qml")), "taos-frame: menu qml", props)) {
         delete v;
         return;
     }

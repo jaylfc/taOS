@@ -12,7 +12,7 @@ untouched by this directory.
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
-| `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
+| `common/` | theme loader, glass style, the shared app location model (`location.h`), `FormFactor` (`formfactor.h`) and the window loader that gives each window its own (`viewloader.h`); used by the bar, the greeter, the frame, the overview, the launcher and the dock. The greeter does not use the loader |
 | `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server. Its tests reuse the bar's D-Bus test fakes (`bar/tests/fakebus.h`), so they compile `bar/src/dbusutil.cpp` and add `bar/src` to the include path rather than linking the whole bar core. |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
@@ -327,6 +327,39 @@ runs a release binding only when no other key went down meanwhile). Not covered:
 (`floating_modifier`) followed by a Super release may open the overview; Super+Tab is the plain
 alternative if that bothers. `tests/e2e-overview.sh` drives all of it under a headless sway (see its
 header); the unit tests (`test_swaytree`, `test_windowlist`, `test_packing`, `test_ipc`) run in `ctest`.
+
+## Form factor (`common/formfactor.h`)
+
+`FormFactor` says what the output a window is on is, so a shell component does not have to work it out from its own
+width. Every bar, frame, launcher, overview and dock window has its own: load a window's QML with
+`taos::loadView()` (`common/viewloader.h`) and its QML can read `FormFactor`. It follows the window to another
+screen, so a phone driving a monitor reports phone on itself and, on a monitor with a shorter side of 1024 dp or
+more, desktop there, also after one of them is unplugged. Touch is known for the session and not per output, so
+on a smaller monitor (1366x768) that phone says `tablet`. Nothing in the shipped QML reads it yet, so nothing looks different.
+
+| Property | Values |
+|---|---|
+| `surface` | by the shorter side, whichever way up, and only with a touch screen: `phone` under 600 dp, `tablet` under 1024 dp. Everything else is `desktop`, so every output without touch |
+| `sizeClass` | from the width: `compact` under 600 dp, `regular` 600 to 1023, `expanded` from 1024. A phone on its side is `regular` |
+| `orientation` | `portrait` when higher than wide, else `landscape` |
+| `inputType` | `touch`, `pointer` or `both`. A touchpad and a listed keyboard count as pointer (but see below for Wayland); the placeholders Qt invents when there is no mouse or keyboard do not count |
+| `safeAreas` | `[top, bottom, left, right]` in dp. Nothing sets them yet, so they are 0 |
+
+Every property NOTIFYs `changed`. With no output connected (Qt then shows windows on a 0x0 stand-in screen) the
+last values stay, and the bar and dock are made again only when a real output is back.
+
+`inputType` comes from Qt's input device list, read when the window is made and again when its screen or the
+screen's geometry changes. **On Wayland, the only platform the shell runs on, that list does not follow the seat:**
+a mouse that is detached is not noticed (Qt keeps listing a pointer until the program restarts), and a keyboard
+does not count (Qt lists no keyboard device for it). A phone taken off a dock with a mouse still says `both`, and
+a phone with only a keyboard says `touch`.
+
+`TAOS_FORM_FACTOR=phone-portrait|phone-landscape|desktop` stands in for the output (412x915 touch, 915x412 touch,
+1920x1080 pointer) in tests and screenshots, and reports what a real output of that size would.
+
+Tests: `common/tests/test_formfactor.cpp`, and on two offscreen outputs (`common/tests/twoscreens.h`)
+`test_viewloader`, `test_barmanager`, `test_dockmanager`, `test_overlayhost` and `launcher_test_host`. The
+two-output tests need Qt's private Gui headers; without them CMake warns and leaves them out.
 
 ## Building against a Qt prefix
 

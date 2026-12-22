@@ -17,6 +17,7 @@ public:
     DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent = nullptr);
     ~DockManager() override;
     void start();
+    QQuickView *viewFor(QScreen *s) const { return m_views.value(s); }   // tests
 private slots:
     void apply();
     void rebuild();      // the layout changed (dock or taskbar, edge, tray): make the surfaces again
