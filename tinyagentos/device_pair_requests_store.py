@@ -271,7 +271,7 @@ class DevicePairRequestsStore(BaseStore):
         if row is None:
             return "wrong"
         stored = self.code_of(pair_request_id)
-        matches = bool(stored) and hmac.compare_digest(stored.encode(), code.encode("utf-8", "surrogatepass"))
+        matches = bool(stored) and hmac.compare_digest(stored.encode(), code.encode())
         if matches and row["scanned_ts"]:
             return "repeat" if _live_status(dict(row)) in ("pending", "accepted") else "wrong"
         if row["scan_failures"] >= SCAN_MAX_FAILURES:
