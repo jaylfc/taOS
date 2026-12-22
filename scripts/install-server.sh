@@ -1285,9 +1285,13 @@ ensure_container_runtime() {
         fi
     elif command -v dnf >/dev/null 2>&1; then
         log "installing incus via dnf"
-        sudo dnf install -y -q incus \
-            && installed=1 \
-            || warn "dnf install incus failed — continuing without container support"
+        # Fedora does not start a service it installs.
+        if sudo dnf install -y -q incus; then
+            installed=1
+            _incus_start_service=1
+        else
+            warn "dnf install incus failed — continuing without container support"
+        fi
     elif command -v pacman >/dev/null 2>&1; then
         if pacman -Si incus >/dev/null 2>&1; then
             log "installing incus via pacman"

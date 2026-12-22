@@ -38,6 +38,8 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
         stub("apk", f"case \"$1\" in search) {search_body} ;; add) {make_incus} ;; esac")
     elif pm == "pacman":
         stub("pacman", f'case "$1" in -Si) exit {0 if resolvable else 1} ;; -S) {make_incus} ;; esac')
+    elif pm == "dnf":
+        stub("dnf", f'case "$*" in *install*) {make_incus} ;; esac')
     elif pm == "apt-get":
         stub("apt-get", f'case "$*" in *install*) {make_incus} ;; esac')
         stub("apt-cache", "echo \"incus-base | 6.0 | http://deb\"")
@@ -96,6 +98,14 @@ def test_apk_openrc_installs_and_starts(tmp_path):
 def test_pacman_systemd_installs_and_starts(tmp_path):
     r, log = _run(tmp_path, "pacman", "systemd")
     assert "pacman -S --noconfirm --needed incus" in log, log
+    assert "systemctl enable --now incus.service" in log, log
+    assert "incus admin init --auto" in log, log
+    assert r.stdout.strip().endswith("RC=0")
+
+
+def test_dnf_systemd_installs_and_starts(tmp_path):
+    r, log = _run(tmp_path, "dnf", "systemd")
+    assert "dnf install -y -q incus" in log, log
     assert "systemctl enable --now incus.service" in log, log
     assert "incus admin init --auto" in log, log
     assert r.stdout.strip().endswith("RC=0")

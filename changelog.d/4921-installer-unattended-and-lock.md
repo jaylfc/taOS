@@ -2,3 +2,4 @@
 
 - The installer no longer stops without a message on Fedora and Arch when it runs without a terminal, for example from a setup script.
 - An update through the installer no longer fails at the desktop build when the running older version rebuilds its desktop at the same moment.
+- On Fedora the installer now starts Incus after installing it. Before, creating the first agent failed because Incus was not running.
