@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -96,6 +97,8 @@ def run_pip_audit(
             except json.JSONDecodeError:
                 return None, "unparseable pip-audit output: " + stdout[:300]
             for dep in data.get("dependencies", []):
+                if extra_args and dep.get("skip_reason"):  # one of our pins: must be audited
+                    return None, f"{dep.get('name')} was not audited: {dep['skip_reason']}"
                 for vuln in dep.get("vulns", []):
                     findings.append(
                         {"package": dep.get("name"), "id": vuln.get("id")}
@@ -107,6 +110,22 @@ def run_pip_audit(
         return None, "pip-audit not found"
     except subprocess.TimeoutExpired:
         return None, "pip-audit timed out"
+
+
+def _pins(text: str) -> list[str]:
+    """The ``name==version`` part of every line. Markers are dropped: pip-audit
+    skips a pin whose marker is false on the machine it runs on, and we also
+    ship pins for macOS and Windows."""
+    pins = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "-")):
+            continue
+        match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[^\]]*\])?==[^\s;\\]+", line)
+        if not match:
+            raise ValueError(f"not a pinned version: {line[:80]}")
+        pins.append(match.group(0))
+    return pins
 
 
 def run_pinned_audit(project_root: Path) -> tuple[list[dict] | None, str]:
@@ -137,10 +156,16 @@ def run_pinned_audit(project_root: Path) -> tuple[list[dict] | None, str]:
         if result.returncode != 0:
             return None, "uv export failed: " + (result.stderr.strip() or f"exit {result.returncode}")
         for name, path in [("uv.lock", exported), *((f, project_root / f) for f in PINNED_FILES)]:
-            if not path.is_file() or "==" not in path.read_text(encoding="utf-8"):
+            try:
+                pins = _pins(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:  # ValueError: not UTF-8, or not a pin
+                return None, f"{name}: {exc}"
+            if not pins:
                 return None, f"{name} holds no pinned versions"
+            bare = Path(tmp) / "pins.txt"
+            bare.write_text("\n".join(pins) + "\n", encoding="utf-8")
             found, raw = run_pip_audit(
-                project_root, ("--requirement", str(path), "--no-deps", "--disable-pip")
+                project_root, ("--requirement", str(bare), "--no-deps", "--disable-pip")
             )
             if found is None:
                 return None, f"{name}: {raw}"

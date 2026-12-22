@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import importlib.util
-import json
-import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -38,7 +36,6 @@ def _load_ignore():
 class TestRegistryLoadsHailoOllama:
     def test_hailo_ollama_has_version(self):
         """hailo-ollama must declare a version so the registry does not drop it."""
-        from tinyagentos.registry import AppManifest
         import yaml
 
         manifest_path = Path(__file__).resolve().parent.parent.parent / "app-catalog" / "services" / "hailo-ollama" / "manifest.yaml"

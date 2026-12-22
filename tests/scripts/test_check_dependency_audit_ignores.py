@@ -307,3 +307,34 @@ class TestPinnedVersions:
     ) -> None:
         assert self._main(check_mod, self._project(tmp_path), self._run(exported, rc)) == 2
         assert reason in capsys.readouterr().err
+
+    def test_pins_for_other_systems_are_audited_too(self, check_mod, tmp_path: Path, capsys) -> None:
+        """pip-audit leaves out a pin whose marker is false on the CI machine."""
+        run = self._run('multidict==6.7.1 ; sys_platform == "darwin"\n')
+
+        def like_pip_audit(cmd, **kwargs):
+            done = run(cmd, **kwargs)
+            if "--requirement" in cmd and ";" in Path(cmd[cmd.index("--requirement") + 1]).read_text():
+                return _fake_completed(stdout='{"dependencies": []}')
+            return done
+
+        assert self._main(check_mod, self._project(tmp_path), like_pip_audit) == 1
+        assert "UNLISTED: multidict PYSEC-2026-4244 (uv.lock)" in capsys.readouterr().out
+
+    def test_a_pin_that_pip_audit_skips_is_an_error(self, check_mod, tmp_path: Path, capsys) -> None:
+        run = self._run("good==1\n")
+
+        def skipping(cmd, **kwargs):
+            if "--requirement" in cmd:
+                return _fake_completed(stdout=json.dumps({"dependencies": [{"name": "good", "skip_reason": "not on PyPI"}]}))
+            return run(cmd, **kwargs)
+
+        assert self._main(check_mod, self._project(tmp_path), skipping) == 2
+        assert "good was not audited: not on PyPI" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("content", [b"\xff\xfe==1\n", b"good==1\nother @ git+https://example.org/other\n"])
+    def test_a_pin_file_that_cannot_be_understood_is_an_error(self, check_mod, tmp_path: Path, capsys, content: bytes) -> None:
+        ignore = self._project(tmp_path)
+        (tmp_path / "scripts/install-constraints.txt").write_bytes(content)
+        assert self._main(check_mod, ignore, self._run("good==1\n")) == 2
+        assert "scripts/install-constraints.txt" in capsys.readouterr().err
