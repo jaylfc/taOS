@@ -9,3 +9,6 @@
 - Known limits: not installed or started by taOS yet, and it watches only the
   default tuiui instance unless you add others with `--instance`.
 - `--controller-file PATH` follows a controller whose address changes, with the same credential.
+- A line from tuiui that cannot be read, or a tuiui that goes away, does not
+  stop the collector; rows it can no longer vouch for show as `unknown`. Only
+  known states are sent, and a user name is never sent as the project.

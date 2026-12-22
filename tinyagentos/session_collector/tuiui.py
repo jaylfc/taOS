@@ -30,6 +30,8 @@ class Instance:
         self.restart_after = restart_after
         self.silence = silence  # tuiui pings after 20 s without another line
         self.changed = changed
+        self.dropped = 0  # lines that could not be read
+        self._ready = False  # the present child has finished a listing
         self.rows: dict[str, dict] = {}
         self.settled = False
         self.generation = 0  # one per hello: the sender then sends a full list
@@ -43,6 +45,9 @@ class Instance:
                 code = await self._one_run()
             except OSError as exc:
                 logger.warning("cannot run tuiui: %s", exc)
+                code = None
+            except Exception as exc:  # the watcher must outlive any fault
+                logger.warning("watching tuiui failed (%s), starting again", type(exc).__name__)
                 code = None
             self._listing = False
             self.settled = True
@@ -60,26 +65,34 @@ class Instance:
                 self.restart_after if code == _EXIT_SERVER_GONE else self.retry_after)
 
     async def _one_run(self) -> int | None:
-        """Read one child to its end. None: we ended it for being silent."""
+        """Read one child to its end. None: we ended it, nothing usable came."""
         where = ["--instance", self.directory] if self.directory else []
         child = await asyncio.create_subprocess_exec(
             self.tuiui, *where, "ps", "--watch", "--json",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             limit=_LINE_LIMIT,
         )
+        clock = asyncio.get_running_loop().time
+        self._ready, last = False, clock()
         try:
             while True:
                 try:
-                    line = await asyncio.wait_for(child.stdout.readline(), self.silence)
+                    # Checked here too: buffered lines are read without waiting.
+                    if (left := last + self.silence - clock()) <= 0:
+                        raise TimeoutError
+                    line = await asyncio.wait_for(child.stdout.readline(), left)
                 except TimeoutError:
-                    logger.warning("tuiui said nothing for %.0f s, starting again", self.silence)
+                    logger.warning("tuiui said nothing usable for %.0f s, starting again",
+                                   self.silence)
                     return None
                 except ValueError:
                     logger.warning("tuiui sent an over-long line, starting again")
                     return None
                 if not line:
                     return await child.wait()
-                self._take(line)
+                # Until `ready`, the listing as a whole has ``silence`` to finish.
+                if self._take(line) and self._ready:
+                    last = clock()
         finally:
             if child.returncode is None:
                 child.terminate()  # our own reader, never the app server
@@ -88,22 +101,34 @@ class Instance:
                 except TimeoutError:
                     child.kill()
 
-    def _take(self, line: bytes) -> None:
+    def _take(self, line: bytes) -> bool:
+        """False: the line could not be read. It is dropped and counted."""
         try:
-            msg = json.loads(line)
-            event = msg["event"]
-        except (ValueError, KeyError, TypeError):
-            logger.warning("ignoring a line from tuiui that is not an event")
-            return
+            self._event(json.loads(line))
+        except Exception:  # whatever one line holds, the list goes on
+            self.dropped += 1
+            if self.dropped.bit_count() == 1:  # 1, 2, 4, 8 ... so the log stays small
+                logger.warning("dropped a line from tuiui that could not be read (%d so far)",
+                               self.dropped)
+            return False
+        return True
+
+    def _event(self, msg: dict) -> None:
+        event = msg["event"]
+        if not isinstance(event, str):
+            raise TypeError("event")
         if event == "hello":
-            server = msg.get("server") or {}
+            server = msg.get("server")
+            server = server if isinstance(server, dict) else {}
             # The path itself names the user: send a digest of it.
-            self._name = hashlib.sha256(str(msg.get("instance")).encode()).hexdigest()[:16]
+            path = str(msg.get("instance")).encode(errors="surrogatepass")
+            self._name = hashlib.sha256(path).hexdigest()[:16]
             pid, started = server.get("pid"), server.get("started")
             self._run = (f"{pid}.{started}" if type(pid) is int and type(started) is int
                          else secrets.token_hex(8))
             self._pending, self._listing, self.settled = {}, True, False
-        elif event == "app" and isinstance(msg.get("app"), dict):
+            self._ready = False
+        elif event == "app":
             app = msg["app"]
             key = str(app.get("id"))
             row = wire_row(app, self._name, self._run, home=self.home)
@@ -120,6 +145,6 @@ class Instance:
                 self.changed()
         elif event == "ready" and self._listing:
             self.rows, self._pending, self._listing = self._pending, {}, False
-            self.settled = True
+            self.settled = self._ready = True
             self.generation += 1
             self.changed()

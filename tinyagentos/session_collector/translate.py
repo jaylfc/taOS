@@ -5,14 +5,15 @@ and questions stay on the machine.
 """
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from pydantic import ValidationError
 
-from tinyagentos.coding_live.wire import Row
+from tinyagentos.coding_live.wire import KNOWN_STATES, Row
 
-_HOMES = (PurePosixPath("/home"), PurePosixPath("/Users"))
+_HOMES = ("home", "Users")
 
 
 def project_of(folder: object, home: str | None) -> str | None:
@@ -21,8 +22,13 @@ def project_of(folder: object, home: str | None) -> str | None:
     if not isinstance(folder, str) or not folder.startswith("/"):
         return None
     path = PurePosixPath(folder)
-    if path.parent in _HOMES or str(path) in ("/", "/root") or (home and path == PurePosixPath(home)):
+    # Any ``home`` or ``Users`` folder, wherever it is mounted, holds user names.
+    if path.parent.name in _HOMES or str(path) in ("/", "/root"):
         return None
+    if home:
+        homes = (PurePosixPath(home), PurePosixPath(os.path.realpath(home)))
+        if path in homes or path.name in {h.name for h in homes}:
+            return None
     return path.name
 
 
@@ -33,6 +39,13 @@ def _since(ms: object) -> str | None:
         return datetime.fromtimestamp(ms // 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (OverflowError, ValueError, OSError):
         return None
+
+
+def _state(state: object) -> str:
+    """One of the known words; tuiui's own text never leaves the machine."""
+    if state == "blocked":
+        return "waiting"
+    return state if isinstance(state, str) and state in KNOWN_STATES else "unknown"
 
 
 def wire_row(app: dict, instance: str, run: str, *, home: str | None) -> dict | None:
@@ -46,7 +59,7 @@ def wire_row(app: dict, instance: str, run: str, *, home: str | None) -> dict | 
         "id": str(app["id"]) if type(app.get("id")) is int else None,
         "tool": app["tool"],
         "project": project_of(app.get("tool_cwd") or app.get("cwd"), home),
-        "state": "waiting" if state == "blocked" else state if isinstance(state, str) else "unknown",
+        "state": _state(state),
         "state_since": _since(app.get("state_since")),
     }
     for name in ("tool_pid", "tool_started"):
