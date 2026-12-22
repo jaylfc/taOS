@@ -30,6 +30,7 @@ from tinyagentos.installers.download_installer import download_file
 from tinyagentos.installers.model_paths import existing_subdir, model_roots
 from tinyagentos.lora_civitai_urls import (  # noqa: F401  (re-exported)
     ALLOWED_CIVITAI_HOSTS,
+    _slugify,
     CivitaiUrlError,
     is_civitai_url,
     lora_slug,
