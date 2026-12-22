@@ -18,7 +18,8 @@ set_tests_properties(apps_tst_projects_logic PROPERTIES TIMEOUT 120)
 # A tab card therefore never edits this file.
 set(PROJECTS_QML Main.qml DesktopLayout.qml PhoneLayout.qml Sidebar.qml Toolbar.qml FilterPanel.qml Board.qml Lanes.qml
     BoardTile.qml AttentionStrip.qml StateCard.qml CardInspector.qml NewCard.qml JumpPalette.qml TrayPanel.qml
-    MembersPanel.qml MembersList.qml InviteForm.qml InviteResult.qml TabStrip.qml TabRegistry.qml)
+    MembersPanel.qml MembersList.qml InviteForm.qml InviteResult.qml TabStrip.qml TabRegistry.qml
+    ProjectSheet.qml)
 set(PROJECTS_TAB_SOURCES)
 # tst_projects_<name>, run as apps_tst_projects_<name>, with the app's QML. <source> is relative to the caller.
 # The target is made below, once every tab has added its files.
