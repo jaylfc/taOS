@@ -220,9 +220,9 @@ private Q_SLOTS:
         QVERIFY(confirmed(e));
         release();
         QVERIFY(waitFor([&] { return settled(e); }));
-        QCOMPARE(e.messageModel()->count(), 52);
         QCOMPARE(rowsWith(e, u"the whole answer"_s), 1);
         QCOMPARE(msg(e, u"st"_s).state, u"complete"_s);
+        QCOMPARE(e.messageModel()->count(), 52);
         QCOMPARE(e.messageModel()->msgs().at(49).id, u"st"_s);
         QCOMPARE(rowsWith(e, u"live"_s), 1);
         QCOMPARE(rowsWith(e, u"mine"_s), 1);
