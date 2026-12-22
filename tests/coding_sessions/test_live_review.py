@@ -8,10 +8,12 @@ import sqlite3
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from .conftest import PLAIN, bearer, delta, full, row
-from .test_live_device import Stream, _session_events, fast  # noqa: F401
 from tinyagentos.coding_live.store import SyncRefused
+from tinyagentos.coding_live.stream import _SessionFeed
 from tinyagentos.coding_live.wire import parse
+
+from .conftest import PLAIN, delta, full, row
+from .test_live_device import Stream, _session_events, fast  # noqa: F401
 
 _CREDS = "/api/coding-sessions/collector/credentials"
 
@@ -119,7 +121,8 @@ async def test_the_new_routes_need_a_csrf_token(live, clock):
 
 
 @pytest.mark.asyncio
-async def test_an_error_in_the_session_list_leaves_the_stream_running(live, clock, fast, monkeypatch):
+@pytest.mark.usefixtures("fast")
+async def test_an_error_in_the_session_list_leaves_the_stream_running(live, clock, monkeypatch):
     device = await live.device(live.admin_id)
     calls = []
 
@@ -213,3 +216,31 @@ async def test_without_a_certificate_neither_is_sent(live, clock):
     assert not {"server_cert_fingerprint", "tls_port"} & set(made)
     r = await live.admin.post(f"{_CREDS}/{made['collector_id']}/approve")
     assert r.json() == {"approved": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("fast")
+async def test_a_change_is_not_lost_to_one_read_error(live, clock, monkeypatch):
+    made = await live.collector(live.admin)
+    assert (await live.sync(made["credential"], full(row()))).status_code == 200
+    device = await live.device(live.admin_id)
+    stream = Stream(live, device)
+    await stream.settle()
+
+    # One failure of the check that runs after the changed list was read.
+    real, failed = _SessionFeed._allowed, []
+
+    async def allowed(feed):
+        if not failed and feed.sent and any(r["state"] == "waiting" for r in feed.sent.values()):
+            failed.append(1)
+            raise sqlite3.OperationalError("disk I/O error")
+        return await real(feed)
+
+    monkeypatch.setattr(_SessionFeed, "_allowed", allowed)
+    assert (await live.sync(made["credential"], delta(row(state="waiting")))).status_code == 200
+    await stream.settle()
+    await stream.settle()
+    assert failed
+    events = _session_events(await stream.end())
+    states = [r["state"] for e, d in events for r in (d["sessions"] if "sessions" in d else [d])]
+    assert states[-1] == "waiting", events

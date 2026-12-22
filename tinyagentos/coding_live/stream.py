@@ -82,6 +82,7 @@ async def with_session_events(request, owner_id: str, inner, *, poll: float, ste
                     # The agent events on this stream do not depend on this list.
                     logger.warning("coding sessions could not be read for the stream", exc_info=True)
                     frames = []
+                    feed.sent = None  # what was not sent goes in a new snapshot
                 for frame in frames:
                     yield frame
     finally:
