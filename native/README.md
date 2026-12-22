@@ -246,6 +246,12 @@ core, so its built RUNPATH is short), the script falls back to `patchelf --set-r
 `kwin-component` jobs install it); without it the script fails loudly rather than leaving a file pointing into a build
 directory.
 
+The bundle also carries, or the installer requires, every library those files need: `libtaosqt` and the libraries
+Debian 13 has no package for (today `libzim.so.8` and its ICU) are in `/opt/taos/apps/lib`, with licence texts in
+`/opt/taos/apps/licenses`; the rest come from the packages `taos-desktop-session` depends on. CI fails the bundle
+otherwise (see `ci/README.md`, "Libraries in the bundle"). Plugin package programs get the absolute RUNPATH
+`/opt/taos/qt/lib`, because a package is copied again for each person who installs it.
+
 ## taOS Setup (the first-run wizard)
 
 `native/apps/setup/` is the taOS Setup app: the first-run wizard a person (or an
