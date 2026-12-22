@@ -116,7 +116,7 @@ Rectangle {
                         anchors.fill: parent
                         visible: card.pairing.hasQr
                         radius: Math.round(10 * Theme.radiusScale)
-                        color: "white"
+                        color: Theme.codePaper
                         QrView {
                             objectName: "pairQr"
                             anchors.fill: parent
