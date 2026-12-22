@@ -45,7 +45,11 @@ from zeroconf import AddressResolver, ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
 from tinyagentos.atomic_io import atomic_write_text
-from tinyagentos.services.lan_addresses import hear_only_own_card, published_ipv4
+from tinyagentos.services.lan_addresses import (
+    hear_only_own_card,
+    published_ipv4,
+    same_network,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -293,10 +297,16 @@ class MdnsPublisher:
 
     async def _publish_on(self, ip: str) -> None:
         """Announce one card's address on that card's network only."""
-        # Records an earlier card already holds are our own: without
-        # cooperating_responders zeroconf would take them for a conflict.
         earlier = (
             {i.type: i.name for i in self._links[0][1]} if self._links else {}
+        )
+        # On a network an earlier card already serves, those records are our
+        # own: without cooperating_responders zeroconf would take them for a
+        # conflict. On any other network the normal conflict check runs, as
+        # another controller may hold the name there.
+        ours = any(
+            same_network(socket.inet_ntoa(records[0].addresses[0]), ip)
+            for _, records in self._links
         )
         info = ServiceInfo(
             _SERVICE_TYPE,
@@ -308,11 +318,14 @@ class MdnsPublisher:
         )
         zc = AsyncZeroconf(interfaces=[ip])
         try:
-            hear_only_own_card(zc, ip)
+            # An unbound listener answers other cards' queries too. One card
+            # is still announced then; unreachable would be worse.
+            if not hear_only_own_card(zc, ip) and self._links:
+                raise OSError("listener not bound to its card")
             await zc.async_register_service(
                 info,
                 allow_name_change=True,
-                cooperating_responders=_SERVICE_TYPE in earlier,
+                cooperating_responders=ours,
             )
         except Exception:
             # Registration can fail after the sockets exist: close them.
@@ -344,7 +357,7 @@ class MdnsPublisher:
             await zc.async_register_service(
                 discovery,
                 allow_name_change=True,
-                cooperating_responders=discovery_name is not None,
+                cooperating_responders=ours and discovery_name is not None,
             )
             records.append(discovery)
             logger.info(

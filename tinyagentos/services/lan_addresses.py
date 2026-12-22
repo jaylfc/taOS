@@ -8,6 +8,7 @@ reaches its card through ``lower_*`` links.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 import socket
 import sys
@@ -64,7 +65,23 @@ def published_ipv4(
     return found or fallback
 
 
-def hear_only_own_card(zc, ip: str) -> None:
+def same_network(ip_a: str, ip_b: str) -> bool:
+    """True when ``ip_b`` lies in the subnet of this host's address ``ip_a``."""
+    try:
+        import ifaddr
+    except ImportError:
+        return False
+    for adapter in ifaddr.get_adapters():
+        for entry in adapter.ips:
+            if entry.ip == ip_a:
+                net = ipaddress.ip_network(
+                    f"{ip_a}/{entry.network_prefix}", strict=False
+                )
+                return ipaddress.ip_address(ip_b) in net
+    return False
+
+
+def hear_only_own_card(zc, ip: str) -> bool:
     """Stop the responder for one card from answering another card's queries.
 
     zeroconf's listener is a wildcard socket, and Linux hands it multicast
@@ -72,12 +89,12 @@ def hear_only_own_card(zc, ip: str) -> None:
     one card could send its address to a querier on another. Binding the
     listener to the card's device prevents that (unprivileged since Linux
     5.7). Call right after the ``AsyncZeroconf`` is built, before the event
-    loop adopts its sockets.
+    loop adopts its sockets. False when the listener could not be bound.
     """
     engine = getattr(getattr(zc, "zeroconf", None), "engine", None)
     sock = getattr(engine, "_listen_socket", None)
     if sock is None or sys.platform != "linux":
-        return
+        return True
     try:
         import ifaddr
 
@@ -85,6 +102,8 @@ def hear_only_own_card(zc, ip: str) -> None:
             if any(entry.ip == ip for entry in adapter.ips):
                 device = adapter.name.split(":")[0].encode()
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device)
-                return
+                return True
+        logger.warning("mDNS: no interface holds %s any more", ip)
     except (ImportError, OSError) as exc:
         logger.warning("mDNS: could not bind the listener to its card: %s", exc)
+    return False

@@ -301,6 +301,7 @@ async def test_choose_hostname_invalid_persisted_content_ignored(tmp_path, monke
 @pytest.mark.asyncio
 async def test_mdns_publisher_hostname_property(tmp_path, monkeypatch):
     """MdnsPublisher exposes hostname property (no trailing dot) and service_instance_name."""
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
     data_dir = tmp_path
     own_ips = ["192.168.1.42"]
     zc = _make_fake_zc()
@@ -321,6 +322,7 @@ async def test_mdns_publisher_hostname_property(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_mdns_publisher_start_swallows_probe_exceptions(tmp_path, monkeypatch):
     """MdnsPublisher.start() completes even when probe raises."""
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
     data_dir = tmp_path
     own_ips = ["192.168.1.42"]
     zc = _make_fake_zc()

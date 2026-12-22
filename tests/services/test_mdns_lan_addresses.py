@@ -82,7 +82,9 @@ def machine(tmp_path, monkeypatch):
                 (net / name / f"lower_{low}").symlink_to(Path("..") / low)
             if "master" in spec:
                 (net / name / "master").symlink_to(Path("..") / spec["master"])
-            ips = [SimpleNamespace(ip=ip) for ip in spec.get("ips", [])]
+            ips = [
+                SimpleNamespace(ip=ip, network_prefix=24) for ip in spec.get("ips", [])
+            ]
             adapters.append(SimpleNamespace(name=name, nice_name=name, ips=ips))
         monkeypatch.setitem(
             sys.modules, "ifaddr", SimpleNamespace(get_adapters=lambda: adapters)
@@ -164,15 +166,40 @@ async def test_two_networks_each_get_only_their_own_address(machine):
     assert _announced() == _own_only("192.168.50.10", "192.168.60.10")
     first, second = [z for z in _Zc.instances if z.registered]
     assert [i.name for i in first.registered] == [i.name for i in second.registered]
-    # The second card must not read our own first announcement as a conflict.
+    # Another network may hold the name already: the second card asks there too.
     assert first.cooperating == [False, False]
-    assert second.cooperating == [True, True]
+    assert second.cooperating == [False, False]
     assert pub.active and pub.hostname == "taos.local"
     assert pub.service_instance_name == "taOS._http._tcp.local."
     await pub.stop()
     for zc in (first, second):
         assert len(zc.unregistered) == 2 and zc.closed
     assert not pub.active and pub.service_instance_name is None
+
+
+_TWO_CARDS = {
+    "eth0": {"card": True, "ips": ["192.168.50.10"]},
+    "wlan0": {"card": True, "ips": ["192.168.50.11"]},
+}
+
+
+@pytest.mark.asyncio
+async def test_two_cards_on_one_network_cooperate(machine):
+    pub = machine(_TWO_CARDS, "192.168.50.10")
+    await pub.start()
+    first, second = [z for z in _Zc.instances if z.registered]
+    # Our own first announcement must not read as a conflict there.
+    assert second.cooperating == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_a_card_whose_listener_cannot_be_bound_is_not_added(machine, monkeypatch):
+    pub = machine(_TWO_CARDS, "192.168.50.10")
+    monkeypatch.setattr(mp, "hear_only_own_card", lambda zc, ip: False)
+    await pub.start()
+    # The first is announced anyway: unreachable would be worse.
+    assert _announced() == _own_only("192.168.50.10")
+    assert _Zc.instances[-1].closed
 
 
 @pytest.mark.asyncio
