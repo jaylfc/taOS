@@ -12,14 +12,14 @@ prj-locked (every route 403s). The signed-in user is usr_1.
 Control: POST /__fake/projects with any of
   {"seed": true}                      back to the seeded state, no recorded requests
   {"project_id": p, "event": {kind, payload}}   publish an event as the controller would
-  {"act": "claim|release|close|reopen|update|comment|create|quarantine", "project_id", "task_id",
+  {"act": "claim|release|close|reopen|update|comment|create|quarantine|delete", "project_id", "task_id",
    "actor", "patch", "body", "fields"}          change a card as another actor (state and event)
   {"drop": true}                      close every project event stream
   {"fail_next": {"status": 409, "error": "text", "path": "/claim"}}   refuse the next matching request
   {"forbid": ["prj-x"]}               403 on those projects
   {"unreachable": true}               reset every connection: stop answering (until false)
   {"delay_ms": n}                     delay every project route
-  {"hold": {"path": "/x", "ms": n}}   answer the next GET whose path and query contain "path" n ms late, with what it
+  {"hold": {"path": "/x", "ms": n}}   answer the next GET (or "times" GETs) whose path and query contain "path" n ms late, with what it
                                       held when it was asked (only routes that answer outside the lock: one card,
                                       the aggregate)
   {"members": {...}}                  members and invites knobs (see fake_members.py)
@@ -270,7 +270,9 @@ class H(fc.H):
         with lk:
             hold = P.get("hold")
             if hold and self.command == "GET" and hold["path"] in self.path:
-                P["hold"] = None
+                hold["times"] = hold.get("times", 1) - 1
+                if hold["times"] <= 0:
+                    P["hold"] = None
             else:
                 hold = None
         if hold:
@@ -515,6 +517,9 @@ class H(fc.H):
                                  element_id=None, created_by=actor, created_at=now(), updated_at=now())
                         P["tasks"][tid] = t
                     publish(pid, "task.created", {"id": tid, "task": dict(t)})
+                elif a == "delete":  # gone without a word
+                    with lk:
+                        P["tasks"].pop(b["task_id"], None)
                 else:
                     do(a, pid, b["task_id"], actor, b.get("patch"), silent=bool(b.get("silent")))
             if b.get("drop"):

@@ -56,6 +56,42 @@ class TstProjectsEngine : public QObject
     int streamTotal() { return QJsonDocument::fromJson(httpRaw(m_port, "GET", "/__fake/projects", {})).object().value(u"stream_total"_s).toInt(); }
     bool loaded(BoardEngine &e) { return e.state() == u"ready"_s && !e.loading() && e.readyCount() > 0 && e.live(); }
     QString firstId(CardModel *m) { return m->idAt(0); }
+    QString titleOf(BoardEngine &e, const QString &id) { return e.cardInfo(id).value(u"title"_s).toString(); }
+    void elsewhere(const QString &id, const QJsonObject &patch, bool silent)
+    {
+        control({{u"act"_s, u"update"_s}, {u"task_id"_s, id}, {u"actor"_s, u"taos-dev"_s}, {u"patch"_s, patch}, {u"silent"_s, silent}});
+    }
+    // Asks for the whole board again and holds the answer back. `marker` is changed without a word just before, so the
+    // answer carries it: when its new title shows, the late answer has been applied.
+    void askLate(BoardEngine &e, const QString &marker, const QString &path = u"/prj-taos/tasks"_s, int times = 1)
+    {
+        elsewhere(marker, {{u"title"_s, u"the late answer"_s}}, true);
+        const int before = countReqs(u"GET"_s, path.section(u'?', 0, 0));
+        control({{u"hold"_s, QJsonObject{{u"path"_s, path}, {u"ms"_s, 2000}, {u"times"_s, times}}}});
+        e.refresh();
+        QVERIFY(waitFor([&] { return countReqs(u"GET"_s, path.section(u'?', 0, 0)) >= before + times; }));
+        QTest::qWait(200); // the answer is taken, and held
+        QVERIFY(titleOf(e, marker) != u"the late answer"_s);
+    }
+    bool lateArrived(BoardEngine &e, const QString &marker)
+    {
+        return waitFor([&] { return titleOf(e, marker) == u"the late answer"_s; });
+    }
+    bool heldBy(BoardEngine &e, const QString &id, const QString &who)
+    {
+        return e.cardInfo(id).value(u"holder"_s).toString() == who && !e.cardInfo(id).value(u"pending"_s).toBool();
+    }
+    bool bodyIs(BoardEngine &e, const QString &id, const QString &body)
+    {
+        return e.cardInfo(id).value(u"body"_s).toString() == body && !e.cardInfo(id).value(u"pending"_s).toBool();
+    }
+    bool openBoard(BoardEngine &e)
+    {
+        e.setRunning(true);
+        const bool ok = waitFor([&] { return loaded(e) && !e.currentUserId().isEmpty(); });
+        QTest::qWait(500); // the reads that follow a first load are done
+        return ok;
+    }
 
 private Q_SLOTS:
     void initTestCase()
@@ -215,6 +251,165 @@ private Q_SLOTS:
         QVERIFY(waitFor(mine));
         QTest::qWait(2000); // the late answer has arrived
         QVERIFY(mine());
+    }
+
+    // ---- a read of the whole board that arrives after a change ------------------------------
+    void a_late_board_does_not_undo_a_claim()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString id = e.readyModelPtr()->idAt(0), marker = e.readyModelPtr()->idAt(1);
+        askLate(e, marker);
+        e.claim(id);
+        QVERIFY(waitFor([&] { return heldBy(e, id, u"usr_1"_s); }));
+        QVERIFY(lateArrived(e, marker));
+        QVERIFY(heldBy(e, id, u"usr_1"_s));
+        QVERIFY(e.progressModelPtr()->indexOfId(id) >= 0);
+        QCOMPARE(e.changedAway(), 1); // the marker, not the person's own claim
+    }
+    void a_late_board_does_not_drop_a_new_card()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString marker = e.readyModelPtr()->idAt(0);
+        QString made;
+        connect(&e, &BoardEngine::cardCreated, &e, [&](const QString &c) { made = c; });
+        askLate(e, marker);
+        e.createCard(u"made meanwhile"_s, u"text"_s, {}, 1);
+        QVERIFY(waitFor([&] { return !made.isEmpty(); }));
+        QVERIFY(lateArrived(e, marker));
+        QCOMPARE(titleOf(e, made), u"made meanwhile"_s);
+        QVERIFY(e.readyModelPtr()->indexOfId(made) >= 0);
+    }
+    void a_late_board_does_not_undo_an_edit()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString id = e.readyModelPtr()->idAt(0), marker = e.readyModelPtr()->idAt(1);
+        askLate(e, marker);
+        e.updateCard(id, {{u"body"_s, u"my new text"_s}});
+        QVERIFY(waitFor([&] { return bodyIs(e, id, u"my new text"_s); }));
+        QVERIFY(lateArrived(e, marker));
+        QVERIFY(bodyIs(e, id, u"my new text"_s));
+    }
+    void a_late_board_does_not_undo_what_an_event_said()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString id = e.readyModelPtr()->idAt(0), marker = e.readyModelPtr()->idAt(1);
+        askLate(e, marker);
+        elsewhere(id, {{u"body"_s, u"their new text"_s}}, false);
+        QVERIFY(waitFor([&] { return bodyIs(e, id, u"their new text"_s); }));
+        QVERIFY(lateArrived(e, marker));
+        QVERIFY(bodyIs(e, id, u"their new text"_s));
+    }
+    void a_late_board_does_not_undo_what_a_later_read_said()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString id = e.readyModelPtr()->idAt(0), marker = e.readyModelPtr()->idAt(1);
+        askLate(e, marker);
+        elsewhere(id, {{u"body"_s, u"their new text"_s}}, true);
+        control({{u"project_id"_s, u"prj-taos"_s},
+                 {u"event"_s, QJsonObject{{u"kind"_s, u"task.touched"_s}, {u"payload"_s, QJsonObject{{u"id"_s, id}}}}}});
+        QVERIFY(waitFor([&] { return bodyIs(e, id, u"their new text"_s); }));
+        QVERIFY(lateArrived(e, marker));
+        QVERIFY(bodyIs(e, id, u"their new text"_s));
+    }
+    void a_late_board_keeps_the_words_of_a_refusal()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString id = e.readyModelPtr()->idAt(0), marker = e.readyModelPtr()->idAt(1);
+        askLate(e, marker);
+        control({{u"fail_next"_s, QJsonObject{{u"status"_s, 409}, {u"error"_s, u"already claimed"_s}, {u"path"_s, u"/claim"_s}}}});
+        const auto words = [&] { return e.cardInfo(id).value(u"error"_s).toString().contains(u"already"_s, Qt::CaseInsensitive); };
+        e.claim(id);
+        QVERIFY(waitFor(words));
+        QVERIFY(lateArrived(e, marker));
+        QTest::qWait(500);
+        QVERIFY(words());
+    }
+    void a_late_my_work_read_does_not_undo_an_edit()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        e.selectProject(u"__mine__"_s);
+        QVERIFY(waitFor([&] { return e.myWork() && e.state() == u"ready"_s && e.readyModelPtr()->count() > 1; }));
+        QTest::qWait(500);
+        const QString id = e.readyModelPtr()->idAt(0), marker = e.readyModelPtr()->idAt(1);
+        askLate(e, marker, u"aggregate?status=open"_s, 2); // one of the two is the sidebar's count
+        e.updateCard(id, {{u"body"_s, u"my new text"_s}});
+        QVERIFY(waitFor([&] { return bodyIs(e, id, u"my new text"_s); }));
+        QVERIFY(lateArrived(e, marker));
+        QVERIFY(bodyIs(e, id, u"my new text"_s));
+    }
+    void a_card_gone_on_the_controller_still_goes()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        QString made;
+        connect(&e, &BoardEngine::cardCreated, &e, [&](const QString &c) { made = c; });
+        e.createCard(u"short lived"_s, {}, {}, 1);
+        QVERIFY(waitFor([&] { return !made.isEmpty(); }));
+        QTest::qWait(300);
+        control({{u"act"_s, u"delete"_s}, {u"task_id"_s, made}});
+        e.refresh();
+        QVERIFY(waitFor([&] { return e.cardInfo(made).isEmpty(); }));
+    }
+    void a_new_card_removed_while_the_board_was_on_its_way_goes_too()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString marker = e.readyModelPtr()->idAt(0);
+        QString made;
+        connect(&e, &BoardEngine::cardCreated, &e, [&](const QString &c) { made = c; });
+        askLate(e, marker);
+        e.createCard(u"short lived"_s, {}, {}, 1);
+        QVERIFY(waitFor([&] { return !made.isEmpty(); }));
+        control({{u"act"_s, u"delete"_s}, {u"task_id"_s, made}});
+        QVERIFY(lateArrived(e, marker));
+        QVERIFY(waitFor([&] { return e.cardInfo(made).isEmpty(); }));
+    }
+    void the_cache_holds_the_merged_cards()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString id = e.readyModelPtr()->idAt(0), marker = e.readyModelPtr()->idAt(1);
+        askLate(e, marker);
+        e.claim(id);
+        QVERIFY(waitFor([&] { return heldBy(e, id, u"usr_1"_s); }));
+        QVERIFY(lateArrived(e, marker));
+        QJsonArray rows;
+        double at = 0;
+        QVERIFY(BoardCache::read(u"prj-taos"_s, &rows, &at));
+        QString holder, title;
+        for (const QJsonValue &v : rows) {
+            const QJsonObject o = v.toObject();
+            if (o.value(u"id"_s) == id)
+                holder = o.value(u"claimed_by"_s).toString();
+            if (o.value(u"id"_s) == marker)
+                title = o.value(u"title"_s).toString();
+        }
+        QCOMPARE(holder, u"usr_1"_s);
+        QCOMPARE(title, u"the late answer"_s); // the rest is the answer
+    }
+    void the_persons_own_change_is_not_counted_as_changed_while_away()
+    {
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const QString id = e.readyModelPtr()->idAt(0), marker = e.readyModelPtr()->idAt(1);
+        e.claim(id);
+        QVERIFY(waitFor([&] { return heldBy(e, id, u"usr_1"_s); }));
+        // its own event, heard after the answer to the claim: stamped a moment later than the card itself
+        control({{u"project_id"_s, u"prj-taos"_s},
+                 {u"event"_s, QJsonObject{{u"kind"_s, u"task.claimed"_s},
+                                          {u"payload"_s, QJsonObject{{u"id"_s, id}, {u"claimed_by"_s, u"usr_1"_s}}}}}});
+        QTest::qWait(500);
+        elsewhere(marker, {{u"title"_s, u"the late answer"_s}}, true);
+        e.refresh();
+        QVERIFY(lateArrived(e, marker));
+        QCOMPARE(e.changedAway(), 1);
     }
 
     // ---- an answer that arrives after sign-out reaches nobody --------------------------------

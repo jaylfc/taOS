@@ -287,6 +287,9 @@ once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
   (kept per person, gone at sign-out) or accepts the loss. And `active` does not look at the window: it stays true
   while the window is minimised or behind another one, so a page that polls or plays something also checks
   `Window.visibility` and, if it matters, `Window.active`.
+- The board engine counts every change to a card (`m_cardRev`). A read, of one card or of the whole board, that was
+  asked before the latest change does not replace the card: it keeps what is on screen and is read again. Anything new
+  that writes to the engine's cards bumps the count.
 - `create/tab.cmake` is included like a tab folder's, for the new project form. `create` is not a tab.
 - The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
   `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots
