@@ -244,6 +244,11 @@ registers the machine as a worker (`POST /api/cluster/workers`, HMAC). A
 restart resumes the pending pairing: `/api/setup/first-run` reports it and the
 wizard returns to the join page. `taos-setup --tui` walks the same steps.
 
+**Passwords are held only until handed over.** The wizard's account step, Settings > Network and the bar's network
+menu empty a password field as soon as it is sent, and also on Cancel, Escape, Back, leaving the page, hiding or
+closing. After a failure the person types it again. A new password field follows the same rule and gets a test
+(`tst_account`, `tst_networkpage`, `test_netmenu`).
+
 ### taOStask (`native/apps/taostask`, `taos-task`, `my.taos.task`)
 
 Native live monitor and controller for graphics card work, queues, priorities,
