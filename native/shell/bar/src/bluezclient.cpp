@@ -346,7 +346,7 @@ void BluezClient::pair(const QString &path) {
         if (isError(r)) {
             setBusy(&m_model, path, false);
             if (!r.errorName().endsWith(QLatin1String("AlreadyExists"))) {
-                setError(errorWords(r.errorName(), name), path);
+                setError(errorWords(r.errorName(), name));
                 return;
             }
         }

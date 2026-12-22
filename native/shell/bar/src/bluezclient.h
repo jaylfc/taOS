@@ -178,7 +178,7 @@ private:
     void registerAgent();
     void unregisterAgent();
     void onAgentRequest(int kind, const QString &dev, const QString &code);
-    // devicePath: the device a connect or pair error is about; it goes when that device connects.
+    // devicePath: the device a connect error is about; it goes when that device connects.
     void setError(const QString &t, const QString &devicePath = QString());
     void secondLook(const QString &path, const QString &name, const QString &errName, int attempt);
     QString nameOf(const QString &path) const;

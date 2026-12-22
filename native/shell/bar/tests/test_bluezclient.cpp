@@ -232,14 +232,16 @@ private slots:
         QVERIFY(client->errorText().isEmpty());
         QVERIFY(!busy(p));
     }
-    void pairErrorClearsWhenTheDeviceConnects() {
+    // Only a connect error goes on connect: a refused pairing is another kind (the link also comes up while pairing).
+    void pairErrorStaysWhenTheLinkComesUp() {
         makeFake();
         const QString p = pairedDevice();
         bz->methods[DV + ".Pair"] = [this](const QDBusMessage &m) { bz->error(m, "org.bluez.Error.AuthenticationFailed"); };
         client->pair(p);
         QTRY_VERIFY(!client->errorText().isEmpty());
         bz->setProp(p, DV, "Connected", true);
-        QTRY_VERIFY(client->errorText().isEmpty());
+        QTRY_VERIFY(client->devices()->entry(p)->connected);
+        QVERIFY(!client->errorText().isEmpty());
     }
     void deviceGoneDuringTheWaitIsStillReported() {
         makeFake();
