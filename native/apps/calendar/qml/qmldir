@@ -1,0 +1,9 @@
+module my.taos.calendar
+Main 1.0 Main.qml
+WeekGrid 1.0 WeekGrid.qml
+EventCard 1.0 EventCard.qml
+EventPopover 1.0 EventPopover.qml
+Sidebar 1.0 Sidebar.qml
+PhoneLayout 1.0 PhoneLayout.qml
+Toolbar 1.0 Toolbar.qml
+EventSheet 1.0 EventSheet.qml

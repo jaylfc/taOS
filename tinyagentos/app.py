@@ -115,6 +115,7 @@ from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.llm_proxy import LLMProxy
 from tinyagentos.lora_store import LoraStore
 from tinyagentos.mail_store import MailAccountStore
+from tinyagentos.calendar_store import CalendarStore
 from tinyagentos.mcp import MCPServerStore, MCPSupervisor
 from tinyagentos.mcp.marketplace import (
     MCPMarketplace,
@@ -429,6 +430,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     broker_store = BrokerStore(default_broker_path(data_dir))
     broker_service = BrokerService(broker_store)
     mail_store = MailAccountStore(data_dir / "mail.db")
+    calendar_store = CalendarStore(data_dir / "calendar.db")
     github_identities_store = GitHubIdentitiesStore(data_dir / "github_identities.db")
     github_app_installations = GitHubAppInstallations(data_dir)
     relationship_mgr = RelationshipManager(data_dir / "relationships.db")
@@ -904,6 +906,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         ])
         await guest_outbox.prune()
         app.state.mail_store = mail_store
+        app.state.calendar_store = calendar_store
         app.state.todo_store = todo_store
         app.state.coding_launcher = coding_launcher
         projects_root.mkdir(parents=True, exist_ok=True)
