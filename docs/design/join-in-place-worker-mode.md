@@ -122,20 +122,43 @@ live rollout, not hardcoded here.
 
 ## Incus remote trust setup (the trust chain)
 
-1. Joining machine: `incus config trust add <controller-enroll>` -> one-time
-   token (the daemon runs this only if incus is present; macOS/Windows skip).
-2. Joining machine: signed `POST /api/cluster/workers/{name}/incus-enroll`
-   `{incus_url: https://<lan-ip>:<safe-port>, token}`.
-3. Controller: `containers.remote_add(name, url, token)` ->
-   `incus remote add <name> <url> --token <token> --accept-certificate`,
-   pinning the machine's certificate. Idempotent: a remote already pointing at
-   the same URL is a no-op; a different URL is refused.
-4. The controller's existing privileged-LXC check (security.privileged /
-   nesting on the `taos-worker` container) only sets `worker.degraded`; it does
-   NOT fail enrollment. Join-in-place has no `taos-worker` LXC, so the check
-   takes its "incus info failed, do not flag" branch and enrollment completes
-   clean. This is exactly the "without the privileged worker LXC" property the
-   card asks for.
+One implementation, `tinyagentos/worker/incus_enroll_root.py`, in this order.
+Every write is skipped when the host already matches, so a second run changes
+nothing.
+
+1. Read the worker's signing key. Not paired: stop.
+2. Create the incus project (default `taos`) restricted, or bring a project
+   taOS created back to those settings. A project of that name with instances
+   that taOS did not create is refused. If this fails, nothing is sent.
+3. Put `core.https_address` on one address and a port from 30000-32767, record
+   the port in `/etc/taos/ports.tsv`.
+4. Signed `POST /api/cluster/workers/{name}/incus-enroll` with
+   `check_only: true`: is there already a remote that sees only this project?
+5. Remove any trust entry for this controller that is not limited to exactly
+   that project. While one exists, incus keeps trusting the certificate without
+   limits and ignores a new token.
+6. `incus config trust add taos-controller-enroll --restricted --projects
+   <project>`, then the signed POST with the token. The token is held in memory
+   only, and revoked afterwards.
+7. Controller (`containers/remote_scoped.py`): `incus remote add ... --project
+   <project>` with the token on stdin, then `incus project list <name>:` must
+   show that project alone, or the remote is removed and the request fails.
+
+Project settings and why: `features.profiles=false` so containers use the host's
+default profile and its pool (a restricted key can only read it);
+`features.images` and `features.storage.volumes` are true so the key cannot
+write to or attach another project's objects; `restricted.devices.proxy=block`
+because a proxy device connects from the host side as root and could reach the
+incus admin socket; `restricted.devices.disk=managed` (no host paths);
+`restricted.networks.access` set to the default profile's networks because
+without it a restricted key can create new bridges in the default project.
+
+Limits: the key can still read the default project's profiles and networks, and
+containers it creates are on the host's managed network. Behaviour was checked
+against the incus source, not against a running daemon.
+
+Workers in the default `lxc` mode still enrol the incus nested in their worker
+LXC without a project; that path is unchanged here.
 
 ## Installer path (tsk-4dfk6e)
 
@@ -154,10 +177,13 @@ dir `/var/lib/taos-cluster-worker/state`.
   path until the narrow root helper (fixed, logged action list) lands.
 - Pairing runs in the foreground (`--pair-only`, as `taos`) so the PIN prints
   on the installer's terminal; the service then starts with a key in place.
-- The unit runs `... --headless --join-in-place --no-incus-enroll`. Enrolment
-  needs incus token generation, which needs root-equivalent incus access; it
-  moves to a root-helper action (tsk-yqnv6q) before enrolment is turned on
-  (`TAOS_INCUS_ENROLL=1` is the opt-in until then).
+- The unit always runs `... --headless --join-in-place --no-incus-enroll`.
+  Enrolment is one root step of the installer, `TAOS_INCUS_ENROLL=1`, run after
+  the service is active. The installer copies the single enrolment file into a
+  root-owned directory, checks its pinned sha256 and runs it with the system
+  `python3 -I`, so nothing `taos` can write runs as root. Re-running it enrols a
+  worker that joined earlier without a new pairing. Enrolment without a person
+  needs the root helper (tsk-yqnv6q).
 - `TAOS_INCUS_PORT` must be 30000-32767 and is recorded once in
   `/etc/taos/ports.tsv`.
 
@@ -172,6 +198,10 @@ dir `/var/lib/taos-cluster-worker/state`.
   hand: the `taos` system user, the checkout in the install dir (owned by
   `taos`), the state dir with the signing key, and the `/etc/taos/ports.tsv`
   line. The installer never touches an install dir another service uses.
+- Enrolment: `incus config trust remove <fingerprint>` for
+  `taos-controller-enroll`, unset `core.https_address` if nothing else uses it,
+  remove the port's line from `/etc/taos/ports.tsv`, and `incus project delete
+  taos` once it is empty.
 - Controller side: remove the remote (`DELETE /api/cluster/remotes/<name>` or
   `incus remote remove`) and unregister the worker
   (`DELETE /api/cluster/workers/<name>`, which revokes the signing key and ends

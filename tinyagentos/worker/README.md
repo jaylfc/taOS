@@ -57,27 +57,28 @@ machine's address and a pairing PIN; the controller owner types both into
 taOS > Cluster > Add worker), registers with the controller, and advertises
 the engines already running on the host, discovered live by the worker
 agent's backend probe (defaults, `TAOS_EXTRA_BACKENDS`, and the worker
-manifest). It then puts this machine's incus HTTPS listener on a
-safe-range port (default 30900; override with `--incus-port`) bound to ONE
-address - the local address the controller reaches this machine on
-(override with `--incus-address`; a wildcard is refused) - and enrolls
-it as a controller remote with a pinned certificate, so the controller can
-manage this machine's incus containers. An existing `core.https_address`
-pointing elsewhere is not clobbered (pass `--replace-incus-listener` to
-replace it). No root, no LXC, no `install-worker.sh`.
+manifest). Enrolling this machine's incus with the controller needs incus admin rights.
+With the installer it is one root step (`TAOS_INCUS_ENROLL=1`, below); the
+`taos` service itself runs with `--no-incus-enroll`. A daemon run by hand by a
+user with those rights does the same steps: it puts the incus HTTPS listener on
+a safe-range port (default 30900, `--incus-port`) bound to ONE address (the one
+the controller reaches this machine on, `--incus-address`; wildcards are
+refused; an existing listener is kept unless `--replace-incus-listener`) and
+enrolls it as a controller remote with a pinned certificate.
 
-The controller's incus trust key is restricted: the machine creates an incus
-project (`--incus-project`, default `taos`) if it is missing and issues the
-token with `--restricted --projects <project>`, so the controller manages only
-containers inside that project and cannot see anything else on the machine.
-The project is `restricted=true` (unprivileged only, no host path mounts unless `--incus-disk-path <prefix>` allow-lists them, proxy and GPU devices allowed). Containers in the `default` project are not visible to it. There is no
-unrestricted fallback; a failure to create the project refuses enrollment.
+The controller's incus trust key is limited to one project (`--incus-project`,
+default `taos`). The project is created, or brought back to these settings, with
+`restricted=true`: unprivileged containers only, no nesting, low-level config or
+interception, disks limited to incus-managed ones (no host paths), no proxy
+devices, no raw host devices, GPU allowed, and only the networks the host's
+`default` profile uses. It shares the `default` profile (read-only for this key),
+so containers land on the pool that profile names; images and storage volumes are
+its own. Containers in other projects cannot be listed or changed. A project of
+that name that already holds instances and was not created by taOS is refused.
+There is no unrestricted fallback.
 
-Enrollment needs the worker registered first, so the daemon registers
-before it enrolls; if the controller's incus-enroll route rejects the call
-the machine still pairs and advertises engines. On hosts without incus
-(macOS, Windows) the enrollment step is skipped and reported, and pairing +
-engine advertisement still work.
+Enrollment needs the worker registered first. On hosts without incus (macOS,
+Windows) it is skipped, and pairing and engine advertisement still work.
 
 Once enrolled, the controller can list the incus containers already running
 on this machine: `GET /api/cluster/workers/<name>/instances` (admin or local
@@ -121,8 +122,13 @@ units), by its own path, through any symlink to it, or through a link inside it,
 that does not see /run, user units or cron, so use a folder of its own): set `TAOS_INSTALL_DIR` to a folder of its own. The state dir is mode 0700 and the unit runs with `UMask=0077`, and the
 signing key is created 0600, so nothing in it is readable by other accounts. The
 controller URL is required. Pairing runs in the foreground as `taos` (the PIN
-shows on the installer's terminal) before the service starts. The unit passes
-`--no-incus-enroll` unless `TAOS_INCUS_ENROLL=1`. `TAOS_INCUS_PORT`
+shows on the installer's terminal) before the service starts. The unit always
+passes `--no-incus-enroll`: `taos` has no incus rights and is never added to
+`incus-admin`. `TAOS_INCUS_ENROLL=1` adds one root step after the service is up
+that enrols this machine with the project-limited key described above
+(`TAOS_INCUS_PROJECT`, `TAOS_INCUS_REPLACE_LISTENER=1`). To enrol a worker that
+joined earlier, run the installer again with it: no new pairing, and a second run
+changes nothing. `TAOS_INCUS_PORT`
 (30000-32767 only) adds `--incus-port` and a line in `/etc/taos/ports.tsv`.
 In-place writes no sudoers drop-in and installs no deploy helper yet: remote
 engine installs arrive with the narrow helper allow-list (tsk-yqnv6q). On a

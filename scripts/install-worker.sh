@@ -52,10 +52,15 @@
 #                             foreground (PIN on this terminal) before the
 #                             service starts. The only root action granted to
 #                             `taos` is the one deploy helper (sudoers).
-#     TAOS_INCUS_ENROLL       in-place only: 1 enrols this host's incus daemon
-#                             as a controller remote. Default off (the daemon
-#                             runs with --no-incus-enroll) until incus token
-#                             generation moves to a root helper (tsk-yqnv6q).
+#     TAOS_INCUS_ENROLL       in-place only: 1 enrols this host's incus with
+#                             the controller, as one root step after the worker
+#                             service is up. The controller's key is limited to
+#                             one incus project. Re-run with this set to enrol
+#                             a worker that joined earlier (no new pairing).
+#                             Default off; the service itself never enrols.
+#     TAOS_INCUS_PROJECT      with TAOS_INCUS_ENROLL: that project (default taos)
+#     TAOS_INCUS_REPLACE_LISTENER  with TAOS_INCUS_ENROLL: 1 replaces an
+#                             existing core.https_address listener
 #     TAOS_INCUS_PORT         in-place only: incus listener port for
 #                             --incus-port; must be inside 30000-32767 and is
 #                             recorded in /etc/taos/ports.tsv.
@@ -133,6 +138,10 @@ WORKER_UNIT_PATH="/etc/systemd/system/tinyagentos-worker.service"
 SUDOERS_FILE="/etc/sudoers.d/taos-worker"
 HELPER_DST="/usr/local/bin/taos-deploy-helper"
 PORTS_TSV="/etc/taos/ports.tsv"
+# The root enrolment step runs this file from a root-owned copy, and only if it
+# matches this digest: the checkout belongs to `taos` on a re-run.
+ENROL_PYTHON="/usr/bin/python3"
+INCUS_ENROLL_SHA256="e094cdf0fa35c583200fceeaa632dc148dc75585435a59147d8f332b58e46cb2"
 BRANCH="${TAOS_BRANCH:-master}"
 REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS}"
 SERVICE_MODE="${TAOS_SERVICE:-auto}"
@@ -2102,6 +2111,37 @@ record_incus_port() {
     log "recorded port $port in $PORTS_TSV"
 }
 
+# TAOS_INCUS_ENROLL=1: the one root step that lets the controller use this
+# host's incus, inside one restricted project. `taos` gets no incus rights.
+enrol_incus_in_place() {
+    [[ "${TAOS_INCUS_ENROLL:-}" == "1" ]] || return 0
+    if ! command -v incus >/dev/null 2>&1; then
+        log "incus is not installed: this worker is not enrolled"
+        return 0
+    fi
+    local sudo_cmd=""
+    [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
+    local src="$INSTALL_DIR/tinyagentos/worker/incus_enroll_root.py" dir copy got rc=0
+    [[ -f "$src" && ! -L "$src" ]] || die "cannot enrol: $src is missing from this checkout (branch $BRANCH)"
+    dir="$($sudo_cmd mktemp -d)" || die "cannot enrol: no temporary directory"
+    copy="$dir/incus_enroll_root.py"
+    $sudo_cmd cp "$src" "$copy"
+    got="$($sudo_cmd sha256sum "$copy" | cut -d' ' -f1)"
+    if [[ "$got" != "$INCUS_ENROLL_SHA256" ]]; then
+        $sudo_cmd rm -f "$copy"
+        $sudo_cmd rmdir "$dir"
+        die "cannot enrol: $src does not match this installer; use the installer from the same branch ($BRANCH)"
+    fi
+    local args=("$CONTROLLER_URL" --name "$WORKER_NAME" --state-dir "$WORKER_STATE_DIR"
+        --project "${TAOS_INCUS_PROJECT:-taos}" --port "${TAOS_INCUS_PORT:-30900}"
+        --ports-file "$PORTS_TSV")
+    [[ "${TAOS_INCUS_REPLACE_LISTENER:-}" == "1" ]] && args+=(--replace-listener)
+    $sudo_cmd "$ENROL_PYTHON" -I "$copy" "${args[@]}" || rc=$?
+    $sudo_cmd rm -f "$copy"
+    $sudo_cmd rmdir "$dir"
+    (( rc == 0 )) || die "the worker is installed and running, but incus enrolment was refused (reason above); fix it and re-run with TAOS_INCUS_ENROLL=1"
+}
+
 # Foreground pairing as taos so the PIN prints on this terminal.
 pair_in_place() {
     local sudo_cmd=""
@@ -2236,10 +2276,9 @@ install_linux_systemd_in_place() {
     [[ "$(id -u)" != "0" ]] && sudo_cmd="sudo"
     validate_incus_port
 
-    local flags="--headless --join-in-place"
-    if [[ "${TAOS_INCUS_ENROLL:-}" != "1" ]]; then
-        flags="$flags --no-incus-enroll"
-    fi
+    # The service never enrols: `taos` has no incus rights. See
+    # enrol_incus_in_place for the root step.
+    local flags="--headless --join-in-place --no-incus-enroll"
     if [[ -n "${TAOS_INCUS_PORT:-}" ]]; then
         flags="$flags --incus-port $TAOS_INCUS_PORT"
     fi
@@ -2287,6 +2326,7 @@ UNIT
     log "worker running as system service (join-in-place)"
     IN_PLACE_DONE=1
     log "logs:  journalctl -u tinyagentos-worker -f"
+    enrol_incus_in_place
 }
 
 install_linux_systemd_system() {
@@ -2455,6 +2495,7 @@ if [[ "${WORKER_MODE:-lxc}" == "in-place" && "$SERVICE_MODE" != "skip" ]]; then
 fi
 
 if [[ "$SERVICE_MODE" == "skip" ]]; then
+    [[ "${TAOS_INCUS_ENROLL:-}" == "1" ]] && warn "TAOS_INCUS_ENROLL needs the worker service: not enrolling with TAOS_SERVICE=skip"
     log "TAOS_SERVICE=skip — not installing a service unit"
     log "run manually: cd $INSTALL_DIR && ./.venv/bin/python -m tinyagentos.worker $CONTROLLER_URL --name $WORKER_NAME"
 else

@@ -169,6 +169,8 @@ Match the user's symptom against that log before reasoning from scratch. Known f
 
 **"How do I add another machine to the cluster?"** — Open Cluster on your main taOS, then on the other machine run the worker script from Cluster's add-machine instructions. Approve the pairing code in Cluster.
 
+**"Why can't taOS run agents on my worker?"** — The worker's detail in Cluster says why (also `taosctl cluster agent-access <name>`). No incus access: on a Linux worker joined in place, run its installer again with `TAOS_INCUS_ENROLL=1`; the controller's key is then limited to the `taos` incus project and nothing else on that machine. Remote agent deploys are still refused until the network LLM gateway is built.
+
 **"What models can I run?"** — Open Models: the catalog marks what fits your hardware. Small boards run 1-3B quantized well; 8GB handles 7B quantized; GPUs and Apple Silicon handle larger. Cloud models work on anything with a provider key.
 
 **"How do I back up taOS?"** — Copy the whole data directory while taOS is stopped, or use Settings > Backups.

@@ -33,6 +33,10 @@ def register(subparsers) -> None:
     # ---- workers ---------------------------------------------------------
     verbs.add_parser("workers", help="List cluster workers").set_defaults(func=_workers)
 
+    aa = verbs.add_parser("agent-access", help="Can taOS run agents on a worker, or why not (admin)")
+    aa.add_argument("name", help="Worker name")
+    aa.set_defaults(func=_agent_access)
+
     for verb, fn, helptext in (
         ("remove", _remove, "Unregister a worker (admin)"),
         ("revoke", _revoke, "Revoke a worker's signing key (admin)"),
@@ -200,6 +204,10 @@ def register(subparsers) -> None:
 
 def _workers(args, client):
     return client.get("/api/cluster/workers")
+
+
+def _agent_access(args, client):
+    return client.get(f"/api/cluster/workers/{_q(args.name)}/agent-access")
 
 
 def _remove(args, client):

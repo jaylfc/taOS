@@ -22,37 +22,32 @@ already exists and is tested on its own:
 2. ``advertise_engines`` - the live backend list the ``WorkerAgent`` probe
    discovered (defaults + TAOS_EXTRA_BACKENDS + the worker manifest), which is
    what rides in the signed registration and every heartbeat.
-3. ``enroll_incus_remote`` - generate a one-time incus trust token on this host
-   and POST the signed ``/api/cluster/workers/{name}/incus-enroll`` with the
-   machine's incus HTTPS URL. The controller runs ``incus remote add ...
-   --accept-certificate`` (tinyagentos.containers.remote_add), pinning this
-   machine's certificate. The controller's privileged-LXC check only flags
-   ``degraded``; a join-in-place machine has no worker LXC and enrolls clean.
+3. ``enroll_incus_remote`` - restrict an incus project on this host, generate a
+   one-time trust token limited to it and POST the signed
+   ``/api/cluster/workers/{name}/incus-enroll``. The controller adds the remote,
+   pinning this machine's certificate, and keeps it only if its key sees that
+   project alone.
 
 The HTTP client is injected so tests drive every round-trip without real HTTP
 (the repo convention). The incus CLI is reached only through
-``tinyagentos.containers.remote_generate_token`` / ``remote_add``, which run
-the ``incus`` binary and are stubbed in tests.
+``worker.incus_enroll_root`` (worker side) and ``containers.remote_scoped``
+(controller side), which run the ``incus`` binary and are stubbed in tests.
 """
 from __future__ import annotations
 
-import json as _json
+import asyncio
 import logging
 import socket
 from pathlib import Path
 
 from tinyagentos import containers
-from tinyagentos.containers import remote_generate_token
+from tinyagentos.worker import incus_enroll_root
 from tinyagentos.worker.pairing import (
     load_signing_key,
     run_manual_pairing,
-    sign_request_headers,
 )
 
 logger = logging.getLogger(__name__)
-
-# The signed enrollment endpoint, same path the worker installer uses.
-INCUS_ENROLL_PATH = "/api/cluster/workers/{name}/incus-enroll"
 
 # taOS safe host-port range (Jay's rule; routes/first_run.py). The incus HTTPS
 # endpoint a join-in-place machine enrolls lives here, never on the incus
@@ -126,46 +121,30 @@ async def enroll_incus_remote(
     incus_url: str,
     state_dir: Path,
     *,
-    client_name: str = "taos-controller-enroll",
+    incus_project: str = incus_enroll_root.DEFAULT_PROJECT,
 ) -> dict:
-    """Enroll this machine's incus daemon as a controller remote.
+    """Enrol this machine's incus daemon as a controller remote.
 
-    Generates a one-time trust token on this host
-    (``incus config trust add``) and POSTs the signed
-    ``/api/cluster/workers/{name}/incus-enroll`` with the incus HTTPS URL +
-    token. The controller pins this machine's certificate when it runs
-    ``incus remote add --accept-certificate``.
-
-    Fail closed: no signing key means no enrollment (nothing is sent). A
-    non-2xx controller answer raises, so the caller sees the rejection.
+    Runs the same steps as the installer's root step
+    (``worker.incus_enroll_root.enrol``), so the trust token is always limited
+    to ``incus_project`` and the controller can act only inside it. Returns
+    ``{"enrolled": bool}`` with the reason in ``error`` when refused. Needs
+    incus admin rights, which the ``taos`` service user does not have.
     """
-    key = load_signing_key(state_dir)
-    if key is None:
-        logger.error(
-            "not paired: no signing key at %s; pair before enrolling incus",
-            state_dir,
+    loop = asyncio.get_running_loop()
+
+    def post(url: str, body: bytes, headers: dict) -> tuple[int, str]:
+        call = client.post(url, content=body, headers=headers, timeout=150)
+        resp = asyncio.run_coroutine_threadsafe(call, loop).result()
+        return resp.status_code, resp.text
+
+    try:
+        await asyncio.to_thread(
+            incus_enroll_root.enrol, controller_url, name, incus_url, state_dir,
+            project=incus_project, post=post, run=incus_enroll_root.run_command,
         )
-        return {"enrolled": False, "error": "not_paired"}
-
-    token_result = await remote_generate_token(client_name)
-    if not token_result.get("success") or not token_result.get("token"):
-        return {
-            "enrolled": False,
-            "error": f"trust token failed: {token_result.get('output', '')}",
-        }
-    token = token_result["token"]
-
-    path = INCUS_ENROLL_PATH.format(name=name)
-    body = _json.dumps({"incus_url": incus_url, "token": token}).encode()
-    headers = sign_request_headers(key, name, "POST", path, body)
-    headers["content-type"] = "application/json"
-
-    controller_url = controller_url.rstrip("/")
-    resp = await client.post(f"{controller_url}{path}", content=body, headers=headers)
-    if resp.status_code // 100 != 2:
-        raise RuntimeError(
-            f"incus-enroll rejected with HTTP {resp.status_code}: {resp.text[:300]}"
-        )
+    except incus_enroll_root.Refused as exc:
+        return {"enrolled": False, "error": str(exc)}
     return {"enrolled": True}
 
 
@@ -341,6 +320,7 @@ async def run_join_in_place_daemon(
     advertise_ip: str | None = None,
     extra_capabilities: list[str] | None = None,
     enroll_incus: bool = True,
+    incus_project: str = incus_enroll_root.DEFAULT_PROJECT,
 ) -> None:
     """Run the join-in-place host service until interrupted.
 
@@ -415,6 +395,7 @@ async def run_join_in_place_daemon(
         async with httpx.AsyncClient(timeout=15) as client:
             enroll = await enroll_incus_remote(
                 client, controller_url, name, incus_url, state_dir,
+                incus_project=incus_project,
             )
         if enroll.get("enrolled"):
             print("[join] incus remote enrolled (pinned certificate)")

@@ -1,4 +1,4 @@
-"""Worker incus enrolment route.
+"""Worker incus enrolment and agent-access routes.
 
 Moved out of ``routes/cluster.py`` (which sits at its file-size ratchet).
 Registered by ``routes/cluster_group.py`` with the cluster router.
@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import subprocess
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from tinyagentos.auth_context import require_admin
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
+from tinyagentos.containers import remote_scoped
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +25,11 @@ router = APIRouter()
 
 class IncusEnrollRequest(BaseModel):
     incus_url: str
-    token: str
+    token: str = ""
+    # Set by a worker whose key is limited to one incus project.
+    incus_project: str | None = None
+    # With incus_project: only report whether that enrolment already works.
+    check_only: bool = False
 
 
 @router.post("/api/cluster/workers/{name}/incus-enroll")
@@ -78,11 +85,30 @@ async def incus_enroll(request: Request, name: str, body: IncusEnrollRequest):
     except Exception as exc:
         return JSONResponse({"error": f"invalid incus_url: {exc}"}, status_code=400)
 
+    project = body.incus_project
+    if project is not None:
+        if project == "default" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}", project):
+            return JSONResponse({"error": f"invalid incus_project {project!r}"}, status_code=400)
+        if body.check_only:
+            return {
+                "ok": True,
+                "enrolled": await remote_scoped.is_enrolled(name, body.incus_url, project),
+                "client_fingerprint": remote_scoped.client_fingerprint(),
+            }
+    if not body.token:
+        return JSONResponse({"error": "token is required"}, status_code=400)
+
     try:
-        result = await containers.remote_add(name, body.incus_url, token=body.token)
+        if project is not None:
+            result = await remote_scoped.add(name, body.incus_url, body.token, project)
+        else:
+            result = await containers.remote_add(name, body.incus_url, token=body.token)
     except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
+    if result["success"] and project is not None:
+        # No worker LXC exists on a project-limited host: nothing else to check.
+        return {"ok": True}
     if result["success"]:
         # Verify the worker LXC was launched with security.privileged=true and
         # security.nesting=true. If either is missing, mark the worker as
@@ -118,3 +144,11 @@ async def incus_enroll(request: Request, name: str, body: IncusEnrollRequest):
             logger.warning("could not verify worker LXC privilege for %s: %s", name, exc)
         return {"ok": True}
     return JSONResponse({"ok": False, "error": result["output"]}, status_code=500)
+
+
+@router.get("/api/cluster/workers/{name}/agent-access", dependencies=[Depends(require_admin)])
+async def worker_agent_access(request: Request, name: str):
+    """Whether taOS can run agents on this worker, or why not."""
+    if not request.app.state.cluster_manager.get_worker(name):
+        return JSONResponse({"error": f"Worker '{name}' not found"}, status_code=404)
+    return await remote_scoped.agent_access(name)

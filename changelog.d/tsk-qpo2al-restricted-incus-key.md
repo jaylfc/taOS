@@ -1,9 +1,23 @@
 ### Security
-- Join-in-place workers now give the controller a restricted incus trust key limited to one incus project (default `taos`), instead of a key with full admin over every container on the machine. The joining machine creates the project if it is missing (or re-applies the settings if it exists), then issues the one-time token with `--restricted --projects <project>`. The project itself is `restricted=true`: unprivileged containers only, no nesting or low-level config, no raw device nodes, proxy and GPU devices allowed, no host path mounts unless `--incus-disk-path <prefix>` (repeatable) allow-lists them. It shares the default project's images, profiles and storage volumes. There is no unrestricted fallback: an empty project, the `default` project, or a failure to create the project refuses enrollment.
+- A worker joined in place now gives the controller an incus key limited to one incus project (default `taos`) instead of full admin over every container on that machine. The project is restricted: unprivileged containers only, no nesting or low-level config, no host paths, no raw host devices, no proxy devices (a proxy device can reach the host's incus admin socket), and only the networks the host's default profile already uses. A project that cannot be set up refuses enrolment before anything is sent. The controller accepts the remote only if its key sees that project alone, and it hands the one-time token to incus on stdin, not on the command line.
+- The `taos` service user still has no incus rights and is never added to `incus-admin`.
 
 ### Added
-- `python -m tinyagentos.worker <controller> --join-in-place --incus-project <name>` chooses the project (default `taos`). The signed `POST /api/cluster/workers/{name}/incus-enroll` body gains an optional `incus_project`; when present the controller runs `incus remote add ... --project <name>` so deploys to that remote land in the project. Workers that omit it behave as before, so older workers still enrol. New helper `tinyagentos.containers.ensure_project(name)`.
+- Installer: `TAOS_INCUS_ENROLL=1` (with `TAOS_WORKER_MODE=in-place`) enrols the machine as one root step after the worker service is up. To enrol a worker that joined earlier, run the installer again with the same settings and this variable: no new pairing, containers in other projects are not listed or changed, and a second run changes nothing. `TAOS_INCUS_PROJECT` picks the project; `TAOS_INCUS_REPLACE_LISTENER=1` replaces an existing `core.https_address`; `TAOS_INCUS_PORT` (30000-32767, default 30900) is recorded in `/etc/taos/ports.tsv`.
+- Cluster app, worker detail (desktop and phone): one line, "taOS can run agents here" or the reason why not. Today every remote agent is refused because the network LLM gateway is not built, so an enrolled worker shows that reason.
+- Agent and CLI path for the same answer: `GET /api/cluster/workers/{name}/agent-access` and `taosctl cluster agent-access <name>`.
+- `python -m tinyagentos.worker <controller> --join-in-place --incus-project <name>`.
+
+### Changed
+- The worker service always runs with `--no-incus-enroll`; `TAOS_INCUS_ENROLL=1` no longer removes that flag.
+- `GET /api/cluster/workers/{name}/instances` shows only the instances of the taOS project on a project-limited worker.
 
 ### Upgrade notes
-- Containers already in the `default` project on a joining machine are not visible to the restricted key; moving them into the project is separate adoption work. Keep `--no-incus-enroll` on machines where the controller must manage existing containers. To roll back, remove the remote on the controller and the trust entry on the machine (`incus config trust remove`), then re-join.
-- Desktop and mobile: no UI change.
+- Update the controller first: an older controller cannot confirm a limited key and the installer refuses without creating a token.
+- An earlier unrestricted trust entry for this controller is removed by the enrolment step and replaced by the limited one.
+- Containers in the `default` project are not reachable with the limited key. Moving them into the taOS project is separate work.
+- App installs on a project-limited worker that need a proxy device or a host path mount are refused by incus.
+- To roll back: on the controller `incus remote remove <worker>`; on the worker `incus config trust list`, then `incus config trust remove <fingerprint>` for `taos-controller-enroll`, `incus config unset core.https_address` if nothing else uses it, delete the port's line from `/etc/taos/ports.tsv`, and `incus project delete taos` once it is empty. The old unrestricted access is not restored by any taOS step.
+
+### Known limitations
+- Not yet run against a real incus daemon or worker.

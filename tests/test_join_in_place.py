@@ -10,8 +10,8 @@ tinyagentos.worker.join_in_place:
                            (pinned certificate), via the signed incus-enroll.
 
 All HTTP is driven through an injected client (the repo's test convention);
-the incus CLI is stubbed through tinyagentos.containers._run (the pattern in
-tests/test_container_migration.py). No real controller, no real incus daemon.
+the incus CLI is stubbed: ``tinyagentos.containers._run`` for the listener,
+``tests/fake_incus.py`` for enrollment. No real controller, no real incus daemon.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.fake_incus import incus, new_state
 from tinyagentos.worker import join_in_place as jip
 from tinyagentos.worker.pairing import (
     save_signing_key,
@@ -181,19 +182,26 @@ async def test_advertise_engines_filters_stopped_and_empty():
 # ======================================================================
 # 3. incus remote registration (pinned certificate)
 # ======================================================================
+def _incus_stub(state):
+    def run(argv):
+        return incus(argv[1:], state)
+    return patch.object(jip.incus_enroll_root, "run_command", run)
+
+
 @pytest.mark.asyncio
 async def test_enroll_generates_trust_token_and_signed_enroll(tmp_path):
-    """enroll_incus_remote generates a one-time incus trust token on this host
+    """enroll_incus_remote mints a one-time token limited to the taOS project
     and POSTs the signed /api/cluster/workers/{name}/incus-enroll with the
     incus URL + token, so the controller pins this machine's certificate."""
     key = b"\x33" * 32
     save_signing_key(tmp_path, key)
-    client = _FakeClient(responses=[_FakeResponse(200, {"ok": True})])
+    client = _FakeClient(responses=[
+        _FakeResponse(200, {"ok": True, "enrolled": False}),
+        _FakeResponse(200, {"ok": True}),
+    ])
+    state = new_state()
 
-    trust_output = "Certificate added\nJwjMzYPKTYIO:5qlq+abc123token\n"
-    with patch.object(jip, "remote_generate_token",
-                      new=AsyncMock(return_value={"success": True, "token": "TOK123",
-                                                  "output": trust_output})):
+    with _incus_stub(state):
         result = await jip.enroll_incus_remote(
             client=client,
             controller_url="http://pi:6969",
@@ -203,14 +211,15 @@ async def test_enroll_generates_trust_token_and_signed_enroll(tmp_path):
         )
 
     assert result["enrolled"] is True
+    add = next(c for c in state["calls"] if c[:3] == ["config", "trust", "add"])
+    assert add[-3:] == ["--restricted", "--projects", "taos"]
     # The enroll call went to the right path, signed with the worker key.
     enroll_calls = [c for c in client.calls if c[1].endswith("/incus-enroll")]
-    assert len(enroll_calls) == 1
-    method, url, kwargs = enroll_calls[0]
-    body = kwargs.get("content", b"")
-    payload = _json.loads(body)
+    assert len(enroll_calls) == 2  # the read-only check, then the token
+    payload = _json.loads(enroll_calls[1][2]["content"])
     assert payload["incus_url"] == "https://10.0.0.5:30900"
-    assert payload["token"] == "TOK123"
+    assert payload["incus_project"] == "taos"
+    assert payload["token"]
     assert _hmac_ok(client, "taosdesktop", key, "POST", "/api/cluster/workers/taosdesktop/incus-enroll")
 
 
@@ -218,8 +227,8 @@ async def test_enroll_generates_trust_token_and_signed_enroll(tmp_path):
 async def test_enroll_refuses_when_not_paired(tmp_path):
     """No signing key means no enrollment: fail closed, no HTTP call."""
     client = _FakeClient()
-    with patch.object(jip, "remote_generate_token",
-                      new=AsyncMock(return_value={"success": True, "token": "T", "output": "x"})):
+    state = new_state()
+    with _incus_stub(state):
         result = await jip.enroll_incus_remote(
             client=client,
             controller_url="http://pi:6969",
@@ -229,6 +238,7 @@ async def test_enroll_refuses_when_not_paired(tmp_path):
         )
     assert result["enrolled"] is False
     assert client.calls == []  # nothing sent
+    assert state["calls"] == []
 
 
 @pytest.mark.asyncio
@@ -237,16 +247,16 @@ async def test_enroll_propagates_controller_rejection(tmp_path):
     key = b"\x44" * 32
     save_signing_key(tmp_path, key)
     client = _FakeClient(responses=[_FakeResponse(403, {"error": "forbidden"})])
-    with patch.object(jip, "remote_generate_token",
-                      new=AsyncMock(return_value={"success": True, "token": "T", "output": "x"})):
-        with pytest.raises(RuntimeError):
-            await jip.enroll_incus_remote(
-                client=client,
-                controller_url="http://pi:6969",
-                name="taosdesktop",
-                incus_url="https://10.0.0.5:30900",
-                state_dir=tmp_path,
-            )
+    with _incus_stub(new_state()):
+        result = await jip.enroll_incus_remote(
+            client=client,
+            controller_url="http://pi:6969",
+            name="taosdesktop",
+            incus_url="https://10.0.0.5:30900",
+            state_dir=tmp_path,
+        )
+    assert result["enrolled"] is False
+    assert "403" in result["error"]
 
 
 # ======================================================================

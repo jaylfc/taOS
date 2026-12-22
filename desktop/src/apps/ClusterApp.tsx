@@ -27,6 +27,7 @@ import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { copyText } from "@/lib/clipboard";
 import { WorkerBenchmarksSection } from "./ClusterApp.benchmarks";
 import { BleSignalIcon, DeviceBadge } from "./ClusterApp.badges";
+import { AgentAccessLine } from "./ClusterApp.agentAccess";
 
 type SortKey = "name" | "status" | "last_seen";
 type Tab = "nodes" | "map" | "resources" | "devices";
@@ -370,6 +371,7 @@ function WorkerDetail({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {!isDevice && <AgentAccessLine workerName={worker.name} />}
         {/* Hardware */}
         <Section title="Hardware" icon={<Cpu size={14} className="text-blue-400" />}>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">

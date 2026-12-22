@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import logging
 import re
-import subprocess
 import time
 import uuid
 from dataclasses import asdict

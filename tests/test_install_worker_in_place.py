@@ -43,6 +43,7 @@ FUNCTIONS = [
     "install_deploy_helper",
     "install_linux_systemd_in_place",
     "pair_in_place",
+    "enrol_incus_in_place",
     "install_taos_ollama",
 ]
 
@@ -238,14 +239,16 @@ def test_unit_runs_as_taos_with_join_in_place_flags(tmp_path):
     assert f"Environment=TAOS_WORKER_STATE_DIR={tmp_path}/state" in unit
 
 
-def test_incus_enroll_opt_in_drops_the_skip_flag(tmp_path):
-    proc, _ = _run(tmp_path, "install_linux_systemd_in_place\n",
+def test_incus_enroll_opt_in_keeps_the_service_skip_flag(tmp_path):
+    """Enrolment is a root step (tsk-qpo2al): the service never enrols."""
+    proc, _ = _run(tmp_path, "enrol_incus_in_place() { echo ENROL_STEP; }\n"
+                             "install_linux_systemd_in_place\n",
                    extra_env="TAOS_INCUS_ENROLL=1")
     assert proc.returncode == 0, proc.stderr
     unit = (tmp_path / "tinyagentos-worker.service").read_text()
-    assert "--no-incus-enroll" not in unit
     assert next(l for l in unit.splitlines() if l.startswith("ExecStart=")
-                ).endswith("--headless --join-in-place")
+                ).endswith("--headless --join-in-place --no-incus-enroll")
+    assert "ENROL_STEP" in proc.stdout
 
 
 def test_useradd_is_system_nologin_without_password(tmp_path):
