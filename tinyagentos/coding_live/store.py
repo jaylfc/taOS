@@ -1,0 +1,299 @@
+"""Collector credentials and live session rows.
+
+Shares ``coding_sessions.db`` with ``CodingSessionStore`` in its own tables.
+``online`` is never stored: it is worked out at read time from the
+controller's clock. Only the hash of a collector credential is kept.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import secrets
+import time
+import uuid
+from datetime import UTC, datetime
+
+from tinyagentos.base_store import BaseStore
+from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
+
+CREDENTIAL_PREFIX = "taoscol_"
+ONLINE_S = 60
+FORGET_S = 24 * 3600
+MAX_COLLECTORS_PER_USER = 20
+MAX_SESSIONS_PER_USER = 500
+
+_clock = time.time  # the controller's clock; replaced in tests
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS coding_live_collectors (
+    collector_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    machine TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at REAL NOT NULL,
+    approved_at REAL,
+    revoked_at REAL,
+    last_sync_at REAL,
+    refused INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_clc_machine
+    ON coding_live_collectors(user_id, machine) WHERE revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS coding_live_sessions (
+    id TEXT PRIMARY KEY,
+    collector_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    machine TEXT NOT NULL,
+    instance TEXT NOT NULL,
+    run TEXT NOT NULL,
+    tuiui_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    project TEXT,
+    state TEXT NOT NULL,
+    state_since REAL,
+    tool_pid INTEGER,
+    tool_started REAL,
+    UNIQUE (user_id, machine, instance, run, tuiui_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cls_collector ON coding_live_sessions(collector_id);
+"""
+
+_COLLECTOR_COLS = (
+    "collector_id", "user_id", "machine", "created_at", "approved_at",
+    "revoked_at", "last_sync_at", "refused",
+)
+
+
+class SyncRefused(Exception):
+    def __init__(self, status: int, error: str, **extra):
+        self.status = status
+        self.body = {"error": error, **extra}
+        super().__init__(error)
+
+
+def _hash(credential: str) -> str:
+    return hashlib.sha256(credential.encode()).hexdigest()
+
+
+def _iso(stamp: float | None) -> str | None:
+    if stamp is None:
+        return None
+    return datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _online(last_sync_at: float | None, refused: int, now: float) -> bool:
+    # A clock that has gone back gives a negative age: not online.
+    return not refused and last_sync_at is not None and 0 <= now - last_sync_at <= ONLINE_S
+
+
+class CodingLiveStore(BaseStore):
+    SCHEMA = _SCHEMA
+    AUTOCOMMIT = True  # every write goes through _immediate_write
+
+    async def _write(self, work, *, what: str):
+        """A write that runs to its end. A caller cancelled while SQLite makes
+        BEGIN wait would otherwise leave the transaction open for good."""
+        task = asyncio.ensure_future(self._immediate_write(work, what=what))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        return await asyncio.shield(task)
+
+    async def _all(self, sql: str, params: tuple = ()) -> list:
+        async with await self._db.execute(sql, params) as cur:
+            return list(await cur.fetchall())
+
+    async def _read(self, sql: str, params: tuple = ()) -> list:
+        # One connection: wait out a write so half a sync is never read.
+        async with self._tx_lock:
+            return await self._all(sql, params)
+
+    async def _collector(self, where: str, params: tuple) -> dict | None:
+        rows = await self._all(
+            f"SELECT {', '.join(_COLLECTOR_COLS)} FROM coding_live_collectors WHERE {where}",
+            params,
+        )
+        return dict(zip(_COLLECTOR_COLS, rows[0])) if rows else None
+
+    # -- credentials ------------------------------------------------------
+
+    async def create_collector(self, user_id: str, machine: str) -> dict | None:
+        """A new, not yet approved credential. None when the person already has
+        a live one for this machine, or too many of them."""
+        credential = CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
+        collector_id = uuid.uuid4().hex
+
+        async def work():
+            live = await self._all(
+                "SELECT machine FROM coding_live_collectors "
+                "WHERE user_id = ? AND revoked_at IS NULL", (user_id,))
+            if len(live) >= MAX_COLLECTORS_PER_USER or (machine,) in [tuple(r) for r in live]:
+                return None
+            await self._db.execute(
+                "INSERT INTO coding_live_collectors "
+                "(collector_id, user_id, machine, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+                (collector_id, user_id, machine, _hash(credential), _clock()),
+            )
+            return {"collector_id": collector_id, "machine": machine,
+                    "status": "waiting_approval", "credential": credential}
+
+        return await self._write(work, what="create collector")
+
+    async def list_collectors(self, user_id: str) -> list[dict]:
+        async with self._tx_lock:  # the time and the rows belong together
+            now = _clock()
+            rows = await self._all(
+                "SELECT collector_id, machine, created_at, approved_at, last_sync_at, refused "
+                "FROM coding_live_collectors WHERE user_id = ? AND revoked_at IS NULL "
+                "ORDER BY machine, created_at", (user_id,))
+        return [
+            {
+                "collector_id": cid, "machine": machine,
+                "status": "waiting_approval" if approved is None
+                else "online" if _online(last, refused, now) else "offline",
+                "created_at": _iso(created), "last_seen_at": _iso(last),
+            }
+            for cid, machine, created, approved, last, refused in rows
+        ]
+
+    async def approve(self, user_id: str, collector_id: str) -> bool:
+        async def work():
+            cur = await self._db.execute(
+                "UPDATE coding_live_collectors SET approved_at = COALESCE(approved_at, ?) "
+                "WHERE collector_id = ? AND user_id = ? AND revoked_at IS NULL",
+                (_clock(), collector_id, user_id))
+            return cur.rowcount > 0
+
+        return await self._write(work, what="approve collector")
+
+    async def revoke(self, user_id: str, collector_id: str) -> bool:
+        async def work():
+            cur = await self._db.execute(
+                "UPDATE coding_live_collectors SET revoked_at = ? "
+                "WHERE collector_id = ? AND user_id = ? AND revoked_at IS NULL",
+                (_clock(), collector_id, user_id))
+            if cur.rowcount == 0:
+                return False
+            await self._db.execute(
+                "DELETE FROM coding_live_sessions WHERE collector_id = ?", (collector_id,))
+            return True
+
+        return await self._write(work, what="revoke collector")
+
+    async def by_credential(self, credential: str) -> dict | None:
+        async with self._tx_lock:
+            return await self._collector(
+                "token_hash = ? AND revoked_at IS NULL", (_hash(credential),))
+
+    async def remove_user(self, user_id: str) -> None:
+        """A person who is removed keeps no rows and no working credential."""
+        async def work():
+            await self._db.execute("DELETE FROM coding_live_sessions WHERE user_id = ?", (user_id,))
+            await self._db.execute(
+                "UPDATE coding_live_collectors SET revoked_at = ? "
+                "WHERE user_id = ? AND revoked_at IS NULL", (_clock(), user_id))
+
+        await self._write(work, what="remove user")
+
+    # -- sync -------------------------------------------------------------
+
+    async def mark_refused(self, collector_id: str) -> None:
+        """A rejected message: the rows stay, shown offline, until a full list."""
+        async def work():
+            await self._db.execute(
+                "UPDATE coding_live_collectors SET refused = 1 WHERE collector_id = ?",
+                (collector_id,))
+
+        await self._write(work, what="mark collector refused")
+
+    async def _forget_expired(self, now: float) -> None:
+        await self._db.execute(
+            "DELETE FROM coding_live_sessions WHERE collector_id IN "
+            "(SELECT collector_id FROM coding_live_collectors WHERE last_sync_at < ?)",
+            (now - FORGET_S,))
+
+    async def apply(self, collector_id: str, message: Message) -> int:
+        """Apply one accepted message and return how many rows are held."""
+        async def work():
+            now = _clock()
+            who = await self._collector("collector_id = ? AND revoked_at IS NULL", (collector_id,))
+            if who is None:
+                raise SyncRefused(401, "invalid_collector_credential")
+            if who["approved_at"] is None:
+                raise SyncRefused(403, "waiting_for_approval")
+            if not message.full and not _online(who["last_sync_at"], who["refused"], now):
+                raise SyncRefused(409, "full_list_required")
+            await self._forget_expired(now)
+            held = {
+                (r[0], r[1], r[2]): r[3:]
+                for r in await self._all(
+                    "SELECT instance, run, tuiui_id, tool, tool_pid, tool_started, state, "
+                    "state_since FROM coding_live_sessions WHERE collector_id = ?",
+                    (collector_id,))
+            }
+            keys = set() if message.full else set(held) - {g.key for g in message.gone}
+            for row in message.sessions:
+                # A new app server run: nothing of the old run can still exist.
+                keys = {k for k in keys if k[0] != row.instance or k[1] == row.run}
+                keys.add(row.key)
+            if len(keys) > MAX_SESSIONS:
+                raise SyncRefused(413, "too_many_sessions", limit=MAX_SESSIONS)
+            others = await self._all(
+                "SELECT COUNT(*) FROM coding_live_sessions "
+                "WHERE user_id = ? AND collector_id != ?", (who["user_id"], collector_id))
+            if others[0][0] + len(keys) > MAX_SESSIONS_PER_USER:
+                raise SyncRefused(413, "too_many_sessions", limit=MAX_SESSIONS_PER_USER)
+            for key in set(held) - keys:
+                await self._db.execute(
+                    "DELETE FROM coding_live_sessions WHERE collector_id = ? "
+                    "AND instance = ? AND run = ? AND tuiui_id = ?", (collector_id, *key))
+            for row in message.sessions:
+                await self._upsert(who, row, held.get(row.key), now)
+            await self._db.execute(
+                "UPDATE coding_live_collectors SET last_sync_at = ?, refused = 0 "
+                "WHERE collector_id = ?", (now, collector_id))
+            return len(keys)
+
+        return await self._write(work, what="collector sync")
+
+    async def _upsert(self, who: dict, row: Row, before: tuple | None, now: float) -> None:
+        since = row.state_since
+        if since is not None and since > now:
+            # Cut to now, once: a skewed machine must not restart the clock on
+            # every sync. A different tool run or state does start a new one.
+            same = before is not None and before[:4] == (
+                row.tool, row.tool_pid, row.tool_started, row.state)
+            since = before[4] if same and before[4] is not None else now
+        await self._db.execute(
+            "INSERT INTO coding_live_sessions (id, collector_id, user_id, machine, instance, "
+            "run, tuiui_id, tool, project, state, state_since, tool_pid, tool_started) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (user_id, machine, instance, run, tuiui_id) DO UPDATE SET "
+            "tool = excluded.tool, project = excluded.project, state = excluded.state, "
+            "state_since = excluded.state_since, tool_pid = excluded.tool_pid, "
+            "tool_started = excluded.tool_started",
+            (uuid.uuid4().hex, who["collector_id"], who["user_id"], who["machine"],
+             *row.key, row.tool, row.project, row.state, since,
+             row.tool_pid, row.tool_started),
+        )
+
+    # -- reading ----------------------------------------------------------
+
+    async def list_sessions(self, user_id: str) -> list[dict]:
+        """This person's rows, as a device sees them."""
+        async with self._tx_lock:  # the time and the rows belong together
+            now = _clock()
+            rows = await self._all(
+                "SELECT s.id, s.machine, s.tool, s.project, s.state, s.state_since, "
+                "c.last_sync_at, c.refused FROM coding_live_sessions s "
+                "JOIN coding_live_collectors c USING (collector_id) "
+                "WHERE s.user_id = ? AND c.user_id = ? AND c.revoked_at IS NULL "
+                "AND c.last_sync_at >= ? "  # expired rows are deleted by a sync, not here
+                "ORDER BY s.machine, s.rowid", (user_id, user_id, now - FORGET_S))
+        return [
+            {
+                "id": sid, "machine": machine, "tool": tool, "project": project,
+                "state": state, "state_since": _iso(since),
+                "agent_id": None,  # nothing links a session to a native agent yet
+                "online": _online(last, refused, now),
+            }
+            for sid, machine, tool, project, state, since, last, refused in rows
+        ]
