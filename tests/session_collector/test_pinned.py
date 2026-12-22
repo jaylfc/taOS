@@ -156,20 +156,14 @@ def test_a_changed_address_is_taken_only_with_the_pinned_certificate(world):
 
 
 def test_a_changed_address_cannot_lead_to_plain_http(world):
-    plain = world.server(None)
-    where = world.file("controller", "https://taos.invalid")
-    child = world.start("--controller-file", str(where))  # no pin
-    time.sleep(1.5)
+    home, plain = world.server(), world.server(None)
+    where = world.file("controller", home.url)
+    child = world.start("--controller-file", str(where), pin=home.pin)
+    world.until(lambda: home.got)
     where.write_text(plain.url)
-    deadline = time.monotonic() + 8
-    n = 0
-    while time.monotonic() < deadline and not plain.got and child.poll() is None:
-        n += 1
-        world.tuiui.say(app_line(1, state="idle" if n % 2 else "working"))
-        time.sleep(0.3)
-    if child.poll() is None:  # an older collector backs off for 30 s after a failure
-        time.sleep(25)
-    assert plain.got == []
+    seen = len(home.got)
+    world.until(lambda: plain.got or len(home.got) > seen + 2)  # still served by the last one
+    assert plain.got == [] and child.poll() is None
 
 
 def test_an_address_file_needs_a_pin(world):

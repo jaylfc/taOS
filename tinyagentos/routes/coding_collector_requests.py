@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ConfigDict, Field
 
 from tinyagentos.coding_live import store as live_store
+from tinyagentos.decision_events import _close_decision_notification
 from tinyagentos.device_pairing_qr import limit_key
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.rate_limit import MovingWindowLimiter
@@ -76,7 +77,11 @@ async def ask(body: AskIn, request: Request):
                  "the folder names and the states of your coding sessions. No contents. "
                  "Allow only if you asked for this."),
     )
-    await store.set_request_decision(request_id, card["id"])
+    made = {"request_id": request_id, "expires_in": 600, **pin}
+    # A newer ask can replace this one at any point up to here and below.
+    if not await store.set_request_decision(request_id, card["id"]):
+        await end_card(request.app.state, card["id"])
+        return made
     notifications = getattr(request.app.state, "notifications", None)
     if notifications is not None:
         try:
@@ -85,7 +90,10 @@ async def ask(body: AskIn, request: Request):
                 source="decisions", user_id=owner, data={"decision_id": card["id"]})
         except Exception:
             logger.warning("collector request: notification failed", exc_info=True)
-    return {"request_id": request_id, "expires_in": 600, **pin}
+    if await store.request_state(request_id, _now()) != "pending":
+        await end_card(request.app.state, card["id"])
+        await _close_decision_notification(request, card)
+    return made
 
 
 @router.get(REQUESTS_PATH + "/{request_id}")
@@ -109,7 +117,12 @@ async def poll(request_id: str, request: Request):
     for old in await store.list_collectors(owner):
         if old["machine"] == machine:
             await store.revoke(owner, old["collector_id"])
-    made = await store.create_collector(owner, machine)
+    made = None
+    try:
+        made = await store.create_collector(owner, machine)
+    finally:
+        if made is None:
+            await store.unclaim_request(request_id)
     if made is None:
         return JSONResponse({"error": "too many machines"}, status_code=409)
     await store.approve(owner, made["collector_id"])

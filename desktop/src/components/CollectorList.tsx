@@ -1,5 +1,5 @@
 /** The machines that send their coding sessions, one line each, with Remove. */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui";
 import { useDevicesChanged } from "@/lib/devices-changed";
 
@@ -15,11 +15,21 @@ export function CollectorList() {
   const [items, setItems] = useState<Collector[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const latest = useRef(0);
+
   const read = useCallback(() => {
+    const mine = ++latest.current; // only the newest read may change the list
     fetch(URL)
       .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((body) => setItems(Array.isArray(body?.collectors) ? body.collectors : []))
-      .catch(() => {});
+      .then((body) => {
+        if (mine !== latest.current) return;
+        setLoadFailed(false);
+        setItems(Array.isArray(body?.collectors) ? body.collectors : []);
+      })
+      .catch(() => {
+        if (mine === latest.current) setLoadFailed(true);
+      });
   }, []);
   useEffect(read, [read]);
   useDevicesChanged(read);
@@ -35,10 +45,20 @@ export function CollectorList() {
     read();
   }
 
-  if (items.length === 0) return null;
+  if (items.length === 0 && !loadFailed) return null;
   return (
     <section aria-label="Machines sending coding sessions" className="pt-3 space-y-1">
       <h3 className="text-xs font-semibold text-shell-text">Coding sessions from</h3>
+      {loadFailed && (
+        <div className="flex items-center justify-between gap-3">
+          <p role="alert" className="text-xs text-red-300">
+            Could not load the list of machines.
+          </p>
+          <Button variant="secondary" size="sm" onClick={read}>
+            Try again
+          </Button>
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-xs text-red-300">
           {error}

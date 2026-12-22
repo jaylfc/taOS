@@ -154,3 +154,66 @@ async def test_a_pairing_request_that_runs_out_unseen_clears_its_notification(li
     assert await _bell(live) == []
     items = (await live.admin.get("/api/decisions")).json()["items"]
     assert [d["status"] for d in items] == ["superseded"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("collected", [False, True])
+async def test_a_second_allow_is_not_called_expired(live, collected):
+    async with live.anon(TLS) as machine:
+        rid = (await _ask(live, machine)).json()["request_id"]
+        card = await _card(live, rid)
+        assert (await _answer(live.admin, card, "approve")).status_code == 200
+        if collected:
+            assert "credential" in (await _poll(machine, rid)).json()
+        r = await _answer(live.admin, card, "approve")
+        assert r.status_code == 409 and "already answered" in r.json()["error"], r.text
+
+
+@pytest.mark.asyncio
+async def test_a_card_that_could_not_be_ended_is_tried_again(live, clock, monkeypatch):
+    async with live.anon(TLS) as machine:
+        first = (await _ask(live, machine, machine="one")).json()["request_id"]
+        second = (await _ask(live, machine, machine="two")).json()["request_id"]
+        cards = [await _card(live, first), await _card(live, second)]
+    store = live.app.state.decision_store
+    real = store.supersede_if_pending
+
+    async def locked_for_one(decision_id):
+        if decision_id == cards[0]["id"]:
+            raise RuntimeError("database is locked")
+        return await real(decision_id)
+
+    clock.t += 601
+    monkeypatch.setattr(store, "supersede_if_pending", locked_for_one)
+    await _sweep(live)
+    assert [await _status(live, c) for c in cards] == ["pending", "superseded"]
+    monkeypatch.setattr(store, "supersede_if_pending", real)
+    await _sweep(live)
+    assert await _status(live, cards[0]) == "superseded" and await _bell(live) == []
+
+
+@pytest.mark.asyncio
+async def test_a_card_whose_request_never_noted_it_still_ends(live, clock):
+    async with live.anon(TLS) as machine:
+        rid = (await _ask(live, machine)).json()["request_id"]
+        card = await _card(live, rid)
+    await live.app.state.coding_live_store.set_request_decision(rid, "")
+    clock.t += 601
+    await _sweep(live)
+    assert await _status(live, card) == "superseded"
+
+
+@pytest.mark.asyncio
+async def test_a_restarted_pairing_leaves_no_old_card(live):
+    async with live.anon(TLS) as device:
+        r = await device.post("/api/devices/pair-requests", json={
+            "platform": "embedded", "display_name": "Slate", "poll_secret_sha256": "a" * 64})
+        assert r.status_code == 200, r.text
+    then = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    db = live.app.state.device_pair_requests._db
+    await db.execute(
+        "UPDATE device_pair_requests SET status = 'expired', expires_at_ts = ?", (then,))
+    await db.commit()
+    await _sweep(live)
+    items = (await live.admin.get("/api/decisions")).json()["items"]
+    assert [d["status"] for d in items] == ["superseded"]

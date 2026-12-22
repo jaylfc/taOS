@@ -23,6 +23,7 @@
 ### Changed
 
 - An embedded device can no longer be approved by comparing the six-digit code
-  alone: it has to scan the QR code first, whichever screen you answer from.
+  alone: it has to send back the QR code's secret or the PIN first, whichever
+  screen you answer from.
   Phones and watches pair as before. Existing paired devices are not affected,
   and the pairing database gains its new columns when the controller starts.

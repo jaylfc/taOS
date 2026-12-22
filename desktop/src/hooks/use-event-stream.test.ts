@@ -183,6 +183,15 @@ describe("useEventStream", () => {
     expect(useDevicePairingStore.getState().epoch).toBe(before + 1);
   });
 
+  it("has device lists read again each time the stream connects", () => {
+    renderHook(() => useEventStream());
+    const heard = vi.fn();
+    window.addEventListener("taos:devices-changed", heard);
+    act(() => (lastEs as unknown as { onopen: () => void }).onopen());
+    window.removeEventListener("taos:devices-changed", heard);
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
   it("takes the toast and bell entry of a finished pairing request away", () => {
     renderHook(() => useEventStream());
     const add = useNotificationStore.getState().addNotification;

@@ -68,6 +68,8 @@ _ANSWER_THREAD = "decisions"
 #: Kinds answered only from a signed-in owner or admin session, never a token
 #: and never a paired device key.
 SESSION_ONLY_KINDS = ("memory_store_convert", "node_signin_link", "collector_request")
+#: Kinds that only their addressee may answer: another admin gets "not found".
+OWNER_ONLY_KINDS = ("node_signin_link", "collector_request")
 GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert", "node_signin_link", "collector_request")
 
 # Server-stamped provenance marker for gate decisions (tsk-mul5pa).  The
@@ -972,9 +974,9 @@ async def answer_decision(
     """
     store = request.app.state.decision_store
     existing = await store.get(decision_id)
-    # Authorization check: humans can answer decisions they own or admins (a node sign-in link only its addressee);
+    # Authorization check: humans can answer decisions they own or admins (OWNER_ONLY_KINDS only their addressee);
     # agents are covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
-    if existing is None or ((not user.is_admin or (existing.get("metadata") or {}).get("kind") == "node_signin_link") and existing["user_id"] != user.user_id):
+    if existing is None or ((not user.is_admin or (existing.get("metadata") or {}).get("kind") in OWNER_ONLY_KINDS) and existing["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
 
     device = getattr(request.state, "_device", None)

@@ -136,7 +136,6 @@ async def collector_sync(request: Request):
         return JSONResponse({"error": "waiting_for_approval"}, status_code=403)
     if (limited := sync_limited(request, who["user_id"])) is not None:
         return limited
-    arrived = live_store._clock()
     try:
         body = await _capped_body(request)
         if body is None:
@@ -151,5 +150,5 @@ async def collector_sync(request: Request):
     else:
         return {"ok": True, "sessions": held}
     if refusal.status in (413, 422):
-        await store.mark_refused(who["collector_id"], arrived)
+        await store.mark_refused(who["collector_id"], who["syncs"])
     return JSONResponse(refusal.body, status_code=refusal.status)

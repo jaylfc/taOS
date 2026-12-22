@@ -17,6 +17,7 @@ _ORDINARY = [
 _REFUSED_KINDS = [
     "device_pairing", "execution_gate", "delegation_gate", "app_grant", "project_create",
     "collab_delegation_gate", "memory_store_convert", "shell_command", "node_signin_link",
+    "collector_request",
     "something_new", "",
 ]
 # System questions that carry no "kind".

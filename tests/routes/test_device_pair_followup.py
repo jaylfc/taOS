@@ -72,3 +72,33 @@ async def test_the_poll_reads_notifications_only_while_something_is_open(
     await _decide(client, pid, False)
     await poll()  # once more, for what just ended
     assert await poll() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_request_removed_while_it_is_decided_is_no_500(client, app, device, monkeypatch):
+    from tinyagentos.routes import device_pair_dialog
+
+    store = app.state.device_pair_requests
+    pid = await _ask(device)
+    await _view(client, pid)
+    real = device_pair_dialog.answer_decision
+
+    async def then_removed(*args, **kwargs):
+        answered = await real(*args, **kwargs)
+        await store._db.execute("DELETE FROM device_pair_requests WHERE id = ?", (pid,))
+        await store._db.commit()
+        return answered
+
+    monkeypatch.setattr(device_pair_dialog, "answer_decision", then_removed)
+    r = await _decide(client, pid, False)
+    assert r.status_code == 200 and r.json() == {"status": "denied"}, r.text
+
+
+@pytest.mark.asyncio
+async def test_the_answer_says_the_state_the_web_dialog_waits_for(client, app, device):
+    """decidePairing() in device-pairing.ts takes only "accepted" as success."""
+    pid = await _ask(device)
+    secret = _secret_of(await _view(client, pid))
+    assert (await _scan(device, pid, secret)).status_code == 200
+    r = await _decide(client, pid, True)
+    assert r.status_code == 200 and r.json() == {"status": "accepted"}, r.text

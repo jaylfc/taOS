@@ -15,8 +15,9 @@
   device TLS listener only.
 - Upgrade: two new tables are added to `coding_sessions.db` on start; existing
   records are untouched. Nothing to do; an older release ignores the tables.
-- Known limits: no settings screen yet (API only), no collector ships with taOS
-  yet, and a row's `agent_id` is always empty.
+- Known limits: there is no switch on screen for the `sessions:read` right yet,
+  the collector is started by hand (it is not installed or run as a service for
+  you), and a row's `agent_id` is always empty.
 - Limits per person: 500 sessions across machines, 20 collector credentials,
   600 syncs and 120 list reads a minute. Removing a person removes their rows
   and revokes their collector credentials.

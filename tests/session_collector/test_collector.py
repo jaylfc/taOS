@@ -2,7 +2,6 @@
 controller app for the other end, and a device reading the result."""
 from __future__ import annotations
 
-import time
 import asyncio
 import json
 import os
@@ -160,7 +159,8 @@ async def test_after_a_refusal_the_next_message_is_full(rig):
     rig.tuiui.say(hello(), app_line(1), READY)
     rig.start()
     await rig.until(lambda r: len(r) == 1)
-    await rig.store.mark_refused(rig.collector_id, time.time())  # the controller now wants a full list
+    await rig.store.mark_refused(
+        rig.collector_id, (await rig.store.by_credential(rig.created["credential"]))["syncs"])  # the controller now wants a full list
     rows = await rig.until(lambda r: r and r[0]["online"])
     assert len(rows) == 1
 
