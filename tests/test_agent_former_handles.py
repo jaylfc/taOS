@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -229,11 +230,13 @@ class TestDelivery:
 
     async def test_a_mute_survives_the_rename(self, world):
         await _rename(world)
+        assert await _delivered(world, "@llm-dev hi") == ["strata-dev"]
         got = await _delivered(world, "@llm-dev hi", settings={"muted": ["strata-dev"]})
         assert got == []
 
     async def test_the_agent_does_not_receive_its_own_message(self, world):
         await _rename(world)
+        assert await _delivered(world, "@llm-dev note") == ["strata-dev"]
         got = await _delivered(world, "@llm-dev note", author_id="strata-dev",
                                author_type="agent")
         assert got == []
@@ -264,11 +267,10 @@ class TestDelivery:
         state.config.agents.append(
             {"id": "abc", "name": "scout", "status": "running", "framework": "hermes",
              "registry_canonical_id": cid})
-        await world["state"].chat_channels.add_member(world["channel"], "scout")
-        channel = await state.chat_channels.get_channel(world["channel"])
-        await state.chat_channels.remove_member(channel["id"], "strata-dev")
         await _rename(world)
-        await state.chat_channels.remove_member(channel["id"], "LLM-Dev")
+        # the project sync put the new handle in; this channel lists the config name
+        await state.chat_channels.remove_member(world["channel"], "LLM-Dev")
+        await state.chat_channels.add_member(world["channel"], "scout")
         for text in ("@llm-dev hi", "@strata-dev hi"):
             assert await _delivered(world, text) == ["scout"], text
 
@@ -337,12 +339,17 @@ class TestRoutes:
 
 @pytest.mark.asyncio
 class TestOtherClaimants:
-    async def test_invite_candidate_skips_a_held_handle(self, store):
-        from tinyagentos.routes.project_invites import _unique_handle
+    @pytest.mark.parametrize("status", ["active", "suspended"])
+    async def test_invite_candidate_skips_a_held_handle(self, store, status):
+        from tinyagentos.routes.project_invites import _dedupe_handle
 
         a = await _agent(store, "agent-x")
         await store.update(a["canonical_id"], handle="agent-y")
-        assert await _unique_handle(store, "agent-x") != "agent-x"
+        if status == "suspended":
+            await store.set_status(a["canonical_id"], status)
+        request = SimpleNamespace(app=SimpleNamespace(
+            state=SimpleNamespace(agent_registry=store)))
+        assert await _dedupe_handle(request, "agent-x") == "agent-x-2"
 
     async def test_import_reports_the_clash_before_writing(self, store, tmp_path):
         from tinyagentos.agent_registry_transfer import (

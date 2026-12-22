@@ -65,6 +65,15 @@ class FormerHandlesMixin:
             "its owner can release it earlier"
         )
 
+    async def handle_taken(self, handle: str) -> bool:
+        """True when a new agent cannot have *handle*: live on an active agent
+        in any spelling, or still held for one that was renamed."""
+        return bool(
+            await self.get_by_handle(handle)
+            or await self.get_by_handle_normalised(handle)
+            or await self._former_holder(handle)
+        )
+
     async def _record_rename(self, canonical_id: str, old: str, new: str) -> None:
         """Write the rename into the caller's open transaction (no commit)."""
         now = self.clock()
