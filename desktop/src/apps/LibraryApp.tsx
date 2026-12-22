@@ -70,6 +70,8 @@ import type {
 import { withCsrf } from "@/lib/csrf";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { useDragSource } from "@/shell/dnd/use-drag-source";
+import { SourceRulesSection } from "./library/SourceRulesSection";
+import type { SourceRuleDraft } from "./library/SourceRulesSection";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -277,11 +279,8 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [capDraft, setCapDraft] = useState<string>(String(DEFAULT_LIBRARY_SETTINGS.storage_cap_bytes));
   const [sourceRules, setSourceRules] = useState<LibrarySourceRule[]>([]);
-  const [newSourceRule, setNewSourceRule] = useState<{
-    source_pattern: string;
-    quality: string;
-    auto_download: boolean;
-  }>({ source_pattern: "", quality: "720", auto_download: false });
+  const [newSourceRule, setNewSourceRule] = useState<SourceRuleDraft>(
+    { source_pattern: "", quality: "720", auto_download: false });
   const [ruleError, setRuleError] = useState<string | null>(null);
   const [usage, setUsage] = useState<LibraryUsage | null>(null);
   /* Guards for the mount load below: if the user edits settings or
@@ -1705,100 +1704,14 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
           </div>
         </section>
 
-        {/* Per-source Rules */}
-        <section>
-          <p className="text-[10px] uppercase tracking-wider text-shell-text-tertiary mb-2">Per-source Rules</p>
-          {ruleError && (
-            <div className="flex items-center gap-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-md px-2 py-1 mb-2">
-              <AlertCircle size={12} aria-hidden="true" />
-              {ruleError}
-            </div>
-          )}
-          {sourceRules.length > 0 ? (
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-shell-text-tertiary border-b border-white/5">
-                  <th className="text-left pb-1.5 font-normal" scope="col">Source pattern</th>
-                  <th className="text-left pb-1.5 font-normal" scope="col">Quality</th>
-                  <th className="text-left pb-1.5 font-normal" scope="col">Auto-download</th>
-                  <th className="pb-1.5 w-8"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {sourceRules.map((rule) => (
-                  <tr key={rule.id} className="border-t border-white/5">
-                    <td className="py-1.5 pr-2 text-shell-text-secondary">{rule.source_pattern}</td>
-                    <td className="py-1.5 pr-2 text-shell-text-secondary">{rule.quality}</td>
-                    <td className="py-1.5 pr-2 text-shell-text-secondary">{rule.auto_download ? "Yes" : "No"}</td>
-                    <td className="py-1.5">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 hover:text-red-400 hover:bg-red-500/15"
-                        onClick={() => void handleDeleteSourceRule(rule.id)}
-                        aria-label={`Delete rule for ${rule.source_pattern}`}
-                      >
-                        <Trash2 size={11} />
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="text-xs text-shell-text-tertiary italic">No source rules yet</p>
-          )}
-
-          {/* Add rule form */}
-          <div className="border-t border-white/5 pt-3 mt-3 space-y-2">
-            <p className="text-[10px] text-shell-text-tertiary uppercase tracking-wider">Add rule</p>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="space-y-1">
-                <label className="text-[10px] text-shell-text-tertiary" htmlFor="rule-source">Source pattern</label>
-                <Input
-                  id="rule-source"
-                  type="text"
-                  placeholder="*youtube.com/*"
-                  value={newSourceRule.source_pattern}
-                  onChange={(e) => setNewSourceRule((prev) => ({ ...prev, source_pattern: e.target.value }))}
-                  className="h-7 text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[10px] text-shell-text-tertiary" htmlFor="rule-quality">Quality</label>
-                <select
-                  id="rule-quality"
-                  value={newSourceRule.quality}
-                  onChange={(e) => setNewSourceRule((prev) => ({ ...prev, quality: e.target.value }))}
-                  className="flex h-7 w-full rounded-lg border border-white/10 bg-shell-bg-deep px-2 text-xs text-shell-text focus-visible:outline-none focus-visible:border-accent/40"
-                >
-                  {LIBRARY_QUALITIES.map((q) => (
-                    <option key={q} value={q}>{q === "best" ? "Best" : `${q}p`}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-[10px] text-shell-text-tertiary" htmlFor="rule-auto-download">Auto-download</label>
-                <input
-                  id="rule-auto-download"
-                  type="checkbox"
-                  checked={newSourceRule.auto_download}
-                  onChange={(e) => setNewSourceRule((prev) => ({ ...prev, auto_download: e.target.checked }))}
-                  className="h-4 w-4 block mt-1.5"
-                />
-              </div>
-            </div>
-            <Button
-              size="sm"
-              className="text-xs"
-              onClick={() => void handleAddSourceRule()}
-              disabled={!newSourceRule.source_pattern.trim()}
-              aria-label="Add source rule"
-            >
-              Add rule
-            </Button>
-          </div>
-        </section>
+        <SourceRulesSection
+          rules={sourceRules}
+          draft={newSourceRule}
+          onDraftChange={setNewSourceRule}
+          error={ruleError}
+          onAdd={handleAddSourceRule}
+          onDelete={handleDeleteSourceRule}
+        />
       </div>
     </main>
   );
