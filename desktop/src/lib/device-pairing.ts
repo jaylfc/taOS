@@ -24,19 +24,45 @@ export interface PairRequest {
 
 const BASE = "/api/devices/pair-requests";
 
+/** How long the controller has to answer before the dialog stops waiting. */
+const ANSWER_WITHIN_MS = 15_000;
+
+/** A request that gives up after a while, or as soon as `stop` says so. The
+ *  body is read inside the limit too. */
+async function limited<T>(
+  url: string,
+  init: RequestInit,
+  read: (res: Response) => Promise<T>,
+  stop?: AbortSignal,
+): Promise<T> {
+  const own = new AbortController();
+  const give = () => own.abort();
+  const timer = setTimeout(give, ANSWER_WITHIN_MS);
+  stop?.addEventListener("abort", give);
+  try {
+    return await read(await fetch(url, { ...init, signal: own.signal }));
+  } finally {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", give);
+  }
+}
+
 /** The request to show now, or null. `undefined` means the answer is unknown
  *  (not the owner, or the controller could not be asked). */
-export async function fetchActivePairing(): Promise<PairRequest | null | undefined> {
+export async function fetchActivePairing(
+  stop?: AbortSignal,
+): Promise<PairRequest | null | undefined> {
   try {
-    const res = await fetch(`${BASE}/active`, {
-      credentials: "include",
-      headers: { Accept: "application/json" },
-      // Questions wait for each other: one that hangs must not block the next.
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok) return undefined;
-    const data = (await res.json()) as { request?: PairRequest | null };
-    return data.request ?? null;
+    return await limited(
+      `${BASE}/active`,
+      { credentials: "include", headers: { Accept: "application/json" } },
+      async (res) => {
+        if (!res.ok) return undefined;
+        const data = (await res.json()) as { request?: PairRequest | null };
+        return data.request ?? null;
+      },
+      stop,
+    );
   } catch {
     return undefined;
   }
@@ -50,7 +76,7 @@ export async function decidePairing(
   deviceRights: string[] = [],
 ): Promise<string | null> {
   try {
-    const res = await fetch(
+    return await limited(
       `${BASE}/${encodeURIComponent(id)}/decision`,
       withCsrf({
         method: "POST",
@@ -61,16 +87,18 @@ export async function decidePairing(
           ...(closed ? { closed } : {}),
           ...(deviceRights.length ? { device_rights: deviceRights } : {}),
         }),
-      }),
+      })!,
+      async (res) => {
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: unknown; detail?: unknown };
+          const text = data.error ?? data.detail;
+          return typeof text === "string" ? text : "The answer could not be saved. Try again.";
+        }
+        const data = (await res.json()) as { status?: string };
+        const wanted = approve ? "accepted" : "denied";
+        return data.status === wanted ? null : "The device was not added. Try again.";
+      },
     );
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: unknown; detail?: unknown };
-      const text = data.error ?? data.detail;
-      return typeof text === "string" ? text : "The answer could not be saved. Try again.";
-    }
-    const data = (await res.json()) as { status?: string };
-    const wanted = approve ? "accepted" : "denied";
-    return data.status === wanted ? null : "The device was not added. Try again.";
   } catch {
     return "taOS could not be reached. Try again.";
   }

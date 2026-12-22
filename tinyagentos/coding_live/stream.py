@@ -29,7 +29,7 @@ class _SessionFeed:
         self.owner_id = owner_id
         self.sent: dict[str, dict] | None = None
 
-    async def _allowed(self) -> bool:
+    async def _allowed(self, needed: set[str] | None = None) -> bool:
         token = extract_bearer(self.request)
         if not token:
             return False
@@ -37,7 +37,7 @@ class _SessionFeed:
         return (
             device is not None
             and device["user_id"] == self.owner_id
-            and {AGENTS_READ, SESSIONS_READ} <= effective_scopes(device)
+            and (needed or {AGENTS_READ, SESSIONS_READ}) <= effective_scopes(device)
         )
 
     async def frames(self) -> list[bytes]:
@@ -53,6 +53,14 @@ class _SessionFeed:
             out = [_frame("coding_session.upsert", r) for r in rows if before.get(r["id"]) != r]
             out += [_frame("coding_session.remove", {"id": i}) for i in before if i not in now]
         return out
+
+    async def may_pass(self) -> bool:
+        """For the other frames of the stream: the device and agents:read."""
+        try:
+            return await self._allowed({AGENTS_READ})
+        except Exception:
+            logger.warning("the device right could not be checked", exc_info=True)
+            return False
 
     async def may_send(self) -> bool:
         """Asked before every frame: the right may go while rows are read or
@@ -84,6 +92,8 @@ async def with_session_events(request, owner_id: str, inner, *, poll: float, ste
                 try:
                     chunk = task.result()
                 except StopAsyncIteration:
+                    return
+                if not await feed.may_pass():
                     return
                 yield chunk
             if time.monotonic() >= due:

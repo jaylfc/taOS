@@ -35,6 +35,8 @@ export function DevicePairingHost() {
   // Locked requests the person has read about: the controller keeps them open.
   const seen = useRef(new Set<string>());
   const latest = useRef(0);
+  // The question on its way, so that news can replace it.
+  const asking = useRef<AbortController>(undefined);
 
   /** Time ran out: no event says so, each page sees it for itself. */
   const runOut = useCallback(() => {
@@ -48,7 +50,8 @@ export function DevicePairingHost() {
 
   const ask = useCallback(async () => {
     const turn = latest.current;
-    let next = await fetchActivePairing();
+    asking.current = new AbortController();
+    let next = await fetchActivePairing(asking.current.signal);
     if (next?.state === "locked" && seen.current.has(next.id)) next = null;
     const now = shown.current;
     // An older answer, an unknown one, or an answer being given or shown.
@@ -88,6 +91,7 @@ export function DevicePairingHost() {
   }, [ask]);
 
   useEffect(() => {
+    asking.current?.abort(); // it may be hanging, and is older than this news
     void load();
   }, [load, epoch]);
 
@@ -131,9 +135,9 @@ export function DevicePairingHost() {
     };
   }, [open, load]);
 
-  const decide = useCallback(async (approve: boolean, closed = false) => {
-    const { id } = shown.current;
-    if (!id || shown.current.frozen) return;
+  // `id` is the request on screen: a newer one may be held but not drawn yet.
+  const decide = useCallback(async (id: string, approve: boolean, closed = false) => {
+    if (shown.current.id !== id || shown.current.frozen) return;
     shown.current.frozen = true;
     latest.current++; // an answer still on its way is out of date
     setBusy(true);
@@ -176,9 +180,9 @@ export function DevicePairingHost() {
       error={error}
       rights={rights}
       onRights={setRights}
-      onApprove={() => void decide(true)}
-      onDeny={() => void decide(false)}
-      onClose={() => void decide(false, true)}
+      onApprove={() => void decide(request.id, true)}
+      onDeny={() => void decide(request.id, false)}
+      onClose={() => void decide(request.id, false, true)}
       onDone={done}
     />,
     document.body,

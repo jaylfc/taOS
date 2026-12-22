@@ -35,6 +35,7 @@ from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label
 from tinyagentos.device_scopes import default_scopes
 from tinyagentos.routes.device_rights import pairing_extras
+from tinyagentos.routes.coding_collector_requests import apply_collector_answer
 from tinyagentos.device_removal import device_paired
 
 logger = logging.getLogger(__name__)
@@ -66,8 +67,8 @@ _ANSWER_THREAD = "decisions"
 # place prevents drift between the two call sites and the applier functions.
 #: Kinds answered only from a signed-in owner or admin session, never a token
 #: and never a paired device key.
-SESSION_ONLY_KINDS = ("memory_store_convert", "node_signin_link")
-GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert", "node_signin_link")
+SESSION_ONLY_KINDS = ("memory_store_convert", "node_signin_link", "collector_request")
+GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert", "node_signin_link", "collector_request")
 
 # Server-stamped provenance marker for gate decisions (tsk-mul5pa).  The
 # public create path strips this key so an API caller can never self-stamp a
@@ -91,6 +92,7 @@ SERVER_OWNED_KINDS = (
     "project_create",
     "collab_delegation_gate",
     "memory_store_convert",
+    "collector_request",
 )
 
 
@@ -836,6 +838,7 @@ async def _finalize_answered_decision(
     routed_collab = await _apply_collab_delegation_grant(request, updated, stored_value)
     routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
     routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
+    routed_collector = await apply_collector_answer(request, updated, stored_value)
     if answering_did:
         meta = updated.get("metadata") or {}
         kind = meta.get("kind") if isinstance(meta, dict) else None
@@ -858,7 +861,7 @@ async def _finalize_answered_decision(
             except Exception:
                 logger.warning("governance audit failed for device-link gate answer %s", updated.get("id"), exc_info=True)
     if not (
-        routed_app
+        routed_app or routed_collector
         or routed_exec
         or routed_deleg
         or routed_pair

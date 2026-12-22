@@ -318,5 +318,68 @@ describe("DevicePairingHost", () => {
       vi.useRealTimers();
     }
   });
+
+  it("never answers a request that is not on screen yet", async () => {
+    let serve: () => void = () => {};
+    render(<DevicePairingHost />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    active = request();
+    event();
+    await screen.findByRole("dialog");
+    const deny = screen.getByRole("button", { name: "Deny" });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementationOnce((url, init) =>
+      new Promise((done) => (serve = () => done(answer(url, init) as never))));
+    active = request({ id: "r2", ref: "f2", display_name: "Other", address: "192.0.2.8" });
+    event();
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      serve();
+      for (let i = 0; i < 20; i++) await Promise.resolve(); // held, not yet drawn
+      expect(screen.getByRole("dialog").textContent).toContain("Slate");
+      deny.click();
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+    await screen.findByText("“Other”");
+    expect(decisions.filter((d) => String(d.url).includes("/r2/"))).toEqual([]);
+  });
+
+  /** A fetch that only ends when its caller gives up on it. */
+  const hang = (_url: unknown, init?: RequestInit) =>
+    new Promise<never>((_done, fail) =>
+      init?.signal?.addEventListener("abort", () => fail(new Error("aborted"))));
+
+  it("gives the buttons back when an answer hangs, and does not send it again", async () => {
+    active = request({ state: "scanned", qr_text: null });
+    render(<DevicePairingHost />);
+    await screen.findByRole("dialog");
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fetch).mockImplementationOnce(hang as never);
+      const approve = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+      fireEvent.click(approve);
+      expect(approve.disabled).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(16_000));
+      expect(approve.disabled).toBe(false);
+      expect(screen.getByRole("alert").textContent).toContain("could not be reached");
+      const calls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));
+      const sent = calls.findIndex((u) => u.endsWith("/decision"));
+      expect(calls.filter((u) => u.endsWith("/decision"))).toHaveLength(1);
+      expect(calls.slice(sent + 1).some((u) => u.endsWith("/active"))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks afresh at once when an event arrives while a question hangs", async () => {
+    vi.mocked(fetch).mockImplementationOnce(hang as never);
+    render(<DevicePairingHost />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    active = request();
+    event();
+    await screen.findByRole("dialog", {}, { timeout: 1000 });
+  });
 });
 
