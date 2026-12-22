@@ -9,11 +9,11 @@ export function useIsAdmin(): boolean | null {
     (async () => {
       try {
         const res = await fetch("/auth/status", { credentials: "include" });
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = res.ok ? await res.json() : null;
         if (!cancelled) setIsAdmin(!!data?.user?.is_admin);
       } catch {
-        /* stays unknown: no admin controls are offered */
+        /* unknown counts as not an admin, so the read-only note explains */
+        if (!cancelled) setIsAdmin(false);
       }
     })();
     return () => {

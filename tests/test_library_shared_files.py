@@ -236,6 +236,10 @@ async def _agent_client(w, name):
 
 @pytest.mark.asyncio
 async def test_only_an_admin_changes_source_rules(w):
+    # The app decides which controls to offer from this answer.
+    for who, expected in (("alice", False), ("admin", True)):
+        status = (await _call(w, who, "GET", "/auth/status")).json()
+        assert status["user"]["is_admin"] is expected
     made = await _call(w, "admin", "POST", "/api/library/rules",
                        data={"source_pattern": "*.example.test/*"})
     assert made.status_code == 201, made.text
