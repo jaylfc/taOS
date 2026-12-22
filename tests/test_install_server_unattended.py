@@ -24,7 +24,7 @@ def _bash(script: str, *, cwd: Path, path: Path | None = None) -> subprocess.Com
 
 
 def _stub(directory: Path, name: str, body: str) -> None:
-    directory.mkdir(exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True)
     (directory / name).write_text(f"#!/bin/sh\n{body}\n")
     (directory / name).chmod(0o755)
 
@@ -97,3 +97,28 @@ def test_the_qmd_install_is_tried_again_after_a_dropped_connection(tmp_path: Pat
     out = _bash(script, cwd=tmp_path, path=tmp_path / "bin")
     assert (out.returncode, out.stdout) == (0, ""), (out.stdout, out.stderr)
     assert (tmp_path / "tries").read_text() == "try\ntry\n"
+
+
+def test_alpine_uses_its_own_onnxruntime(tmp_path: Path) -> None:
+    """PyPI has no onnxruntime for Alpine. The version pinned for the other
+    systems made pip refuse the whole install there."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "install-constraints.txt").write_text("numpy==2.4.6\nonnxruntime==1.26.0\nzipp==3.23.0\n")
+    _stub(
+        tmp_path / ".venv" / "bin", "pip",
+        'while [ $# -gt 0 ]; do [ "$1" = -c ] && cp "$2" used; shift; done',
+    )
+    script = tmp_path / "i.sh"
+    functions = _function("_install_controller_deps")
+    if "_controller_constraints() {" in TEXT:
+        functions = _function("_controller_constraints") + functions
+    script.write_text("set -euo pipefail\n_taos_extras=\n" + functions + "_install_controller_deps\n")
+
+    other = _bash(script, cwd=tmp_path)
+    assert other.returncode == 0, other.stderr
+    assert "onnxruntime==1.26.0" in (tmp_path / "used").read_text()
+
+    _stub(tmp_path / "bin", "apk", ":")
+    alpine = _bash(script, cwd=tmp_path, path=tmp_path / "bin")
+    assert alpine.returncode == 0, alpine.stderr
+    assert (tmp_path / "used").read_text() == "numpy==2.4.6\nzipp==3.23.0\n"

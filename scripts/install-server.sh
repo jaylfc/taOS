@@ -256,9 +256,22 @@ retry() {
 # purpose: the updater mirrors them, and
 # tests/test_updater_dep_install.py matches the editable-install
 # line literally.
+# PyPI has no onnxruntime for musl. Alpine brings its own (py3-onnxruntime, seen
+# through --system-site-packages) in its own version, so that pin is left out.
+_controller_constraints() {
+    local _pins=scripts/install-constraints.txt
+    if command -v apk >/dev/null 2>&1; then
+        grep -v '^onnxruntime==' "$_pins" > .venv/install-constraints.txt || return 1
+        _pins=.venv/install-constraints.txt
+    fi
+    echo "$_pins"
+}
+
 _install_controller_deps() {
-./.venv/bin/pip install --quiet --retries 10 --timeout 60 --upgrade pip -c scripts/install-constraints.txt &&
-./.venv/bin/pip install --quiet --retries 10 --timeout 60 -c scripts/install-constraints.txt -e ".${_taos_extras:+[$_taos_extras]}"
+local _pins
+_pins="$(_controller_constraints)" || return 1
+./.venv/bin/pip install --quiet --retries 10 --timeout 60 --upgrade pip -c "$_pins" &&
+./.venv/bin/pip install --quiet --retries 10 --timeout 60 -c "$_pins" -e ".${_taos_extras:+[$_taos_extras]}"
 }
 
 log "os=$os_name arch=$arch"

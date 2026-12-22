@@ -6,3 +6,4 @@
 - Running the installer again now finishes an Incus setup that an earlier run left incomplete. An Incus you set up yourself stays unchanged, also when you stopped it; the installer then says that agents need it running.
 - The installer now tries the memory service (qmd) download again when the connection drops, instead of stopping the whole install.
 - On systems that give root no ID range, such as Fedora, the installer now adds one that does not overlap an existing range. Before, Incus ran there but refused to create any agent.
+- The installer no longer stops on Alpine at the Python packages. It asked for a version of onnxruntime that does not exist for Alpine; now it uses the one Alpine provides.
