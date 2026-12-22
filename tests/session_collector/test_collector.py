@@ -188,8 +188,12 @@ async def test_a_controller_that_moved_gets_a_full_list_with_the_same_credential
     where = tmp_path / "controller"
     where.write_text("https://old.example\n")
     os.chmod(where, 0o600)
+
+    async def accepts(url):  # stands for the certificate check, see test_pinned.py
+        return url == "https://new.example"
+
     rig.tuiui.say(hello(), app_line(1), READY)
-    rig.start(address=controller_address(None, where, False))
+    rig.start(address=controller_address(None, where, False), accepts=accepts)
     await rig.until(lambda r: len(r) == 1)
     assert rig.requests[-1].url.host == "old.example"
     where.write_text("https://new.example\n")
@@ -198,6 +202,26 @@ async def test_a_controller_that_moved_gets_a_full_list_with_the_same_credential
     moved = next(i for i, q in enumerate(rig.requests) if i >= seen and q.url.host == "new.example")
     assert rig.sent[moved]["full"] is True
     assert rig.requests[moved].headers["authorization"] == rig.requests[0].headers["authorization"]
+
+
+@pytest.mark.asyncio
+async def test_a_declined_address_never_gets_a_request(rig, tmp_path):
+    from tinyagentos.session_collector.address import controller_address
+
+    where = tmp_path / "controller"
+    where.write_text("https://old.example\n")
+    os.chmod(where, 0o600)
+
+    async def accepts(url):
+        return False
+
+    rig.tuiui.say(hello(), app_line(1), READY)
+    rig.start(address=controller_address(None, where, False), accepts=accepts)
+    await rig.until(lambda r: len(r) == 1)
+    where.write_text("https://other.example\n")
+    rig.tuiui.say(app_line(1, state="idle"))
+    await rig.until(lambda r: r[0]["state"] == "idle")
+    assert {q.url.host for q in rig.requests} == {"old.example"}
 
 
 def test_the_address_file_is_checked_and_a_bad_edit_keeps_the_last(tmp_path):

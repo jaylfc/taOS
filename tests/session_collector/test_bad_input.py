@@ -74,7 +74,7 @@ def test_no_usable_address_at_start_waits_instead_of_ending(tmp_path):
 def test_plain_http_is_for_this_machine_only():
     from tinyagentos.session_collector.address import check_url
 
-    for url in ("http://taos.example:6969", "http://192.0.2.7"):
+    for url in ("http://taos.example:6969", "http://192.168.example"):
         with pytest.raises(SystemExit):
             check_url(url, True)
     with pytest.raises(SystemExit):
