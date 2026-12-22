@@ -4,8 +4,13 @@ from __future__ import annotations
 
 POST /api/devices/pair-requests            -- create a request + Decision
 GET  /api/devices/pair-requests/{id}       -- poll status / retrieve token
+POST /api/devices/pair-requests/{id}/scan  -- report the scanned QR secret
 
-Both are open without a sign-in to a device that uses a poll secret.
+All three are open without a sign-in to a device that uses a poll secret.
+
+An ``embedded`` request is shown to the owner as a QR code
+(routes/device_pair_dialog.py) and cannot be approved before the device has
+scanned it (device_pairing_qr.py).
 
 A request made with ``poll_secret_sha256`` can be polled only with the secret,
 so it belongs to the device that made it.  Approval is
@@ -32,7 +37,6 @@ Security notes (from the security review, bus 1490):
 import base64
 import hashlib
 import hmac
-import ipaddress
 import logging
 import re
 import secrets
@@ -46,6 +50,14 @@ from tinyagentos.device_pair_requests_store import (
     _PENDING_CAP,
     DevicePairRequestsStore,
     _live_status,
+)
+from tinyagentos.device_pairing_qr import (
+    SCAN_MAX_FAILURES,
+    end_if_certificate_changed,
+    fingerprint_hex,
+    limit_key as _limit_key,
+    new_scan_secret,
+    publish,
 )
 from tinyagentos.rate_limit import MovingWindowLimiter
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
@@ -69,6 +81,10 @@ _PER_ADDRESS_WINDOW_SECS = 600.0
 _POLL_SECRET_HEADER = "x-taos-pair-secret"
 _B64_32 = re.compile(r"[A-Za-z0-9_-]{43}")
 _HEX_32 = re.compile(r"[0-9a-fA-F]{64}")
+
+
+class ScanIn(BaseModel):
+    scan_secret: str = Field(max_length=64)
 
 
 class CreatePairRequest(BaseModel):
@@ -123,19 +139,6 @@ def _holds_secret(request: Request, stored: str) -> bool:
         return False
     digest = hashlib.sha256(base64.urlsafe_b64decode(presented + "=")).hexdigest()
     return hmac.compare_digest(digest, stored)
-
-
-def _limit_key(address: str) -> str:
-    """An IPv4 address, or an IPv6 address's /64."""
-    try:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
-        return address
-    if ip.version == 4:
-        return str(ip)
-    if ip.ipv4_mapped is not None:
-        return str(ip.ipv4_mapped)
-    return str(ipaddress.ip_network((int(ip) >> 64 << 64, 64)))
 
 
 def _address_limiter(request: Request) -> MovingWindowLimiter:
@@ -234,12 +237,17 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     detail="too many pair requests from this address; try again later",
                     headers={"Retry-After": str(limiter.retry_after(key))},
                 )
+        # A small device is approved only after it has scanned the owner's QR.
+        scans = body.platform == "embedded"
         record = await store.create(
             platform=body.platform,
             display_name=display,
             verify_code=verify_code,
             requester_ip=requester_ip,
             poll_secret_sha256=poll_hash,
+            dialog_user=_admin_user_id(request) if scans else "",
+            scan_secret=new_scan_secret() if scans else "",
+            cert_fingerprint=fingerprint_hex(request.app.state) if scans else "",
         )
     pair_request_id = record["id"]
 
@@ -252,7 +260,7 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
     decision_store = getattr(request.app.state, "decision_store", None)
     if decision_store is not None and admin_id:
         try:
-            await decision_store.create(
+            decision = await decision_store.create(
                 from_agent="@taOSc",
                 question=(
                     f"taOSc on {display!r} wants to connect. Code {verify_code}. Allow?"
@@ -270,8 +278,13 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                 context=(
                     f"Pairing request from {body.platform} device "
                     f"at {requester_ip or 'unknown IP'}"
+                    + (". It can be approved once the device has scanned the QR "
+                       "code on your desktop." if scans else "")
                 ),
             )
+            await store.set_decision_id(pair_request_id, decision["id"])
+            if scans and not await store.is_muted(record):
+                await publish(request.app.state, record, "new")
         except Exception:
             logger.warning("device_pair_requests: could not raise Decision", exc_info=True)
 
@@ -338,3 +351,25 @@ async def get_pair_request(request: Request, pair_request_id: str):
                         result["scoped_token"] = device["scoped_token"]
 
     return result
+
+
+@router.post("/api/devices/pair-requests/{pair_request_id}/scan")
+async def scan_pair_request(request: Request, pair_request_id: str, body: ScanIn):
+    """The device reports the secret it read from the owner's screen. It must
+    also hold the request's own secret; without it nothing is counted."""
+    store = _get_pair_requests_store(request)
+    record = await store.get(pair_request_id)
+    stored = await store.poll_secret_hash(pair_request_id) if record else ""
+    if not stored or not _holds_secret(request, stored):
+        raise HTTPException(status_code=404, detail="pair request not found")
+    if record["scan_failures"] >= SCAN_MAX_FAILURES:
+        raise HTTPException(status_code=429, detail="too many wrong codes")
+    result = "wrong"
+    if not await end_if_certificate_changed(request.app.state, record):
+        result = await store.record_scan(pair_request_id, body.scan_secret)
+    if result == "locked":
+        raise HTTPException(status_code=429, detail="too many wrong codes")
+    if result != "scanned":
+        raise HTTPException(status_code=403, detail="wrong or used code")
+    await publish(request.app.state, record, "scanned")
+    return {"status": "scanned"}

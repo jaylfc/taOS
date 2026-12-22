@@ -1015,6 +1015,11 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     if method == "GET" and path.startswith(_DEVICE_PAIR_BASE + "/"):
         tail = path[len(_DEVICE_PAIR_BASE) + 1:]
+        if tail and "/" not in tail and tail != "active":  # the owner's route
+            return True
+    # The scan step: the device secret and the scan secret are the proof.
+    if method == "POST" and path.startswith(_DEVICE_PAIR_BASE + "/") and path.endswith("/scan"):
+        tail = path[len(_DEVICE_PAIR_BASE) + 1:-len("/scan")]
         if tail and "/" not in tail:
             return True
     # Cluster pairing — announce and claim are unauthenticated.
