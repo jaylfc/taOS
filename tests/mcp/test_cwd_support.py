@@ -62,7 +62,9 @@ async def test_supervisor_ignores_a_non_string_cwd(store, supervisor, tmp_path):
         "cwd-bad",
         "1.0",
         "stdio",
-        config={"cmd": ["sh", "-c", "true"], "cwd": 42},
+        # Long-running: a command that exits at once can be gone before the
+        # running check below.
+        config={"cmd": ["sleep", "30"], "cwd": 42},
     )
     assert await supervisor.start("cwd-bad") is True
     assert supervisor.get_status("cwd-bad")["running"] is True
