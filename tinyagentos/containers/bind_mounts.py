@@ -109,3 +109,31 @@ async def apply_mounts(
             logger.error(f"incus mount {host_path}->{container_path} failed: {mout}")
             return {"success": False, "error": f"mount {idx}: failed to attach: {mout}"}
     return None
+
+
+def resolve_manifest_mounts(
+    manifest_mounts: list[dict] | None,
+    host_mounts: dict[str, str] | None,
+) -> list[tuple[str, str, bool]] | str:
+    """Turn the manifest's ``mounts`` and ``host_mounts`` into (host, container, readonly).
+
+    Each manifest mount is {name, path, readonly?}; host paths come from
+    host_mounts[name]. Returns the list of ``(host_path, container_path,
+    readonly)`` tuples, or an error text string when a mount is invalid.
+    """
+    resolved: list[tuple[str, str, bool]] = []
+    for idx, m in enumerate(manifest_mounts or []):
+        name = m.get("name")
+        container_path = m.get("path")
+        readonly = bool(m.get("readonly", False))
+        if not name:
+            return f"mount {idx}: missing 'name'"
+        if not container_path:
+            return f"mount {idx}: missing 'path'"
+        if host_mounts is None or name not in host_mounts:
+            return f"mount {idx}: no host path for mount '{name}' (provide host_mounts)"
+        host_path = host_mounts[name]
+        if not host_path:
+            return f"mount {idx}: empty host path for mount '{name}'"
+        resolved.append((host_path, container_path, readonly))
+    return resolved

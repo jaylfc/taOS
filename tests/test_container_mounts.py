@@ -7,6 +7,7 @@ drive the real create_container with tinyagentos.containers._run patched.
 import pytest
 from unittest.mock import patch
 from tinyagentos.containers import create_container
+from tinyagentos.containers.bind_mounts import resolve_manifest_mounts
 
 
 class TestReadonlyMounts:
@@ -122,3 +123,67 @@ class TestReadonlyMounts:
         assert "readonly=true" not in device_call
         assert "source=/host/models" in device_call
         assert "path=/run/media/jay/models/llm" in device_call
+
+
+def _mount(name: str, path: str, readonly: bool = False) -> dict:
+    return {"name": name, "path": path, "readonly": readonly}
+
+
+class TestResolveManifestMountsMissingName:
+    def test_missing_name_returns_error(self):
+        result = resolve_manifest_mounts([_mount("", "/data")], {"foo": "/host/foo"})
+        assert isinstance(result, str)
+        assert "missing 'name'" in result
+
+    def test_name_key_absent_returns_error(self):
+        result = resolve_manifest_mounts([{"path": "/data"}], {"foo": "/host/foo"})
+        assert isinstance(result, str)
+        assert "missing 'name'" in result
+
+
+class TestResolveManifestMountsMissingPath:
+    def test_missing_path_returns_error(self):
+        result = resolve_manifest_mounts([_mount("foo", "")], {"foo": "/host/foo"})
+        assert isinstance(result, str)
+        assert "missing 'path'" in result
+
+    def test_path_key_absent_returns_error(self):
+        result = resolve_manifest_mounts([{"name": "foo"}], {"foo": "/host/foo"})
+        assert isinstance(result, str)
+        assert "missing 'path'" in result
+
+
+class TestResolveManifestMountsNoHostPath:
+    def test_no_host_mounts_mapping_returns_error(self):
+        result = resolve_manifest_mounts([_mount("foo", "/data")], None)
+        assert isinstance(result, str)
+        assert "no host path" in result
+
+    def test_mount_name_not_in_host_mounts_returns_error(self):
+        result = resolve_manifest_mounts([_mount("foo", "/data")], {"bar": "/host/bar"})
+        assert isinstance(result, str)
+        assert "no host path" in result
+
+
+class TestResolveManifestMountsEmptyHostPath:
+    def test_empty_host_path_returns_error(self):
+        result = resolve_manifest_mounts([_mount("foo", "/data")], {"foo": ""})
+        assert isinstance(result, str)
+        assert "empty host path" in result
+
+
+class TestResolveManifestMountsReadonlyAndWritable:
+    def test_readonly_mount(self):
+        result = resolve_manifest_mounts([_mount("foo", "/data", readonly=True)], {"foo": "/host/foo"})
+        assert result == [("/host/foo", "/data", True)]
+
+    def test_writable_mount(self):
+        result = resolve_manifest_mounts([_mount("foo", "/data")], {"foo": "/host/foo"})
+        assert result == [("/host/foo", "/data", False)]
+
+    def test_mixed_mounts(self):
+        result = resolve_manifest_mounts(
+            [_mount("ro", "/ro", readonly=True), _mount("rw", "/rw")],
+            {"ro": "/host/ro", "rw": "/host/rw"},
+        )
+        assert result == [("/host/ro", "/ro", True), ("/host/rw", "/rw", False)]

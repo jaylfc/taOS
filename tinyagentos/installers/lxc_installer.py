@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import logging
 import re
-import secrets
 import shlex
 from pathlib import Path
 
 import tinyagentos.containers as containers
+from tinyagentos.containers.bind_mounts import resolve_manifest_mounts
 from tinyagentos.installers.base import AppInstaller
+from tinyagentos.installers.gitea_ini import _render_app_ini
 from tinyagentos.installers.port_allocator import allocate_host_port
 
 logger = logging.getLogger(__name__)
@@ -28,47 +29,9 @@ WorkingDirectory=/home/git
 ExecStart=/usr/local/bin/gitea web -c /etc/gitea/app.ini
 Restart=always
 Environment=USER=git HOME=/home/git GITEA_WORK_DIR=/home/git
-
 [Install]
 WantedBy=multi-user.target
 """
-
-_APP_INI_TEMPLATE = """\
-[server]
-HTTP_PORT = 3000
-ROOT_URL = {root_url}
-SSH_PORT = 2222
-
-[database]
-DB_TYPE = sqlite3
-PATH = /home/git/gitea.db
-
-[security]
-INSTALL_LOCK = true
-SECRET_KEY = {secret_key}
-INTERNAL_TOKEN = {internal_token}
-
-[service]
-DISABLE_REGISTRATION = true
-"""
-
-
-def _render_app_ini(app_id: str = "gitea-lxc") -> str:
-    """Render app.ini with proxy-aware ROOT_URL.
-
-    Gitea uses ROOT_URL to build absolute URLs for avatars, clone URLs, and
-    redirect targets. Hardcoding http://localhost:3000/ breaks any request
-    routed through the controller proxy at /apps/{app_id}/ — the browser
-    would be sent back to localhost:3000 which isn't reachable.
-
-    Setting ROOT_URL to /apps/{app_id}/ makes Gitea emit relative-to-root
-    URLs that the controller proxy will correctly re-route to the container.
-    """
-    return _APP_INI_TEMPLATE.format(
-        secret_key=secrets.token_hex(32),
-        internal_token=secrets.token_hex(32),
-        root_url=f"/apps/{app_id}/",
-    )
 
 
 def _build_gpu_devices(pci_addresses: list[str]) -> list[dict]:
@@ -331,25 +294,9 @@ class LXCInstaller(AppInstaller):
         if host_mounts is None:
             host_mounts = install_config.get("host_mounts")
 
-        # Resolve manifest mounts to (host_path, container_path, readonly) tuples.
-        # Each manifest mount has {name, path, readonly?}. Host paths come from host_mounts[name].
-        resolved_mounts = []
-        for idx, m in enumerate(manifest_mounts):
-            name = m.get("name")
-            container_path = m.get("path")
-            readonly = bool(m.get("readonly", False))
-            if not name:
-                return {"success": False, "error": f"mount {idx}: missing 'name'"}
-            if not container_path:
-                return {"success": False, "error": f"mount {idx}: missing 'path'"}
-            if host_mounts is None or name not in host_mounts:
-                return {"success": False, "error": f"mount {idx}: no host path for mount '{name}' (provide host_mounts)"}
-            host_path = host_mounts[name]
-            if not host_path:
-                return {"success": False, "error": f"mount {idx}: empty host path for mount '{name}'"}
-            if readonly and not host_path:
-                return {"success": False, "error": f"mount {idx}: host path is required for readonly mount '{name}'"}
-            resolved_mounts.append((host_path, container_path, readonly))
+        resolved_mounts = resolve_manifest_mounts(manifest_mounts, host_mounts)
+        if isinstance(resolved_mounts, str):
+            return {"success": False, "error": resolved_mounts}
 
         # If GPU is requested, validate nvidia-container-toolkit and driver
         if gpu_pci_addresses:

@@ -495,8 +495,7 @@ class TestLXCInstallerRollback:
                     INSTALL_CONFIG,
                     admin_password="secret",
                 )
-
-        destroy_mock.assert_awaited_once_with("taos-svc-gitea")
+            destroy_mock.assert_awaited_once_with("taos-svc-gitea")
 
 
 # ---------------------------------------------------------------------------
@@ -535,7 +534,6 @@ def lxc_catalog_dir(tmp_path):
         "install": {"method": "docker", "image": "gitea/gitea:1.22"},
     }))
     return tmp_path / "catalog"
-
 
 @pytest_asyncio.fixture
 async def lxc_client(tmp_data_dir, lxc_catalog_dir):

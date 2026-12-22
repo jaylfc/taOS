@@ -13,7 +13,7 @@ import subprocess
 
 from . import SNAPSHOT_TIMEOUT_S
 from .backend import ContainerBackend, ContainerInfo, PtyHandle, _parse_memory
-from .bind_mounts import apply_mounts, normalise_mount
+from .bind_mounts import apply_mounts
 
 logger = logging.getLogger(__name__)
 
