@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Iterable
 
 from tinyagentos.base_store import BaseStore
-from tinyagentos.device_scopes import default_scopes, serialize_scopes
+from tinyagentos.device_scopes import default_scopes, effective_scopes, serialize_scopes
 
 DEVICE_TOKEN_PREFIX = "taosdev_"
 
@@ -99,6 +99,27 @@ class DeviceStore(BaseStore):
         )
         await self._db.commit()
         return await self.get(device_id)
+
+    async def change_scope(self, device_id: str, scope: str, enabled: bool) -> dict | None:
+        """Add or remove one right, keeping every other change made meanwhile.
+
+        The write holds only if the stored list is still the one it was worked
+        out from; otherwise it is worked out again.
+        """
+        assert self._db is not None
+        while True:
+            device = await self.get(device_id)
+            if device is None:
+                return None
+            held = effective_scopes(device)
+            stored = serialize_scopes(held | {scope} if enabled else held - {scope})
+            cur = await self._db.execute(
+                "UPDATE devices SET scopes = ? WHERE device_id = ? AND scopes IS ?",
+                (stored, device_id, device["scopes"]),
+            )
+            await self._db.commit()
+            if cur.rowcount:
+                return await self.get(device_id)
 
     async def get(self, device_id: str) -> dict | None:
         assert self._db is not None

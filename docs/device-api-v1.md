@@ -180,16 +180,15 @@ CSRF token; answer `{"device_id", "tasks_read", "scopes"}`). Without it:
 
 ## Rights of a paired device
 
-The signed-in owner sees and changes them under Cluster, Devices, or with:
+The signed-in owner switches two rights per device, both off by default:
 
-- `GET /api/devices/{device_id}/rights` returns `{"device_id", "platform",
-  "last_seen", "rights": [{"right", "on"}]}` for `agents:read`,
-  `decisions:answer`, `sessions:read` and `tasks:read`.
-- `PUT /api/devices/{device_id}/rights` `{"right", "enabled"}` changes one and
-  returns the same shape. An open event stream follows the change at once.
+- `PUT /api/devices/{device_id}/sessions-read` `{"enabled": true|false}`
+- `PUT /api/devices/{device_id}/tasks-read` `{"enabled": true|false}`
 
-Session cookie and CSRF token only; the host token, agents and devices are
-refused, and another person's device is `404`.
+Each changes that one right and keeps the rest, also when both are switched at
+once. Session cookie and CSRF token only; the host token, agents and devices are
+refused, and another person's device is `404`. `GET /api/devices` lists a
+person's devices and their rights.
 
 ## Errors
 

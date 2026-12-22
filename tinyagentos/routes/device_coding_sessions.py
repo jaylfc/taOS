@@ -46,10 +46,8 @@ async def set_sessions_read(
     device = await store.get(device_id)
     if device is None or device["revoked"] or device["user_id"] != user_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    # From the effective set: a phone paired before scopes existed (NULL) must
-    # keep what it has when this one right is added.
-    held = effective_scopes(device)
-    wanted = held | {SESSIONS_READ} if body.enabled else held - {SESSIONS_READ}
-    stored = await store.set_scopes(device_id, wanted)
+    stored = await store.change_scope(device_id, SESSIONS_READ, body.enabled)
+    if stored is None:  # deleted since it was read
+        return JSONResponse({"error": "not found"}, status_code=404)
     scopes = sorted(effective_scopes(stored))
     return {"device_id": device_id, "sessions_read": SESSIONS_READ in scopes, "scopes": scopes}

@@ -20,3 +20,4 @@
 - Limits per person: 500 sessions across machines, 20 collector credentials,
   600 syncs and 120 list reads a minute. Removing a person removes their rows
   and revokes their collector credentials.
+- Switching the right off stops coding session data at once, also between two updates on an open connection; switching it on again sends the full list.
