@@ -260,7 +260,8 @@ The owner removes a device with `DELETE /api/devices/{device_id}`.
 Either way the association is removed completely: the device's row (key, push
 token, name, rights), the pairing requests that made it (address, name, poll
 secret hash) and any screen cast bound to it. A request already running with the
-old key gets `401` and writes nothing. Answered Decisions and notifications keep
+old key gets `401` and writes nothing; an answer that was already accepted before
+the removal may still be stored. Answered Decisions and notifications keep
 their text. Pairing again is a fresh pairing: a new `device_id`, a new key and
 only the default rights. An approved pairing also clears the count of starts
 from that address, so unpairing and pairing again is not rate limited; refused,
