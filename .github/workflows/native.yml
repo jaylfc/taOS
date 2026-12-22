@@ -380,7 +380,7 @@ jobs:
   # Pull requests build and check the bundle; only the native branch publishes it, and only this job may write.
   native-bundle-publish:
     needs: native-bundle
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/tsk-mbvotk-bundle-libs'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/native'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -394,6 +394,4 @@ jobs:
       - name: Publish to the rolling native-latest prerelease (and keep the dated asset)
         env:
           GH_TOKEN: ${{ github.token }}
-          NATIVE_TAG: dryrun-mbvotk-rolling
-          NATIVE_DATED_PREFIX: dryrun-mbvotk-
         run: sh native/ci/publish-native-bundle.sh "$RUNNER_TEMP/bundle"
