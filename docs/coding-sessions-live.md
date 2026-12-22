@@ -146,6 +146,65 @@ device holds `sessions:read`:
 These frames have no `id:` line, so they do not move `Last-Event-ID`. Switching
 the right off stops them on a running stream.
 
+### Running the collector
+
+One per OS user on each machine or container. It needs a tuiui that has
+`tuiui ps --watch --json`, and Python with taOS installed. It does not ship or
+start by itself yet.
+
+```sh
+python -m tinyagentos.session_collector \
+  --controller https://CONTROLLER --credential-file ~/.config/taos/collector-credential
+```
+
+**Which server gets the credential.** A controller with its own certificate is
+reached on its TLS listener and is known by that certificate. The answer that
+creates or approves the collector credential carries `server_cert_fingerprint`
+and `tls_port`; the collector keeps both with the credential, connects to that
+port when the address names none, and accepts only that certificate. The check
+is part of every connection, before anything is sent: a server with another
+certificate gets nothing, and there is no unchecked fallback. Without a
+fingerprint only a certificate that a public authority signed for that host name
+is accepted. Redirects are never followed. Plain `http` works only to this same
+machine, with `--allow-http` and no fingerprint.
+
+**The credential file** is a regular file of the collector's OS user, mode
+`600`, not a symbolic link: line 1 the credential, line 2 the fingerprint, line
+3 the TLS port. When taOS sets up the collector on a machine it writes the file
+with one call that replaces all of it at once, `made` being the answer that
+created the credential:
+
+```python
+from tinyagentos.session_collector.credential import write_credential
+
+write_credential(path, made["credential"],
+                 made.get("server_cert_fingerprint"), made.get("tls_port"))
+```
+
+That set-up step does not exist yet, and nobody should have to edit the file by
+hand once it does.
+
+**A controller that moves.** `--controller-file PATH` (in place of
+`--controller`) names a file holding the address, read before each message. It
+needs the fingerprint and an `https` address. The file must be a regular file of
+the same user, not writable by others, no symbolic link. A new address is taken
+only if that server shows the pinned certificate, then gets a full list. A
+missing, empty or bad file keeps the last good address and logs one line. The
+collector does not discover the controller by itself yet.
+
+`--instance DIR` (repeatable) adds further tuiui instances to the default one.
+`--tuiui PATH` picks the executable.
+
+It only watches tuiui: it never stops it or types into it. For each app with a
+coding tool it sends the fields listed above and nothing else: no titles,
+commands, arguments, paths, session ids or questions. Any state it does not know
+is sent as `unknown`. The project is empty when the tool works in a home
+directory, and the tuiui instance is sent as a digest, not as its path. A line
+from tuiui that cannot be read is dropped and counted in the log. When tuiui
+stops answering, or sends nothing usable for 60 s, rows stay with state
+`unknown`; after 10 minutes without a usable list they are reported gone. When
+the app server ends, they leave at once.
+
 ### Moving or restoring the controller
 
 Collector credentials are in `coding_sessions.db` and paired devices with their
