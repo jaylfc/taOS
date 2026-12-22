@@ -1119,10 +1119,15 @@ COW_EFFECTIVE_MODE="n/a"
 # Incus reads it when it starts. An existing range is kept, and the new one
 # begins after every range that somebody else holds. Sets _incus_ids_added.
 _incus_root_ids() {
-    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f _start _nl
+    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f _start _nl _have=(/dev/null)
     _incus_ids_added=0
-    _start=$(cat "$_dir/subuid" "$_dir/subgid" 2>/dev/null \
-        | awk -F: 'BEGIN {m = 1000000} $2 + $3 > m {m = $2 + $3} END {printf "%.0f", m}') || true
+    # awk reads each file on its own: joined into one stream, a missing final
+    # newline would swallow the first line of the next file.
+    for _f in "$_dir/subuid" "$_dir/subgid"; do
+        if [[ -r "$_f" ]]; then _have+=("$_f"); fi
+    done
+    _start=$(awk -F: 'BEGIN {m = 1000000} $2 + $3 > m {m = $2 + $3} END {printf "%.0f", m}' \
+        "${_have[@]}") || true
     for _f in "$_dir/subuid" "$_dir/subgid"; do
         grep -qs '^root:' "$_f" && continue
         # A last line without a newline would be joined to the new one.
@@ -1170,6 +1175,19 @@ _start_incusd() {
     fi
 }
 
+# A start can return before the daemon answers (OpenRC, some units). Waits
+# about 60 s; "incus admin waitready" is not there in every version.
+_wait_incusd() {
+    local _end=$((SECONDS + 60)) _try
+    sudo incus admin waitready --timeout=60 >/dev/null 2>&1 && return 0
+    for ((_try = 0; _try < 30; _try++)); do
+        sudo incus storage list -f csv >/dev/null 2>&1 && return 0
+        (( SECONDS < _end )) || break
+        sleep 2
+    done
+    return 1
+}
+
 _restart_incusd() {
     if [[ -d "${TAOS_SYSTEMD_RUN_DIR:-/run/systemd/system}" ]]; then
         sudo systemctl restart incus.service
@@ -1205,7 +1223,7 @@ ensure_container_runtime() {
             log "container runtime: incus was never started - starting it"
             _incus_root_ids
             _start_incusd || return 0
-            if ! _pools=$(sudo incus storage list -f csv 2>/dev/null); then
+            if ! _wait_incusd || ! _pools=$(sudo incus storage list -f csv 2>/dev/null); then
                 warn "incus was started but does not answer - left as it is. Once it answers, run the installer again to finish its setup."
                 COW_EFFECTIVE_MODE="existing"
                 return 0
@@ -1217,6 +1235,11 @@ ensure_container_runtime() {
             # Without storage there is no container a restart could stop.
             if (( _incus_ids_added )); then
                 _restart_incusd || warn "could not restart incus - agent containers may not start until it is restarted"
+                if ! _wait_incusd; then
+                    warn "incus does not answer after its restart - left as it is. Once it answers, run the installer again to finish its setup."
+                    COW_EFFECTIVE_MODE="existing"
+                    return 0
+                fi
             fi
             _incus_storage_init "$COW_FS_TYPE"
             sudo incus admin init --auto >/dev/null 2>&1 \

@@ -34,6 +34,7 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
         f"printf '#!/bin/sh\\necho \"incus $*\" >> {log}\\n' > {b}/incus; chmod +x {b}/incus"
     )
     stub("sudo", 'eval "$*"')
+    stub("sleep", ":")
     if pm == "apk":
         search_body = 'echo "incus-7.0.1-r1";' if resolvable else "exit 0;"
         stub("apk", f"case \"$1\" in search) {search_body} ;; add) {make_incus} ;; esac")
@@ -61,6 +62,8 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
     fns = _extract(text, "ensure_container_runtime")
     if "_incus_root_ids()" in text:
         fns = _extract(text, "_incus_root_ids") + "\n" + fns
+    if "_wait_incusd()" in text:
+        fns = _extract(text, "_wait_incusd") + "\n" + fns
     if "_restart_incusd()" in text:
         fns = _extract(text, "_restart_incusd") + "\n" + fns
     if "_start_incusd()" in text:
@@ -229,6 +232,79 @@ def test_the_id_range_starts_on_its_own_line(tmp_path, end):
     _run(tmp_path, "dnf", "systemd")
     for name in ("subuid", "subgid"):
         assert (etc / name).read_text() == "user:524288:65536\nroot:1000000:1000000000\n"
+
+
+def _fake_incus(tmp_path, answers_on, pools="", waitready=1):
+    """An incus whose storage list answers from the n-th question on (0: never).
+    waitready=1 stands for an incus that has no such command."""
+    asked = tmp_path / "asked"
+    return (
+        f'case "$1 $2" in\n"admin waitready") exit {waitready} ;;\n'
+        f'"storage list") echo x >> {asked}; n=$(grep -c x {asked})\n'
+        f'  [ {answers_on} -gt 0 ] && [ "$n" -ge {answers_on} ] || exit 1; printf "%s" "{pools}" ;;\nesac'
+    )
+
+
+@pytest.mark.parametrize("waitready,answers_on", [
+    (0, 2),  # answers as soon as it is waited for
+    (1, 4),  # no waitready: one question before the start, answers on the third try
+])
+def test_a_started_incus_is_waited_for_and_set_up(tmp_path, waitready, answers_on):
+    body = _fake_incus(tmp_path, answers_on, waitready=waitready)
+    r, log = _run(tmp_path, "dnf", "systemd", incus_body=body)
+    assert "incus admin waitready --timeout=60" in log, log
+    assert "incus admin init --auto" in log, log
+    assert "does not answer" not in r.stderr, r.stderr
+    assert r.stdout.strip().endswith("RC=0")
+
+
+def test_an_incus_that_never_answers_is_given_up_on(tmp_path):
+    r, log = _run(tmp_path, "dnf", "systemd", incus_body=_fake_incus(tmp_path, 0))
+    assert log.count("sleep 2") >= 29, log
+    assert "admin init" not in log, log
+    assert "left as it is" in r.stderr, r.stderr
+    assert r.stdout.strip().endswith("RC=0")
+
+
+def test_an_incus_with_a_pool_is_not_waited_for_or_touched(tmp_path):
+    r, log = _run(tmp_path, "dnf", "systemd", incus_body=_fake_incus(tmp_path, 1, pools="mypool,dir,,,CREATED"))
+    for word in ("waitready", "admin init", "systemctl", "tee"):
+        assert word not in log, log
+    assert r.stdout.strip().endswith("RC=0")
+
+
+@pytest.mark.parametrize("answers_on,set_up", [(4, True), (0, False)])
+def test_a_restarted_incus_is_waited_for(tmp_path, answers_on, set_up):
+    """Running without storage and without an ID range: after the restart the
+    setup waits for the answer too."""
+    asked = tmp_path / "asked"
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "subuid").write_text("")
+    (etc / "subgid").write_text("")
+    # the first question is answered (no pool); after the restart, the n-th
+    body = (
+        f'case "$1 $2" in\n"admin waitready") exit 1 ;;\n'
+        f'"storage list") echo x >> {asked}; n=$(grep -c x {asked})\n'
+        f'  [ "$n" -eq 1 ] && exit 0; [ {answers_on} -gt 0 ] && [ "$n" -ge {answers_on} ] || exit 1 ;;\nesac'
+    )
+    r, log = _run(tmp_path, "dnf", "systemd", incus_body=body)
+    assert "systemctl restart incus.service" in log, log
+    assert ("incus admin init --auto" in log) is set_up, log
+    assert ("does not answer" in r.stderr) is not set_up, r.stderr
+    assert r.stdout.strip().endswith("RC=0")
+
+
+def test_the_id_range_reads_each_file_on_its_own(tmp_path):
+    """Read as one stream, a subuid without a final newline swallowed the first
+    line of subgid, and root could get IDs that line already holds."""
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "subuid").write_text("user:1000000:65536")
+    (etc / "subgid").write_text("other:2000000:65536\nuser:1000000:65536\n")
+    _run(tmp_path, "dnf", "systemd")
+    for name in ("subuid", "subgid"):
+        assert (etc / name).read_text().endswith("\nroot:2065536:1000000000\n")
 
 
 @pytest.mark.parametrize("has_range", [False, True])
