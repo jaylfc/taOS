@@ -154,6 +154,36 @@ TAOS_URL=http://127.0.0.1:6969 TAOS_USER=alex TAOS_PASS=... cargo run --example 
 controller source (`tinyagentos/routes/*.py`), including the places where the
 source and the port specs disagree.
 
+## Messages: history and the reader's place across a reload
+
+A reload (reconnect or refresh) fetches the newest page of 50. Every reconnect
+reloads the open conversation, also an empty one and one whose first page was
+still on its way (the unread count is then asked again, so the "New" line counts
+what was missed).
+
+What reaches the conversation while a page is on its way is newer than the page
+and is applied on top of it (`apps/messages/chathistory.cpp`): live messages,
+own sends that were confirmed, edits, state changes, deletions, reactions and
+the text streamed so far.
+
+Older pages already shown are kept only when the newest page's oldest message is
+on screen and did not arrive after the socket dropped; otherwise the history
+restarts from the page. One case can still leave a gap: messages are lost
+without the client noticing that the socket was down, and the one message that
+did reach the screen afterwards turns out to be exactly the oldest of the newest
+page (for example one gets through and exactly 49 more are lost). The lost ones
+then stay missing until the conversation is opened again.
+
+A kept history is updated row by row (`messagemerge.cpp`), not by resetting the
+model, so the view stays on the message being read, or at the end if the reader
+was there. Kept older rows are not refetched: edits and deletions made while
+offline show there only after the conversation is opened again.
+
+The view follows the newest message after a load until row heights stop
+changing (`Conversation.qml`). Its own scrolling never counts as the reader
+leaving the end. Covered by `apps_tst_history`, `apps_tst_inflight` and
+`apps_tst_scroll`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20
