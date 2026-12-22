@@ -2158,6 +2158,12 @@ to them on purpose. The open `.../{id}/scan` call is for the device. Rules in
 `tinyagentos/device_pairing_qr.py`, full contract in `docs/device-api-v1.md`,
 "Pairing by QR code".
 
+`DELETE /api/device/v1/self` (`tinyagentos/routes/device_self.py`) lets a device
+remove its own pairing with its own key, scopes or none; open streams of that
+key end. It is the one device-bearer path outside the scope table. No sign-in,
+agent token or host token can use it; the owner's way to remove a device is
+`DELETE /api/devices/{device_id}`.
+
 ## Hardware controls (Wi-Fi, Bluetooth)
 
 Route module `tinyagentos/routes/hardware_wifi.py`:

@@ -186,6 +186,19 @@ tokens of every kind are refused.
 After a Deny, requests from the same address open no dialog for 10 minutes; they
 still appear in Decisions.
 
+## Removing the pairing: DELETE /api/device/v1/self
+
+The device's own key (`Authorization: Bearer taosdev_...`), no body. An
+`embedded` device uses the device TLS listener. Needs no scope.
+
+| Status | Meaning |
+|---|---|
+| 204 | The key is revoked and the device is gone from the owner's list. Open event streams of that key end. |
+| 401 (`detail`) | The key is already gone, or is not a device key. A sign-in or an agent token cannot use this route. |
+
+It removes only the device the key belongs to; nothing in the request names one.
+The owner removes a device with `DELETE /api/devices/{device_id}`.
+
 ## What a small device may answer
 
 An `embedded` device with `decisions:answer` answers ordinary questions only:

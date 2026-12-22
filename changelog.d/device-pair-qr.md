@@ -10,6 +10,8 @@
   `GET /api/devices/pair-requests/active`,
   `POST /api/devices/pair-requests/{id}/decision` and the event
   `device_pair_request` (see `docs/device-api-v1.md`, "Pairing by QR code").
+- A paired device can remove its own pairing with `DELETE /api/device/v1/self`:
+  its key stops working and it leaves your device list.
 
 ### Changed
 

@@ -456,6 +456,9 @@ _DEVICE_EXEMPT_SCOPED_PATHS = (
 def _is_device_bearer_path(method: str, path: str) -> bool:
     """True only for the exact device-bearer self-service routes. Strict
     method + anchored-regex match; everything else stays session-only."""
+    # A device removing itself needs no scope, so it is not in the scope table.
+    if method == "DELETE" and path == "/api/device/v1/self":
+        return True
     return any(m == method and rx.match(path) for m, rx, _scope in _DEVICE_BEARER_PATHS)
 
 

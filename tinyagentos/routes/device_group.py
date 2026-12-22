@@ -25,6 +25,10 @@ def include_device_routers(app: FastAPI) -> None:
     from tinyagentos.routes.device_pair_requests import router as device_pair_requests_router
     app.include_router(device_pair_requests_router)
 
+    # A device removing its own pairing: device-bearer only, so CSRF-exempt.
+    from tinyagentos.routes.device_self import router as device_self_router
+    app.include_router(device_self_router)
+
     # Device voice (S6/S6b): device-bearer only, so CSRF-exempt like the pair
     # routes (the bearer is not an ambient cookie credential).
     from tinyagentos.routes.device_voice import router as device_voice_router
