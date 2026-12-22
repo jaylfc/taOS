@@ -39,7 +39,7 @@ dependencies = [
     "lxml>=5.0.0",
     "readability-lxml>=0.8.1",
     # Memory system — published to PyPI
-    "taosmd[onnx]==0.5.24",
+    "taosmd[onnx]==0.5.43",
     # Security floor only; taosmd brings transformers in with no version bound.
     # CVE-2026-145808 is fixed in 5.25.0, and the updater's pip fallback keeps an
     # older installed copy unless the requirement is declared here.
