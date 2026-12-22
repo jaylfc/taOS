@@ -37,10 +37,10 @@ async def device(client, app):
         yield c
 
 
-async def _ask(c, n=0, platform="embedded", name="Slate"):
+async def _ask(c, n=0, platform="embedded", name="Slate", **extra):
     r = await c.post(_BASE, json={
         "platform": platform, "display_name": name,
-        "poll_secret_sha256": hashlib.sha256(_raw(n)).hexdigest()})
+        "poll_secret_sha256": hashlib.sha256(_raw(n)).hexdigest(), **extra})
     assert r.status_code == 200, r.text
     return r.json()["pair_request_id"]
 

@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from tinyagentos.auth_context import CurrentUser
 from tinyagentos.device_link_policy import require_owner_session
 from tinyagentos.device_pair_requests_store import _live_status
-from tinyagentos.device_pairing_qr import end_if_certificate_changed, qr_for
+from tinyagentos.device_pairing_qr import code_for, end_if_certificate_changed
 from tinyagentos.middleware.csrf import verify_csrf
 from tinyagentos.routes.decisions import AnswerIn, _bind_request, answer_decision
 from tinyagentos.routes.device_pair_requests import _admin_user_id
@@ -48,7 +48,8 @@ async def active_pair_request(request: Request):
     if record is None:
         return JSONResponse({"request": None}, headers=_NO_STORE)
     scanned = bool(record["scanned_ts"])
-    qr_text, reason = (None, None) if scanned else qr_for(request, record)
+    code, reason = (None, None) if scanned else code_for(request, record)
+    pin = record["pair_method"] == "pin"
     return JSONResponse({"request": {
         "id": record["id"],
         "display_name": record["display_name"],
@@ -57,7 +58,9 @@ async def active_pair_request(request: Request):
         "verify_code": record["verify_code"],
         "state": "scanned" if scanned else "waiting",
         "expires_at": record["expires_at_ts"],
-        "qr_text": qr_text,
+        "pair_method": record["pair_method"],
+        "qr_text": None if pin else code,
+        "pin": code if pin else None,
         "qr_unavailable_reason": reason,
     }}, headers=_NO_STORE)
 

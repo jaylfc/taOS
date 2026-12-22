@@ -122,9 +122,10 @@ class TestWhoSeesTheQr:
         for value in (secret, _b64(_raw(0))):
             assert value not in everything
         assert _pairing_events(published)
-        row = await (await app.state.device_pair_requests._db.execute(
-            "SELECT scan_secret FROM device_pair_requests WHERE id = ?", (pid,))).fetchone()
-        assert row[0] == ""
+        # never written to disk
+        rows = await (await app.state.device_pair_requests._db.execute(
+            "SELECT * FROM device_pair_requests")).fetchall()
+        assert secret not in str([tuple(row) for row in rows])
 
 
 async def _age_denial(app, pid, minutes):
@@ -262,7 +263,7 @@ async def test_an_existing_database_upgrades(tmp_path, has_hash_column):
     try:
         slate = await store.get("old-slate")
         assert slate["scanned_ts"] is None and slate["dialog_user"] == ""
-        assert slate["scan_failures"] == 0 and "scan_secret" not in slate
+        assert slate["scan_failures"] == 0 and slate["pair_method"] == "qr"
         assert await store.set_decision(
             "old-slate", "accepted", device_id="d", decided_by="u") is None
         assert await store.set_decision(

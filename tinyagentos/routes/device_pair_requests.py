@@ -52,10 +52,11 @@ from tinyagentos.device_pair_requests_store import (
     _live_status,
 )
 from tinyagentos.device_pairing_qr import (
-    SCAN_MAX_FAILURES,
+    PAIR_METHODS,
     end_if_certificate_changed,
     fingerprint_hex,
     limit_key as _limit_key,
+    new_pin,
     new_scan_secret,
     publish,
 )
@@ -84,7 +85,8 @@ _HEX_32 = re.compile(r"[0-9a-fA-F]{64}")
 
 
 class ScanIn(BaseModel):
-    scan_secret: str = Field(max_length=64)
+    scan_secret: str | None = Field(default=None, max_length=64)
+    pin: str | None = Field(default=None, max_length=16)
 
 
 class CreatePairRequest(BaseModel):
@@ -94,6 +96,7 @@ class CreatePairRequest(BaseModel):
     # non-empty one on a no-push platform is refused instead of ignored.
     push_token: str = Field(default="", max_length=4096)
     poll_secret_sha256: str = Field(default="", max_length=64)
+    pair_method: str = Field(default="qr", max_length=16)
 
 
 def _get_pair_requests_store(request: Request) -> DevicePairRequestsStore:
@@ -203,6 +206,11 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
             status_code=400, detail="display_name must not contain control characters"
         )
 
+    if body.pair_method not in PAIR_METHODS:
+        raise HTTPException(
+            status_code=400, detail=f"pair_method must be one of {list(PAIR_METHODS)}"
+        )
+
     store = _get_pair_requests_store(request)
 
     if not _admin_user_id(request):
@@ -237,8 +245,12 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     detail="too many pair requests from this address; try again later",
                     headers={"Retry-After": str(limiter.retry_after(key))},
                 )
-        # A small device is approved only after it has scanned the owner's QR.
+        # A small device is approved only after it has sent back the code on
+        # the owner's screen: a scanned QR, or a typed PIN.
         scans = body.platform == "embedded"
+        code = ""
+        if scans:
+            code = new_pin(verify_code) if body.pair_method == "pin" else new_scan_secret()
         record = await store.create(
             platform=body.platform,
             display_name=display,
@@ -246,7 +258,8 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
             requester_ip=requester_ip,
             poll_secret_sha256=poll_hash,
             dialog_user=_admin_user_id(request) if scans else "",
-            scan_secret=new_scan_secret() if scans else "",
+            scan_secret=code,
+            pair_method=body.pair_method if scans else "qr",
             cert_fingerprint=fingerprint_hex(request.app.state) if scans else "",
         )
     pair_request_id = record["id"]
@@ -278,8 +291,8 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                 context=(
                     f"Pairing request from {body.platform} device "
                     f"at {requester_ip or 'unknown IP'}"
-                    + (". It can be approved once the device has scanned the QR "
-                       "code on your desktop." if scans else "")
+                    + (". It can be approved once the device has sent back the "
+                       "code shown on your desktop." if scans else "")
                 ),
             )
             await store.set_decision_id(pair_request_id, decision["id"])
@@ -308,7 +321,9 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                 )
 
     # F3 / criterion 5: verify_code is returned ONLY here -- never on the poll.
-    result: dict = {"pair_request_id": pair_request_id, "verify_code": verify_code}
+    # ``pair_method`` as stored: a device stops if it is missing or differs.
+    result: dict = {"pair_request_id": pair_request_id, "verify_code": verify_code,
+                    "pair_method": record["pair_method"]}
     _fingerprint = getattr(request.app.state, "device_tls_fingerprint", None)
     if _fingerprint:
         result["server_cert_fingerprint"] = _fingerprint
@@ -355,21 +370,28 @@ async def get_pair_request(request: Request, pair_request_id: str):
 
 @router.post("/api/devices/pair-requests/{pair_request_id}/scan")
 async def scan_pair_request(request: Request, pair_request_id: str, body: ScanIn):
-    """The device reports the secret it read from the owner's screen. It must
-    also hold the request's own secret; without it nothing is counted."""
+    """The device reports what it read from the owner's screen: ``scan_secret``
+    from the QR code, or ``pin``. It must also hold the request's own secret;
+    without it nothing is counted."""
     store = _get_pair_requests_store(request)
     record = await store.get(pair_request_id)
     stored = await store.poll_secret_hash(pair_request_id) if record else ""
     if not stored or not _holds_secret(request, stored):
         raise HTTPException(status_code=404, detail="pair request not found")
-    if record["scan_failures"] >= SCAN_MAX_FAILURES:
-        raise HTTPException(status_code=429, detail="too many wrong codes")
+    wanted, other = (
+        (body.pin, body.scan_secret) if record["pair_method"] == "pin"
+        else (body.scan_secret, body.pin)
+    )
+    if wanted is None or other is not None:
+        field = "pin" if record["pair_method"] == "pin" else "scan_secret"
+        raise HTTPException(status_code=400, detail=f"this request takes only {field}")
     result = "wrong"
     if not await end_if_certificate_changed(request.app.state, record):
-        result = await store.record_scan(pair_request_id, body.scan_secret)
+        result = await store.record_scan(pair_request_id, wanted)
     if result == "locked":
         raise HTTPException(status_code=429, detail="too many wrong codes")
-    if result != "scanned":
-        raise HTTPException(status_code=403, detail="wrong or used code")
-    await publish(request.app.state, record, "scanned")
+    if result not in ("scanned", "repeat"):
+        raise HTTPException(status_code=403, detail="wrong code, or the request has ended")
+    if result == "scanned":
+        await publish(request.app.state, record, "scanned")
     return {"status": "scanned"}

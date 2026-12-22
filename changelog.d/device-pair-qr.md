@@ -10,6 +10,10 @@
   `GET /api/devices/pair-requests/active`,
   `POST /api/devices/pair-requests/{id}/decision` and the event
   `device_pair_request` (see `docs/device-api-v1.md`, "Pairing by QR code").
+- A small device without a camera can pair by PIN instead: the dialog shows a
+  six digit PIN to type on the device (`pair_method: "pin"` when it asks). A PIN
+  does not let the device check which controller it is talking to, so use the QR
+  code where there is a camera.
 - A paired device can remove its own pairing with `DELETE /api/device/v1/self`:
   its key stops working and it leaves your device list.
 

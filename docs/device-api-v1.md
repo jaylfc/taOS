@@ -45,9 +45,14 @@ request without it is refused even then.
 {
   "pair_request_id": "550e8400-e29b-41d4-a716-446655440000",
   "verify_code": "123456",
+  "pair_method": "qr",
   "server_cert_fingerprint": "ab:cd:ef:..."
 }
 ```
+
+`pair_method` is the method the controller stored (`qr` or `pin`, see "Pairing
+by QR code"). A device that asked for one MUST stop, asking for a taOS update,
+when the field is missing or differs: an older controller ignores the request.
 
 `server_cert_fingerprint` is the SHA-256 colon-hex fingerprint of the
 controller's own TLS certificate (computed over the DER encoding). It is
@@ -152,14 +157,36 @@ owner's screen. Other platforms pair as before.
 
 | Status | Meaning |
 |---|---|
-| 200 `{"status": "scanned"}` | Recorded. Nothing is granted until the owner approves. |
+| 200 `{"status": "scanned"}` | Recorded. Nothing is granted until the owner approves. The same code from the same device, while the request is open or once approved, answers this again and changes nothing: retry after a lost answer. |
 | 404 | Unknown request, or wrong or missing device secret. |
-| 403 | Wrong or already used scan secret, or the request has ended. Counted only when the device secret was right. |
+| 403 | Wrong scan secret or PIN, or the request has ended. Counted only when the device secret was right. |
 | 429 | Five wrong scan secrets. The request can no longer be scanned: start again. |
 
-The scan secret works once and ends with the request. A request also ends
+The scan secret is accepted once and ends with the request. A request also ends
 (`expired`) when the device listener's certificate has been renewed since it was
 made.
+
+### A device without a camera: `pair_method: "pin"`
+
+The create body takes an optional `pair_method`: `"qr"` (default) or `"pin"`;
+anything else is `400`.
+
+1. The device creates the request with `"pair_method": "pin"`.
+2. The owner's dialog shows a six digit PIN (leading zeros count) under the same
+   connection rule as the QR code. It is not `verify_code`, and it is in no
+   answer to the device, no Decision, event or log.
+3. The owner types it on the device, which sends `{"pin": "123456"}` to the scan
+   route with `X-Taos-Pair-Secret`. The answers are those of the scan route; the
+   PIN is accepted once (repeats as above) and five wrong ones lock the request. Sending `scan_secret`
+   for a PIN request, `pin` for a QR request, both or neither is `400`.
+4. `state` becomes `scanned` and the owner approves as for a QR code.
+
+**Limit.** Unlike the QR code, a PIN does not prove the controller's certificate
+to the device, so a machine in between on the same network could relay it. Use
+the QR code where the device has a camera.
+
+Scan secrets and PINs are held in memory only: after a controller restart the
+open requests cannot be completed, and pairing is started again on the device.
 
 ### The owner's dialog
 
@@ -168,8 +195,8 @@ tokens of every kind are refused.
 
 - `GET /api/devices/pair-requests/active` returns `{"request": null}` or
   `{"request": {"id", "display_name", "platform", "address", "verify_code",
-  "state": "waiting"|"scanned", "expires_at", "qr_text",
-  "qr_unavailable_reason"}}`, with `Cache-Control: no-store`. One request at a
+  "state": "waiting"|"scanned", "expires_at", "pair_method": "qr"|"pin",
+  "qr_text", "pin", "qr_unavailable_reason"}}`, with `Cache-Control: no-store`. One request at a
   time, the oldest first. `qr_text` is given only over https, on the controller
   itself, or when both ends of the connection are tailnet addresses; otherwise
   `qr_unavailable_reason` says where to open it. Behind a proxy it needs https

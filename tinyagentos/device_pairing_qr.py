@@ -1,9 +1,11 @@
-"""Pairing a small (embedded) device by QR code: the rules shared by the pair
-routes, the owner's dialog routes and every place that answers a Decision.
+"""Pairing a small (embedded) device by QR code or PIN: the rules shared by the
+pair routes, the owner's dialog routes and every place that answers a Decision.
 
-A new ``embedded`` request shows a QR code on the owner's desktop. The device
-scans it, and only then can the owner approve. The QR text carries the SHA-256
-of the device listener's certificate and a one-use secret.
+A new ``embedded`` request shows a code on the owner's desktop, and only after
+the device has sent it back can the owner approve. A device with a camera scans
+a QR code, whose text carries the SHA-256 of the device listener's certificate
+and a one-use secret. A device without one asks for a PIN, which the owner types
+on it; a PIN proves nothing about the controller to the device.
 """
 from __future__ import annotations
 
@@ -22,15 +24,19 @@ logger = logging.getLogger(__name__)
 SCAN_MAX_FAILURES = 5
 EVENT_KIND = "device_pair_request"
 
-SCAN_FIRST = (
-    "scan the QR code with the device first: it is shown on your desktop when "
-    "the device asks to pair"
-)
+PAIR_METHODS = ("qr", "pin")
+
+SCAN_FIRST = {
+    "qr": "scan the QR code with the device first: it is shown on your desktop "
+          "when the device asks to pair",
+    "pin": "type the PIN on the device first: it is shown on your desktop when "
+           "the device asks to pair",
+}
 _TOO_MANY = "Too many wrong codes were tried. Start pairing again on the device."
 _NO_LISTENER = "This computer is not accepting small devices: its secure listener is off."
 _WRONG_PLACE = (
     "Open taOS on this computer's own screen, or over a secure (https) or "
-    "Tailscale connection, to see the QR code."
+    "Tailscale connection, to see the {what}."
 )
 
 
@@ -54,6 +60,15 @@ def fingerprint_hex(app_state) -> str:
 
 def new_scan_secret() -> str:
     return secrets.token_urlsafe(32)  # 43 characters
+
+
+def new_pin(avoid: str) -> str:
+    """Six digits, leading zeros allowed, never *avoid* (the code the creating
+    caller was given)."""
+    while True:
+        pin = f"{secrets.randbelow(1_000_000):06d}"
+        if pin != avoid:
+            return pin
 
 
 def _tailnet(address: str) -> bool:
@@ -85,16 +100,21 @@ def qr_connection_is_safe(request: Request) -> bool:
     return bool(server) and _tailnet(str(server[0])) and _tailnet(client)
 
 
-def qr_for(request: Request, record: dict) -> tuple[str | None, str | None]:
-    """``(qr_text, reason it is unavailable)`` for a request waiting to be scanned."""
+def code_for(request: Request, record: dict) -> tuple[str | None, str | None]:
+    """``(what to show, reason it cannot be shown)`` for a request waiting for
+    its code: the QR text, or the PIN."""
     if record["scan_failures"] >= SCAN_MAX_FAILURES:
         return None, _TOO_MANY
     fingerprint = fingerprint_hex(request.app.state)
     if not fingerprint:
         return None, _NO_LISTENER
+    pin = record["pair_method"] == "pin"
     if not qr_connection_is_safe(request):
-        return None, _WRONG_PLACE
-    return f"taos-pair:1:{fingerprint}:{record['scan_secret']}", None
+        return None, _WRONG_PLACE.format(what="PIN" if pin else "QR code")
+    code = record["scan_secret"]
+    if not code:  # the controller restarted: codes are never written to disk
+        return None, "This code is gone. Start pairing again on the device."
+    return (code if pin else f"taos-pair:1:{fingerprint}:{code}"), None
 
 
 async def publish(app_state, record: dict, state: str) -> None:
@@ -139,4 +159,4 @@ async def pairing_approval_refusal(app_state, decision: dict, value) -> str | No
     # An ended request mints nothing whatever the answer says.
     if _live_status(record) != "pending" or await end_if_certificate_changed(app_state, record):
         return None
-    return None if record["scanned_ts"] else SCAN_FIRST
+    return None if record["scanned_ts"] else SCAN_FIRST[record["pair_method"]]

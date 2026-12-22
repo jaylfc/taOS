@@ -41,7 +41,7 @@ class TestTheWholeWay:
         assert len(fp) == 64 and set(fp) <= set(_HEX)
         assert set(view) == {
             "id", "display_name", "platform", "address", "verify_code", "state",
-            "expires_at", "qr_text", "qr_unavailable_reason"}
+            "expires_at", "qr_text", "qr_unavailable_reason", "pair_method", "pin"}
         assert view["state"] == "waiting" and view["display_name"] == "Slate"
         assert view["platform"] == "embedded" and view["address"] == "198.51.100.7"
         assert re.fullmatch(r"\d{6}", view["verify_code"])
@@ -196,11 +196,13 @@ class TestScan:
             r = await _scan(device, pid, value)
             assert r.status_code in (403, 422), (value, r.text)
 
-    async def test_the_secret_works_once(self, client, device):
+    async def test_the_secret_is_accepted_once(self, client, device):
         pid = await _ask(device)
         secret = _secret_of(await _view(client, pid))
         assert (await _scan(device, pid, secret)).status_code == 200
-        assert (await _scan(device, pid, secret)).status_code == 403
+        # the same device asking again is told the same; nothing else is accepted
+        assert (await _scan(device, pid, secret)).status_code == 200
+        assert (await _scan(device, pid, "A" * 43)).status_code == 403
 
     async def test_it_ends_with_the_request(self, client, app, device):
         pid = await _ask(device)
@@ -218,8 +220,7 @@ class TestScan:
     async def test_secrets_of_one_request_on_another(self, client, app, device):
         a, b = await _ask(device, 1), await _ask(device, 2)
         secret_a = _secret_of(await _view(client, a))
-        secret_b = (await (await app.state.device_pair_requests._db.execute(
-            "SELECT scan_secret FROM device_pair_requests WHERE id = ?", (b,))).fetchone())[0]
+        secret_b = app.state.device_pair_requests.code_of(b)
         assert secret_a != secret_b
         assert (await _scan(device, b, secret_a, n=2)).status_code == 403
         assert (await _scan(device, a, secret_a, n=2)).status_code == 404
