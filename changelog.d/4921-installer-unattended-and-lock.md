@@ -3,6 +3,6 @@
 - The installer no longer stops without a message on Fedora and Arch when it runs without a terminal, for example from a setup script.
 - An update through the installer no longer fails at the desktop build when the running older version rebuilds its desktop at the same moment.
 - On Fedora the installer now starts Incus after installing it. Before, creating the first agent failed because Incus was not running.
-- Running the installer again now finishes an Incus setup that an earlier run left incomplete. An Incus you set up yourself stays unchanged.
+- Running the installer again now finishes an Incus setup that an earlier run left incomplete. An Incus you set up yourself stays unchanged, also when you stopped it; the installer then says that agents need it running.
 - The installer now tries the memory service (qmd) download again when the connection drops, instead of stopping the whole install.
-- On systems that give root no ID range, such as Fedora, the installer now adds one. Before, Incus ran there but refused to create any agent.
+- On systems that give root no ID range, such as Fedora, the installer now adds one that does not overlap an existing range. Before, Incus ran there but refused to create any agent.

@@ -1103,13 +1103,20 @@ COW_EFFECTIVE_MODE="n/a"
 # Incus needs an ID range for root to create containers. Some systems, Fedora
 # for one, give root none
 # (https://linuxcontainers.org/incus/docs/main/installing/#machine-setup).
-# Must run before the first start. An existing range is kept.
+# Incus reads it when it starts. An existing range is kept, and the new one
+# begins after every range that somebody else holds. Sets _incus_ids_added.
 _incus_root_ids() {
-    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f
+    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f _start
+    _incus_ids_added=0
+    _start=$(cat "$_dir/subuid" "$_dir/subgid" 2>/dev/null \
+        | awk -F: 'BEGIN {m = 1000000} $2 + $3 > m {m = $2 + $3} END {printf "%.0f", m}') || true
     for _f in "$_dir/subuid" "$_dir/subgid"; do
         grep -qs '^root:' "$_f" && continue
-        echo "root:1000000:1000000000" | sudo tee -a "$_f" >/dev/null \
-            || warn "could not give root an ID range in $_f - agent containers may not start"
+        if echo "root:${_start:-1000000}:1000000000" | sudo tee -a "$_f" >/dev/null; then
+            _incus_ids_added=1
+        else
+            warn "could not give root an ID range in $_f - agent containers may not start"
+        fi
     done
 }
 
@@ -1147,6 +1154,16 @@ _start_incusd() {
     fi
 }
 
+_restart_incusd() {
+    if [[ -d "${TAOS_SYSTEMD_RUN_DIR:-/run/systemd/system}" ]]; then
+        sudo systemctl restart incus.service
+    elif [[ -f /etc/init.d/incusd ]]; then
+        sudo rc-service incusd restart
+    else
+        sudo rc-service incus restart
+    fi
+}
+
 ensure_container_runtime() {
     if [[ "$os_name" == "Darwin" ]]; then
         log "container runtime: macOS — Apple Containerization framework (macOS 26+) will be used"
@@ -1158,14 +1175,25 @@ ensure_container_runtime() {
         log "container runtime: incus $(incus --version 2>/dev/null | head -1) — ok"
         # Installed is not set up: an earlier run may have stopped right after
         # the package. Finish that, but only while no storage pool exists, so
-        # an Incus somebody configured stays as it is.
+        # an Incus somebody configured stays as it is, also when it is stopped
+        # (it has a database once it has run).
         if ! sudo incus storage list -f csv >/dev/null 2>&1; then
-            log "container runtime: incus is not running - starting it"
+            if sudo test -d "${TAOS_INCUS_DIR:-/var/lib/incus}/database"; then
+                warn "incus was set up earlier but does not answer - left as it is. Agents need it running."
+                COW_EFFECTIVE_MODE="existing"
+                return 0
+            fi
+            log "container runtime: incus was never started - starting it"
             _incus_root_ids
             _start_incusd || return 0
         fi
         if [[ -z "$(sudo incus storage list -f csv 2>/dev/null)" ]]; then
             log "container runtime: incus has no storage yet - initialising it"
+            _incus_root_ids
+            # Without storage there is no container a restart could stop.
+            if (( _incus_ids_added )); then
+                _restart_incusd || warn "could not restart incus - agent containers may not start until it is restarted"
+            fi
             _incus_storage_init "$COW_FS_TYPE"
             sudo incus admin init --auto >/dev/null 2>&1 \
                 || warn "incus admin init --auto failed - you may need to configure storage manually"

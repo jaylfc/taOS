@@ -17,11 +17,11 @@ def _extract(text, name):
         i += 1
 
 
-def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, rc_service_rc=0, incus_pools=None):
+def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, rc_service_rc=0, incus_pools=None, had_run=False):
     b = tmp_path / "bin"
     b.mkdir()
     log = tmp_path / "calls.log"
-    for tool in ["tee", "grep", "sed", "head", "awk", "cat", "mktemp", "mv", "rm", "tr", "chmod", "bash", "sh", "env", "mkdir", "rmdir"]:
+    for tool in ["tee", "grep", "sed", "head", "awk", "cat", "mktemp", "mv", "rm", "tr", "chmod", "bash", "sh", "env", "mkdir", "rmdir", "test"]:
         p = shutil.which(tool)
         if p:
             os.symlink(p, b / tool)
@@ -59,8 +59,12 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
     fns = _extract(text, "ensure_container_runtime")
     if "_incus_root_ids()" in text:
         fns = _extract(text, "_incus_root_ids") + "\n" + fns
+    if "_restart_incusd()" in text:
+        fns = _extract(text, "_restart_incusd") + "\n" + fns
     if "_start_incusd()" in text:
         fns = _extract(text, "_start_incusd") + "\n" + fns
+    if had_run:
+        (tmp_path / "incus" / "database").mkdir(parents=True)
     w = tmp_path / "w.sh"
     # Set env vars for the /run directory checks so tests can control them
     # Only create the directory for the init system being tested
@@ -87,6 +91,7 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
             "TAOS_SYSTEMD_RUN_DIR": str(systemd_run_dir),
             "TAOS_OPENRC_RUN_DIR": str(openrc_run_dir),
             "TAOS_ID_RANGE_DIR": str(tmp_path / "etc"),
+            "TAOS_INCUS_DIR": str(tmp_path / "incus"),
         },
         capture_output=True,
         text=True,
@@ -174,9 +179,40 @@ def test_a_rerun_finishes_an_incus_setup_that_was_cut_off(tmp_path, running):
 
 def test_a_rerun_leaves_a_configured_incus_alone(tmp_path):
     r, log = _run(tmp_path, "dnf", "systemd", incus_pools=(True, "mypool,dir,,,CREATED"))
+    assert "dnf install" not in log, log
     assert "admin init" not in log, log
     assert "systemctl enable" not in log, log
     assert r.stdout.strip().endswith("RC=0")
+
+
+def test_a_rerun_does_not_start_an_incus_that_somebody_stopped(tmp_path):
+    r, log = _run(tmp_path, "dnf", "systemd", incus_pools=(False, "mypool,dir,,,CREATED"), had_run=True)
+    assert "systemctl enable" not in log, log
+    assert "admin init" not in log, log
+    assert "left as it is" in r.stderr, r.stderr
+    assert r.stdout.strip().endswith("RC=0")
+
+
+@pytest.mark.parametrize("has_range", [False, True])
+def test_a_running_incus_without_storage_gets_the_id_range_too(tmp_path, has_range):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    old = "root:65536:900000\n" if has_range else ""
+    (etc / "subuid").write_text(old)
+    (etc / "subgid").write_text(old)
+    _r, log = _run(tmp_path, "dnf", "systemd", incus_pools=(True, ""))
+    assert (etc / "subuid").read_text() == (old or "root:1000000:1000000000\n")
+    assert ("systemctl restart incus.service" in log) is (not has_range), log
+    assert "incus admin init --auto" in log, log
+
+
+def test_the_id_range_does_not_overlap_one_that_somebody_holds(tmp_path):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "subuid").write_text("user:1048576:65536\n")
+    _r, _log = _run(tmp_path, "dnf", "systemd")
+    assert (etc / "subuid").read_text() == "user:1048576:65536\nroot:1114112:1000000000\n"
+    assert (etc / "subgid").read_text() == "root:1114112:1000000000\n"
 
 
 @pytest.mark.parametrize("pm", ["dnf", "pacman"])

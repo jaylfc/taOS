@@ -89,7 +89,9 @@ def test_the_qmd_install_is_tried_again_after_a_dropped_connection(tmp_path: Pat
     end = TEXT.index('                if grep -q "TAR_ENTRY_ERROR"', start)
     script = tmp_path / "i.sh"
     script.write_text(
-        "set -euo pipefail\nlog() { :; }\nwarn() { :; }\n" + _function("retry")
+        "set -euo pipefail\nlog() { :; }\nwarn() { :; }\n"
+        # a qmd on the developer's machine must not count as installed
+        'command() { [ "$*" = "-v qmd" ] && return 1; builtin command "$@"; }\n' + _function("retry")
         + TEXT[start:end] + "echo gave-up; fi\n"
     )
     out = _bash(script, cwd=tmp_path, path=tmp_path / "bin")
