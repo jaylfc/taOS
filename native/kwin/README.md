@@ -62,8 +62,15 @@ the desktop enforces it, for every app, with nothing set per app.
 - **Minimum size:** an app's minimum size is respected; if it cannot fit, it starts at the top left of the area so its
   title bar can be reached. An app that ignores the size it is given is asked once, and its title bar is kept in reach.
 - **Phone:** not loaded by the phone session (`TAOS_KWIN_PROFILE=mobile`), where every window is maximised.
-- **Apply or remove in a running session** (no sign-out): load or unload the KWin script `taos-window-fit` over
-  `org.kde.KWin /Scripting` (`loadScript`, then `run` on the returned `/Scripting/Script<id>`; `unloadScript`).
+- **Restarting the bridge** (after a crash, or `restart-desktop-pieces.sh`) unloads both of its scripts, loads the
+  window list first and then the rule, starts them with `org.kde.kwin.Scripting.start`, and waits for `bridge.js` to
+  report; if it does not, it loads again and logs an error. `/Scripting/Script<n>` is never used: KWin numbers a
+  script by how many are loaded, so that path can belong to another script. A rule that is missing or broken does not
+  stop the window list or the taOS keys.
+- **Install or remove on a running desktop** (no sign-out), from a checkout, in the desktop user's own session:
+  `sudo native/kwin/install-window-fit.sh`, and `sudo native/kwin/install-window-fit.sh back` to undo. It changes
+  `bin/taos-kwin-bridge` and `share/kwin-scripts/window-fit.js` (keeping the old bridge beside it) and has the
+  session's supervisor restart the bridge. Windows already open are not changed.
 
 ## Display sleep, lock and sleep (`power/`)
 

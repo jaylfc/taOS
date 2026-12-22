@@ -16,6 +16,7 @@ TAOS_TEST_REQUIRE_CHROMIUM=1 fails a run without Chromium; TAOS_TEST_CHROMIUM_AR
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 KWIN_DIR = os.path.dirname(os.path.dirname(HERE))
 CLIENT = os.path.join(HERE, "wlclient.py")
+SUPERVISOR = os.path.join(os.path.dirname(KWIN_DIR), "shell", "taos-shell-session")
 DOCK = 66          # what the stand-in dock reserves
 W, H = 3840, 1200
 PROBE = """
@@ -42,10 +44,12 @@ print("PROBE %s " + JSON.stringify(out));
 class Session:
     """A private KWin with a dock and the bridge daemon."""
 
-    def __init__(self, root, outputs=1, scale=1, profile="desktop", dock=DOCK, start_bridge=True):
+    def __init__(self, root, outputs=1, scale=1, profile="desktop", dock=DOCK, start_bridge=True,
+                 supervised=False):
         self.dir = tempfile.mkdtemp(prefix="taos-fit-")
         self.procs = []
         self.seq = 0
+        self.supervised = supervised
         run = os.path.join(self.dir, "run")
         os.mkdir(run, 0o700)
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.dir, "XDG_RUNTIME_DIR": run,
@@ -54,6 +58,13 @@ class Session:
                "QT_LOGGING_RULES": "js.debug=true;kwin_scripting.debug=true", "QT_FORCE_STDERR_LOGGING": "1",
                "TAOS_KWIN_PREFIX": os.path.join(root, "opt/taos/kwin"), "TAOS_KWIN_PROFILE": profile}
         os.makedirs(env["XDG_CONFIG_HOME"])
+        # the terminal key runs "kitty": this one only says that it was run
+        stubs = os.path.join(self.dir, "stubs")
+        os.mkdir(stubs)
+        with open(os.path.join(stubs, "kitty"), "w") as f:
+            f.write('#!/bin/sh\necho ran >>"%s/kitty.ran"\n' % self.dir)
+        os.chmod(os.path.join(stubs, "kitty"), 0o755)
+        env["PATH"] = stubs + ":" + env["PATH"]
         with open(os.path.join(env["XDG_CONFIG_HOME"], "kwinrc"), "w") as f:
             f.write("[Windows]\nPlacement=Centered\n")
         bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=env,
@@ -75,10 +86,78 @@ class Session:
             self.start_bridge()
 
     def start_bridge(self):
-        self.spawn([sys.executable, "-I", os.path.join(self.env["TAOS_KWIN_PREFIX"], "bin/taos-kwin-bridge"),
-                    "daemon"], "bridge.log")
-        self.until(lambda: "window script loaded" in self.read("bridge.log"), "the bridge's scripts")
+        """Start the daemon; with supervised=True through the session's own supervisor, as on a desktop."""
+        before = self.read("bridge.log").count("window script loaded: taos-bridge")
+        if self.supervised:
+            self.supervisor("start")
+        else:
+            self.spawn([sys.executable, "-I", os.path.join(self.env["TAOS_KWIN_PREFIX"], "bin/taos-kwin-bridge"),
+                        "daemon"], "bridge.log")
+        self.until(lambda: self.read("bridge.log").count("window script loaded") > before, "the bridge's scripts")
         time.sleep(0.5)
+
+    def supervisor(self, *args):
+        env_file = os.path.join(self.dir, "shell.env")
+        with open(env_file, "w") as f:
+            f.write('TAOS_SHELL_COMPONENTS=taos-kwin-bridge\nTAOS_SHELL_ARGS_TAOS_KWIN_BRIDGE=daemon\n'
+                    'TAOS_SHELL_NO_SSO=1\nTAOS_SHELL_NO_PLUGINS=1\nTAOS_SHELL_NO_FIRST_RUN=1\n'
+                    'TAOS_SHELL_BIN_DIR=%s/session-bin\n' % self.env["TAOS_KWIN_PREFIX"])
+        self.env["TAOS_SHELL_ENV_FILE"] = env_file
+        with open(os.path.join(self.dir, "bridge.log"), "ab") as f:
+            subprocess.run(["sh", SUPERVISOR, *args], env=self.env, stdout=f, stderr=f, check=True,
+                           stdin=subprocess.DEVNULL)
+
+    def bridge_pid(self):
+        try:
+            with open(os.path.join(self.env["XDG_RUNTIME_DIR"], "taos-shell/taos-kwin-bridge.pid")) as f:
+                return int(f.read())
+        except (FileNotFoundError, ValueError):
+            return 0
+
+    def restart_bridge(self, kill=False):
+        before = self.read("bridge.log").count("window script loaded")
+        if kill:
+            old = self.bridge_pid()
+            with open("/proc/%d/cmdline" % old, "rb") as f:   # only ever our own daemon
+                if self.env["TAOS_KWIN_PREFIX"].encode() not in f.read():
+                    raise RuntimeError("pid %d is not this test's bridge" % old)
+            os.kill(old, signal.SIGKILL)   # its own supervisor starts it again
+            self.until(lambda: self.bridge_pid() not in (0, old), "a restarted bridge")
+        else:
+            self.supervisor("stop", "taos-kwin-bridge")
+            self.supervisor("start")
+        self.until(lambda: self.read("bridge.log").count("window script loaded") > before, "the bridge's scripts")
+        time.sleep(1.5)
+
+    def cli(self, *args):
+        """`taos-window ...`, started and left to run."""
+        return subprocess.Popen([sys.executable, os.path.join(self.env["TAOS_KWIN_PREFIX"], "bin/taos-kwin-bridge"),
+                                 "window", *args], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True)
+
+    def listed(self):
+        """The windows `taos-window list` knows, as the dock sees them: {app id: window id}."""
+        out = self.cli("list", "--json").communicate(timeout=20)[0]
+        return {w["app_id"]: str(w["id"]) for w in json.loads(out or "[]")}
+
+    def verbs_work(self, wid):
+        """Several verbs at once, as the dock and an agent might send them: each is a one-shot KWin script."""
+        procs = [self.cli(verb, wid) for verb in ("minimise", "maximise", "restore", "focus", "minimise")]
+        said = [p.communicate(timeout=20)[1].strip() for p in procs]
+        return all(p.returncode == 0 for p in procs), said
+
+    def terminal_key_works(self):
+        marker = os.path.join(self.dir, "kitty.ran")
+        if os.path.exists(marker):
+            os.remove(marker)
+        subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.kglobalaccel", "/component/kwin",
+                        "org.kde.kglobalaccel.Component.invokeShortcut", "string:taOS: terminal"], env=self.env,
+                       capture_output=True)
+        try:
+            self.until(lambda: os.path.exists(marker), "terminal", 5)
+        except RuntimeError:
+            return False
+        return True
 
     def spawn(self, argv, log):
         with open(os.path.join(self.dir, log), "ab") as f:
@@ -131,6 +210,8 @@ class Session:
         return next(w for w in self.script() if w["app"] == appid)
 
     def close(self):
+        if self.supervised:
+            self.supervisor("stop")
         for p in reversed(self.procs):
             p.terminate()
         for p in self.procs:
@@ -200,6 +281,26 @@ def t_minimum_size_larger_than_the_area(s):
     expect((w["x"], w["y"]) == (0, 0) and w["w"] >= 4000 and w["h"] >= 1300, "title bar out of reach", w)
 
 
+def t_maximised_while_committing_an_oversized_frame(s):
+    w = s.app("race", "800x600", "--maximize-late", "4000x1300")
+    print("     race: %s; %s" % (w, " / ".join(s.read("race.log").split("\n")[-6:])))
+    expect(w["max"] == 3 and (w["x"], w["y"], w["w"], w["h"]) == (0, 0, W, H - DOCK), "maximised at the wrong size", w)
+
+
+def t_a_layer_surface_opened_after_the_rule_is_left(s):
+    # the dock's stand-in again, mapped with the rule loaded: below the usable area, where the rule must leave it
+    s.spawn([sys.executable, CLIENT, "dock", "40"], "late-dock.log")
+    s.until(lambda: "dock mapped" in s.read("late-dock.log"), "the second dock")
+    time.sleep(1)
+    s.seq += 1
+    out = s.script('workspace.windowList().forEach(function (w) { var f = w.frameGeometry; '
+                   'if (f.height === 40) print("LAYER " + w.normalWindow + " " + w.moveable + " " + f.y); });')
+    s.until(lambda: "LAYER " in s.read("kwin.log"), "the layer surface")
+    normal, moveable, y = s.read("kwin.log").split("LAYER ")[1].split("\n")[0].split()
+    print("     layer surface: normalWindow=%s moveable=%s y=%s" % (normal, moveable, y))
+    expect(moveable == "false" and int(float(y)) >= H - DOCK - 40, "a layer surface was moved", out)
+
+
 def t_free_to_move_and_resize_afterwards(s):
     s.app("first", "1873x1190")
     s.app("second", "600x400")     # takes the focus: the first window has been shown and left
@@ -238,7 +339,8 @@ def t_chromium_asking_for_a_tall_window(s):
 DESKTOP = [t_area_has_the_docks_strut, t_oversized_at_map, t_wider_and_taller, t_late_size,
            t_a_window_that_fits_is_left_alone, t_full_screen_stays_full_screen, t_maximised_stays_maximised,
            t_an_app_that_refuses_keeps_its_title_bar_and_is_asked_once, t_minimum_size_larger_than_the_area,
-           t_free_to_move_and_resize_afterwards]
+           t_free_to_move_and_resize_afterwards, t_maximised_while_committing_an_oversized_frame,
+           t_a_layer_surface_opened_after_the_rule_is_left]
 
 
 def t_no_dock_means_the_full_height(root):
@@ -316,6 +418,81 @@ def t_chromium_with_an_oversized_window_saved_in_its_profile(root):
         shutil.rmtree(profile, ignore_errors=True)
 
 
+def t_a_window_script_that_never_answers_is_an_error_and_not_a_loop(root):
+    silent = tempfile.mkdtemp(prefix="taos-fit-silent-")
+    try:
+        shutil.copytree(root, silent, dirs_exist_ok=True, symlinks=True)
+        with open(os.path.join(silent, "opt/taos/kwin/share/kwin-scripts/bridge.js"), "w") as f:
+            f.write("print('never reports');\n")
+        s = Session(silent, start_bridge=False)
+        try:
+            s.spawn([sys.executable, "-I", os.path.join(s.env["TAOS_KWIN_PREFIX"], "bin/taos-kwin-bridge"),
+                     "daemon"], "bridge.log")
+            s.until(lambda: "does not answer" in s.read("bridge.log"), "the final error", 30)
+            time.sleep(8)
+            log = s.read("bridge.log")
+            expect((log.count("did not answer"), log.count("does not answer"), s.read("kwin.log").count("never reports"))
+                   == (2, 1, 3), "not three loads and then a stop", log)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(silent, ignore_errors=True)
+
+
+def restarts(root, rule):
+    """A desktop session whose bridge is restarted twice and killed once: the window list, the taOS keys and
+    (when there is a rule to load) the rule must work every time."""
+    s = Session(root, supervised=True)
+    wrong = []
+    try:
+        for n, stage in enumerate(("start", "first restart", "second restart", "killed")):
+            if n:
+                s.restart_bridge(kill=stage == "killed")
+            app = "app%d" % n
+            w = s.app(app, "1873x1190")
+            wid = s.listed().get(app)
+            if wid is None:
+                wrong.append("%s: taos-window list does not have the new window" % stage)
+            else:
+                ok, said = s.verbs_work(wid)
+                if not ok:
+                    wrong.append("%s: taos-window verbs failed: %s" % (stage, said))
+            if not s.terminal_key_works():
+                wrong.append("%s: the terminal key does nothing" % stage)
+            if (w["h"] < 1190) != rule:
+                wrong.append("%s: the rule was %s (height %s)" % (stage, "not applied" if rule else "applied", w["h"]))
+        expect(not wrong, "; ".join(wrong), "")
+    finally:
+        s.close()
+
+
+def with_rule_file(root, text, test):
+    """Run test(copy of root) with window-fit.js replaced by text, or removed when text is None."""
+    copy = tempfile.mkdtemp(prefix="taos-fit-broken-")
+    try:
+        shutil.copytree(root, copy, dirs_exist_ok=True, symlinks=True)
+        path = os.path.join(copy, "opt/taos/kwin/share/kwin-scripts/window-fit.js")
+        os.remove(path)
+        if text is not None:
+            with open(path, "w") as f:
+                f.write(text)
+        test(copy)
+    finally:
+        shutil.rmtree(copy, ignore_errors=True)
+
+
+def t_bridge_restarts(root):
+    restarts(root, rule=True)
+
+
+def t_bridge_restarts_without_the_rule_file(root):
+    with_rule_file(root, None, lambda r: restarts(r, rule=False))
+
+
+def t_bridge_restarts_with_a_broken_rule(root):
+    with_rule_file(root, "this is not ( javascript\n", lambda r: restarts(r, rule=False))
+
+
 def t_a_missing_rule_does_not_reload_the_window_list(root):
     broken = tempfile.mkdtemp(prefix="taos-fit-broken-")
     try:
@@ -335,7 +512,9 @@ def t_a_missing_rule_does_not_reload_the_window_list(root):
 
 
 ALONE = [t_no_dock_means_the_full_height, t_fractional_scale, t_two_outputs, t_windows_already_open_are_left,
-         t_phone_profile_unchanged, t_a_missing_rule_does_not_reload_the_window_list]
+         t_phone_profile_unchanged, t_a_missing_rule_does_not_reload_the_window_list, t_bridge_restarts,
+         t_bridge_restarts_without_the_rule_file, t_bridge_restarts_with_a_broken_rule,
+         t_a_window_script_that_never_answers_is_an_error_and_not_a_loop]
 
 
 def main():

@@ -13,10 +13,12 @@
 //   - it stops being the active window.
 var TOLERANCE = 1;   // logical pixels: fractional scales give fractional frames
 
-// True for anything the rule must never move or resize.
+// True for anything the rule must never move or resize. The taOS dock, bar, launcher, menus, desktop icons and the
+// lock screen are layer surfaces: KWin shows those it does not know as normal windows, and !moveable is what keeps
+// the rule off them.
 function handsOff(w) {
     return w.deleted || !w.managed || !(w.normalWindow || w.dialog) || w.specialWindow || w.popupWindow
-        || w.inputMethod || w.lockScreen || w.fullScreen || w.maximizeMode !== 0 || !!w.tile || !w.moveable
+        || w.inputMethod || w.fullScreen || w.maximizeMode !== 0 || !!w.tile || !w.moveable
         || w.move || w.resize;
 }
 

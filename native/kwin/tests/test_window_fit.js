@@ -36,7 +36,7 @@ function makeWindow(x, y, width, height, more) {
     let frame = { x, y, width, height };
     const w = Object.assign({
         normalWindow: true, dialog: false, transient: false, managed: true, deleted: false, specialWindow: false,
-        popupWindow: false, inputMethod: false, lockScreen: false, fullScreen: false, maximizeMode: 0, tile: null,
+        popupWindow: false, inputMethod: false, fullScreen: false, maximizeMode: 0, tile: null,
         moveable: true, move: false, resize: false, active: true, output: "first", minSize: { width: 0, height: 0 },
         requests: [],
         frameGeometryChanged: signal(), interactiveMoveResizeStarted: signal(), fullScreenChanged: signal(),
@@ -199,8 +199,10 @@ const tests = {
 // Every kind of window that must never be touched, each oversized and off the screen.
 const never = {
     full_screen: { fullScreen: true }, maximised: { maximizeMode: 3 }, half_maximised: { maximizeMode: 1 },
-    tiled: { tile: {} }, popup: { popupWindow: true, normalWindow: false }, panel_or_dock: { specialWindow: true, normalWindow: false },
-    desktop_or_notification: { normalWindow: false }, lock_screen: { lockScreen: true }, on_screen_keyboard: { inputMethod: true },
+    tiled: { tile: {} }, popup: { popupWindow: true, normalWindow: false }, other_panel: { specialWindow: true, normalWindow: false },
+    // what KWin gives for the taOS dock, bar and lock screen (layer surfaces): a normal window that cannot be moved
+    taos_dock_or_bar: { moveable: false },
+    desktop_or_notification: { normalWindow: false }, on_screen_keyboard: { inputMethod: true },
     override_redirect: { managed: false }, being_dragged: { move: true }, being_resized: { resize: true },
     not_moveable: { moveable: false },
 };

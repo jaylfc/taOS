@@ -7,6 +7,8 @@
 
 app options:
   --after WxH     once the compositor has activated the window, resize itself (a late size)
+  --maximize-late WxH
+                  once activated, ask to be maximised and commit WxH before reading the answer
   --stubborn      ignore configure sizes too (never shrinks)
   --min WxH       set_min_size
   --fullscreen    ask for fullscreen before the first commit
@@ -157,6 +159,7 @@ def dock(height):
 def app(appid, first, args):
     after = size(args[args.index("--after") + 1]) if "--after" in args else None
     stubborn = "--stubborn" in args
+    race = size(args[args.index("--maximize-late") + 1]) if "--maximize-late" in args else None
     wl = setup()
 
     def on_ping(opcode, body):
@@ -197,6 +200,13 @@ def app(appid, first, args):
             st["want"] = st["committed"] = after
             commit(wl, *after)
             print("late commit %dx%d" % after, flush=True)
+        if race and st["active"] and not st["grown"]:
+            st["grown"] = True
+            wl.roundtrip()
+            wl.send(top, 9)
+            st["want"] = st["committed"] = race
+            commit(wl, *race)
+            print("maximise and commit %dx%d" % race, flush=True)
 
     xs = wl.new(on_surface)
     wl.send(base, 2, struct.pack("=II", xs, wl.surface))

@@ -8,8 +8,10 @@
 - Windows that already fit stay exactly where they are. Full screen, maximised and tiled windows, small dialogs,
   menus, panels, notifications, the lock screen and the on-screen keyboard are never touched, and once a window
   has settled you can move and resize it anywhere. The phone session is unchanged.
-- **Upgrade:** takes effect for windows opened after the next sign-in, or at once by loading the KWin script
-  `taos-window-fit` (see `native/kwin/README.md`, "Window rule"). Windows already open are left as they are.
-  **Way back:** unload that script and restore the previous `taos-kwin-bridge`.
+- **Upgrade:** takes effect for windows opened after the next sign-in. On a desktop that is running now,
+  `sudo native/kwin/install-window-fit.sh` applies it without signing out. Windows already open are left as they are.
+  **Way back:** `sudo native/kwin/install-window-fit.sh back`, also without signing out.
+- Restarting the window bridge loads the window list first and the window rule after it, and checks that the window
+  list answers. A missing or broken rule cannot stop the dock's window list or the taOS keys.
 - **Known limits:** a window that already fitted and was never moved or left, then grows past the screen by
   itself, is brought back once. Remembering window positions across launches is not part of this change.
