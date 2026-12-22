@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Label } from "@/components/ui";
+import { Button, Label } from "@/components/ui";
 
 /* ------------------------------------------------------------------ */
 /*  MemoryWizardStep                                                   */
