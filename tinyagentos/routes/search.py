@@ -53,6 +53,33 @@ async def _agent_shared_with_caller(request: Request, name: str) -> bool:
         return False
 
 
+async def _message_identifiers(request: Request, own_agents: list[str]) -> list[str]:
+    """Every spelling a message of one of *own_agents* may be stored under.
+
+    The messages route keeps the address it was posted to, so besides the name
+    that is the canonical id or the registry handle. Each one passes the same
+    access check as that route: a spelling that now means somebody else's
+    agent is left out.
+    """
+    registry = getattr(request.app.state, "agent_registry", None)
+    found = dict.fromkeys(own_agents)
+    for agent in request.app.state.config.agents:
+        cid = agent.get("registry_canonical_id")
+        if not cid or agent.get("name") not in found:
+            continue
+        aliases = [cid]
+        try:
+            record = await registry.get(cid) if registry is not None else None
+        except RuntimeError:  # store not initialised
+            record = None
+        if record and record.get("handle"):
+            aliases.append(record["handle"])
+        for alias in aliases:
+            if await can_access_agent(request, alias):
+                found[alias] = None
+    return list(found)
+
+
 async def _find_messages(
     store, q: str, limit: int, agent_names: list[str] | None,
 ) -> list[dict]:
@@ -149,7 +176,11 @@ async def global_search(request: Request, q: str = "", limit: int = 5):
     # 3. Messages
     try:
         msg_store = request.app.state.agent_messages
-        messages = await _find_messages(msg_store, q, limit, own_agents)
+        message_scope = (
+            None if own_agents is None
+            else await _message_identifiers(request, own_agents)
+        )
+        messages = await _find_messages(msg_store, q, limit, message_scope)
         for msg in messages:
             preview = msg["message"][:80] + ("..." if len(msg["message"]) > 80 else "")
             results.append({

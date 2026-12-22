@@ -114,3 +114,104 @@ async def test_agent_shared_with_a_member_is_listed_without_its_messages(w):
     assert found["agent"] == ["alice-zebrafish", "bob-zebrafish"]
     assert found["message"] == [f"{WORD} from alice"]
     assert found["folder"] == [f"alice-{WORD}"]
+
+
+async def _set_handle(app, agent_name, handle) -> str:
+    """Give the agent's registry row *handle*; returns its canonical id."""
+    cid = next(a["registry_canonical_id"] for a in app.state.config.agents
+               if a["name"] == agent_name)
+    await app.state.agent_registry.update(cid, handle=handle)
+    return cid
+
+
+async def _post(http, to, text) -> int:
+    """Send a message the way the desktop messages panel does."""
+    async with http as c:
+        resp = await c.post(f"/api/agents/{to}/messages",
+                            json={"from_agent": "user", "message": text})
+    return resp.status_code
+
+
+async def _messages(app, uid) -> set[str]:
+    return set((await _search_all(_session(app, uid)))["message"])
+
+
+async def _search_all(http) -> dict[str, list[str]]:
+    async with http as c:
+        resp = await c.get(f"/api/search?q={WORD}&limit=50")
+    assert resp.status_code == 200, resp.text
+    found: dict[str, list[str]] = {"agent": [], "message": [], "folder": []}
+    for r in resp.json()["results"]:
+        if r["type"] == "message":
+            found["message"].append(r["subtitle"])
+        elif r["type"] in found:
+            found[r["type"]].append(r["title"])
+    return found
+
+
+async def _send_by_id_and_handle(w) -> dict[str, set[str]]:
+    app = w["app"]
+    sent: dict[str, set[str]] = {}
+    for person in ("alice", "bob"):
+        cid = await _set_handle(app, f"{person}-zebrafish", f"{person}-handle")
+        sent[person] = set()
+        for kind, to in (("id", cid), ("handle", f"{person}-handle")):
+            text = f"{WORD} {person} by {kind}"
+            assert await _post(_session(app, w[person]), to, text) == 200
+            sent[person].add(text)
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_member_finds_messages_sent_by_canonical_id_and_handle(w):
+    app = w["app"]
+    sent = await _send_by_id_and_handle(w)
+
+    alice = await _messages(app, w["alice"])
+    assert alice == sent["alice"] | {f"{WORD} from alice"}
+    bob = await _messages(app, w["bob"])
+    assert sent["bob"] <= bob
+    assert not bob & (sent["alice"] | {f"{WORD} from alice"})
+    everything = await _messages(app, w["admin"])
+    assert sent["alice"] | sent["bob"] <= everything
+
+
+@pytest.mark.asyncio
+async def test_share_gives_no_messages_under_any_identifier(w):
+    app = w["app"]
+    sent = await _send_by_id_and_handle(w)
+    shares = app.state.user_shares
+    share = await shares.add_share(
+        owner_user_id=w["bob"], resource_type="agent", resource_id="bob-zebrafish",
+        shared_with_user_id=w["alice"], permission="use")
+    await shares.accept_share(share["id"])
+
+    assert not await _messages(app, w["alice"]) & sent["bob"]
+
+
+@pytest.mark.asyncio
+async def test_member_cannot_send_to_another_members_identifiers(w):
+    app = w["app"]
+    cid = await _set_handle(app, "bob-zebrafish", "bob-handle")
+    for to in (cid, "bob-handle"):
+        assert await _post(_session(app, w["alice"]), to, f"{WORD} nope") == 403
+
+
+@pytest.mark.asyncio
+async def test_renamed_agent_keeps_its_own_and_not_the_reused_name(w):
+    """Alice's agent is renamed (as a restore does when its name is taken):
+    same canonical id, and its handle is the name Bob's agent now has."""
+    app = w["app"]
+    await _set_handle(app, "bob-zebrafish", "bob-handle")  # frees the handle
+    cid = await _set_handle(app, "alice-zebrafish", "bob-zebrafish")
+    entry = next(a for a in app.state.config.agents if a["name"] == "alice-zebrafish")
+    entry["name"] = "alice-zebrafish-2"
+    assert await _post(_session(app, w["alice"]), cid, f"{WORD} after rename") == 200
+    assert await _post(_session(app, w["bob"]), "bob-zebrafish", f"{WORD} to bob") == 200
+
+    alice = await _messages(app, w["alice"])
+    assert alice == {f"{WORD} after rename"}
+    bob = await _messages(app, w["bob"])
+    assert f"{WORD} to bob" in bob
+    assert f"{WORD} after rename" not in bob
+    assert {f"{WORD} after rename", f"{WORD} to bob"} <= await _messages(app, w["admin"])
