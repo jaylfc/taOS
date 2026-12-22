@@ -6,6 +6,7 @@ import json
 import logging
 
 from .backend import ContainerBackend, ContainerInfo
+from .bind_mounts import normalise_mount
 from .gpu_request import docker_gpus_arg, resolve_gpu_device
 
 logger = logging.getLogger(__name__)
@@ -167,14 +168,14 @@ class DockerBackend(ContainerBackend):
             if isinstance(dev, dict) and dev.get("type") == "gpu":
                 args += ["--gpus", docker_gpus_arg(resolve_gpu_device(dev.get("device")))]
                 break
+        # Normalize and validate mounts using shared helper
         for mount in mounts or []:
-            if isinstance(mount, dict):
-                host_path = mount.get("source", mount.get("host_path", ""))
-                container_path = mount.get("path", mount.get("container_path", ""))
-                readonly = bool(mount.get("readonly", False))
-            else:
-                host_path, container_path = mount
-                readonly = False
+            try:
+                host_path, container_path, readonly, _shift = normalise_mount(mount)
+            except ValueError as e:
+                return {"success": False, "error": f"invalid mount spec: {e}"}
+            if readonly and not host_path:
+                return {"success": False, "error": "host path is required for readonly mount"}
             spec = f"{host_path}:{container_path}:ro" if readonly else f"{host_path}:{container_path}"
             args += ["-v", spec]
         for key, value in (env or {}).items():

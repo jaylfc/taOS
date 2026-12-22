@@ -13,6 +13,7 @@ import subprocess
 
 from . import SNAPSHOT_TIMEOUT_S
 from .backend import ContainerBackend, ContainerInfo, PtyHandle, _parse_memory
+from .bind_mounts import apply_mounts, normalise_mount
 
 logger = logging.getLogger(__name__)
 
@@ -303,30 +304,10 @@ class LXCBackend(ContainerBackend):
             if dcode != 0:
                 logger.error(f"incus device add {device_name} failed: {dout}")
 
-        for idx, mount in enumerate(mounts or []):
-            if isinstance(mount, dict):
-                host_path = mount.get("source", mount.get("host_path", ""))
-                container_path = mount.get("path", mount.get("container_path", ""))
-                readonly = bool(mount.get("readonly", False))
-                shift = mount.get("shift")
-            else:
-                host_path, container_path = mount
-                readonly = False
-                shift = None
-            device_name = f"taos-mount-{idx}"
-            cmd = [
-                "incus", "config", "device", "add", name, device_name, "disk",
-                f"source={host_path}", f"path={container_path}",
-            ]
-            if readonly:
-                cmd.append("readonly=true")
-            if shift is True or (shift is None and host_uid is not None):
-                cmd.append("shift=true")
-            elif isinstance(shift, str) and shift:
-                cmd.append(f"shift={shift}")
-            mcode, mout = await _run(cmd)
-            if mcode != 0:
-                logger.error(f"incus mount {host_path}->{container_path} failed: {mout}")
+        # Use shared mount handling (validates readonly mounts, applies shift/idmap)
+        mount_error = await apply_mounts(name, mounts, host_uid, _run)
+        if mount_error is not None:
+            return mount_error
 
         for key, value in (env or {}).items():
             ecode, eout = await _run([

@@ -163,7 +163,7 @@
               "name",
               "path"
             ],
-            "additionalProperties": true
+            "additionalProperties": false
           }
         }
       },

@@ -326,8 +326,30 @@ class LXCInstaller(AppInstaller):
         ui_port = install_config.get("ui_port")
         ui_path = install_config.get("ui_path", "/")
         state_paths = install_config.get("state_paths", [])
-        mounts = install_config.get("mounts", [])
-        host_mounts = install_config.get("host_mounts")
+        manifest_mounts = install_config.get("mounts", [])
+        # Use explicit host_mounts parameter; fall back to install_config only if not provided.
+        if host_mounts is None:
+            host_mounts = install_config.get("host_mounts")
+
+        # Resolve manifest mounts to (host_path, container_path, readonly) tuples.
+        # Each manifest mount has {name, path, readonly?}. Host paths come from host_mounts[name].
+        resolved_mounts = []
+        for idx, m in enumerate(manifest_mounts):
+            name = m.get("name")
+            container_path = m.get("path")
+            readonly = bool(m.get("readonly", False))
+            if not name:
+                return {"success": False, "error": f"mount {idx}: missing 'name'"}
+            if not container_path:
+                return {"success": False, "error": f"mount {idx}: missing 'path'"}
+            if host_mounts is None or name not in host_mounts:
+                return {"success": False, "error": f"mount {idx}: no host path for mount '{name}' (provide host_mounts)"}
+            host_path = host_mounts[name]
+            if not host_path:
+                return {"success": False, "error": f"mount {idx}: empty host path for mount '{name}'"}
+            if readonly and not host_path:
+                return {"success": False, "error": f"mount {idx}: host path is required for readonly mount '{name}'"}
+            resolved_mounts.append((host_path, container_path, readonly))
 
         # If GPU is requested, validate nvidia-container-toolkit and driver
         if gpu_pci_addresses:
@@ -348,8 +370,7 @@ class LXCInstaller(AppInstaller):
             image=image,
             memory_limit=memory_limit,
             cpu_limit=cpu_limit,
-            mounts=mounts,
-            host_mounts=host_mounts,
+            mounts=resolved_mounts,
             host_uid=host_uid,
             devices=gpu_devices,
         )

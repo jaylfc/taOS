@@ -23,6 +23,7 @@ import subprocess
 from pathlib import Path
 
 from .backend import ContainerBackend, ContainerInfo, PtyHandle
+from .bind_mounts import normalise_mount
 
 logger = logging.getLogger(__name__)
 
@@ -365,6 +366,21 @@ class NativeBackend(ContainerBackend):
         if cpu_limit is not None:
             cpu_limit_line = f"CPUQuota={cpu_limit * 100}%\n"
 
+        # Handle bind mounts via systemd BindPaths / BindReadOnlyPaths
+        mount_lines = ""
+        for mount in mounts or []:
+            try:
+                host_path, container_path, readonly, _shift = normalise_mount(mount)
+            except ValueError as e:
+                return {"success": False, "name": name, "error": f"invalid mount spec: {e}"}
+            if readonly and not host_path:
+                return {"success": False, "name": name, "error": "host path is required for readonly mount"}
+            # systemd expects host_path:container_path format
+            if readonly:
+                mount_lines += f"BindReadOnlyPaths={host_path}:{container_path}\n"
+            else:
+                mount_lines += f"BindPaths={host_path}:{container_path}\n"
+
         # ExecStart is a sentinel: /bin/false exits 1 immediately so a
         # bare start_container call fails instead of silently succeeding
         # with nothing running.  The deployer MUST update ExecStart to a
@@ -379,7 +395,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=/bin/false
 Restart=no
-{memory_limit_line}{cpu_limit_line}{env_lines}
+{memory_limit_line}{cpu_limit_line}{env_lines}{mount_lines}
 [Install]
 WantedBy=multi-user.target
 """

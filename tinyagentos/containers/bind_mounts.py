@@ -20,24 +20,34 @@ logger = logging.getLogger(__name__)
 MountSpec = "tuple[str, str] | tuple[str, str, bool] | dict"
 
 
-def _normalise_mount(mount) -> tuple[str, str, bool, str | None]:
-    """Return ``(host_path, container_path, readonly, shift)`` for one mount spec."""
+def normalise_mount(mount: MountSpec) -> tuple[str, str, bool, str | None]:
+    """Return ``(host_path, container_path, readonly, shift)`` for one mount spec.
+
+    Accepted forms:
+    - (host_path, container_path) -> readonly=False, shift=None
+    - (host_path, container_path, readonly) -> shift=None
+    - {"source": ..., "path": ..., "readonly": ..., "shift": ...}
+      Also accepts "host_path" for "source" and "container_path" for "path".
+
+    Raises ValueError if the mount spec is invalid.
+    """
     if isinstance(mount, dict):
         host_path = mount.get("source", mount.get("host_path", ""))
         container_path = mount.get("path", mount.get("container_path", ""))
         readonly = bool(mount.get("readonly", False))
         shift = mount.get("shift")
-    elif len(mount) == 3:
-        host_path, container_path, readonly = mount
-        shift = None
-    elif len(mount) == 2:
-        host_path, container_path = mount
-        readonly = False
-        shift = None
+    elif isinstance(mount, tuple):
+        if len(mount) == 3:
+            host_path, container_path, readonly = mount
+            shift = None
+        elif len(mount) == 2:
+            host_path, container_path = mount
+            readonly = False
+            shift = None
+        else:
+            raise ValueError(f"mount tuple must have 2 or 3 elements, got {len(mount)}")
     else:
-        host_path, container_path = mount
-        readonly = False
-        shift = None
+        raise ValueError(f"mount must be tuple or dict, got {type(mount).__name__}")
     return host_path, container_path, readonly, shift
 
 
@@ -82,7 +92,10 @@ async def apply_mounts(
     module's ``_run`` so the existing test patch point keeps working.
     """
     for idx, mount in enumerate(mounts or []):
-        host_path, container_path, readonly, shift = _normalise_mount(mount)
+        try:
+            host_path, container_path, readonly, shift = normalise_mount(mount)
+        except ValueError as e:
+            return {"success": False, "error": f"mount {idx}: {e}"}
 
         if readonly and not host_path:
             return {
@@ -94,4 +107,5 @@ async def apply_mounts(
         mcode, mout = await run(cmd)
         if mcode != 0:
             logger.error(f"incus mount {host_path}->{container_path} failed: {mout}")
+            return {"success": False, "error": f"mount {idx}: failed to attach: {mout}"}
     return None

@@ -16,6 +16,7 @@ import logging
 import os
 
 from .backend import ContainerBackend, ContainerInfo, _parse_memory
+from .bind_mounts import normalise_mount
 
 logger = logging.getLogger(__name__)
 
@@ -118,14 +119,14 @@ class AppleContainerBackend(ContainerBackend):
             argv += ["--memory", ml]
         if cpu_limit:
             argv += ["--cpus", str(cpu_limit)]
+        # Normalize and validate mounts using shared helper
         for mount in mounts or []:
-            if isinstance(mount, dict):
-                host_path = mount.get("source", mount.get("host_path", ""))
-                guest_path = mount.get("path", mount.get("container_path", ""))
-                readonly = bool(mount.get("readonly", False))
-            else:
-                host_path, guest_path = mount
-                readonly = False
+            try:
+                host_path, guest_path, readonly, _shift = normalise_mount(mount)
+            except ValueError as e:
+                return {"success": False, "error": f"invalid mount spec: {e}"}
+            if readonly and not host_path:
+                return {"success": False, "error": "host path is required for readonly mount"}
             spec = f"{host_path}:{guest_path}:ro" if readonly else f"{host_path}:{guest_path}"
             argv += ["-v", spec]
         for key, value in (env or {}).items():
