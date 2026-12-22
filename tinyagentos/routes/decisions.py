@@ -29,10 +29,10 @@ from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
 from tinyagentos import decision_events as _decision_events
 from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
-from tinyagentos.device_scopes import default_scopes
 from tinyagentos.events.bus import SystemEvent
-from tinyagentos.routes.device_rights import pairing_extras
 from tinyagentos.notification_labels import actor_label
+from tinyagentos.device_scopes import default_scopes
+from tinyagentos.routes.device_rights import pairing_extras
 
 logger = logging.getLogger(__name__)
 
