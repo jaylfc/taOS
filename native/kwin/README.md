@@ -37,7 +37,8 @@ The session looks every 20 s and ends itself when the panel could stay lit unatt
 - three looks in a row: KWin does not answer a call to the lock, which its own event loop has to answer.
 
 KWin is then killed if it does not quit by itself, also when a stop was asked for: the login moves the session out of the
-unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute.
+unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute. The
+watcher only ever ends its own KWin: once that is gone it leaves and stops nothing, because a newer session may be running.
 
 ## Display sleep, lock and sleep (`power/`)
 

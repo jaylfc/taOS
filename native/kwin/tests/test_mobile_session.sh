@@ -63,7 +63,7 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$1"; chmod 755 "$1"; }
 # on to the session and all its children, as systemd does. No session may outlive 20 s here.
 start() {
     env -u TAOS_KWIN_PROFILE PATH="$D/bin:$PATH" HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_DIRS=/etc/xdg \
-        TAOS_KWIN_PREFIX="$D/prefix" TAOS_KWIN_TEST=1 TAOS_KWIN_GUARD_SETTLE=0.1 TAOS_KWIN_GUARD_CHECK=0.2 TAOS_KWIN_KILL_AFTER=0.5 \
+        TAOS_KWIN_PREFIX="$D/prefix" TAOS_KWIN_TEST=1 TAOS_KWIN_GUARD_SETTLE=0.1 TAOS_KWIN_GUARD_CHECK="${CHECK_EVERY:-0.2}" TAOS_KWIN_KILL_AFTER=0.5 \
         timeout -k 2 20 "$D/prefix/bin/taos-kwin-session" "$@" >"$D/out.log" 2>&1 &
     PID=$!
 }
@@ -196,6 +196,22 @@ old_watcher_leaves_a_second_session_alone() {
     [ "$(grep -c '^taos-shell-session stop' "$D/events.log")" -eq 1 ] || { echo "the shell was stopped twice"; show; return 1; }
     clean
 }
+# The same watcher, told to stop (a hangup of the terminal reaches it too) before it has looked again.
+old_watcher_told_to_stop_leaves_the_second_shell_alone() {
+    setup
+    CHECK_EVERY=15 run_until_shell mobile || return 1
+    local inner i=0
+    inner=$(cat "$D/run/taos-kwin/inner.pid")
+    sleep 0.5   # into the first wait of the watch loop
+    kill -9 "$(cat "$D/run/taos-kwin/kwin.pid")"
+    wait "$PID"
+    kill -HUP "$inner" || { echo "the old watcher was gone already"; show; return 1; }
+    while kill -0 "$inner" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+    ! kill -0 "$inner" 2>/dev/null || { echo "the old watcher is still there"; show; kill -9 "$inner"; return 1; }
+    [ "$(grep -c '^taos-shell-session stop' "$D/events.log")" -eq 1 ] \
+        && [ "$(grep -c '^systemctl --user stop taos-screen-guard' "$D/events.log")" -eq 1 ] || { echo "stopped twice"; show; return 1; }
+    clean
+}
 asked_stop_is_a_clean_end() {
     setup
     run_until_shell mobile || return 1
@@ -273,7 +289,8 @@ desktop_end_with_status_0_stays_0() {
     no_guard_means_no_session guard_lost_later_ends_the_session healthy_guard_keeps_the_session two_bad_checks_are_forgiven \
     panel_that_stays_lit_ends_the_session panel_nobody_can_read_ends_the_session guard_that_stands_still_ends_the_session \
     guard_without_health_ends_the_session guard_that_keeps_restarting_ends_the_session old_guard_restarts_are_forgotten \
-    kwin_that_does_not_answer_ends_the_session hung_kwin_is_killed asked_stop_kills_a_hung_kwin old_watcher_leaves_a_second_session_alone asked_stop_is_a_clean_end \
+    kwin_that_does_not_answer_ends_the_session hung_kwin_is_killed asked_stop_kills_a_hung_kwin old_watcher_leaves_a_second_session_alone \
+    old_watcher_told_to_stop_leaves_the_second_shell_alone asked_stop_is_a_clean_end \
     phone_end_nobody_asked_for_is_a_failure phone_keeps_kwins_own_error_code unknown_profile_is_refused \
     launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
     desktop_is_unchanged desktop_end_with_status_0_stays_0

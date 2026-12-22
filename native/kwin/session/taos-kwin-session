@@ -160,7 +160,7 @@ inner)
             ticks=$((ticks + 1))
         done
     }
-    trap 'log "logging out"; close_windows; taos-shell-session stop; mobile && systemctl --user stop "$GUARD"; exit 0' TERM INT HUP
+    trap 'leave_if_orphaned; log "logging out"; close_windows; taos-shell-session stop; mobile && systemctl --user stop "$GUARD"; exit 0' TERM INT HUP
     if mobile; then
         # Checked for as long as the session lives. One retry for a guard that is not running, because a restart takes
         # it 2 s. Three bad checks in a row for the rest: one tick of the guard can take 55 s when KWin is slow. A guard
