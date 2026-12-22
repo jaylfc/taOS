@@ -22,7 +22,6 @@ QVariant paths(const QStringList &l) {
     QList<QDBusObjectPath> out;
     for (const QString &p : l) out << QDBusObjectPath(p);
     return QVariant::fromValue(out);
-}
 }  // namespace fakenm
 using namespace fakenm;
 
@@ -33,6 +32,7 @@ public:
     QStringList devices;
     bool denyAdd = false;
     DBusSettings lastAdd;
+    uint m_reason = 0;
 
     explicit FakeNm(const QDBusConnection &bus) : FakeTree(bus) {
         objs[ROOT][NM] = {{"WirelessEnabled", true}, {"WirelessHardwareEnabled", true}, {"State", 70u}};
@@ -110,5 +110,12 @@ public:
         s["802-11-wireless"] = {{"ssid", ssid.toUtf8()}};
         connSettings[conn] = s;
     }
+    void setWirelessHardwareEnabled(bool enabled) {
+        objs[ROOT][NM]["WirelessHardwareEnabled"] = enabled;
+    }
+    void setDeviceState(const QString &dev, uint state) {
+        objs[dev][DEV]["State"] = state;
+    }
+    uint reason() const { return m_reason; }
+    void setReason(uint r) { m_reason = r; }
 };
-

@@ -40,7 +40,7 @@ PageBase {
         SRow {
             settingId: "network.wifi"
             note: page.wifi.wifiMessage
-            Toggle { label: qsTr("Wi-Fi"); checked: page.wifi.wifiEnabled; onFlipped: (on) => page.wifi.setWifiEnabled(on) }
+            Toggle { label: qsTr("Wi-Fi"); checked: page.wifi.wifiEnabled; enabled: false; onFlipped: (on) => page.wifi.setWifiEnabled(on) }
         }
         Repeater {
             model: page.wifi.wifiEnabled ? page.wifi.networks : null
@@ -111,8 +111,9 @@ PageBase {
     }
     Txt {
         width: parent.width
-        visible: !page.wifi.switchVisible
-        text: page.wifi.available ? qsTr("This device has no Wi-Fi.") : qsTr("Wi-Fi settings need NetworkManager, which is not running.")
+        visible: true
+        text: page.wifi.reason == QStringLiteral("hardware_off") ? qsTr("Wi-Fi is turned off by a switch on this computer")
+              : page.wifi.available ? qsTr("This device has no Wi-Fi.") : qsTr("Wi-Fi settings need NetworkManager, which is not running.")
         color: TaosStyle.textSecondary
     }
 

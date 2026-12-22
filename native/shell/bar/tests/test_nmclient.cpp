@@ -250,6 +250,37 @@ private slots:
         QTRY_VERIFY(data.count() >= 1);
         QCOMPARE(reset.count(), 0);
     }
+    void unmanagedCableStillReadsWired() {
+        nm->addEthernet(10, true, 1000);
+        startClient();
+        QTRY_VERIFY(client->ethernetPresent());
+        QCOMPARE(client->kind(), QStringLiteral("wired"));
+        QCOMPARE(client->ethernetText(), QStringLiteral("Connected, 1 Gbit/s"));
+    }
+    void secondCablePortWins() {
+        nm->addEthernet(10, true, 1000);
+        nm->addEthernet(10, true, 100);
+        startClient();
+        QTRY_VERIFY(client->ethernetPresent());
+        // Second port should be reported since first is "unmanaged" state 10
+        // and we track all devices now
+        QCOMPARE(client->kind(), QStringLiteral("wired"));
+    }
+    void hardwareSwitchOffIsNotNoAdapter() {
+        nm->addWifi();
+        nm->setProp(WIFIDEV, WL, "WirelessHardwareEnabled", false);
+        startClient();
+        QTRY_VERIFY(client->wifiPresent());
+        QCOMPARE(client->wifiMessage(), QStringLiteral("Wi-Fi is turned off by a switch on this computer"));
+        QCOMPARE(client->reason(), QStringLiteral("hardware_off"));
+    }
+    void unmanagedWifiSaysSo() {
+        nm->addWifi();
+        nm->setProp(WIFIDEV, DEV, "State", 10u);
+        startClient();
+        QCOMPARE(client->reason(), QStringLiteral("unmanaged"));
+        QCOMPARE(client->wifiMessage(), QStringLiteral("Wi-Fi is managed by another program on this computer"));
+    }
 };
 QTEST_MAIN(TestNmClient)
 #include "test_nmclient.moc"

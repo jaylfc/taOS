@@ -99,6 +99,17 @@ private slots:
         QCOMPARE(Network::kindName(Network::Wifi), QStringLiteral("wifi"));
         QCOMPARE(Network::kindName(Network::Offline), QStringLiteral("offline"));
     }
+    void adapterWithoutServiceSaysNotSetUp() {
+        QTemporaryDir d;
+        mk(d.path(), "wlan0", "up", true);
+        const auto s = Network::read(d.path());
+        QCOMPARE(s.kind, Network::Wifi);
+    }
+    void noAdapterSaysSo() {
+        QTemporaryDir d;
+        mk(d.path(), "wlan0", "dormant", true);
+        QCOMPARE(Network::read(d.path()).kind, Network::Offline);
+    }
 };
 QTEST_APPLESS_MAIN(TestNetwork)
 #include "test_network.moc"

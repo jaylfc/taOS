@@ -44,6 +44,7 @@ private:
 // in the bar and a private bus in the tests.
 class NmClient : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString reason READ reason NOTIFY reasonChanged)
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool switchVisible READ switchVisible NOTIFY changed)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY changed)
@@ -67,6 +68,7 @@ public:
     bool switchVisible() const { return m_available && wifiPresent() && m_wifiHw; }
     bool wifiEnabled() const { return m_wifiOn; }
     QString wifiMessage() const;
+    QString reason() const;
     WifiModel *networks() { return &m_model; }
     QString kind() const;  // "wired", "wifi", "offline"; empty when NetworkManager is absent
     QString activeSsid() const;
@@ -95,6 +97,7 @@ signals:
     void passwordChanged();
     void errorChanged();
     void announcement(const QString &text);
+    void reasonChanged();
 
 private slots:
     void onProps(const QDBusMessage &m);
@@ -104,6 +107,8 @@ private slots:
     void onApRemoved(const QDBusMessage &m);
     void onDeviceState(const QDBusMessage &m);
     void onSettingsChange(const QDBusMessage &m);
+
+    bool hasWirelessAdapter() const;
 
 private:
     struct Ap { QString path, ssid; int strength = 0, flags = 0, wpa = 0, rsn = 0; };
@@ -125,8 +130,13 @@ private:
     QString m_service = QStringLiteral("org.freedesktop.NetworkManager");
     QDBusServiceWatcher m_watcher;
     bool m_available = false, m_wifiOn = false, m_wifiHw = true, m_active = false;
-    QString m_wifiDev, m_ethDev;
-    int m_wifiState = 0, m_ethState = 0, m_ethSpeed = 0;
+    QString m_root;
+    QString m_reason = QStringLiteral("ok");
+    QString m_wifiDev;
+    int m_wifiState = 0;
+    QList<QString> m_ethDev;
+    QList<int> m_ethState;
+    QList<int> m_ethSpeed;
     bool m_ethCarrier = false;
     QString m_activeAp;
     QHash<QString, Ap> m_aps;
