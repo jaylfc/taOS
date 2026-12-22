@@ -9,6 +9,7 @@ on it; a PIN proves nothing about the controller to the device.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import logging
 import secrets
@@ -157,23 +158,23 @@ def code_for(request: Request, record: dict) -> tuple[str | None, str | None]:
     return (code if pin else f"taos-pair:1:{fingerprint}:{code}"), None
 
 
+def pair_ref(pair_request_id: str) -> str:
+    """What a toast is matched to its request by. Notifications are readable
+    more widely than the request id is told, so they carry this instead."""
+    return hashlib.sha256(pair_request_id.encode()).hexdigest()[:16]
+
+
 async def retire_notifications(app_state, owner: str) -> None:
     """A request that was answered, ended, locked or ran out takes its
     notification with it, so no toast or bell entry outlives it."""
     notifs = getattr(app_state, "notifications", None)
     if notifs is None or not owner:
         return
-    from tinyagentos.device_pair_requests_store import _live_status  # imports this module
-
     try:
+        waiting = {pair_ref(i) for i in await app_state.device_pair_requests.waiting_ids(owner)}
         for row in await notifs.list(limit=100, user_id=owner):
-            if row.get("source") != "pair_requests":
-                continue
-            pid = (row.get("data") or {}).get("pair_request_id")
-            record = await app_state.device_pair_requests.get(pid) if pid else None
-            if record is None or _live_status(record) != "pending" or (
-                not record["scanned_ts"] and record["scan_failures"] >= SCAN_MAX_FAILURES
-            ):
+            ref = (row.get("data") or {}).get("pair_ref")
+            if row.get("source") == "pair_requests" and ref and ref not in waiting:
                 await notifs.archive(row["id"], owner)
     except Exception:
         logger.warning("could not retire pairing notifications", exc_info=True)
@@ -181,7 +182,7 @@ async def retire_notifications(app_state, owner: str) -> None:
 
 async def publish(app_state, record: dict, state: str) -> None:
     """Tell the owner's open desktops that a pairing request changed. The event
-    names the request and its state, nothing else."""
+    names the request, its toast reference and its state, nothing else."""
     bus = getattr(app_state, "event_bus", None)
     owner = record.get("dialog_user")
     if state in ("ended", "locked"):  # before the event: pages refetch on it
@@ -191,7 +192,7 @@ async def publish(app_state, record: dict, state: str) -> None:
     try:
         await bus.publish_to(f"user:{owner}", SystemEvent(
             kind=EVENT_KIND, source="devices", targets=["user"],
-            payload={"id": record["id"], "state": state},
+            payload={"id": record["id"], "ref": pair_ref(record["id"]), "state": state},
         ))
     except Exception:
         logger.warning("could not publish %s", EVENT_KIND, exc_info=True)
