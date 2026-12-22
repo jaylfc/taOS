@@ -256,7 +256,9 @@ tqdm==4.67.3
     #   huggingface-hub
     #   transformers
 transformers==5.25.0
-    # via taosmd
+    # via
+    #   tinyagentos (pyproject.toml)
+    #   taosmd
 truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
     #   httpcore2
