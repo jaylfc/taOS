@@ -14,6 +14,8 @@ class FakePairServer : public QObject
 public:
     QJsonObject current;          ///< what `active` answers; empty means null
     int decisionStatus = 200;
+    int activeStatus = 200;
+    bool goneOnDecision = false;  ///< answered elsewhere before ours arrived
     QByteArray boundCsrf; ///< when set, any other token is refused and this one handed out
     bool dropDecision = false;    ///< close without answering
     int activeCalls = 0, streamCalls = 0;
@@ -88,7 +90,7 @@ private:
         } else if (path == "/api/devices/pair-requests/active") {
             ++activeCalls;
             const QJsonObject body{{"request", current.isEmpty() ? QJsonValue() : QJsonValue(current)}};
-            answer(s, 200, QJsonDocument(body).toJson(QJsonDocument::Compact));
+            answer(s, activeStatus, QJsonDocument(body).toJson(QJsonDocument::Compact));
         } else if (method == "POST" && path.endsWith("/decision")) {
             const QJsonObject b = QJsonDocument::fromJson(buf.mid(head + 4)).object();
             decisions.append({{"id", QString::fromUtf8(path.split('/').value(4))},
@@ -107,7 +109,7 @@ private:
                        "Set-Cookie: csrf_token=" + boundCsrf + "; Path=/; SameSite=strict\r\n");
                 return;
             }
-            if (decisionStatus == 200)
+            if (decisionStatus == 200 || goneOnDecision)
                 current = {};
             answer(s, decisionStatus, decisionStatus == 200 ? "{\"status\":\"ok\"}" : "{\"error\":\"no\"}");
         } else {

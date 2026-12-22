@@ -186,8 +186,10 @@ void PairingController::refresh()
         return;
     }
     const Credentials c = readCredentials(m_o.runtimeDir);
-    if (!c.valid())
+    if (!c.valid()) { // signed out, unlinked or refused: nothing of that account stays on the screen
+        signedOut();
         return;
+    }
     QNetworkReply *r = m_net.get(request(c, u"/api/devices/pair-requests/active"_s, m_o.requestTimeoutMs));
     m_active = r;
     const quint64 generation = m_generation;
@@ -204,8 +206,23 @@ void PairingController::refresh()
     });
 }
 
+void PairingController::signedOut()
+{
+    ++m_generation;
+    m_csrf.clear();
+    if (m_view != Hidden) {
+        clear();
+        Q_EMIT changed();
+    }
+    m_poll.start(m_o.idlePollMs);
+}
+
 void PairingController::answered(int status, QByteArray body)
 {
+    if (status == 401 || status == 403) {
+        signedOut();
+        return;
+    }
     if (status != 200) {
         offline(status == 0 || status >= 500);
         if (m_view == Open && expired())
@@ -219,11 +236,35 @@ void PairingController::answered(int status, QByteArray body)
     offline(false);
     const QJsonObject o = doc.object().value(u"request"_s).toObject();
     const QString id = o.value(u"id"_s).toString();
-    const bool forUs = !id.isEmpty() && o.value(u"platform"_s).toString() == u"embedded"_s;
-    // A newer request takes the place of the one shown, or of a sentence saying that one ended. Approve starts
+    const bool forUs = !id.isEmpty() && o.value(u"platform"_s).toString() == u"embedded"_s
+        && !(id == m_closedId && QDateTime::currentMSecsSinceEpoch() < m_closedUntil);
+    // The sentence about a stuck request goes when that request does (answered elsewhere, or replaced).
+    if (m_view == Ended && !m_stuckId.isEmpty() && (!forUs || id != m_stuckId)) {
+        clear();
+        Q_EMIT changed();
+    }
+    // Anything but "waiting" and "scanned" offers no code and no Approve.
+    const QString state = o.value(u"state"_s).toString();
+    if (forUs && state != u"waiting"_s && state != u"scanned"_s) {
+        if (m_view == Ended && m_stuckId == id)
+            return;
+        clear();
+        if (id != m_dismissedStuck) {
+            m_req.name = plain(o.value(u"display_name"_s).toString(), 64);
+            if (state == u"locked"_s)
+                end(tr("Too many wrong tries"), tr("Start again on the device."));
+            else
+                end(tr("Cannot be answered here"), tr("Start again on the device."));
+            m_dismiss.stop(); // stays until Done
+            m_stuckId = id;
+        }
+        Q_EMIT changed();
+        return;
+    }
+    // A newer request takes the place of the one shown, or of a sentence saying that one ran out. Approve starts
     // inactive for it, as for any new request.
     if (m_view != Hidden && forUs && id != m_req.id && !m_approved) {
-        const bool replaced = m_view == Open;
+        const bool replaced = m_view == Open && !m_late;
         clear();
         show(o);
         if (replaced) {
@@ -234,16 +275,24 @@ void PairingController::answered(int status, QByteArray body)
     }
     if (m_view == Ended)
         return; // the next one waits until the sentence is closed
-    if (m_view == Open && (!forUs || id != m_req.id)) {
-        if (expired())
+    if (m_view == Open && !forUs) {
+        // Answered somewhere else: it just goes. Only running out is worth a sentence.
+        if (expired() && !m_late) {
             end(tr("Request expired"), tr("This pairing request expired. Start pairing again on the device."));
-        else
-            end(tr("Request ended"), tr("This request was answered or has ended. If the device is not paired, "
-                                        "start pairing again on the device."));
+        } else {
+            clear();
+            Q_EMIT changed();
+        }
         return;
     }
-    if (forUs)
+    if (forUs) {
         show(o);
+        if (m_late == 409) { // still there, so it was a real refusal
+            m_message = tr("Your controller refused this: it has not seen the scan, or the request has ended.");
+            Q_EMIT changed();
+        }
+        m_late = 0;
+    }
 }
 
 void PairingController::show(const QJsonObject &o)
@@ -347,8 +396,14 @@ void PairingController::deny()
 
 void PairingController::close()
 {
-    if (m_view == Open)
-        decide(false, true);
+    if (m_view != Open)
+        return;
+    // It goes at once, whether or not the controller can be told.
+    m_closedId = m_req.id;
+    m_closedUntil = QDateTime::currentMSecsSinceEpoch() + m_o.closedMs;
+    decide(false, true);
+    clear();
+    Q_EMIT changed();
 }
 
 void PairingController::decide(bool approve, bool closed)
@@ -426,11 +481,11 @@ void PairingController::decided(bool approve, int status, const QByteArray &)
         Q_EMIT changed();
     } else if (status == 0 || status >= 500) {
         m_message = tr("Could not reach your controller. Try again.");
-    } else if (status == 409) {
-        m_message = tr("Your controller refused this: it has not seen the scan, or the request has ended.");
+    } else if (status == 409 || status == 404) {
+        m_late = status; // perhaps answered elsewhere: `active` decides between going quietly and saying so
     } else if (status == 401 || status == 403) {
         m_message = tr("Your controller did not accept your sign-in. Sign in again, then try once more.");
-    } else if (status != 404) {
+    } else {
         m_message = tr("Your controller could not do that (error %1). Try again.").arg(status);
     }
     Q_EMIT changed();
@@ -453,6 +508,8 @@ void PairingController::dismiss()
 {
     if (m_view != Ended)
         return;
+    if (!m_stuckId.isEmpty())
+        m_dismissedStuck = m_stuckId;
     clear();
     Q_EMIT changed();
     refresh();
@@ -465,6 +522,8 @@ void PairingController::clear()
     m_dismiss.stop();
     m_view = Hidden;
     m_approved = false;
+    m_stuckId.clear();
+    m_late = 0;
     m_req.pin.fill(u'0');
     m_req = Request();
     m_message.clear();

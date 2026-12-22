@@ -10,6 +10,9 @@ Rectangle {
     required property var pairing
     readonly property bool ended: !!pairing && pairing.view === 2
     readonly property bool scanned: pairing.scanned
+    // Another request in the same window starts like a new one: the safe answer has the focus.
+    readonly property string requestId: pairing.requestId
+    onRequestIdChanged: if (requestId.length > 0 && !ended) Qt.callLater(denyButton.forceActiveFocus)
     readonly property bool pinRequest: pairing.pinRequest
     readonly property bool showPin: pairing.pin.length > 0
     readonly property int pad: 24

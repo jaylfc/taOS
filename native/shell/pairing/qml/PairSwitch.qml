@@ -41,18 +41,17 @@ Item {
         width: 40
         height: 24
         radius: 12
+        // Off is an outlined track with a dark knob, so that it is plainly there in a light theme too.
         color: s.on ? Theme.accent : Theme.track
-        border.width: 1
-        border.color: s.on ? Theme.accent : Theme.stroke
+        border.width: s.on ? 0 : 2
+        border.color: Theme.textSecondary
         Rectangle {
-            width: 18
-            height: 18
-            radius: 9
-            y: 3
-            x: s.on ? parent.width - width - 3 : 3
-            color: s.on ? Theme.accentText : Theme.dark ? Theme.text : Theme.surface
-            border.width: s.on || Theme.dark ? 0 : 1
-            border.color: Theme.stroke
+            width: 16
+            height: 16
+            radius: 8
+            y: 4
+            x: s.on ? parent.width - width - 4 : 4
+            color: s.on ? Theme.accentText : Theme.textSecondary
             Behavior on x { enabled: !Theme.reduceMotion; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         }
         Rectangle {

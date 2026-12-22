@@ -261,10 +261,13 @@ int main(int argc, char **argv) {
     });
     Taos::Pairing::FocusKey focusKey(QDBusConnection::sessionBus());
     QObject::connect(&focusKey, &Taos::Pairing::FocusKey::pressed, &pairDialog, &Taos::Pairing::DialogHost::takeKeyboard);
-    focusKey.start();
     QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, &pairing, &Taos::Pairing::PairingController::setLocked);
-    lockWatch.start();
-    pairing.start();
+    // The phone profile switches it off: nothing is asked, shown or bound.
+    if (qEnvironmentVariable("TAOS_DEVICE_PAIRING") != QLatin1String("off")) {
+        focusKey.start();
+        lockWatch.start();
+        pairing.start();
+    }
     // Screenshots and demos: TAOS_BAR_OPEN_MENU=network|audio opens that menu once the bar is up (no pointer needed).
     const QString openMenu = qEnvironmentVariable("TAOS_BAR_OPEN_MENU");
     if (!openMenu.isEmpty())

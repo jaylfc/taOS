@@ -47,6 +47,7 @@ class TestPairing : public QObject
         std::unique_ptr<PairingController> c;
         std::unique_ptr<DialogHost> host;
         int idlePollMs = 60000;
+        int closedMs = 60000;
         int keyboard = 0; ///< times the dialog was handed the keyboard
     };
 
@@ -73,6 +74,7 @@ class TestPairing : public QObject
         o.idlePollMs = d.idlePollMs;
         o.pollMs = 60000; // the tests drive the dialog by events; the poll has its own test
         o.endedMs = 60000;
+        o.closedMs = d.closedMs;
         d.c = std::make_unique<PairingController>(o);
         d.host = std::make_unique<DialogHost>(d.c.get(), m_engine, nullptr,
                                               [&d](QQuickView *) { ++d.keyboard; });
@@ -265,6 +267,80 @@ private Q_SLOTS:
         QCOMPARE(d.server.decisions.size(), 2);
         QCOMPARE(d.server.decisions.last().value("csrf").toString(), "bound-token");
     }
+    void signedOutTheRequestGoesFromTheScreen_data()
+    {
+        QTest::addColumn<bool>("fileGone");
+        QTest::newRow("session file removed") << true;
+        QTest::newRow("session refused") << false;
+    }
+    void signedOutTheRequestGoesFromTheScreen()
+    {
+        QFETCH(bool, fileGone);
+        Desk d;
+        d.idlePollMs = 200;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        if (fileGone)
+            QVERIFY(QFile::remove(d.runtime.path() + "/taos/session"));
+        else
+            d.server.activeStatus = 401;
+        d.server.event("x", "r1");
+        QTRY_COMPARE(d.c->view(), PairingController::Hidden);
+        QTRY_VERIFY(!d.host->view());
+        QVERIFY(!d.c->hasQr() && d.c->deviceName().isEmpty());
+        d.server.activeStatus = 200;
+        signIn(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open); // and the idle poll is running again
+    }
+    void escClosesAlsoWhenTheControllerCannotBeTold()
+    {
+        Desk d;
+        d.closedMs = 1500;
+        d.idlePollMs = 200;
+        d.server.current = FakePairServer::make("r1", kQr);
+        d.server.dropDecision = true;
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(QTest::qWaitForWindowExposed(d.host->view()));
+        activate(d);
+        QTest::keyClick(d.host->view(), Qt::Key_Escape);
+        QCOMPARE(d.c->view(), PairingController::Hidden);
+        QTRY_VERIFY(!d.host->view());
+        QTest::qWait(600);
+        QCOMPARE(d.c->view(), PairingController::Hidden); // the controller still lists it
+        QTRY_COMPARE_WITH_TIMEOUT(d.c->view(), PairingController::Open, 4000);
+    }
+    void aNewRequestInTheSameWindowPutsTheFocusOnDeny_data()
+    {
+        QTest::addColumn<QString>("from");
+        QTest::addColumn<QString>("next");
+        QTest::newRow("approve, next unscanned") << "pairApprove" << "waiting";
+        QTest::newRow("switch, next scanned") << "pairTasks" << "scanned";
+    }
+    void aNewRequestInTheSameWindowPutsTheFocusOnDeny()
+    {
+        QFETCH(QString, from);
+        QFETCH(QString, next);
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        activate(d);
+        const QByteArray name = from.toLatin1();
+        QTRY_VERIFY(item(d, name.constData())->isVisible());
+        item(d, name.constData())->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(item(d, name.constData())->hasActiveFocus());
+        d.server.current = FakePairServer::make("r2", kQr, next);
+        d.server.event("new", "r2");
+        QTRY_COMPARE(d.c->requestId(), "r2");
+        QTRY_VERIFY(item(d, "pairDeny")->hasActiveFocus());
+        d.server.current["state"] = "scanned";
+        d.server.event("scanned", "r2");
+        QTRY_VERIFY(d.c->scanned());
+        QTest::qWait(100);
+        QVERIFY(item(d, "pairDeny")->hasActiveFocus()); // it stays there
+    }
     void approveIsInactiveUntilTheScan()
     {
         Desk d;
@@ -404,7 +480,7 @@ private Q_SLOTS:
         // A new request starts with everything off again.
         d.server.current = {};
         d.server.event("ended", "r1");
-        QTRY_COMPARE(d.c->view(), PairingController::Ended);
+        QTRY_COMPARE(d.c->view(), PairingController::Hidden);
         QVERIFY(!d.c->shareTasks());
     }
     void denyByPointerKeyAndAssistiveTech_data()
@@ -519,22 +595,123 @@ private Q_SLOTS:
         QVERIFY(!d.c->hasQr());
         QVERIFY(d.server.decisions.isEmpty());
     }
-    void anEndedRequestSaysSo()
+    void answeredElsewhereItGoesQuietly_data()
     {
+        QTest::addColumn<QString>("way");
+        for (const char *way : {"approve", "deny", "close"})
+            QTest::newRow(way) << QString::fromLatin1(way);
+    }
+    void answeredElsewhereItGoesQuietly()
+    {
+        QFETCH(QString, way);
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.c->setShareTasks(true); // half set
+        d.server.current = {};
+        d.server.event(way == "approve" ? "approved" : "ended", "r1");
+        QTRY_COMPARE(d.c->view(), PairingController::Hidden);
+        QTRY_VERIFY(!d.host->view());
+        QVERIFY(d.c->message().isEmpty() && d.c->endedTitle().isEmpty() && !d.c->shareTasks());
+        QVERIFY(d.server.decisions.isEmpty());
+        // the next one starts clean, also when it arrives while this one was up
+        d.server.current = FakePairServer::make("r2", kQr);
+        d.server.event("new", "r2");
+        QTRY_COMPARE(d.c->requestId(), "r2");
+        QVERIFY(!d.c->scanned() && !d.c->shareTasks() && d.c->message().isEmpty());
+    }
+    void anAnswerThatComesTooLateClosesQuietly_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<bool>("approve");
+        QTest::newRow("409-approve") << 409 << true;
+        QTest::newRow("404-approve") << 404 << true;
+        QTest::newRow("409-deny") << 409 << false;
+    }
+    void anAnswerThatComesTooLateClosesQuietly()
+    {
+        QFETCH(int, status);
+        QFETCH(bool, approve);
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.server.decisionStatus = status;
+        d.server.goneOnDecision = true;
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        approve ? d.c->approve() : d.c->deny();
+        QTRY_COMPARE(d.c->view(), PairingController::Hidden);
+        QVERIFY(d.c->message().isEmpty() && d.c->endedTitle().isEmpty());
+        QCOMPARE(d.server.decisions.size(), 1);
+    }
+    void theStreamAndTheAnswerLostItAsksActiveAgain()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.server.dropDecision = true;
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QTRY_VERIFY(!d.server.streams.isEmpty());
+        d.c->approve();
+        QTRY_VERIFY(!d.c->message().isEmpty()); // it says so and stays usable
+        QCOMPARE(d.c->view(), PairingController::Open);
+        d.server.current = {}; // answered elsewhere while we could not hear it
+        const int streams = d.server.streamCalls;
+        for (const auto &socket : std::as_const(d.server.streams))
+            if (socket)
+                socket->abort();
+        QTRY_VERIFY_WITH_TIMEOUT(d.server.streamCalls > streams, 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(d.c->view(), PairingController::Hidden, 8000);
+    }
+    void runningOutSendsNoEventAndIsNoticed()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        d.server.current["expires_at"] = QDateTime::currentDateTimeUtc().addSecs(1).toString(Qt::ISODateWithMs);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.server.current = {};
+        QTRY_COMPARE_WITH_TIMEOUT(d.c->view(), PairingController::Ended, 6000);
+        QCOMPARE(d.c->endedTitle(), "Request expired");
+    }
+    void aStuckOrUnknownStateNeverLooksLikeWaiting_data()
+    {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<QString>("title");
+        QTest::newRow("locked") << "locked" << "Too many wrong tries";
+        QTest::newRow("unknown") << "later-thing" << "Cannot be answered here";
+        QTest::newRow("empty") << "" << "Cannot be answered here";
+    }
+    void aStuckOrUnknownStateNeverLooksLikeWaiting()
+    {
+        QFETCH(QString, state);
+        QFETCH(QString, title);
         Desk d;
         d.server.current = FakePairServer::make("r1", kQr);
         start(d);
         QTRY_COMPARE(d.c->view(), PairingController::Open);
-        d.server.current = {};
-        d.server.event("ended", "r1");
+        d.server.current["state"] = state; // a code still in the answer is not drawn
+        d.server.event("x", "r1");
         QTRY_COMPARE(d.c->view(), PairingController::Ended);
-        QCOMPARE(d.c->endedTitle(), "Request ended");
+        QCOMPARE(d.c->endedTitle(), title);
+        QCOMPARE(d.c->endedText(), "Start again on the device.");
+        QVERIFY(!d.c->hasQr());
+        d.c->approve();
         QVERIFY(d.server.decisions.isEmpty());
-        // one that arrives while the sentence is up does not wait for it
+        QTRY_VERIFY(item(d, "pairDone")->isVisible());
+        QVERIFY(!item(d, "pairApprove")->isVisible());
+        activate(d);
+        QTest::qWait(100);
+        click(d, "pairDone");
+        QTRY_COMPARE(d.c->view(), PairingController::Hidden);
+        const int asked = d.server.activeCalls;
+        d.server.event("x", "r1");
+        QTRY_VERIFY(d.server.activeCalls > asked);
+        QTest::qWait(100);
+        QCOMPARE(d.c->view(), PairingController::Hidden); // closed stays closed
         d.server.current = FakePairServer::make("r2", kQr);
         d.server.event("new", "r2");
         QTRY_COMPARE(d.c->requestId(), "r2");
-        QCOMPARE(d.c->view(), PairingController::Open);
     }
     void aNewerRequestReplacesTheOneShownWithApproveLockedAgain()
     {
@@ -652,11 +829,29 @@ private Q_SLOTS:
             d.c->deny();
             QTRY_COMPARE(d.c->view(), PairingController::Hidden);
         }
+        {
+            // the same for a PIN, approved this time, so that the session's own values pass by as well
+            Desk d;
+            d.server.current = FakePairServer::make("r2", kQr, "waiting");
+            d.server.current["qr_text"] = QJsonValue::Null;
+            d.server.current.insert("pin", "305917");
+            start(d);
+            QTRY_COMPARE(d.c->view(), PairingController::Open);
+            QVERIFY(QTest::qWaitForWindowExposed(d.host->view()));
+            d.host->view()->grabWindow();
+            d.server.current["state"] = "scanned";
+            d.server.event("scanned", "r2");
+            QTRY_VERIFY(d.c->scanned());
+            d.c->approve();
+            QTRY_COMPARE(d.c->view(), PairingController::Ended);
+        }
         qInstallMessageHandler(old);
         QLoggingCategory::setFilterRules(QString());
         QVERIFY(seen.join('\n').contains("Kitchen Slate")); // the sweep did see the dialog
         QVERIFY(!seen.join('\n').contains(kScan));
         QVERIFY(!g_log.join('\n').contains(kScan));
+        for (const char *secret : {"305917", "305 917", "3 0 5 9 1 7", "sess-1", "csrf-1"})
+            QVERIFY2(!g_log.join('\n').contains(QLatin1String(secret)), secret);
         QDirIterator files(m_dir.path(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
         while (files.hasNext()) {
             QFile f(files.next());

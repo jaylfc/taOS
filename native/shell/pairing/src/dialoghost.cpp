@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "dialoghost.h"
 
+#include <QLoggingCategory>
+
 #include <QGuiApplication>
 #include <QQmlEngine>
 #include <QQmlError>
@@ -20,11 +22,30 @@ void registerQmlTypes()
     qmlRegisterType<QrItem>("Taos.Pairing", 1, 0, "QrView");
 }
 
+namespace {
+QLoggingCategory::CategoryFilter previousFilter = nullptr;
+
+// Qt's text shaper, when its debug output is on, prints every string it draws, and the PIN is one. It stays off
+// in a program that shows the PIN, whatever the logging rules say.
+void noTextInTheLog(QLoggingCategory *category)
+{
+    if (previousFilter)
+        previousFilter(category);
+    if (qstrncmp(category->categoryName(), "qt.text", 7) == 0)
+        category->setEnabled(QtDebugMsg, false);
+}
+} // namespace
+
 DialogHost::DialogHost(PairingController *pairing, QQmlEngine *engine, Placer placeSurface, Keyboard giveKeyboard,
                        QObject *parent)
     : QObject(parent), m_pairing(pairing), m_engine(engine), m_place(std::move(placeSurface)),
       m_keyboard(std::move(giveKeyboard))
 {
+    static const bool installed = [] {
+        previousFilter = QLoggingCategory::installFilter(noTextInTheLog);
+        return true;
+    }();
+    Q_UNUSED(installed)
     connect(pairing, &PairingController::changed, this, &DialogHost::sync);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *s) {
         if (m_view && m_view->screen() == s)

@@ -51,6 +51,7 @@ public:
         QString runtimeDir;
         int retryMinMs = 1000;
         int retryMaxMs = 15000;
+        int closedMs = 60000;         ///< how long a closed request stays away here, also if the answer is lost
         int idlePollMs = 10000;       ///< while nothing is shown: the end of a silence sends no event
         int pollMs = 5000;            ///< while a request is shown, in case an event was missed
         int endedMs = 12000;          ///< how long the closing sentence stays
@@ -114,6 +115,7 @@ private:
     void streamData();
     void refresh();
     void answered(int status, QByteArray body);
+    void signedOut();
     void show(const QJsonObject &o);
     void takeQr(const QJsonValue &text);
     void decide(bool approve, bool closed = false);
@@ -131,6 +133,11 @@ private:
     QByteArray m_streamBuf;
     QString m_streamKey;          ///< controller and session the stream was opened with
     QString m_csrf;               ///< a CSRF token handed back by the controller, newer than the file's
+    QString m_stuckId;          ///< the request the sentence on screen says cannot be answered
+    QString m_dismissedStuck;   ///< and the one the person has closed that sentence for
+    int m_late = 0;             ///< 409 or 404 to our answer, until `active` says whether the request is still there
+    QString m_closedId;         ///< closed with Esc: kept away until m_closedUntil
+    qint64 m_closedUntil = 0;
     bool m_approved = false; ///< the sentence on screen is "Device approved": it stays its time
     QTimer m_reconnect, m_poll, m_expiry, m_dismiss;
     int m_backoff;

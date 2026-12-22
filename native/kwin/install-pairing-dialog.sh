@@ -52,8 +52,16 @@ restart_bar() { # succeeds when a new bar is running and is still there a few se
     [ "$(running_pid || true)" = "$new" ]
 }
 
+# True when only root or the calling user can have written it.
+ours() {
+    set -- $(stat -c '%u %a' "$1")
+    { [ "$1" = 0 ] || [ "$1" = "$(id -u "$user")" ]; } && [ $((0$2 & 022)) -eq 0 ]
+}
+
 if [ "$1" = back ]; then
     [ -f "$backup" ] || die "there is no $backup: nothing to put back"
+    [ "$(sum "$bar")" = "$(cat "$mark" 2>/dev/null)" ] \
+        || die "$bar is not the bar this script installed (something updated it since): left as it is"
     mv -f "$backup" "$bar"
     rm -f "$mark"
     restart_bar || die "the previous bar is back in place but did not start; signing out and in starts it"
@@ -63,15 +71,18 @@ fi
 
 [ -f "$1" ] || die "$1 is not a file"
 trap 'rm -f "$staged"' EXIT
-cp "$1" "$staged"
+# Read as the person, so that a link cannot hand out what only root may read.
+runuser -u "$user" -- cat -- "$1" >"$staged" || die "$1 cannot be read by $user. Nothing was changed."
 chmod 0755 "$staged"
 # Point it at the installed Qt, never at a build directory.
 if command -v readelf >/dev/null 2>&1 && ! readelf -d "$staged" | grep -q 'runpath: \[\$ORIGIN/../../qt/lib\]'; then
     command -v cmake >/dev/null 2>&1 || die "cmake is needed to point the new bar at the installed Qt. Nothing was changed."
+    ours "$here/.." && ours "$here/../set-runpath.cmake" \
+        || die "$here/../set-runpath.cmake can be changed by another account: not run. Nothing was changed."
     cmake "-DFILE=$staged" '-DRPATH=$ORIGIN/../../qt/lib' -DREQUIRE=1 -P "$here/../set-runpath.cmake" >/dev/null \
         || die "could not set the library path of the new bar. Nothing was changed."
 fi
-libs=$(env -u LD_LIBRARY_PATH ldd -r "$staged" 2>&1) || die "the new bar is not a program for this machine. Nothing was changed."
+libs=$(runuser -u "$user" -- env -u LD_LIBRARY_PATH ldd -r "$staged" 2>&1) || die "the new bar is not a program for this machine. Nothing was changed."
 if printf '%s\n' "$libs" | grep -E 'not found|undefined symbol'; then
     die "the new bar does not fit the installed Qt (above). Build it against the same Qt. Nothing was changed."
 fi

@@ -13,6 +13,7 @@
   - **How:** there is nothing to set up. Approve stays inactive until the scan. **Deny** refuses the request; Esc only closes the window, and it may come back after a minute.
     The window appears without the keyboard, so your typing stays where it was:
     click it or press Super+Alt+P, then Tab moves between the controls, Return or Space presses, Esc closes.
+  - **Web and desktop together:** both show the request; answering on one takes it off the other, quietly.
   - **Locked screen:** nothing is shown while the desktop is locked; a waiting request appears after unlock.
   - **Screen readers and agents:** every line and button state is readable. Approve has no press action in the
     accessibility tree and no command: approving is a person's own act. The text inside the QR code is not readable
