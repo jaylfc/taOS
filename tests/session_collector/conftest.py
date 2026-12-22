@@ -1,0 +1,80 @@
+"""A stand-in for ``tuiui ps --watch --json``: a real executable that prints
+the lines a test appends to its feed, and exits when told to."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+_FAKE = '''#!{python}
+import json, pathlib, sys, time
+root = pathlib.Path({root!r})
+name = "default"
+args = sys.argv[1:]
+if args[:1] == ["--instance"]:
+    name, args = pathlib.Path(args[1]).name, args[2:]
+assert args == ["ps", "--watch", "--json"], args
+starts = root / (name + ".starts")
+n = int(starts.read_text()) + 1 if starts.exists() else 1
+starts.write_text(str(n))
+feed = root / f"{{name}}-{{n}}.jsonl"
+done = 0
+while True:
+    lines = feed.read_text().split("\\n")[:-1] if feed.exists() else []
+    for line in lines[done:]:
+        msg = json.loads(line)
+        if "exit" in msg:
+            sys.exit(msg["exit"])
+        print(line, flush=True)
+    done = len(lines)
+    time.sleep(0.02)
+'''
+
+
+class FakeTuiui:
+    def __init__(self, root: Path):
+        self.root = root
+        self.path = root / "tuiui"
+        self.path.write_text(_FAKE.format(python=sys.executable, root=str(root)))
+        self.path.chmod(0o700)
+
+    def say(self, *lines: dict, run: int = 1, instance: str = "default") -> None:
+        with (self.root / f"{instance}-{run}.jsonl").open("a") as f:
+            f.write("".join(json.dumps(line) + "\n" for line in lines))
+
+    def starts(self, instance: str = "default") -> int:
+        marker = self.root / f"{instance}.starts"
+        return int(marker.read_text() or 0) if marker.exists() else 0
+
+
+def hello(pid=410, started=88123, instance="/run/user/1000/tuiui-sentinel-user"):
+    return {"event": "hello", "proto": 12, "mode": "poll", "instance": instance,
+            "server": {"pid": pid, "started": started}}
+
+
+def app_line(app_id=1, **over):
+    row = {
+        "id": app_id, "pid": 4100, "cmd": "bash", "args": ["--sentinel-arg"], "alive": True,
+        "age_secs": 5, "cols": 80, "rows": 24, "group": "bash", "launch_name": "bash",
+        "label": "sentinel label", "app_title": "sentinel title", "user_renamed": False,
+        "on_desktop": True, "minimized": False,
+        "claude": {"session_id": "sentinel-session", "name": "sentinel name"},
+        "name": "sentinel", "cwd": "/srv/sentinel-user/started-here", "state": "working",
+        "state_since": 1_798_000_000_123, "waiting_for": "sentinel question",
+        "answers_unmatched": [], "started": 812345, "tool": "claude", "tool_pid": 4101,
+        "tool_started": 812399, "tool_cwd": "/srv/sentinel-user/website",
+    }
+    row.update(over)
+    return {"event": "app", "app": row}
+
+
+READY = {"event": "ready"}
+
+
+@pytest.fixture
+def fake_tuiui(tmp_path):
+    root = tmp_path / "fake-tuiui"
+    root.mkdir()
+    return FakeTuiui(root)

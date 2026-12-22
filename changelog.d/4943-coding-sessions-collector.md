@@ -1,0 +1,10 @@
+### Added
+
+- Coding sessions collector: `python -m tinyagentos.session_collector` reports
+  the coding tools running in tuiui on a machine to your controller, so a
+  paired device can list them. It needs a collector credential you create and
+  approve, and a tuiui with `ps --watch --json`. It only watches, and sends no
+  titles, commands, arguments, paths or questions. See "Running the collector"
+  in the routes reference.
+- Known limits: not installed or started by taOS yet, and it watches only the
+  default tuiui instance unless you add others with `--instance`.

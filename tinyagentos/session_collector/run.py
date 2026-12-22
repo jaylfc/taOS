@@ -1,0 +1,101 @@
+"""Sends what the instances see: the full list first, then changes, and
+something at least every ``heartbeat`` seconds."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+
+import httpx
+
+from tinyagentos.session_collector.tuiui import Instance
+
+logger = logging.getLogger(__name__)
+
+SYNC_PATH = "/api/coding-sessions/collector/sync"
+_REVOKED_TRIES = 10  # a revoked credential is retried this many times less often
+
+
+class Collector:
+    """``http`` carries the controller's address and the credential."""
+
+    def __init__(self, http: httpx.AsyncClient, *, tuiui: str = "tuiui",
+                 instances: list[str | None] | None = None, home: str | None = None,
+                 heartbeat: float = 20.0, min_gap: float = 1.0, retry_after: float = 30.0,
+                 restart_after: float = 1.0, silence: float = 60.0):
+        self.http = http
+        self.heartbeat = heartbeat
+        self.min_gap = min_gap
+        self.retry_after = retry_after
+        self._news = asyncio.Event()
+        self.instances = [
+            Instance(d, tuiui=tuiui, home=home or os.environ.get("HOME"), retry_after=retry_after,
+                     restart_after=restart_after, silence=silence, changed=self._news.set)
+            for d in (instances or [None])
+        ]
+        self._sent: dict[tuple, dict] | None = None  # None: the next message is full
+        self._generations: list[int] = []
+
+    async def run(self) -> None:
+        watchers = [asyncio.ensure_future(i.watch()) for i in self.instances]
+        try:
+            while True:
+                self._news.clear()
+                wait, wake_on_news = await self._send_once()
+                if not wake_on_news:  # backing off: changes do not shorten it
+                    await asyncio.sleep(wait)
+                    continue
+                await asyncio.sleep(min(self.min_gap, wait))
+                try:
+                    await asyncio.wait_for(self._news.wait(), max(wait - self.min_gap, 0))
+                except TimeoutError:
+                    pass
+        finally:
+            for watcher in watchers:
+                watcher.cancel()
+            await asyncio.gather(*watchers, return_exceptions=True)
+
+    def _message(self) -> tuple[dict, dict] | None:
+        if not all(i.settled for i in self.instances):
+            return None
+        now = {(r["instance"], r["run"], r["id"]): r for i in self.instances for r in i.rows.values()}
+        generations = [i.generation for i in self.instances]
+        if self._sent is None or generations != self._generations:
+            self._generations = generations
+            self._sent = None
+            return {"full": True, "sessions": list(now.values())}, now
+        return {
+            "full": False,
+            "sessions": [r for k, r in now.items() if self._sent.get(k) != r],
+            "gone": [dict(zip(("instance", "run", "id"), k)) for k in self._sent if k not in now],
+        }, now
+
+    async def _send_once(self) -> tuple[float, bool]:
+        """Send if there is anything to say. Returns the longest wait until the
+        next look, and whether a change may cut it short."""
+        built = self._message()
+        if built is None:
+            return self.min_gap, True
+        body, now = built
+        try:
+            response = await self.http.post(SYNC_PATH, json=body)
+        except httpx.HTTPError as exc:
+            self._sent = None
+            logger.warning("controller not reached (%s)", type(exc).__name__)
+            return self.retry_after, False
+        status = response.status_code
+        if status == 200:
+            self._sent = now
+            return self.heartbeat, True
+        # Whatever was wrong, the next accepted message has to be a full list.
+        self._sent = None
+        if status == 409:
+            return self.min_gap, True
+        if status == 401:
+            logger.error("the collector credential is unknown or revoked")
+            return self.retry_after * _REVOKED_TRIES, False
+        if status == 403:
+            logger.warning("waiting for this machine to be approved")
+        else:
+            logger.error("controller refused the list: HTTP %s %s", status, response.text[:200])
+        return self.retry_after, False

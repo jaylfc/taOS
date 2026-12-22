@@ -1,0 +1,176 @@
+"""The collector as it runs: a real child process for tuiui, the real
+controller app for the other end, and a device reading the result."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+from .conftest import READY, app_line, hello
+
+CREDS = "/api/coding-sessions/collector/credentials"
+
+
+@pytest_asyncio.fixture
+async def rig(app, client, fake_tuiui):
+    from tinyagentos.session_collector.run import Collector
+
+    await app.state.coding_live_store.init()
+    made = (await client.post(CREDS, json={"machine": "workbench"})).json()
+    await client.post(f"{CREDS}/{made['collector_id']}/approve")
+    uid = app.state.auth.find_user("admin")["id"]
+    device = await app.state.device_store.register(
+        user_id=uid, platform="linux", scopes={"sessions:read"})
+    bodies: list[dict] = []
+
+    async def record(request):
+        bodies.append(json.loads(request.content))
+
+    http = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver",
+                       headers={"Authorization": f"Bearer {made['credential']}"},
+                       event_hooks={"request": [record]})
+
+    class Rig:
+        tuiui = fake_tuiui
+        sent = bodies
+        store = app.state.coding_live_store
+        collector_id = made["collector_id"]
+        user_id = uid
+        task = None
+
+        def start(self, **kw):
+            opts = dict(tuiui=str(fake_tuiui.path), min_gap=0.02, heartbeat=0.3,
+                        retry_after=0.05, restart_after=0.05, silence=5.0)
+            opts.update(kw)
+            self.task = asyncio.ensure_future(Collector(http, **opts).run())
+
+        async def rows(self):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as c:
+                r = await c.get("/api/device/v1/coding-sessions",
+                                headers={"Authorization": f"Bearer {device['scoped_token']}"})
+            assert r.status_code == 200, r.text
+            return r.json()["sessions"]
+
+        async def until(self, check, seconds=30.0):
+            end = asyncio.get_running_loop().time() + seconds
+            while True:
+                got = await self.rows()
+                if check(got):
+                    return got
+                assert not self.task.done(), self.task
+                assert asyncio.get_running_loop().time() < end, (got, bodies[-3:])
+                await asyncio.sleep(0.05)
+
+    r = Rig()
+    yield r
+    if r.task is not None:
+        r.task.cancel()
+        await asyncio.gather(r.task, return_exceptions=True)
+    await http.aclose()
+    await app.state.coding_live_store.close()
+
+
+def _by_project(rows):
+    return {s["project"]: (s["state"], s["id"]) for s in rows}
+
+
+@pytest.mark.asyncio
+async def test_list_then_changes_then_gone(rig):
+    rig.tuiui.say(hello(), app_line(1), app_line(2, tool_cwd="/srv/x/other", state="blocked"),
+                  app_line(3, tool=None), READY)
+    rig.start()
+    first = _by_project(await rig.until(lambda r: len(r) == 2))
+    assert {k: v[0] for k, v in first.items()} == {"website": "working", "other": "waiting"}
+    assert rig.sent[0]["full"] is True
+    rig.tuiui.say(app_line(1, state="idle"), {"event": "gone", "id": 2, "pid": 4100, "started": 1})
+    after = _by_project(await rig.until(lambda r: len(r) == 1 and r[0]["state"] == "idle"))
+    assert after["website"][1] == first["website"][1]
+    assert any(not b["full"] and b["gone"] for b in rig.sent)
+    # a tool that ends in a shell that stays open
+    rig.tuiui.say(app_line(1, tool=None))
+    await rig.until(lambda r: r == [])
+    text = json.dumps(rig.sent)
+    assert "sentinel" not in text and "/srv" not in text and "/run" not in text
+
+
+@pytest.mark.asyncio
+async def test_heartbeats_keep_the_row_without_changes(rig):
+    rig.tuiui.say(hello(), app_line(1), READY)
+    rig.start()
+    await rig.until(lambda r: len(r) == 1)
+    await asyncio.sleep(1.0)
+    assert [b for b in rig.sent if not b["full"] and not b["sessions"] and not b["gone"]]
+
+
+@pytest.mark.asyncio
+async def test_exit_5_starts_again_without_a_double(rig):
+    rig.tuiui.say(hello(), app_line(1), READY, {"event": "server_gone"}, {"exit": 5})
+    rig.tuiui.say(hello(pid=999), app_line(1, tool_cwd="/srv/x/second-run"), READY, run=2)
+    rig.start()
+    rows = await rig.until(lambda r: [s["project"] for s in r] == ["second-run"])
+    assert len(rows) == 1 and rig.tuiui.starts() == 2
+
+
+@pytest.mark.asyncio
+async def test_exit_1_tries_later_and_does_not_invent_an_ending(rig):
+    """The app server stopped answering: the app is not known to be gone."""
+    rig.tuiui.say(hello(), app_line(1), READY)
+    rig.start()
+    first = await rig.until(lambda r: len(r) == 1)
+    rig.tuiui.say({"exit": 1})
+    unknown = await rig.until(lambda r: r and r[0]["state"] == "unknown")
+    assert unknown[0]["id"] == first[0]["id"]
+    rig.tuiui.say(hello(), READY, run=2)
+    await rig.until(lambda r: r == [])
+
+
+@pytest.mark.asyncio
+async def test_a_silent_stream_is_started_again(rig):
+    rig.tuiui.say(hello(), app_line(1), READY)
+    rig.tuiui.say(hello(), READY, run=2)
+    rig.start(silence=1.0)
+    await rig.until(lambda r: len(r) == 1)
+    await rig.until(lambda r: r == [])
+    assert rig.tuiui.starts() >= 2
+
+
+@pytest.mark.asyncio
+async def test_two_instances_make_one_full_list(rig, tmp_path):
+    other = str(tmp_path / "private")
+    rig.tuiui.say(hello(), app_line(1), READY)
+    rig.tuiui.say(hello(instance=other), app_line(1, tool="grok"), READY, instance="private")
+    rig.start(instances=[None, other])
+    rows = await rig.until(lambda r: len(r) == 2)
+    assert {s["tool"] for s in rows} == {"claude", "grok"}
+
+
+@pytest.mark.asyncio
+async def test_after_a_refusal_the_next_message_is_full(rig):
+    rig.tuiui.say(hello(), app_line(1), READY)
+    rig.start()
+    await rig.until(lambda r: len(r) == 1)
+    await rig.store.mark_refused(rig.collector_id)  # the controller now wants a full list
+    rows = await rig.until(lambda r: r and r[0]["online"])
+    assert len(rows) == 1
+
+
+def test_credential_file_and_plain_http_are_checked(tmp_path):
+    from tinyagentos.session_collector.__main__ import check_url, read_credential
+
+    path = tmp_path / "credential"
+    path.write_text("taoscol_abc\n")
+    os.chmod(path, 0o644)
+    with pytest.raises(SystemExit):
+        read_credential(path)
+    os.chmod(path, 0o600)
+    assert read_credential(path) == "taoscol_abc"
+    assert check_url("https://taos.example", False) == "https://taos.example"
+    assert check_url("http://localhost:6969/", False) == "http://localhost:6969"
+    for bad in ("http://taos.example:6969", "ftp://x", "taos.example"):
+        with pytest.raises(SystemExit):
+            check_url(bad, False)
+    assert check_url("http://taos.example:6969", True) == "http://taos.example:6969"
