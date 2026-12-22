@@ -168,7 +168,9 @@ CSRF token; answer `{"device_id", "tasks_read", "scopes"}`). Without it:
 - `mine` is true when the task is claimed by the owner, or assigned to them and
   not claimed by anyone else, and is not done.
 - `blocked_by` is one short text (the blocking task's title, `parked` or
-  `quarantined`) or `null`.
+  `quarantined`) or `null`. A blocker in another project still shows the task
+  as `blocked`, with `null`.
+- `project_name` and `agent` are cut to 120 characters.
 
 ## Errors
 
