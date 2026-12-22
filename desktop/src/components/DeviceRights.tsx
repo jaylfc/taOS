@@ -107,7 +107,7 @@ export function PairingRights({
   disabled?: boolean;
 }) {
   return (
-    <fieldset className="space-y-1" disabled={disabled}>
+    <fieldset className="mt-2 space-y-1" disabled={disabled}>
       <legend className="text-xs font-semibold text-shell-text">What this device may do</legend>
       <p className="text-xs text-shell-text-secondary">
         If you approve, it can see your agents and answer questions. The rest is off unless you

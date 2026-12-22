@@ -22,6 +22,28 @@ from tinyagentos.device_scopes import (
 router = APIRouter()
 
 RIGHTS = (AGENTS_READ, DECISIONS_ANSWER, SESSIONS_READ, TASKS_READ)
+# What the person may add on the pairing card itself. The rest is the default.
+PAIRING_EXTRAS = frozenset({SESSIONS_READ, TASKS_READ})
+
+
+async def pairing_extras(request: Request, decision: dict) -> frozenset[str]:
+    """The extra rights switched on where a pairing request was approved.
+
+    Empty unless the signed-in person the request was addressed to sent them
+    with their answer.
+    """
+    if (
+        getattr(request.state, "via", None) != "session"
+        or getattr(request.state, "user_id", None) != decision.get("user_id")
+    ):
+        return frozenset()
+    try:
+        asked = (await request.json()).get("device_rights")
+        return PAIRING_EXTRAS.intersection(a for a in asked if isinstance(a, str))
+    except (ValueError, TypeError, AttributeError):
+        return frozenset()
+
+
 def _signed_in_person(request: Request) -> str:
     user_id = getattr(request.state, "user_id", None)
     if not user_id:

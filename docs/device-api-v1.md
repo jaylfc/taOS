@@ -191,6 +191,11 @@ The signed-in owner sees and changes them under Cluster, Devices, or with:
 Session cookie and CSRF token only; the host token, agents and devices are
 refused, and another person's device is `404`.
 
+The card that approves a pairing request says what the device will get, and
+offers `sessions:read` and `tasks:read`, both off. The answer may carry them as
+`device_rights`; only the signed-in person the request was addressed to can add
+them, and nothing else can be added there.
+
 ## Errors
 
 | HTTP status | Detail | Meaning |

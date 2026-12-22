@@ -29,7 +29,9 @@ from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
 from tinyagentos import decision_events as _decision_events
 from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
+from tinyagentos.device_scopes import default_scopes
 from tinyagentos.events.bus import SystemEvent
+from tinyagentos.routes.device_rights import pairing_extras
 from tinyagentos.notification_labels import actor_label
 
 logger = logging.getLogger(__name__)
@@ -1354,6 +1356,8 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             user_id=decided_by,
             platform=record.get("platform") or "",
             display_name=record.get("display_name") or "",
+            scopes=default_scopes(record.get("platform") or "")
+            | await pairing_extras(request, decision),
         )
         updated = await store.set_decision(
             pair_request_id, "accepted",

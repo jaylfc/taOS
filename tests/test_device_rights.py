@@ -38,6 +38,20 @@ class Rig:
         return await self.app.state.device_store.register(
             user_id=user_id or self.admin_id, platform=platform)
 
+    async def asked(self, platform="embedded"):
+        """A new device asks to pair; its request id and the owner's card."""
+        r = await self.admin.post("/api/devices/pair-requests", json={"platform": platform, "poll_secret_sha256": "a" * 64})
+        assert r.status_code == 200, r.text
+        pid = r.json()["pair_request_id"]
+        items = (await self.admin.get("/api/decisions")).json()["items"]
+        card = next(d for d in items if (d.get("metadata") or {}).get("pair_request_id") == pid)
+        return pid, card
+
+    async def scopes(self, pid):
+        record = await self.app.state.device_pair_requests.get(pid)
+        device = await self.app.state.device_store.get(record["device_id"])
+        return device["scopes"]
+
 
 @pytest_asyncio.fixture
 async def rig(app, client):
@@ -162,3 +176,41 @@ async def test_switching_everything_off_leaves_nothing(rig):
                    "library:ingest", "push:register")):
         await store.change_scope(device["device_id"], right, False)
     assert (await store.get(device["device_id"]))["scopes"] == ""
+
+
+@pytest.mark.asyncio
+async def test_approve_alone_grants_the_default_and_no_more(rig):
+    pid, card = await rig.asked()
+    r = await rig.admin.post(f"/api/decisions/{card['id']}/answer", json={"value": "approve"})
+    assert r.status_code == 200, r.text
+    assert await rig.scopes(pid) == DEFAULT
+
+
+@pytest.mark.asyncio
+async def test_rights_switched_on_at_approval_are_granted(rig):
+    pid, card = await rig.asked()
+    r = await rig.admin.post(f"/api/decisions/{card['id']}/answer", json={
+        "value": "approve",
+        "device_rights": ["sessions:read", "tasks:read", "chat:send", "files:upload", 7]})
+    assert r.status_code == 200, r.text
+    assert set((await rig.scopes(pid)).split()) == {
+        "agents:read", "decisions:answer", "sessions:read", "tasks:read"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("who", ["device", "host token", "agent token"])
+async def test_an_answer_from_anything_but_the_person_adds_nothing(rig, who):
+    auth = rig.app.state.auth
+    token = {
+        "device": (await rig.device("ios"))["scoped_token"],
+        "host token": auth.get_local_token(),
+        "agent token": auth.mint_agent_local_token("helper"),
+    }[who]
+    pid, card = await rig.asked()
+    async with rig.client() as c:
+        r = await c.post(f"/api/decisions/{card['id']}/answer", headers=_bearer(token),
+                         json={"value": "approve", "device_rights": ["tasks:read"]})
+    if r.status_code == 200:
+        assert await rig.scopes(pid) == DEFAULT
+    else:
+        assert r.status_code in (401, 403, 404, 409), r.text
