@@ -118,6 +118,11 @@ def _live_status(record: dict) -> str:
     return status
 
 
+def _repeatable(row) -> bool:
+    """A right code may be said again: open or approved, and not past expiry."""
+    return row["status"] in ("pending", "accepted") and not _is_expired(row["expires_at_ts"])
+
+
 class DevicePairRequestsStore(BaseStore):
     """Persistent store for device pairing (consent) requests."""
 
@@ -264,16 +269,17 @@ class DevicePairRequestsStore(BaseStore):
 
     async def record_scan(self, pair_request_id: str, code: str) -> str:
         """Try a scan secret or PIN: ``"scanned"``, ``"repeat"``, ``"wrong"``
-        or ``"locked"``. The code is accepted once; sending it again while the
-        request is open is a ``"repeat"`` that changes nothing, for a device
-        that lost the answer. Wrong ones are counted up to the limit."""
+        or ``"locked"``. The code is accepted once; sending it again before the
+        request expires, while it is open or approved, is a ``"repeat"`` that
+        changes nothing, for a device that lost the answer. Wrong ones are
+        counted up to the limit."""
         row = await self._scan_state(pair_request_id)
         if row is None:
             return "wrong"
         stored = self.code_of(pair_request_id)
         matches = bool(stored) and hmac.compare_digest(stored.encode(), code.encode())
         if matches and row["scanned_ts"]:
-            return "repeat" if _live_status(dict(row)) in ("pending", "accepted") else "wrong"
+            return "repeat" if _repeatable(row) else "wrong"
         if row["scan_failures"] >= SCAN_MAX_FAILURES:
             return "locked"
         if not matches:
@@ -292,7 +298,7 @@ class DevicePairRequestsStore(BaseStore):
         if cur.rowcount == 1:
             return "scanned"
         row = await self._scan_state(pair_request_id)  # another call got there first
-        return "repeat" if row["scanned_ts"] and _live_status(dict(row)) == "pending" else "wrong"
+        return "repeat" if row["scanned_ts"] and _repeatable(row) else "wrong"
 
     async def _scan_state(self, pair_request_id: str):
         cur = await self._db.execute(

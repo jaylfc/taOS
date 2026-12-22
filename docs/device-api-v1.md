@@ -147,8 +147,9 @@ owner's screen. Other platforms pair as before.
 
 1. The device creates the request as above (`platform: "embedded"`,
    `poll_secret_sha256`).
-2. The owner's signed-in desktop opens a dialog with the device's name,
-   platform, address, the six-digit code and a QR code. Approve stays inactive.
+2. The owner's signed-in desktop opens a dialog (the web one is #4957, the
+   native one #4953) with the device's name,
+   platform, address and a QR code. Approve stays inactive.
 3. The device scans the QR code. Its text is
    `taos-pair:1:<fingerprint>:<scan secret>`: the SHA-256 of the certificate of
    the device TLS listener as 64 hex characters (no colons), then a 43 character
@@ -165,7 +166,7 @@ owner's screen. Other platforms pair as before.
 
 | Status | Meaning |
 |---|---|
-| 200 `{"status": "scanned"}` | Recorded. Nothing is granted until the owner approves. The same code from the same device, while the request is open or once approved, answers this again and changes nothing: retry after a lost answer. |
+| 200 `{"status": "scanned"}` | Recorded. Nothing is granted until the owner approves. The same code from the same device answers this again and changes nothing until `expires_at`, while the request is open or approved: retry after a lost answer. After `expires_at` it is `403`. The device collects its key by polling and does not need the repeat. |
 | 404 | Unknown request, or wrong or missing device secret. |
 | 403 | Wrong scan secret or PIN, or the request has ended. Counted only when the device secret was right. |
 | 429 | Five wrong scan secrets. The request can no longer be scanned: start again. |
@@ -195,6 +196,9 @@ the QR code where the device has a camera.
 
 Scan secrets and PINs are held in memory only: after a controller restart the
 open requests cannot be completed, and pairing is started again on the device.
+
+The Decision and the notification of an `embedded` request do not quote
+`verify_code`: there is nothing to compare it with.
 
 ### The owner's dialog
 

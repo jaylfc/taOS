@@ -1,6 +1,8 @@
 """S1: named scopes on device bearer tokens (see SPEC-taos-companion-device S1)."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 
 import pytest
@@ -446,9 +448,15 @@ async def test_register_route_wearos_and_embedded(client, app):
 @pytest.mark.asyncio
 async def test_pairing_approval_mints_embedded_with_default_scopes(client, app):
     """The Decision-flow mint (decisions.py) stores the explicit embedded set."""
-    r = await client.post("/api/devices/pair-requests",
-                          json={"platform": "embedded", "poll_secret_sha256": "a" * 64})
+    secret = b"\x01" * 32
+    r = await client.post("/api/devices/pair-requests", json={
+        "platform": "embedded", "poll_secret_sha256": hashlib.sha256(secret).hexdigest()})
     pid = r.json()["pair_request_id"]
+    scanned = await client.post(
+        f"/api/devices/pair-requests/{pid}/scan",
+        json={"scan_secret": app.state.device_pair_requests.code_of(pid)},
+        headers={"X-Taos-Pair-Secret": base64.urlsafe_b64encode(secret).rstrip(b"=").decode()})
+    assert scanned.status_code == 200, scanned.text
     decs = (await client.get("/api/decisions")).json()
     items = decs["items"] if isinstance(decs, dict) else decs
     dec = next(d for d in items if (d.get("metadata") or {}).get("pair_request_id") == pid)

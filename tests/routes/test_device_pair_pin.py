@@ -180,6 +180,21 @@ class TestPin:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("platform,method", [("embedded", "qr"), ("embedded", "pin"), ("ios", "qr")])
+async def test_only_a_request_without_a_code_step_is_named_with_its_number(
+    client, app, device, platform, method
+):
+    made = await device.post(_BASE, json={
+        "platform": platform, "pair_method": method,
+        "poll_secret_sha256": hashlib.sha256(_raw(0)).hexdigest()})
+    number, pid = made.json()["verify_code"], made.json()["pair_request_id"]
+    card = await _card(client, pid)
+    (row,) = [r for r in await app.state.notifications.list(limit=20) if r["title"] == "Pair request"]
+    for text in (card["question"], row["message"]):
+        assert (number in text) is (platform == "ios"), text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["pin", "qr"])
 async def test_the_create_answer_names_the_method(device, method):
     made = await device.post(_BASE, json={
@@ -237,3 +252,35 @@ class TestALostAnswerIsAskedAgain:
             "UPDATE device_pair_requests SET expires_at_ts = '2000-01-01T00:00:00+00:00'")
         await db.commit()
         assert (await _type(device, pid, body)).status_code == 403
+
+
+    async def test_until_the_request_expires_and_no_longer(self, client, app, device, method):
+        pid, body, _ = await self._scanned(client, device, method)
+        assert (await _decide(client, pid, True)).status_code == 200
+        await _ask(device, 5)  # another request changes nothing
+        assert (await _type(device, pid, body)).status_code == 200
+        db = app.state.device_pair_requests._db
+        await db.execute(
+            "UPDATE device_pair_requests SET expires_at_ts = '2000-01-01T00:00:00+00:00'"
+            " WHERE id = ?", (pid,))
+        await db.commit()
+        assert (await _type(device, pid, body)).status_code == 403
+
+    async def test_two_at_once_and_approved_in_between(
+        self, client, app, device, method, monkeypatch
+    ):
+        pid, body, _ = await self._scanned(client, device, method)
+        assert (await _decide(client, pid, True)).status_code == 200
+        store = app.state.device_pair_requests
+        real = store._scan_state
+        first = [True]
+
+        async def stale(pair_request_id):
+            row = dict(await real(pair_request_id))
+            if first:  # read before the other call recorded the scan
+                first.clear()
+                row.update(status="pending", scanned_ts=None)
+            return row
+
+        monkeypatch.setattr(store, "_scan_state", stale)
+        assert (await _type(device, pid, body)).status_code == 200
