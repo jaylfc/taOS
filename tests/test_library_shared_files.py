@@ -270,6 +270,12 @@ async def test_only_an_admin_changes_source_rules(w):
         assert resp.status_code == 403, resp.text
     async with await _agent_client(w, "alice-agent") as c:
         assert (await c.delete(f"/api/library/rules/{rule}")).status_code == 403
+        resp = await c.put("/api/library/settings", json={"storage_cap_bytes": 1})
+        assert resp.status_code == 403, resp.text
+    for who in ("alice", "bob"):
+        resp = await _call(w, who, "PUT", "/api/library/settings",
+                           json={"storage_cap_bytes": 1})
+        assert resp.status_code == 403, resp.text
     listed = (await _call(w, "alice", "GET", "/api/library/rules")).json()
     assert [r["id"] for r in listed["rules"]] == [rule]
     gone = await _call(w, "admin", "DELETE", f"/api/library/rules/{rule}")
@@ -341,7 +347,7 @@ async def test_pause_text_already_in_the_database_is_cleaned_for_members(w):
 
 
 @pytest.mark.asyncio
-async def test_single_password_owner_still_manages_source_rules(app):
+async def test_single_password_owner_manages_source_rules_and_settings(app):
     app.state.auth.set_password("legacypass123")
     app.state.library_store = None
     app.state._startup_complete = True
@@ -356,6 +362,11 @@ async def test_single_password_owner_still_manages_source_rules(app):
         assert made.status_code == 201, made.text
         gone = await c.delete(f"/api/library/rules/{made.json()['rule_id']}")
         assert gone.status_code == 200, gone.text
+        saved = await c.put("/api/library/settings", json={
+            "preferred_quality": "480", "storage_cap_bytes": 1234})
+        assert saved.status_code == 200, saved.text
+        assert (await c.get("/api/library/settings")).json() == {
+            "preferred_quality": "480", "storage_cap_bytes": 1234}
     await app.state.library_store.close()
 
 

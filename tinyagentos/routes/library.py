@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from tinyagentos.auth_context import CurrentUser, require_admin
+from tinyagentos.auth_context import CurrentUser
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.library_access import (
     cap_status_for,
@@ -539,7 +539,7 @@ async def get_library_settings(request: Request):
     return await store.get_settings()
 
 
-@router.put("/api/library/settings", dependencies=[Depends(require_admin)])
+@router.put("/api/library/settings", dependencies=[Depends(require_library_admin)])
 async def update_library_settings(request: Request):
     """Update library settings from a JSON body.
 

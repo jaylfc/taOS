@@ -12,7 +12,9 @@
 - Breaking: Library source rules can only be changed by an admin, like Library
   settings. `POST` and `DELETE /api/library/rules` answer 403 to members and
   agent tokens, which can still read the rules. In the app, members see rules
-  and settings read-only, with a note saying so.
+  and settings read-only, with a note saying so. The owner of a
+  single-password install counts as an admin for both, so that owner can now
+  also save the quality and storage cap.
 - Each download and video thumbnail now goes in a folder for its item. Existing
   libraries are not moved: a file two items share is kept until the last of
   them is deleted. Reprocessing an item now also clears its downloaded state;

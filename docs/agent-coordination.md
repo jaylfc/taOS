@@ -1650,8 +1650,8 @@ A member (or agent token):
   messages on jobs carry no sizes);
 - reads source rules and library settings, but cannot change them: `POST` and
   `DELETE /api/library/rules` and `PUT /api/library/settings` need an admin and
-  answer `403` to a member or an agent token (the owner of a single-password
-  install may change the rules);
+  answer `403` to a member or an agent token. The owner of a single-password
+  install counts as an admin for all three;
 - never gets a storage location: `storage_path`, `download_path` and artifact
   `path` are empty (a web address in `path` is kept), and file locations inside
   `meta_json` and job errors read `[file]`.
