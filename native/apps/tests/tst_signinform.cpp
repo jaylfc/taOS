@@ -98,6 +98,17 @@ private Q_SLOTS:
         QCOMPARE(text(pass()), QString());
     }
 
+    void the_button_drops_the_password_too()
+    {
+        fill(u"alex"_s, u"not-the-password"_s);
+        QQuickItem *button = findItem(m_window->contentItem(), [](QQuickItem *i) { return i->property("text").toString() == u"Sign in"_s && i->property("variant").isValid(); });
+        QVERIFY(button && button->isEnabled());
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+        QCOMPARE(text(pass()), QString());
+        QVERIFY(waitFor([&] { return !m_host->session().errorText().isEmpty(); }));
+        QCOMPARE(text(user()), u"alex"_s);
+    }
+
     void a_session_that_expires_empties_the_form()
     {
         m_host->session().signIn(u"alex"_s, m_password);

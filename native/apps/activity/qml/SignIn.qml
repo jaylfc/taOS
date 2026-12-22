@@ -54,6 +54,7 @@ Item {
                 text: Taos.session.unreachable ? qsTr("Try again") : (Taos.session.state === Session.SigningIn ? qsTr("Signing in…") : qsTr("Sign in"))
                 prominent: true
                 enabled: Taos.session.state !== Session.SigningIn
+                         && (Taos.session.unreachable || (user.text !== "" && pass.text !== ""))
                 Layout.alignment: Qt.AlignRight
                 onClicked: Taos.session.unreachable ? Taos.session.start() : root.submit()
             }
