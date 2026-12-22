@@ -55,8 +55,15 @@ protected:
         e.loadOlder();
         return waitFor([&] { return settled(e) && e.messageModel()->count() == 100; });
     }
+    /// No optimistic row is left: the send's own reply is in. The broadcast alone is not
+    /// that, it adds the stored row next to the optimistic one until the reply lands.
     static bool confirmed(ChatEngine &e)
     {
-        return waitFor([&] { return e.messageModel()->msgs().last().localId.isEmpty(); });
+        return waitFor([&] {
+            for (const Msg &m : e.messageModel()->msgs())
+                if (!m.localId.isEmpty())
+                    return false;
+            return true;
+        });
     }
 };

@@ -143,6 +143,27 @@ private Q_SLOTS:
         QVERIFY(e.messageModel()->msgs().last().localId.isEmpty());
         QVERIFY(inOrder(e));
     }
+    // The broadcast lands during the reload, the send's own reply only after the page.
+    void an_own_send_whose_reply_comes_after_the_page_shows_once()
+    {
+        ChatEngine e;
+        QVERIFY(openHistory(e));
+        QVERIFY(joined(u"ch-build"_s));
+        hold();
+        control({{u"hold_sends"_s, true}});
+        e.reloadMessages();
+        QVERIFY(held(1));
+        e.send(u"mine"_s);
+        QVERIFY(waitFor([&] { return rowsWith(e, u"mine"_s) == 2; }));
+        release();
+        QVERIFY(waitFor([&] { return settled(e); }));
+        QCOMPARE(rowsWith(e, u"mine"_s), 2); // the stored row is kept, the reply still owed
+        control({{u"hold_sends"_s, false}});
+        QVERIFY(confirmed(e));
+        QCOMPARE(rowsWith(e, u"mine"_s), 1);
+        QCOMPARE(e.messageModel()->msgs().last().state, u"complete"_s);
+        QVERIFY(inOrder(e));
+    }
     void the_final_agent_text_during_a_reload_is_kept()
     {
         ChatEngine e;
@@ -235,11 +256,11 @@ private Q_SLOTS:
     }
     void the_new_line_is_on_the_right_row_when_a_message_arrives_during_the_open()
     {
+        // set before the engine asks: a count changed later could be overtaken by an older reply
+        control({{u"unread"_s, QJsonObject{{u"ch-alpha"_s, 2}}}});
         ChatEngine e;
         QVERIFY(openHistory(e));
-        control({{u"unread"_s, QJsonObject{{u"ch-alpha"_s, 2}}}});
-        e.refresh();
-        QVERIFY(waitFor([&] { return settled(e) && e.totalUnread() == 2; }));
+        QVERIFY(waitFor([&] { return e.totalUnread() == 2; }));
         hold();
         const int before = fake().value(u"held_pages"_s).toInt();
         e.openChannel(u"ch-alpha"_s);

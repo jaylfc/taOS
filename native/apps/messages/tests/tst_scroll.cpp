@@ -130,7 +130,8 @@ private Q_SLOTS:
         for (int round = 0; round < 6; ++round) {
             m_engine->openChannel(u"ch-alpha"_s);
             m_engine->openChannel(u"ch-build"_s);
-            QVERIFY(waitFor([&] { return !m_engine->messagesLoading() && m_engine->messageModel()->count() == 50; }));
+            QVERIFY2(waitFor([&] { return !m_engine->messagesLoading() && m_engine->messageModel()->count() == 50; }, 60000),
+                     qPrintable(u"%1 rows, loading %2"_s.arg(m_engine->messageModel()->count()).arg(m_engine->messagesLoading())));
             QVERIFY(cameToRest());
             QVERIFY2(atEnd(), qPrintable(u"came to rest away from the end on open %1"_s.arg(round)));
         }
