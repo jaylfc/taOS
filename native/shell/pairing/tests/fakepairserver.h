@@ -14,6 +14,7 @@ class FakePairServer : public QObject
 public:
     QJsonObject current;          ///< what `active` answers; empty means null
     int decisionStatus = 200;
+    QByteArray boundCsrf; ///< when set, any other token is refused and this one handed out
     bool dropDecision = false;    ///< close without answering
     int activeCalls = 0, streamCalls = 0;
     QList<QJsonObject> decisions; ///< {id, approve, cookie, csrf}
@@ -99,6 +100,13 @@ private:
                 s->abort();
                 return;
             }
+            if (!boundCsrf.isEmpty() && headers.value("x-csrf-token") != boundCsrf) {
+                // As the controller does it: the old cookie deleted, then the new one, on the refusal itself.
+                answer(s, 403, "{\"detail\":\"CSRF\"}",
+                       "Set-Cookie: csrf_token=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/\r\n"
+                       "Set-Cookie: csrf_token=" + boundCsrf + "; Path=/; SameSite=strict\r\n");
+                return;
+            }
             if (decisionStatus == 200)
                 current = {};
             answer(s, decisionStatus, decisionStatus == 200 ? "{\"status\":\"ok\"}" : "{\"error\":\"no\"}");
@@ -106,10 +114,10 @@ private:
             answer(s, 404, "{}");
         }
     }
-    static void answer(QTcpSocket *s, int status, const QByteArray &body)
+    static void answer(QTcpSocket *s, int status, const QByteArray &body, const QByteArray &headers = {})
     {
         s->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nContent-Length: "
-                 + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                 + QByteArray::number(body.size()) + "\r\n" + headers + "Connection: close\r\n\r\n" + body);
         s->disconnectFromHost();
     }
     QTcpServer m_srv;

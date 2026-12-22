@@ -253,6 +253,18 @@ private Q_SLOTS:
         QTRY_VERIFY(d.c->pin().isEmpty());
         QCOMPARE(d.c->unavailableReason(), "Too many wrong codes were tried.");
     }
+    void oneApproveIsEnoughWhenTheStoredTokenIsStale()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.server.boundCsrf = "bound-token";
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.c->approve();
+        QTRY_COMPARE(d.c->view(), PairingController::Ended);
+        QCOMPARE(d.server.decisions.size(), 2);
+        QCOMPARE(d.server.decisions.last().value("csrf").toString(), "bound-token");
+    }
     void approveIsInactiveUntilTheScan()
     {
         Desk d;

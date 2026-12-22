@@ -368,17 +368,21 @@ void PairingController::post(const QString &id, const QJsonObject &answer, bool 
     connect(r, &QNetworkReply::finished, this, [this, r, id, answer, approve, csrfReplay, sent] {
         r->deleteLater();
         const int status = statusOf(r);
-        // The CSRF middleware re-issues the token on the response that refused it: use it once.
+        // The CSRF middleware re-issues the token on the response that refused it: use it once. It deletes the
+        // old cookie first and sets the new one after it, so the last value is the one that counts.
         if (status == 403 && !csrfReplay) {
+            QString fresh;
             for (const QByteArray &h : r->rawHeader("Set-Cookie").split('\n')) {
                 if (!h.startsWith("csrf_token="))
                     continue;
-                const QString fresh = QString::fromUtf8(h.mid(11).split(';').first());
-                if (!fresh.isEmpty() && fresh != sent) {
-                    m_csrf = fresh;
-                    post(id, answer, true);
-                    return;
-                }
+                const QByteArray value = h.mid(11).split(';').first().trimmed();
+                if (!value.isEmpty() && value != "\"\"")
+                    fresh = QString::fromUtf8(value);
+            }
+            if (!fresh.isEmpty() && fresh != sent) {
+                m_csrf = fresh;
+                post(id, answer, true);
+                return;
             }
         }
         decided(approve, status, r->readAll());
