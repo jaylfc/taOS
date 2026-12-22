@@ -225,3 +225,24 @@ async def test_the_setting_survives_the_config_api(client):
     finally:
         app.state.config = original
         path.write_text(before)
+
+
+@_ASYNC
+@respx.mock
+@pytest.mark.parametrize("new_url,kept", [(UPSTREAM, True), ("http://elsewhere.test/v1", False)],
+                         ids=["same-url", "repointed"])
+async def test_repointing_a_provider_drops_the_marker(client, new_url, kept):
+    """``engine: strata`` is the owner's word about ONE endpoint, not the entry's name."""
+    _use(client, STRATA)
+    respx.get(f"{new_url}/models").mock(return_value=httpx.Response(200, json={"data": [{"id": "coder"}]}))
+    path = _app(client).state.config_path
+    before = path.read_text()
+    try:
+        patched = await client.patch("/api/providers/coder-box", json={"url": new_url})
+        assert patched.status_code == 200, patched.text
+        upstream = _ok(f"{new_url}/chat/completions", False)
+        await _ask(client, False, {"X-Strata-Priority": "interactive"})
+        assert (PRIORITY in _sent(upstream)) is kept
+        assert (NAME in _sent(upstream)) is kept
+    finally:
+        path.write_text(before)

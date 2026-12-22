@@ -3588,7 +3588,11 @@ backends:
 ```
 
 Save it with `PUT /api/config` (session only; applies to the next request, no
-restart) or edit `config.yaml` and restart the controller. A hosted provider
+restart) or edit `config.yaml` and restart the controller. The mark is about one
+endpoint: changing the URL with `PATCH /api/providers/{name}` removes it, and so
+does editing the provider in the Providers app (which deletes and re-adds the
+entry), even with the URL unchanged. Add the line again after either. A hosted
+provider
 type (`openai`, `anthropic`, `openrouter`, `kilocode`, `deepseek`, `nous`)
 never gets the headers, marked or not. `openai-compatible` can be either, so
 mark it only when it really is your Strata.

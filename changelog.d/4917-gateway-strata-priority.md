@@ -10,6 +10,8 @@
 - Upgrade: add `engine: strata` to the Strata entry under `backends:` in the
   controller config (`PUT /api/config`, or edit `config.yaml` and restart).
   Without it nothing changes. Remove the line to roll back.
+- The mark is removed when the provider's URL is changed through the API, or
+  when the provider is edited in the Providers app. Add it again afterwards.
 - Neither header is sent to any other backend or cloud provider, also not after
   a failover.
 - Known limitation: any caller allowed to use the model may ask for
