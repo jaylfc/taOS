@@ -19,7 +19,7 @@ add_library(taos_survival_core STATIC
   engine/mapdata.cpp engine/kit.cpp engine/statestore.cpp engine/paths.cpp engine/meshinterface.h
   engine/gear.cpp engine/ownernonce.cpp engine/kiwixcatalog.cpp engine/containerexec.cpp engine/mapextract.cpp engine/education.cpp
   engine/meshclient.cpp engine/socketmeshbackend.cpp engine/meshprefs.cpp ../../shell/common/qr/qrcode.cpp engine/firmwareclient.cpp engine/meshformat.h engine/radioprofile.cpp engine/radioswitch.cpp)
-target_include_directories(taos_survival_core PUBLIC engine ${TAOS_ZIM_INCLUDE_DIR})
+target_include_directories(taos_survival_core PUBLIC engine ../../shell/common/qr ${TAOS_ZIM_INCLUDE_DIR})
 target_link_libraries(taos_survival_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent ${TAOS_ZIM_LIBRARY} ZLIB::ZLIB)
 set_target_properties(taos_survival_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # libzim pulls in libxapian; when libzim sits outside the system path (a private copy) the linker needs to see it
