@@ -12,7 +12,8 @@
 # XDG_CONFIG_DIRS and never written to ~/.config, because Plasma Mobile shares the account. The display layout is
 # left as KWin has it. An OLED panel must never stay lit unattended, so the session ends when taos-screen-guard is
 # gone, when the guard's health file says the panel did not go off (or stops moving), and when KWin does not answer.
-# And any end nobody asked for is a failure (exit 1), so the unit's OnFailure= brings the previous shell back.
+# And any end nobody asked for is a failure (exit 1), so the unit's OnFailure= brings the previous shell back. Only TERM
+# (systemctl stop) asks for one: a hangup means the session lost its terminal, and systemd takes a death by HUP for clean.
 #
 # Falls back to the sway desktop (taos-desktop-session) when KWin fails at once, so a broken KWin
 # never leaves the person at the login screen.
@@ -38,6 +39,7 @@ mobile) SHELL_ENV=$PREFIX/share/profiles/mobile/shell.env ;;
 *) echo "taos-kwin-session: unknown profile '$TAOS_KWIN_PROFILE' (desktop, mobile)" >&2; exit 2 ;;
 esac
 mobile() { [ "$TAOS_KWIN_PROFILE" = mobile ]; }
+mobile && trap 'exit 1' INT HUP  # until KWin runs, see the traps below
 guard_active() { systemctl --user is-active --quiet "$GUARD"; }
 log() { printf 'taos-kwin-session: %s\n' "$*" >&2; }
 # The guard writes "<pid> <counter> <ok|lit|blind>" here on every tick (taOSmobile pmos/kwin/README.md).
@@ -160,7 +162,17 @@ inner)
             ticks=$((ticks + 1))
         done
     }
-    trap 'leave_if_orphaned; log "logging out"; close_windows; taos-shell-session stop; mobile && systemctl --user stop "$GUARD"; exit 0' TERM INT HUP
+    # log_out RC: told to end. On the phone a hangup is a failure, as in the outer program below.
+    log_out() {
+        leave_if_orphaned
+        log "logging out"
+        close_windows
+        taos-shell-session stop
+        mobile && systemctl --user stop "$GUARD"
+        exit "$1"
+    }
+    trap 'log_out 0' TERM INT HUP
+    mobile && trap 'log_out 1' INT HUP
     if mobile; then
         # Checked for as long as the session lives. One retry for a guard that is not running, because a restart takes
         # it 2 s. Three bad checks in a row for the rest: one tick of the guard can take 55 s when KWin is slow. A guard
@@ -242,10 +254,13 @@ kwin_wayland $backend --socket wayland-1 --xwayland \
     --exit-with-session "$PREFIX/bin/taos-kwin-session-inner" &
 kpid=$!
 echo "$kpid" >"$STATE/kwin.pid"
-stopping=0
+stopping=0 asked=0
 if mobile; then
-    # Stopped on purpose (systemctl stop, or switching to another shell): a clean end, not a failure.
-    trap 'stopping=1; kill "$kpid" 2>/dev/null; kill_kwin_soon "$kpid"' TERM INT HUP
+    stop_kwin() { stopping=1; kill "$kpid" 2>/dev/null; kill_kwin_soon "$kpid"; }
+    # Stopped on purpose (systemctl stop, or switching to another shell): a clean end, not a failure. It also wins over a
+    # hangup that comes with it, as at a shutdown.
+    trap 'asked=1; stop_kwin' TERM
+    trap 'log "hung up or interrupted"; stop_kwin' INT HUP
 fi
 wait "$kpid"
 rc=$?
@@ -259,7 +274,8 @@ rm -f "$STATE/kwin.pid" "$STATE/inner.pid"
 if mobile; then
     systemctl --user stop "$GUARD" 2>/dev/null
     rm -f "$STATE/logout-requested"
-    [ "$stopping" = 1 ] && exit 0
+    [ "$asked" = 1 ] && exit 0
+    [ "$stopping" = 0 ] || rc=1
     log "the session ended by itself: reporting a failure so the previous shell comes back"
     [ "$rc" -ne 0 ] || rc=1
     exit "$rc"

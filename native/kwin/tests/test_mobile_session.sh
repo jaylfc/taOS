@@ -62,7 +62,8 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$1"; chmod 755 "$1"; }
 # start ARGS...: the real script in the scratch root, in the background. $PID is timeout itself, which passes a TERM
 # on to the session and all its children, as systemd does. No session may outlive 20 s here.
 start() {
-    env -u TAOS_KWIN_PROFILE PATH="$D/bin:$PATH" HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_DIRS=/etc/xdg \
+    # A shell cannot trap an INT that was ignored when it started, and bash ignores it for background jobs.
+    env --default-signal=INT -u TAOS_KWIN_PROFILE PATH="$D/bin:$PATH" HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_DIRS=/etc/xdg \
         TAOS_KWIN_PREFIX="$D/prefix" TAOS_KWIN_TEST=1 TAOS_KWIN_GUARD_SETTLE=0.1 TAOS_KWIN_GUARD_CHECK="${CHECK_EVERY:-0.2}" TAOS_KWIN_KILL_AFTER=0.5 \
         timeout -k 2 20 "$D/prefix/bin/taos-kwin-session" "$@" >"$D/out.log" 2>&1 &
     PID=$!
@@ -218,6 +219,38 @@ asked_stop_is_a_clean_end() {
     stop_and_wait; rc_is $? 0 && has '^taos-shell-session stop' && has '^systemctl --user stop taos-screen-guard.service' || return 1
     clean
 }
+# The terminal was hung up (or an interrupt came): nobody chose another shell, so the previous one must come back.
+# systemd itself takes a death by HUP or INT for a clean end, so the exit code has to say it.
+hangup_brings_the_previous_shell_back() {
+    local s
+    for s in HUP INT; do
+        setup
+        run_until_shell mobile || return 1
+        kill -"$s" "$PID"; wait "$PID"; rc_is $? 1 && has '^taos-shell-session stop' && has '^systemctl --user stop taos-screen-guard.service' \
+            || { echo "signal: $s"; return 1; }
+        clean
+    done
+}
+hangup_before_kwin_brings_the_previous_shell_back() {
+    local s
+    for s in HUP INT; do
+        setup; stub "$D/bin/kbuildsycoca6" "echo sycoca >>'$D/events.log'; sleep 1"
+        start --profile mobile; wait_for '^sycoca' || return 1
+        kill -"$s" "$PID"; wait "$PID"; rc_is $? 1 && hasnt '^kwin' || { echo "signal: $s"; return 1; }
+        clean
+    done
+}
+# A shutdown sends TERM to the unit and TERM plus HUP to the login's scope. A shell runs the traps of signals that wait
+# together by number, HUP first: the stop must still win, or the kiosk starts while the phone goes down.
+stop_with_a_hangup_is_a_clean_end() {
+    setup
+    run_until_shell mobile || return 1
+    local outer
+    outer=$(awk '/^PPid:/ { print $2 }' "/proc/$(cat "$D/run/taos-kwin/kwin.pid")/status")
+    kill -STOP "$outer"; kill -TERM "$outer"; kill -HUP "$outer"; kill -CONT "$outer"
+    wait "$PID"; rc_is $? 0 && has '^taos-shell-session stop' || return 1
+    clean
+}
 # Log out in the launcher's power menu ends the phone session; the previous shell must come back, so it counts as a failure.
 logout_brings_the_previous_shell_back() {
     setup
@@ -290,7 +323,8 @@ desktop_end_with_status_0_stays_0() {
     panel_that_stays_lit_ends_the_session panel_nobody_can_read_ends_the_session guard_that_stands_still_ends_the_session \
     guard_without_health_ends_the_session guard_that_keeps_restarting_ends_the_session old_guard_restarts_are_forgotten \
     kwin_that_does_not_answer_ends_the_session hung_kwin_is_killed asked_stop_kills_a_hung_kwin old_watcher_leaves_a_second_session_alone \
-    old_watcher_told_to_stop_leaves_the_second_shell_alone asked_stop_is_a_clean_end \
+    old_watcher_told_to_stop_leaves_the_second_shell_alone asked_stop_is_a_clean_end hangup_brings_the_previous_shell_back \
+    hangup_before_kwin_brings_the_previous_shell_back stop_with_a_hangup_is_a_clean_end \
     phone_end_nobody_asked_for_is_a_failure phone_keeps_kwins_own_error_code unknown_profile_is_refused \
     launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
     desktop_is_unchanged desktop_end_with_status_0_stays_0
