@@ -96,4 +96,7 @@ async def set_right(
     if body.right not in {r["right"] for r in _view(device)["rights"]}:
         return JSONResponse({"error": "unknown right for this device"}, status_code=422)
     store = request.app.state.device_store
-    return _view(await store.change_scope(device_id, body.right, body.enabled))
+    changed = await store.change_scope(device_id, body.right, body.enabled)
+    if changed is None:  # deleted since it was read
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return _view(changed)

@@ -43,6 +43,14 @@ class Rig:
         r = await self.admin.post("/api/devices/pair-requests", json={"platform": platform, "poll_secret_sha256": "a" * 64})
         assert r.status_code == 200, r.text
         pid = r.json()["pair_request_id"]
+        # Where a small device must scan before it can be approved (the QR
+        # pairing), record that it has.
+        db = self.app.state.device_pair_requests._db
+        cursor = await db.execute("PRAGMA table_info(device_pair_requests)")
+        if "scanned_ts" in {column[1] for column in await cursor.fetchall()}:
+            await db.execute(
+                "UPDATE device_pair_requests SET scanned_ts = 1 WHERE id = ?", (pid,))
+            await db.commit()
         items = (await self.admin.get("/api/decisions")).json()["items"]
         card = next(d for d in items if (d.get("metadata") or {}).get("pair_request_id") == pid)
         return pid, card
@@ -214,3 +222,17 @@ async def test_an_answer_from_anything_but_the_person_adds_nothing(rig, who):
         assert await rig.scopes(pid) == DEFAULT
     else:
         assert r.status_code in (401, 403, 404, 409), r.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["rights", "sessions-read", "tasks-read"])
+async def test_a_device_deleted_during_the_change_is_not_found(rig, monkeypatch, path):
+    device = await rig.device("ios")
+
+    async def gone(*args):
+        return None
+
+    monkeypatch.setattr(rig.app.state.device_store, "change_scope", gone)
+    body = {"right": "tasks:read", "enabled": True} if path == "rights" else {"enabled": True}
+    r = await rig.admin.put(f"/api/devices/{device['device_id']}/{path}", json=body)
+    assert r.status_code == 404, r.text

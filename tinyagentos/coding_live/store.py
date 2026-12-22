@@ -138,11 +138,12 @@ class CodingLiveStore(BaseStore):
         return await self._write(work, what="create collector")
 
     async def list_collectors(self, user_id: str) -> list[dict]:
-        now = _clock()
-        rows = await self._read(
-            "SELECT collector_id, machine, created_at, approved_at, last_sync_at, refused "
-            "FROM coding_live_collectors WHERE user_id = ? AND revoked_at IS NULL "
-            "ORDER BY machine, created_at", (user_id,))
+        async with self._tx_lock:  # the time and the rows belong together
+            now = _clock()
+            rows = await self._all(
+                "SELECT collector_id, machine, created_at, approved_at, last_sync_at, refused "
+                "FROM coding_live_collectors WHERE user_id = ? AND revoked_at IS NULL "
+                "ORDER BY machine, created_at", (user_id,))
         return [
             {
                 "collector_id": cid, "machine": machine,
@@ -278,14 +279,15 @@ class CodingLiveStore(BaseStore):
 
     async def list_sessions(self, user_id: str) -> list[dict]:
         """This person's rows, as a device sees them."""
-        now = _clock()
-        rows = await self._read(
-            "SELECT s.id, s.machine, s.tool, s.project, s.state, s.state_since, "
-            "c.last_sync_at, c.refused FROM coding_live_sessions s "
-            "JOIN coding_live_collectors c USING (collector_id) "
-            "WHERE s.user_id = ? AND c.user_id = ? AND c.revoked_at IS NULL "
-            "AND c.last_sync_at >= ? "  # expired rows are deleted by a sync, not here
-            "ORDER BY s.machine, s.rowid", (user_id, user_id, now - FORGET_S))
+        async with self._tx_lock:  # the time and the rows belong together
+            now = _clock()
+            rows = await self._all(
+                "SELECT s.id, s.machine, s.tool, s.project, s.state, s.state_since, "
+                "c.last_sync_at, c.refused FROM coding_live_sessions s "
+                "JOIN coding_live_collectors c USING (collector_id) "
+                "WHERE s.user_id = ? AND c.user_id = ? AND c.revoked_at IS NULL "
+                "AND c.last_sync_at >= ? "  # expired rows are deleted by a sync, not here
+                "ORDER BY s.machine, s.rowid", (user_id, user_id, now - FORGET_S))
         return [
             {
                 "id": sid, "machine": machine, "tool": tool, "project": project,
