@@ -434,6 +434,20 @@ class DevicePairRequestsStore(BaseStore):
             (_iso(_now()), user_id, SCAN_MAX_FAILURES))
         return [row["id"] for row in await cur.fetchall()]
 
+    async def ran_out(self) -> list[str]:
+        """Decision ids of the requests that ran out unanswered in the last day."""
+        now = _now()
+        cur = await self._db.execute(
+            "SELECT decision_id FROM device_pair_requests WHERE status = 'pending' "
+            "AND expires_at_ts <= ? AND expires_at_ts > ? AND decision_id != ''",
+            (_iso(now), _iso(now - timedelta(days=1))))
+        return [row["decision_id"] for row in await cur.fetchall()]
+
+    async def dialog_users(self) -> list[str]:
+        cur = await self._db.execute(
+            "SELECT DISTINCT dialog_user FROM device_pair_requests WHERE dialog_user != ''")
+        return [row["dialog_user"] for row in await cur.fetchall()]
+
     async def poll_secret_hash(self, pair_request_id: str) -> str:
         """The hash the creating device sent, or ``""``. Kept out of ``get``."""
         cur = await self._db.execute(

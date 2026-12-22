@@ -838,7 +838,7 @@ async def _finalize_answered_decision(
     routed_collab = await _apply_collab_delegation_grant(request, updated, stored_value)
     routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
     routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
-    await apply_collector_answer(request, updated, stored_value)
+    routed_collector = await apply_collector_answer(request, updated, stored_value)
     if answering_did:
         meta = updated.get("metadata") or {}
         kind = meta.get("kind") if isinstance(meta, dict) else None
@@ -861,7 +861,7 @@ async def _finalize_answered_decision(
             except Exception:
                 logger.warning("governance audit failed for device-link gate answer %s", updated.get("id"), exc_info=True)
     if not (
-        routed_app
+        routed_app or routed_collector
         or routed_exec
         or routed_deleg
         or routed_pair

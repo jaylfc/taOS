@@ -17,6 +17,7 @@ from tinyagentos.coding_live import store as live_store, wire
 from tinyagentos.coding_live.limits import sync_limited
 from tinyagentos.coding_live.store import CREDENTIAL_PREFIX, SyncRefused
 from tinyagentos.device_auth import extract_bearer
+from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.device_scopes import device_tls_port
 
 router = APIRouter()
@@ -59,7 +60,7 @@ class CollectorIn(BaseModel):
     @field_validator("machine")
     @classmethod
     def _name(cls, v: str) -> str:
-        if not _MACHINE.fullmatch(v):
+        if not _MACHINE.fullmatch(v) or v != " ".join(v.split()):
             raise ValueError("letters, digits, space, dot, dash and underscore, at most 64")
         return v
 
@@ -83,7 +84,9 @@ async def create_credential(
 
 @router.get(_CREDENTIALS)
 async def list_credentials(request: Request, user_id: str = Depends(signed_in_person)):
-    return {"collectors": await request.app.state.coding_live_store.list_collectors(user_id)}
+    store = request.app.state.coding_live_store
+    allowed = await store.allowed_requests(user_id, live_store._clock())
+    return {"collectors": await store.list_collectors(user_id) + allowed}
 
 
 @router.post(_CREDENTIALS + "/{collector_id}/approve")
@@ -101,8 +104,11 @@ async def approve_credential(
 async def revoke_credential(
     collector_id: str, request: Request, user_id: str = Depends(signed_in_person)
 ):
-    if not await request.app.state.coding_live_store.revoke(user_id, collector_id):
+    store = request.app.state.coding_live_store
+    if not (await store.cancel_requests(user_id, collector_id)
+            or await store.revoke(user_id, collector_id)):
         return _not_found()
+    await announce(request.app.state, user_id, CHANGED, "")
     return {"revoked": True}
 
 

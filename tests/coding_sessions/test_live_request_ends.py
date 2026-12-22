@@ -1,6 +1,7 @@
 """A request and everything that shows it end together."""
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -146,7 +147,8 @@ async def test_a_pairing_request_that_runs_out_unseen_clears_its_notification(li
     await _sweep(live)
     assert len(await _bell(live)) == 1
     db = live.app.state.device_pair_requests._db
-    await db.execute("UPDATE device_pair_requests SET expires_at_ts = '2000-01-01T00:00:00+00:00'")
+    then = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    await db.execute("UPDATE device_pair_requests SET expires_at_ts = ?", (then,))
     await db.commit()
     await _sweep(live)
     assert await _bell(live) == []

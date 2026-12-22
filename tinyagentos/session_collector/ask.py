@@ -26,8 +26,13 @@ _DEVICE_PORT = 6974
 async def ask(http: httpx.AsyncClient, controller: str, machine: str, credential_file: Path,
               sleep=asyncio.sleep) -> int:
     secret = secrets.token_urlsafe(32)
-    made = await http.post(f"{controller}{_PATH}", json={
-        "machine": machine, "poll_secret_sha256": hashlib.sha256(secret.encode()).hexdigest()})
+    try:
+        made = await http.post(f"{controller}{_PATH}", json={
+            "machine": machine,
+            "poll_secret_sha256": hashlib.sha256(secret.encode()).hexdigest()})
+    except httpx.HTTPError as exc:
+        print(f"cannot reach the controller, nothing was sent: {exc}")
+        return 1
     if made.status_code != 201:
         print(f"the controller refused the request: {made.status_code} {made.text[:200]}")
         return 1
@@ -43,7 +48,8 @@ async def ask(http: httpx.AsyncClient, controller: str, machine: str, credential
             continue
         body = r.json()
         if "credential" not in body:
-            print(f"not allowed ({body['status']})")
+            print("the credential was already collected or could not be made; run this again"
+                  if body["status"] == "accepted" else f"not allowed ({body['status']})")
             return 1
         write_credential(credential_file, body["credential"],
                          body["server_cert_fingerprint"], body["tls_port"])

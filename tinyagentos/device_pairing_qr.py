@@ -213,6 +213,10 @@ async def pairing_approval_refusal(app_state, decision: dict, value) -> str | No
     """Why this answer may not be recorded yet, or None. Called by every place
     that records a Decision answer, before it records it."""
     meta = decision.get("metadata") or {}
+    if meta.get("kind") == "collector_request":
+        from tinyagentos.request_sweep import collector_refusal  # imports this module
+
+        return await collector_refusal(app_state, decision, value)
     if meta.get("kind") != "device_pairing" or value != "approve":
         return None
     store = getattr(app_state, "device_pair_requests", None)

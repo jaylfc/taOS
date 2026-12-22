@@ -237,3 +237,12 @@ also carries `credential`: it is made then, approved, and never shown again. A
 machine that asks again under the same name replaces its old credential.
 
 The machines are listed under Cluster, Devices, each with Remove.
+
+The card names the asking address and, when a machine of that name is already
+there, says that Allow replaces it. The card and its notification leave every
+surface when the request is answered or runs out (checked every 10 s on the
+server, also with no page open); asking again from the same address replaces the
+older card, and an Allow on an ended request answers `409`. Cluster, Devices
+lists an allowed machine that has not collected yet; Remove takes it back. The
+credential is handed out over https only. Pairing cards and notifications that
+run out are cleared by the same check.

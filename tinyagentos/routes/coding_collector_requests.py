@@ -16,6 +16,7 @@ from tinyagentos.coding_live import store as live_store
 from tinyagentos.device_pairing_qr import limit_key
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.rate_limit import MovingWindowLimiter
+from tinyagentos.request_sweep import end_card
 from tinyagentos.routes.coding_collectors import CollectorIn, _no_port, _pin
 
 logger = logging.getLogger(__name__)
@@ -55,22 +56,33 @@ async def ask(body: AskIn, request: Request):
         raise HTTPException(status_code=429, detail="too many requests from this address",
                             headers={"Retry-After": str(limiter.retry_after(key))})
     store = request.app.state.coding_live_store
-    request_id = await store.add_request(owner, body.machine, body.poll_secret_sha256, _now())
+    address = _requester_ip(request)
+    # Asking again from the same place takes the older card away.
+    for old in await store.replace_requests(owner, body.machine, address):
+        await end_card(request.app.state, old)
+    request_id = await store.add_request(
+        owner, body.machine, body.poll_secret_sha256, _now(), address)
     if request_id is None:
         return JSONResponse({"error": "too many open requests"}, status_code=429)
     question = f"Show coding sessions from {body.machine} on your devices?"
-    await decisions.create(
+    for held in await store.list_collectors(owner):
+        if held["machine"] == body.machine:
+            question += f" This replaces {body.machine}, added on {held['created_at'][:10]}."
+    card = await decisions.create(
         from_agent="@taOSc", question=question, type="approve_deny", priority="blocking",
         project_id=None, user_id=owner,
         metadata={"_server_raised": True, "kind": KIND, "collector_request_id": request_id},
-        context=("It sends the machine's name, the folder names and the states of your coding "
-                 "sessions. No contents. Allow only if you asked for this."),
+        context=(f"Asked from {address or 'an unknown address'}. It sends the machine's name, "
+                 "the folder names and the states of your coding sessions. No contents. "
+                 "Allow only if you asked for this."),
     )
+    await store.set_request_decision(request_id, card["id"])
     notifications = getattr(request.app.state, "notifications", None)
     if notifications is not None:
         try:
-            await notifications.add(title="Coding sessions", message=question, level="warning",
-                                    source="pair_requests", user_id=owner, data={})
+            await notifications.add(
+                title="Coding sessions", message=question, level="warning",
+                source="decisions", user_id=owner, data={"decision_id": card["id"]})
         except Exception:
             logger.warning("collector request: notification failed", exc_info=True)
     return {"request_id": request_id, "expires_in": 600, **pin}
@@ -86,6 +98,8 @@ async def poll(request_id: str, request: Request):
     if found["status"] != "accepted":
         status = "accepted" if found["status"] == "collected" else found["status"]
         return {"status": status}
+    if request.url.scheme != "https":
+        return JSONResponse({"error": "collect this over https"}, status_code=403)
     if (pin := _pin(request)) is None:
         return _no_port()
     if not await store.claim_request(request_id):
@@ -103,11 +117,23 @@ async def poll(request_id: str, request: Request):
     return {"status": "accepted", "credential": made["credential"], **pin}
 
 
-async def apply_collector_answer(request: Request, decision: dict, value) -> None:
-    """Side effect of answering the card."""
+async def apply_collector_answer(request: Request, decision: dict, value) -> bool:
+    """Side effect of answering the card. True: the card is handled here and
+    nothing of it goes to the agent bus."""
     meta = decision.get("metadata") or {}
     if meta.get("kind") != KIND or not meta.get("_server_raised"):
-        return
-    await request.app.state.coding_live_store.answer_request(
-        meta.get("collector_request_id", ""), decision.get("user_id") or "",
-        value == "approve", _now())
+        return False
+    try:
+        store = request.app.state.coding_live_store
+        owner = decision.get("user_id") or ""
+        allow = value == "approve"
+        machine = await store.answer_request(
+            meta.get("collector_request_id", ""), owner, allow, _now())
+        if machine and allow:
+            # One Allow per name: other cards for it would take its place.
+            for old in await store.replace_requests(owner, machine):
+                await end_card(request.app.state, old)
+            await announce(request.app.state, owner, CHANGED, "")
+    except Exception:
+        logger.warning("collector request: answer could not be applied", exc_info=True)
+    return True
