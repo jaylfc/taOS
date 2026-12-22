@@ -86,7 +86,7 @@ h11==0.16.0
     #   httpcore
     #   matrix-nio
     #   uvicorn
-h2==4.3.0
+h2==4.4.1
     # via matrix-nio
 hf-xet==1.4.3 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
@@ -111,7 +111,7 @@ humanfriendly==10.0
     # via coloredlogs
 hyperframe==6.1.0
     # via h2
-idna==3.13
+idna==3.18
     # via
     #   anyio
     #   httpx
@@ -187,7 +187,7 @@ python-dateutil==2.9.0.post0
     # via croniter
 python-dotenv==1.2.2
     # via uvicorn
-python-multipart==0.0.27
+python-multipart==0.0.32
     # via tinyagentos (pyproject.toml)
 python-slugify==8.0.4
     # via tinyagentos (pyproject.toml)
@@ -225,7 +225,7 @@ six==1.17.0
     # via python-dateutil
 sqlcipher3==0.6.2
     # via tinyagentos (pyproject.toml)
-starlette==1.0.0
+starlette==1.6.0
     # via fastapi
 sympy==1.14.0
     # via onnxruntime
@@ -241,7 +241,7 @@ tqdm==4.67.3
     # via
     #   huggingface-hub
     #   transformers
-transformers==5.6.2
+transformers==5.12.0
     # via taosmd
 typer==0.25.0
     # via
