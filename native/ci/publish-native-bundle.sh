@@ -30,9 +30,9 @@ archive=$1
 listing=$(tar --zstd -tf "$archive") || die "cannot read the archive"
 sources_txt=$(tar --zstd -xOf "$archive" opt/taos/apps/licenses/SOURCES.txt 2>/dev/null) || sources_txt=""
 list=$(printf '%s\n' "$sources_txt" | awk '$1 == "source" && NF == 3 {print $2, $3}')
-if printf '%s\n' "$listing" | grep -q '^opt/taos/apps/lib/libzim\.so'; then
+if printf '%s\n' "$listing" | grep '^opt/taos/apps/lib/libzim\.so' >/dev/null; then
     for want in 'libzim_.*\.orig\.tar\.' 'libzim_.*\.debian\.tar\.'; do
-        printf '%s\n' "$list" | grep -q " $want" || die "the bundle carries libzim but SOURCES.txt names no $want file"
+        printf '%s\n' "$list" | grep " $want" >/dev/null || die "the bundle carries libzim but SOURCES.txt names no $want file"
     done
 fi
 assets=""
