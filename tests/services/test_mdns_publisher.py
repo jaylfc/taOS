@@ -1,11 +1,9 @@
 """Tests for the ifaddr fallback in mdns_publisher."""
 from __future__ import annotations
 
-import os
 import re
 import socket
 import sys
-import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
