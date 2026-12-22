@@ -48,12 +48,13 @@ def test_the_limit_is_counted_in_bytes(monkeypatch):
     from _short_socket_dir import short_socket_dir
 
     base = tempfile.mkdtemp(prefix="ssd-", dir="/tmp")
-    wide = os.path.join(base, "é" * 40)  # 40 characters, 80 bytes
+    wide = os.path.join(base, "é" * 25)  # fits counted in characters, not in bytes
     os.mkdir(wide)
     monkeypatch.setattr(tempfile, "tempdir", wide)
     try:
         d = short_socket_dir("ssd-")
         try:
+            assert str(d.parent) == "/tmp"
             _bind(d / "desktop-sso.sock")
         finally:
             shutil.rmtree(d)
