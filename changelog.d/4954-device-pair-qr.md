@@ -1,11 +1,9 @@
 ### Added
 
-- Pair a small device by QR code. When an embedded device (such as a Slate) asks
-  to pair, the owner's signed-in desktop shows a dialog with its name, address,
-  code and a QR code. Scan it with the device, then choose Approve or Deny.
-  Closing the dialog denies the request, and a denied address opens no new
-  dialog for 10 minutes. The QR code is shown only over https, on the controller
-  itself or over Tailscale.
+- Pairing a small device by code, on the controller: an embedded device (such as
+  a Slate) is approved only after it has sent back a code from the owner's
+  signed-in session, scanned as a QR code. Closing the dialog denies the
+  request, and a denied address opens no new dialog for 10 minutes.
 - For device and dialog builders: `POST /api/devices/pair-requests/{id}/scan`,
   `GET /api/devices/pair-requests/active`,
   `POST /api/devices/pair-requests/{id}/decision` and the event

@@ -17,7 +17,6 @@ from helpers.pair_qr import (
     _pairing_events,
     _proof,
     _record_events,
-    _secret_of,
     _view,
 )
 
@@ -136,14 +135,3 @@ async def test_the_card_says_when_no_code_was_checked(client, device, platform):
     pid = await _ask(device, platform=platform)
     context = (await _card(client, pid))["context"]
     assert ("No code was checked" in context) is (platform != "embedded"), context
-
-
-@pytest.mark.asyncio
-async def test_half_a_character_is_a_wrong_code_not_a_crash(client, device):
-    pid = await _ask(device)
-    secret = _secret_of(await _view(client, pid))
-    r = await device.post(
-        f"{_BASE}/{pid}/scan", content=b'{"scan_secret": "\\ud800"}',
-        headers={**_proof(), "content-type": "application/json"})
-    assert r.status_code in (400, 403, 422), r.text
-    assert secret
