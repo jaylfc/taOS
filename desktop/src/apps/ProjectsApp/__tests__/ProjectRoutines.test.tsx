@@ -74,7 +74,8 @@ describe("ProjectRoutines", () => {
       render(<ProjectRoutines project={fakeProject} />);
     });
     expect(await screen.findByText("Nightly sweep")).toBeInTheDocument();
-    expect(screen.getByText("0 3 * * *")).toBeInTheDocument();
+    expect(screen.getByText(/every day at 3:00 am/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/UTC/).length).toBeGreaterThan(0);
   });
 
   it("submits the create form and refreshes the list", async () => {
@@ -150,5 +151,150 @@ describe("ProjectRoutines", () => {
       fireEvent.click(screen.getByRole("button", { name: /run now/i }));
     });
     await waitFor(() => expect(triggered).toBe(true));
+  });
+});
+
+describe("ProjectRoutines edit/delete behavior", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/members")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [
+              { member_id: "agent-a", member_kind: "native", role: "member", project_id: "p1", added_at: 0 },
+            ],
+          }),
+        });
+      }
+      if (url.endsWith("/routines") && (!init || init.method === undefined || init.method === "GET")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [
+              {
+                id: "rtn-1",
+                project_id: "p1",
+                title: "Nightly sweep",
+                body_template: "Run checks",
+                assignee_id: "agent-a",
+                trigger_kind: "cron",
+                cron_expr: "0 3 * * *",
+                webhook_token: null,
+                enabled: 1,
+                last_fired: null,
+                next_fire: Date.UTC(2026, 11, 23, 3, 0, 0) / 1000,
+                created_by: "u1",
+                created_at: 0,
+                updated_at: 0,
+              },
+            ],
+          }),
+        });
+      }
+      if (url.includes("/routines/rtn-1") && init?.method === "PATCH") {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+      }
+      if (url.includes("/routines/rtn-1") && init?.method === "DELETE") {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [] }) });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  it("edit_sends_only_changes", async () => {
+    await act(async () => {
+      render(<ProjectRoutines project={fakeProject} />);
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /edit nightly sweep/i }));
+
+    const titleInput = await screen.findByLabelText(/routine title/i);
+    expect(titleInput).toHaveValue("Nightly sweep");
+
+    // What starts a routine is locked, and the form says why.
+    const trigger = screen.getByLabelText(/trigger kind/i);
+    expect(trigger).toBeDisabled();
+    expect(screen.getByText(/cannot be changed after creation/i)).toBeInTheDocument();
+
+    fireEvent.change(titleInput, { target: { value: "Nightly sweep updated" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    });
+
+    const patchCall = fetchMock.mock.calls.find(
+      (c: unknown[]) => typeof c[0] === "string" && c[0].includes("/routines/rtn-1") && (c[1] as RequestInit | undefined)?.method === "PATCH",
+    );
+    expect(patchCall).toBeTruthy();
+    const body = JSON.parse(((patchCall![1] as RequestInit).body as string) || "{}");
+    expect(body).toEqual({ title: "Nightly sweep updated" });
+    expect(body).not.toHaveProperty("trigger_kind");
+    expect(body).not.toHaveProperty("cron_expr");
+    expect(body).not.toHaveProperty("body_template");
+    expect(body).not.toHaveProperty("assignee_id");
+  });
+
+  it("weekly_preset_sends_its_pattern", async () => {
+    await act(async () => {
+      render(<ProjectRoutines project={fakeProject} />);
+    });
+
+    fireEvent.change(await screen.findByLabelText(/routine title/i), { target: { value: "Weekly check" } });
+    fireEvent.click(screen.getByRole("button", { name: /every week/i }));
+
+    const day = screen.getByLabelText(/day of week/i);
+    const time = screen.getByLabelText(/time/i);
+    fireEvent.change(day, { target: { value: "3" } });
+    fireEvent.change(time, { target: { value: "14:30" } });
+
+    // Schedule reads in words with UTC beside it.
+    expect(screen.getAllByText(/wednesday/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/UTC/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Every week on Wednesday at 2:30 PM \(UTC\)/i)).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /create routine/i }));
+    });
+
+    const postCall = fetchMock.mock.calls.find(
+      (c: unknown[]) => typeof c[0] === "string" && c[0].endsWith("/routines") && (c[1] as RequestInit | undefined)?.method === "POST",
+    );
+    expect(postCall).toBeTruthy();
+    const body = JSON.parse(((postCall![1] as RequestInit).body as string) || "{}");
+    expect(body.cron_expr).toBe("30 14 * * 3");
+    expect(body.trigger_kind).toBe("cron");
+  });
+
+  it("delete_only_after_confirm", async () => {
+    await act(async () => {
+      render(<ProjectRoutines project={fakeProject} />);
+    });
+
+    await screen.findByText("Nightly sweep");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /delete nightly sweep/i }));
+    });
+
+    // Confirmation shown, no delete yet.
+    expect(screen.getByRole("dialog", { name: /delete routine/i })).toBeInTheDocument();
+    const deleteCallsBefore = fetchMock.mock.calls.filter(
+      (c: unknown[]) => typeof c[0] === "string" && c[0].includes("/routines/rtn-1") && (c[1] as RequestInit | undefined)?.method === "DELETE",
+    );
+    expect(deleteCallsBefore).toHaveLength(0);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
+    });
+
+    const deleteCallsAfter = fetchMock.mock.calls.filter(
+      (c: unknown[]) => typeof c[0] === "string" && c[0].includes("/routines/rtn-1") && (c[1] as RequestInit | undefined)?.method === "DELETE",
+    );
+    expect(deleteCallsAfter).toHaveLength(1);
   });
 });
