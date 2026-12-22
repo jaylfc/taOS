@@ -259,13 +259,14 @@ def daemon():
     bridge = Bridge()
 
     def start_script():
-        try:
-            for path, name in window_scripts():
+        for path, name in window_scripts():
+            try:
                 load_script(path, name)
                 log("window script loaded: %s" % name)
-        except Exception as e:  # KWin not up yet: retried by the name watch and the timer
-            log("cannot load the window script yet: %s" % e)
-            return True
+            except Exception as e:  # KWin not up yet: retried by the name watch and the timer
+                log("cannot load %s yet: %s" % (name, e))
+                if name == SCRIPT_NAME:  # the window list; a failing rule must not reload it over and over
+                    return True
         return False
 
     def on_owner(new_owner):

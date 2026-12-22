@@ -6,8 +6,10 @@ The kwin component is installed into an empty root with install.sh, the real bri
 scripts, and wlclient.py plays the dock and apps that size themselves as Chromium does. Chromium itself is
 run too when it is installed.
 
-Needs kwin_wayland, dbus-run-session, dbus-send, python3-dbus and python3-gi. Without kwin_wayland the run
+Needs kwin_wayland, dbus-daemon, dbus-send, python3-dbus and python3-gi. Without kwin_wayland the run
 is skipped (exit 0) unless TAOS_TEST_REQUIRE_KWIN=1.
+TAOS_TEST_REQUIRE_CHROMIUM=1 fails a run without Chromium; TAOS_TEST_CHROMIUM_ARGS adds to its command line
+(a CI container needs --no-sandbox).
 
     python3 native/kwin/tests/window-fit/test_window_fit_kwin.py
 """
@@ -207,23 +209,28 @@ def t_free_to_move_and_resize_afterwards(s):
     expect((w["x"], w["y"], w["w"], w["h"]) == (-200, 900, 900, 700), "pulled back after it had settled", w)
 
 
-def chromium(s, name, *args):
-    exe = shutil.which("chromium")
-    s.spawn([exe, "--ozone-platform=wayland", "--user-data-dir=" + os.path.join(s.dir, name), "--no-first-run",
-             "--disable-gpu", "--password-store=basic", *args, "--app=data:text/html,hello"], name + ".log")
-    s.until(lambda: any("chrom" in w["app"].lower() for w in s.script()), "Chromium's window", 60)
+def chromium(s, name, *args, profile=None):
+    """Start Chromium as a site app is started; returns its process and its window once it has settled."""
+    extra = os.environ.get("TAOS_TEST_CHROMIUM_ARGS", "").split()
+    p = s.spawn([shutil.which("chromium"), "--ozone-platform=wayland",
+                 "--user-data-dir=" + (profile or os.path.join(s.dir, name)), "--no-first-run", "--disable-gpu",
+                 "--password-store=basic", *extra, *args, "--app=data:text/html,hello"], name + ".log")
+    try:
+        s.until(lambda: any("chrom" in w["app"].lower() for w in s.script()), "Chromium's window", 60)
+    except RuntimeError as e:
+        raise RuntimeError("%s; chromium: %s" % (e, s.read(name + ".log")[-500:]))
     time.sleep(6)
-    return next(w for w in s.script() if "chrom" in w["app"].lower())
+    return p, next(w for w in s.script() if "chrom" in w["app"].lower())
 
 
 def t_chromium_default_size(s):
-    w = chromium(s, "c1")
+    w = chromium(s, "c1")[1]
     print("     chromium: %s" % w)
     expect(inside(w), "Chromium is behind the dock", w)
 
 
 def t_chromium_asking_for_a_tall_window(s):
-    w = chromium(s, "c2", "--window-size=1873,1190")
+    w = chromium(s, "c2", "--window-size=1873,1190")[1]
     print("     chromium: %s" % w)
     expect(inside(w), "Chromium is behind the dock", w)
 
@@ -285,14 +292,59 @@ def t_phone_profile_unchanged(root):
         s.close()
 
 
+def t_chromium_with_an_oversized_window_saved_in_its_profile(root):
+    profile = tempfile.mkdtemp(prefix="taos-fit-profile-")
+    try:
+        # first without the rule, asking for a tall window, which the profile remembers; then as a site app is
+        # started again: the same profile and no size on the command line
+        for bridge, args in ((False, ["--window-size=1873,1190"]), (True, [])):
+            s = Session(root, start_bridge=bridge)
+            try:
+                p, w = chromium(s, "saved", *args, profile=profile)
+                print("     %s the rule: %s" % ("with" if bridge else "without", w))
+                expect(inside(w) == bridge, "saved placement, rule=%s" % bridge, w)
+                p.terminate()   # a clean exit writes the profile
+                p.wait(30)
+                if not bridge:
+                    with open(os.path.join(profile, "Default", "Preferences")) as f:
+                        saved = json.load(f)
+                    print("     saved: %s" % saved.get("browser", {}).get("app_window_placement"))
+                    expect("app_window_placement" in saved.get("browser", {}), "nothing was saved", w)
+            finally:
+                s.close()
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def t_a_missing_rule_does_not_reload_the_window_list(root):
+    broken = tempfile.mkdtemp(prefix="taos-fit-broken-")
+    try:
+        shutil.copytree(root, broken, dirs_exist_ok=True, symlinks=True)
+        os.remove(os.path.join(broken, "opt/taos/kwin/share/kwin-scripts/window-fit.js"))
+        s = Session(broken)
+        try:
+            time.sleep(3)
+            n = s.read("bridge.log").count("window script loaded: taos-bridge")
+            expect(n == 1, "the window bridge was loaded %d times" % n, s.read("bridge.log")[-500:])
+            w = s.app("big", "1873x1190")
+            expect(w["h"] == 1190, "the rule ran without its file", w)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(broken, ignore_errors=True)
+
+
 ALONE = [t_no_dock_means_the_full_height, t_fractional_scale, t_two_outputs, t_windows_already_open_are_left,
-         t_phone_profile_unchanged]
+         t_phone_profile_unchanged, t_a_missing_rule_does_not_reload_the_window_list]
 
 
 def main():
     if not shutil.which("kwin_wayland"):
         print("SKIP: no kwin_wayland here")
         return 1 if os.environ.get("TAOS_TEST_REQUIRE_KWIN") == "1" else 0
+    if not shutil.which("chromium") and os.environ.get("TAOS_TEST_REQUIRE_CHROMIUM") == "1":
+        print("FAIL: no chromium here")
+        return 1
     root = tempfile.mkdtemp(prefix="taos-fit-root-")
     failed = passed = 0
     only = sys.argv[1:]
@@ -325,7 +377,8 @@ def main():
                            if shutil.which("chromium") else [])
         for t in tests:
             run(t.__name__[2:], lambda t=t: fresh(t))
-        for t in ALONE:
+        saved = [t_chromium_with_an_oversized_window_saved_in_its_profile] if shutil.which("chromium") else []
+        for t in ALONE + saved:
             run(t.__name__[2:], lambda t=t: t(root))
     finally:
         shutil.rmtree(root, ignore_errors=True)

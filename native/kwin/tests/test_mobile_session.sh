@@ -22,6 +22,9 @@ setup() {
     local s
     for s in taos-kwin-display taos-kwin-seed; do stub "$D/prefix/bin/$s" "echo \"$s \$*\" >>'$D/events.log'"; done
     for s in taos-shell-session taos-launcher taos-window; do stub "$D/bin/$s" "echo \"$s \$*\" >>'$D/events.log'"; done
+    # what the shell's components (the window bridge among them) inherit: it decides which KWin scripts are loaded
+    stub "$D/bin/taos-shell-session" "echo \"taos-shell-session \$*\" >>'$D/events.log'
+[ \"\$1\" != start ] || echo \"shell-profile \$TAOS_KWIN_PROFILE\" >>'$D/events.log'"
     stub "$D/bin/kbuildsycoca6" 'exit 0'
     stub "$D/bin/taos-appgroups" 'exit 0'
     # The guard is "running" while $D/guard-up exists. Each time it is asked for, it has just written its health file:
@@ -317,6 +320,19 @@ desktop_end_with_status_0_stays_0() {
     clean
 }
 
+# The window bridge leaves the window-fit rule out on a phone by this variable.
+shell_is_told_the_profile() {
+    local p
+    for p in mobile desktop; do
+        setup
+        run_until_shell "$p" || return 1
+        wait_for '^shell-profile ' || return 1
+        stop_and_wait
+        has "^shell-profile $p\$" || return 1
+        clean
+    done
+}
+
 # All of them, or only those named on the command line.
 [ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone guard_runs_before_the_shell \
     no_guard_means_no_session guard_lost_later_ends_the_session healthy_guard_keeps_the_session two_bad_checks_are_forgiven \
@@ -327,7 +343,7 @@ desktop_end_with_status_0_stays_0() {
     hangup_before_kwin_brings_the_previous_shell_back stop_with_a_hangup_is_a_clean_end \
     phone_end_nobody_asked_for_is_a_failure phone_keeps_kwins_own_error_code unknown_profile_is_refused \
     launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
-    desktop_is_unchanged desktop_end_with_status_0_stays_0
+    desktop_is_unchanged desktop_end_with_status_0_stays_0 shell_is_told_the_profile
 for t; do
     check "$t" "$t"
 done

@@ -93,6 +93,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Node for the window rule's stub test
+        run: command -v node || (sudo apt-get update && sudo apt-get install -y --no-install-recommends nodejs)
       - name: KWin session component (manifest, grants, hygiene, static check)
         run: |
           native/kwin/tests/check-manifest.sh
@@ -129,9 +131,13 @@ jobs:
           apt-get install -y --no-install-recommends kwin-wayland dbus-daemon dbus-bin python3-dbus python3-gi \
             chromium fonts-dejavu-core
       - name: window-fit in a real KWin
-        env:
-          TAOS_TEST_REQUIRE_KWIN: "1"
-        run: python3 native/kwin/tests/window-fit/test_window_fit_kwin.py
+        # as an ordinary user, as a session runs. Docker's seccomp profile leaves no namespaces for Chromium's
+        # sandbox, so this test run alone starts Chromium without it.
+        run: |
+          useradd -m tester
+          chmod -R a+rX .
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
+            python3 native/kwin/tests/window-fit/test_window_fit_kwin.py'
 
   rust:
     runs-on: ubuntu-24.04
