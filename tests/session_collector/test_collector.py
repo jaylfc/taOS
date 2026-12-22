@@ -20,6 +20,7 @@ async def rig(app, client, fake_tuiui):
     from tinyagentos.session_collector.run import Collector
 
     await app.state.coding_live_store.init()
+    app.state.device_tls_running = lambda: True  # no credential without the listener
     made = (await client.post(CREDS, json={"machine": "workbench"})).json()
     await client.post(f"{CREDS}/{made['collector_id']}/approve")
     uid = app.state.auth.find_user("admin")["id"]
