@@ -17,7 +17,6 @@ from tinyagentos.device_pairing_qr import limit_key
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.rate_limit import MovingWindowLimiter
 from tinyagentos.routes.coding_collectors import CollectorIn, _no_port, _pin
-from tinyagentos.routes.device_pair_requests import _admin_user_id, _requester_ip
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -39,6 +38,9 @@ def _now() -> float:
 
 @router.post(REQUESTS_PATH, status_code=201)
 async def ask(body: AskIn, request: Request):
+    # imported here: that module imports the decisions routes, which import this one
+    from tinyagentos.routes.device_pair_requests import _admin_user_id, _requester_ip
+
     if (pin := _pin(request)) is None:
         return _no_port()
     owner = _admin_user_id(request)
