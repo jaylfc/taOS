@@ -116,7 +116,8 @@ private:
     void rebuild();
     void fail(QString ssid, uint reason);
     void addAndActivate(const QString &ssid, const QString &password, bool hidden, const Ap *ap);
-    void setError(const QString &t);
+    // ssid: the network a failed join is about; the error goes when that network is connected.
+    void setError(const QString &t, const QString &ssid = QString());
     void announce(const QString &t) { emit announcement(t); }
     QString service() const { return m_service; }
 
@@ -138,5 +139,5 @@ private:
     bool m_attemptCreated = false;
     QString m_passwordSsid;
     bool m_passwordRetry = false;
-    QString m_error;
+    QString m_error, m_errorSsid;
 };

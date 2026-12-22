@@ -116,15 +116,20 @@ QString Audio::message() const {
     return {};
 }
 
-void Audio::setError(const QString &t) {
+void Audio::setError(const QString &t, const QString &btAddress) {
     m_error = t;
+    m_errorBt = btAddress;
     emit errorChanged();
     if (!t.isEmpty()) emit announcement(t);
 }
-void Audio::clearError() { if (!m_error.isEmpty()) { m_error.clear(); emit errorChanged(); } }
+void Audio::clearError() {
+    m_errorBt.clear();
+    if (!m_error.isEmpty()) { m_error.clear(); emit errorChanged(); }
+}
 
 void Audio::onState() {
     const AudioState &s = m_b->state();
+    if (!m_errorBt.isEmpty() && bluetoothReady(m_errorBt)) clearError();
     m_outputs.setRows(AudioNames::choices(s, true));
     m_inputs.setRows(AudioNames::choices(s, false));
     m_outProfiles.setRows(AudioNames::profileChoices(s, true, &m_outProfileTitle));
@@ -329,6 +334,12 @@ bool Audio::outputBluetooth() const {
     return d->bus == QLatin1String("bluetooth") || (c && c->bluetooth) || d->name.startsWith(QLatin1String("bluez_output."));
 }
 
+bool Audio::bluetoothReady(const QString &address) const {
+    const AudioState &s = m_b->state();
+    const AudioCard *c = btCard(s, address);
+    return btSink(s, address) || (c && (bestProfile(*c, true) || bestProfile(*c, false)));
+}
+
 bool Audio::bluetoothOutputActive(const QString &address) const {
     const AudioState &s = m_b->state();
     const AudioDevice *d = btSink(s, address);
@@ -347,7 +358,7 @@ void Audio::useBluetoothOutput(const QString &address) {
     const AudioProfile *p = c ? bestProfile(*c, true) : nullptr;
     if (c && !p) p = bestProfile(*c, false);
     if (!p) {
-        setError(tr("This device is not ready to play sound yet. Wait a moment after connecting, then try again."));
+        setError(tr("This device is not ready to play sound yet. Wait a moment after connecting, then try again."), address);
         return;
     }
     // The card is off (or on a profile without an output): switch it, then make its output the default.

@@ -4,6 +4,7 @@
 #include <QQuickItem>
 #include <QQuickView>
 #include <QtQml>
+#include <QAccessible>
 #include <QtTest>
 
 #include "bluezclient.h"
@@ -67,6 +68,22 @@ class TestNetMenu : public QObject {
         return f;
     }
 
+    // Shows an error in the menu and returns the note's close button.
+    QQuickItem *failedJoin() {
+        nm->denyAdd = true;
+        const QString ap = nm->addAp(QStringLiteral("Cafe"), 40, false);
+        nm->emitSignal(WIFIDEV, WL, "AccessPointAdded", {opath(ap)});
+        if (!QTest::qWaitFor([&] { for (const WifiEntry &e : nmc->networks()->rows()) if (e.ssid == "Cafe") return true; return false; })) return nullptr;
+        nmc->connectTo(QStringLiteral("Cafe"));
+        QList<QQuickItem *> out;
+        if (!QTest::qWaitFor([&] {
+                out.clear();
+                collect(view->rootObject(), [](QQuickItem *i) { return i->objectName() == "errorNoteDismiss" && i->isVisible(); }, out);
+                return out.size() == 1;
+            })) return nullptr;
+        QTest::qWait(150);
+        return out.first();
+    }
 private slots:
     void initTestCase() {
         QVERIFY2(bus.start(), "dbus-daemon");
@@ -115,6 +132,30 @@ private slots:
         nm.reset();
     }
 
+    // The error note can be dismissed with the keyboard (its button) and by clicking the note itself.
+    void error_note_has_a_keyboard_reachable_dismiss_button() {
+        QQuickItem *close = failedJoin();
+        QVERIFY(close);
+        QVERIFY(close->activeFocusOnTab());
+        QAccessibleInterface *a = QAccessible::queryAccessibleInterface(close);
+        QVERIFY(a);
+        QCOMPARE(a->role(), QAccessible::Button);
+        QCOMPARE(a->text(QAccessible::Name), QStringLiteral("Dismiss"));
+        close->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(close->hasActiveFocus());
+        QTest::keyClick(view.get(), Qt::Key_Return);
+        QTRY_VERIFY(nmc->errorText().isEmpty());
+        QTRY_VERIFY(!close->isVisible());
+        // The keyboard is still in the menu.
+        QVERIFY(view->activeFocusItem() && view->activeFocusItem()->isVisible());
+    }
+    void clicking_the_error_note_still_dismisses_it() {
+        QQuickItem *close = failedJoin();
+        QVERIFY(close);
+        const QPointF onText = close->parentItem()->mapToScene(QPointF(14, close->parentItem()->height() / 2));
+        QTest::mouseClick(view.get(), Qt::LeftButton, {}, onText.toPoint());
+        QTRY_VERIFY(nmc->errorText().isEmpty());
+    }
     void join_takes_the_password() {
         QQuickItem *f = ask();
         QVERIFY(f);
