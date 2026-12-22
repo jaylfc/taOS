@@ -7,6 +7,7 @@ const QR = `taos-pair:1:${"ab".repeat(32)}:${"s".repeat(43)}`;
 
 const request = (over: Record<string, unknown> = {}) => ({
   id: "r1",
+  ref: "f1",
   display_name: "Slate",
   platform: "embedded",
   address: "192.0.2.7",

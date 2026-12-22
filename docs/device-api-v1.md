@@ -230,8 +230,10 @@ tokens of every kind are refused.
   Closing the dialog is a Deny with `closed`. After five wrong codes `state` is
   `locked`, with no code or PIN: the person starts again on the device. Another
   waiting request is shown before a locked one.
+- `ref` (also in `active`) is what the request's notification carries as
+  `data.pair_ref`, never the id. A finished request's notification is archived.
 - Event `device_pair_request` on the owner's `/api/events/stream`, payload
-  `{"id", "state": "new"|"scanned"|"locked"|"ended"}`, to every open
+  `{"id", "ref", "state": "new"|"scanned"|"locked"|"ended"}`, to every open
   subscription of the owner. `ended` follows any answer (from the dialog, the
   Decisions app or another device) and a replacement by a newer request. On each
   event, on start, when the stream reconnects and when the page or window becomes

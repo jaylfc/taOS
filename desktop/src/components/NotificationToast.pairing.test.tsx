@@ -10,7 +10,7 @@ const add = (title: string, pairId?: string) =>
     title,
     body: "wants to connect",
     level: "warning",
-    ...(pairId ? { data: { pair_request_id: pairId } } : {}),
+    ...(pairId ? { data: { pair_ref: pairId } } : {}),
   });
 
 beforeEach(() => {

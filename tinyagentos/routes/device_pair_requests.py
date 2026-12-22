@@ -59,6 +59,7 @@ from tinyagentos.device_pairing_qr import (
     limit_key as _limit_key,
     new_pin,
     new_scan_secret,
+    pair_ref,
     publish,
     relayed,
 )
@@ -333,7 +334,7 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     source="pair_requests",
                     user_id=admin_id,
                     data={"platform": body.platform,
-                          "pair_request_id": pair_request_id},
+                          **({"pair_ref": pair_ref(pair_request_id)} if scans else {})},
                 )
             except Exception:
                 logger.warning(

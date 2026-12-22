@@ -405,6 +405,15 @@ class DevicePairRequestsStore(BaseStore):
                 return record
         return None
 
+    async def waiting_ids(self, user_id: str) -> list[str]:
+        """*user_id*'s requests that can still be answered."""
+        cur = await self._db.execute(
+            "SELECT id FROM device_pair_requests WHERE status = 'pending' "
+            "AND expires_at_ts > ? AND dialog_user = ? "
+            "AND (scanned_ts IS NOT NULL OR scan_failures < ?)",
+            (_iso(_now()), user_id, SCAN_MAX_FAILURES))
+        return [row["id"] for row in await cur.fetchall()]
+
     async def poll_secret_hash(self, pair_request_id: str) -> str:
         """The hash the creating device sent, or ``""``. Kept out of ``get``."""
         cur = await self._db.execute(
