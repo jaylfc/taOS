@@ -22,7 +22,8 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
-from tinyagentos.config import AppConfig, save_config_locked, validate_config
+from tinyagentos.config import save_config_locked, validate_config
+from tinyagentos.config_from_mapping import app_config_from_mapping
 from tinyagentos.data_snapshot import snapshot_data_dir
 from tinyagentos.hardware import _detect_device_class
 from tinyagentos.launchd_migration import apply_launchd_migration
@@ -238,22 +239,17 @@ async def save_config_endpoint(request: Request, body: ConfigUpdate, validate_on
         return JSONResponse({"error": f"Invalid YAML: {e}"}, status_code=400)
     if not isinstance(data, dict):
         return JSONResponse({"error": "Config must be a YAML mapping"}, status_code=400)
-    new_config = AppConfig(
-        server=data.get("server", {}),
-        backends=data.get("backends", []),
-        qmd=data.get("qmd", {}),
-        agents=data.get("agents", []),
-        metrics=data.get("metrics", {}),
-        webhooks=data.get("webhooks", []),
-        archived_agents=data.get("archived_agents", []),
-        archive=data.get("archive", {}),
-        memory_url=data.get("memory_url", "http://localhost:7900"),
-        taosmd_dir=str(data.get("taosmd_dir", "") or ""),
-        taosmd_restart_cmd=str(data.get("taosmd_restart_cmd", "") or ""),
-        github_app_id=str(data.get("github_app_id", "") or ""),
-        lora_ingest_proxy_url=str(data.get("lora_ingest_proxy_url", "") or ""),
-        config_path=request.app.state.config_path,
-    )
+    # Same builder as load_config, including migrations and defaults. The
+    # legacy port pin is not written here; validate_only must not touch disk,
+    # and a real save persists the built config below.
+    try:
+        new_config, _pin_applied = app_config_from_mapping(
+            data,
+            config_path=request.app.state.config_path,
+            wallhaven_api_key=os.environ.get("WALLHAVEN_API_KEY") or None,
+        )
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
     errors = validate_config(new_config)
     if errors:
         return JSONResponse({"error": "Validation failed", "details": errors}, status_code=400)
@@ -399,21 +395,10 @@ async def restore_backup(request: Request, file: UploadFile):
         try:
             with open(config_path) as fh:
                 data = yaml.safe_load(fh) or {}
-            new_config = AppConfig(
-                server=data.get("server", {}),
-                backends=data.get("backends", []),
-                qmd=data.get("qmd", {}),
-                agents=data.get("agents", []),
-                metrics=data.get("metrics", {}),
-                webhooks=data.get("webhooks", []),
-                archived_agents=data.get("archived_agents", []),
-                archive=data.get("archive", {}),
-                memory_url=data.get("memory_url", "http://localhost:7900"),
-                taosmd_dir=str(data.get("taosmd_dir", "") or ""),
-                taosmd_restart_cmd=str(data.get("taosmd_restart_cmd", "") or ""),
-                github_app_id=str(data.get("github_app_id", "") or ""),
-                lora_ingest_proxy_url=str(data.get("lora_ingest_proxy_url", "") or ""),
+            new_config, _pin_applied = app_config_from_mapping(
+                data,
                 config_path=config_path,
+                wallhaven_api_key=os.environ.get("WALLHAVEN_API_KEY") or None,
             )
             request.app.state.config = new_config
             if hasattr(request.app.state, "taosmd_url"):
@@ -1368,8 +1353,11 @@ async def _systemctl(*args: str) -> tuple[int | None, str]:
     return proc.returncode, err.decode(errors="replace").strip()
 
 
-async def _refresh_graceful_stop_artifacts(project_dir: Path) -> StopRefresh:
+async def _refresh_graceful_stop_artifacts(
+    project_dir: Path, skip: frozenset[str] = frozenset()
+) -> StopRefresh:
     """Refresh the installed stop script and drop-in; idempotent.
+    ``skip`` ("script", "dropin") names artifacts known to be unwritable.
 
     A failure (a read-only /etc, a missing script, systemctl refusing) is
     returned in ``problems`` so the update result can tell the person; it is
@@ -1398,7 +1386,7 @@ async def _refresh_graceful_stop_artifacts(project_dir: Path) -> StopRefresh:
         except OSError as exc:
             result.problems.append(f"cannot read the installed stop script {script_dest}: {exc}")
             current = shipped  # unknown: leave it alone
-        if current != shipped:
+        if current != shipped and "script" not in skip:
             try:
                 script_dest.parent.mkdir(parents=True, exist_ok=True)
                 if current is not None:
@@ -1426,7 +1414,7 @@ async def _refresh_graceful_stop_artifacts(project_dir: Path) -> StopRefresh:
         except OSError as exc:
             result.problems.append(f"cannot read {dropin_path}: {exc}")
             existing = dropin
-        if existing != dropin:
+        if existing != dropin and "dropin" not in skip:
             try:
                 dropin_path.parent.mkdir(parents=True, exist_ok=True)
                 dropin_path.write_text(dropin)
@@ -1449,11 +1437,13 @@ async def _refresh_graceful_stop_artifacts(project_dir: Path) -> StopRefresh:
     return result
 
 
-async def _refresh_stop_artifacts_for_update(project_dir: Path) -> StopRefresh:
+async def _refresh_stop_artifacts_for_update(
+    project_dir: Path, skip: frozenset[str] = frozenset()
+) -> StopRefresh:
     """The update routes' entry: a bug in the refresh must be REPORTED in the
     update result and must not stop the restart that follows a merge."""
     try:
-        return await _refresh_graceful_stop_artifacts(project_dir)
+        return await _refresh_graceful_stop_artifacts(project_dir, skip)
     except Exception as exc:  # noqa: BLE001 - reported, not hidden: see the result's problems
         logger.exception("graceful-stop refresh crashed")
         return StopRefresh(problems=[f"the refresh itself failed: {type(exc).__name__}: {exc}"])

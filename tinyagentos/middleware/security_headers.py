@@ -59,6 +59,11 @@ def _strip_port(host: str) -> str:
     return host.rsplit(":", 1)[0] if ":" in host else host
 
 
+def _is_html_response(headers: MutableHeaders) -> bool:
+    content_type = headers.get("content-type", "")
+    return content_type.split(";", 1)[0].strip().lower() == "text/html"
+
+
 def _proxy_frame_origin(request_headers: Headers, state) -> str:
     """The browser-proxy origin (same host, proxy port) to allow in frame-src,
     or "" when single-port (proxy served from the main origin, already 'self')."""
@@ -133,7 +138,16 @@ class SecurityHeadersMiddleware:
                 headers.setdefault("Content-Security-Policy", csp)
                 headers.setdefault("X-Frame-Options", "SAMEORIGIN")
                 headers.setdefault("X-Content-Type-Options", "nosniff")
-                headers.setdefault("Referrer-Policy", "no-referrer")
+                # HTML pages carry same-origin <form> submissions, and a
+                # browser sends "Origin: null" on a form POST when the
+                # document's referrer policy is no-referrer (Fetch spec). That
+                # is indistinguishable from a sandboxed cross-site form in
+                # is_cross_site_post(), which broke first-run setup and login
+                # on a fresh install. same-origin keeps the real Origin for our
+                # own forms while still withholding the Referer from every
+                # other origin; JSON/API responses stay no-referrer.
+                referrer_policy = "same-origin" if _is_html_response(headers) else "no-referrer"
+                headers.setdefault("Referrer-Policy", referrer_policy)
                 headers.setdefault(
                     "Permissions-Policy",
                     "geolocation=(), camera=(), microphone=(), payment=(), usb=(), "

@@ -30,13 +30,13 @@ def _manager_with_probe(
     total_mb: int,
     ttl_seconds: float = DEFAULT_RESERVATION_TTL_SECONDS,
 ) -> VramReservationManager:
-    """Return a manager whose _probe_vram returns fixed values."""
+    """Return a manager whose injected probe returns fixed values."""
     mgr = VramReservationManager(ttl_seconds=ttl_seconds)
 
     def _fake_probe() -> tuple[int, int]:
         return free_mb, total_mb
 
-    mgr._probe_vram = staticmethod(_fake_probe)  # type: ignore[method-assign]
+    mgr._probe_override = _fake_probe
     return mgr
 
 
@@ -256,7 +256,7 @@ def _manager_without_probe(
 ) -> VramReservationManager:
     """Return a manager whose probe reports no VRAM visibility (None)."""
     mgr = VramReservationManager(ttl_seconds=ttl_seconds)
-    mgr._probe_vram = staticmethod(lambda: None)  # type: ignore[method-assign]
+    mgr._probe_override = lambda: None
     return mgr
 
 
@@ -387,7 +387,7 @@ class TestTtlSweep:
     @pytest.mark.asyncio
     async def test_ttl_zero_disables_expiry(self):
         mgr = VramReservationManager(ttl_seconds=0)
-        mgr._probe_vram = staticmethod(lambda: (8192, 8192))  # type: ignore[method-assign]
+        mgr._probe_override = lambda: (8192, 8192)
         res = await mgr.reserve(1000, caller="permanent")
         assert res is not None
         res.created_at = time.time() - 10_000.0

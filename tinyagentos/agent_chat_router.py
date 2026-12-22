@@ -6,6 +6,7 @@ import os
 from typing import Any
 
 from tinyagentos.agent_loop import AgentLoop, LoopAction
+from tinyagentos.recipient_window import recipient_window
 from tinyagentos.task_utils import _create_supervised_task
 
 logger = logging.getLogger(__name__)
@@ -77,9 +78,12 @@ class AgentChatRouter:
         while pending:
             cur_text, cur_trace = pending.pop(0)
             # Stamp delivered for this trace_id right before driving the turn
+            turns = getattr(getattr(self._state, "bridge_sessions", None), "turns", None)
             if chat_messages:
                 try:
                     msg = await chat_messages.get_message(cur_trace)
+                    if msg and turns is not None:
+                        turns.begin(agent_name, cur_trace, msg.get("channel_id"))
                     if msg:
                         receipt_row = await chat_messages.mark_delivered(cur_trace, agent_name)
                         if receipt_row and chat_hub:
@@ -113,6 +117,8 @@ class AgentChatRouter:
                 # MUST run even when drive_turn raises or the task is
                 # cancelled — skipping it would wedge the loop in WORKING
                 # forever and silence the agent.
+                if turns is not None:
+                    turns.end(agent_name, cur_trace)
                 queued = await loop.reach_safe_point()
             for m in queued:
                 followup = await loop.handle_message(m.content, msg_id=m.id)
@@ -417,7 +423,7 @@ class AgentChatRouter:
             # A registry guest has no memory store of its own to recall from.
             return []
         try:
-            window, reserve = self._recipient_window(agent)
+            window, reserve = recipient_window(self._state, agent)
             # What the prompt already uses: the agent's own system prompt and tool
             # definitions (the same allowance the history budget makes, #1740), the
             # manual, and the history that will be sent.
@@ -443,25 +449,6 @@ class AgentChatRouter:
             return [{"role": "system", "content": result.context}]
         note = result.agent_note()
         return [{"role": "system", "content": note}] if note else []
-
-    def _recipient_window(self, agent: dict) -> tuple[int | None, int]:
-        """(context window, reasoning reserve) from the recipient's model manifest; (None, 0) when unknown."""
-        from tinyagentos.cluster.model_resolver import _find_model_manifest
-
-        model_id = (agent or {}).get("model") or ""
-        registry = getattr(self._state, "registry", None)
-        if not model_id or registry is None:
-            return None, 0
-        try:
-            manifest = _find_model_manifest(registry, model_id)
-        except Exception:  # noqa: BLE001 - advisory lookup; an unknown window is reported by recall()
-            logger.debug("model manifest lookup failed for %s", model_id, exc_info=True)
-            return None, 0
-        if manifest is None:
-            return None, 0
-        window = int(getattr(manifest, "context_window", 0) or 0) or None
-        reserve = int(getattr(manifest, "reasoning_reserve", 0) or 0)
-        return window, reserve
 
     async def _trace_recall(
         self, agent_name: str, message: dict, channel: dict, thread_id: str | None, result,

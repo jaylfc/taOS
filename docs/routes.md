@@ -37,7 +37,7 @@ Agents authenticate with their registry JWT (`Authorization: Bearer`) and reach 
 
 ### project_tasks (the kanban board)
 
-Granting `project_tasks` also makes the agent a project member.
+Granting `project_tasks` also makes the agent a project member. `project_tasks_read`: read only, no membership.
 
 ### project_tasks_create
 
@@ -45,7 +45,7 @@ Granting `project_tasks` also makes the agent a project member.
 
 ### project_tasks_update
 
-`PATCH /api/projects/{pid}/tasks/{tid}` — whitelisted fields (title, body, labels, priority), own-or-lead cards only. SEPARATE from `project_tasks`; plain project_tasks token gets 403. The whitelist keys on which fields the body SENDS, so `{"assignee_id": null}` is a 403 like any other assignee edit.
+`PATCH /api/projects/{pid}/tasks/{tid}` — whitelisted fields (title, body, labels, priority), own-or-lead cards only. SEPARATE from `project_tasks`. The whitelist keys on which fields the body SENDS, so `{"assignee_id": null}` is a 403.
 
 ### canvas_read & canvas_write
 
@@ -63,7 +63,7 @@ Files routes key on the project SLUG. `GET .../files/{path}`, `POST .../files/up
 
 ### a2a bus surface
 
-`GET /api/a2a/bus/channels`, `GET /api/a2a/bus/messages`, `GET|POST /api/a2a/bus/stream`. `a2a_receive` cannot post; `a2a_send` isn't thereby a reader.
+`GET /api/a2a/bus/channels`, `GET /api/a2a/bus/messages`, `GET /api/a2a/bus/stream`. `a2a_receive` cannot post; `a2a_send` isn't thereby a reader.
 
 ### CONSENT KEY surface
 
@@ -257,9 +257,13 @@ See docs/project-invite-api.md (link + PIN redeem, auth-exempt endpoints).
 
 `POST .../{name}/deploy`, `POST .../{name}/remote`, `POST /api/cluster/move`, `/route`, `/promote-archived`: `403 {"detail": "forbidden"}` unless admin session or the local token. Workers (heartbeat, pairing, leases, capabilities) keep their HMAC / possession gates.
 
+### GET /api/cluster/workers/{name}/instances
+
+Read-only `incus list <remote>: --all-projects` on an enrolled worker (admin or local token): `{name, status, type, project, created_at, agent, managed}`, `managed` = a taOS container record. `404` no worker, `409` no incus remote, `502` incus failed or unparseable.
+
 ## Common behaviour
 
-- `404` when the node is absent from the PAIRING store; `503` when the pairing store is unavailable
+- `404`/`503` pairing-store lines apply to the mutation routes; the instances route 404s from the cluster manager, never reads the pairing store
 - Revoke and block mark the in-memory worker **offline immediately** so the scheduler stops routing to it
 - Blocked devices keep consuming a per-user slot (`list_for_user` returns `revoked=0 OR blocked=1`) until unblocked
 
@@ -364,7 +368,7 @@ Under `/api/agents/{agent_name}/desktop/`:
 
 ## Compile order
 
-Run `python3 scripts/build-routes-doc.py` to compile these into `docs/routes.md`. Source files, in order: `01-project-tasks.md`, `02-agent-api.md`, `03-device-bearer.md`, `04-project-invite.md`, `05-os-events.md`, `06-lora-studio.md`, `07-decisions-return.md`, `08-config-save-restore.md`, `09-agent-memory.md`, `10-cluster-admin.md`, `11-select-decision.md`, `12-share-routes.md`, `13-admin-gates.md`, `14-agent-desktop.md`, `15-decision-note.md`, `16-agent-notifications.md`, `16-device-v1.md`. Device API v1 is now its own file, `docs/device-api-v1.md`.
+Run `python3 scripts/build-routes-doc.py` to compile `docs/routes.d/[0-9]*.md`, in file-name order, into `docs/routes.md`. Device API v1 is its own file, `docs/device-api-v1.md`.
 
 ---
 

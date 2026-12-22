@@ -33,6 +33,12 @@
   /* Accent — cool neutral grey, no purple/indigo */
   --color-accent: #8b92a3;
   --color-accent-glow: rgba(139, 146, 163, 0.3);
+  /* Text/icon colour ON an accent fill. White on #8b92a3 is only 3.1:1; the
+     graphite bg colour is 5.4:1 (WCAG AA needs 4.5:1). The light scheme's
+     darker accent takes white (4.8:1). */
+  --color-on-accent: #1d1d1f;
+  /* Warning text on the shell surface: 10:1 on dark, 7:1 on light. */
+  --color-warning-text: #fbbf24;
   /* Slate accent fills — tinted surfaces + hairlines for accented UI
      (Messages thread bubbles, the read-only Coordination Bus rail).
      Restrained slate, never purple. The unread badge is a slate-blue. */
@@ -181,6 +187,8 @@
    read correctly on the light graphite background. */
 :root[data-scheme="light"] {
   --color-accent: #6b7280;
+  --color-on-accent: #ffffff;
+  --color-warning-text: #92400e;
   --color-accent-soft: rgba(107, 114, 128, 0.13);
   --color-accent-line: rgba(107, 114, 128, 0.34);
   --color-accent-strong: #4b5160;

@@ -14,6 +14,7 @@ import { useIsPwa } from "@/hooks/use-is-pwa";
 import { useLayoutStore } from "@/stores/layout-store";
 import { useThemeStore, restoreActiveTheme, installWebkitRepaintGuards } from "@/stores/theme-store";
 import { useOnAuthReady } from "@/hooks/use-on-auth-ready";
+import { useAuthReadyStore } from "@/stores/auth-ready-store";
 import { usePushClickHandler } from "@/hooks/use-push-click";
 import { useProcessStore } from "@/stores/process-store";
 import { useDockStore } from "@/stores/dock-store";
@@ -274,12 +275,11 @@ export function App() {
   // box (#58). An explicit user choice is always honored and never overridden.
   usePerfAutoDetect();
 
-  // Sync the persistent backend notification feed into the bell (desktop and
-  // mobile both render NotificationCentre under this component).
-  useServerNotifications();
-  // Open a persistent SSE connection for real-time OS updates. This is the
-  // primary push channel; useServerNotifications falls back to polling.
-  useEventStream();
+  // Sync the notification feed + SSE push connection, gated on auth readiness
+  // (#1601/#1603) so a logged-out shell never 401s against /api/notifications.
+  const authReady = useAuthReadyStore((s) => s.ready);
+  useServerNotifications(authReady);
+  useEventStream(authReady);
 
   // WebKit blanks backdrop-filter surfaces when the tab is hidden then shown
   // again (switching back into taOS); re-composite them on return. Not
