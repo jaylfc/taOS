@@ -112,13 +112,16 @@ def test_alpine_uses_its_own_onnxruntime(tmp_path: Path) -> None:
     functions = _function("_install_controller_deps")
     if "_controller_constraints() {" in TEXT:
         functions = _function("_controller_constraints") + functions
-    script.write_text("set -euo pipefail\n_taos_extras=\n" + functions + "_install_controller_deps\n")
+    run = "set -euo pipefail\n_taos_extras=\n" + functions + "_install_controller_deps\n"
+    # an apk on an Alpine developer machine must not count for the other systems
+    script.write_text('command() { [ "$*" = "-v apk" ] && return 1; builtin command "$@"; }\n' + run)
 
     other = _bash(script, cwd=tmp_path)
     assert other.returncode == 0, other.stderr
     assert "onnxruntime==1.26.0" in (tmp_path / "used").read_text()
 
     _stub(tmp_path / "bin", "apk", ":")
+    script.write_text(run)
     alpine = _bash(script, cwd=tmp_path, path=tmp_path / "bin")
     assert alpine.returncode == 0, alpine.stderr
     assert (tmp_path / "used").read_text() == "numpy==2.4.6\nzipp==3.23.0\n"

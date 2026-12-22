@@ -17,11 +17,11 @@ def _extract(text, name):
         i += 1
 
 
-def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, rc_service_rc=0, incus_pools=None, had_run=False):
+def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, rc_service_rc=0, incus_pools=None, had_run=False, incus_body=None):
     b = tmp_path / "bin"
     b.mkdir()
     log = tmp_path / "calls.log"
-    for tool in ["tee", "grep", "sed", "head", "awk", "cat", "mktemp", "mv", "rm", "tr", "chmod", "bash", "sh", "env", "mkdir", "rmdir", "test"]:
+    for tool in ["tee", "grep", "sed", "head", "tail", "awk", "cat", "mktemp", "mv", "rm", "tr", "chmod", "bash", "sh", "env", "mkdir", "rmdir", "test"]:
         p = shutil.which(tool)
         if p:
             os.symlink(p, b / tool)
@@ -55,6 +55,8 @@ def _run(tmp_path, pm, init, resolvable=True, unit=True, systemctl_enable_rc=0, 
     elif init == "openrc":
         stub("rc-update", "")
         stub("rc-service", f"exit {rc_service_rc}")
+    if incus_body is not None:  # installed earlier, with its own answers
+        stub("incus", incus_body)
     text = SCRIPT.read_text()
     fns = _extract(text, "ensure_container_runtime")
     if "_incus_root_ids()" in text:
@@ -191,6 +193,42 @@ def test_a_rerun_does_not_start_an_incus_that_somebody_stopped(tmp_path):
     assert "admin init" not in log, log
     assert "left as it is" in r.stderr, r.stderr
     assert r.stdout.strip().endswith("RC=0")
+
+
+def test_an_incus_that_stops_after_the_first_answer_is_left_alone(tmp_path):
+    """A failed storage query is not an empty list: a configured Incus that
+    stops during the run must not be initialised or restarted."""
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    asked = tmp_path / "asked"
+    body = f'case "$1 $2" in "storage list") [ -e {asked} ] && exit 1; : > {asked}; echo "mypool,dir,,,CREATED" ;; esac'
+    r, log = _run(tmp_path, "dnf", "systemd", incus_body=body)
+    assert "admin init" not in log, log
+    assert "systemctl restart" not in log, log
+    assert not (etc / "subuid").exists()
+    assert r.stdout.strip().endswith("RC=0")
+
+
+def test_an_incus_that_does_not_answer_after_its_start_is_left_alone(tmp_path):
+    body = 'case "$1 $2" in "storage list") exit 1 ;; esac'
+    r, log = _run(tmp_path, "dnf", "systemd", incus_body=body)
+    assert "systemctl enable --now incus.service" in log, log
+    assert "admin init" not in log, log
+    assert "left as it is" in r.stderr, r.stderr
+    assert r.stdout.strip().endswith("RC=0")
+
+
+@pytest.mark.parametrize("end", ["", "\n"])
+def test_the_id_range_starts_on_its_own_line(tmp_path, end):
+    """Without a final newline the new range used to be joined to the last
+    line, which breaks that user's range and gives root none."""
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    for name in ("subuid", "subgid"):
+        (etc / name).write_text("user:524288:65536" + end)
+    _run(tmp_path, "dnf", "systemd")
+    for name in ("subuid", "subgid"):
+        assert (etc / name).read_text() == "user:524288:65536\nroot:1000000:1000000000\n"
 
 
 @pytest.mark.parametrize("has_range", [False, True])

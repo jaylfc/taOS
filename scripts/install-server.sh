@@ -1119,13 +1119,16 @@ COW_EFFECTIVE_MODE="n/a"
 # Incus reads it when it starts. An existing range is kept, and the new one
 # begins after every range that somebody else holds. Sets _incus_ids_added.
 _incus_root_ids() {
-    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f _start
+    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f _start _nl
     _incus_ids_added=0
     _start=$(cat "$_dir/subuid" "$_dir/subgid" 2>/dev/null \
         | awk -F: 'BEGIN {m = 1000000} $2 + $3 > m {m = $2 + $3} END {printf "%.0f", m}') || true
     for _f in "$_dir/subuid" "$_dir/subgid"; do
         grep -qs '^root:' "$_f" && continue
-        if echo "root:${_start:-1000000}:1000000000" | sudo tee -a "$_f" >/dev/null; then
+        # A last line without a newline would be joined to the new one.
+        _nl=""
+        if [[ -n "$(tail -c1 "$_f" 2>/dev/null)" ]]; then _nl=$'\n'; fi
+        if echo "${_nl}root:${_start:-1000000}:1000000000" | sudo tee -a "$_f" >/dev/null; then
             _incus_ids_added=1
         else
             warn "could not give root an ID range in $_f - agent containers may not start"
@@ -1190,7 +1193,10 @@ ensure_container_runtime() {
         # the package. Finish that, but only while no storage pool exists, so
         # an Incus somebody configured stays as it is, also when it is stopped
         # (it has a database once it has run).
-        if ! sudo incus storage list -f csv >/dev/null 2>&1; then
+        # Only an answered query says whether there is a pool: a failed one
+        # is not an empty list.
+        local _pools
+        if ! _pools=$(sudo incus storage list -f csv 2>/dev/null); then
             if sudo test -d "${TAOS_INCUS_DIR:-/var/lib/incus}/database"; then
                 warn "incus was set up earlier but does not answer - left as it is. Agents need it running."
                 COW_EFFECTIVE_MODE="existing"
@@ -1199,8 +1205,13 @@ ensure_container_runtime() {
             log "container runtime: incus was never started - starting it"
             _incus_root_ids
             _start_incusd || return 0
+            if ! _pools=$(sudo incus storage list -f csv 2>/dev/null); then
+                warn "incus was started but does not answer - left as it is. Once it answers, run the installer again to finish its setup."
+                COW_EFFECTIVE_MODE="existing"
+                return 0
+            fi
         fi
-        if [[ -z "$(sudo incus storage list -f csv 2>/dev/null)" ]]; then
+        if [[ -z "$_pools" ]]; then
             log "container runtime: incus has no storage yet - initialising it"
             _incus_root_ids
             # Without storage there is no container a restart could stop.
