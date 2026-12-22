@@ -38,18 +38,21 @@ Item {
             Layout.fillHeight: true
             color: Look.ground
 
-            MessageList {
-                id: messageList
-                anchors.fill: parent
-                engine: root.engine
-            }
+        MessageList {
+            id: messageList
+            anchors.fill: parent
+            engine: root.engine
+            onMessagePicked: engine.selectMessage(uid)
+        }
 
-            Rectangle {
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: 1
-                color: Look.hairline
+        Connections {
+            target: root.engine
+            onSelectedMessageChanged: {
+                if (root.engine.selectedUid.isEmpty()) {
+                    messageList.list.currentIndex = -1
+                } else {
+                    messageList.list.currentIndex = root.engine.messages().indexOfUid(root.engine.selectedUid)
+                }
             }
         }
 

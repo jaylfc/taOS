@@ -147,17 +147,18 @@ Rectangle {
                 }
             }
 
-            TaosText {
-                visible: root.engine && root.engine.composeError !== ""
-                text: root.engine ? root.engine.composeError : ""
-                color: Look.danger
-                font.pixelSize: Look.small
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
-                Accessible.ignored: false
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
-            }
+TaosText {
+    visible: root.engine && root.engine.composeError !== ""
+    text: root.engine ? root.engine.composeError : ""
+    color: Look.danger
+    font.pixelSize: Look.small
+    wrapMode: Text.Wrap
+    Layout.fillWidth: true
+    Accessible.ignored: false
+    Accessible.role: Accessible.StaticText
+    Accessible.name: text
+    Accessible.live: true
+}
 
             RowLayout {
                 Layout.fillWidth: true

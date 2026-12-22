@@ -135,6 +135,12 @@ Q_SIGNALS:
     void mailSent();
     void messageOpened(const QString &uid);
 
+public:
+    static QString normalizeFilter(const QString &f);
+    static QString snippetFrom(const QString &body);
+    static QString displayDate(const QString &raw);
+    static bool looksLikeEmailAddress(const QString &value);
+
 private:
     Taos::Client *client() const;
     void start();
@@ -144,14 +150,11 @@ private:
     void fetchMessages();
     void fetchMessage(const QString &uid);
     void openStream();
+protected:
     void onOsEvent(const QJsonObject &obj);
     void applyMessageFilter();
     void clearMessage();
     void setError(const QString &e);
-    static QString normalizeFilter(const QString &f);
-    static QString snippetFrom(const QString &body);
-    static QString displayDate(const QString &raw);
-    static bool looksLikeEmailAddress(const QString &value);
 
     QPointer<Taos::Client> m_client;
     bool m_running = false;

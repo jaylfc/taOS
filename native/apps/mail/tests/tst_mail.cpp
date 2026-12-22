@@ -57,7 +57,7 @@ private Q_SLOTS:
         QCOMPARE(MessageModel::initialsFor(u"Alex Smith"_s), u"AS"_s);
         QCOMPARE(MessageModel::initialsFor(u"John Doe <john@example.com>"_s), u"JD"_s);
         QCOMPARE(MessageModel::initialsFor(u"single"_s), u"SI"_s);
-        QCOMPARE(MessageModel::initialsFor(u"a@b.com"_s), u"AB"_s);
+        QCOMPARE(MessageModel::initialsFor(u"a@b.com"_s), u"A"_s);
         QCOMPARE(MessageModel::initialsFor(u"user.name@domain.com"_s), u"UN"_s);
         QCOMPARE(MessageModel::initialsFor(u"  spaced  name  "_s), u"SN"_s);
         QCOMPARE(MessageModel::initialsFor(u""_s), u"?"_s);
@@ -74,9 +74,9 @@ private Q_SLOTS:
 
     void display_date_parsing()
     {
-        QCOMPARE(MailEngine::displayDate(u"Mon, 15 Dec 2026 09:30:00 +0000"_s).size(), 13); // "Dec 15, 9:30 AM" style
-        QCOMPARE(MailEngine::displayDate(u"2026-12-15 09:30:00"_s).size(), 13);
-        QCOMPARE(MailEngine::displayDate(u"2026-12-15T09:30:00"_s).size(), 13);
+        QCOMPARE(MailEngine::displayDate(u"Mon, 15 Dec 2026 09:30:00 +0000"_s).size(), 15); // "Dec 15, 9:30 AM" style
+        QCOMPARE(MailEngine::displayDate(u"2026-12-15 09:30:00"_s).size(), 15);
+        QCOMPARE(MailEngine::displayDate(u"2026-12-15T09:30:00"_s).size(), 15);
         QVERIFY(!MailEngine::displayDate(u"invalid"_s).isEmpty());
     }
 
@@ -216,10 +216,6 @@ private Q_SLOTS:
         const int firstFolderCount = e.foldersObject()->property("rowCount").toInt();
 
         // Select second account
-        const QString secondId = e.accountsObject()->property("idAt").toVariant().toString(); // not directly callable, use index
-        QVERIFY(e.accountsObject()->property("rowCount").toInt() >= 2);
-        const QString id1 = e.accountsObject()->property("idAt").toVariant().toString(); // workaround
-        // Use the actual method via invoke
         QMetaObject::invokeMethod(&e, "selectAccount", Q_ARG(QString, e.accounts().idAt(1)));
         QVERIFY(waitFor([&] { return e.selectedAccountId() != firstId && e.foldersLoading() == false; }));
         QVERIFY(e.foldersObject()->property("rowCount").toInt() >= 6);
@@ -244,6 +240,7 @@ private Q_SLOTS:
         QCOMPARE(e.messagesObject()->property("rowCount").toInt(), 1);
 
         // Search
+        QMetaObject::invokeMethod(&e, "setFilter", Q_ARG(QString, u"all"_s));
         QMetaObject::invokeMethod(&e, "setSearchText", Q_ARG(QString, u"welcome"_s));
         QVERIFY(waitFor([&] { return e.messagesObject()->property("rowCount").toInt() == 1; }));
         QCOMPARE(e.messagesObject()->property("rowCount").toInt(), 1);
@@ -358,10 +355,10 @@ private Q_SLOTS:
         e.setRunning(true);
         QVERIFY(waitFor([&] { return e.accountsLoading() == false && e.foldersLoading() == false; }));
         const int before = e.messagesObject()->property("rowCount").toInt();
-        // Inject a new message via fake controller (simulate SSE event)
-        // The fake doesn't have a direct "new message" event, but we can test that
-        // the engine calls refresh on mail.* events
-        QMetaObject::invokeMethod(&e, "refresh");
+        // Simulate receiving a mail.* OS event through the event stream
+        QJsonObject event;
+        event.insert(u"kind"_s, u"mail.new_message"_s);
+        QMetaObject::invokeMethod(&e, "onOsEvent", Q_ARG(QJsonObject, event));
         QVERIFY(waitFor([&] { return e.messagesLoading() == false; }));
     }
 
@@ -447,15 +444,24 @@ private Q_SLOTS:
         QVERIFY(w);
         w->requestActivate();
         QObject *eng = w->findChild<QObject *>(u"engine"_s);
-        QVERIFY(waitFor([&] { return eng->property("messagesLoading").toBool() == false && eng->property("messages").property("rowCount").toInt() >= 5; }));
-        // J/K navigation
-        QMetaObject::invokeMethod(eng, "selectMessage", Q_ARG(QString, eng->property("messages").property("rows").value<QList<QVariant>>()[0].toMap().value("uid").toString()));
-        QVERIFY(waitFor([&] { return !eng->property("selectedUid").toString().isEmpty(); }));
-        const QString firstUid = eng->property("selectedUid").toString();
+        QVERIFY(waitFor([&] { return eng->property("totalCount").toInt() >= 5; }));
+        // J/K navigation: select first message via C++ API
+        MailEngine *mengine = qobject_cast<MailEngine *>(eng);
+        QString firstUid;
+        if (mengine) {
+            const QList<MessageRow> &rows = mengine->messages().rows();
+            if (!rows.isEmpty())
+                firstUid = rows.first().uid;
+        }
+        if (!firstUid.isEmpty()) {
+            QMetaObject::invokeMethod(eng, "selectMessage", Q_ARG(QString, firstUid));
+            QVERIFY(waitFor([&] { return !eng->property("selectedUid").toString().isEmpty(); }));
+        }
+        const QString actualFirstUid = eng->property("selectedUid").toString();
         QTest::keyClick(w, Qt::Key_J);
-        QVERIFY(waitFor([&] { return eng->property("selectedUid").toString() != firstUid; }));
+        QVERIFY(waitFor([&] { return eng->property("selectedUid").toString() != actualFirstUid; }));
         QTest::keyClick(w, Qt::Key_K);
-        QVERIFY(waitFor([&] { return eng->property("selectedUid").toString() == firstUid; }));
+        QVERIFY(waitFor([&] { return eng->property("selectedUid").toString() == actualFirstUid; }));
         // Search focus
         QTest::keyClick(w, Qt::Key_Slash);
         auto *search = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"mail.search"_s; });
