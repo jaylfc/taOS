@@ -19,9 +19,11 @@ from fastapi.responses import StreamingResponse
 import tinyagentos
 from tinyagentos.agent_avatars import avatar_hash
 from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.coding_live.stream import with_session_events
+from tinyagentos.device_agents import device_agents
 from tinyagentos.device_auth import device_scope
 from tinyagentos.device_scopes import AGENTS_READ, effective_scopes
-from tinyagentos.routes.auth import _demo_enabled, assemble_lock_agents
+from tinyagentos.routes.auth import _demo_enabled
 
 router = APIRouter()
 
@@ -184,7 +186,7 @@ async def _transform_agent(agent: dict, agent_messages) -> dict:
             "hash": ahash,
         },
         "attention": bool(agent.get("attention")),
-        "last_recap": await _last_recap(agent.get("name", ""), agent_messages),
+        "last_recap": "" if agent.get("outside") else await _last_recap(agent.get("name", ""), agent_messages),
         "decision": _decision_for_agent(agent),
     }
 
@@ -216,11 +218,10 @@ async def _events_stream(request: Request, device: dict):
     except ValueError:
         last_event_id = 0
 
-    base_agents = await assemble_lock_agents(request, owner_id=owner_id)
+    base_agents = await device_agents(request, owner_id)
     transformed = [
         await _transform_agent(a, agent_messages)
         for a in base_agents
-        if not a.get("system")
     ]
     snapshot_data = {
         "agents": transformed,
@@ -299,11 +300,10 @@ async def _events_stream(request: Request, device: dict):
         if now - last_poll >= _POLL_INTERVAL_S:
             last_poll = now
 
-            base_agents = await assemble_lock_agents(request, owner_id=owner_id)
+            base_agents = await device_agents(request, owner_id)
             transformed = [
                 await _transform_agent(a, agent_messages)
                 for a in base_agents
-                if not a.get("system")
             ]
 
             current_by_name = {a["name"]: a for a in transformed}
@@ -407,14 +407,13 @@ async def device_state(request: Request, _device: dict = Depends(device_scope(AG
     except AttributeError:
         owner_id = None
 
-    base_agents = await assemble_lock_agents(request, owner_id=owner_id)
+    base_agents = await device_agents(request, owner_id)
 
     agent_messages = getattr(request.app.state, "agent_messages", None)
 
     transformed = [
         await _transform_agent(a, agent_messages)
         for a in base_agents
-        if not a.get("system")
     ]
 
     return {
@@ -430,7 +429,10 @@ async def device_state(request: Request, _device: dict = Depends(device_scope(AG
 @router.get("/api/device/v1/events")
 async def device_events(request: Request, _device: dict = Depends(device_scope(AGENTS_READ))):
     return StreamingResponse(
-        _events_stream(request, _device),
+        with_session_events(
+            request, _device.get("user_id"), _events_stream(request, _device),
+            poll=_POLL_INTERVAL_S, step=_SLEEP_STEP_S,
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
