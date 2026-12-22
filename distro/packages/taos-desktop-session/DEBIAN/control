@@ -4,7 +4,7 @@ Architecture: all
 Maintainer: jaylfc <jaylfc25@gmail.com>
 Priority: optional
 Section: x11
-Depends: greetd, gtkgreet, cage, xwayland, kwin-wayland, kwin-common, kwin-data, kwin-style-breeze, kwin-addons, libkscreen-bin, libkf6service-bin, xdg-desktop-portal-kde, kde-spectacle, milou, qt6-wayland, layer-shell-qt, dbus-bin, python3, taos-wallpapers, taos-gpu, libc6, libgcc-s1, libstdc++6, libbrotli1, libdbus-1-3, libegl1, libfontconfig1, libfreetype6, libgl1, libglx0, libopengl0, libglib2.0-0t64, libgssapi-krb5-2, liblzma5, libpulse0, libssl3t64, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libxapian30, libxkbcommon0, zlib1g, libzstd1
+Depends: greetd, gtkgreet, cage, xwayland, kwin-wayland, kwin-common, kwin-data, kwin-style-breeze, kwin-addons, libkscreen-bin, libkf6service-bin, xdg-desktop-portal-kde, kde-spectacle, milou, qt6-wayland, layer-shell-qt, dbus-bin, python3, taos-wallpapers, taos-gpu, libc6, libgcc-s1, libstdc++6, libbrotli1, libdbus-1-3, libegl1, libfontconfig1, libfreetype6, libgl1, libglx0, libopengl0, libglib2.0-0t64, libgssapi-krb5-2, liblzma5, libpulse0, libssl3t64, libuuid1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libxapian30, libxkbcommon0, zlib1g, libzstd1
 Description: taOS graphical login screen and the taOS desktop session on KWin
  A greetd login screen on VT 7 (the native taOS greeter in a cage kiosk when it is
  installed, gtkgreet in cage until then) and the taOS session it starts: KWin with

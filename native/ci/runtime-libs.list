@@ -26,6 +26,7 @@ liblzma.so.5            liblzma5
 libpulse.so.0           libpulse0
 # not in any NEEDED entry: Qt opens it at run time for TLS
 libssl.so.3             libssl3t64
+libuuid.so.1            libuuid1
 libwayland-client.so.0  libwayland-client0
 libwayland-cursor.so.0  libwayland-cursor0
 libwayland-egl.so.1     libwayland-egl1
