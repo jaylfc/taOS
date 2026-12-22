@@ -1018,6 +1018,8 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
             new_agent["source_persona_id"] = body.source_persona_id
             new_agent["migrated_to_v2_personas"] = True
             new_agent["registry_canonical_id"] = canonical_id
+            if deploy_remote:  # the bridge asks for its bootstrap during the install
+                new_agent["remote"] = deploy_remote
             # Apply KV-cache quantisation choices from the deploy wizard.
             new_agent["kv_cache_quant_k"] = body.kv_cache_quant_k
             new_agent["kv_cache_quant_v"] = body.kv_cache_quant_v

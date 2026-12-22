@@ -274,21 +274,51 @@ async def test_small_controller_does_not_block_a_remote_deploy(client, cluster, 
 
 
 @pytest.mark.asyncio
-async def test_the_agents_own_token_works_from_the_workers_address(client, cluster, incus):
-    await cluster.state.skills.init()
+async def test_the_bridge_can_start_from_the_workers_address(client, cluster, incus):
+    """The calls grok_build_bridge/taos_client.py makes, with the agent's own
+    token, from a non-loopback address."""
+    minted = []
+
+    async def _create_key(*a, **k):
+        minted.append(a)
+        return "sk-should-not-exist"
+
+    cluster.state.llm_proxy.create_agent_key = _create_key
     await _deploy(client, cluster)
     token = incus.env_set()["TAOS_LOCAL_TOKEN"]
+    auth = {"Authorization": f"Bearer {token}"}
 
     transport = ASGITransport(app=cluster, client=("192.0.2.20", 40000))
     async with AsyncClient(transport=transport, base_url="http://127.0.0.1:6969") as remote:
-        ok = await remote.get(
-            "/api/skill-exec/tools?agent_name=remy",
-            headers={"Authorization": f"Bearer {token}"},
+        boot = await remote.get("/api/openclaw/bootstrap?agent=remy", headers=auth)
+        anonymous = await remote.get("/api/openclaw/bootstrap?agent=remy")
+        assert boot.status_code == 200, boot.text
+        reply = await remote.post(
+            boot.json()["channel"]["reply_url"], headers=auth,
+            json={"kind": "final", "id": "m1", "trace_id": "t1", "content": "hello"},
         )
-        anonymous = await remote.get("/api/skill-exec/tools?agent_name=remy")
 
-    assert ok.status_code == 200, ok.text
     assert anonymous.status_code == 401
+    assert reply.status_code == 202, reply.text
+    assert minted == []
+    assert not _record(cluster).get("llm_key")
+
+
+@pytest.mark.asyncio
+async def test_the_record_names_the_worker_while_the_framework_installs(client, cluster, incus):
+    """The bridge starts inside the install, before the deploy reports success."""
+    seen = []
+    answer = incus._answer
+
+    def _spy(args):
+        if args[0] == "exec" and "install_grok-build.sh" in " ".join(args):
+            seen.append(_record(cluster).get("remote"))
+        return answer(args)
+
+    incus._answer = _spy
+    await _deploy(client, cluster)
+
+    assert seen == [WORKER]
 
 
 @pytest.mark.asyncio

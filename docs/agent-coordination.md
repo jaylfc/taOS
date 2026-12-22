@@ -2723,6 +2723,12 @@ the LAN IP; a loopback address is refused. The bus is the one in
 fails and removes the container unless the container gets an answer from
 `/api/version`. A silent bus is a `bus: warning:` step in the deploy result.
 
+The agent record names `remote` from the start of the deploy, and
+`GET /api/openclaw/bootstrap` answers such an agent without an `llm_key` and
+mints none. The `taos-proxy-bus` device makes the bus reachable inside the
+container; the supported way for an agent to post and read stays
+`/api/a2a/bus/*` on the controller.
+
 ## Agent memory mode (deploy + `PATCH /api/agents/{slug}/memory`, session-only)
 
 Route module `tinyagentos/routes/agents.py`. Owner routes behind the session
@@ -3528,9 +3534,11 @@ embedding alias to every mint and re-scope, so the key always allows
 embeddings. Chat answers also carry
 `reasoning_content` (same text) wherever the upstream sent `reasoning`, as
 LiteLLM did. A remote agent has no gateway path (no proxy device, loopback
-listener): a remote deploy is REFUSED with "remote agents need the network LLM
-gateway, not built yet" (decision dec-26f4cw), and the cutover skips an
-existing remote agent with the same reason. Every other path is a 404, including
+listener): a remote deploy of a framework that uses the gateway is REFUSED with
+"remote agents need the network LLM gateway, not built yet" (decision
+dec-26f4cw), and the cutover skips an existing remote agent with the same
+reason. A framework with its own model sign-in can be deployed remotely; see
+"Deploying to another cluster machine". Every other path is a 404, including
 LiteLLM's admin API (`/key/generate`, `/model/new`, `/config/update`,
 `/user/new`) and `/v1/messages` / `/v1/responses`. Paths are normalised first
 (a trailing slash cannot route around the gateway) and request bodies are

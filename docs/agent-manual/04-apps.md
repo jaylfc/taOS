@@ -5,8 +5,7 @@
 ## The apps (one line each)
 
 - **Messages**: the main chat. Talk to one agent (DM), several (group), or topic channels.
-- **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, and base images.
-  A framework that signs in to its own model (Grok Build, Kilo) can also **run on** another cluster machine: the wizard's "Runs on", or `taosctl agents targets` then `taosctl agents deploy <name> --framework grok-build --on <machine>`. No taOS model is chosen. Other frameworks run only on the controller. Stop, restart, logs and delete from the Agents app do not reach a container on another machine yet.
+- **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, base images, machine.
 - **Projects**: boards/docs; request access via auth-request.
 - **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
 - **Store**: one-click install of community apps. Each app gets its own container and a safe port.
