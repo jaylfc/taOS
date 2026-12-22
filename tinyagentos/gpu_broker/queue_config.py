@@ -13,6 +13,7 @@ from tinyagentos.gpu_broker.registry import IMAGE_KINDS
 
 INT_KEYS = ("aging_after_s", "aging_after_maintenance_s", "max_wait_s", "bundle_max_jobs", "bundle_max_s",
             "baseline_margin_mb")
+_HHMM_KEYS = ("night_window_start", "night_window_end")
 
 
 class ConfigRejected(ValueError):

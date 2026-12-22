@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS gpu_queue_jobs (
     id TEXT PRIMARY KEY, status TEXT NOT NULL, prompt TEXT NOT NULL, size TEXT NOT NULL,
     chat_ref TEXT, agent TEXT, user_id TEXT, engine TEXT, app TEXT, error TEXT, result_path TEXT,
     created_at REAL NOT NULL, updated_at REAL NOT NULL,
-    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL
+    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL,
+    window TEXT
 );
 CREATE TABLE IF NOT EXISTS gpu_queue_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, ts REAL NOT NULL,
@@ -23,9 +24,16 @@ CREATE TABLE IF NOT EXISTS gpu_queue_config (key TEXT PRIMARY KEY, value TEXT NO
 """
 _JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "app", "error",
              "result_path", "created_at", "updated_at", "band", "priority", "device", "model", "started_at",
-             "finished_at")
+             "finished_at", "window")
 _UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at"}
 TERMINAL = ("done", "failed", "cancelled")
+_NIGHT_WINDOWS = ("immediate", "night", "swap_announced")
+
+
+def stored_window(job: dict) -> str:
+    """The job's scheduling window; rows written before windows existed default to immediate."""
+    w = job.get("window")
+    return w if w in _NIGHT_WINDOWS else "immediate"
 
 
 class QueueStore(BaseStore):
@@ -43,18 +51,21 @@ class QueueStore(BaseStore):
             ("model", "ALTER TABLE gpu_queue_jobs ADD COLUMN model TEXT"),
             ("started_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN started_at REAL"),
             ("finished_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN finished_at REAL"),
+            ("window", "ALTER TABLE gpu_queue_jobs ADD COLUMN window TEXT"),
         ):
             if col not in cols:
                 await self._db.execute(ddl)
         await self._db.commit()
 
     async def create_job(self, *, prompt, size, chat_ref, agent, user_id, engine, app: str | None = None,
-                         band: int | None = None) -> str:
+                         band: int | None = None, window: str = "immediate") -> str:
+        if window not in _NIGHT_WINDOWS:
+            raise ValueError(f"window must be one of {list(_NIGHT_WINDOWS)}")
         job_id, now = uuid.uuid4().hex[:12], time.time()
         await self._db.execute(
             "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,app,created_at,"
-            "updated_at,band) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band))
+            "updated_at,band,window) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band, window))
         await self._db.commit()
         return job_id
 
