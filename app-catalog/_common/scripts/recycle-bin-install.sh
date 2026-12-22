@@ -43,50 +43,83 @@ set -euo pipefail
 if [ "${TAOS_TRASH_DISABLE:-0}" = "1" ]; then
   exec /usr/bin/rm "$@"
 fi
-# Pass through if no args or only flags (trash-put rejects; /usr/bin/rm handles usage errors).
-HAS_PATHS=0
-for a in "$@"; do
-  case "$a" in
-    -*) ;;
-    *)  HAS_PATHS=1; break ;;
-  esac
-done
-if [ "$HAS_PATHS" = "0" ]; then
-  exec /usr/bin/rm "$@"
-fi
-# Route only the path operands through trash-put.
-# Flags (-r, -f, -rf) are intercepted before reaching trash-put.
-# After `--`, every remaining argument is treated as a path operand.
-HAS_PATHS=0
+# Parse options: -- ends option parsing, after which every argument is a path operand.
+# -f and -rf are intercepted: if supplied and path does not exist, skip silently.
+
 FLAG_F=0
+HAS_DASH=0
+
+# Scan arguments for -- and -f/-rf
 for a in "$@"; do
   case "$a" in
-    --) HAS_PATHS=1; break ;;
+    --) HAS_DASH=1 ;;
     -f|-rf) FLAG_F=1 ;;
-    -*) ;;
-    *)  HAS_PATHS=1; break ;;
   esac
 done
-if [ "$HAS_PATHS" = "0" ]; then
-  exec /usr/bin/rm "$@"
-fi
+
+# Process each argument
 for arg in "$@"; do
   case "$arg" in
     --) ;;
-    -f|-rf) ;;
-    *)  if [ "$FLAG_F" = "1" ] && [ ! -e "$arg" ] && [ ! -L "$arg" ]; then
+    -f|-rf)
+      # -f/-rf before -- are intercepted flags; after -- are path operands
+      if [ "$HAS_DASH" = "1" ]; then
+        # After --, treat as path operand
+        if [ "$FLAG_F" = "1" ] && [ ! -e "$arg" ] && [ ! -L "$arg" ]; then
           # -f was supplied and path does not exist; skip silently (POSIX rm -f behaviour)
           :
         else
-          trash-put -- "$arg" 2>/dev/null
-          if [ $? -ne 0 ]; then
+          if ! trash-put -- "$arg" 2>/dev/null; then
             echo "rm: failed to move '$arg' to trash; refusing permanent delete" >&2
             exit 1
           fi
         fi
-        ;;
+      else
+        # Before --, -f/-rf are intercepted flags
+        :
+      fi
+      ;;
+    *)
+      if [ "$HAS_DASH" = "1" ]; then
+        # After --, every argument is a path operand
+        if [ "$FLAG_F" = "1" ] && [ ! -e "$arg" ] && [ ! -L "$arg" ]; then
+          # -f was supplied and path does not exist; skip silently
+          :
+        else
+          if ! trash-put -- "$arg" 2>/dev/null; then
+            echo "rm: failed to move '$arg' to trash; refusing permanent delete" >&2
+            exit 1
+          fi
+        fi
+      else
+        # Before --, non-flag arguments are path operands
+        if [ "$FLAG_F" = "1" ] && [ ! -e "$arg" ] && [ ! -L "$arg" ]; then
+          # -f was supplied and path does not exist; skip silently
+          :
+        else
+          if ! trash-put -- "$arg" 2>/dev/null; then
+            echo "rm: failed to move '$arg' to trash; refusing permanent delete" >&2
+            exit 1
+          fi
+        fi
+      fi
+      ;;
   esac
 done
+
+# If no -- was seen and all arguments are flags, fall through to /usr/bin/rm
+if [ "$HAS_DASH" = "0" ]; then
+  HAS_PATHS=0
+  for a in "$@"; do
+    case "$a" in
+      -*) ;;
+      *)  HAS_PATHS=1; break ;;
+    esac
+  done
+  if [ "$HAS_PATHS" = "0" ]; then
+    exec /usr/bin/rm "$@"
+  fi
+fi
 EOF
 chmod 755 /usr/local/bin/rm
 
