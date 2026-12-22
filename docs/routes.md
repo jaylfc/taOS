@@ -640,3 +640,12 @@ device holds `sessions:read`:
 
 These frames have no `id:` line, so they do not move `Last-Event-ID`. Switching
 the right off stops them on a running stream.
+
+### Moving or restoring the controller
+
+Collector credentials are in `coding_sessions.db` and paired devices with their
+rights in `devices.db`, both in the data folder. A controller started on a copy
+of that folder accepts the same collectors and devices. The live rows are only
+the last report: they may be lost or out of date after a restore, and the next
+full list from each collector rebuilds them. `POST /api/backup` does not include
+either file today; copy the data folder itself.
