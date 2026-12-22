@@ -14,6 +14,7 @@ import {
   CapabilityMapDetail,
   PlacementOverview,
 } from "./ClusterApp.capabilityMap";
+import { DeviceRights } from "@/components/DeviceRights";
 import { ClusterResourcesPanel } from "./ClusterApp.resources";
 import {
   workerStatus,
@@ -787,10 +788,7 @@ function DeviceDetail({
               label="Token"
               value={device.live_token ? "live" : "signed out"}
             />
-            <LabelValue
-              label="Blocked"
-              value={device.blocked ? "yes" : "no"}
-            />
+            <LabelValue label="Blocked" value={device.blocked ? "yes" : "no"} />
             <LabelValue
               label="Last seen"
               value={formatRelativeSeconds(device.last_seen || device.registered_at)}
@@ -801,6 +799,7 @@ function DeviceDetail({
             />
           </div>
         </Section>
+        {device.live_token && <DeviceRights deviceId={device.device_id} />}
         <Section title="Actions" icon={<Wand2 size={14} className="text-white/70" />}>
           <div className="flex flex-wrap gap-2">
             {device.blocked ? (

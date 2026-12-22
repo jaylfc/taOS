@@ -212,15 +212,25 @@ CSRF token; answer `{"device_id", "tasks_read", "scopes"}`). Without it:
 
 ## Rights of a paired device
 
-The signed-in owner switches two rights per device, both off by default:
+The signed-in owner sees and changes them under Cluster, Devices, or with:
 
-- `PUT /api/devices/{device_id}/sessions-read` `{"enabled": true|false}`
-- `PUT /api/devices/{device_id}/tasks-read` `{"enabled": true|false}`
+- `GET /api/devices/{device_id}/rights` returns `{"device_id", "platform",
+  "last_seen", "rights": [{"right", "on"}]}` for `agents:read`,
+  `decisions:answer`, `sessions:read` and `tasks:read`.
+- `PUT /api/devices/{device_id}/rights` `{"right", "enabled"}` changes one and
+  returns the same shape. An open event stream follows the change at once.
+- `PUT /api/devices/{device_id}/sessions-read` and `.../tasks-read`
+  `{"enabled": true|false}` switch those two rights alone.
 
-Each changes that one right and keeps the rest, also when both are switched at
-once. Session cookie and CSRF token only; the host token, agents and devices are
-refused, and another person's device is `404`. `GET /api/devices` lists a
-person's devices and their rights.
+Each change alters one right and keeps the rest, also when two arrive at once.
+Session cookie and CSRF token only; the host token, agents and devices are
+refused, and another person's device is `404`. `sessions:read` and `tasks:read`
+are off by default.
+
+The card that approves a pairing request says what the device will get, and
+offers `sessions:read` and `tasks:read`, both off. The answer may carry them as
+`device_rights`; only the signed-in person the request was addressed to can add
+them, and nothing else can be added there.
 
 ## Errors
 
