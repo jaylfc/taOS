@@ -12,8 +12,7 @@ CREATE TABLE IF NOT EXISTS gpu_queue_jobs (
     id TEXT PRIMARY KEY, status TEXT NOT NULL, prompt TEXT NOT NULL, size TEXT NOT NULL,
     chat_ref TEXT, agent TEXT, user_id TEXT, engine TEXT, app TEXT, error TEXT, result_path TEXT,
     created_at REAL NOT NULL, updated_at REAL NOT NULL,
-    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL,
-    lease_id TEXT, gpu_id TEXT, hold_timeline TEXT
+    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL
 );
 CREATE TABLE IF NOT EXISTS gpu_queue_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, ts REAL NOT NULL,
@@ -24,9 +23,8 @@ CREATE TABLE IF NOT EXISTS gpu_queue_config (key TEXT PRIMARY KEY, value TEXT NO
 """
 _JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "app", "error",
              "result_path", "created_at", "updated_at", "band", "priority", "device", "model", "started_at",
-             "finished_at", "lease_id", "gpu_id", "hold_timeline")
-_UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at",
-              "lease_id", "gpu_id", "hold_timeline"}
+             "finished_at", "device", "model")
+_UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at"}
 TERMINAL = ("done", "failed", "cancelled")
 
 
@@ -45,22 +43,19 @@ class QueueStore(BaseStore):
             ("model", "ALTER TABLE gpu_queue_jobs ADD COLUMN model TEXT"),
             ("started_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN started_at REAL"),
             ("finished_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN finished_at REAL"),
-            ("lease_id", "ALTER TABLE gpu_queue_jobs ADD COLUMN lease_id TEXT"),
-            ("gpu_id", "ALTER TABLE gpu_queue_jobs ADD COLUMN gpu_id TEXT"),
-            ("hold_timeline", "ALTER TABLE gpu_queue_jobs ADD COLUMN hold_timeline TEXT"),
         ):
             if col not in cols:
                 await self._db.execute(ddl)
         await self._db.commit()
 
     async def create_job(self, *, prompt, size, chat_ref, agent, user_id, engine, app: str | None = None,
-                         band: int | None = None, lease_id: str | None = None, gpu_id: str | None = None
+                         band: int | None = None
                          ) -> str:
         job_id, now = uuid.uuid4().hex[:12], time.time()
         await self._db.execute(
             "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,app,created_at,"
-            "updated_at,band,lease_id,gpu_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band, lease_id, gpu_id))
+            "updated_at,band) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band))
         await self._db.commit()
         return job_id
 
@@ -82,24 +77,6 @@ class QueueStore(BaseStore):
             (*sets.values(), time.time(), job_id))
         await self._db.commit()
         return cur.rowcount > 0
-
-    async def set_hold_timeline(self, job_id: str, timeline: dict) -> None:
-        """Persist the job's hold timeline (stage -> epoch seconds) as JSON."""
-        await self.update_job(job_id, hold_timeline=json.dumps(timeline or {}))
-
-    async def record_hold_stage(self, job_id: str, stage: str, ts: float | None = None) -> None:
-        """Record one hold stage's timestamp, merging into the stored timeline."""
-        job = await self.get_job(job_id)
-        if job is None:
-            return
-        try:
-            timeline = json.loads(job.get("hold_timeline") or "{}")
-        except (ValueError, TypeError):
-            timeline = {}
-        if not isinstance(timeline, dict):
-            timeline = {}
-        timeline[stage] = ts if ts is not None else time.time()
-        await self.update_job(job_id, hold_timeline=json.dumps(timeline))
 
     async def cancel_job(self, job_id: str) -> bool:
         """Mark a queued or blocked job cancelled. One statement, so it cannot race the start."""
