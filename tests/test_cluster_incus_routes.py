@@ -8,7 +8,7 @@ import pytest
 
 from tinyagentos import containers
 from tinyagentos.llm_gateway import cutover
-from tests.test_routes_cluster import pair_worker, sign_worker_request
+from test_routes_cluster import pair_worker, sign_worker_request
 
 NAME, URL = "box-worker", "https://10.0.0.5:30900"
 PATH = f"/api/cluster/workers/{NAME}/incus-enroll"

@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from tests.fake_incus import incus, new_state
+from fake_incus import incus, new_state
 from tinyagentos.worker import join_in_place as jip
 from tinyagentos.worker.pairing import (
     save_signing_key,

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_incus import new_state, writes
+from fake_incus import new_state, writes
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install-worker.sh"
