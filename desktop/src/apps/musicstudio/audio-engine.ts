@@ -17,6 +17,7 @@
 import * as Tone from "tone";
 import { SplendidGrandPiano, Soundfont } from "smplr";
 import { findInstrument } from "./instruments";
+import { AudioTracks } from "./audio-tracks";
 import { BEATS_PER_BAR, TICKS_PER_BEAT, type Song, type Track } from "./types";
 
 type TriggerFn = (pitch: number, durationSeconds: number, time: number, velocity: number) => void;
@@ -32,11 +33,6 @@ interface TrackNodes {
   channel: Tone.Channel;
   instrument: InstrumentHandle;
   eventIds: number[];
-}
-
-interface AudioTrackNodes {
-  channel: Tone.Channel;
-  player: Tone.Player;
 }
 
 /** 0-100 (mixer-style, like the existing UI's volume bars) -> decibels. */
@@ -198,10 +194,12 @@ export function scheduleTrackNotes(track: Track, instrument: InstrumentHandle): 
 export class AudioEngine {
   private started = false;
   private tracks = new Map<string, TrackNodes>();
-  /** Tracks imported from a composed audio file (see Track.audioUrl): a
-   *  Tone.Channel plus a Tone.Player wired through it, kept separate from the
-   *  note-scheduling `tracks` map because an imported track has no notes. */
-  private audioTracks = new Map<string, AudioTrackNodes>();
+  /** Tracks imported from a composed audio file (see Track.audioUrl), kept
+   *  apart from the note-scheduling `tracks` map because they have no notes. */
+  readonly audio = new AudioTracks();
+  /** Bumped by stop, reload and play, so a play still waiting for a file to
+   *  load does not start the transport after it has been overtaken. */
+  private turn = 0;
   /** Stored so it survives a full `loadSong()` rebuild (which recreates every
    *  track Channel and would otherwise leave the shared Destination at its
    *  previous, possibly default, level). */
@@ -219,6 +217,7 @@ export class AudioEngine {
 
   /** Tear down any existing tracks and rebuild the engine graph for `song`. */
   loadSong(song: Song): void {
+    this.turn++;
     Tone.getTransport().stop();
     Tone.getTransport().cancel(0);
     this.teardownTracks();
@@ -248,7 +247,7 @@ export class AudioEngine {
   /** True when the engine already has nodes for this track (so a note edit can
    *  go through the incremental `rescheduleTrack` path). */
   hasTrack(trackId: string): boolean {
-    return this.tracks.has(trackId) || this.audioTracks.has(trackId);
+    return this.tracks.has(trackId) || this.audio.has(trackId);
   }
 
   private buildTrack(track: Track): void {
@@ -260,12 +259,7 @@ export class AudioEngine {
     }).toDestination();
 
     if (track.audioUrl) {
-      // Imported composed audio: a Tone.Player wired through the track's own
-      // Channel, scheduled at transport 0 so it starts with the song and
-      // retime/stops with the transport like any other track. No notes.
-      const player = new Tone.Player(track.audioUrl).connect(channel);
-      Tone.getTransport().schedule((time) => player.start(time), 0);
-      this.audioTracks.set(track.id, { channel, player });
+      this.audio.add(track.id, track.audioUrl, channel);
       return;
     }
 
@@ -281,19 +275,22 @@ export class AudioEngine {
       nodes.channel.dispose();
     }
     this.tracks.clear();
-    for (const nodes of this.audioTracks.values()) {
-      nodes.player.dispose();
-      nodes.channel.dispose();
-    }
-    this.audioTracks.clear();
+    this.audio.clear();
   }
 
-  async play(): Promise<void> {
+  /** Starts the transport once every imported file has loaded or failed.
+   *  False when a stop, a reload or a newer play overtook this one. */
+  async play(): Promise<boolean> {
+    const turn = ++this.turn;
     await this.ensureStarted();
+    await this.audio.settled();
+    if (turn !== this.turn) return false;
     Tone.getTransport().start();
+    return true;
   }
 
   stop(): void {
+    this.turn++;
     Tone.getTransport().stop();
     Tone.getTransport().position = 0;
   }
@@ -321,12 +318,12 @@ export class AudioEngine {
   }
 
   setTrackParam(trackId: string, params: Partial<{ volume: number; pan: number; muted: boolean; soloed: boolean }>): void {
-    const nodes = this.tracks.get(trackId) ?? this.audioTracks.get(trackId);
-    if (!nodes) return;
-    if (params.volume !== undefined) nodes.channel.volume.value = volumeToDb(params.volume);
-    if (params.pan !== undefined) nodes.channel.pan.value = params.pan;
-    if (params.muted !== undefined) nodes.channel.mute = params.muted;
-    if (params.soloed !== undefined) nodes.channel.solo = params.soloed;
+    const channel = this.tracks.get(trackId)?.channel ?? this.audio.channel(trackId);
+    if (!channel) return;
+    if (params.volume !== undefined) channel.volume.value = volumeToDb(params.volume);
+    if (params.pan !== undefined) channel.pan.value = params.pan;
+    if (params.muted !== undefined) channel.mute = params.muted;
+    if (params.soloed !== undefined) channel.solo = params.soloed;
   }
 
   /** 0-100, applied to Tone's shared Destination (every track's Channel

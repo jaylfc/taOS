@@ -36,6 +36,9 @@ vi.mock("tone", () => {
     connect() {
       return this;
     }
+    sync() {
+      return this;
+    }
     start() {}
     dispose() {}
   }
@@ -74,6 +77,9 @@ vi.mock("tone", () => {
     AMSynth: FakeSynth,
     Synth: FakeSynth,
     Player: FakePlayer,
+    ToneAudioBuffer: {
+      fromUrl: async () => ({ duration: 10, getChannelData: () => new Float32Array(8) }),
+    },
   };
 });
 
@@ -224,7 +230,7 @@ describe("MusicStudioApp", () => {
     fireEvent.click(screen.getByRole("button", { name: /Add .* to song/ }));
     // The import lands back in the Studio: the track shows in the track list.
     await waitFor(() => expect(screen.getByRole("button", { name: "Studio" })).toBeTruthy());
-    expect(screen.getByText(/a warm lo-fi beat/)).toBeTruthy();
+    expect(screen.getAllByText(/a warm lo-fi beat/).length).toBeGreaterThan(0);
     vi.unstubAllGlobals();
   });
 });

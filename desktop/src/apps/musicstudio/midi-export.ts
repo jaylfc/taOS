@@ -12,7 +12,8 @@ export function songToMidiBytes(song: Song): Uint8Array {
   const midi = new Midi();
   midi.header.setTempo(song.tempo);
 
-  for (const track of song.tracks) {
+  // Imported audio has no notes, and MIDI cannot carry sound: see midiOmissions.
+  for (const track of song.tracks.filter((t) => !t.audioUrl)) {
     const midiTrack = midi.addTrack();
     midiTrack.name = track.name;
     for (const clip of track.clips) {
@@ -29,6 +30,11 @@ export function songToMidiBytes(song: Song): Uint8Array {
   }
 
   return midi.toArray();
+}
+
+/** Names of the tracks a .mid file of this song cannot contain. */
+export function midiOmissions(song: Song): string[] {
+  return song.tracks.filter((t) => t.audioUrl).map((t) => t.name);
 }
 
 export function exportSongMidiFile(song: Song): void {

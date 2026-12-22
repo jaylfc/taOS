@@ -7,7 +7,7 @@ import { MixerView } from "./musicstudio/MixerView";
 import { LibraryView } from "./musicstudio/LibraryView";
 import { useStudioEngine } from "./musicstudio/use-studio-engine";
 import { saveSong, exportSongFile } from "./musicstudio/songs-api";
-import { exportSongMidiFile } from "./musicstudio/midi-export";
+import { exportSongMidiFile, midiOmissions } from "./musicstudio/midi-export";
 import { exportSongWavFile } from "./musicstudio/wav-export";
 
 type MusicView = "studio" | "compose" | "sounds" | "mixer" | "export" | "library";
@@ -111,7 +111,7 @@ export function MusicStudioApp({ windowId: _windowId }: { windowId: string }) {
 
   const handleImport = useCallback(
     (track: ComposedTrack) => {
-      engine.importComposedTrack(track.prompt, track.url);
+      engine.importComposedTrack(track.prompt, track.url, track.duration);
       setView("studio");
     },
     [engine],
@@ -130,6 +130,17 @@ export function MusicStudioApp({ windowId: _windowId }: { windowId: string }) {
       setSaving(false);
     }
   }, [engine]);
+
+  const handleExportMidi = useCallback(() => {
+    setWavError(null);
+    exportSongMidiFile(engine.song);
+    const left = midiOmissions(engine.song).map((n) => `"${n}"`);
+    setWavNotice(
+      left.length === 0
+        ? null
+        : `${left.join(", ")} ${left.length === 1 ? "is audio and is" : "are audio and are"} not in the .mid file.`,
+    );
+  }, [engine.song]);
 
   const handleExportWav = useCallback(async () => {
     setRenderingWav(true);
@@ -261,7 +272,7 @@ export function MusicStudioApp({ windowId: _windowId }: { windowId: string }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => exportSongMidiFile(engine.song)}
+                  onClick={handleExportMidi}
                   className="flex items-center gap-2 rounded-[14px] border border-shell-border bg-shell-surface px-6 py-3 text-[14px] font-bold text-shell-text"
                 >
                   <Download size={16} />

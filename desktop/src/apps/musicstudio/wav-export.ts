@@ -27,6 +27,7 @@ import {
   type InstrumentHandle,
 } from "./audio-engine";
 import { findInstrument } from "./instruments";
+import { loadAudioFile, type AudioFile } from "./audio-files";
 import { BEATS_PER_BAR, TICKS_PER_BEAT, type InstrumentId, type Song, type Track } from "./types";
 import { slugify } from "./songs-api";
 
@@ -54,10 +55,28 @@ function audibleTracks(song: Song): Track[] {
   return song.tracks.filter((t) => (hasSolo ? t.soloed : !t.muted));
 }
 
-/** Seconds from the start of the song to its last note-off, across every
+/** Every imported file that loads, by track id. A file that will not load
+ *  fails the export when the track would be heard, rather than leaving it out. */
+async function loadSongAudio(song: Song, heard: Track[]): Promise<Map<string, AudioFile>> {
+  const files = new Map<string, AudioFile>();
+  for (const track of song.tracks) {
+    if (!track.audioUrl) continue;
+    try {
+      files.set(track.id, await loadAudioFile(track.audioUrl));
+    } catch {
+      if (heard.includes(track)) {
+        throw new Error(`Couldn't load the audio for "${track.name}", so nothing was exported.`);
+      }
+    }
+  }
+  return files;
+}
+
+/** Seconds from the start of the song to its last note-off or the end of its
+ *  longest audio file (`audioSeconds`), across every
  *  track (audible or not -- duration shouldn't change if you mute a track),
  *  plus a short release tail. */
-export function computeSongDurationSeconds(song: Song): number {
+export function computeSongDurationSeconds(song: Song, audioSeconds = 0): number {
   let lastEndTicks = 0;
   for (const track of song.tracks) {
     for (const clip of track.clips) {
@@ -69,7 +88,7 @@ export function computeSongDurationSeconds(song: Song): number {
     }
   }
   const seconds = (lastEndTicks / TICKS_PER_BEAT) * (60 / song.tempo);
-  return seconds + RELEASE_TAIL_SECONDS;
+  return Math.max(seconds, audioSeconds) + RELEASE_TAIL_SECONDS;
 }
 
 export interface RenderResult {
@@ -80,14 +99,16 @@ export interface RenderResult {
 }
 
 /** Render `song` to a WAV Blob via Tone.Offline. Rejects if no audible track
- *  has any notes (nothing to render), rather than bouncing silence. */
+ *  has notes or audio (nothing to render), rather than bouncing silence, and if
+ *  an audible track's audio cannot be loaded. */
 export async function renderSongToWav(song: Song): Promise<RenderResult> {
   const tracks = audibleTracks(song);
-  const hasNotes = tracks.some((t) => t.clips.some((c) => c.notes.length > 0));
-  if (!hasNotes) {
+  const hasSound = tracks.some((t) => t.audioUrl || t.clips.some((c) => c.notes.length > 0));
+  if (!hasSound) {
     throw new Error("This song has no notes to export.");
   }
-  const duration = computeSongDurationSeconds(song);
+  const files = await loadSongAudio(song, tracks);
+  const duration = computeSongDurationSeconds(song, Math.max(0, ...[...files.values()].map((f) => f.seconds)));
 
   const substitutedTracks: string[] = [];
   const sampleRate = Tone.getContext().sampleRate;
@@ -96,6 +117,11 @@ export async function renderSongToWav(song: Song): Promise<RenderResult> {
     transport.bpm.value = song.tempo;
     for (const track of tracks) {
       const channel = new Tone.Channel({ volume: volumeToDb(track.volume), pan: track.pan }).toDestination();
+      const file = files.get(track.id);
+      if (file) {
+        new Tone.Player({ url: file.buffer }).connect(channel).start(0);
+        continue;
+      }
       const renderInstrumentId = offlineInstrumentId(track.instrument);
       if (renderInstrumentId !== track.instrument) substitutedTracks.push(track.name);
       const instrument: InstrumentHandle = buildSynthInstrument(renderInstrumentId, channel);

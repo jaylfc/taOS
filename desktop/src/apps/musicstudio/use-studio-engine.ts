@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioEngine } from "./audio-engine";
+import type { AudioStates } from "./audio-tracks";
 import { createDefaultSong, localId, type Clip, type InstrumentId, type Note, type Song, type Track } from "./types";
 import { findInstrument } from "./instruments";
 
@@ -20,6 +21,12 @@ import { findInstrument } from "./instruments";
 export function useStudioEngine() {
   const engineRef = useRef<AudioEngine | null>(null);
   if (!engineRef.current) engineRef.current = new AudioEngine();
+
+  /** Load state of each imported audio track, by track id. */
+  const [audio, setAudio] = useState<AudioStates>({});
+  engineRef.current.audio.onChange = setAudio;
+  /** True while Play is waiting for an audio file to load. */
+  const [preparing, setPreparing] = useState(false);
 
   const [song, setSong] = useState<Song>(() => createDefaultSong());
   const songRef = useRef(song);
@@ -52,11 +59,16 @@ export function useStudioEngine() {
   }, [playing]);
 
   const play = useCallback(() => {
-    void engineRef.current!.play().then(() => setPlaying(true));
+    setPreparing(true);
+    void engineRef.current!.play().then((started) => {
+      setPreparing(false);
+      if (started) setPlaying(true);
+    });
   }, []);
 
   const stop = useCallback(() => {
     engineRef.current!.stop();
+    setPreparing(false);
     setPlaying(false);
     setPositionLabel("001.1.1");
   }, []);
@@ -94,6 +106,12 @@ export function useStudioEngine() {
     [],
   );
 
+  /** Rebuild the graph, which fetches any file that failed to load again. */
+  const retryAudio = useCallback(() => {
+    setPlaying(false);
+    setStructureVersion((v) => v + 1);
+  }, []);
+
   const addTrack = useCallback((instrument: InstrumentId = "synth-keys") => {
     setSong((prev) => ({
       ...prev,
@@ -119,13 +137,16 @@ export function useStudioEngine() {
    *  the engine plays via Tone.Player (see audio-engine.ts buildTrack); it has
    *  no notes, so the piano roll / step sequencer stay empty for it. */
   const importComposedTrack = useCallback(
-    (name: string, audioUrl: string) => {
+    (name: string, audioUrl: string, audioSeconds?: number) => {
+      const id = localId("track");
+      setSelectedTrackId(id);
+      setSelectedClipId(null);
       setSong((prev) => ({
         ...prev,
         tracks: [
           ...prev.tracks,
           {
-            id: localId("track"),
+            id,
             name,
             instrument: "synth-keys",
             clips: [],
@@ -134,6 +155,7 @@ export function useStudioEngine() {
             muted: false,
             soloed: false,
             audioUrl,
+            audioSeconds,
           },
         ],
       }));
@@ -247,6 +269,9 @@ export function useStudioEngine() {
     loadSongRecord,
     newSong,
     importComposedTrack,
+    audio,
+    preparing,
+    retryAudio,
   };
 }
 
