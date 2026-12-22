@@ -850,7 +850,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         if isinstance(_cfg_raw, dict) and "github_app_private_key" in _cfg_raw:
             _legacy_key = str(_cfg_raw.get("github_app_private_key", "") or "")
             if _legacy_key:
-                _existing = await secrets_store.get("github-app-private-key")
+                _existing = await secrets_store.get("github-app-private-key", source="internal:app-migration")
                 # Treat an existing row with an empty value as missing so the
                 # migration writes the real key instead of silently skipping it.
                 if not _existing or not _existing.get("value"):

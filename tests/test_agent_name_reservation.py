@@ -198,7 +198,7 @@ class TestRouteLevelNameReservation:
 
         # Mock secrets store
         class FakeSecretsStore:
-            async def get_agent_secrets(self, name):
+            async def get_agent_secrets(self, name, **_kwargs):
                 return []
             async def add(self, **kwargs):
                 pass

@@ -91,7 +91,7 @@ class _MockSecrets:
     def __init__(self, has_key: bool):
         self._has_key = has_key
 
-    async def get(self, name: str):
+    async def get(self, name: str, **_kwargs):
         if name == "kilo_api_key" and self._has_key:
             return {"value": SECRET}
         return None

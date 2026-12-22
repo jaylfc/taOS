@@ -48,7 +48,7 @@ def test_bridge_argv_still_auto_approves():
 
 
 class _Secrets:
-    async def get(self, name):
+    async def get(self, name, **_kwargs):
         return {"value": SECRET} if name == "xai_api_key" else None
 
 

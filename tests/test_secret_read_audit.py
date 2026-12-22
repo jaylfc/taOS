@@ -105,10 +105,15 @@ class TestSecretReadAudit:
         assert rows[0]["source"] == "admin"
         assert rows[0]["agent_name"], "admin read recorded with no user attribution"
 
-    async def test_internal_get_without_source_is_not_audited(self, store):
+    async def test_internal_get_without_source_uses_default_source(self, store):
+        """Audit-by-default (#4881 blocking 1): a get() whose caller
+        passes no source is still recorded, under the
+        internal:unspecified fallback -- never silently skipped."""
         secret_id = await store.add("QUIET_KEY", "v")
         await store.get("QUIET_KEY")
-        assert await store.get_read_audit(secret_id) == []
+        rows = await store.get_read_audit(secret_id)
+        assert len(rows) == 1
+        assert rows[0]["source"] == "internal:unspecified"
 
     async def test_ungranted_agent_read_writes_no_row(self, store):
         secret_id = await store.add("OTHER_KEY", "v", agents=["agent-a"])

@@ -238,7 +238,7 @@ async def keenable_search_route(request: Request):
     if error:
         return error
 
-    secret = await request.app.state.secrets.get("KEENABLE_API_KEY")
+    secret = await request.app.state.secrets.get("KEENABLE_API_KEY", source="broker")
     api_key = secret["value"] if secret else ""
     allow_public = await public_fallback_enabled(request.app.state.desktop_settings)
 
@@ -284,7 +284,7 @@ async def keenable_fetch_route(request: Request):
     if error:
         return error
 
-    secret = await request.app.state.secrets.get("KEENABLE_API_KEY")
+    secret = await request.app.state.secrets.get("KEENABLE_API_KEY", source="broker")
     api_key = secret["value"] if secret else ""
     allow_public = await public_fallback_enabled(request.app.state.desktop_settings)
 

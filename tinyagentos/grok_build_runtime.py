@@ -108,7 +108,7 @@ async def grok_key_present(app_state) -> bool:
     if store is None:
         return False
     try:
-        row = await store.get(XAI_API_KEY_SECRET)
+        row = await store.get(XAI_API_KEY_SECRET, source="grok-build")
     except Exception:  # noqa: BLE001 - a broken store means no key
         logger.warning("grok_build_runtime: could not read the secrets store")
         return False
@@ -174,7 +174,7 @@ async def ensure_taos_grok_build_harness(app_state, model: str, system_prompt: s
     if resolve_bwrap() is None:
         raise GrokSandboxUnavailableError("bwrap not found")
     store = getattr(app_state, "secrets", None)
-    row = await store.get(XAI_API_KEY_SECRET) if store is not None else None
+    row = await store.get(XAI_API_KEY_SECRET, source="grok-build") if store is not None else None
     key = (row or {}).get("value") or ""
     if not key:
         raise GrokKeyMissingError(XAI_API_KEY_SECRET)

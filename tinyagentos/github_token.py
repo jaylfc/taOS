@@ -149,7 +149,7 @@ async def get_agent_github_token(
     if not config.github_app_id or not config.github_app_private_key:
         return None
 
-    installations = await secrets_store.get_agent_github_installations(agent_name)
+    installations = await secrets_store.get_agent_github_installations(agent_name, source="github-token")
     if not installations:
         return None
 

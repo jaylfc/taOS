@@ -236,6 +236,12 @@ class SecretsStore(BaseStore):
         super().__init__(db_path)
         # key_dir is the directory that holds .secrets_key (same as data_dir).
         self._key_dir: Path = Path(db_path).parent
+        # (secret_id, source) pairs already audit-logged under a
+        # once-per-process source for this instance's lifetime -- the
+        # app holds one store per process, so instance lifetime is
+        # process lifetime.  Keeps a hot read path (the gateway) from
+        # growing the audit table by one row per request.
+        self._once_per_process_seen: set[tuple[int, str]] = set()
 
     async def _post_init(self) -> None:
         await self._db.execute("PRAGMA foreign_keys = ON")
@@ -312,8 +318,28 @@ class SecretsStore(BaseStore):
         return secret_id
 
     async def get(
-        self, name: str, *, source: str | None = None, agent_name: str | None = None
+        self,
+        name: str,
+        *,
+        source: str = "internal:unspecified",
+        agent_name: str | None = None,
+        once_per_process: bool = False,
     ) -> dict | None:
+        """Return the named secret, decrypted, and audit the read.
+
+        Audit-by-default (#121): EVERY successful read through here
+        appends a ``secret_read_audit`` row -- there is no opt-out.
+        Callers pass ``source`` naming their subsystem (``gateway``,
+        ``claude-code``, ``backup-export``, ...); a caller that passes
+        nothing is recorded as ``internal:unspecified`` rather than
+        silently skipped.  Call sites that only use metadata
+        (existence, grants, the write-once pin) still decrypt through
+        here, so they use ``internal:<site>`` sources.
+        ``once_per_process=True`` records only the first read of this
+        secret under this source for this store instance's lifetime:
+        the gateway resolves a provider key on every request and must
+        not grow the table by one row per request.
+        """
         async with self._db.execute(
             "SELECT id, name, category, value, description, write_once, created_at, updated_at FROM secrets WHERE name = ?",
             (name,),
@@ -323,7 +349,12 @@ class SecretsStore(BaseStore):
             return None
         agents = await self._get_agents(row[0])
         plaintext = await self._dec(row[3], name=row[1], secret_id=row[0])
-        if source is not None:
+        if once_per_process:
+            marker = (row[0], source)
+            if marker not in self._once_per_process_seen:
+                await self._record_read(row[0], agent_name, source)
+                self._once_per_process_seen.add(marker)
+        else:
             await self._record_read(row[0], agent_name, source)
         return {
             "id": row[0],
@@ -371,7 +402,7 @@ class SecretsStore(BaseStore):
         description: str | None = None,
         agents: list[str] | None = None,
     ) -> bool:
-        secret = await self.get(name)
+        secret = await self.get(name, source="internal:update")
         if not secret:
             return False
         # A write-once secret pins the VALUE: rotating it would orphan every

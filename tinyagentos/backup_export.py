@@ -492,7 +492,7 @@ async def build_export_bundle(
                 k: meta.get(k)
                 for k in ("name", "category", "description", "write_once", "agents")
             })
-            record = await secrets.get(meta["name"])
+            record = await secrets.get(meta["name"], source="backup-export")
             if record and record.get("value"):
                 known_values.append(record["value"])
         omissions.append({

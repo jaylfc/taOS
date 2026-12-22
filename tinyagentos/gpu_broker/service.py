@@ -39,14 +39,14 @@ async def get_broker(app):
     adapters = {}
     for s in specs:
         if s.kind == "strata-ctl":
-            sec = await app.state.secrets.get(s.token_secret) if s.token_secret else None
+            sec = await app.state.secrets.get(s.token_secret, source="gpu-broker") if s.token_secret else None
             if not sec:
                 raise RuntimeError(f"secret {s.token_secret!r} for engine {s.name} is not set")
             adapters[s.name] = StrataCtlAdapter(s, sec["value"])
         else:
             tok = None
             if s.ctl_url:
-                sec = await app.state.secrets.get(s.ctl_token_secret) if s.ctl_token_secret else None
+                sec = await app.state.secrets.get(s.ctl_token_secret, source="gpu-broker") if s.ctl_token_secret else None
                 if not sec:
                     raise RuntimeError(f"secret {s.ctl_token_secret!r} for comfy-ctl of {s.name} is not set")
                 tok = sec["value"]
