@@ -419,8 +419,10 @@ async def test_pair_request_platforms(client):
 @pytest.mark.parametrize("plat", ["embedded", "wearos"])
 async def test_pair_request_push_token_rejected(client, plat):
     r = await client.post("/api/devices/pair-requests",
-                          json={"platform": plat, "push_token": "https://up.example/x"})
+                          json={"platform": plat, "push_token": "https://up.example/x",
+                                "poll_secret_sha256": "a" * 64})
     assert r.status_code == 400
+    assert "push_token" in r.json()["detail"]
     r = await client.post("/api/devices/pair-requests",
                           json={"platform": plat, "push_token": "", "poll_secret_sha256": "a" * 64})
     assert r.status_code in (200, 201)
