@@ -1511,7 +1511,7 @@ class TestAuthMeBearer:
     @pytest.mark.asyncio
     async def test_cookie_wins_over_bearer(self, app, auth_client):
         await self._setup_user(auth_client)
-        login = await auth_client.post(
+        await auth_client.post(
             "/auth/login",
             data={"password": "adminpass"},
             follow_redirects=False,
