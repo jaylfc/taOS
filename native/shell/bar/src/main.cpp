@@ -4,6 +4,7 @@
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QQuickView>
 #include <QDBusConnection>
 #include <QSocketNotifier>
@@ -254,6 +255,17 @@ int main(int argc, char **argv) {
         w->setExclusiveZone(0);
         // KWin hands an on-demand surface the keyboard as soon as it appears, so it starts with none.
         w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
+        // The card changes height (scanned, approved, expired): say so, or it stays off centre.
+        if (QQuickItem *card = v->rootObject()) {
+            auto resize = [v, w, card] {
+                w->setDesiredSize(QSizeF(card->width(), card->height()).toSize());
+                v->requestUpdate();
+            };
+            QObject::connect(card, &QQuickItem::widthChanged, v, resize);
+            QObject::connect(card, &QQuickItem::heightChanged, v, resize);
+        }
+#endif
     }, [](QQuickView *v) {
         if (auto *w = LayerShellQt::Window::get(v))
             w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
