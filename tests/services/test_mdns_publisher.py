@@ -23,6 +23,7 @@ class _FakeIPEntry:
 class _FakeAdapter:
     def __init__(self, ips: list[_FakeIPEntry]) -> None:
         self.ips = ips
+        self.name = "eth0"
         self.nice_name = "eth0"
         self.index = 2
 
@@ -80,7 +81,8 @@ async def test_publishes_when_default_route_is_absent(monkeypatch, tmp_path):
     zc_instance.async_close = AsyncMock()
     monkeypatch.setattr(mp, "AsyncZeroconf", MagicMock(return_value=zc_instance))
 
-    pub = MdnsPublisher(port=6969, data_dir=tmp_path)
+    (tmp_path / "class" / "net" / "eth0" / "device").mkdir(parents=True)
+    pub = MdnsPublisher(port=6969, data_dir=tmp_path, sys_root=tmp_path)
     await pub.start()
 
     addresses = []
@@ -91,7 +93,7 @@ async def test_publishes_when_default_route_is_absent(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_multi_homed_host_advertises_every_non_loopback_ipv4(monkeypatch, tmp_path):
+async def test_card_with_two_addresses_announces_each_on_its_own(monkeypatch, tmp_path):
     monkeypatch.setattr(mp.socket, "socket", _SuccessfulSocket)
 
     fake_ifaddr = _make_fake_ifaddr([
@@ -105,13 +107,18 @@ async def test_multi_homed_host_advertises_every_non_loopback_ipv4(monkeypatch, 
     zc_instance.async_close = AsyncMock()
     monkeypatch.setattr(mp, "AsyncZeroconf", MagicMock(return_value=zc_instance))
 
-    pub = MdnsPublisher(port=6969, data_dir=tmp_path)
+    (tmp_path / "class" / "net" / "eth0" / "device").mkdir(parents=True)
+    pub = MdnsPublisher(port=6969, data_dir=tmp_path, sys_root=tmp_path)
     await pub.start()
 
-    info = zc_instance.async_register_service.await_args.args[0]
-    assert len(info.addresses) == 2
-    assert socket.inet_aton("192.168.1.42") in info.addresses
-    assert socket.inet_aton("10.0.0.5") in info.addresses
+    announced = [
+        c.args[0].addresses
+        for c in zc_instance.async_register_service.await_args_list
+    ]
+    assert announced == [
+        [socket.inet_aton("192.168.1.42")],
+        [socket.inet_aton("10.0.0.5")],
+    ]
 
 
 # --- New tests for choose_hostname and MdnsPublisher hostname selection ---
