@@ -22,6 +22,9 @@ IFACE = "org.taos.KWinBridge"
 PREFIX = os.environ.get("TAOS_KWIN_PREFIX", "/opt/taos/kwin")
 SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/bridge.js")
 SCRIPT_NAME = "taos-bridge"
+# The window rule (a new window fits the usable area) is its own script, so a session can leave it out.
+FIT_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-fit.js")
+FIT_SCRIPT_NAME = "taos-window-fit"
 
 # Named commands a key can run (bridge.js names the key; nothing from the script is executed as text).
 COMMANDS = {
@@ -73,6 +76,15 @@ def locked_refusal(name):
     if str(name) in SCREENSHOT_VERBS and screen_locked():
         return LOCKED_MESSAGE
     return None
+
+
+def window_scripts():
+    """The KWin scripts this session loads, as (path, name). The phone session (every window maximised) has
+    no window-fit rule."""
+    scripts = [(SCRIPT, SCRIPT_NAME)]
+    if os.environ.get("TAOS_KWIN_PROFILE") != "mobile":
+        scripts.append((FIT_SCRIPT, FIT_SCRIPT_NAME))
+    return scripts
 
 
 def int_id(uuid):
@@ -248,8 +260,9 @@ def daemon():
 
     def start_script():
         try:
-            load_script(SCRIPT, SCRIPT_NAME)
-            log("window script loaded")
+            for path, name in window_scripts():
+                load_script(path, name)
+                log("window script loaded: %s" % name)
         except Exception as e:  # KWin not up yet: retried by the name watch and the timer
             log("cannot load the window script yet: %s" % e)
             return True

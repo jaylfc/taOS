@@ -100,6 +100,7 @@ jobs:
           native/kwin/tests/test_repo_hygiene.sh
           native/kwin/tests/test_static_check.sh
           native/kwin/tests/test_mobile_session.sh
+          node native/kwin/tests/test_window_fit.js
       - name: Desktop installer on KWin (fake root)
         run: |
           sudo apt-get update
@@ -111,6 +112,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-pytest python3-yaml
           python3 -m pytest tests/test_distro_*.py -q -p no:cacheprovider --noconftest
+
+  kwin-window-fit:
+    # The window rule against the KWin the desktop ships (Debian trixie, KWin 6), on virtual outputs.
+    # ubuntu-24.04 has KWin 5, whose script API is different.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: debian:trixie
+      options: --cap-add SYS_NICE  # kwin_wayland carries this file capability and cannot start without it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: KWin, Chromium and the bridge's Python packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends kwin-wayland dbus-daemon dbus-bin python3-dbus python3-gi \
+            chromium fonts-dejavu-core
+      - name: window-fit in a real KWin
+        env:
+          TAOS_TEST_REQUIRE_KWIN: "1"
+        run: python3 native/kwin/tests/window-fit/test_window_fit_kwin.py
 
   rust:
     runs-on: ubuntu-24.04
