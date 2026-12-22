@@ -23,6 +23,7 @@ TaosWindow {
     readonly property bool narrow: width < 700
     readonly property bool mid: width >= 700 && width < 900
     property alias engine: board
+    property alias tabRegistry: registry
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
 
     BoardEngine {
@@ -32,10 +33,95 @@ TaosWindow {
         windowActive: win.active
     }
 
-    Component.onCompleted: { board.applyArguments(Taos.arguments); takePanelFlag(Taos.arguments) }
+    Component.onCompleted: { openArguments(Taos.arguments); takePanelFlag(Taos.arguments) }
     Connections {
         target: Taos
-        function onActivated(args) { board.applyArguments(args); win.takePanelFlag(args) }
+        function onActivated(args) { win.openArguments(args); win.takePanelFlag(args) }
+    }
+
+    // ---- the project's tabs ----------------------------------------------------------------------
+    ProjectContext {
+        id: projectContext
+        objectName: "projectContext"
+        property string shownProject: ""
+        projectId: board.myWork ? "" : board.selectedProjectId
+        onProjectChanged: if (projectId !== shownProject) { shownProject = projectId; win.openTab() }
+    }
+    TabRegistry {
+        id: registry
+        onPicked: (id) => projectContext.rememberTab(id)
+        onIdsChanged: win.openTab()
+        onCurrentIdChanged: Qt.callLater(win.focusContent)
+    }
+    property string lastCard: ""
+    property string cardBehindTab: ""   // `--tab x --card y`: the tab was asked for, so the card waits on the board
+    function openArguments(args) {
+        const flag = (name) => { const i = args.indexOf(name); return i >= 0 && i + 1 < args.length ? args[i + 1] : "" }
+        cardBehindTab = flag("--tab") !== "" ? flag("--card") : ""
+        const decides = projectContext.takeArguments(args)
+        board.applyArguments(args)
+        if (decides && projectContext.launchPending()) openTab()
+    }
+    function openTab() { registry.currentId = projectContext.openingTab(registry.ids) }
+    function focusContent() {
+        const layout = win.narrow ? null : desktop.item
+        if (!layout || layout.stripFocused) return
+        if (registry.currentId === "board") layout.focusBoard()
+        else pageHost.forceActiveFocus()
+    }
+    Connections {
+        target: board
+        // a card opened from anywhere (the jump palette, a notification) is shown on the board
+        function onSelectedChanged() {
+            const id = board.selectedCardId
+            if (id !== "" && id !== win.lastCard && id !== win.cardBehindTab) registry.show("board")
+            win.lastCard = id
+        }
+        function onStateChanged() { if (board.state === "ready" && !board.stale && projectContext.state === "error") projectContext.refresh() }
+    }
+
+    readonly property bool tabKeys: win.signedIn && projectContext.projectId !== "" && !members.visible
+                                    && !(win.narrow && board.selectedCardId !== "")
+    Shortcut { sequences: ["Ctrl+PgDown"]; enabled: win.tabKeys; onActivated: registry.step(1) }
+    Shortcut { sequences: ["Ctrl+PgUp"]; enabled: win.tabKeys; onActivated: registry.step(-1) }
+    Instantiator {
+        model: 9
+        delegate: Shortcut { required property int index; sequences: ["Ctrl+" + (index + 1)]; enabled: win.tabKeys
+                             onActivated: registry.pickAt(index) }
+    }
+
+    // The tab pages live here and are lent to whichever layout is up, so a page keeps its state when the window
+    // turns narrow. Each one is loaded the first time its tab is shown.
+    FocusScope {
+        id: pageHost
+        parent: win.narrow ? (phone.item ? phone.item.pageSlot : null) : (desktop.item ? desktop.item.pageSlot : null)
+        anchors.fill: parent
+        Repeater {
+            model: registry.tabs.filter(t => t.id !== "board")
+            delegate: Loader {
+                id: page
+                required property var modelData
+                readonly property bool current: registry.currentId === modelData.id && projectContext.projectId !== ""
+                anchors.fill: parent
+                visible: current
+                focus: current
+                function load() {
+                    if (current && String(source) === "")
+                        setSource(modelData.page, {context: projectContext, board: board, narrow: win.narrow, mid: win.mid,
+                                                   active: true, startupArgs: projectContext.startupArgs})
+                }
+                onCurrentChanged: load()
+                Component.onCompleted: load()
+                onLoaded: {
+                    item.narrow = Qt.binding(() => win.narrow)
+                    item.mid = Qt.binding(() => win.mid)
+                    item.active = Qt.binding(() => page.current)
+                    item.startupArgs = Qt.binding(() => projectContext.startupArgs)
+                    // a page may ask for another tab (an overview tile, say)
+                    if (item.tabRequested) item.tabRequested.connect((id) => registry.pick(id))
+                }
+            }
+        }
     }
 
     SignInForm { anchors.fill: parent; visible: !win.signedIn; appName: qsTr("Projects") }
@@ -46,7 +132,7 @@ TaosWindow {
         anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
         active: win.signedIn && !win.narrow
         visible: active
-        sourceComponent: DesktopLayout { engine: board; mid: win.mid; onMembersRequested: members.open() }
+        sourceComponent: DesktopLayout { engine: board; registry: win.tabRegistry; mid: win.mid; onMembersRequested: members.open() }
     }
     Loader {
         id: phone
@@ -54,7 +140,7 @@ TaosWindow {
         anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
         active: win.signedIn && win.narrow
         visible: active
-        sourceComponent: PhoneLayout { engine: board; onMembersRequested: members.open() }
+        sourceComponent: PhoneLayout { engine: board; registry: win.tabRegistry; onMembersRequested: members.open() }
     }
 
     // The project's members and agent invites: a dialog, or a sheet on a phone. `--members` opens it and

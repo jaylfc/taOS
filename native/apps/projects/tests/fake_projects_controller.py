@@ -22,7 +22,21 @@ Control: POST /__fake/projects with any of
   {"members": {...}}                  members and invites knobs (see fake_members.py)
 GET /__fake/projects -> {"reqs": [{method, path, query, body}], "streams": n, "stream_total": n,
 "last_event_ids": [..]}.
+
+Tab fakes: every ../<tab>/tests/fake_*.py is loaded (module names are unique across tabs) and may define
+  seed()                                         back to its seeded state
+  handle(handler, verb, path, query, body)       True when it answered; asked for EVERY path, before a
+                                                 project is looked up by id (files routes carry the slug).
+                                                 A GET with a WebSocket upgrade comes here too and may
+                                                 keep the connection.
+  control(body)                                  every control POST
+  stats() -> dict                                merged into GET /__fake/projects
+A path a plugin answers never reaches the project routes, so "delay_ms", "unreachable", "fail_next" and "reqs" do
+not apply to it: a tab fake that needs those keeps its own knobs in control() and its own record in stats().
+$TAOS_PROJECTS_FAKE_PLUGINS names one more folder with a tests/ of its own (the shell test's probe).
 """
+import glob
+import importlib.util
 import json
 import os
 import queue
@@ -38,6 +52,32 @@ import fake_controller as fc  # noqa: E402
 import board_gen  # noqa: E402
 import fake_members  # noqa: E402
 
+
+def load_plugins():
+    extra = os.environ.get("TAOS_PROJECTS_FAKE_PLUGINS")
+    paths = glob.glob(os.path.join(HERE, "..", "*", "tests", "fake_*.py"))
+    if extra:
+        paths += glob.glob(os.path.join(extra, "tests", "fake_*.py"))
+    out = []
+    for path in sorted(paths):
+        name = os.path.splitext(os.path.basename(path))[0]
+        if name in sys.modules:
+            raise RuntimeError("two fakes are called %s: module names must be unique across tabs" % name)
+        spec = importlib.util.spec_from_file_location(name, path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        sys.path.append(os.path.dirname(path))
+        spec.loader.exec_module(mod)
+        out.append(mod)
+    return out
+
+
+PLUGINS = load_plugins()
+
+
+def hook(name, *args):
+    return [getattr(p, name)(*args) for p in PLUGINS if hasattr(p, name)]
+
 lk = threading.RLock()
 P = {}
 replay = {}      # project id -> [(id, payload)] last 32
@@ -51,7 +91,7 @@ def seed():
         P.update(
             projects=[
                 dict(id="prj-taos", name="taOS", slug="taos", description="The OS itself", status="active",
-                     user_id="usr_1", lead_member_id="taos-dev"),
+                     user_id="usr_1", lead_member_id="taos-dev", created_at=board_gen.BASE - 86400 * 90),
                 dict(id="prj-site", name="Website", slug="site", description="taos.my", status="active",
                      user_id="usr_1", lead_member_id=None),
                 dict(id="prj-empty", name="Scratch", slug="scratch", description="", status="active",
@@ -84,6 +124,7 @@ def seed():
         ]
         P["seed_open"] = first_open
     fake_members.seed()
+    hook("seed")
 
 
 def now():
@@ -178,10 +219,26 @@ class H(fc.H):
     def do_PATCH(self):
         self.route("PATCH")
 
+    def do_PUT(self):
+        self.route("PUT")
+
+    def plugged(self, verb, path, q):
+        """True when a tab fake answered."""
+        body = self.body() if verb != "GET" else {}
+        return any(p.handle(self, verb, path, q, body) for p in PLUGINS if hasattr(p, "handle"))
+
+    def r_PUT(self, path, q):
+        if not self.plugged("PUT", path, q):
+            self.send_json({"detail": "Not Found"}, 404)
+
     def r_PATCH(self, path, q):
+        if self.plugged("PATCH", path, q):
+            return
         return self.projects("PATCH", path, q)
 
     def r_GET(self, path, q):
+        if self.plugged("GET", path, q):
+            return
         if path.startswith("/api/projects"):
             return self.projects("GET", path, q)
         if path == "/auth/me" and not self.headers.get("Authorization", "").startswith("Bearer "):
@@ -193,11 +250,15 @@ class H(fc.H):
         return fc.H.r_GET(self, path, q)
 
     def r_DELETE(self, path, q):
+        if self.plugged("DELETE", path, q):
+            return
         if path.startswith("/api/projects"):
             return self.projects("DELETE", path, q)
         return self.send_json({"detail": "Not Found"}, 404)
 
     def r_POST(self, path, q):
+        if self.plugged("POST", path, q):
+            return
         if path.startswith("/api/projects"):
             return self.projects("POST", path, q)
         return fc.H.r_POST(self, path, q)
@@ -407,13 +468,14 @@ class H(fc.H):
                     return self.send_json(dict(reqs=P["reqs"], streams=sum(len(v) for v in streams.values()),
                                                stream_total=meta["stream_total"],
                                                tasks={k: v for k, v in P["tasks"].items() if k == self.headers.get("X-Task")},
-                                               **fake_members.stats()))
+                                               **fake_members.stats(), **{k: v for d in hook("stats") for k, v in d.items()}))
             b = self.body()
             if b.get("seed"):
                 seed()
                 with lk:
                     meta["epoch"] += 1
             fake_members.control(b)
+            hook("control", b)
             if "event" in b:
                 publish(b.get("project_id", "prj-taos"), b["event"]["kind"], b["event"].get("payload", {}))
             if "act" in b:

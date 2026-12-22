@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Offscreen screenshots of the Projects app against the fake controller (effects such as blur do not render
 # offscreen; the rest does).
-#   shots.sh <build dir> <out dir> [matrix|quick]
+#   shots.sh <build dir> <out dir> [matrix|quick|probe]
+#   shots.sh <build dir> <out dir> tab <tab id>    that tab on desktop, mid and phone, dark and light (--tab)
 # Needs python3. Starts the fake controller on a free port, seeds a desktop session, takes the shots, stops it.
 set -euo pipefail
 B=$1; OUT=$2; MODE=${3:-matrix}
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT"
 export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
+# private everything: the app is single instance through a socket in TMPDIR and reads the person's settings
+export TMPDIR="$XDG_RUNTIME_DIR" XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config" XDG_DATA_HOME="$XDG_RUNTIME_DIR/data" XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache"
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=${QT_QUICK_BACKEND:-software} TAOS_SCREENSHOT_DELAY_MS=${DELAY:-4500}
 CACHE="$(mktemp -d)"; export TAOS_PROJECTS_CACHE="$CACHE"
 
@@ -32,6 +35,17 @@ shot() {
 
 if [ "$MODE" = quick ]; then
   shot quick-wide-dark 1920x1080 dark
+  exit 0
+fi
+
+if [ "$MODE" = tab ]; then
+  TAB=${4:?tab id}
+  for size in 1280x820 1920x1080 800x900 390x844; do
+    for variant in dark light; do
+      ctl '{"seed":true}'
+      shot "tab-$TAB-$size-$variant" "$size" "$variant" --project prj-taos --tab "$TAB"
+    done
+  done
   exit 0
 fi
 
