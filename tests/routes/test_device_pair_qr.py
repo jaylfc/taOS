@@ -68,7 +68,7 @@ class TestTheWholeWay:
         assert await _active(client) is None
         assert (await _card(client, pid))["status"] == "answered"
         assert _pairing_events(seen) == [(pid, "new"), (pid, "scanned"), (pid, "ended")]
-        assert all(set(p) == {"id", "state"} and ch == f"user:{_owner(app)}"
+        assert all(set(p) == {"id", "ref", "state"} and ch == f"user:{_owner(app)}"
                    for ch, kind, p in seen if kind == "device_pair_request")
 
     async def test_approve_from_decisions_after_the_scan(self, client, app, device):
