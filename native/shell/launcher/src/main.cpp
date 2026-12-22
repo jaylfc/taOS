@@ -5,7 +5,6 @@
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
-#include <QScreen>
 #include <QSocketNotifier>
 #include <QtQml>
 #include <csignal>

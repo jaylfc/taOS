@@ -38,6 +38,7 @@ int main(int argc, char **argv) {
     QTemporaryDir dir;
     twoscreens::usePlatform(dir);
     QGuiApplication app(argc, argv);
+    twoscreens::addTouchScreen();
     TestOverlayHost t;
     return QTest::qExec(&t, argc, argv);
 }

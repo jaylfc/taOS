@@ -2,7 +2,6 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QQmlEngine>
-#include <QScreen>
 #include <QSocketNotifier>
 #include <QtQml>
 #include <csignal>

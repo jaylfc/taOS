@@ -12,7 +12,7 @@ untouched by this directory.
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
-| `common/` | theme loader, glass style, the shared app location model (`location.h`) `FormFactor` (`formfactor.h`) and the window loader that gives each window its own (`viewloader.h`), used by the bar, the frame, the overview, the launcher and the dock |
+| `common/` | theme loader, glass style, the shared app location model (`location.h`), `FormFactor` (`formfactor.h`) and the window loader that gives each window its own (`viewloader.h`); used by the bar, the greeter, the frame, the overview, the launcher and the dock. The greeter does not use the loader |
 | `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server. Its tests reuse the bar's D-Bus test fakes (`bar/tests/fakebus.h`), so they compile `bar/src/dbusutil.cpp` and add `bar/src` to the include path rather than linking the whole bar core. |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
@@ -333,12 +333,13 @@ header); the unit tests (`test_swaytree`, `test_windowlist`, `test_packing`, `te
 `FormFactor` says what the output a window is on is, so a shell component does not have to work it out from its own
 width. Every bar, frame, launcher, overview and dock window has its own: load a window's QML with
 `taos::loadView()` (`common/viewloader.h`) and its QML can read `FormFactor`. It follows the window to another
-screen, so a phone driving a monitor reports desktop there and phone on itself, also after one of them is
-unplugged. Nothing in the shipped QML reads it yet, so nothing looks different.
+screen, so a phone driving a monitor reports phone on itself and, on a monitor with a shorter side of 1024 dp or
+more, desktop there, also after one of them is unplugged. Touch is known for the session and not per output, so
+on a smaller monitor (1366x768) that phone says `tablet`. Nothing in the shipped QML reads it yet, so nothing looks different.
 
 | Property | Values |
 |---|---|
-| `surface` | `phone` (shorter side under 600 dp, whichever way up), else `tablet` (under 1024 dp wide), else `desktop` |
+| `surface` | by the shorter side, whichever way up, and only with a touch screen: `phone` under 600 dp, `tablet` under 1024 dp. Everything else is `desktop`, so every output without touch |
 | `sizeClass` | from the width: `compact` under 600 dp, `regular` 600 to 1023, `expanded` from 1024. A phone on its side is `regular` |
 | `orientation` | `portrait` when higher than wide, else `landscape` |
 | `inputType` | `touch`, `pointer` or `both`. A touchpad and a listed keyboard count as pointer (but see below for Wayland); the placeholders Qt invents when there is no mouse or keyboard do not count |

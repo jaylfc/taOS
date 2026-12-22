@@ -20,7 +20,7 @@ private slots:
         QCOMPARE(ff.sizeClass(), QStringLiteral("regular"));
         QCOMPARE(ff.surface(), QStringLiteral("tablet"));
 
-        ff.setSize(QSize(1200, 900));
+        ff.setSize(QSize(1440, 1100));
         QCOMPARE(ff.sizeClass(), QStringLiteral("expanded"));
         QCOMPARE(ff.surface(), QStringLiteral("desktop"));
     }
@@ -36,6 +36,33 @@ private slots:
         for (const QSize &desk : {QSize(1280, 720), QSize(1366, 768), QSize(1920, 1080)})
             QCOMPARE(FormFactor(desk, 1, FormFactor::Pointer).surface(), QStringLiteral("desktop"));
         QCOMPARE(FormFactor(QSize(820, 1180), 1, FormFactor::Touch).surface(), QStringLiteral("tablet"));
+    }
+    // The shorter side decides, and only a touch screen makes a phone or a tablet.
+    void surfaceFromShorterSideAndTouch_data() {
+        QTest::addColumn<QSize>("dp");
+        QTest::addColumn<int>("inputs");
+        QTest::addColumn<QString>("surface");
+        const int mouse = FormFactor::Pointer, touch = FormFactor::Touch, both = touch | mouse;
+        QTest::newRow("1920x1080 at scale 2, no touch") << QSize(960, 540) << mouse << "desktop";
+        QTest::newRow("upright monitor 768x1366") << QSize(768, 1366) << mouse << "desktop";
+        QTest::newRow("upright monitor 864x1536") << QSize(864, 1536) << mouse << "desktop";
+        QTest::newRow("small output, no input at all") << QSize(390, 844) << int(FormFactor::NoInput) << "desktop";
+        QTest::newRow("tablet upright") << QSize(820, 1180) << touch << "tablet";
+        QTest::newRow("tablet turned") << QSize(1180, 820) << touch << "tablet";
+        QTest::newRow("phone upright") << QSize(390, 844) << touch << "phone";
+        QTest::newRow("phone turned") << QSize(844, 390) << touch << "phone";
+        QTest::newRow("shorter side 599") << QSize(599, 900) << touch << "phone";
+        QTest::newRow("shorter side 600") << QSize(900, 600) << touch << "tablet";
+        QTest::newRow("shorter side 1023") << QSize(1400, 1023) << touch << "tablet";
+        QTest::newRow("shorter side 1024") << QSize(1024, 1400) << touch << "desktop";
+        QTest::newRow("big touch monitor") << QSize(1920, 1080) << both << "desktop";
+        QTest::newRow("small touch laptop") << QSize(1366, 768) << both << "tablet";
+    }
+    void surfaceFromShorterSideAndTouch() {
+        QFETCH(QSize, dp);
+        QFETCH(int, inputs);
+        QFETCH(QString, surface);
+        QCOMPARE(FormFactor(dp, 1, FormFactor::InputFlags(inputs)).surface(), surface);
     }
     void overrideEqualsTheRealOutput() {
         const struct { const char *name; QSize size; FormFactor::InputFlags in; } cases[] = {

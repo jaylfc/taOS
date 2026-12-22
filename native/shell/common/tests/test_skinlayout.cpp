@@ -81,6 +81,15 @@ private slots:
         QVERIFY(!p.ok);
         QVERIFY2(p.message().contains("unknown piece 'toaster'"), qPrintable(p.message()));
     }
+    // An empty list could not be told from "not set", and a piece exists once.
+    void emptyAndRepeatedPiecesAreRefused() {
+        const ThemeParse none = parse(goodTheme("mine"), {}, {{"compact", QJsonArray{}}});
+        QVERIFY(!none.ok);
+        QVERIFY2(none.message().contains("layout.compact must name at least one piece"), qPrintable(none.message()));
+        const ThemeParse twice = parse(goodTheme("mine"), {}, {{"regular", QJsonArray{"dock", "topBar", "dock"}}});
+        QVERIFY(!twice.ok);
+        QVERIFY2(twice.message().contains("layout.regular: 'dock' is listed twice"), qPrintable(twice.message()));
+    }
     void layoutPiecesDefaultEmpty() {
         const ThemeParse p = parse(goodTheme("mine"));
         QVERIFY2(p.ok, qPrintable(p.message()));

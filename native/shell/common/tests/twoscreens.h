@@ -13,6 +13,7 @@
 #include <QQuickView>
 #include <QScreen>
 #include <QTemporaryDir>
+#include <QTest>
 #include <qpa/qplatformnativeinterface.h>
 #include <qpa/qplatformscreen.h>
 #include <qpa/qwindowsysteminterface.h>
@@ -47,6 +48,9 @@ inline QScreen *named(const char *name) {
         if (s->name() == QLatin1String(name)) return s;
     return nullptr;
 }
+
+// A touch screen for the session, after the QGuiApplication: without one no output is a phone.
+inline void addTouchScreen() { QTest::createTouchDevice(); }
 
 // Plug exactly these outputs. The offscreen platform offers this to tests as a native function.
 inline bool plug(bool desk, bool phone) {

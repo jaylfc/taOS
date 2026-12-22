@@ -12,7 +12,7 @@ class QWindow;
 
 // FormFactor: what a single output/surface is and how it is used. One instance
 // per window, reporting the screen that window is on (a phone driving an external
-// monitor reports desktop there). Every property NOTIFYs `changed`, so QML
+// monitor with a shorter side of 1024 dp or more reports desktop there). Every property NOTIFYs `changed`, so QML
 // bindings follow a resize, a move to another screen or an override without
 // anything restarting.
 //
@@ -20,11 +20,14 @@ class QWindow;
 //   compact   width  < 600 dp
 //   regular   600 <= width < 1024 dp
 //   expanded  width >= 1024 dp
-// surface is what the device is, so turning it round must not change a phone:
-//   phone     shorter side < 600 dp, whichever way up
-//   tablet    any other output narrower than 1024 dp
-//   desktop   the rest
-// A phone on its side is therefore surface phone with sizeClass regular.
+// surface is what the device is, so turning it round changes nothing. It goes by
+// the shorter side, and only with a touch screen present (in the session, not
+// per output):
+//   phone     touch and shorter side < 600 dp
+//   tablet    touch and 600 <= shorter side < 1024 dp
+//   desktop   the rest, so every output without touch
+// A phone on its side is therefore surface phone with sizeClass regular. It
+// depends on the same device list as inputType, with the limits below.
 // orientation is portrait when height is greater than width, else landscape.
 // inputType is touch, pointer or both, from Qt's input device list. It is read
 // when the window is made and again when its screen or that screen's geometry
@@ -101,7 +104,7 @@ private:
     void recompute();
     void followScreen(QScreen *screen);
     static QString sizeClassForWidth(int widthDp);
-    static QString surfaceForSize(const QSize &dp);
+    static QString surfaceForSize(const QSize &dp, bool touch);
 
     QSize m_size;
     qreal m_devicePixelRatio;

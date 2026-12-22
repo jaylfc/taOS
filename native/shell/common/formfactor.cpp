@@ -124,7 +124,7 @@ void FormFactor::recompute() {
     const QString nextSizeClass = sizeClassForWidth(size.width());
     const QString nextInputType = QLatin1String(!(inputs & Touch) ? kPointer : inputs & Pointer ? kBoth : kTouch);
     const QString nextOrientation = QLatin1String(size.height() > size.width() ? kPortrait : kLandscape);
-    const QString nextSurface = surfaceForSize(size);
+    const QString nextSurface = surfaceForSize(size, inputs & Touch);
 
     bool anythingChanged = false;
     if (m_sizeClass != nextSizeClass) { m_sizeClass = nextSizeClass; anythingChanged = true; }
@@ -140,7 +140,8 @@ QString FormFactor::sizeClassForWidth(int widthDp) {
     return QLatin1String(kExpanded);
 }
 
-QString FormFactor::surfaceForSize(const QSize &dp) {
-    if (qMin(dp.width(), dp.height()) < 600) return QLatin1String(kPhone);
-    return QLatin1String(dp.width() < 1024 ? kTablet : kDesktop);
+QString FormFactor::surfaceForSize(const QSize &dp, bool touch) {
+    const int shorter = qMin(dp.width(), dp.height());
+    if (!touch || shorter >= 1024) return QLatin1String(kDesktop);
+    return QLatin1String(shorter < 600 ? kPhone : kTablet);
 }

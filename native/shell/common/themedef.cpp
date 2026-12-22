@@ -221,10 +221,12 @@ void parseLayout(const QJsonObject &o, ThemeDef *d, QStringList &errors) {
         const QJsonValue v = o.value(key);
         if (!v.isArray()) { errors << QStringLiteral("layout.%1 must be a list of pieces").arg(key); continue; }
         QStringList list;
-        bool bad = false;
+        bool bad = v.toArray().isEmpty();   // [] could not be told from "not set"
+        if (bad) errors << QStringLiteral("layout.%1 must name at least one piece").arg(key);
         for (const QJsonValue &x : v.toArray()) {
             const QString p = x.toString();
             if (!knownPieces.contains(p)) { bad = true; errors << QStringLiteral("layout.%1: unknown piece '%2' (known: %3)").arg(key, p, knownPieces.join(QStringLiteral(", "))); }
+            else if (list.contains(p)) { bad = true; errors << QStringLiteral("layout.%1: '%2' is listed twice").arg(key, p); }
             else list << p;
         }
         if (!bad) l.pieces.insert(key, list);
