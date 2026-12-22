@@ -99,7 +99,7 @@ async def test_no_frame_leaves_after_the_device_is_gone(live):
 
 
 @pytest.mark.asyncio
-async def test_agent_events_go_on_while_the_session_list_hangs(live, clock, fast, monkeypatch):
+async def test_agent_events_go_on_while_the_session_list_hangs(live, clock, fast, monkeypatch):  # noqa: F811
     device = await live.device(live.admin_id)
     asked = asyncio.Event()
 
