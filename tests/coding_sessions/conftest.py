@@ -106,5 +106,6 @@ def clock(monkeypatch):
 async def live(app, client):
     # Lifespan-owned; the client fixture bypasses the lifespan.
     await app.state.coding_live_store.init()
+    app.state.device_tls_running = lambda: True  # set by the server runner
     yield Live(app, client)
     await app.state.coding_live_store.close()

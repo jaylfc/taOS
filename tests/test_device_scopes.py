@@ -473,3 +473,12 @@ async def test_push_fanout_skips_embedded_and_wearos(platform):
         dev, {"title": "t", "body": "b"}, None, Boom(), Boom(), device_store=None)
     assert out == "skipped"
     assert await send_device_push(dev, {}, apns_sender=Boom(), up_sender=Boom()) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["ios", "watchos", "android", "wearos", "embedded", "linux", ""])
+async def test_coding_sessions_and_tasks_are_off_for_every_new_device(dapp, platform):
+    from tinyagentos.device_scopes import effective_scopes
+
+    device = await dapp.state.device_store.register(user_id="u1", platform=platform)
+    assert not effective_scopes(device) & {"sessions:read", "tasks:read"}

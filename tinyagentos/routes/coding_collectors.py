@@ -37,12 +37,18 @@ def signed_in_person(request: Request) -> str:
     return user_id
 
 
-def _pin(request: Request) -> dict:
-    """The controller's certificate fingerprint, as device pairing hands it out."""
+def _pin(request: Request) -> dict | None:
+    """The certificate fingerprint and port a collector pins, or None while the
+    secure device port is not running."""
     fingerprint = getattr(request.app.state, "device_tls_fingerprint", None)
-    if not fingerprint:
-        return {}
+    running = getattr(request.app.state, "device_tls_running", None)
+    if not fingerprint or running is None or not running():
+        return None
     return {"server_cert_fingerprint": fingerprint, "tls_port": device_tls_port()}
+
+
+def _no_port() -> JSONResponse:
+    return JSONResponse({"error": "the secure device port is not running"}, status_code=503)
 
 
 class CollectorIn(BaseModel):
@@ -66,11 +72,13 @@ def _not_found() -> JSONResponse:
 async def create_credential(
     body: CollectorIn, request: Request, user_id: str = Depends(signed_in_person)
 ):
+    if (pin := _pin(request)) is None:
+        return _no_port()
     made = await request.app.state.coding_live_store.create_collector(user_id, body.machine)
     if made is None:
         return JSONResponse(
             {"error": "machine already has a credential, or too many machines"}, status_code=409)
-    return {**made, **_pin(request)}  # the only time the credential is readable
+    return {**made, **pin}  # the only time the credential is readable
 
 
 @router.get(_CREDENTIALS)
@@ -82,9 +90,11 @@ async def list_credentials(request: Request, user_id: str = Depends(signed_in_pe
 async def approve_credential(
     collector_id: str, request: Request, user_id: str = Depends(signed_in_person)
 ):
+    if (pin := _pin(request)) is None:
+        return _no_port()
     if not await request.app.state.coding_live_store.approve(user_id, collector_id):
         return _not_found()
-    return {"approved": True, **_pin(request)}
+    return {"approved": True, **pin}
 
 
 @router.delete(_CREDENTIALS + "/{collector_id}")
