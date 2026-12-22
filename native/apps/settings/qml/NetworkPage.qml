@@ -96,11 +96,15 @@ PageBase {
                         font.family: "Inter"
                         Accessible.name: qsTr("Password for %1").arg(net.ssid)
                         background: Rectangle { radius: 7; color: TaosStyle.track; border.width: pw.activeFocus ? 2 : 1; border.color: pw.activeFocus ? TaosStyle.focusRing : TaosStyle.hairline }
-                        onAccepted: page.wifi.submitPassword(net.ssid, text)
-                        onVisibleChanged: if (visible) { text = ""; forceActiveFocus() }
+                        // The password leaves the field as it is handed over, and on anything that gives up on it.
+                        function send() { var t = text; text = ""; page.wifi.submitPassword(net.ssid, t) }
+                        onAccepted: send()
+                        onVisibleChanged: { text = ""; if (visible) forceActiveFocus() }
+                        Keys.onEscapePressed: { text = ""; page.wifi.cancelPassword() }
+                        Connections { target: page; function onShownChanged() { if (!page.shown) pw.text = "" } }
                     }
-                    Btn { text: qsTr("Cancel"); onClicked: page.wifi.cancelPassword() }
-                    Btn { text: qsTr("Join"); kind: "accent"; onClicked: page.wifi.submitPassword(net.ssid, pw.text) }
+                    Btn { text: qsTr("Cancel"); onClicked: { pw.text = ""; page.wifi.cancelPassword() } }
+                    Btn { text: qsTr("Join"); kind: "accent"; onClicked: pw.send() }
                 }
             }
         }

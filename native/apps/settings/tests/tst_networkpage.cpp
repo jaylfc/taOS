@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Settings > Network keeps no Wi-Fi password: it leaves the field on Join, Cancel, Escape, leaving the page and hiding
+// the window. NetworkManager is a scripted one on a private bus.
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickWindow>
+
+#include "apphost.h"
+#include "fakenm.h"
+#include "rig.h"
+#include "taosqt/qmlregister.h"
+
+using namespace Qt::StringLiterals;
+
+class TstNetworkPage : public QObject
+{
+    Q_OBJECT
+    const QString m_password = u"hunter2-secret-pw"_s;
+    PrivateBus m_bus;
+    QDBusConnection m_fakeBus{u"none"_s};
+    std::unique_ptr<FakeNm> m_nm;
+    std::unique_ptr<Rig> m_rig;
+    std::unique_ptr<Taos::Session> m_session;
+    std::unique_ptr<Taos::AppContext> m_context;
+    std::unique_ptr<QQmlEngine> m_engine;
+    std::unique_ptr<QObject> m_root;
+    QQuickWindow *m_win = nullptr;
+    int m_n = 0;
+
+    QQuickItem *item(const std::function<bool(QQuickItem *)> &pred) { return findItem(m_win->contentItem(), pred); }
+    QQuickItem *pass()
+    {
+        return item([](QQuickItem *i) { return i->property("echoMode").toInt() == 2 && i->property("placeholderText").isValid() && i->isVisible(); });
+    }
+    void press(const QString &label)
+    {
+        QQuickItem *b = item([&](QQuickItem *i) {
+            return i->isVisible() && i->property("text").toString() == label && i->metaObject()->indexOfSignal("clicked()") >= 0
+                   && i->parentItem() == pass()->parentItem();
+        });
+        QVERIFY2(b, qPrintable(label));
+        QVERIFY(QMetaObject::invokeMethod(b, "clicked"));
+    }
+    QQuickItem *ask()
+    {
+        QVariant wifi = m_rig->ctx->property("wifi");
+        if (!waitFor([&] { return item([](QQuickItem *i) { return i->property("ssid").toString() == u"Neighbour"_s; }) != nullptr; }, 5000))
+            return nullptr;
+        QMetaObject::invokeMethod(wifi.value<QObject *>(), "connectTo", Q_ARG(QString, u"Neighbour"_s));
+        if (!waitFor([&] { return pass() != nullptr; }, 5000))
+            return nullptr;
+        QTest::qWait(100);
+        pass()->setProperty("text", m_password);
+        return pass();
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY2(m_bus.start(), "dbus-daemon");
+        Taos::registerQmlTypes();
+    }
+    void init()
+    {
+        ++m_n;
+        m_fakeBus = m_bus.connect(u"nm%1"_s.arg(m_n));
+        m_nm = std::make_unique<FakeNm>(m_fakeBus);
+        m_nm->addWifi(30);
+        m_nm->addAp(u"Neighbour"_s, 55, true);
+        QVERIFY(m_fakeBus.registerService(NM));
+        m_rig = std::make_unique<Rig>(u"owner.json"_s, true, m_bus.address());
+        m_session = std::make_unique<Taos::Session>(Taos::ClientOptions());
+        m_context = std::make_unique<Taos::AppContext>(m_session.get(), u"my.taos.settings"_s);
+        m_context->setStyle(m_rig->ctx->style());
+        m_engine = std::make_unique<QQmlEngine>();
+        m_context->setEngine(m_engine.get());
+        qmlRegisterSingletonInstance("Taos.Settings", 1, 0, "Settings", m_rig->ctx);
+        qmlRegisterSingletonInstance("Taos", 1, 0, "Taos", m_context.get());
+        m_engine->addImportPath(u"qrc:/taos/qml"_s);
+        QQmlComponent c(m_engine.get());
+        c.setData("import QtQuick\nimport \".\"\nWindow { width: 800; height: 700; visible: true\n"
+                  "    NetworkPage { objectName: \"page\"; anchors.fill: parent } }\n", QUrl(u"qrc:/my.taos.settings/probe.qml"_s));
+        m_root.reset(c.create());
+        QVERIFY2(m_root, qPrintable(c.errorString()));
+        m_win = qobject_cast<QQuickWindow *>(m_root.get());
+        QVERIFY(m_win);
+    }
+    void cleanup()
+    {
+        m_root.reset();
+        m_engine.reset();
+        m_context.reset();
+        m_session.reset();
+        m_rig.reset();
+        m_fakeBus.unregisterService(NM);
+        m_nm.reset();
+    }
+
+    void join_takes_the_password_data()
+    {
+        QTest::addColumn<QString>("how");
+        QTest::newRow("button") << u"Join"_s;
+        QTest::newRow("return") << u""_s;
+    }
+    void join_takes_the_password()
+    {
+        QFETCH(QString, how);
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        if (how.isEmpty())
+            QVERIFY(QMetaObject::invokeMethod(f, "accepted"));
+        else
+            press(how);
+        QCOMPARE(f->property("text").toString(), QString());
+        QTRY_COMPARE(m_nm->lastAdd.value(u"802-11-wireless-security"_s).value(u"psk"_s).toString(), m_password);
+    }
+    void cancel_drops_it()
+    {
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        press(u"Cancel"_s);
+        QCOMPARE(f->property("text").toString(), QString());
+    }
+    void escape_drops_it()
+    {
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        f->forceActiveFocus();
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QCOMPARE(f->property("text").toString(), QString());
+        QTRY_VERIFY(!f->isVisible());
+    }
+    void leaving_the_page_drops_it()
+    {
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        m_root->findChild<QQuickItem *>(u"page"_s)->setVisible(false);
+        QCOMPARE(f->property("text").toString(), QString());
+    }
+    void hiding_the_window_drops_it()
+    {
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        m_win->hide();
+        QTRY_COMPARE(f->property("text").toString(), QString());
+    }
+};
+
+int main(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    TstNetworkPage t;
+    return QTest::qExec(&t, argc, argv);
+}
+
+#include "tst_networkpage.moc"

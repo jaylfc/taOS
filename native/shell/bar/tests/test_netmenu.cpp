@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The network menu keeps no Wi-Fi password: not after Join, Escape, closing the menu, choosing something else or
+// folding the hidden-network fields. NetworkManager and BlueZ are scripted ones on a private bus.
+#include <QQuickItem>
+#include <QQuickView>
+#include <QtQml>
+#include <QtTest>
+
+#include "bluezclient.h"
+#include "fakenm.h"
+#include "menuhost.h"
+#include "network.h"
+#include "nmclient.h"
+#include "theme.h"
+#include "thememanager.h"
+
+static const QString PW = QStringLiteral("hunter2-secret-pw");
+
+class TestNetMenu : public QObject {
+    Q_OBJECT
+    PrivateBus bus;
+    QDBusConnection fakeBus{QStringLiteral("none")};
+    std::unique_ptr<FakeNm> nm;
+    std::unique_ptr<NmClient> nmc;
+    std::unique_ptr<BluezClient> bzc;
+    std::unique_ptr<MenuHost> host;
+    std::unique_ptr<Network> network;
+    std::unique_ptr<QQuickView> view;
+    Theme theme;
+
+    static void collect(QQuickItem *i, const std::function<bool(QQuickItem *)> &pred, QList<QQuickItem *> &out) {
+        if (pred(i)) out << i;
+        for (QQuickItem *c : i->childItems()) collect(c, pred, out);
+    }
+    QList<QQuickItem *> fields() {  // the pill fields, in the order they are on screen
+        QList<QQuickItem *> out;
+        collect(view->rootObject(), [](QQuickItem *i) { return i->property("secret").isValid() && i->property("placeholder").isValid(); }, out);
+        return out;
+    }
+    QQuickItem *field(const QString &placeholder) {
+        for (QQuickItem *f : fields())
+            if (f->property("placeholder").toString().startsWith(placeholder)) return f;
+        return nullptr;
+    }
+    static QString text(QQuickItem *f) { return f->property("text").toString(); }
+    // Asks for Neighbour's password and types one.
+    QQuickItem *ask() {
+        nmc->connectTo(QStringLiteral("Neighbour"));
+        QQuickItem *f = nullptr;
+        if (!QTest::qWaitFor([&] { f = field(QStringLiteral("Password for Neighbour")); return f && f->isVisible(); })) return nullptr;
+        QTest::qWait(100);
+        f->setProperty("text", PW);
+        QMetaObject::invokeMethod(f, "focusInput");
+        return f;
+    }
+    // Opens the fields of a hidden network and types both.
+    QQuickItem *askHidden() {
+        QList<QQuickItem *> rows;
+        collect(view->rootObject(), [](QQuickItem *i) { return i->property("accessibleName").toString() == QStringLiteral("Join a hidden network"); }, rows);
+        if (rows.size() != 1) return nullptr;
+        rows.first()->setProperty("expanded", true);
+        QQuickItem *f = field(QStringLiteral("Password, if"));
+        if (!f) return nullptr;
+        field(QStringLiteral("Network name"))->setProperty("text", QStringLiteral("Attic"));
+        f->setProperty("text", PW);
+        QMetaObject::invokeMethod(f, "focusInput");
+        return f;
+    }
+
+private slots:
+    void initTestCase() {
+        QVERIFY2(bus.start(), "dbus-daemon");
+        ThemeManager::Options o;
+        o.reduceMotion = false;  // the menu stays while it fades out
+        static ThemeManager themes(&theme, o);
+        QString err;
+        QVERIFY2(themes.start(&err), qPrintable(err));
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
+    }
+    void init() {
+        static int n = 0;
+        ++n;
+        fakeBus = bus.connect(QStringLiteral("fake%1").arg(n));
+        nm.reset(new FakeNm(fakeBus));
+        nm->addWifi(30);
+        nm->addAp(QStringLiteral("Neighbour"), 55, true);
+        QVERIFY(fakeBus.registerService(NM));
+        const QDBusConnection client = bus.connect(QStringLiteral("client%1").arg(n));
+        nmc.reset(new NmClient(client));
+        bzc.reset(new BluezClient(client));
+        host.reset(new MenuHost(nmc.get(), bzc.get(), nullptr));
+        network.reset(new Network);
+        network->attachNm(nmc.get());
+        nmc->start();
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", network.get());
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", nmc.get());
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", bzc.get());
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", host.get());
+        view.reset(new QQuickView);
+        view->setResizeMode(QQuickView::SizeRootObjectToView);
+        view->resize(1000, 800);
+        view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_BAR_QML_DIR "/NetMenu.qml")));
+        QCOMPARE(view->status(), QQuickView::Ready);
+        view->show();
+        QTRY_VERIFY(!nmc->networks()->rows().isEmpty());
+        QTest::qWait(150);
+    }
+    void cleanup() {
+        view.reset();
+        host.reset();
+        network.reset();
+        bzc.reset();
+        nmc.reset();
+        fakeBus.unregisterService(NM);
+        nm.reset();
+    }
+
+    void join_takes_the_password() {
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        QVERIFY(QMetaObject::invokeMethod(f, "send"));
+        QCOMPARE(text(f), QString());
+        QTRY_COMPARE(nm->lastAdd.value("802-11-wireless-security").value("psk").toString(), PW);
+    }
+    void escape_drops_it() {
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        QTest::keyClick(view.get(), Qt::Key_Escape);
+        QCOMPARE(text(f), QString());
+    }
+    void closing_the_menu_drops_it() {
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        QVERIFY(QMetaObject::invokeMethod(view->rootObject(), "beginClose"));
+        QCOMPARE(text(f), QString());
+    }
+    void choosing_no_network_drops_it() {
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        nmc->cancelPassword();  // what a click elsewhere in the menu does
+        QCOMPARE(text(f), QString());
+    }
+    void hidden_network_join_takes_the_password() {
+        QQuickItem *f = askHidden();
+        QVERIFY(f);
+        QVERIFY(QMetaObject::invokeMethod(f, "send"));
+        QCOMPARE(text(f), QString());
+    }
+    void hidden_network_escape_drops_it() {
+        QQuickItem *f = askHidden();
+        QVERIFY(f);
+        QTest::keyClick(view.get(), Qt::Key_Escape);
+        QCOMPARE(text(f), QString());
+    }
+    void folding_the_hidden_network_drops_it() {
+        QQuickItem *f = askHidden();
+        QVERIFY(f);
+        QList<QQuickItem *> rows;
+        collect(view->rootObject(), [](QQuickItem *i) { return i->property("accessibleName").toString() == QStringLiteral("Join a hidden network"); }, rows);
+        rows.first()->setProperty("expanded", false);
+        QCOMPARE(text(f), QString());
+    }
+    void closing_the_menu_drops_the_hidden_password() {
+        QQuickItem *f = askHidden();
+        QVERIFY(f);
+        QVERIFY(QMetaObject::invokeMethod(view->rootObject(), "beginClose"));
+        QCOMPARE(text(f), QString());
+    }
+};
+
+QTEST_MAIN(TestNetMenu)
+#include "test_netmenu.moc"

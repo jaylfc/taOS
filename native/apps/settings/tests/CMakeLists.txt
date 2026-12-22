@@ -45,3 +45,11 @@ taos_settings_test(gpu_shots)
 target_include_directories(gpu_shots PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
 target_compile_definitions(gpu_shots PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_gpu_controller.py"
                            FAKE_APPGROUPS="${CMAKE_CURRENT_SOURCE_DIR}/fake-taos-appgroups.sh")
+
+# Settings > Network keeps no Wi-Fi password, against a scripted NetworkManager.
+taos_settings_test(tst_networkpage)
+target_include_directories(tst_networkpage PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(tst_networkpage PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fake_apps_controller.py")
+add_test(NAME settings_networkpage COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+         XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_network $<TARGET_FILE:tst_networkpage>)
+set_tests_properties(settings_networkpage PROPERTIES TIMEOUT 200)

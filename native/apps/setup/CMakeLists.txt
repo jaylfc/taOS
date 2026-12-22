@@ -44,3 +44,13 @@ add_test(NAME setup_logic COMMAND ${CMAKE_COMMAND} -E env
     XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_tst_setup
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_setup>)
 set_tests_properties(setup_logic PROPERTIES TIMEOUT 300)
+# The password on the account step: gone once handed over, and the step still works when done again.
+add_executable(tst_account tests/tst_account.cpp)
+target_link_libraries(tst_account PRIVATE taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml Qt6::Network)
+taos_apps_use_common(tst_account)
+qt_add_resources(tst_account "tst_account_qml" PREFIX "/my.taos.setup" BASE ${SETUP_QML_DIR}
+    FILES ${_tst_setup_qml_abs})
+add_test(NAME setup_account COMMAND ${CMAKE_COMMAND} -E env
+    XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_tst_account
+    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_account>)
+set_tests_properties(setup_account PROPERTIES TIMEOUT 200)
