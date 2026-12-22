@@ -29,6 +29,7 @@ from fastapi.responses import (
 
 from tinyagentos import console_secret
 from tinyagentos.agent_avatars import LOCK_AVATAR_DIR, _avatar_slug
+from tinyagentos.lock_decisions import attach_pending_decisions
 from tinyagentos.atomic_io import atomic_write_text
 from tinyagentos.auth import (
     PIN_MAX_LEN,
@@ -9645,52 +9646,7 @@ async def assemble_lock_agents(
     # Already owner-filtered agents the caller lists too (the paired device).
     agents.extend(extra or [])
 
-    pending: list[dict] = []
-    try:
-        store = request.app.state.decision_store
-        if owner_id is not None:
-            auth_mgr = request.app.state.auth
-            owner_user = auth_mgr.get_user_by_id(owner_id)
-            is_admin = bool(owner_user and owner_user.get("is_admin"))
-            if is_admin:
-                owned = await store.list(status="pending", user_id=owner_id, limit=20)
-                unowned = await store.list(status="pending", user_id="", limit=20)
-                seen = {d.get("id") for d in owned}
-                pending = owned + [d for d in unowned if d.get("id") not in seen]
-            else:
-                pending = await store.list(status="pending", user_id=owner_id, limit=20)
-        else:
-            pending = await store.list(status="pending", limit=20)
-    except Exception:  # noqa: BLE001
-        pending = []
-
-    by_agent: dict[str, dict] = {}
-    for d in reversed(pending):
-        agent_key = str(d.get("from_agent") or "").strip().lower()
-        if agent_key and agent_key not in by_agent:
-            by_agent[agent_key] = d
-
-    def _attach(agent: dict) -> None:
-        keys = agent.pop("decision_keys", None) or [agent["name"].strip().lower()]
-        d = next((by_agent[k] for k in keys if k in by_agent), None)
-        if not d:
-            return
-        options = d.get("options") or []
-        labels = [
-            str(o.get("label") or o.get("value") or "")
-            for o in options
-            if isinstance(o, dict)
-        ]
-        agent["attention"] = True
-        agent["decision"] = {
-            "id": str(d.get("id") or ""),
-            "question": str(d.get("question") or ""),
-            "priority": str(d.get("priority") or "normal"),
-            "options": [lbl for lbl in labels if lbl][:4],
-        }
-
-    for agent in agents:
-        _attach(agent)
+    await attach_pending_decisions(request, agents, owner_id)
 
     if demo and not any(a.get("attention") for a in agents):
         want = _demo_value("TAOS_LOCK_DEMO_DECISION_AGENT", request).lower()
