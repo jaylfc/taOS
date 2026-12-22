@@ -90,3 +90,13 @@ async def test_a_request_removed_while_it_is_decided_is_no_500(client, app, devi
     monkeypatch.setattr(device_pair_dialog, "answer_decision", then_removed)
     r = await _decide(client, pid, False)
     assert r.status_code == 200 and r.json() == {"status": "denied"}, r.text
+
+
+@pytest.mark.asyncio
+async def test_the_answer_says_the_state_the_web_dialog_waits_for(client, app, device):
+    """decidePairing() in device-pairing.ts takes only "accepted" as success."""
+    pid = await _ask(device)
+    secret = _secret_of(await _view(client, pid))
+    assert (await _scan(device, pid, secret)).status_code == 200
+    r = await _decide(client, pid, True)
+    assert r.status_code == 200 and r.json() == {"status": "accepted"}, r.text
