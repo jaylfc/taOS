@@ -6,6 +6,7 @@ import Taos.Apps 1.0
 // A drop-down. `accessibleName` is spoken with the current choice.
 C.ComboBox {
     id: root
+    TouchTarget {}
     property string accessibleName: ""
     property bool invalid: false
     implicitHeight: 32

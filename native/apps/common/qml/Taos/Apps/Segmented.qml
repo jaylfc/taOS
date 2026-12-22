@@ -47,6 +47,7 @@ FocusScope {
                 readonly property bool on: root.currentId === modelData.id
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                TouchTarget {}
                 implicitWidth: lbl.implicitWidth + (modelData.glyph ? 34 : 24)
                 hoverEnabled: true
                 focusPolicy: Qt.NoFocus
