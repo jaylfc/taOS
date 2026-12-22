@@ -28,8 +28,8 @@ class FakeIncus:
     def __init__(self):
         self.calls: list[list[str]] = []
         self.version_answers = True
-        self.bus_answers = True
         self.delete_fails = False
+        self.unreachable = False  # every lifecycle call to the worker fails
 
     async def spawn(self, *argv, **_kwargs):
         if argv[0] != "incus":
@@ -53,10 +53,14 @@ class FakeIncus:
 
     def _answer(self, args: list[str]) -> tuple[int, str]:
         joined = " ".join(args)
+        if self.unreachable and args[0] in ("list", "stop", "delete"):
+            return 1, "worker unreachable"
         if args[0] == "list":
             if f"{WORKER}:" in args:
                 return 0, json.dumps([{"name": "taos-agent-remy", "project": "default"}])
             return 0, "[]"
+        if args[:2] == ["remote", "list"]:
+            return 0, f"{WORKER},https://192.0.2.20:8443,incus,tls,NO,NO,NO\n"
         if args[0] == "query":
             return 0, json.dumps({"memory": {"total": 16 * 2**30, "used": 6 * 2**30}})
         if args[0] == "delete" and self.delete_fails:
@@ -66,8 +70,6 @@ class FakeIncus:
                 if not self.version_answers:
                     return 7, "curl: (7) Failed to connect"
                 return 0, json.dumps({"version": "1.0.0"})
-            if "/a2a/channels" in joined:
-                return (0, "200") if self.bus_answers else (7, "000")
             if "hostname -I" in joined:
                 return 0, "192.0.2.50 "
             return 0, ""
@@ -171,41 +173,30 @@ async def test_no_gateway_key_and_no_openai_variable(client, cluster, incus):
 
 
 @pytest.mark.asyncio
-async def test_route_to_controller_and_bus_is_two_devices_and_loopback_urls(client, cluster, incus):
+async def test_the_only_route_is_to_the_controller_and_urls_are_loopback(client, cluster, incus):
     task = await _deploy(client, cluster)
 
-    devices = incus.devices()
-    assert devices["taos-proxy-taos"] == {
+    assert task["status"] == "success"
+    assert incus.devices() == {"taos-proxy-taos": {
         "listen": "tcp:127.0.0.1:6969", "connect": f"tcp:{CALLBACK}:6969", "bind": "instance",
-    }
-    assert devices["taos-proxy-bus"] == {
-        "listen": "tcp:127.0.0.1:7900", "connect": f"tcp:{CALLBACK}:7900", "bind": "instance",
-    }
-    assert "taos-proxy-litellm" not in devices
+    }}
     env = incus.env_set()
     urls = {k: v for k, v in env.items() if k.startswith("TAOS_") and "://" in v}
-    assert "TAOS_BRIDGE_URL" in urls and "TAOS_A2A_BUS_URL" in urls
-    assert all(v.startswith("http://127.0.0.1:") for v in urls.values()), urls
-    assert task["status"] == "success"
+    assert "TAOS_BRIDGE_URL" in urls
+    assert all(v.startswith("http://127.0.0.1:6969") for v in urls.values()), urls
 
 
 @pytest.mark.asyncio
-async def test_bus_on_its_own_host_is_connected_to_as_the_controller_does(
+async def test_the_message_bus_itself_is_not_handed_to_the_container(
     client, cluster, incus, monkeypatch
 ):
     monkeypatch.setenv("TAOS_A2A_BUS_URL", "http://192.0.2.30:7911/")
     await _deploy(client, cluster)
 
-    assert incus.devices()["taos-proxy-bus"]["connect"] == "tcp:192.0.2.30:7911"
-
-
-@pytest.mark.asyncio
-async def test_silent_bus_is_reported_not_hidden(client, cluster, incus):
-    incus.bus_answers = False
-    task = await _deploy(client, cluster)
-
-    assert task["status"] == "success"
-    assert any("bus" in s and "warning" in s for s in task["result"]["steps"])
+    assert "TAOS_A2A_BUS_URL" not in incus.env_set()
+    everything = " ".join(" ".join(c) for c in incus.calls)
+    for trace in ("7900", "7911", "192.0.2.30", "taos-proxy-bus"):
+        assert trace not in everything
 
 
 @pytest.mark.asyncio

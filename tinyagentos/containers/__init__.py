@@ -566,7 +566,7 @@ async def add_proxy_device(
     if bind_mode:
         cmd.append(f"bind={bind_mode}")
     code, output = await _run(cmd)
-    if code != 0 and "Proxy devices are forbidden" in (output or ""):
+    if code != 0 and ":" not in name and "Proxy devices are forbidden" in (output or ""):
         # Multi-user installs put agent containers in a restricted incus
         # project (e.g. user-999) which blocks proxy devices by default. taOS
         # needs proxy devices to wire the container's localhost to host
@@ -578,7 +578,7 @@ async def add_proxy_device(
         # per-user project was provisioned (the provisioning is outside taOS).
         m = re.search(r'project "([^"]+)"', output or "")
         if m:
-            project = name[: name.find(":") + 1] + m.group(1)  # on the container's machine
+            project = m.group(1)  # this machine only; a worker's project is never changed
             allow_code, _ = await _run([
                 "incus", "project", "set", project,
                 "restricted.devices.proxy", "allow",

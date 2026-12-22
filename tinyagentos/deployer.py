@@ -451,9 +451,7 @@ async def deploy_agent(req: DeployRequest) -> dict:
     # /root/.openclaw/openclaw.json and /root/.openclaw/env inside the container
     # from these env vars. Bridge URL is how the openclaw service phones home.
     env["TAOS_BRIDGE_URL"] = f"http://{req.taos_host}:{req.taos_port}"
-    if own_sign_in:
-        env.update(deploy_remote.container_env())
-    else:
+    if not own_sign_in:
         # OPENAI_BASE_URL is the agent's own proxy-device address even with no
         # llm_proxy in the config.
         env.setdefault("OPENAI_BASE_URL", f"{AGENT_LLM_BASE_URL}/v1")
