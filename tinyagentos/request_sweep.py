@@ -35,25 +35,42 @@ async def collector_refusal(app_state, decision: dict, value) -> str | None:
         return None
     request_id = (decision.get("metadata") or {}).get("collector_request_id") or ""
     state = await app_state.coding_live_store.request_state(request_id, live_store._clock())
-    if state == "pending":
-        return None
+    if state not in ("expired", "replaced"):
+        return None  # an answered card says so itself
     await end_card(app_state, decision.get("id"))
     return ("this request was replaced by a newer one" if state == "replaced" else
             "this request has expired; run the command on the machine again")
+
+
+async def _cards_of(app_state, request_id: str, decision_id: str) -> list[str]:
+    """The request's card, also when it was never noted on the request."""
+    store = getattr(app_state, "decision_store", None)
+    if decision_id or store is None:
+        return [decision_id]
+    return [c["id"] for c in await store.find_by_metadata("collector_request_id", request_id)]
 
 
 async def sweep_requests(app) -> None:
     state = app.state
     collectors = getattr(state, "coding_live_store", None)
     if collectors is not None and collectors._db is not None:
-        for owner, decision_id in await collectors.expire_requests(live_store._clock()):
-            await end_card(state, decision_id)
-            await announce(state, owner, CHANGED, "")
+        now = live_store._clock()
+        for request_id, owner, decision_id in await collectors.due_requests(now):
+            try:  # marked only once its card has ended, else it is tried again
+                for card_id in await _cards_of(state, request_id, decision_id):
+                    await end_card(state, card_id)
+                await collectors.expire_request(request_id, now)
+                await announce(state, owner, CHANGED, "")
+            except Exception:
+                logger.warning("could not end a collector request", exc_info=True)
     pairs = getattr(state, "device_pair_requests", None)
     if pairs is None or pairs._db is None:
         return
     for decision_id in await pairs.ran_out():
-        await end_card(state, decision_id)
+        try:
+            await end_card(state, decision_id)
+        except Exception:
+            logger.warning("could not end a pairing card", exc_info=True)
     open_now = await pairs.count_pending() > 0
     if open_now or getattr(state, "pair_sweep_open", True):
         from tinyagentos.device_pairing_qr import retire_notifications  # imports this module

@@ -74,19 +74,20 @@ class CollectorRequests:
 
         return await self._write(work, what="replace collector requests")
 
-    async def expire_requests(self, now: float) -> list[tuple[str, str]]:
-        """End what ran out; returns ``(owner_id, decision_id)`` of each."""
-        where = "status IN ('pending', 'accepted') AND expires_at <= ?"
+    async def due_requests(self, now: float) -> list[tuple[str, str, str]]:
+        """What ran out: ``(request_id, owner_id, decision_id)`` of each."""
+        rows = await self._read(
+            "SELECT request_id, owner_id, decision_id FROM coding_live_requests "
+            "WHERE status IN ('pending', 'accepted') AND expires_at <= ?", (now,))
+        return [(r[0], r[1], r[2]) for r in rows]
 
+    async def expire_request(self, request_id: str, now: float) -> None:
         async def work():
-            rows = await self._all(
-                f"SELECT owner_id, decision_id FROM coding_live_requests WHERE {where}", (now,))
-            if rows:
-                await self._db.execute(
-                    f"UPDATE coding_live_requests SET status = 'expired' WHERE {where}", (now,))
-            return [(r[0], r[1]) for r in rows]
+            await self._db.execute(
+                "UPDATE coding_live_requests SET status = 'expired' WHERE request_id = ? "
+                "AND status IN ('pending', 'accepted') AND expires_at <= ?", (request_id, now))
 
-        return await self._write(work, what="expire collector requests")
+        await self._write(work, what="expire collector request")
 
     async def request_state(self, request_id: str, now: float) -> str:
         rows = await self._read(

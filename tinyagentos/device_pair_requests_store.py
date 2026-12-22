@@ -438,7 +438,7 @@ class DevicePairRequestsStore(BaseStore):
         """Decision ids of the requests that ran out unanswered in the last day."""
         now = _now()
         cur = await self._db.execute(
-            "SELECT decision_id FROM device_pair_requests WHERE status = 'pending' "
+            "SELECT decision_id FROM device_pair_requests WHERE status IN ('pending', 'expired') "
             "AND expires_at_ts <= ? AND expires_at_ts > ? AND decision_id != ''",
             (_iso(now), _iso(now - timedelta(days=1))))
         return [row["decision_id"] for row in await cur.fetchall()]
