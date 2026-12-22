@@ -115,6 +115,7 @@ from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.llm_proxy import LLMProxy
 from tinyagentos.lora_store import LoraStore
 from tinyagentos.mail_store import MailAccountStore
+from tinyagentos.calendar_store import CalendarStore
 from tinyagentos.mcp import MCPServerStore, MCPSupervisor
 from tinyagentos.mcp.marketplace import (
     MCPMarketplace,
@@ -429,6 +430,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     broker_store = BrokerStore(default_broker_path(data_dir))
     broker_service = BrokerService(broker_store)
     mail_store = MailAccountStore(data_dir / "mail.db")
+    calendar_store = CalendarStore(data_dir / "calendar.db")
     github_identities_store = GitHubIdentitiesStore(data_dir / "github_identities.db")
     github_app_installations = GitHubAppInstallations(data_dir)
     relationship_mgr = RelationshipManager(data_dir / "relationships.db")
@@ -881,7 +883,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 # next save regardless of _cfg_raw mutations.
                 save_config(config, config_path)
         await _store_registry.init_all([
-            broker_store, mail_store, github_identities_store,
+            broker_store, mail_store, calendar_store, github_identities_store,
             github_app_installations, relationship_mgr, channel_store,
             scheduler, training_manager, conversion_manager,
             agent_messages, shared_folders, streaming_sessions,
@@ -904,6 +906,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         ])
         await guest_outbox.prune()
         app.state.mail_store = mail_store
+        app.state.calendar_store = calendar_store
         app.state.todo_store = todo_store
         app.state.coding_launcher = coding_launcher
         projects_root.mkdir(parents=True, exist_ok=True)
@@ -1708,6 +1711,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # tsk-yh36f7: late-bind the bus to the task store so every task mutation
         # is announced on /api/os/events as projects.task.changed (project-scoped).
         project_task_store.set_event_bus(app.state.event_bus)
+        calendar_store.set_event_bus(app.state.event_bus)
 
         # Model Activity feed (#208): bounded in-process ring buffer that the
         # scheduler and LLM gateway record into; the Activity app reads it via
@@ -2086,6 +2090,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await secrets_store.close()
         await broker_store.close()
         await mail_store.close()
+        await calendar_store.close()
         await notif_store.close()
         await device_link_store.close()
         await notif_push_store.close()
