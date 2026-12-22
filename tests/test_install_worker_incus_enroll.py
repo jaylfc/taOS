@@ -265,6 +265,12 @@ def test_someone_elses_project_is_not_taken_over(box):
     assert box.controller.requests == []
 
 
+def test_installer_runs_the_step_after_the_service_is_installed():
+    text = INSTALL_SCRIPT.read_text()
+    main = text[text.index('Linux) install_linux_systemd ;;'):]
+    assert re.search(r'== "in-place" \]\]; then\n\s+enrol_incus_in_place\n', main)
+
+
 def test_without_the_switch_nothing_happens(box):
     proc = box.run(env="")
     assert proc.returncode == 0 and "STEP_DONE" in proc.stdout

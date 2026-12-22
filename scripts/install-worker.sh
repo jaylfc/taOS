@@ -2326,7 +2326,6 @@ UNIT
     log "worker running as system service (join-in-place)"
     IN_PLACE_DONE=1
     log "logs:  journalctl -u tinyagentos-worker -f"
-    enrol_incus_in_place
 }
 
 install_linux_systemd_system() {
@@ -2503,6 +2502,10 @@ else
         Linux) install_linux_systemd ;;
         Darwin) install_macos_launchd ;;
     esac
+    # After the service is up: the controller only enrols a registered worker.
+    if [[ "${WORKER_MODE:-lxc}" == "in-place" ]]; then
+        enrol_incus_in_place
+    fi
 fi
 
 log "install complete"

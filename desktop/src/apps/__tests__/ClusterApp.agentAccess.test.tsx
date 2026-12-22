@@ -7,9 +7,19 @@ function respond(body: unknown, ok = true) {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok, status: ok ? 200 : 500, json: async () => body })));
 }
 
+// jsdom lays nothing out: the split view picks its layout from innerWidth and
+// matchMedia, so both have to agree on the width.
 function setWidth(width: number) {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-  window.dispatchEvent(new Event("resize"));
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (query: string) => ({
+      matches: width <= Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? -1),
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+  });
 }
 
 afterEach(() => {
@@ -57,6 +67,8 @@ describe("AgentAccessLine", () => {
       })),
     );
     render(<ClusterApp windowId="w" />);
+    // Only the phone layout has the sliding single-pane view.
+    expect(screen.queryByTestId("mobile-split-view") !== null).toBe(width < 768);
     (await screen.findAllByText("box"))[0]!.click();
     expect(await screen.findByText("taOS can run agents here")).toBeTruthy();
   });
