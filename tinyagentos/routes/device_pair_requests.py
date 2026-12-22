@@ -283,12 +283,16 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
     _fingerprint = getattr(request.app.state, "device_tls_fingerprint", None)
     admin_id = _admin_user_id(request)
     decision_store = getattr(request.app.state, "decision_store", None)
+    # A device paired by QR code or PIN has no number for the owner to compare.
+    shown_code = "" if body.platform == "embedded" else verify_code
     if decision_store is not None and admin_id:
         try:
             decision = await decision_store.create(
                 from_agent="@taOSc",
                 question=(
-                    f"taOSc on {display!r} wants to connect. Code {verify_code}. Allow?"
+                    f"taOSc on {display!r} wants to connect. "
+                    + (f"Code {shown_code}. " if shown_code else "")
+                    + "Allow?"
                 ),
                 type="approve_deny",
                 priority="blocking",
@@ -322,7 +326,8 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
             try:
                 await notifs.add(
                     title="Pair request",
-                    message=f"{display} wants to connect (code {verify_code})",
+                    message=f"{display} wants to connect"
+                    + (f" (code {shown_code})" if shown_code else ""),
                     level="warning",
                     source="pair_requests",
                     user_id=admin_id,
