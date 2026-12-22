@@ -7,6 +7,7 @@
 #include <QAccessible>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QJsonArray>
 #include <QLoggingCategory>
 #include <QProcess>
 #include <QQmlEngine>
@@ -232,6 +233,98 @@ private Q_SLOTS:
         QTest::keyClick(d.host->view(), Qt::Key_Space);
         QTRY_COMPARE(d.server.decisions.size(), 1);
         QCOMPARE(d.server.decisions.first().value("approve").toBool(), true);
+    }
+    void theRightsAreOffUntilThePersonSwitchesThemOn_data()
+    {
+        QTest::addColumn<bool>("sessions");
+        QTest::addColumn<bool>("tasks");
+        QTest::addColumn<QStringList>("sent");
+        QTest::newRow("none") << false << false << QStringList();
+        QTest::newRow("sessions") << true << false << QStringList{"sessions:read"};
+        QTest::newRow("tasks") << false << true << QStringList{"tasks:read"};
+        QTest::newRow("both") << true << true << QStringList{"sessions:read", "tasks:read"};
+    }
+    void theRightsAreOffUntilThePersonSwitchesThemOn()
+    {
+        QFETCH(bool, sessions);
+        QFETCH(bool, tasks);
+        QFETCH(QStringList, sent);
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(!item(d, "pairRights")->isVisible()); // only after the scan
+        d.c->setShareSessions(true);
+        QVERIFY(!d.c->shareSessions());
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.server.event("scanned", "r1");
+        QTRY_VERIFY(item(d, "pairRights")->isVisible());
+        activate(d);
+        QVERIFY(!d.c->shareSessions() && !d.c->shareTasks());
+        QCOMPARE(a11y(d, "pairSessions")->text(QAccessible::Name), "See your coding sessions");
+        QCOMPARE(a11y(d, "pairTasks")->text(QAccessible::Name), "See your tasks");
+        QTRY_VERIFY(item(d, "pairDeny")->hasActiveFocus());
+        if (sessions) { // by pointer
+            QTest::qWait(100);
+            click(d, "pairSessions");
+        }
+        if (tasks) { // by keyboard
+            item(d, "pairTasks")->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(d.host->view(), Qt::Key_Space);
+        }
+        QCOMPARE(d.c->shareSessions(), sessions);
+        QCOMPARE(d.c->shareTasks(), tasks);
+        QCOMPARE(bool(a11y(d, "pairSessions")->state().checked), sessions);
+        click(d, "pairApprove");
+        QTRY_COMPARE(d.server.decisions.size(), 1);
+        const QJsonObject body = d.server.decisions.first().value("body").toObject();
+        QCOMPARE(body.value("approve").toBool(), true);
+        QCOMPARE(body.contains("device_rights"), !sent.isEmpty());
+        QStringList got;
+        for (const auto &v : body.value("device_rights").toArray())
+            got << v.toString();
+        QCOMPARE(got, sent);
+    }
+    void theRightsCannotBeSwitchedThroughTheAccessibilityTreeAndTabGoesInOrder()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        activate(d);
+        QTRY_VERIFY(item(d, "pairDeny")->hasActiveFocus());
+        for (const char *name : {"pairSessions", "pairTasks"}) {
+            QAccessibleActionInterface *a = a11y(d, name)->actionInterface();
+            QVERIFY(a);
+            a->doAction(QAccessibleActionInterface::pressAction());
+            a->doAction(QAccessibleActionInterface::toggleAction());
+        }
+        QVERIFY(!d.c->shareSessions() && !d.c->shareTasks());
+        item(d, "pairSessions")->forceActiveFocus(Qt::TabFocusReason);
+        for (const char *next : {"pairTasks", "pairDeny", "pairApprove"}) {
+            QTest::keyClick(d.host->view(), Qt::Key_Tab);
+            QVERIFY2(item(d, next)->hasActiveFocus(), next);
+        }
+    }
+    void aRefusedRightIsAnErrorAndIsNotDroppedSilently()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        d.server.decisionStatus = 422;
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.c->setShareTasks(true);
+        d.c->approve();
+        QTRY_VERIFY(d.c->message().contains("422"));
+        QTest::qWait(200);
+        QCOMPARE(d.server.decisions.size(), 1);
+        QCOMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(d.c->shareTasks());
+        // A new request starts with everything off again.
+        d.server.current = {};
+        d.server.event("ended", "r1");
+        QTRY_COMPARE(d.c->view(), PairingController::Ended);
+        QVERIFY(!d.c->shareTasks());
     }
     void denyByPointerKeyAndAssistiveTech_data()
     {

@@ -2,6 +2,7 @@
 #include "pairingcontroller.h"
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -300,6 +301,22 @@ void PairingController::approve()
         decide(true);
 }
 
+void PairingController::setShareSessions(bool on)
+{
+    if (m_view != Open || !m_req.scanned || m_deciding || on == m_req.sessions)
+        return;
+    m_req.sessions = on;
+    Q_EMIT changed();
+}
+
+void PairingController::setShareTasks(bool on)
+{
+    if (m_view != Open || !m_req.scanned || m_deciding || on == m_req.tasks)
+        return;
+    m_req.tasks = on;
+    Q_EMIT changed();
+}
+
 void PairingController::deny()
 {
     if (m_view == Open)
@@ -313,11 +330,20 @@ void PairingController::decide(bool approve)
     m_deciding = true;
     m_message.clear();
     Q_EMIT changed();
-    post(m_req.id, approve, false);
+    QJsonObject answer{{u"approve"_s, approve}};
+    QJsonArray rights;
+    if (m_req.sessions)
+        rights.append(u"sessions:read"_s);
+    if (m_req.tasks)
+        rights.append(u"tasks:read"_s);
+    if (approve && !rights.isEmpty())
+        answer.insert(u"device_rights"_s, rights);
+    post(m_req.id, answer, false);
 }
 
-void PairingController::post(const QString &id, bool approve, bool csrfReplay)
+void PairingController::post(const QString &id, const QJsonObject &answer, bool csrfReplay)
 {
+    const bool approve = answer.value(u"approve"_s).toBool();
     const Credentials c = readCredentials(m_o.runtimeDir);
     if (!c.valid()) {
         decided(approve, 401, {});
@@ -327,8 +353,8 @@ void PairingController::post(const QString &id, bool approve, bool csrfReplay)
                                          + u"/decision"_s, m_o.requestTimeoutMs);
     req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
     const QString sent = m_csrf.isEmpty() ? c.csrf : m_csrf;
-    QNetworkReply *r = m_net.post(req, QJsonDocument(QJsonObject{{u"approve"_s, approve}}).toJson(QJsonDocument::Compact));
-    connect(r, &QNetworkReply::finished, this, [this, r, id, approve, csrfReplay, sent] {
+    QNetworkReply *r = m_net.post(req, QJsonDocument(answer).toJson(QJsonDocument::Compact));
+    connect(r, &QNetworkReply::finished, this, [this, r, id, answer, approve, csrfReplay, sent] {
         r->deleteLater();
         const int status = statusOf(r);
         // The CSRF middleware re-issues the token on the response that refused it: use it once.
@@ -339,7 +365,7 @@ void PairingController::post(const QString &id, bool approve, bool csrfReplay)
                 const QString fresh = QString::fromUtf8(h.mid(11).split(';').first());
                 if (!fresh.isEmpty() && fresh != sent) {
                     m_csrf = fresh;
-                    post(id, approve, true);
+                    post(id, answer, true);
                     return;
                 }
             }

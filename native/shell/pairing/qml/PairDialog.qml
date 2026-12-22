@@ -102,7 +102,8 @@ Rectangle {
                 spacing: 12
                 Item {
                     width: card.qrSide
-                    height: card.qrSide
+                    // Nothing to scan any more: the room goes to what the device may do.
+                    height: card.scanned ? 176 : card.qrSide
 
                     // The code, on its own light ground in every theme.
                     Rectangle {
@@ -194,27 +195,30 @@ Rectangle {
                         Accessible.name: qsTr("Name given by the device: %1").arg(text)
                     }
                 }
-                Column {
-                    width: parent.width
-                    spacing: 4
-                    Label { text: qsTr("Type") }
-                    Value {
-                        objectName: "pairPlatform"
-                        text: card.pairing.platformLabel
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("Type: %1").arg(text)
+                Row {
+                    spacing: 16
+                    Column {
+                        width: 100
+                        spacing: 4
+                        Label { text: qsTr("Type") }
+                        Value {
+                            objectName: "pairPlatform"
+                            text: card.pairing.platformLabel
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Type: %1").arg(text)
+                        }
                     }
-                }
-                Column {
-                    width: parent.width
-                    spacing: 4
-                    Label { text: qsTr("Address") }
-                    Value {
-                        objectName: "pairAddress"
-                        width: parent.width
-                        text: card.pairing.address
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("Address: %1").arg(text)
+                    Column {
+                        width: 164
+                        spacing: 4
+                        Label { text: qsTr("Address") }
+                        Value {
+                            objectName: "pairAddress"
+                            width: parent.width
+                            text: card.pairing.address
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Address: %1").arg(text)
+                        }
                     }
                 }
                 Column {
@@ -232,6 +236,42 @@ Rectangle {
                     }
                     Label { width: parent.width; text: qsTr("The device shows the same code.") }
                 }
+            }
+        }
+
+        Column {
+            objectName: "pairRights"
+            visible: card.scanned
+            width: parent.width
+            spacing: 8
+            Rectangle { width: parent.width; height: 1; color: Theme.hairline }
+            Value {
+                text: qsTr("What this device may do")
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
+            }
+            Label {
+                width: parent.width
+                text: qsTr("If you approve, it can see your agents and answer questions. The rest is off unless you switch it on here.")
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+            PairSwitch {
+                objectName: "pairSessions"
+                width: parent.width
+                text: qsTr("See your coding sessions")
+                on: card.pairing.shareSessions
+                enabled: !card.pairing.busy
+                onToggled: function (value) { card.pairing.shareSessions = value }
+            }
+            PairSwitch {
+                objectName: "pairTasks"
+                width: parent.width
+                text: qsTr("See your tasks")
+                on: card.pairing.shareTasks
+                enabled: !card.pairing.busy
+                onToggled: function (value) { card.pairing.shareTasks = value }
             }
         }
 

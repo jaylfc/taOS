@@ -426,6 +426,10 @@ name the device gave, its type and address, a 6-digit code and a large QR code. 
 that both show the same 6 digits, then click **Approve**. Approve stays inactive until the controller has seen the
 scan. **Deny** (or Esc) refuses the request.
 
+- After the scan two switches appear above Approve under "What this device may do", both off: "See your coding
+  sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
+  (`sessions:read`, `tasks:read`), and no field when none is on. Like Approve they can be read but not switched
+  through the accessibility tree.
 - Nothing to set up: the bar uses the desktop's sign-in. It listens to the controller's event stream
   (`/api/events/stream`) and asks `GET /api/devices/pair-requests/active` when told of a request, at session start and
   after a reconnect. It answers with `POST /api/devices/pair-requests/{id}/decision`.

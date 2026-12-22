@@ -92,6 +92,7 @@ private:
             const QJsonObject b = QJsonDocument::fromJson(buf.mid(head + 4)).object();
             decisions.append({{"id", QString::fromUtf8(path.split('/').value(4))},
                               {"approve", b.value("approve")},
+                              {"body", b},
                               {"cookie", QString::fromUtf8(headers.value("cookie"))},
                               {"csrf", QString::fromUtf8(headers.value("x-csrf-token"))}});
             if (dropDecision) {

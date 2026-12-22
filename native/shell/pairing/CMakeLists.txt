@@ -15,7 +15,7 @@ target_link_libraries(taospairing PUBLIC Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml 
 qt_add_resources(taospairing pairing_qml
     PREFIX /taos/pairing
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
-    FILES qml/PairDialog.qml qml/PairButton.qml)
+    FILES qml/PairDialog.qml qml/PairButton.qml qml/PairSwitch.qml)
 
 # The tests never touch the desktop's session bus: the lock is faked, and the address below leads nowhere.
 qt_add_executable(test_pairing tests/test_pairing.cpp tests/fakepairserver.h)

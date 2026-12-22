@@ -38,6 +38,8 @@ class PairingController : public QObject
     Q_PROPERTY(QString endedTitle READ endedTitle NOTIFY changed)
     Q_PROPERTY(QString endedText READ endedText NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool shareSessions READ shareSessions WRITE setShareSessions NOTIFY changed)
+    Q_PROPERTY(bool shareTasks READ shareTasks WRITE setShareTasks NOTIFY changed)
 public:
     /// Hidden: nothing on screen. Open: a request is shown. Ended: a plain sentence about the one that was.
     enum View { Hidden, Open, Ended };
@@ -75,6 +77,11 @@ public:
     QString endedTitle() const { return m_endedTitle; }
     QString endedText() const { return m_endedText; }
     bool busy() const { return m_deciding; }
+    /// The two rights beyond the usual ones; off for every new request, settable only after its scan.
+    bool shareSessions() const { return m_req.sessions; }
+    bool shareTasks() const { return m_req.tasks; }
+    void setShareSessions(bool on);
+    void setShareTasks(bool on);
     /// For the painter only. Not reachable from QML, IPC or the accessibility tree.
     const Taos::Qr::QrResult &qr() const { return m_qr; }
 
@@ -93,7 +100,7 @@ private:
     {
         QString id, name, address, code, reason;
         qint64 expiresMs = 0;
-        bool scanned = false;
+        bool scanned = false, sessions = false, tasks = false;
     };
 
     QNetworkRequest request(const Taos::Shell::Credentials &c, const QString &path, int timeoutMs) const;
@@ -104,7 +111,7 @@ private:
     void show(const QJsonObject &o);
     void takeQr(const QJsonValue &text);
     void decide(bool approve);
-    void post(const QString &id, bool approve, bool csrfReplay);
+    void post(const QString &id, const QJsonObject &answer, bool csrfReplay);
     void decided(bool approve, int status, const QByteArray &body);
     void end(const QString &title, const QString &text);
     void clear();
