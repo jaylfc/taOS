@@ -2203,7 +2203,8 @@ name and push token only. See `docs/device-api-v1.md`.
 A machine that wants to send coding sessions asks with
 `POST /api/coding-sessions/collector/requests` and polls
 `.../requests/{request_id}` with its own secret; a signed-in owner alone answers
-the Decision (`docs/coding-sessions-live.md`).
+the Decision (`docs/coding-sessions-live.md`). `tinyagentos/request_sweep.py` ends the card
+and notification of any request (collector or device pairing) that ran out.
 
 ## Hardware controls (Wi-Fi, Bluetooth)
 

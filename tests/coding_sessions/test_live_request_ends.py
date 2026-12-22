@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from .conftest import TLS
-from .test_live_requests import _REQUESTS, _answer, _ask, _card, _poll
+from .test_live_requests import _answer, _ask, _card, _poll
 
 _LIST = "/api/coding-sessions/collector/credentials"
 
