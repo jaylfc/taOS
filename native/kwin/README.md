@@ -31,7 +31,7 @@ unit that runs it can bring the previous shell back.
 
 The session looks every 20 s and ends itself when the panel could stay lit unattended:
 
-- the guard is not running, or has restarted more than three times;
+- the guard is not running, or has restarted more than three times within an hour;
 - three looks in a row: the guard's health file (`$XDG_RUNTIME_DIR/taos-screen-guard.health`, written by taOSmobile's
   guard) is missing, stands still, or says anything but `ok`;
 - three looks in a row: KWin does not answer a call to the lock, which its own event loop has to answer.

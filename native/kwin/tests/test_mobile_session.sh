@@ -25,14 +25,14 @@ setup() {
     stub "$D/bin/kbuildsycoca6" 'exit 0'
     stub "$D/bin/taos-appgroups" 'exit 0'
     # The guard is "running" while $D/guard-up exists. Each time it is asked for, it has just written its health file:
-    # the word in $D/word, a new counter unless $D/frozen exists, a new pid each time if $D/restarting exists.
+    # the word in $D/word, a new counter unless $D/frozen exists, a new pid every N times if $D/restarting holds N.
     : >"$D/guard-up"; echo ok >"$D/word"; echo 0 >"$D/checks"
     stub "$D/bin/systemctl" "case \"\$*\" in
 *is-active*)
     [ -e '$D/guard-up' ] || exit 1
     n=\$((\$(cat '$D/checks') + 1)); echo \$n >'$D/checks'
     c=\$n; [ ! -e '$D/frozen' ] || c=7
-    p=42; [ ! -e '$D/restarting' ] || p=\$n
+    p=42; [ ! -e '$D/restarting' ] || p=\$((n / \$(cat '$D/restarting')))
     w=\$(cat '$D/word'); [ ! -e '$D/bad-until' ] || [ \$n -gt \$(cat '$D/bad-until') ] || w=lit
     [ -e '$D/no-health' ] || echo \"\$p \$c \$w\" >'$D/run/taos-screen-guard.health'
     exit 0 ;;
@@ -149,7 +149,16 @@ panel_that_stays_lit_ends_the_session() { ends_after 'says: lit (3 of 3)' eval '
 panel_nobody_can_read_ends_the_session() { ends_after 'says: blind (3 of 3)' eval 'echo blind >"$D/word"'; }
 guard_that_stands_still_ends_the_session() { ends_after 'stands still (3 of 3)' eval ': >"$D/frozen"'; }
 guard_without_health_ends_the_session() { ends_after 'reports nothing (3 of 3)' eval ': >"$D/no-health"; rm -f "$D/run/taos-screen-guard.health"'; }
-guard_that_keeps_restarting_ends_the_session() { ends_after 'keeps restarting' eval ': >"$D/restarting"'; }
+guard_that_keeps_restarting_ends_the_session() { ends_after 'keeps restarting' eval 'echo 1 >"$D/restarting"'; }
+# Six restarts, but never more than two within the time that counts (1 s here, an hour on the phone).
+old_guard_restarts_are_forgotten() {
+    setup; echo 4 >"$D/restarting"
+    TAOS_KWIN_GUARD_WINDOW=1 run_until_shell mobile || return 1
+    checks_past 25 || return 1
+    kill -0 "$PID" || { echo "the session ended"; show; return 1; }
+    stop_and_wait; rc_is $? 0 || return 1
+    clean
+}
 kwin_that_does_not_answer_ends_the_session() { ends_after 'KWin does not answer (3 of 3)' eval ': >"$D/kwin-hung"'; }
 gone() { ! kill -0 "$1" 2>/dev/null || { echo "KWin $1 is still running"; show; return 1; }; }
 hung_kwin_is_killed() {
@@ -165,6 +174,26 @@ asked_stop_kills_a_hung_kwin() {
     KWIN_STUB_HANG=1 run_until_shell mobile || return 1
     local k; k=$(cat "$D/run/taos-kwin/kwin.pid")
     stop_and_wait; rc_is $? 0 && gone "$k" || return 1
+    clean
+}
+# KWin dies and a second session starts while the first one's watcher is still there: it must leave, and touch neither the
+# second KWin nor the shell.
+old_watcher_leaves_a_second_session_alone() {
+    setup
+    run_until_shell mobile || return 1
+    local inner second i=0
+    inner=$(cat "$D/run/taos-kwin/inner.pid")
+    mkdir "$D/second"; stub "$D/second/kwin_wayland" 'while :; do sleep 0.2; done'
+    "$D/second/kwin_wayland" & second=$!
+    kill -9 "$(cat "$D/run/taos-kwin/kwin.pid")"
+    wait "$PID"
+    echo "$second" >"$D/run/taos-kwin/kwin.pid"
+    rm "$D/guard-up"
+    while kill -0 "$inner" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+    ! kill -0 "$inner" 2>/dev/null || { echo "the old watcher is still there"; show; kill "$inner" "$second"; return 1; }
+    sleep 1.5   # past both kill steps
+    kill "$second" 2>/dev/null || { echo "the second KWin was killed"; show; return 1; }
+    [ "$(grep -c '^taos-shell-session stop' "$D/events.log")" -eq 1 ] || { echo "the shell was stopped twice"; show; return 1; }
     clean
 }
 asked_stop_is_a_clean_end() {
@@ -203,6 +232,16 @@ launcher_is_the_home_screen() {
       case " $TAOS_SHELL_COMPONENTS " in *" taos-launcher "*) ;; *) echo "no launcher: $TAOS_SHELL_COMPONENTS"; exit 1 ;; esac
       [ "$TAOS_SHELL_ARGS_TAOS_LAUNCHER" = --home ] || { echo "launcher args: $TAOS_SHELL_ARGS_TAOS_LAUNCHER"; exit 1; } )
 }
+# A phone has a program called taos-session too: its keyboard and theme tool. The real supervisor must not start it.
+keyboard_tool_is_not_started_as_the_sign_in() {
+    setup
+    stub "$D/bin/taos-session" 'exit 2'
+    PATH="$D/bin:$PATH" XDG_RUNTIME_DIR="$D/run" TAOS_SHELL_ENV_FILE="$KWIN_DIR/profiles/mobile/shell.env" \
+        sh "$KWIN_DIR/../shell/taos-shell-session" status >"$D/out.log" 2>&1
+    grep -q taos-launcher "$D/out.log" || { echo "no component list"; show; return 1; }
+    ! grep -q taos-session "$D/out.log" || { echo "the sign-in is on the list"; show; return 1; }
+    clean
+}
 # KDE's own rule: without [$i] the account's ~/.config/kscreenlockerrc wins, and Autolock=false there leaves a dark phone open.
 lock_settings_cannot_be_overridden() {
     [ "$(grep '^\[' "$KWIN_DIR/profiles/mobile/kscreenlockerrc")" = '[Daemon][$i]' ] && grep -qx 'Autolock=true' "$KWIN_DIR/profiles/mobile/kscreenlockerrc"
@@ -233,10 +272,10 @@ desktop_end_with_status_0_stays_0() {
 [ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone guard_runs_before_the_shell \
     no_guard_means_no_session guard_lost_later_ends_the_session healthy_guard_keeps_the_session two_bad_checks_are_forgiven \
     panel_that_stays_lit_ends_the_session panel_nobody_can_read_ends_the_session guard_that_stands_still_ends_the_session \
-    guard_without_health_ends_the_session guard_that_keeps_restarting_ends_the_session \
-    kwin_that_does_not_answer_ends_the_session hung_kwin_is_killed asked_stop_kills_a_hung_kwin asked_stop_is_a_clean_end \
+    guard_without_health_ends_the_session guard_that_keeps_restarting_ends_the_session old_guard_restarts_are_forgotten \
+    kwin_that_does_not_answer_ends_the_session hung_kwin_is_killed asked_stop_kills_a_hung_kwin old_watcher_leaves_a_second_session_alone asked_stop_is_a_clean_end \
     phone_end_nobody_asked_for_is_a_failure phone_keeps_kwins_own_error_code unknown_profile_is_refused \
-    launcher_is_the_home_screen lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
+    launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
     desktop_is_unchanged desktop_end_with_status_0_stays_0
 for t; do
     check "$t" "$t"
