@@ -6,3 +6,16 @@
 #
 # check_upgrade = false for tool-level deps (pip, setuptools, etc.)
 # that are not pinned by the project itself.
+
+# CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), Pillow <= 13.0.0, medium: an ImageMath
+# integer divide or modulo of INT32_MIN by -1 crashes the process.
+# No fixed release exists (13.0.0 is the newest), and taOS does not use ImageMath.
+# check_upgrade = false because the upgrade probe succeeds even when there is no
+# newer version, which would report this entry as droppable.
+# Remove by 2027-01-22, or as soon as a fixed Pillow is released. The script does
+# not enforce that date and will not notice a fix by itself: check on that day.
+[[ignore]]
+package = "pillow"
+id = "CVE-2026-137940"
+check_upgrade = false
+expires = "2027-01-22"
