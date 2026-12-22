@@ -173,7 +173,7 @@ async def device_agents(request: Request, owner_id: str | None) -> list[dict]:
     ]
     agents.sort(key=lambda a: (
         not a.get("attention"),
-        a.get("status") != "running",
+        str(a.get("status") or "").lower() != "running",
         a["name"].lower(),
     ))
     room = MAX_AGENTS - sum(1 for a in agents if not a.get("outside"))
