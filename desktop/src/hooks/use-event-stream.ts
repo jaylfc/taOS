@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useNotificationStore } from "@/stores/notification-store";
 import { useDecisionEventsStore } from "@/stores/decision-events-store";
+import { useDevicePairingStore } from "@/stores/device-pairing-store";
 import { mapRow, ServerNotificationRow } from "@/lib/server-notifications";
 import { createSseConnection, MAX_SEEN_IDS } from "@/lib/sse";
 
@@ -27,6 +28,7 @@ const handlers: Record<string, EventHandler> = {
     const decisionId = payload["decision_id"] as string | undefined;
     if (decisionId) useDecisionEventsStore.getState().recordAnswered(decisionId);
   },
+  device_pair_request: () => useDevicePairingStore.getState().changed(),
   "decision.note": (payload) => {
     const decisionId = payload["decision_id"] as string | undefined;
     if (decisionId) useDecisionEventsStore.getState().recordNote(decisionId);
