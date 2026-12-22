@@ -43,6 +43,14 @@ class Rig:
         r = await self.admin.post("/api/devices/pair-requests", json={"platform": platform, "poll_secret_sha256": "a" * 64})
         assert r.status_code == 200, r.text
         pid = r.json()["pair_request_id"]
+        # Where a small device must scan before it can be approved (the QR
+        # pairing), record that it has.
+        db = self.app.state.device_pair_requests._db
+        cursor = await db.execute("PRAGMA table_info(device_pair_requests)")
+        if "scanned_ts" in {column[1] for column in await cursor.fetchall()}:
+            await db.execute(
+                "UPDATE device_pair_requests SET scanned_ts = 1 WHERE id = ?", (pid,))
+            await db.commit()
         items = (await self.admin.get("/api/decisions")).json()["items"]
         card = next(d for d in items if (d.get("metadata") or {}).get("pair_request_id") == pid)
         return pid, card
