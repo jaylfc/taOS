@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useNotificationStore } from "@/stores/notification-store";
 import { useDecisionEventsStore } from "@/stores/decision-events-store";
+import { useDevicePairingStore } from "@/stores/device-pairing-store";
 import { mapRow, ServerNotificationRow } from "@/lib/server-notifications";
 import { createSseConnection, MAX_SEEN_IDS } from "@/lib/sse";
 import { DEVICES_CHANGED } from "@/lib/devices-changed";
@@ -35,6 +36,15 @@ const handlers: Record<string, EventHandler> = {
   "device.added": devicesChanged,
   "device.removed": devicesChanged,
   "device.changed": devicesChanged,
+  device_pair_request: (payload) => {
+    const pairing = useDevicePairingStore.getState();
+    const state = payload["state"];
+    if (state === "ended" || state === "locked") {
+      useNotificationStore.getState().dropPairing(String(payload["id"]));
+    }
+    if (state === "ended") pairing.ended(String(payload["id"]));
+    pairing.changed();
+  },
   "decision.note": (payload) => {
     const decisionId = payload["decision_id"] as string | undefined;
     if (decisionId) useDecisionEventsStore.getState().recordNote(decisionId);
@@ -76,6 +86,8 @@ export function useEventStream(enabled: boolean = true): void {
 
     return createSseConnection({
       url: "/api/events/stream",
+      // Events sent while the stream was down may be gone: ask again.
+      onOpen: () => useDevicePairingStore.getState().changed(),
       getMessageId: (msg) => {
         let event: { id?: string } | null;
         try {

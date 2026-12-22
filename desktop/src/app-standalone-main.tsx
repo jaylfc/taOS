@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { AppStandalone } from "./AppStandalone";
 import { AppShell } from "./components/AppShell";
 import { NotificationToasts } from "./components/NotificationToast";
+import { StandalonePairing } from "./components/pairing/StandalonePairing";
 import { installAuthGuard } from "./lib/auth-guard";
 import { primeDeviceClass } from "./lib/mobile-shell";
 import { installShellLinks } from "./lib/shell-links";
@@ -77,6 +78,7 @@ async function boot() {
       <StrictMode>
         <AppShell>
           <NotificationToasts />
+          <StandalonePairing />
           <AppStandalone appId={appId} />
         </AppShell>
       </StrictMode>,

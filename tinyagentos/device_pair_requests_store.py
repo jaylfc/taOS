@@ -82,7 +82,7 @@ _SAFE_COLS = (
     "id, platform, display_name, requester_ip, status, device_id, "
     "token_claimed, created_ts, expires_at_ts, decided_ts, decided_by, "
     "dialog_user, scan_failures, scanned_ts, cert_fingerprint, decision_id, "
-    "pair_method"
+    "pair_method, mute_secs"
 )
 
 
@@ -380,12 +380,17 @@ class DevicePairRequestsStore(BaseStore):
             and (secs >= _MUTE_SECS or _iso(now - timedelta(seconds=secs)) < decided)
             for ip, decided, secs in await cur.fetchall())
 
-    async def closed_only(self, pair_request_id: str) -> None:
-        """The refusal was a closed dialog, not a pressed Deny."""
+    async def how_refused(self, pair_request_id: str, closed: bool) -> None:
+        """Say before the refusal is recorded whether it comes from a closed
+        dialog or from Deny, so that the device never reads the wrong one."""
         await self._db.execute(
-            "UPDATE device_pair_requests SET mute_secs = ? WHERE id = ? AND status = 'denied'",
-            (_CLOSE_MUTE_SECS, pair_request_id))
+            "UPDATE device_pair_requests SET mute_secs = ? WHERE id = ? AND status = 'pending'",
+            (_CLOSE_MUTE_SECS if closed else _MUTE_SECS, pair_request_id))
         await self._db.commit()
+
+    def refusal_reason(self, record: dict) -> str:
+        """``"closed"`` or ``"denied"``, for a refused request."""
+        return "closed" if record["mute_secs"] < _MUTE_SECS else "denied"
 
     async def open_from(self, address: str) -> list[dict]:
         """The open small-device requests made from this exact address."""
@@ -407,7 +412,9 @@ class DevicePairRequestsStore(BaseStore):
         cur = await self._db.execute(
             f"SELECT {_SAFE_COLS}, verify_code FROM device_pair_requests "
             "WHERE status = 'pending' AND expires_at_ts > ? AND dialog_user = ? "
-            "AND decision_id != '' ORDER BY created_ts",
+            "AND decision_id != '' "
+            # A locked request only shows when nothing else is waiting.
+            f"ORDER BY scan_failures >= {SCAN_MAX_FAILURES}, created_ts",
             (_iso(_now()), user_id))
         for row in await cur.fetchall():
             record = {k: row[k] for k in row.keys()}

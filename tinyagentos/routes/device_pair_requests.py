@@ -53,6 +53,7 @@ from tinyagentos.device_pair_requests_store import (
 )
 from tinyagentos.device_pairing_qr import (
     PAIR_METHODS,
+    SCAN_MAX_FAILURES,
     end_if_certificate_changed,
     fingerprint_hex,
     limit_key as _limit_key,
@@ -331,7 +332,8 @@ async def create_pair_request(request: Request, body: CreatePairRequest):
                     level="warning",
                     source="pair_requests",
                     user_id=admin_id,
-                    data={"platform": body.platform},
+                    data={"platform": body.platform,
+                          "pair_request_id": pair_request_id},
                 )
             except Exception:
                 logger.warning(
@@ -368,6 +370,8 @@ async def get_pair_request(request: Request, pair_request_id: str):
 
     status = _live_status(record)
     result: dict = {"pair_request_id": pair_request_id, "status": status}
+    if status == "denied":  # a closed dialog is no lasting refusal
+        result["reason"] = store.refusal_reason(record)
 
     if status == "accepted":
         device_id = record.get("device_id")
@@ -407,6 +411,10 @@ async def scan_pair_request(request: Request, pair_request_id: str, body: ScanIn
     result = "wrong"
     if not await end_if_certificate_changed(request.app.state, record):
         result = await store.record_scan(pair_request_id, wanted)
+    if result == "wrong":
+        now = await store.get(pair_request_id)
+        if now["status"] == "pending" and now["scan_failures"] == SCAN_MAX_FAILURES:
+            await publish(request.app.state, record, "locked")
     if result == "locked":
         raise HTTPException(status_code=429, detail="too many wrong codes")
     if result not in ("scanned", "repeat"):

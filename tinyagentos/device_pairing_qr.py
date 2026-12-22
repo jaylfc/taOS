@@ -19,6 +19,7 @@ from fastapi import Request
 
 from tinyagentos.auth import _FORWARDING_HEADERS, is_console_origin
 from tinyagentos.device_link_policy import TAILNET_V4, TAILNET_V6
+from tinyagentos.device_scopes import device_tls_port
 from tinyagentos.events.bus import SystemEvent
 
 logger = logging.getLogger(__name__)
@@ -34,11 +35,9 @@ SCAN_FIRST = {
     "pin": "type the PIN on the device first: it is shown on your desktop when "
            "the device asks to pair",
 }
-_TOO_MANY = "Too many wrong codes were tried. Start pairing again on the device."
 _NO_LISTENER = "This computer is not accepting small devices: its secure listener is off."
 _WRONG_PLACE = (
-    "Open taOS on this computer's own screen, or over a secure (https) or "
-    "Tailscale connection, to see the {what}."
+    "Open taOS on the computer it runs on, or in the taOS desktop, to see the {what}."
 )
 
 
@@ -131,11 +130,21 @@ def qr_connection_is_safe(request: Request) -> bool:
     return bool(server) and _tailnet(str(server[0])) and _tailnet(client)
 
 
+def secure_port(request: Request) -> int | None:
+    """The https port of this same taOS, for a page that may not show the code.
+    None when the code may be shown here, behind a proxy (the port may not be
+    reachable there) or when the listener is off."""
+    if qr_connection_is_safe(request) or relayed(request):
+        return None
+    port = device_tls_port()
+    if not fingerprint_hex(request.app.state) or port == getattr(request.app.state, "main_port", None):
+        return None
+    return port or None
+
+
 def code_for(request: Request, record: dict) -> tuple[str | None, str | None]:
     """``(what to show, reason it cannot be shown)`` for a request waiting for
     its code: the QR text, or the PIN."""
-    if record["scan_failures"] >= SCAN_MAX_FAILURES:
-        return None, _TOO_MANY
     fingerprint = fingerprint_hex(request.app.state)
     if not fingerprint:
         return None, _NO_LISTENER
@@ -148,11 +157,35 @@ def code_for(request: Request, record: dict) -> tuple[str | None, str | None]:
     return (code if pin else f"taos-pair:1:{fingerprint}:{code}"), None
 
 
+async def retire_notifications(app_state, owner: str) -> None:
+    """A request that was answered, ended, locked or ran out takes its
+    notification with it, so no toast or bell entry outlives it."""
+    notifs = getattr(app_state, "notifications", None)
+    if notifs is None or not owner:
+        return
+    from tinyagentos.device_pair_requests_store import _live_status  # imports this module
+
+    try:
+        for row in await notifs.list(limit=100, user_id=owner):
+            if row.get("source") != "pair_requests":
+                continue
+            pid = (row.get("data") or {}).get("pair_request_id")
+            record = await app_state.device_pair_requests.get(pid) if pid else None
+            if record is None or _live_status(record) != "pending" or (
+                not record["scanned_ts"] and record["scan_failures"] >= SCAN_MAX_FAILURES
+            ):
+                await notifs.archive(row["id"], owner)
+    except Exception:
+        logger.warning("could not retire pairing notifications", exc_info=True)
+
+
 async def publish(app_state, record: dict, state: str) -> None:
     """Tell the owner's open desktops that a pairing request changed. The event
     names the request and its state, nothing else."""
     bus = getattr(app_state, "event_bus", None)
     owner = record.get("dialog_user")
+    if state in ("ended", "locked"):  # before the event: pages refetch on it
+        await retire_notifications(app_state, owner)
     if bus is None or not owner:
         return
     try:

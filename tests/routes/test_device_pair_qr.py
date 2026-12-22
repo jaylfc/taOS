@@ -47,7 +47,8 @@ class TestTheWholeWay:
         assert len(fp) == 64 and set(fp) <= set(_HEX)
         assert set(view) == {
             "id", "display_name", "platform", "address", "verify_code", "state",
-            "expires_at", "qr_text", "qr_unavailable_reason", "pair_method", "pin"}
+            "expires_at", "qr_text", "qr_unavailable_reason", "pair_method", "pin",
+            "secure_port", "ask_rights"}
         assert view["state"] == "waiting" and view["display_name"] == "Slate"
         assert view["platform"] == "embedded" and view["address"] == "198.51.100.7"
         assert re.fullmatch(r"\d{6}", view["verify_code"])

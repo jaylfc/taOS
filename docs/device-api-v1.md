@@ -130,11 +130,17 @@ admin includes `server_cert_fingerprint` in its metadata for reference.
 ```json
 {
   "pair_request_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "denied"
+  "status": "denied",
+  "reason": "closed"
 }
 ```
 
-An expired request returns the same shape with `"status": "expired"`.
+`reason` comes with `denied` only: `"closed"` when the owner closed the pairing
+dialog (the device may ask again after a minute), `"denied"` when the owner
+refused it. A client that ignores the field reads a refusal either way.
+
+An expired request returns the same shape with `"status": "expired"` and no
+`reason`.
 
 **Error codes:**
 
@@ -207,21 +213,31 @@ tokens of every kind are refused.
 
 - `GET /api/devices/pair-requests/active` returns `{"request": null}` or
   `{"request": {"id", "display_name", "platform", "address", "verify_code",
-  "state": "waiting"|"scanned", "expires_at", "pair_method": "qr"|"pin",
-  "qr_text", "pin", "qr_unavailable_reason"}}`, with `Cache-Control: no-store`. One request at a
+  "state": "waiting"|"scanned"|"locked", "expires_at", "pair_method": "qr"|"pin",
+  "qr_text", "pin", "qr_unavailable_reason", "secure_port", "ask_rights"}}`, with `Cache-Control: no-store`. One request at a
   time, the oldest first. `qr_text` is given only over https, on the controller
   itself, or when both ends of the connection are tailnet addresses; otherwise
   `qr_unavailable_reason` says where to open it. Behind a proxy it needs https
-  declared by `TAOS_TRUST_FORWARDED_PROTO=1`.
+  declared by `TAOS_TRUST_FORWARDED_PROTO=1`. Where the code is withheld,
+  `secure_port` is the https port of the same controller, or null behind a proxy
+  or with the listener off. `ask_rights` lists the rights the owner may switch on
+  with the approval; send those chosen as `device_rights` in the decision body.
 - `POST /api/devices/pair-requests/{id}/decision` with `{"approve": true|false}`,
   plus `"closed": true` when the dialog was closed rather than Deny pressed
   (CSRF token required) returns `{"status": "accepted"|"denied"}`, `404` for a
   request that is not yours, `409` for an approval before the scan or for a
   request that has ended. It answers the same Decision as the Decisions app.
-  Closing the dialog is a Deny with `closed`.
+  Closing the dialog is a Deny with `closed`. After five wrong codes `state` is
+  `locked`, with no code or PIN: the person starts again on the device. Another
+  waiting request is shown before a locked one.
 - Event `device_pair_request` on the owner's `/api/events/stream`, payload
-  `{"id", "state": "new"|"scanned"|"ended"}`. On it, and on start, call
-  `active`. A request that times out sends no event: watch `expires_at`.
+  `{"id", "state": "new"|"scanned"|"locked"|"ended"}`, to every open
+  subscription of the owner. `ended` follows any answer (from the dialog, the
+  Decisions app or another device) and a replacement by a newer request. On each
+  event, on start, when the stream reconnects and when the page or window becomes
+  visible again, call `active`. A request that times out sends no event: watch
+  `expires_at`. Only the screen where the person answered shows a result; the
+  others close without one.
 
 After a Deny, requests from the same exact address open no dialog for 10
 minutes; they still appear in Decisions. After a plain close it is one minute.
