@@ -1,3 +1,3 @@
 ### Added
 
-- Native shell pilot: a FormFactor QML singleton, one per output, reporting sizeClass, inputType, orientation, safeAreas and surface so every shell component reads one form-factor source instead of its own width checks; theme v2 layout gains per-sizeClass piece lists; a new check_formfactor lint warns on the in-flight launcher, dock, overview and keyboard-shortcuts QML and fails on new files; headless renders at phone portrait, phone landscape and desktop with desktop pixel-identical.
+- Native shell: each bar, dock, launcher, overview and window frame window now knows whether it is on a phone, tablet or desktop screen (`FormFactor`), and follows the window to another screen. A phone stays a phone when it is turned on its side. Nothing uses it yet, so nothing looks different. Themes may list the shell pieces per size class; the lists are checked but not used yet.

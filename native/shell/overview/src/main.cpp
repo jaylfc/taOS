@@ -15,7 +15,6 @@
 #include "capture.h"
 #include "control.h"
 #include "controller.h"
-#include "formfactor.h"
 #include "glass.h"
 #include "thememanager.h"
 #include "iconprovider.h"
@@ -138,8 +137,6 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Overview", 1, 0, "Style", &style);
     qmlRegisterSingletonInstance("Taos.Overview", 1, 0, "Overview", &controller);
     qmlRegisterType<ThumbnailItem>("Taos.Overview", 1, 0, "ThumbnailItem");
-    // FormFactor: one form-factor source the overview QML reads instead of its own width. Owned by app, so it outlives the engine.
-    qmlRegisterSingletonInstance("Taos.Overview", 1, 0, "FormFactor", FormFactor::forScreen(QGuiApplication::primaryScreen(), &app));
 
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider(&apps));

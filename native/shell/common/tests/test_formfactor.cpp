@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <QScreen>
+#include <QWindow>
 #include <QtTest>
 
 #include "formfactor.h"
 
-// FormFactor: one instance per output, every property NOTIFYs changed. Size
+// FormFactor: one instance per window, every property NOTIFYs changed. Size
 // class from logical width in dp (compact < 600, regular 600-1023, expanded
-// >= 1024), live inputType, orientation, safeAreas, surface derived from the
-// size class, overridable with TAOS_FORM_FACTOR.
+// >= 1024), inputType, orientation, safeAreas, surface (a phone by its shorter side), overridable with TAOS_FORM_FACTOR.
 class TestFormFactor : public QObject {
     Q_OBJECT
 private slots:
@@ -23,6 +23,41 @@ private slots:
         ff.setSize(QSize(1200, 900));
         QCOMPARE(ff.sizeClass(), QStringLiteral("expanded"));
         QCOMPARE(ff.surface(), QStringLiteral("desktop"));
+    }
+    // Turning a phone round must not make it a tablet, and the override must report what the real output does.
+    void aPhoneOnItsSideIsStillAPhone() {
+        for (const QSize &portrait : {QSize(390, 844), QSize(412, 915), QSize(500, 1100)}) {
+            FormFactor ff(portrait, 1, FormFactor::Touch);
+            QCOMPARE(ff.surface(), QStringLiteral("phone"));
+            ff.setSize(portrait.transposed());
+            QCOMPARE(ff.surface(), QStringLiteral("phone"));
+            QCOMPARE(ff.orientation(), QStringLiteral("landscape"));
+        }
+        for (const QSize &desk : {QSize(1280, 720), QSize(1366, 768), QSize(1920, 1080)})
+            QCOMPARE(FormFactor(desk, 1, FormFactor::Pointer).surface(), QStringLiteral("desktop"));
+        QCOMPARE(FormFactor(QSize(820, 1180), 1, FormFactor::Touch).surface(), QStringLiteral("tablet"));
+    }
+    void overrideEqualsTheRealOutput() {
+        const struct { const char *name; QSize size; FormFactor::InputFlags in; } cases[] = {
+            {"phone-portrait", QSize(412, 915), FormFactor::Touch}, {"phone-landscape", QSize(915, 412), FormFactor::Touch},
+            {"desktop", QSize(1920, 1080), FormFactor::Pointer}};
+        for (const auto &c : cases) {
+            FormFactor real(c.size, 1, c.in);
+            const QStringList want{real.sizeClass(), real.surface(), real.orientation(), real.inputType()};
+            FormFactor::setOverride(QLatin1String(c.name));
+            FormFactor other(QSize(700, 700), 1, FormFactor::Touch | FormFactor::Pointer);
+            const QStringList got{other.sizeClass(), other.surface(), other.orientation(), other.inputType()};
+            FormFactor::setOverride(QString());
+            QCOMPARE(got, want);
+        }
+    }
+    // Qt's stand-ins for a missing mouse and keyboard are not devices.
+    void qtsPlaceholdersAreNotInput() {
+        using T = QInputDevice::DeviceType;
+        const QInputDevice pointer(QStringLiteral("core pointer"), 1, T::Mouse), keys(QStringLiteral("core keyboard"), 2, T::Keyboard);
+        const QInputDevice touch(QStringLiteral("touchscreen"), 3, T::TouchScreen), mouse(QStringLiteral("USB Mouse"), 4, T::Mouse);
+        QCOMPARE(FormFactor::inputsFrom({&pointer, &keys, &touch}), FormFactor::InputFlags(FormFactor::Touch));
+        QCOMPARE(FormFactor::inputsFrom({&pointer, &keys, &touch, &mouse}), FormFactor::Touch | FormFactor::Pointer);
     }
     void breakpoints() {
         FormFactor ff(QSize(599, 900), 1, FormFactor::NoInput);
@@ -96,7 +131,7 @@ private slots:
 
         FormFactor::setOverride(QLatin1String("phone-landscape"));
         FormFactor phoneLand(QSize(412, 915), 1, FormFactor::Touch);
-        QCOMPARE(phoneLand.sizeClass(), QStringLiteral("compact"));
+        QCOMPARE(phoneLand.sizeClass(), QStringLiteral("regular"));   // the width of a phone on its side
         QCOMPARE(phoneLand.orientation(), QStringLiteral("landscape"));
         QCOMPARE(phoneLand.surface(), QStringLiteral("phone"));
 
@@ -128,27 +163,29 @@ private slots:
         FormFactor::setOverride(QString());
     }
     // main() runs this at scale 2, as on a phone: the screen's geometry is already in dp.
-    void forScreenUsesLogicalSize() {
-        QScreen *s = QGuiApplication::primaryScreen();
+    void forWindowUsesLogicalSize() {
+        QWindow w;
+        QScreen *s = w.screen();
         QVERIFY(s);
         QCOMPARE(s->devicePixelRatio(), 2.0);   // control: at 1 a double division would not show
         QObject owner;
-        FormFactor *ff = FormFactor::forScreen(s, &owner);
+        FormFactor *ff = FormFactor::forWindow(&w, &owner);
         QCOMPARE(ff->parent(), &owner);
         QCOMPARE(ff->size(), s->geometry().size());
         QCOMPARE(ff->devicePixelRatio(), 2.0);
     }
-    void forScreenFollowsGeometry() {
-        QScreen *s = QGuiApplication::primaryScreen();
+    void forWindowFollowsGeometry() {
+        QWindow w;
+        QScreen *s = w.screen();
         QObject owner;
-        FormFactor *ff = FormFactor::forScreen(s, &owner);
+        FormFactor *ff = FormFactor::forWindow(&w, &owner);
         ff->setSize(QSize(1, 1));
         emit s->geometryChanged(s->geometry());
         QCOMPARE(ff->size(), s->geometry().size());
     }
-    void forScreenWithoutAScreen() {
+    void forWindowWithoutAWindow() {
         QObject owner;
-        QCOMPARE(FormFactor::forScreen(nullptr, &owner)->surface(), QStringLiteral("desktop"));
+        QCOMPARE(FormFactor::forWindow(nullptr, &owner)->surface(), QStringLiteral("desktop"));
     }
     // A laptop's touchpad must not switch the shell to its touch layout.
     void touchpadIsAPointer() {

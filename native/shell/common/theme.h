@@ -213,8 +213,7 @@ public:
     QString launcherPlace() const { return m_layout.launcher; }
     QString startLabel() const { return m_layout.startLabel; }
     // The pieces that exist on a surface of `sizeClass` (compact / regular /
-    // expanded), per layout.<sizeClass> in the theme. Empty list = today's shell
-    // (topBar + dock per layout.dock), identical on every size class including desktop.
+    // expanded), per layout.<sizeClass> in the theme. Nothing draws from it yet.
     QStringList layoutPieces(const QString &sizeClass) const { return m_layout.pieces.value(sizeClass); }
 
 signals:

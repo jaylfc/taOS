@@ -15,7 +15,6 @@
 #include "actionmenu.h"
 #include "appmenu.h"
 #include "controller.h"
-#include "formfactor.h"
 #include "glass.h"
 #include "host.h"
 #include "iconprovider.h"
@@ -130,8 +129,6 @@ int main(int argc, char **argv) {
     QQmlEngine::setObjectOwnership(&controller, QQmlEngine::CppOwnership);
     qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "Style", &style);
     qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "Launcher", &controller);
-    // FormFactor: one form-factor source the launcher QML reads instead of its own width. Owned by app, so it outlives the engine.
-    qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "FormFactor", FormFactor::forScreen(QGuiApplication::primaryScreen(), &app));
 
     QQmlEngine qml;
     qml.addImageProvider(QStringLiteral("icon"), new launcher::IconProvider());

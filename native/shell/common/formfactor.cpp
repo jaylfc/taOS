@@ -5,7 +5,7 @@
 #include <QGuiApplication>
 #include <QInputDevice>
 #include <QScreen>
-#include <cmath>
+#include <QWindow>
 
 const char *FormFactor::kCompact = "compact";
 const char *FormFactor::kRegular = "regular";
@@ -38,15 +38,24 @@ FormFactor::~FormFactor() {
     m_instances.remove(this);
 }
 
-FormFactor *FormFactor::forScreen(QScreen *screen, QObject *parent) {
-    if (!screen) return new FormFactor(QSize(1920, 1080), 1.0, inputsFromDevices(), parent);
-    auto *ff = new FormFactor(screen->geometry().size(), screen->devicePixelRatio(), inputsFromDevices(), parent);
-    connect(screen, &QScreen::geometryChanged, ff, [ff, screen] {
-        ff->m_devicePixelRatio = screen->devicePixelRatio();
-        ff->setSize(screen->geometry().size());
-        ff->setInputs(inputsFromDevices());   // docking a phone usually brings a keyboard or mouse too
-    });
+FormFactor *FormFactor::forWindow(QWindow *window, QObject *parent) {
+    auto *ff = new FormFactor(QSize(1920, 1080), 1.0, inputsFromDevices(), parent);
+    if (!window) return ff;
+    connect(window, &QWindow::screenChanged, ff, &FormFactor::followScreen);
+    ff->followScreen(window->screen());
     return ff;
+}
+
+void FormFactor::followScreen(QScreen *screen) {
+    disconnect(m_screenConn);
+    if (!screen) return;   // between screens: keep what was true until the window has one again
+    auto read = [this, screen] {
+        m_devicePixelRatio = screen->devicePixelRatio();
+        setSize(screen->geometry().size());
+        setInputs(inputsFromDevices());   // docking a phone usually brings a keyboard or mouse too
+    };
+    m_screenConn = connect(screen, &QScreen::geometryChanged, this, read);
+    read();
 }
 
 void FormFactor::setSize(const QSize &logicalSizeDp) {
@@ -91,38 +100,29 @@ FormFactor::InputFlags FormFactor::inputFlagsFor(QInputDevice::DeviceType type) 
 }
 
 FormFactor::InputFlags FormFactor::inputsFromDevices() {
+    return inputsFrom(QInputDevice::devices());
+}
+
+FormFactor::InputFlags FormFactor::inputsFrom(const QList<const QInputDevice *> &devices) {
     InputFlags flags = NoInput;
-    for (const QInputDevice *dev : QInputDevice::devices()) flags |= inputFlagsFor(dev->type());
+    for (const QInputDevice *dev : devices)
+        if (dev->name() != QLatin1String("core pointer") && dev->name() != QLatin1String("core keyboard"))
+            flags |= inputFlagsFor(dev->type());
     return flags;
 }
 
 void FormFactor::recompute() {
-    QString nextSizeClass, nextInputType, nextOrientation, nextSurface;
+    // An override only stands in for the output; what is derived from it is the same code as for a real one.
+    QSize size = m_size;
+    InputFlags inputs = m_inputs;
+    if (m_override == QLatin1String("phone-portrait")) { size = QSize(412, 915); inputs = Touch; }
+    else if (m_override == QLatin1String("phone-landscape")) { size = QSize(915, 412); inputs = Touch; }
+    else if (m_override == QLatin1String("desktop")) { size = QSize(1920, 1080); inputs = Pointer; }
 
-    if (m_override == QLatin1String("phone-portrait")) {
-        nextSizeClass = QLatin1String(kCompact);
-        nextInputType = QLatin1String(kTouch);
-        nextOrientation = QLatin1String(kPortrait);
-        nextSurface = QLatin1String(kPhone);
-    } else if (m_override == QLatin1String("phone-landscape")) {
-        nextSizeClass = QLatin1String(kCompact);
-        nextInputType = QLatin1String(kTouch);
-        nextOrientation = QLatin1String(kLandscape);
-        nextSurface = QLatin1String(kPhone);
-    } else if (m_override == QLatin1String("desktop")) {
-        nextSizeClass = QLatin1String(kExpanded);
-        nextInputType = QLatin1String(kPointer);
-        nextOrientation = QLatin1String(kLandscape);
-        nextSurface = QLatin1String(kDesktop);
-    } else {
-        nextSizeClass = sizeClassForWidth(m_size.width());
-        if (m_inputs & Touch && m_inputs & Pointer) nextInputType = QLatin1String(kBoth);
-        else if (m_inputs & Touch) nextInputType = QLatin1String(kTouch);
-        else if (m_inputs & Pointer) nextInputType = QLatin1String(kPointer);
-        else nextInputType = QLatin1String(kPointer);
-        nextOrientation = m_size.height() > m_size.width() ? QLatin1String(kPortrait) : QLatin1String(kLandscape);
-        nextSurface = surfaceForSizeClass(nextSizeClass);
-    }
+    const QString nextSizeClass = sizeClassForWidth(size.width());
+    const QString nextInputType = QLatin1String(!(inputs & Touch) ? kPointer : inputs & Pointer ? kBoth : kTouch);
+    const QString nextOrientation = QLatin1String(size.height() > size.width() ? kPortrait : kLandscape);
+    const QString nextSurface = surfaceForSize(size);
 
     bool anythingChanged = false;
     if (m_sizeClass != nextSizeClass) { m_sizeClass = nextSizeClass; anythingChanged = true; }
@@ -132,16 +132,13 @@ void FormFactor::recompute() {
     if (anythingChanged) emit changed();
 }
 
-QString FormFactor::sizeClassForWidth(int widthDp) const {
+QString FormFactor::sizeClassForWidth(int widthDp) {
     if (widthDp < 600) return QLatin1String(kCompact);
     if (widthDp < 1024) return QLatin1String(kRegular);
     return QLatin1String(kExpanded);
 }
 
-QString FormFactor::surfaceForSizeClass(const QString &sizeClass) const {
-    if (sizeClass == QLatin1String(kCompact)) return QLatin1String(kPhone);
-    if (sizeClass == QLatin1String(kRegular)) return QLatin1String(kTablet);
-    return QLatin1String(kDesktop);
+QString FormFactor::surfaceForSize(const QSize &dp) {
+    if (qMin(dp.width(), dp.height()) < 600) return QLatin1String(kPhone);
+    return QLatin1String(dp.width() < 1024 ? kTablet : kDesktop);
 }
-
-#include "formfactor.moc"

@@ -3,15 +3,13 @@
 
 #include <LayerShellQt/Window>
 #include <QGuiApplication>
-#include <QQmlComponent>
-#include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QScreen>
 #include <cstdio>
 
-#include "formfactor.h"
 #include "theme.h"
+#include "viewloader.h"
 
 DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent)
     : QObject(parent), m_c(c), m_engine(engine), m_theme(theme) {}
@@ -77,22 +75,6 @@ void DockManager::start() {
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
 }
 
-// The Theme, Dock and DockSettings singletons are instances, which QML allows in one engine only, so the
-// outputs share the engine and each window gets a child context holding its own FormFactor.
-bool DockManager::load(QQuickView *v, QScreen *s, const QUrl &qml, const char *what, const QVariantMap &props) {
-    auto *ctx = new QQmlContext(m_engine->rootContext(), v);
-    ctx->setContextProperty(QStringLiteral("FormFactor"), FormFactor::forScreen(s, v));
-    auto *component = new QQmlComponent(m_engine, qml, v);
-    QObject *root = component->createWithInitialProperties(props, ctx);
-    if (!qobject_cast<QQuickItem *>(root)) {
-        for (const auto &e : component->errors()) fprintf(stderr, "taos-dock: %s: %s\n", what, qPrintable(e.toString()));
-        delete root;
-        return false;
-    }
-    v->setContent(qml, component, root);
-    return true;
-}
-
 void DockManager::addScreen(QScreen *s) {
     if (m_views.contains(s) || !wanted(s)) return;
     auto *v = new QQuickView(m_engine, nullptr);
@@ -103,7 +85,7 @@ void DockManager::addScreen(QScreen *s) {
     v->setTitle(QStringLiteral("taos-dock"));
     m_c->setOutputSize(s->geometry().size());
     v->resize(taskbar() ? taskbarRect(s->geometry().size()).size() : m_c->layout().surface);
-    if (!load(v, s, QUrl(taskbar() ? QStringLiteral("qrc:/taos/dock/qml/Taskbar.qml") : QStringLiteral("qrc:/taos/dock/qml/Dock.qml")), "qml")) {
+    if (!taos::loadView(v, QUrl(taskbar() ? QStringLiteral("qrc:/taos/dock/qml/Taskbar.qml") : QStringLiteral("qrc:/taos/dock/qml/Dock.qml")), "taos-dock: qml")) {
         delete v;
         return;
     }
@@ -205,7 +187,7 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
         props[QStringLiteral("clearance")] = m_theme->taskbarHeight() / 2 + 6;
     }
     v->resize(s->geometry().size());
-    if (!load(v, s, QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml), "overlay qml", props)) {
+    if (!taos::loadView(v, QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml), "taos-dock: overlay qml", props)) {
         delete v;
         m_c->closeMenu();
         return;
@@ -251,7 +233,7 @@ void DockManager::showTip(const QString &text, qreal x, qreal y, const QString &
     v->setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
     v->setResizeMode(QQuickView::SizeViewToRootObject);
     v->setTitle(QStringLiteral("taos-dock-tip"));
-    if (!load(v, s, QUrl(QStringLiteral("qrc:/taos/dock/qml/Tip.qml")), "tip qml",
+    if (!taos::loadView(v, QUrl(QStringLiteral("qrc:/taos/dock/qml/Tip.qml")), "taos-dock: tip qml",
               {{QStringLiteral("text"), text}, {QStringLiteral("detail"), detail}})) {
         delete v;
         return;

@@ -87,8 +87,7 @@ struct LayoutSpec {
     QString launcher = QStringLiteral("centered"); // centered | anchored (a compact two pane menu at the taskbar start button) | ring (a ring of pinned apps over a wide field) | text (a calm list of names in large type, no icons)
     QString startLabel = QStringLiteral("taOS");   // text of the taskbar's start button, up to 16 letters, digits and spaces
     // Per size class (compact / regular / expanded): the pieces that exist on a surface of that class,
-    // for example compact: {"gestureBar"} instead of a dock. Empty (the default) means today's shell,
-    // identical on every size class including desktop. Known pieces: topBar, dock, taskbar, launcher,
+    // for example compact: {"gestureBar"} instead of a dock. Read and checked, not acted on yet. Known pieces: topBar, dock, taskbar, launcher,
     // gestureBar, tray.
     QMap<QString, QStringList> pieces;
     bool operator==(const LayoutSpec &o) const {

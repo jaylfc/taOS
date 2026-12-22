@@ -3,12 +3,10 @@
 #include <QHash>
 #include <QObject>
 #include <QQmlEngine>
-#include <QVariantMap>
 
 #include "dockcontroller.h"
 
 class QQuickView;
-class QUrl;
 class QScreen;
 class Theme;
 
@@ -19,6 +17,7 @@ public:
     DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent = nullptr);
     ~DockManager() override;
     void start();
+    QQuickView *viewFor(QScreen *s) const { return m_views.value(s); }   // tests
 private slots:
     void apply();
     void rebuild();      // the layout changed (dock or taskbar, edge, tray): make the surfaces again
@@ -28,8 +27,6 @@ private slots:
     void showTip(const QString &text, qreal x, qreal y, const QString &detail);
     void hideTip();
 private:
-    // Load qml into v with this output's own FormFactor in its context (one engine, one context per window).
-    bool load(QQuickView *v, QScreen *s, const QUrl &qml, const char *what, const QVariantMap &props = {});
     void openOverlay(const QString &qml, const QPointF &anchorInSurface);
     void addScreen(QScreen *s);
     void removeScreen(QScreen *s);

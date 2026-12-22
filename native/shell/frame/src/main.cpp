@@ -10,7 +10,6 @@
 #include <unistd.h>
 
 #include "framecontroller.h"
-#include "formfactor.h"
 #include "stripmanager.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -76,8 +75,6 @@ int main(int argc, char **argv)
     });
 
     qmlRegisterSingletonInstance("Taos.Frame", 1, 0, "Theme", &theme);
-    // FormFactor: one form-factor source the frame QML reads instead of its own width. Owned by app, so it outlives the engine.
-    qmlRegisterSingletonInstance("Taos.Frame", 1, 0, "FormFactor", FormFactor::forScreen(QGuiApplication::primaryScreen(), &app));
     QQmlEngine engine;
     StripManager mgr(&ctl, &engine);
     if (!ctl.start(&err)) { fprintf(stderr, "taos-frame: %s\n", qPrintable(err)); return 1; }

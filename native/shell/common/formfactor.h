@@ -8,26 +8,33 @@
 #include <QVariantList>
 
 class QScreen;
+class QWindow;
 
 // FormFactor: what a single output/surface is and how it is used. One instance
-// per QQuickWindow/screen (a phone driving an external monitor reports desktop
-// on that output). Every property NOTIFYs `changed`, so QML bindings follow a
-// resize, a keyboard or mouse being attached or detached, or an override
-// without anything restarting.
+// per window, reporting the screen that window is on (a phone driving an external
+// monitor reports desktop there). Every property NOTIFYs `changed`, so QML
+// bindings follow a resize, a move to another screen or an override without
+// anything restarting.
 //
 // sizeClass comes from the output's logical width in dp (documented breakpoints):
-//   compact   width  < 600 dp   -> phone
-//   regular   600 <= width < 1024 dp -> tablet
-//   expanded  width >= 1024 dp  -> desktop
+//   compact   width  < 600 dp
+//   regular   600 <= width < 1024 dp
+//   expanded  width >= 1024 dp
+// surface is what the device is, so turning it round must not change a phone:
+//   phone     shorter side < 600 dp, whichever way up
+//   tablet    any other output narrower than 1024 dp
+//   desktop   the rest
+// A phone on its side is therefore surface phone with sizeClass regular.
 // orientation is portrait when height is greater than width, else landscape.
-// inputType is live: touch, pointer or both. Attaching a keyboard or mouse to a
-// touch device flips it to pointer-style on that output; detaching flips back.
+// inputType is touch, pointer or both. It is read when the window is made and
+// again when its screen or that screen's geometry changes; Qt has no public
+// signal for a device attached on its own, so a mouse plugged in alone is only
+// noticed at the next of those.
 // safeAreas are the top, bottom, left and right insets in dp.
-// surface is derived from sizeClass (phone / tablet / desktop) unless the
-// environment override forces one named form factor.
 //
-// TAOS_FORM_FACTOR=phone-portrait|phone-landscape|desktop overrides every
-// property for tests and screenshots.
+// TAOS_FORM_FACTOR=phone-portrait|phone-landscape|desktop stands in for the
+// output (412x915 touch, 915x412 touch, 1920x1080 pointer) for tests and
+// screenshots, so it reports exactly what a real output of that size does.
 class FormFactor : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString sizeClass READ sizeClass NOTIFY changed)
@@ -44,10 +51,11 @@ public:
     FormFactor(const QSize &logicalSizeDp, qreal devicePixelRatio, InputFlags inputs,
                QObject *parent = nullptr);
     ~FormFactor() override;
-    // The one way a shell program makes one: sized from the screen and following its geometry.
+    // The one way a shell program makes one: it reports the screen `window` is on, and follows the
+    // window to another screen (a launcher opened elsewhere, a monitor unplugged) and that screen's geometry.
     // Qt screen geometry is already in dp, so it is never divided by the pixel ratio again.
-    // With no screen it reports a 1920x1080 desktop. The caller's parent must outlive the QML engine.
-    static FormFactor *forScreen(QScreen *screen, QObject *parent);
+    // With no screen it reports a 1920x1080 desktop. taos::loadView (viewloader.h) puts one in a window's QML.
+    static FormFactor *forWindow(QWindow *window, QObject *parent);
 
     // The output's logical size in dp; recomputes sizeClass, orientation, surface.
     void setSize(const QSize &logicalSizeDp);
@@ -74,6 +82,9 @@ public:
     // The input flags the running session actually has (QGuiApplication), for
     // shell mains to pass to the constructor. No real devices offscreen.
     static InputFlags inputsFromDevices();
+    // The same for a given list. Qt invents a "core pointer" and a "core keyboard" when a session has none;
+    // they are not devices, and counting them would make a touch-only phone report `both`.
+    static InputFlags inputsFrom(const QList<const QInputDevice *> &devices);
     // The flag one device type counts as; a touchpad is a pointer, not touch.
     static InputFlags inputFlagsFor(QInputDevice::DeviceType type);
 
@@ -86,14 +97,16 @@ private:
     static const char *kPortrait, *kLandscape;
     static const char *kPhone, *kTablet, *kDesktop;
     void recompute();
-    QString sizeClassForWidth(int widthDp) const;
-    QString surfaceForSizeClass(const QString &sizeClass) const;
+    void followScreen(QScreen *screen);
+    static QString sizeClassForWidth(int widthDp);
+    static QString surfaceForSize(const QSize &dp);
 
     QSize m_size;
     qreal m_devicePixelRatio;
     InputFlags m_inputs;
     QMarginsF m_areas;
     QString m_sizeClass, m_inputType, m_orientation, m_surface;
+    QMetaObject::Connection m_screenConn;
     static QString m_override;
     static QSet<FormFactor *> m_instances;
 };
