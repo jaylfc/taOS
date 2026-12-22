@@ -27,6 +27,10 @@ _ONE_CARD = {
 class _Zc:
     instances: list["_Zc"] = []
     broken: set[str] = set()
+    #: interface address -> the name the network there makes us take
+    renames: dict[str, str] = {}
+    #: interface address -> addresses of ours heard answering on that network
+    heard: dict[str, list[str]] = {}
 
     def __init__(self, *args, interfaces=None, **kwargs):
         if interfaces and interfaces[0] in _Zc.broken:
@@ -40,6 +44,9 @@ class _Zc:
         _Zc.instances.append(self)
 
     async def async_register_service(self, info, cooperating_responders=False, **kwargs):
+        new = _Zc.renames.get(self.interfaces[0]) if not cooperating_responders else None
+        if new:
+            info.name = f"{new}.{info.type}"
         self.registered.append(info)
         self.cooperating.append(cooperating_responders)
 
@@ -48,6 +55,16 @@ class _Zc:
 
     async def async_close(self):
         self.closed = True
+
+
+async def _heard(zc, type_, name):
+    found = _Zc.heard.get(zc.interfaces[0], [])
+    owners = [
+        z for z in _Zc.instances
+        if z.interfaces and z.interfaces[0] in found
+        and name in [i.name for i in z.registered]
+    ]
+    return found if owners else []
 
 
 class _Resolver:
@@ -67,6 +84,8 @@ class _Resolver:
 def machine(tmp_path, monkeypatch):
     """Build a made-up machine and return a publisher that runs on it."""
     _Zc.instances, _Zc.broken, _Resolver.answers = [], set(), []
+    _Zc.renames, _Zc.heard = {}, {}
+    monkeypatch.setattr(mp, "heard_addresses", _heard, raising=False)
     monkeypatch.setattr(mp, "AsyncZeroconf", _Zc)
     monkeypatch.setattr(mp, "AddressResolver", _Resolver)
 
@@ -83,7 +102,8 @@ def machine(tmp_path, monkeypatch):
             if "master" in spec:
                 (net / name / "master").symlink_to(Path("..") / spec["master"])
             ips = [
-                SimpleNamespace(ip=ip, network_prefix=24) for ip in spec.get("ips", [])
+                SimpleNamespace(ip=ip, network_prefix=spec.get("prefix", 24))
+                for ip in spec.get("ips", [])
             ]
             adapters.append(SimpleNamespace(name=name, nice_name=name, ips=ips))
         monkeypatch.setitem(
@@ -186,6 +206,7 @@ _TWO_CARDS = {
 @pytest.mark.asyncio
 async def test_two_cards_on_one_network_cooperate(machine):
     pub = machine(_TWO_CARDS, "192.168.50.10")
+    _Zc.heard = {"192.168.50.11": ["192.168.50.10"]}
     await pub.start()
     first, second = [z for z in _Zc.instances if z.registered]
     # Our own first announcement must not read as a conflict there.
@@ -280,3 +301,62 @@ async def test_real_zeroconf_listener_is_limited_to_its_own_card():
         assert device.rstrip(b"\0") == b"lo"
     finally:
         await zc.async_close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [[], ["10.1.0.99"]])
+async def test_overlapping_prefixes_alone_are_not_one_network(machine, answer):
+    pub = machine(
+        {
+            "eth0": {"card": True, "ips": ["10.0.0.10"], "prefix": 8},
+            "eth1": {"card": True, "ips": ["10.1.0.10"]},
+        },
+        "10.0.0.10",
+    )
+    # Nothing of ours answers on eth1: nobody, or another controller.
+    _Zc.heard = {"10.1.0.10": answer}
+    await pub.start()
+    second = [z for z in _Zc.instances if z.registered][1]
+    assert second.cooperating == [False, False]
+
+
+@pytest.mark.asyncio
+async def test_a_card_takes_the_names_of_the_link_it_shares(machine):
+    pub = machine(
+        {
+            "eth0": {"card": True, "ips": ["192.168.50.10"]},
+            "eth1": {"card": True, "ips": ["192.168.60.10"]},
+            "eth2": {"card": True, "ips": ["192.168.60.11"]},
+        },
+        "192.168.50.10",
+    )
+    _Zc.renames = {"192.168.60.10": "taOS-2"}
+    _Zc.heard = {"192.168.60.11": ["192.168.60.10"]}
+    await pub.start()
+    _, second, third = [z for z in _Zc.instances if z.registered]
+    assert third.cooperating == [True, True]
+    assert [i.name for i in third.registered] == [i.name for i in second.registered]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux socket option")
+async def test_real_zeroconf_hears_a_record_on_its_own_link():
+    """The probe against the real library: what one instance announces on a
+    link, another on the same link is told, with the announced address."""
+    from zeroconf import ServiceInfo
+    from zeroconf.asyncio import AsyncZeroconf
+
+    name = "taos-probe-test._http._tcp.local."
+    first = AsyncZeroconf(interfaces=["127.0.0.1"])
+    second = AsyncZeroconf(interfaces=["127.0.0.1"])
+    try:
+        await (await first.async_register_service(ServiceInfo(
+            "_http._tcp.local.", name, addresses=[socket.inet_aton("127.0.0.1")],
+            port=6969, server="taos-probe-test.local.",
+        )))
+        assert await mp.heard_addresses(second, "_http._tcp.local.", name) == ["127.0.0.1"]
+        absent = "taos-nobody._http._tcp.local."
+        assert await mp.heard_addresses(second, "_http._tcp.local.", absent) == []
+    finally:
+        await second.async_close()
+        await first.async_close()

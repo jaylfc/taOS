@@ -17,7 +17,7 @@ token, agent tokens, device tokens and collector credentials are refused.
   "credential": "taoscol_..."}`. The credential is shown this once; taOS keeps
   its hash. One live credential per person and machine name (`409`), at most
   20 per person. A machine name is letters, digits, space, `.`, `_`, `-`, up
-  to 64 characters.
+  to 64 characters, and starts with a letter or digit.
 - `POST /api/coding-sessions/collector/credentials/{collector_id}/approve`
   approves the machine. Until then its syncs are refused.
 - `GET /api/coding-sessions/collector/credentials` returns `{"collectors":

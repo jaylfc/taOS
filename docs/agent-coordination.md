@@ -467,8 +467,9 @@ top of a card. Container bridges and VPN tunnels are not announced, so reach a
 controller over a VPN by the address or name the VPN gives it. With several
 cards each network is told only its own card's address. A port of a bridge
 that has an address of its own is left out in favour of the bridge. A host
-with no card (a container, macOS) announces its default-route address, and
-nothing without a default route. Addresses are read once at start: restart the
+where no card has an address to announce (a container, macOS, a card that is
+down) announces its default-route address, which can be a VPN's, and nothing
+without a default route. Addresses are read once at start: restart the
 controller after the host's address changes. Code:
 `tinyagentos/services/lan_addresses.py`.
 

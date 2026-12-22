@@ -13885,12 +13885,13 @@ async def delete_user(username: str, request: Request):
     token = request.cookies.get("taos_session", "")
     caller = auth_mgr.session_user(token, user_agent=request.headers.get("user-agent", ""))
     caller_username = caller["username"] if caller else ""
-    record = auth_mgr.find_user(username)
     try:
+        record = auth_mgr.check_delete_user(username, caller_username)
+        # First: if this fails the account is still there to delete again.
+        await request.app.state.coding_live_store.remove_user(record["id"])
         auth_mgr.delete_user(username, caller_username)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    await request.app.state.coding_live_store.remove_user(record["id"])
     return JSONResponse({"ok": True})
 
 

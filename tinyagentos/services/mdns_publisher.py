@@ -41,8 +41,8 @@ import secrets
 import socket
 from pathlib import Path
 
-from zeroconf import AddressResolver, ServiceInfo
-from zeroconf.asyncio import AsyncZeroconf
+from zeroconf import AddressResolver, IPVersion, ServiceInfo
+from zeroconf.asyncio import AsyncServiceInfo, AsyncZeroconf
 
 from tinyagentos.atomic_io import atomic_write_text
 from tinyagentos.services.lan_addresses import (
@@ -187,6 +187,15 @@ async def choose_hostname(zc: AsyncZeroconf, data_dir: Path, own_ips: list[str])
     return candidate
 
 
+async def heard_addresses(zc, type_: str, name: str) -> list[str]:
+    """The IPv4 addresses answered for ``name`` on ``zc``'s network, or none."""
+    await zc.zeroconf.async_wait_for_start()
+    info = AsyncServiceInfo(type_, name)
+    if await info.async_request(zc.zeroconf, 1500):
+        return info.parsed_addresses(IPVersion.V4Only)
+    return []
+
+
 class MdnsPublisher:
     """Publishes the controller as ``_http._tcp`` on the local network."""
 
@@ -295,33 +304,45 @@ class MdnsPublisher:
             logger.exception("mDNS: publish failed — continuing without")
             self._active = False
 
+    async def _link_heard_on(self, zc, ip: str) -> list[ServiceInfo] | None:
+        """The records of an earlier card that answers on this card's network.
+
+        Overlapping prefixes are no proof of one network, so the record has to
+        be heard here, with that card's address and no other.
+        """
+        links = {socket.inet_ntoa(r[0].addresses[0]): r for _, r in self._links}
+        for address, records in links.items():
+            if not same_network(address, ip):
+                continue
+            heard = await heard_addresses(zc, records[0].type, records[0].name)
+            if heard and set(heard) <= set(links):
+                return links[heard[0]]
+        return None
+
     async def _publish_on(self, ip: str) -> None:
         """Announce one card's address on that card's network only."""
-        earlier = (
-            {i.type: i.name for i in self._links[0][1]} if self._links else {}
-        )
-        # On a network an earlier card already serves, those records are our
-        # own: without cooperating_responders zeroconf would take them for a
-        # conflict. On any other network the normal conflict check runs, as
-        # another controller may hold the name there.
-        ours = any(
-            same_network(socket.inet_ntoa(records[0].addresses[0]), ip)
-            for _, records in self._links
-        )
-        info = ServiceInfo(
-            _SERVICE_TYPE,
-            earlier.get(_SERVICE_TYPE, f"{self._service_name}.{_SERVICE_TYPE}"),
-            addresses=[socket.inet_aton(ip)],
-            port=self._port,
-            properties={"path": "/"},
-            server=self._chosen_hostname,
-        )
         zc = AsyncZeroconf(interfaces=[ip])
         try:
             # An unbound listener answers other cards' queries too. One card
             # is still announced then; unreachable would be worse.
             if not hear_only_own_card(zc, ip) and self._links:
                 raise OSError("listener not bound to its card")
+            # On a network an earlier card already serves, those records are
+            # our own: without cooperating_responders zeroconf would take them
+            # for a conflict. On any other network the normal conflict check
+            # runs, as another controller may hold the name there.
+            shared = await self._link_heard_on(zc, ip)
+            ours = shared is not None
+            known = shared or (self._links[0][1] if self._links else [])
+            earlier = {i.type: i.name for i in known}
+            info = ServiceInfo(
+                _SERVICE_TYPE,
+                earlier.get(_SERVICE_TYPE, f"{self._service_name}.{_SERVICE_TYPE}"),
+                addresses=[socket.inet_aton(ip)],
+                port=self._port,
+                properties={"path": "/"},
+                server=self._chosen_hostname,
+            )
             await zc.async_register_service(
                 info,
                 allow_name_change=True,

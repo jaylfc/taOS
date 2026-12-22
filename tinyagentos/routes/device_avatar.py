@@ -16,9 +16,10 @@ from PIL import Image, ImageDraw
 
 from tinyagentos.agent_avatars import avatar_hash, avatar_source_path
 from tinyagentos.atomic_io import atomic_write_bytes
-from tinyagentos.device_agents import owned_registry_agents
+from tinyagentos.device_agents import name_is_anothers, owned_registry_agents
 from tinyagentos.device_auth import device_scope
 from tinyagentos.device_scopes import AGENTS_READ
+from tinyagentos.routes.device_state import _CAP_NAME, _cap
 
 router = APIRouter()
 
@@ -205,16 +206,24 @@ async def device_agent_avatar(
     # name -> 404 (never 403, no name leak). A config entry with no owner is
     # shared.
     config_agents = getattr(getattr(request.app.state, "config", None), "agents", None)
-    known = any(
-        a.get("name") == name and a.get("user_id") in (None, "", owner_id)
-        for a in config_agents or []
-    )
-    if not known:
+
+    def listed(full: str) -> bool:
+        # The state list cuts long names, so the short form asks for the same.
+        return name in (full, _cap(full, _CAP_NAME))
+
+    found = next((
+        a["name"] for a in config_agents or []
+        if a.get("user_id") in (None, "", owner_id) and listed(a.get("name") or "")
+    ), None)
+    if found is None:
         # An agent that joined from outside, as the state list names it.
         outside = await owned_registry_agents(request.app.state, owner_id)
-        known = any(a["name"] == name for a in outside)
-    if not known:
+        found = next((a["name"] for a in outside if listed(a["name"])), None)
+        if found is not None and await name_is_anothers(request.app.state, owner_id, found):
+            found = None
+    if found is None:
         raise HTTPException(status_code=404, detail={"error": "avatar_not_found"})
+    name = found
 
     # Get avatar hash (also validates source exists and is readable)
     ahash = await asyncio.to_thread(avatar_hash, name)

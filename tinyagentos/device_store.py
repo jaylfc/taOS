@@ -117,17 +117,19 @@ class DeviceStore(BaseStore):
         """Add or remove one right, keeping every other change made meanwhile.
 
         The write holds only if the stored list is still the one it was worked
-        out from; otherwise it is worked out again.
+        out from; otherwise it is worked out again. None for a device that is
+        removed or blocked, also when that happens during the change.
         """
         assert self._db is not None
         while True:
             device = await self.get(device_id)
-            if device is None:
+            if device is None or device["revoked"] or device["blocked"]:
                 return None
             held = effective_scopes(device)
             stored = serialize_scopes(held | {scope} if enabled else held - {scope})
             cur = await self._db.execute(
-                "UPDATE devices SET scopes = ? WHERE device_id = ? AND scopes IS ?",
+                "UPDATE devices SET scopes = ? WHERE device_id = ? AND scopes IS ? "
+                "AND revoked = 0 AND blocked = 0",
                 (stored, device_id, device["scopes"]),
             )
             await self._db.commit()
