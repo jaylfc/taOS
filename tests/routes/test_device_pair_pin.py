@@ -106,7 +106,7 @@ class TestPin:
             assert (await _type(device, pid, {"pin": value})).status_code == 403
         assert (await _type(device, pid, {"pin": pin})).status_code == 429
         view = await _view(client, pid)
-        assert view["pin"] is None and "wrong" in view["qr_unavailable_reason"]
+        assert view["pin"] is None and view["state"] == "locked"
 
     async def test_wrong_device_secret_is_not_counted(self, client, device):
         pid = await _ask_pin(device)

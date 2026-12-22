@@ -189,9 +189,9 @@ describe("useEventStream", () => {
     useNotificationStore.setState({ notifications: [] });
     for (const id of ["first", "second"]) {
       act(() => void add({ source: "pair_requests", title: id, body: "", level: "warning",
-        data: { pair_request_id: id } }));
+        data: { pair_ref: id } }));
     }
-    act(() => lastEs?._fire({ type: "device_pair_request", payload: { id: "first", state: "ended" } }));
+    act(() => lastEs?._fire({ type: "device_pair_request", payload: { ref: "first", state: "ended" } }));
     expect(useNotificationStore.getState().notifications.map((n) => n.title)).toEqual(["second"]);
   });
 });

@@ -13,7 +13,7 @@ const AFTER_CLOSE_MS = 61_000;
 /** The longest delay a browser timer takes. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-const NOTHING = { id: null as string | null, address: "", expires: Infinity, frozen: false, ended: false };
+const NOTHING = { id: null as string | null, ref: "", address: "", expires: Infinity, frozen: false, ended: false };
 
 /** Opens the pairing dialog by itself when a device asks to pair, on every
  *  signed-in desktop of the owner. One request at a time. */
@@ -38,8 +38,8 @@ export function DevicePairingHost() {
     if (shown.current.frozen) return;
     shown.current.frozen = shown.current.ended = true;
     setOutcome("ended");
-    const { id } = shown.current;
-    if (id) useNotificationStore.getState().dropPairing(id);
+    const { ref } = shown.current;
+    if (ref) useNotificationStore.getState().dropPairing(ref);
     void fetchActivePairing(); // has the controller retire its notification
   }, []);
 
@@ -64,7 +64,7 @@ export function DevicePairingHost() {
       setRights([]);
     }
     shown.current = next
-      ? { ...NOTHING, id: next.id, address: next.address, expires: Date.parse(next.expires_at) }
+      ? { ...NOTHING, id: next.id, ref: next.ref, address: next.address, expires: Date.parse(next.expires_at) }
       : { ...NOTHING };
     setRequest(next);
   }, [runOut]);
@@ -93,11 +93,11 @@ export function DevicePairingHost() {
     return () => document.removeEventListener("visibilitychange", back);
   }, [load]);
 
-  const heldId = request?.id ?? null;
-  useEffect(() => hold(heldId), [heldId, hold]);
+  const heldRef = request?.ref ?? null;
+  useEffect(() => hold(heldRef), [heldRef, hold]);
   useEffect(() => {
-    if (heldId && outcome) ended(heldId);
-  }, [heldId, outcome, ended]);
+    if (heldRef && outcome) ended(heldRef);
+  }, [heldRef, outcome, ended]);
 
   useEffect(() => {
     if (!open) return;

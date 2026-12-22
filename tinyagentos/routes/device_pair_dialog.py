@@ -21,6 +21,7 @@ from tinyagentos.device_pairing_qr import (
     SCAN_MAX_FAILURES,
     code_for,
     end_if_certificate_changed,
+    pair_ref,
     retire_notifications,
     secure_port,
 )
@@ -67,6 +68,7 @@ async def active_pair_request(request: Request):
     pin = record["pair_method"] == "pin"
     return JSONResponse({"request": {
         "id": record["id"],
+        "ref": pair_ref(record["id"]),
         "display_name": record["display_name"],
         "platform": record["platform"],
         "address": record["requester_ip"],

@@ -42,7 +42,7 @@ interface NotificationStore {
   markAllRead: () => void;
   dismiss: (id: string) => void;
   /** Drops the notification of a pairing request that is over. */
-  dropPairing: (pairRequestId: string) => void;
+  dropPairing: (pairRef: string) => void;
   archiveRead: (id: string) => void;
   clearAll: () => void;
   toggleCentre: () => void;
@@ -145,9 +145,9 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
     set((s) => ({ notifications: s.notifications.map((n) => ({ ...n, read: true })) }));
   },
 
-  dropPairing(pairRequestId) {
+  dropPairing(pairRef) {
     set((s) => ({
-      notifications: s.notifications.filter((n) => n.data?.pair_request_id !== pairRequestId),
+      notifications: s.notifications.filter((n) => n.data?.pair_ref !== pairRef),
     }));
   },
 
