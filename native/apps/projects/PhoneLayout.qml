@@ -19,8 +19,12 @@ Item {
     signal membersRequested()
     property string tab: "board"
     property int seg: 0
-    readonly property var segModels: [engine.readyModel, engine.progressModel, engine.doneModel]
-    readonly property var segIds: ["ready", "inprogress", "done"]
+    readonly property var segModels: root.engine.hideFinished
+        ? [engine.readyModel, engine.progressModel]
+        : [engine.readyModel, engine.progressModel, engine.doneModel]
+    readonly property var segIds: root.engine.hideFinished
+        ? ["ready", "inprogress"]
+        : ["ready", "inprogress", "done"]
     readonly property bool hasBoard: engine.state === "ready" || engine.state === "loading"
 
     function openMenu(id) {
@@ -176,14 +180,18 @@ Item {
                 spacing: 8
                 Segmented {
                     id: seg
+                    objectName: "seg"
                     visible: root.hasBoard
                     Layout.fillWidth: true
                     Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: root.inProject ? Look.space2 : 0
                     implicitHeight: 40
                     accessibleName: qsTr("Column")
-                    model: [{id: "0", text: qsTr("Ready") + " " + root.engine.readyCount},
-                            {id: "1", text: qsTr("In progress") + " " + root.engine.progressCount},
-                            {id: "2", text: qsTr("Done") + " " + root.engine.doneCount}]
+                    model: root.engine.hideFinished
+                        ? [{id: "0", text: qsTr("Ready") + " " + root.engine.readyCount},
+                           {id: "1", text: qsTr("In progress") + " " + root.engine.progressCount}]
+                        : [{id: "0", text: qsTr("Ready") + " " + root.engine.readyCount},
+                           {id: "1", text: qsTr("In progress") + " " + root.engine.progressCount},
+                           {id: "2", text: qsTr("Done") + " " + root.engine.doneCount}]
                     currentId: String(root.seg)
                     onActivated: (id) => root.seg = parseInt(id)
                 }
@@ -199,7 +207,7 @@ Item {
                         onCurrentIndexChanged: root.seg = currentIndex
                         clip: true
                         Repeater {
-                            model: 3
+                            model: root.engine.hideFinished ? 2 : 3
                             delegate: ListView {
                                 id: col
                                 required property int index
@@ -218,8 +226,8 @@ Item {
                                     onMenuAt: (id, item) => root.openMenu(id)
                                 }
                                 footer: Item {
-                                    width: col.width; height: col.index === 2 && root.engine.doneShown < root.engine.doneCount ? 52 : 8
-                                    TaosButton { visible: col.index === 2 && root.engine.doneShown < root.engine.doneCount; anchors.centerIn: parent
+                                    width: col.width; height: col.index === (root.engine.hideFinished ? 1 : 2) && root.engine.doneShown < root.engine.doneCount ? 52 : 8
+                                    TaosButton { visible: col.index === (root.engine.hideFinished ? 1 : 2) && root.engine.doneShown < root.engine.doneCount; anchors.centerIn: parent
                                                  text: qsTr("Show more"); onClicked: root.engine.loadMoreDone() }
                                 }
                                 TaosText { anchors.centerIn: parent; visible: col.count === 0
@@ -236,17 +244,18 @@ Item {
                         clip: true
                         spacing: 6
                         model: root.engine.lanes
-                        delegate: Column {
-                            id: laneItem
-                            required property string title
-                            required property var ready
-                            required property var progress
-                            required property var done
-                            property bool open: true
-                            readonly property var cur: root.seg === 0 ? ready : root.seg === 1 ? progress : done
-                            width: laneList.width
-                            visible: cur.count > 0
-                            spacing: 8
+                         delegate: Column {
+                             id: laneItem
+                             required property string title
+                             required property var ready
+                             required property var progress
+                             required property var done
+                             property bool open: true
+                             readonly property var cur: (root.engine.hideFinished && root.seg >= 2) ? ready
+                                 : root.seg === 0 ? ready : root.seg === 1 ? progress : done
+                             width: laneList.width
+                             visible: cur.count > 0
+                             spacing: 8
                             C.AbstractButton {
                                 width: parent.width; height: 44
                                 onClicked: laneItem.open = !laneItem.open
@@ -430,7 +439,7 @@ Item {
                 onTextEdited: root.engine.setSearch(text)
             }
             FilterPanel { Layout.fillWidth: true; engine: root.engine }
-            TaosButton { Layout.fillWidth: true; implicitHeight: 44; text: qsTr("Done"); variant: "primary"; onClicked: filterSheet.close() }
+            TaosButton { objectName: "filterDone"; Layout.fillWidth: true; implicitHeight: 44; text: qsTr("Done"); variant: "primary"; onClicked: filterSheet.close() }
         }
     }
 }

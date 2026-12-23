@@ -58,6 +58,7 @@ class BoardEngine : public QObject
     Q_PROPERTY(QStringList filterAssignees READ filterAssignees NOTIFY filtersChanged)
     Q_PROPERTY(QStringList filterLabels READ filterLabels NOTIFY filtersChanged)
     Q_PROPERTY(QVariantList filterPriorities READ filterPriorities NOTIFY filtersChanged)
+    Q_PROPERTY(bool hideFinished READ hideFinished WRITE setHideFinished NOTIFY filtersChanged)
     Q_PROPERTY(QVariantList assigneeChoices READ assigneeChoices NOTIFY choicesChanged)
     Q_PROPERTY(QVariantList labelChoices READ labelChoices NOTIFY choicesChanged)
     Q_PROPERTY(QString currentUserId READ currentUserId NOTIFY userChanged)
@@ -124,6 +125,8 @@ public:
     QStringList filterAssignees() const { return m_filters.assignees; }
     QStringList filterLabels() const { return m_filters.labels; }
     QVariantList filterPriorities() const;
+    bool hideFinished() const { return m_filters.hideFinished; }
+    void setHideFinished(bool on);
     QVariantList assigneeChoices() const { return m_assigneeChoices; }
     QVariantList labelChoices() const { return m_labelChoices; }
     QString currentUserId() const { return m_userId; }
@@ -177,6 +180,7 @@ public:
     Q_INVOKABLE void toggleAssignee(const QString &id);
     Q_INVOKABLE void toggleLabel(const QString &id);
     Q_INVOKABLE void togglePriority(int p);
+    Q_INVOKABLE void toggleHideFinished();
     Q_INVOKABLE void clearFilters();
 
 Q_SIGNALS:

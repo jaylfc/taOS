@@ -19,7 +19,8 @@ Item {
     signal trayRequested()
     objectName: "board"
 
-    readonly property var columns: [ready, progress, done]
+    property bool hideFinished: root.engine.hideFinished
+
     function columnAt(scenePoint) {
         for (let i = 0; i < columns.length; ++i) {
             const p = columns[i].mapFromItem(null, scenePoint.x, scenePoint.y)
@@ -63,6 +64,7 @@ Item {
         anchors.fill: parent
         spacing: 10
         RowLayout {
+            id: columnsRow
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: 14
@@ -76,7 +78,8 @@ Item {
             Col { id: done; columnId: "done"; title: qsTr("Done"); count: root.engine.doneCount; cardModel: root.engine.doneModel
                   emptyText: root.engine.activeFilterCount > 0 ? qsTr("No cards match") : qsTr("Nothing finished yet")
                   moreText: root.engine.doneShown < root.engine.doneCount ? qsTr("Show %1 more").arg(Math.min(50, root.engine.doneCount - root.engine.doneShown)) : ""
-                  onMoreRequested: root.engine.loadMoreDone() }
+                  onMoreRequested: root.engine.loadMoreDone()
+                  visible: !root.hideFinished }
         }
         AttentionStrip {
             Layout.fillWidth: true
@@ -87,4 +90,6 @@ Item {
             onClicked: root.trayRequested()
         }
     }
+
+    readonly property var columns: [ready, progress, done]
 }

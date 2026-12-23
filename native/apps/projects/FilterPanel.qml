@@ -41,7 +41,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         TaosText { text: qsTr("Filters"); font.pixelSize: Look.bodyMedium; font.weight: Font.DemiBold; Layout.fillWidth: true }
-        TaosButton { text: qsTr("Clear"); variant: "ghost"; compact: true; enabled: root.engine.activeFilterCount > 0
+        TaosButton { objectName: "clearFilters"; text: qsTr("Clear"); variant: "ghost"; compact: true; enabled: root.engine.activeFilterCount > 0
                      onClicked: root.engine.clearFilters() }
     }
     TaosText { text: qsTr("Held by"); color: Look.textSecondary; font.pixelSize: Look.small; font.weight: Font.DemiBold
@@ -91,5 +91,12 @@ ColumnLayout {
                 onClicked: root.engine.toggleLabel(modelData.id)
             }
         }
+    }
+    Pick {
+        objectName: "hideFinished"
+        label: qsTr("Hide finished")
+        on: root.engine.hideFinished
+        onClicked: root.engine.toggleHideFinished()
+        Layout.fillWidth: true
     }
 }

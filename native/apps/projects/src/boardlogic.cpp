@@ -150,7 +150,7 @@ void sortCards(QList<Card> &cards, Column c)
 
 int Filters::activeCount() const
 {
-    return (search.isEmpty() ? 0 : 1) + (assignees.isEmpty() ? 0 : 1) + (labels.isEmpty() ? 0 : 1) + (priorities.isEmpty() ? 0 : 1);
+    return (search.isEmpty() ? 0 : 1) + (assignees.isEmpty() ? 0 : 1) + (labels.isEmpty() ? 0 : 1) + (priorities.isEmpty() ? 0 : 1) + (hideFinished ? 1 : 0);
 }
 
 bool matches(const Card &c, const Filters &f)
@@ -165,6 +165,8 @@ bool matches(const Card &c, const Filters &f)
             return false;
     }
     if (!f.priorities.isEmpty() && !f.priorities.contains(c.priority))
+        return false;
+    if (f.hideFinished && c.status == u"closed"_s)
         return false;
     if (!f.search.trimmed().isEmpty()) {
         const QString hay = (c.id + u' ' + c.title + u' ' + c.body + u' ' + c.labels.join(u' ') + u' ' + c.holder()).toLower();

@@ -884,6 +884,7 @@ void BoardEngine::applyArguments(const QStringList &args)
         else if (!(v = val(i, a, u"--search"_s)).isEmpty()) setSearch(v);
         else if (!(v = val(i, a, u"--label"_s)).isEmpty()) toggleLabel(v);
         else if (!(v = val(i, a, u"--priority"_s)).isEmpty()) togglePriority(v.toInt());
+        else if (a == u"--hide-finished"_s) setHideFinished(true);
         else if (a == u"--tray"_s) m_flags << u"tray"_s;
         else if (a == u"--new"_s) m_flags << u"new"_s;
         else if (a == u"--palette"_s) m_flags << u"palette"_s;
@@ -1338,6 +1339,19 @@ void BoardEngine::togglePriority(int p)
         m_filters.priorities << p;
     Q_EMIT filtersChanged();
     rebuild();
+}
+void BoardEngine::setHideFinished(bool on)
+{
+    if (on == m_filters.hideFinished)
+        return;
+    m_filters.hideFinished = on;
+    Q_EMIT filtersChanged();
+    scheduleRebuild();
+}
+
+void BoardEngine::toggleHideFinished()
+{
+    setHideFinished(!m_filters.hideFinished);
 }
 void BoardEngine::clearFilters()
 {

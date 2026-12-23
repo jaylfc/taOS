@@ -340,6 +340,98 @@ private Q_SLOTS:
             }
         QVERIFY(files >= 25);
     }
+    void hide_finished_removes_the_done_column_and_back()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(ready(w));
+        QObject *e = engineOf(w);
+        // initially Done column exists and is visible
+        auto *doneCol = byName(w, u"column-done"_s);
+        QVERIFY(doneCol);
+        QVERIFY(doneCol->property("visible").toBool());
+        // open filter panel and toggle Hide finished
+        auto *filterBtn = byName(w, u"filterButton"_s);
+        QVERIFY(filterBtn);
+        clickItem(w, filterBtn);
+        // on desktop the filter panel is in a Popup (filterPop), not a Sheet
+        QVERIFY(waitFor([&] { auto *p = w->findChild<QObject *>(u"filterPop"_s); return p && p->property("opened").toBool(); }));
+        // the Pick has objectName "hideFinished"
+        auto *hideFinishedPick = w->findChild<QObject *>(u"hideFinished"_s);
+        QVERIFY(hideFinishedPick);
+        QVERIFY(!hideFinishedPick->property("on").toBool());
+        QMetaObject::invokeMethod(hideFinishedPick, "clicked");
+        QVERIFY(waitFor([&] { return e->property("hideFinished").toBool(); }));
+        QTest::qWait(500); // allow QML bindings to propagate
+        QVERIFY(waitFor([&] { return !doneCol->property("visible").toBool(); }));
+        QVERIFY(byName(w, u"column-ready"_s));
+        QVERIFY(byName(w, u"column-inprogress"_s));
+        // toggle back
+        QMetaObject::invokeMethod(hideFinishedPick, "clicked");
+        QVERIFY(waitFor([&] { return !e->property("hideFinished").toBool(); }));
+        QTest::qWait(500); // allow QML bindings to propagate
+        QVERIFY(waitFor([&] { return doneCol->property("visible").toBool(); }));
+    }
+    void clear_switches_it_off()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(ready(w));
+        QObject *e = engineOf(w);
+        // open filter panel and toggle Hide finished
+        auto *filterBtn = byName(w, u"filterButton"_s);
+        QVERIFY(filterBtn);
+        clickItem(w, filterBtn);
+        QVERIFY(waitFor([&] { auto *p = w->findChild<QObject *>(u"filterPop"_s); return p && p->property("opened").toBool(); }));
+        // the Pick has objectName "hideFinished"
+        auto *hideFinishedPick = w->findChild<QObject *>(u"hideFinished"_s);
+        QVERIFY(hideFinishedPick);
+        QMetaObject::invokeMethod(hideFinishedPick, "clicked");
+        QVERIFY(waitFor([&] { return e->property("hideFinished").toBool(); }));
+        QVERIFY(e->property("activeFilterCount").toInt() > 0);
+        // click Clear
+        auto *clearBtn = w->findChild<QObject *>(u"clearFilters"_s);
+        QVERIFY(clearBtn);
+        QMetaObject::invokeMethod(clearBtn, "clicked");
+        QVERIFY(waitFor([&] { return !e->property("hideFinished").toBool(); }));
+        QCOMPARE(e->property("activeFilterCount").toInt(), 0);
+    }
+    void the_phone_drops_the_done_segment()
+    {
+        QQuickWindow *w = open(390, 844);
+        QVERIFY(w);
+        QVERIFY(ready(w));
+        QObject *e = engineOf(w);
+        QVERIFY(waitFor([&] { return byName(w, u"phoneLayout"_s) != nullptr; }));
+        // initially three segments
+        auto *seg = byName(w, u"seg"_s);
+        QVERIFY(seg);
+        QCOMPARE(seg->property("model").toList().size(), 3);
+        // toggle Hide finished via filter sheet
+        auto *filterBtn = byName(w, u"phoneFilterButton"_s);
+        QVERIFY(filterBtn);
+        clickItem(w, filterBtn);
+        QVERIFY(waitFor([&] { auto *s = objNamed(w, u"filterSheet"_s); return s && s->property("visible").toBool(); }));
+        // the Pick has objectName "hideFinished"
+        auto *hideFinishedPick = w->findChild<QObject *>(u"hideFinished"_s);
+        QVERIFY(hideFinishedPick);
+        QMetaObject::invokeMethod(hideFinishedPick, "clicked");
+        QVERIFY(waitFor([&] { return e->property("hideFinished").toBool(); }));
+        // close filter sheet
+        auto *doneBtn = w->findChild<QObject *>(u"filterDone"_s);
+        QVERIFY(doneBtn);
+        QMetaObject::invokeMethod(doneBtn, "clicked");
+        QVERIFY(waitFor([&] { return !objNamed(w, u"filterSheet"_s)->property("visible").toBool(); }));
+        // now only two segments
+        QVERIFY(waitFor([&] { return seg->property("model").toList().size() == 2; }));
+        QStringList segTexts;
+        for (const QVariant &v : seg->property("model").toList()) {
+            segTexts << v.toMap().value(u"text"_s).toString();
+        }
+        QVERIFY(segTexts[0].contains(u"Ready"_s));
+        QVERIFY(segTexts[1].contains(u"In progress"_s));
+        QVERIFY(!segTexts.join(u" "_s).contains(u"Done"_s));
+    }
 };
 
 QTEST_MAIN(TstProjectsUi)
