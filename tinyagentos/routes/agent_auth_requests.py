@@ -101,6 +101,9 @@ VALID_SCOPES = frozenset({
     # agent's OWN project only (bound by the token's project_id claim). Does NOT
     # grant task create, member management, or project lifecycle.
     "project_tasks",
+    # Looking at a project's board and nothing else: the GET task routes. No
+    # claim, close, comment or edit, and no project membership.
+    "project_tasks_read",
     # Authoring cards, deliberately SEPARATE from project_tasks. project_tasks
     # is documented and tested as read + lifecycle + comments only ("Invariant
     # 2 + 5"), so widening it would retroactively grant authoring to every agent
@@ -357,7 +360,7 @@ async def _retire_scope_request_notification(request: Request, request_id: str) 
 # project_tasks_create globally. One definition, referenced everywhere.
 _CANVAS_SCOPES = {"canvas_read", "canvas_write"}
 _FILES_SCOPES = {"files_read", "files_write"}
-_PROJECT_SCOPES = {"project_tasks", "project_tasks_create", "project_tasks_update", "project_lists", "project_notes", "project_doc_review"} | _CANVAS_SCOPES | _FILES_SCOPES
+_PROJECT_SCOPES = {"project_tasks", "project_tasks_read", "project_tasks_create", "project_tasks_update", "project_lists", "project_notes", "project_doc_review"} | _CANVAS_SCOPES | _FILES_SCOPES
 
 
 def _get_approve_lock(request: Request, request_id: str) -> asyncio.Lock:

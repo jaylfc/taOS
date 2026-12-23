@@ -842,7 +842,8 @@ setup_python_venv() {
         pillow \
         packaging \
         websockets \
-        zeroconf
+        zeroconf \
+        cryptography
 
     # libtorrent is optional (only used for model torrent mesh). It isn't on
     # PyPI as a wheel for most platforms — it ships as the distro's
@@ -2321,7 +2322,10 @@ WantedBy=multi-user.target
 EOF
     log "installed $unit (system unit, runs as $USER)"
     $sudo_cmd systemctl daemon-reload
-    $sudo_cmd systemctl enable --now tinyagentos-worker
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    $sudo_cmd systemctl enable tinyagentos-worker
+    $sudo_cmd systemctl restart tinyagentos-worker
     log "worker running as system service"
     log "check: systemctl status tinyagentos-worker"
     log "logs:  journalctl -u tinyagentos-worker -f"
@@ -2370,7 +2374,10 @@ EOF
         warn "to start manually: systemctl --user daemon-reload && systemctl --user enable --now tinyagentos-worker"
         return 0
     fi
-    systemctl --user enable --now tinyagentos-worker
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    systemctl --user enable tinyagentos-worker
+    systemctl --user restart tinyagentos-worker
     log "worker running as user systemd service"
     log "check: systemctl --user status tinyagentos-worker"
     log "logs:  journalctl --user -u tinyagentos-worker -f"

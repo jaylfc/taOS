@@ -459,6 +459,20 @@ pins the proven fingerprint in its state directory (`controller_fingerprint`,
 use: the fingerprint is computed from the returned key, never read from the
 reply.
 
+## What the controller announces over mDNS
+
+`taos.local` (the `_http._tcp` and `_tinyagentos._tcp` services) carries only
+the addresses of real network cards, including a LAN bridge, bond or VLAN on
+top of a card. Container bridges and VPN tunnels are not announced, so reach a
+controller over a VPN by the address or name the VPN gives it. With several
+cards each network is told only its own card's address. A port of a bridge
+that has an address of its own is left out in favour of the bridge. A host
+where no card has an address to announce (a container, macOS, a card that is
+down) announces its default-route address, which can be a VPN's, and nothing
+without a default route. Addresses are read once at start: restart the
+controller after the host's address changes. Code:
+`tinyagentos/services/lan_addresses.py`.
+
 ## Spend model tokens on judgement, not on waiting
 
 An agent working this repo pays for every turn it takes. Reserve those turns for
@@ -944,6 +958,16 @@ The registry-JWT surface, by scope:
   the sole per-project gate, so an agent granted board A can never receive
   board B in the aggregate. Optional `?status=open|claimed|closed` filters
   tasks and is validated up front (400 on anything else).
+- **project_tasks_read**: LOOK at one project's board and nothing else. Opens
+  the `GET` task routes listed under project_tasks (list, ready, one card,
+  comments, checklist items, context) and includes the project in the
+  cross-project aggregate. Every write is refused 403: claim, release, close,
+  reopen, comment, create and edit. (An agent whose write grant is on another
+  project gets that project's usual 404 instead.) It does NOT make the agent a project member
+  and does not add it to the project's channel. Use it for agents that audit or
+  report, so they can check whether something is already carded. It is given by
+  approving a permission request: a project invite always adds project_tasks, so
+  an invite that asks for read only is refused with 400.
 - **project_tasks_create**: `POST /api/projects/{pid}/tasks` (author new cards).
   This is a SEPARATE scope from project_tasks and is off by default; grant it
   explicitly when an agent needs to create cards.
@@ -1080,6 +1104,8 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   `stored_as`), `POST .../mkdir`, `DELETE .../files/{path}`,
   and the trash restore/purge/empty routes. NOTE: the files routes key on the
   project SLUG in the path, not the id.
+- Owner-only cards (`node_signin_link`, `collector_request`): only the person
+  the card is addressed to can answer; another admin gets 404.
 - **decisions_write**: `POST /api/decisions` (raise a human-in-the-loop
   decision; a `metadata.kind` naming a server-owned gate, `execution_gate`,
   `delegation_gate`, `device_pairing`, `app_grant`, `project_create` or
@@ -1547,8 +1573,34 @@ covers:
 - `POST /api/projects/{slug}/files/upload` — scope `files:upload`
 - `POST /api/chat/messages` — scope `chat:send`
 - `POST /api/device/v1/voice`, `POST /api/device/v1/voice/tts` — scope `voice:stt` / `voice:tts`
-- `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list)
+- `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list: deployed agents, plus outside agents that posted on the bus in the last 7 days; post on the bus to stay listed)
+- `GET /api/device/v1/coding-sessions` -- scope `sessions:read`, which no platform holds by default; the signed-in owner switches it with `PUT /api/devices/{device_id}/sessions-read`
+- `GET|PUT /api/devices/{device_id}/rights` -- signed-in owner only; what a paired device may do, one right per change. No agent or device can call it. `device_rights` on a pairing approval is likewise honoured only from that signed-in person
+- `GET /api/device/v1/tasks` -- scope `tasks:read`, which no platform holds by default; read-only tasks of the owner's projects. The signed-in owner switches it with `PUT /api/devices/{device_id}/tasks-read`
 - `GET /api/device/v1/events` -- scope `agents:read` (SSE of owner-filtered agent changes; `Last-Event-ID` resume, closes on revoke or scope loss; see docs/routes.d/16-device-v1.md)
+
+## Coding sessions live list (collector credential)
+
+`POST /api/coding-sessions/collector/sync` is exempt from the session gate and
+checks its own `taoscol_` bearer, which works on no other route. Owner and
+machine come from the credential. The credential routes under
+`/api/coding-sessions/collector/credentials` need a session cookie: the host
+token, agent tokens and device tokens are refused. Agents have no access to the
+list. Full reference: [coding-sessions-live.md](coding-sessions-live.md).
+
+## Platform search (`GET /api/search`)
+
+Results are limited to the signed-in person (`tinyagentos/routes/search.py`):
+
+| Caller | Agents | Agent messages | Shared folders |
+|---|---|---|---|
+| admin session, host token, single-password owner | all | all | all |
+| member session | own, plus agents shared with them | sent or received by an agent they own, under its name, canonical id or handle | folders one of their agents has access to |
+| per-agent local token | itself | its own | folders it has access to |
+
+Ownership is the registry's (`can_access_agent`). An agent shared with a member
+is listed by name only; its messages and folders are not. A folder with no agent
+assigned is found by admins only. Catalog apps are the same for everybody.
 
 ## Agent conversation sessions
 
@@ -2096,6 +2148,16 @@ never from caller-supplied metadata.
 
 ## Device pair requests (S4e)
 
+A pair request belongs to the device that made it: the create field
+`poll_secret_sha256` and the poll header `X-Taos-Pair-Secret` (required for
+`embedded`; a caller without them needs a sign-in, as before). A pair call that
+carries a credential goes through the gate like any other. Agents, host tokens
+and devices reading Decisions are not told `pair_request_id`.
+Creating and polling such a request need no sign-in; one address may raise 3 in
+10 minutes, and control characters in a device name are refused. An `embedded`
+device answers ordinary questions only (no metadata); see
+`docs/device-api-v1.md`, "What a small device may answer".
+
 Route module `tinyagentos/routes/device_pair_requests.py`:
 
 - `POST /api/devices/pair-requests` creates a pairing request for a device.
@@ -2112,6 +2174,40 @@ file-size ratchet, like `cluster_group.py`.
 
 Approval or denial of a pair request is surfaced to the user through the Decisions app;
 agents must not grant pairing directly.
+
+An `embedded` request is paired by QR code, or by a PIN typed on the device
+when it asks with `"pair_method": "pin"` (no camera). It opens a dialog on the
+owner's signed-in desktop (web: #4957, native: #4953) and cannot be approved, on any answer path, before the
+device has sent back what is shown there (`409`). The owner's two calls,
+`GET /api/devices/pair-requests/active` and
+`POST /api/devices/pair-requests/{id}/decision`
+(`tinyagentos/routes/device_pair_dialog.py`), need the owner's signed-in
+session: no agent, host or device token reaches them, and there is no agent path
+to them on purpose. The open `.../{id}/scan` call is for the device, for the QR
+secret and for the PIN. A new request from the same address replaces its open
+one; a Deny silences that address for 10 minutes, closing the dialog for one.
+Rules in
+`tinyagentos/device_pairing_qr.py`, full contract in `docs/device-api-v1.md`,
+"Pairing by QR code".
+
+`DELETE /api/device/v1/self` (`tinyagentos/routes/device_self.py`) lets a device
+remove its own pairing with its own key, scopes or none; open streams of that
+key end. It is the one device-bearer path outside the scope table. No sign-in,
+agent token or host token can use it; the owner's way to remove a device is
+`DELETE /api/devices/{device_id}`.
+
+Every removal goes through `tinyagentos/device_removal.py`: the device row, the
+pairing requests that carry its `device_id` and its screen casts are deleted,
+and the owner's event stream gets `device.removed` (`device.added` on pairing,
+`device.changed` on block or a rights switch). A new table or cache keyed by a
+paired device's id must be cleared there. A blocked row keeps owner, platform,
+name and push token only. See `docs/device-api-v1.md`.
+
+A machine that wants to send coding sessions asks with
+`POST /api/coding-sessions/collector/requests` and polls
+`.../requests/{request_id}` with its own secret; a signed-in owner alone answers
+the Decision (`docs/coding-sessions-live.md`). `tinyagentos/request_sweep.py` ends the card
+and notification of any request (collector or device pairing) that ran out.
 
 ## Hardware controls (Wi-Fi, Bluetooth)
 
@@ -3563,6 +3659,45 @@ and
   Upstream failures and timeouts are a 502; the backend's key and URL never
   appear in a response or a log line.
 
+**Strata priority and client name.** Strata, the local model engine, has one
+slot. A chat request (streaming or not) may carry
+`X-Strata-Priority: interactive` (only that value, in any case; anything else
+is ignored) to go ahead of normal requests in Strata's queue. Any caller
+permitted to use the model may ask: there is no separate permission for it yet,
+so set it only when a person is waiting for the answer. The gateway also sends
+`X-Client: <caller id>` (the agent id, `node:<id>`, `user:<id>` or `local`,
+reduced to `A-Z a-z 0-9 . _ : @ -` and 64 characters) for Strata's log; an
+`X-Client` sent by the caller is ignored. Both headers go ONLY to a backend
+whose config entry says `engine: strata`, decided per attempt, so a failover to
+another backend drops them. The other request headers are never passed on.
+Embeddings, images and speech are not affected.
+
+The owner sets this once on the Strata backend's entry under `backends:` in
+the controller config:
+
+```yaml
+backends:
+- name: <your Strata backend>
+  type: openai-compatible   # or another self-hosted type such as llama-cpp
+  url: <its URL>
+  engine: strata
+```
+
+Save it with `PUT /api/config` (an administrator's session or the host's local
+token; applies to the next request, no restart). To edit `config.yaml` by hand
+instead, stop the controller, edit, then start it: a running controller can
+overwrite the file. A hosted provider type (`openai`, `anthropic`, `openrouter`,
+`kilocode`, `deepseek`, `nous`) never gets the headers, marked or not, and
+neither does an entry with an empty `url` (for most types, requests for it go to
+the provider's hosted default; an LM Studio one just fails). `openai-compatible` can be either, so mark it only when it
+really is your Strata.
+
+The mark is about one endpoint. Changing the address with
+`PATCH /api/providers/{name}` removes it; `PUT /api/config` saves exactly what
+you send, so take the line out yourself if you move the address there. Editing
+the provider in the Providers app removes it too (the app deletes and re-adds
+the entry), even with the address unchanged. Add the line again afterwards.
+
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and
 are unchanged.
@@ -3982,8 +4117,10 @@ One API for every face (the taOStask app, `taosctl`, agents), authorised as the 
 | GET | `/api/gpu/stream` | signed-in user | SSE: `devices`, `event` (queue-event rows, `id:` set), `job`, `config` frames; only your own jobs unless admin |
 | GET | `/api/gpu/queue/config` | signed-in user | `aging_after_s`, `aging_after_maintenance_s`, `max_wait_s`, `bundle_max_jobs`, `bundle_max_s`, `baseline_margin_mb`, `gpu_image_engine`, `image_engines` |
 | PUT | `/api/gpu/queue/config` | admin | Change any of those (except `image_engines`); applied at once, kept across restarts |
+| GET | `/api/gpu-queue/jobs/{id}` | job owner or admin | Full job record: `gpu_id` (the card's `device`), `lease_id` (null until the single GPU ledger exists, no lease is stored on a job), `hold_timeline` (first event time per state from `/api/gpu/jobs/{id}`'s `events`; stages the broker never records like `idle_wait`, `zero_proc_verified`, `smoke_verified` stay absent), `stage_seconds`, `result_artifacts` `[{name,url}]` (no host path) |
+| GET | `/api/gpu-queue/jobs/{id}/artifacts/{name}` | job owner or admin | Download one result file by its URL-encoded name; 403 for another person, 404 when the job or file is missing |
 
-Order: band (0 live person, 1 watched, 2 app, 3 agent background, 4 maintenance), then priority, then people take turns, then arrival. Waiting jobs move up a band every `aging_after_s` (band 4: `aging_after_maintenance_s`), never into band 0; past `max_wait_s` a job goes ahead of all but band 0. Engine lifecycle events are `engine_starting|ready|stopping|stopped|stop_failed` with `detail.engine` and `detail.label` (the registry label; set `label:` on a `gpu_engines` entry). Every bump, aging step and settings change writes an event. CLI: `taosctl gpu jobs|bump|devices|config get|set`.
+Order: band (0 live person, 1 watched, 2 app, 3 agent background, 4 maintenance), then priority, then people take turns, then arrival. Waiting jobs move up a band every `aging_after_s` (band 4: `aging_after_maintenance_s`), never into band 0; past `max_wait_s` a job goes ahead of all but band 0. Engine lifecycle events are `engine_starting|ready|stopping|stopped|stop_failed` with `detail.engine` and `detail.label` (the registry label; set `label:` on a `gpu_engines` entry). Every bump, aging step and settings change writes an event. CLI: `taosctl gpu jobs|bump|devices|config get|set`. Also: `taosctl gpu-queue status <job_id>` and `GET /api/gpu-queue/jobs/{id}` show the structured record; `taosctl gpu-queue status --help` prints it.
 
 ## Offline model licence acceptance (tsk-t2n6na)
 
@@ -4006,3 +4143,5 @@ A deployed agent reaches its assigned taOS skills as MCP tools: `POST /mcp/agent
 Bearer. The key's agent decides the tool list; calls run the same code as
 `POST /api/skill-exec/{skill}/call`. The controller fills `chat_ref` from the conversation the agent
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
+
+- **Coding sessions collectors on paired workers** (`routes/coding_collector_workers.py`): `POST /api/cluster/coding-collector/containers|credential` (worker-signed) and, for a signed-in admin, `GET|POST /api/cluster/workers/{name}/containers`, `DELETE .../{id}`, `POST .../{id}/resume`. Agent tokens reach none of them. See `docs/coding-sessions-live.md`.

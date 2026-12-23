@@ -91,6 +91,10 @@ if [ -z "${BASH_VERSION:-}" ]; then
     exec bash "$_taos_self" "$@"
 fi
 
+# Where sh IS bash (Fedora, Arch) the gate above is skipped and bash stays in
+# POSIX mode, in which a failed redirection on `:` ends the script silently.
+set +o posix
+
 set -euo pipefail
 
 # Determine controller extras (none, or ble on a handset)
@@ -319,7 +323,9 @@ APT_RETRY=(-o Acquire::Retries=3)
 # captured per attempt (and echoed through tee, so the install log
 # still shows it live), and a failed attempt is re-run only when its
 # output carries a network-drop marker -- IncompleteRead,
-# ProtocolError, a timeout, a broken connection. Anything else (a
+# ProtocolError, a timeout, a broken connection, or npm's words for them
+# (a package npm unpacked only partly shows as a missing module or a tar
+# entry error). Anything else (a
 # dependency conflict, a failed source build) cannot be fixed by
 # re-running, so it fails on the first attempt and the real error
 # surfaces immediately instead of after two pointless retries.
@@ -339,7 +345,7 @@ retry() {
             rm -f "$out"
             return 1
         fi
-        if ! grep -qiE 'incompleteread|protocolerror|timeout|connection broken' "$out"; then
+        if ! grep -qiE 'incompleteread|protocolerror|timeout|connection broken|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|TAR_ENTRY_ERROR|ERR_MODULE_NOT_FOUND' "$out"; then
             warn "failure shows no sign of a network drop -- not retrying: $*"
             rm -f "$out"
             return 1
@@ -356,9 +362,22 @@ retry() {
 # purpose: the updater mirrors them, and
 # tests/test_updater_dep_install.py matches the editable-install
 # line literally.
+# PyPI has no onnxruntime for musl. Alpine brings its own (py3-onnxruntime, seen
+# through --system-site-packages) in its own version, so that pin is left out.
+_controller_constraints() {
+    local _pins=scripts/install-constraints.txt
+    if command -v apk >/dev/null 2>&1; then
+        grep -v '^onnxruntime==' "$_pins" > .venv/install-constraints.txt || return 1
+        _pins=.venv/install-constraints.txt
+    fi
+    echo "$_pins"
+}
+
 _install_controller_deps() {
-./.venv/bin/pip install --quiet --retries 10 --timeout 60 --upgrade pip -c scripts/install-constraints.txt &&
-./.venv/bin/pip install --quiet --retries 10 --timeout 60 -c scripts/install-constraints.txt -e ".${_taos_extras:+[$_taos_extras]}"
+local _pins
+_pins="$(_controller_constraints)" || return 1
+./.venv/bin/pip install --quiet --retries 10 --timeout 60 --upgrade pip -c "$_pins" &&
+./.venv/bin/pip install --quiet --retries 10 --timeout 60 -c "$_pins" -e ".${_taos_extras:+[$_taos_extras]}"
 }
 
 log "os=$os_name arch=$arch"
@@ -1200,6 +1219,34 @@ COW_EFFECTIVE_MODE="n/a"
 # A failed Incus install is non-fatal: taOS still starts; cluster and
 # worker-container features are simply unavailable until one is added.
 
+# Incus needs an ID range for root to create containers. Some systems, Fedora
+# for one, give root none
+# (https://linuxcontainers.org/incus/docs/main/installing/#machine-setup).
+# Incus reads it when it starts. An existing range is kept, and the new one
+# begins after every range that somebody else holds. Sets _incus_ids_added.
+_incus_root_ids() {
+    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f _start _nl _have=(/dev/null)
+    _incus_ids_added=0
+    # awk reads each file on its own: joined into one stream, a missing final
+    # newline would swallow the first line of the next file.
+    for _f in "$_dir/subuid" "$_dir/subgid"; do
+        if [[ -r "$_f" ]]; then _have+=("$_f"); fi
+    done
+    _start=$(awk -F: 'BEGIN {m = 1000000} $2 + $3 > m {m = $2 + $3} END {printf "%.0f", m}' \
+        "${_have[@]}") || true
+    for _f in "$_dir/subuid" "$_dir/subgid"; do
+        grep -qs '^root:' "$_f" && continue
+        # A last line without a newline would be joined to the new one.
+        _nl=""
+        if [[ -n "$(tail -c1 "$_f" 2>/dev/null)" ]]; then _nl=$'\n'; fi
+        if echo "${_nl}root:${_start:-1000000}:1000000000" | sudo tee -a "$_f" >/dev/null; then
+            _incus_ids_added=1
+        else
+            warn "could not give root an ID range in $_f - agent containers may not start"
+        fi
+    done
+}
+
 _start_incusd() {
     local _systemd_run_dir="${TAOS_SYSTEMD_RUN_DIR:-/run/systemd/system}"
     local _openrc_run_dir="${TAOS_OPENRC_RUN_DIR:-/run/openrc}"
@@ -1242,7 +1289,7 @@ _start_incusd() {
 # TAOS_CONTAINER_RUNTIME env set by the user). With no pin (default lxc), a
 # runtime still absent after install WARNS and CONTINUES -- container setup is
 # optional on hosts like WSL/minimal VMs, and the pre-flag behaviour must be
-# preserved (lead msg 10590). Darwin skips the check entirely: ensure_
+# preserved. Darwin skips the check entirely: ensure_
 # container_runtime returns 0 there (Apple Containerization, no incus), so a
 # capability check would break every Mac install.
 verify_container_runtime_available() {
@@ -1268,6 +1315,32 @@ verify_container_runtime_available() {
     return 0
 }
 
+# A start can return before the daemon answers (OpenRC, some units). Waits
+# about 60 s; "incus admin waitready" is not there in every version.
+_wait_incusd() {
+    local _end=$((SECONDS + 60)) _try _left
+    sudo incus admin waitready --timeout=60 >/dev/null 2>&1 && return 0
+    for ((_try = 0; _try < 30; _try++)); do
+        # A daemon that takes the connection and never replies would hold the
+        # query for an hour, so it gets only the time that is left.
+        _left=$((_end - SECONDS))
+        (( _left > 0 )) || break
+        sudo timeout "$_left" incus storage list -f csv >/dev/null 2>&1 && return 0
+        sleep 2
+    done
+    return 1
+}
+
+_restart_incusd() {
+    if [[ -d "${TAOS_SYSTEMD_RUN_DIR:-/run/systemd/system}" ]]; then
+        sudo systemctl restart incus.service
+    elif [[ -f /etc/init.d/incusd ]]; then
+        sudo rc-service incusd restart
+    else
+        sudo rc-service incus restart
+    fi
+}
+
 ensure_container_runtime() {
     if [[ "$os_name" == "Darwin" ]]; then
         log "container runtime: macOS — Apple Containerization framework (macOS 26+) will be used"
@@ -1287,6 +1360,44 @@ ensure_container_runtime() {
     # Check if any supported runtime is already present
     if command -v incus >/dev/null 2>&1; then
         log "container runtime: incus $(incus --version 2>/dev/null | head -1) — ok"
+        # Installed is not set up: an earlier run may have stopped right after
+        # the package. Finish that, but only while no storage pool exists, so
+        # an Incus somebody configured stays as it is, also when it is stopped
+        # (it has a database once it has run).
+        # Only an answered query says whether there is a pool: a failed one
+        # is not an empty list.
+        local _pools
+        if ! _pools=$(sudo incus storage list -f csv 2>/dev/null); then
+            if sudo test -d "${TAOS_INCUS_DIR:-/var/lib/incus}/database"; then
+                warn "incus was set up earlier but does not answer - left as it is. Agents need it running."
+                COW_EFFECTIVE_MODE="existing"
+                return 0
+            fi
+            log "container runtime: incus was never started - starting it"
+            _incus_root_ids
+            _start_incusd || return 0
+            if ! _wait_incusd || ! _pools=$(sudo incus storage list -f csv 2>/dev/null); then
+                warn "incus was started but does not answer - left as it is. Once it answers, run the installer again to finish its setup."
+                COW_EFFECTIVE_MODE="existing"
+                return 0
+            fi
+        fi
+        if [[ -z "$_pools" ]]; then
+            log "container runtime: incus has no storage yet - initialising it"
+            _incus_root_ids
+            # Without storage there is no container a restart could stop.
+            if (( _incus_ids_added )); then
+                _restart_incusd || warn "could not restart incus - agent containers may not start until it is restarted"
+                if ! _wait_incusd; then
+                    warn "incus does not answer after its restart - left as it is. Once it answers, run the installer again to finish its setup."
+                    COW_EFFECTIVE_MODE="existing"
+                    return 0
+                fi
+            fi
+            _incus_storage_init "$COW_FS_TYPE"
+            sudo incus admin init --auto >/dev/null 2>&1 \
+                || warn "incus admin init --auto failed - you may need to configure storage manually"
+        fi
         # incus pre-existed, so _incus_storage_init below never runs and
         # COW_EFFECTIVE_MODE would stay "n/a" (which reads as "no incus").
         # Reflect the existing default pool's driver in the summary instead.
@@ -1431,9 +1542,13 @@ ensure_container_runtime() {
         fi
     elif command -v dnf >/dev/null 2>&1; then
         log "installing incus via dnf"
-        sudo dnf install -y -q incus \
-            && installed=1 \
-            || warn "dnf install incus failed — continuing without container support"
+        # Fedora does not start a service it installs.
+        if sudo dnf install -y -q incus; then
+            installed=1
+            _incus_start_service=1
+        else
+            warn "dnf install incus failed — continuing without container support"
+        fi
     elif command -v pacman >/dev/null 2>&1; then
         if pacman -Si incus >/dev/null 2>&1; then
             log "installing incus via pacman"
@@ -1473,7 +1588,10 @@ ensure_container_runtime() {
         warn "  worker containers will be unavailable until a runtime is installed"
     fi
 
-    if (( installed && _incus_start_service )); then _start_incusd || installed=0; fi
+    if (( installed && _incus_start_service )); then
+        _incus_root_ids
+        _start_incusd || installed=0
+    fi
 
     if (( installed )); then
         if command -v incus >/dev/null 2>&1; then
@@ -1896,7 +2014,7 @@ _apt_install_docker_official_repo() {
     # docker-buildx-plugin installs. Leaving it in place made apt hit "trying
     # to overwrite ... which is also in package docker-buildx", roll back, and
     # end with "Docker Compose v2 is unavailable" + an unreachable daemon
-    # (VM run 4, lead msg 10096 item 2).
+    # (VM run 4).
     # Record WHICH of these are actually installed before removing them, so
     # the failure paths below can put them back. The caller installs docker.io
     # moments before entering this fallback (trixie ships docker.io -- only the
@@ -2055,7 +2173,7 @@ ensure_docker_for_apps() {
 # fail under set -e), warn and continue rather than aborting the whole install.
 ensure_container_runtime || warn "container runtime setup did not complete -- agent containers may be unavailable; continuing"
 
-# Capability check AFTER the install attempt (lead msg 10587/10590): the chosen
+# Capability check AFTER the install attempt: the chosen
 # runtime is installed by ensure_container_runtime above. verify_
 # container_runtime_available dies with a clear capability error ONLY when the
 # runtime was explicitly pinned and is STILL absent; with no pin (default) it
@@ -2431,6 +2549,10 @@ if [[ "$_prebuilt_done" == "0" ]]; then
         fi
         _spa_deps_ok=1
         _spa_deps_lock
+        # A still-running older service may have rebuilt the desktop during this
+        # update and written its own lock file over the released one.
+        _git_ro checkout -- desktop/package-lock.json >/dev/null 2>&1 \
+            || warn "could not restore desktop/package-lock.json before npm ci"
         if ! (cd "$INSTALL_DIR/desktop" && npm ci --silent); then
             warn "npm ci failed — falling back to npm install (the lockfile will be restored afterwards)"
             rm -f "$INSTALL_DIR/desktop/node_modules/.taos-deps-shell-lock" 2>/dev/null || true
@@ -2593,10 +2715,13 @@ if [[ -z "${TAOS_SKIP_QMD:-}" ]]; then
             # just unfinished cleanup.
             npm_prefix=$(npm config get prefix 2>/dev/null || echo "/usr")
             partial_qmd="${npm_prefix}/lib/node_modules/@jaylfc/qmd"
-            if [[ -d "$partial_qmd" ]] && ! command -v qmd >/dev/null 2>&1; then
-                log "removing partial qmd install at $partial_qmd before retry"
-                sudo rm -rf "$partial_qmd"
-            fi
+            _install_qmd() { # <version>
+                if [[ -d "$partial_qmd" ]] && ! command -v qmd >/dev/null 2>&1; then
+                    log "removing partial qmd install at $partial_qmd before retry"
+                    sudo rm -rf "$partial_qmd"
+                fi
+                ( cd "$_qmd_cwd" && sudo HOME=/root npm install -g '--allow-scripts=better-sqlite3,node-llama-cpp,tree-sitter-*' "@jaylfc/qmd@$1" )
+            }
 
             # Capture npm stderr so we can diagnose the failure class.
             # The TAR_ENTRY_ERROR / "spawn sh ENOENT" combo is the canonical
@@ -2619,7 +2744,7 @@ if [[ -z "${TAOS_SKIP_QMD:-}" ]]; then
             qmd_install_log="${qmd_install_log}.log"
             _qmd_cwd="$(mktemp -d /tmp/taos-qmd-cwd.XXXXXX)"
             log "npm install -g @jaylfc/qmd@${qmd_npm_version} (log: $qmd_install_log)"
-            if ! ( cd "$_qmd_cwd" && sudo HOME=/root npm install -g '--allow-scripts=better-sqlite3,node-llama-cpp,tree-sitter-*' "@jaylfc/qmd@${qmd_npm_version}" ) >"$qmd_install_log" 2>&1; then
+            if ! retry 3 _install_qmd "$qmd_npm_version" >"$qmd_install_log" 2>&1; then
                 if grep -q "TAR_ENTRY_ERROR" "$qmd_install_log" \
                    && grep -q "spawn sh" "$qmd_install_log"; then
                     warn "npm install of qmd hit the node-llama-cpp tar-extraction"
@@ -2957,7 +3082,10 @@ install_linux_systemd_system() {
     # Enable the desktop rebuild service before starting the controller so
     # systemd installs the WantedBy= symlink atomically (taOS #807).
     $sudo_cmd systemctl enable tinyagentos-rebuild-desktop.service
-    $sudo_cmd systemctl enable --now tinyagentos
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    $sudo_cmd systemctl enable tinyagentos
+    $sudo_cmd systemctl restart tinyagentos
     if [[ -f /etc/systemd/system/taos-pre-shutdown.service ]]; then
         $sudo_cmd systemctl enable taos-pre-shutdown.service
     fi
@@ -3038,7 +3166,10 @@ install_linux_systemd_user() {
     # Enable the desktop rebuild service before starting the controller so
     # systemd --user installs the WantedBy= symlink atomically (taOS #807).
     systemctl --user enable tinyagentos-rebuild-desktop.service
-    systemctl --user enable --now tinyagentos
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    systemctl --user enable tinyagentos
+    systemctl --user restart tinyagentos
     log "controller running as user systemd service"
     log "check: systemctl --user status tinyagentos"
     log "logs:  journalctl --user -u tinyagentos -f"

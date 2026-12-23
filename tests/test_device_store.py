@@ -81,10 +81,9 @@ async def test_unblock_leaves_token_dead_and_hides_row(store):
     assert await store.unblock(dev["device_id"]) is True
     # The old token stays dead: unblock does not resurrect it.
     assert await store.get_by_token(dev["scoped_token"]) is None
-    # Now a plain revoked row, hidden from the list.
+    # Nothing of the device is left.
     assert await store.list_for_user("u1") == []
-    row = await store.get(dev["device_id"])
-    assert row["revoked"] == 1 and row["blocked"] == 0
+    assert await store.get(dev["device_id"]) is None
     # Second unblock is a no-op.
     assert await store.unblock(dev["device_id"]) is False
 

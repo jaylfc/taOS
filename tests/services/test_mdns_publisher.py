@@ -1,11 +1,9 @@
 """Tests for the ifaddr fallback in mdns_publisher."""
 from __future__ import annotations
 
-import os
 import re
 import socket
 import sys
-import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -23,6 +21,7 @@ class _FakeIPEntry:
 class _FakeAdapter:
     def __init__(self, ips: list[_FakeIPEntry]) -> None:
         self.ips = ips
+        self.name = "eth0"
         self.nice_name = "eth0"
         self.index = 2
 
@@ -80,7 +79,8 @@ async def test_publishes_when_default_route_is_absent(monkeypatch, tmp_path):
     zc_instance.async_close = AsyncMock()
     monkeypatch.setattr(mp, "AsyncZeroconf", MagicMock(return_value=zc_instance))
 
-    pub = MdnsPublisher(port=6969, data_dir=tmp_path)
+    (tmp_path / "class" / "net" / "eth0" / "device").mkdir(parents=True)
+    pub = MdnsPublisher(port=6969, data_dir=tmp_path, sys_root=tmp_path)
     await pub.start()
 
     addresses = []
@@ -105,13 +105,18 @@ async def test_multi_homed_host_advertises_every_non_loopback_ipv4(monkeypatch, 
     zc_instance.async_close = AsyncMock()
     monkeypatch.setattr(mp, "AsyncZeroconf", MagicMock(return_value=zc_instance))
 
-    pub = MdnsPublisher(port=6969, data_dir=tmp_path)
+    (tmp_path / "class" / "net" / "eth0" / "device").mkdir(parents=True)
+    pub = MdnsPublisher(port=6969, data_dir=tmp_path, sys_root=tmp_path)
     await pub.start()
 
-    info = zc_instance.async_register_service.await_args.args[0]
-    assert len(info.addresses) == 2
-    assert socket.inet_aton("192.168.1.42") in info.addresses
-    assert socket.inet_aton("10.0.0.5") in info.addresses
+    announced = [
+        c.args[0].addresses
+        for c in zc_instance.async_register_service.await_args_list
+    ]
+    assert announced == [
+        [socket.inet_aton("192.168.1.42")],
+        [socket.inet_aton("10.0.0.5")],
+    ]
 
 
 # --- New tests for choose_hostname and MdnsPublisher hostname selection ---
@@ -296,6 +301,7 @@ async def test_choose_hostname_invalid_persisted_content_ignored(tmp_path, monke
 @pytest.mark.asyncio
 async def test_mdns_publisher_hostname_property(tmp_path, monkeypatch):
     """MdnsPublisher exposes hostname property (no trailing dot) and service_instance_name."""
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
     data_dir = tmp_path
     own_ips = ["192.168.1.42"]
     zc = _make_fake_zc()
@@ -316,6 +322,7 @@ async def test_mdns_publisher_hostname_property(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_mdns_publisher_start_swallows_probe_exceptions(tmp_path, monkeypatch):
     """MdnsPublisher.start() completes even when probe raises."""
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
     data_dir = tmp_path
     own_ips = ["192.168.1.42"]
     zc = _make_fake_zc()

@@ -17,8 +17,17 @@ def include_device_routers(app: FastAPI) -> None:
     # CSRF-exempt like peer_router: the pairing endpoints are called by an
     # external device that has no session cookie yet (the opaque
     # pair_request_id is the capability); CSRF is a cookie-auth defence.
+    # The owner's dialog routes come first, so "active" is never read as a
+    # request id; they check the session and CSRF themselves.
+    from tinyagentos.routes.device_pair_dialog import router as device_pair_dialog_router
+    app.include_router(device_pair_dialog_router)
+
     from tinyagentos.routes.device_pair_requests import router as device_pair_requests_router
     app.include_router(device_pair_requests_router)
+
+    # A device removing its own pairing: device-bearer only, so CSRF-exempt.
+    from tinyagentos.routes.device_self import router as device_self_router
+    app.include_router(device_self_router)
 
     # Device voice (S6/S6b): device-bearer only, so CSRF-exempt like the pair
     # routes (the bearer is not an ambient cookie credential).

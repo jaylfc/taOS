@@ -119,6 +119,7 @@ _ALLOWED_SCOPES = frozenset({
     "chat_session",
     "secrets_read_own",
     "project_tasks",
+    "project_tasks_read",
     "project_tasks_create",
     "project_tasks_update",
     "project_doc_review",

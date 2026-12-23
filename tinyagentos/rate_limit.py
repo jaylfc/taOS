@@ -230,6 +230,11 @@ class MovingWindowLimiter:
             # The oldest hit leaving the window frees the next slot.
             return max(1, math.ceil(window[0] + self.window_secs - now))
 
+    def forget(self, key: str) -> None:
+        """Forget the window of one key."""
+        with self._lock:
+            self.hits.pop(key, None)
+
     def clear(self) -> None:
         """Forget every window. For tests and for an operator reset."""
         with self._lock:

@@ -24,6 +24,7 @@ annotated-types==0.7.0
 anyio==4.14.2
     # via
     #   httpx
+    #   httpx2
     #   starlette
     #   watchfiles
 argon2-cffi==25.1.0
@@ -48,8 +49,9 @@ chardet==7.4.3
     # via readability-lxml
 charset-normalizer==3.4.7
     # via requests
-click==8.3.3
+click==8.5.1
     # via
+    #   huggingface-hub
     #   typer
     #   uvicorn
 coloredlogs==15.0.1
@@ -84,11 +86,12 @@ fsspec==2026.9.0
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   matrix-nio
     #   uvicorn
 h2==4.3.0
     # via matrix-nio
-hf-xet==1.4.3 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 hpack==4.2.0
     # via h2
@@ -96,25 +99,30 @@ http-ece==1.2.1
     # via pywebpush
 httpcore==1.0.9
     # via httpx
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
+    # via httpx2
 httptools==0.8.0
     # via uvicorn
 httpx==0.28.1
     # via
     #   tinyagentos (pyproject.toml)
-    #   huggingface-hub
     #   taosmd
-huggingface-hub==1.12.0
+httpx2==2.18.1
+    # via huggingface-hub
+huggingface-hub==2.8.0
     # via
+    #   kernels
     #   tokenizers
     #   transformers
 humanfriendly==10.0
     # via coloredlogs
 hyperframe==6.1.0
     # via h2
-idna==3.13
+idna==3.22
     # via
     #   anyio
     #   httpx
+    #   httpx2
     #   requests
     #   yarl
 ifaddr==0.2.0
@@ -125,6 +133,8 @@ jsonschema==4.26.0
     # via matrix-nio
 jsonschema-specifications==2025.9.1
     # via jsonschema
+kernels==0.19.3
+    # via transformers
 lxml==6.1.1
     # via
     #   tinyagentos (pyproject.toml)
@@ -157,6 +167,7 @@ packaging==26.2
     # via
     #   tinyagentos (pyproject.toml)
     #   huggingface-hub
+    #   kernels
     #   onnxruntime
     #   transformers
 pillow==13.0.0
@@ -199,6 +210,7 @@ pyyaml==6.0.3
     # via
     #   tinyagentos (pyproject.toml)
     #   huggingface-hub
+    #   kernels
     #   transformers
     #   uvicorn
 readability-lxml==0.8.4.1
@@ -217,7 +229,7 @@ rpds-py==2026.6.3
     # via
     #   jsonschema
     #   referencing
-safetensors==0.7.0
+safetensors==0.8.0
     # via transformers
 shellingham==1.5.4
     # via typer
@@ -235,24 +247,31 @@ tenacity==9.1.4
     # via tinyagentos (pyproject.toml)
 text-unidecode==1.3
     # via python-slugify
-tokenizers==0.22.2
+tokenizers==0.23.3
     # via transformers
+tomlkit==0.15.3
+    # via kernels
 tqdm==4.67.3
     # via
     #   huggingface-hub
     #   transformers
-transformers==5.6.2
-    # via taosmd
-typer==0.25.0
+transformers==5.25.0
     # via
-    #   huggingface-hub
-    #   transformers
+    #   tinyagentos (pyproject.toml)
+    #   taosmd
+truststore==0.10.5 ; sys_platform != 'emscripten'
+    # via
+    #   httpcore2
+    #   httpx2
+typer==0.25.0
+    # via transformers
 typing-extensions==4.15.0
     # via
     #   aiohttp
     #   aiosignal
     #   anyio
     #   fastapi
+    #   httpx2
     #   huggingface-hub
     #   pydantic
     #   pydantic-core
