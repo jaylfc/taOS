@@ -200,6 +200,7 @@ class TestOneDialogAtATime:
         device.headers["X-Forwarded-For"] = "203.0.113.5"
         older = await _ask(device, 1)
         newer = await _ask(device, 2)
+        assert (await _active(client))["id"] == older   # behind the proxy a dialog does open
         await _decide(client, older, False)
         await _age_denial(app, older, 11)
         await _created(app, older, minutes=13)
