@@ -86,6 +86,7 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     onClicked: row.goTo(modelData.id)
+                    TouchTarget {}
                 }
                 Accessible.role: Accessible.Button
                 Accessible.name: modelData.label

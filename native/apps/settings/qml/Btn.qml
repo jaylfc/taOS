@@ -6,6 +6,7 @@ import Taos.Style 1.0
 // A push button. `kind`: "normal", "accent" (the one main action), "danger".
 C.Button {
     id: b
+    TouchTarget {}
     property string kind: "normal"
     implicitHeight: 30
     implicitWidth: Math.max(72, label.implicitWidth + 28)

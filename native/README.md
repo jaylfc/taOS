@@ -387,13 +387,41 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   `apps_tst_glyphs` fails for any name an app's QML or C++ asks for that does not
   exist. Add the path (24 unit grid, stroke only) in the same change that first
   uses it. A glyph stays in the middle of its item when a control stretches it.
-* **Touch targets.** In a compact window (narrower than `Look.compactWidth`,
-  720 px) the small controls answer to a tap anywhere in at least `Look.minHit`
-  (44 px) around their middle, and look the same. A new small control gets this
-  with one line inside it, `TouchTarget {}`. Stacked rows
-  cannot borrow space from each other, so `SidebarItem` grows to 44 px there and
-  keeps its 34 px pill. Test it with a real click just outside the visible edge
-  (`apps_tst_kit`).
+* **Touch targets.** On the phone every control answers to a tap anywhere in at
+  least `TaosStyle.minHit` (44 px) around its middle. The rules and `TouchTarget`
+  are in `Taos.Style` (`qt/style/Taos/Style`), so apps with and without the kit
+  share them; `Look` passes the names on. Two rules decide what applies where.
+  The invisible reach follows the width alone (`isCompact`: a window narrower
+  than `TaosStyle.compactWidth`, 720 px). A new small control gets it with one
+  line inside it, `TouchTarget {}`, and looks the same. Reach cannot be borrowed
+  from a neighbour: stacked rows, wrapping pills, short choices side by side and
+  close pairs need room, so there the item itself grows to 44 px and keeps its drawn part (insets, as
+  `SidebarItem` and `Pill` do) or the layout's spacing widens. Take that spacing
+  from the item's `implicitHeight`, not from a number, where the font decides the
+  height (a plain `TextField`). Anything you can
+  see like that (a taller or wider item, more spacing or margin) follows the
+  phone: `phoneRoom(width)`, which is a compact window in a process started with
+  `TAOS_PHONE_CHROME` exactly `1` (`Taos::phoneChrome`, the one place that reads
+  it; unset means not a phone). So a narrow desktop window looks as it did and
+  gets the invisible reach only: its pills, tabs and close rows can still be
+  under 44 px. `SidebarItem` is the exception: it grows in every compact window,
+  as before. A wide window is unchanged.
+  A control that grants rights ("Make project lead") keeps its reach clear of its
+  neighbours' altogether: its margin comes from the real heights of both. In a compact
+  window without that room it has no reach above its own box (`TouchTarget.upward`).
+  The consent card's Allow and Deny take the same room from whatever stands right above them,
+  scope tick boxes included. In Settings a drop down's list stays inside the window, and on a
+  phone it is as tall as its rows, up to what the window has room for.
+  A full screen `Inspector` takes every press, so nothing under it can be tapped. Test a control with a real press just
+  outside the visible edge (`apps_tst_kit`).
+  The touch tests (`*_touch`, sharing `apps/tests/touchwalk.h`) walk every app's pages in a
+  540x1200 window at scale 2, as the phone runs them, and fail on any pressable whose reach is too
+  small, clipped or covered by a neighbour. A disabled control takes no press and is not measured;
+  like one off screen or behind a layer it is printed by name. A state with a list, a row or a button
+  that only shows after an action (typing, joining a network, opening a list) needs its own page in
+  the test. `TOUCH_SHOTS=<folder>` saves a picture of each page.
+  Delegates a `ListView` has put away for reuse are left out: Qt culls them, so no press reaches one
+  (`tst_touch_kit` holds that with a real touch).
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
 

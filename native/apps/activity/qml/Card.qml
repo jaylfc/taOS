@@ -64,7 +64,7 @@ Item {
                     font.pixelSize: 13
                 }
             }
-            MouseArea { anchors.fill: parent; enabled: card.collapsible; onClicked: card.open = !card.open; z: -1 }
+            MouseArea { anchors.fill: parent; enabled: card.collapsible; onClicked: card.open = !card.open; z: -1; TouchTarget {} }
         }
         ColumnLayout {
             id: body

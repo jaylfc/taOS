@@ -6,8 +6,12 @@ import Taos.Apps 1.0
 // A filter pill (a checkable choice). One accent colour marks the selected one.
 C.AbstractButton {
     id: pill
-    implicitHeight: 26
-    implicitWidth: lbl.implicitWidth + 22
+    readonly property bool compactWindow: Look.phoneRoom(Window.width)
+    readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (lbl.implicitWidth + 22)) / 2) : 0
+    readonly property real padY: compactWindow ? (Look.minHit - 26) / 2 : 0
+    topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
+    implicitHeight: 26 + 2 * padY
+    implicitWidth: lbl.implicitWidth + 22 + 2 * padX
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     checkable: true

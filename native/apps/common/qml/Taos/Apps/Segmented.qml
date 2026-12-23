@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // A segmented control: a few exclusive choices in one pill. `model` is a list of {id, text, glyph?}; the current
 // choice is `currentId`. Left and Right move between choices, Space and Return choose.

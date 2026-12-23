@@ -35,6 +35,7 @@ foreach(part ${PROJECTS_PARTS})
   include(${part}/tab.cmake)
 endforeach()
 taos_projects_tab_test(shell tests/tst_projects_shell.cpp)
+taos_projects_tab_test(touch tests/tst_projects_touch.cpp)
 
 # The engine, its models and the read cache, linked into the app and into the tests.
 add_library(taos_projects_engine OBJECT src/boardmodels.cpp src/boardmodels.h src/boardcache.cpp src/boardcache.h

@@ -54,3 +54,14 @@ add_test(NAME setup_account COMMAND ${CMAKE_COMMAND} -E env
     XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_tst_account
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_account>)
 set_tests_properties(setup_account PROPERTIES TIMEOUT 200)
+
+# every pressable has a 44 px touch reach on a phone (../tests/touchwalk.h)
+add_executable(tst_setup_touch tests/tst_setup_touch.cpp)
+target_link_libraries(tst_setup_touch PRIVATE taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_setup_touch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+taos_apps_use_common(tst_setup_touch)
+qt_add_resources(tst_setup_touch "tst_setup_touch_qml" PREFIX "/my.taos.setup" BASE ${SETUP_QML_DIR}
+    FILES ${_tst_setup_qml_abs})
+add_test(NAME setup_touch COMMAND ${CMAKE_COMMAND} -E env
+    XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_touch $<TARGET_FILE:tst_setup_touch>)
+set_tests_properties(setup_touch PROPERTIES TIMEOUT 300)
