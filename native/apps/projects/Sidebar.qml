@@ -38,6 +38,8 @@ Item {
         Item { visible: root.compact; Layout.preferredHeight: 14 }
 
         C.ScrollView {
+            C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+            C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth

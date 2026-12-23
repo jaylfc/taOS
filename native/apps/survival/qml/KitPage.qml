@@ -29,6 +29,8 @@ Item {
         // ---- list column
         C.ScrollView {
             id: listCol
+            C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+            C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
             visible: !page.narrow || !page.hasDetail
             Layout.preferredWidth: page.narrow ? -1 : 380
             Layout.fillWidth: page.narrow

@@ -90,6 +90,8 @@ Item {
 
         C.ScrollView {
             id: scroll
+            C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+            C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
             anchors { left: parent.left; right: sendBtn.left; top: parent.top; bottom: parent.bottom; margins: 1 }
             property real inputHeight: area.implicitHeight
             C.TextArea {

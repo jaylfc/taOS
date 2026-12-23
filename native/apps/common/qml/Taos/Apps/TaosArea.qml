@@ -24,6 +24,8 @@ Item {
         Behavior on border.color { ColorAnimation { duration: Look.fast } }
     }
     C.ScrollView {
+        C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
         anchors.fill: parent
         anchors.margins: 1
         C.TextArea {

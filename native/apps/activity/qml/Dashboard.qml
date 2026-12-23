@@ -21,7 +21,7 @@ Flickable {
     readonly property int margin: phone ? 12 : 20
     boundsBehavior: Flickable.StopAtBounds
     clip: true
-    ScrollBar.vertical: ScrollBar { }
+    ScrollBar.vertical: ScrollBar { interactive: TaosStyle.isCompact(Window.width) ? false : undefined }
 
     GridLayout {
         id: grid

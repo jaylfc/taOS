@@ -11,6 +11,8 @@ import Taos.Survival 1.0
 // by the firmware manager, which asks for the typed name and the owner's one-use permission again.
 C.ScrollView {
     id: root
+    C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
     property var nav
     property string rowKey: ""
     readonly property var tak: Survival.tak

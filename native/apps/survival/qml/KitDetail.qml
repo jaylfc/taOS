@@ -55,6 +55,8 @@ ColumnLayout {
 
     // ---- items
     C.ScrollView {
+        C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
         visible: root.tab === "items"
         Layout.fillWidth: true; Layout.fillHeight: true
         contentWidth: availableWidth
@@ -106,6 +108,8 @@ ColumnLayout {
 
     // ---- check
     C.ScrollView {
+        C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
         visible: root.tab === "check"
         Layout.fillWidth: true; Layout.fillHeight: true
         contentWidth: availableWidth

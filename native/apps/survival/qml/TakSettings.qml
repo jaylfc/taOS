@@ -12,6 +12,8 @@ import Taos.Survival 1.0
 // reports write support, a radio is connected and the owner confirms.
 C.ScrollView {
     id: root
+    C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
     property var nav
     property string radioId: ""
     readonly property var tak: Survival.tak

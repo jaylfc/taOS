@@ -73,6 +73,7 @@ Item {
             reuseItems: true
             cacheBuffer: 600
             C.ScrollBar.vertical: C.ScrollBar {
+                interactive: Look.isCompact(Window.width) ? false : undefined
                 policy: C.ScrollBar.AsNeeded
                 contentItem: Rectangle { implicitWidth: 4; radius: 2; color: Look.scrollbar; opacity: parent.active ? 1 : 0.0
                                          Behavior on opacity { NumberAnimation { duration: Look.base } } }

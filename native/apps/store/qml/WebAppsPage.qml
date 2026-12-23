@@ -24,6 +24,8 @@ Item {
     function matches(m) { return query === "" || (m.name + " " + m.host).toLowerCase().indexOf(query.toLowerCase()) >= 0 }
 
     C.ScrollView {
+        C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true

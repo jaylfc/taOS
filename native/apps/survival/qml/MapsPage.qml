@@ -9,6 +9,8 @@ import Taos.Survival 1.0
 // Protomaps build. All map data is OpenStreetMap, ODbL; the attribution stays on the map.
 C.ScrollView {
     id: page
+    C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
     property bool narrow: false
     contentWidth: availableWidth
     clip: true

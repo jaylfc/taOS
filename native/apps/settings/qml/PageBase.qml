@@ -48,6 +48,8 @@ FocusScope {
 
     C.ScrollView {
         id: sv
+        C.ScrollBar.vertical.interactive: TaosStyle.isCompact(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: TaosStyle.isCompact(Window.width) ? false : undefined
         anchors.fill: parent
         contentWidth: availableWidth
         visible: page.phase === "ready"

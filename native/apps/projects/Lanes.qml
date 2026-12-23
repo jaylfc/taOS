@@ -67,7 +67,7 @@ Item {
             spacing: 12
             model: root.engine.lanes
             boundsBehavior: Flickable.StopAtBounds
-            C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+            C.ScrollBar.vertical: C.ScrollBar { interactive: Look.isCompact(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
             delegate: Item {
                 id: lane
                 required property string laneKey
