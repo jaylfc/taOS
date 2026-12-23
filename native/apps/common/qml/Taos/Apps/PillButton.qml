@@ -28,8 +28,8 @@ C.Button {
     readonly property bool solid: variant === "primary"
     background: Rectangle {
         radius: height / 2
-        opacity: root.enabled ? 1 : 0.45
-        color: root.solid ? (root.down ? Look.tint(Look.accent, 0.78) : root.hovered ? Look.tint(Look.accent, 0.90) : Look.accent)
+        color: !root.enabled ? (root.variant === "outline" ? "transparent" : Look.disabledFill)
+             : root.solid ? (root.down ? Look.tint(Look.accent, 0.78) : root.hovered ? Look.tint(Look.accent, 0.90) : Look.accent)
              : root.variant === "outline" ? (root.down ? Look.pressed : root.hovered ? Look.hover : "transparent")
              : Look.tint(Look.text, root.down ? 0.20 : root.hovered ? 0.16 : 0.10)
         border.width: root.variant === "outline" ? 1 : 0
@@ -49,13 +49,13 @@ C.Button {
             anchors.centerIn: parent
             spacing: 6
             Glyph { visible: root.glyph !== ""; name: root.glyph; size: root.compact ? 12 : 14; stroke: 2.2
-                    color: root.solid ? Look.accentText : Look.text; Layout.alignment: Qt.AlignVCenter }
+                    color: !root.enabled ? Look.disabledText : root.solid ? Look.accentText : Look.text; Layout.alignment: Qt.AlignVCenter }
             TaosText {
                 visible: root.text !== ""
                 text: root.text
                 font.pixelSize: root.compact ? Look.small : Look.bodyMedium
                 font.weight: Font.DemiBold
-                color: root.solid ? Look.accentText : Look.text
+                color: !root.enabled ? Look.disabledText : root.solid ? Look.accentText : Look.text
                 Layout.alignment: Qt.AlignVCenter
             }
         }

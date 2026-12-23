@@ -42,6 +42,9 @@ QtObject {
     readonly property color cardUnread: TaosStyle.raised
     readonly property color field: dark ? "#14161B" : Qt.rgba(text.r, text.g, text.b, 0.06)
     readonly property color accentText: TaosStyle.accentText
+    // a control that cannot be used: a flat neutral fill with its own words, never a faded accent
+    readonly property color disabledFill: Qt.rgba(text.r, text.g, text.b, 0.08)
+    readonly property color disabledText: textTertiary
     readonly property color scrim: TaosStyle.scrim
 
     function tone(name) {
