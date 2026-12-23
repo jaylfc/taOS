@@ -53,6 +53,9 @@ LOCKED_MESSAGE = "screen is locked"
 #: The screenshot verbs that refuse a locked session (KWin refuses the capture, spectacle hangs).
 SCREENSHOT_VERBS = ("screenshot", "screenshot-region")
 
+#: The display verbs that require the display to be on.
+DISPLAY_VERBS = ("display-wake",)
+
 
 def screen_locked():
     """True when org.freedesktop.ScreenSaver says the session is locked.
@@ -76,6 +79,55 @@ def locked_refusal(name):
     if str(name) in SCREENSHOT_VERBS and screen_locked():
         return LOCKED_MESSAGE
     return None
+
+
+def display_awake():
+    """Return True when the KWin display is not in DPMS standby.
+
+    Uses kscreen-doctor which is already a dependency of the display-wake
+    script; it queries the compositor's power state without side effects.
+    """
+    try:
+        result = subprocess.run(
+            ["kscreen-doctor", "--dpms"],
+            capture_output=True, text=True, timeout=5,
+            env={k: v for k, v in os.environ.items() if k not in SCRUB},
+        )
+        return result.returncode == 0 and "on" in result.stdout.lower()
+    except Exception:
+        return True  # fail open: if we can't check, assume awake
+
+
+def wake_display():
+    """Wake the KWin display from DPMS standby so screenshot CaptureScreen works.
+
+    Uses kscreen-doctor --dpms on, skipping if a remote attach holds the
+    display (that holder owns the output power state).
+    """
+    # Skip if a remote attach holds the display
+    try:
+        result = subprocess.run(
+            ["taos-display-attached"],
+            capture_output=True, text=True, timeout=5,
+            env={k: v for k, v in os.environ.items() if k not in SCRUB},
+        )
+        if result.returncode == 0:
+            # A live attach holds the display; do not fight its power state
+            log("display attached to remote holder, skipping wake")
+            return
+    except Exception:
+        pass
+    # kscreen-doctor --dpms on wakes the display; the display-wake script
+    # does off->sleep->on with a 3s gap, which is what we need here too.
+    try:
+        subprocess.run(
+            ["kscreen-doctor", "--dpms", "on"],
+            capture_output=True, text=True, timeout=5,
+            env={k: v for k, v in os.environ.items() if k not in SCRUB},
+        )
+        log("display woken from standby")
+    except Exception as e:
+        log("cannot wake display: %s" % e)
 
 
 def window_scripts():
@@ -210,6 +262,13 @@ def daemon():
                 # call would hang on a reply that never comes; answer clearly instead.
                 log("%s: %s" % (name, refusal))
                 return False
+            # If this is a screenshot verb, ensure the display is awake first.
+            # KWin's ScreenShot2 CaptureScreen stops replying when the display
+            # is in DPMS standby; waking it prevents the hang/core dump.
+            if name in ("screenshot", "screenshot-region"):
+                if not display_awake():
+                    log("%s: display was standby, waking it" % name)
+                    wake_display()
             if name in ("screenshot", "screenshot-region"):
                 d = os.path.expanduser("~/Pictures/Screenshots")
                 os.makedirs(d, exist_ok=True)
