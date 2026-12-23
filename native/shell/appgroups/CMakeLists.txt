@@ -54,6 +54,17 @@ add_dependencies(tst_appgroups taos-appgroups-test)
 add_test(NAME tst_appgroups COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_appgroups>)
 set_tests_properties(tst_appgroups PROPERTIES TIMEOUT 120)
 
+# Production-security test: runs the test suite against the production taos-appgroups binary,
+# verifying that TAOS_APPGROUPS_OWNER_DIR is ignored and the peer/directory validation
+# in the production path correctly refuses a caller-chosen socket.
+add_executable(tst_appgroups_production tests/tst_appgroups.cpp)
+target_link_libraries(tst_appgroups_production PRIVATE taos_appgroups_core Qt6::Test)
+target_compile_definitions(tst_appgroups_production PRIVATE FAKE_INCUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/fakeincus.sh"
+                            APPGROUPS_CLI="$<TARGET_FILE:taos-appgroups>" CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/catalog")
+add_dependencies(tst_appgroups_production taos-appgroups)
+add_test(NAME tst_appgroups_production COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_appgroups_production>)
+set_tests_properties(tst_appgroups_production PROPERTIES TIMEOUT 120)
+
 add_executable(tst_gpucompute tests/tst_gpucompute.cpp)
 target_link_libraries(tst_gpucompute PRIVATE taos_appgroups_core_test Qt6::Test)
 target_compile_definitions(tst_gpucompute PRIVATE FAKE_INCUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/fakeincus.sh"

@@ -1479,9 +1479,6 @@ private slots:
     // session; TAOS_APPGROUPS_OWNER_DIR is not a way to pick who confirms.
     void ownerSocketLocationIsNotCallerChosen()
     {
-        // A caller-made directory with a stand-in socket that answers "yes" must NOT be able to
-        // vouch for the person's confirmation. The real owner socket location is fixed by the
-        // session; TAOS_APPGROUPS_OWNER_DIR is not a way to pick who confirms.
         QTemporaryDir fake;
         QVERIFY(fake.isValid());
         const QString dir = fake.path();
