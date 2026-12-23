@@ -110,7 +110,9 @@ def test_a_folder_others_can_write_is_not_trusted(tmp_path):
 @pytest.mark.parametrize("folder", ["usr/local", "usr/local/libexec"])
 def test_a_program_folder_others_can_write_is_said_at_once(tmp_path, folder):
     """The helper would refuse everything later."""
-    (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "usr/local/libexec").mkdir(parents=True)
+    for above in ("usr", "usr/local", "usr/local/libexec"):  # whatever the umask here is
+        (tmp_path / above).chmod(0o755)
     (tmp_path / folder).chmod(0o2775)
     done = _install(tmp_path)
     assert done.returncode == 1 and f"chmod go-w {tmp_path / folder}" in done.stderr and _files(tmp_path) == []
