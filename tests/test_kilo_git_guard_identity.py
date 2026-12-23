@@ -152,6 +152,9 @@ def test_unusable_identity_is_refused_before_anything_is_written(field, bad):
     (("a\nb", "alice", "not an address", "-u_2"), ("alice", "user--u_2@taos.invalid")),
     (("<x>", "", "a<b@example.invalid", "u3"), ("taOS user", "user-u3@taos.invalid")),
     (("", "", "", ""), ("taOS user", "owner@taos.invalid")),
+    ((".\u00a0.", "alice", "", "u4"), ("alice", "user-u4@taos.invalid")),
+    ((".\u00a0Alice\u00a0.", "alice", "", "u5"), ("Alice", "user-u5@taos.invalid")),
+    ((42, "alice", ["a@example.invalid"], "u6"), ("alice", "user-u6@taos.invalid")),
 ])
 def test_account_becomes_an_identity_that_git_accepts(tmp_path, account, expected):
     from tinyagentos.kilo_agent.owner_identity import git_owner

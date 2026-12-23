@@ -36,12 +36,25 @@ class GitOwner:
     email: str = NEUTRAL_EMAIL
 
 
-def clean_ident(value: str | None) -> str | None:
+def _dropped_at_ends(char: str) -> bool:
+    return char.isspace() or char in _GIT_STRIPS
+
+
+def clean_ident(value: object) -> str | None:
     """*value* trimmed as git would write it, or None when it cannot be used."""
-    text = (value or "").strip()
+    if not isinstance(value, str):  # a stored profile field can be any JSON value
+        return None
+    text = value.strip()
     if any(c in "<>" or unicodedata.category(c) in _REFUSED_CATEGORIES for c in text):
         return None
-    return text.strip(_GIT_STRIPS) or None
+    # Together, not one after the other: dropping a full stop can bare a no-break
+    # space, and cleaning a clean value must change nothing.
+    start, end = 0, len(text)
+    while start < end and _dropped_at_ends(text[start]):
+        start += 1
+    while end > start and _dropped_at_ends(text[end - 1]):
+        end -= 1
+    return text[start:end] or None
 
 
 def git_owner(full_name: str = "", username: str = "", email: str = "",

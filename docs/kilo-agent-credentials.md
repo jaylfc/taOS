@@ -74,4 +74,7 @@ The identity is written once, at deploy. Changing your name or email
 afterwards does not change it in containers that already exist, and taOS
 controller updates do not rewrite their hooks. There is no in-place refresh: a
 new identity (or the fix for an agent deployed with an older taOS) takes a new
-container, by removing the agent and deploying it again.
+container. Removing an agent only archives it: its container, workspace and
+memory stay, and the container keeps its name. So copy out anything the new
+agent needs, remove the old one, then deploy under a different name, or delete
+the archived agent for good first if you want the same name.
