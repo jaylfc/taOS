@@ -1,7 +1,9 @@
 ### Fixed
 
-- A paired device can no longer be given another person's agent picture by an
-  agent of the same name.
+- An agent of the same name can no longer be used to get another person's agent
+  picture on a paired device. A shared agent keeps its picture.
+- Removing an account also ends the coding session requests it had not answered,
+  with their cards and notifications.
 - Deleting an account can be repeated when removing its coding sessions fails:
   the account now goes last. Accounts are deleted one at a time, so a refused
   deletion changes nothing.

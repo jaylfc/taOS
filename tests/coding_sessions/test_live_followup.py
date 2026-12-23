@@ -15,6 +15,7 @@ import pytest
 
 from tinyagentos.coding_live.store import CodingLiveStore
 from tinyagentos.coding_live.stream import with_session_events
+from tinyagentos.request_sweep import sweep_requests
 
 from .conftest import bearer, full, row
 from .test_live_collector import CREDS, _rows
@@ -168,7 +169,7 @@ async def test_a_deletion_that_is_refused_meanwhile_touches_nothing(live, clock,
 
     async def slow(user_id):
         await asyncio.sleep(0.2)
-        await real(user_id)
+        return await real(user_id)
 
     async with bob:
         made = {"admin": await live.collector(live.admin), "bob": await live.collector(bob)}
@@ -219,7 +220,50 @@ async def test_removing_a_person_ends_their_open_collector_requests(live, clock)
     waiting = await store.add_request(bob_id, "laptop", hashed, clock.t)
     r = await live.admin.delete("/auth/users/bob")
     assert r.status_code == 200, r.text
-    for request_id in (allowed, waiting):
+    # an allowed one is refused; an open one is marked so that its card is ended
+    for request_id, status in ((allowed, "denied"), (waiting, "replaced")):
         found = await store.read_request(request_id, "secret", clock.t)
-        assert found["status"] == "denied", found
+        assert found["status"] == status, found
     assert not await store.collect_request(allowed)
+
+
+async def _open_card(live, owner_id, machine, clock):
+    """An unanswered request with its Decision card and notification."""
+    state = live.app.state
+    hashed = hashlib.sha256(b"secret").hexdigest()
+    request_id = await state.coding_live_store.add_request(owner_id, machine, hashed, clock.t)
+    card = await state.decision_store.create(
+        from_agent="@taOSc", question=f"Show {machine}?", type="approve_deny",
+        priority="blocking", project_id=None, user_id=owner_id,
+        metadata={"_server_raised": True, "kind": "coding-collector-request",
+                  "collector_request_id": request_id})
+    await state.coding_live_store.set_request_decision(request_id, card["id"])
+    await state.notifications.add(
+        title="Coding sessions", message=machine, level="warning", source="decisions",
+        user_id=owner_id, data={"decision_id": card["id"]})
+    return card["id"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails_first", [False, True])
+async def test_removing_a_person_ends_their_open_request_cards(live, clock, monkeypatch, fails_first):
+    bob_id, bob = live.person("bob")
+    await bob.aclose()
+    state = live.app.state
+    card = await _open_card(live, bob_id, "laptop", clock)
+    real = state.decision_store.supersede_if_pending
+
+    async def locked(decision_id):
+        monkeypatch.setattr(state.decision_store, "supersede_if_pending", real)
+        raise RuntimeError("database is locked")
+
+    if fails_first:
+        monkeypatch.setattr(state.decision_store, "supersede_if_pending", locked)
+    r = await live.admin.delete("/auth/users/bob")
+    assert r.status_code == 200, r.text
+    if fails_first:
+        assert (await state.decision_store.get(card))["status"] == "pending"
+        await sweep_requests(live.app)
+    assert (await state.decision_store.get(card))["status"] == "superseded"
+    assert await state.notifications.list(limit=100, user_id=bob_id) == []
+    assert await state.coding_live_store.replaced_requests() == []

@@ -47,7 +47,8 @@ async def test_a_name_does_not_open_another_owners_picture(app, client, pictures
         {"name": "victim", "framework": "openclaw", "user_id": "owner-2"}]
     await _outside(app, "owner-1", claimed)
     assert await _avatar(app, "owner-1", claimed) == 404
-    assert await _avatar(app, "owner-2", "victim") == 200
+    # the picture is stored by name, so a name two owners use opens for neither
+    assert await _avatar(app, "owner-2", "victim") == 404
 
 
 @pytest.mark.asyncio
@@ -152,3 +153,40 @@ async def test_a_revoked_device_takes_no_right(app, client):
     await store._db.commit()
     assert await store.change_scope(device["device_id"], "tasks:read", True) is None
     assert (await store.get(device["device_id"]))["scopes"] == ""
+
+
+async def _configured(app, *agents):
+    """Config agents as ``(name, owner)``; the registry is up, as in the app."""
+    if app.state.agent_registry._db is None:
+        await app.state.agent_registry.init()
+    app.state.config.agents = [
+        {"name": name, "framework": "openclaw", "user_id": owner} for name, owner in agents]
+
+
+@pytest.mark.asyncio
+async def test_a_configured_name_does_not_open_another_owners_picture(app, client, pictures):
+    await _configured(app, ("victim", "owner-1"))
+    await _outside(app, "owner-2", "Victim")
+    assert await _avatar(app, "owner-1", "victim") == 404
+
+
+@pytest.mark.asyncio
+async def test_a_configured_agent_keeps_its_own_picture(app, client, pictures):
+    await _configured(app, ("mine", "owner-1"))
+    await _outside(app, "owner-1", "mine")  # its own registry row
+    assert await _avatar(app, "owner-1", "mine") == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unowned", [None, ""])
+async def test_a_shared_agent_keeps_its_picture_whoever_registered_it(app, client, pictures, unowned):
+    """A shared entry's own registry row is under the account that set it up."""
+    await _configured(app, ("victim", unowned))
+    await _outside(app, "owner-2", "victim")
+    assert await _avatar(app, "owner-1", "victim") == 200
+
+
+@pytest.mark.asyncio
+async def test_a_shared_name_does_not_open_another_owners_configured_picture(app, client, pictures):
+    await _configured(app, ("victim", None), ("Victim", "owner-2"))
+    assert await _avatar(app, "owner-1", "victim") == 404

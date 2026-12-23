@@ -221,8 +221,13 @@ async def device_agent_avatar(
             # same, when it is the short form of one agent only.
             cut = {full for full in [*configured, *outside] if _cap(full, _CAP_NAME) == name}
             found = cut.pop() if len(cut) == 1 else None
-        if found is not None and found not in configured \
-                and await name_is_anothers(request.app.state, owner_id, found):
+    if found is not None:
+        # A shared entry (no owner) is meant for everyone, unless the person
+        # also has that name as their own.
+        shared = found in configured and not any(
+            a.get("name") == found and a.get("user_id") == owner_id for a in config_agents or [])
+        if await name_is_anothers(
+                request.app.state, owner_id, found, registry_rows=not shared):
             found = None
     if found is None:
         raise HTTPException(status_code=404, detail={"error": "avatar_not_found"})

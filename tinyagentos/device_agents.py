@@ -121,18 +121,23 @@ async def owned_registry_agents(app_state, owner_id: str | None) -> list[dict]:
     return merged
 
 
-async def name_is_anothers(app_state, owner_id: str, name: str) -> bool:
+async def name_is_anothers(app_state, owner_id: str, name: str,
+                           *, registry_rows: bool = True) -> bool:
     """True when another owner's agent goes by a name with the same picture.
 
     Pictures are stored by name, so such a name proves nothing about whose
-    picture it is.
+    picture it is. Without ``registry_rows`` only configured agents are looked
+    at: a shared agent's own registry row is under whoever set it up.
     """
     slug = _avatar_slug(name)
     others = (None, "", owner_id)
     for agent in getattr(getattr(app_state, "config", None), "agents", None) or []:
         if agent.get("user_id") not in others and _avatar_slug(agent.get("name") or "") == slug:
             return True
-    for row in await app_state.agent_registry.list_all():
+    registry = getattr(app_state, "agent_registry", None)
+    if not registry_rows or getattr(registry, "_db", None) is None:
+        return False
+    for row in await registry.list_all():
         if row.get("user_id") not in others and slug in {
             _avatar_slug(row.get("handle") or ""), _avatar_slug(row.get("display_name") or "")
         }:
