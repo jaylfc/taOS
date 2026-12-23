@@ -23,10 +23,11 @@ function(taos_apps_test name)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()
 
-foreach(t tst_apps_logic tst_apps_ui tst_apps_real tst_scrollbar tst_taosbutton tst_glyphs tst_kit tst_signinform tst_touch_kit tst_touch_apps)
+foreach(t tst_apps_logic tst_apps_ui tst_apps_real tst_scrollbar tst_taosbutton tst_glyphs tst_kit tst_signinform tst_touch_kit tst_touch_apps tst_text_figures)
   taos_apps_test(${t})
 endforeach()
 # the glyph test reads every app's source for the names it asks for
+target_compile_definitions(tst_text_figures PRIVATE APPS_SRC_DIR="${APPS_DIR}")
 target_compile_definitions(tst_glyphs PRIVATE APPS_SRC_DIR="${APPS_DIR}")
 # the touch walk's own checks, among them that every folder with QML is on its list of apps
 target_compile_definitions(tst_touch_kit PRIVATE APPS_SRC_DIR="${APPS_DIR}")

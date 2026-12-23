@@ -212,7 +212,7 @@ Item {
                             TaosText { Layout.preferredWidth: 130; Layout.alignment: Qt.AlignTop
                                        text: modelData.label; color: Look.textSecondary; font.pixelSize: Look.body }
                             TaosText { Layout.fillWidth: true; text: modelData.value; wrapMode: Text.Wrap
-                                       font.pixelSize: Look.body; font.features: { "tnum": 1 } }
+                                       font.pixelSize: Look.body }
                         }
                     }
                 }

@@ -32,11 +32,11 @@ ColumnLayout {
             spacing: 10
             Accessible.role: Accessible.Row
             Accessible.name: qsTr("%1, process %2, %3 percent CPU, %4").arg(modelData.name).arg(modelData.pid).arg(Math.round(modelData.cpu_percent)).arg(Fmt.mb(modelData.rss_mb))
-            Txt { text: modelData.pid; font.pixelSize: 12; color: TaosStyle.textTertiary; Layout.preferredWidth: 68 }
+            Txt { tabular: true; text: modelData.pid; font.pixelSize: 12; color: TaosStyle.textTertiary; Layout.preferredWidth: 68 }
             Txt { text: modelData.user; font.pixelSize: 12; color: TaosStyle.textSecondary; Layout.preferredWidth: 72 }
             Txt { text: modelData.name; font.pixelSize: 12; Layout.fillWidth: true }
-            Txt { text: Math.round(modelData.cpu_percent) + "%"; font.pixelSize: 12; color: TaosStyle.textSecondary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 48 }
-            Txt { text: Fmt.mb(modelData.rss_mb); font.pixelSize: 12; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 72 }
+            Txt { tabular: true; text: Math.round(modelData.cpu_percent) + "%"; font.pixelSize: 12; color: TaosStyle.textSecondary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 48 }
+            Txt { tabular: true; text: Fmt.mb(modelData.rss_mb); font.pixelSize: 12; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 72 }
         }
     }
 }
