@@ -351,7 +351,7 @@ Inspector {
         id: link
         property string label: ""
         property string note: ""
-        implicitHeight: 32
+        implicitHeight: Look.isCompact(Window.width) ? Look.minHit : 32
         hoverEnabled: true
         Accessible.role: Accessible.Link
         Accessible.name: label
