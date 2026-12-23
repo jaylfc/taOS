@@ -1,0 +1,87 @@
+"""Removing a paired device removes the whole association, in one place.
+
+Every way out goes through here: the owner's Revoke, the device's own
+``DELETE /api/device/v1/self``, Block and Unblock. Open pages of the owner are
+told on the event stream.
+
+A block keeps one thing: a row with the owner, platform, name and push token,
+which is what refuses the same phone at the next register. Its key and rights
+are gone.
+
+History that a person reads (an answered Decision, a notification) holds its
+own text and is left as it was.
+"""
+from __future__ import annotations
+
+import logging
+
+from tinyagentos.device_pairing_qr import exact_address, limit_key
+from tinyagentos.events.bus import SystemEvent
+
+logger = logging.getLogger(__name__)
+
+ADDED = "device.added"
+REMOVED = "device.removed"
+CHANGED = "device.changed"
+
+
+async def announce(app_state, owner: str, kind: str, device_id: str) -> None:
+    """Tell every open page of *owner*. The event names the device only."""
+    bus = getattr(app_state, "event_bus", None)
+    if bus is None or not owner:
+        return
+    try:
+        await bus.publish_to(f"user:{owner}", SystemEvent(
+            kind=kind, source="devices", targets=["user"],
+            payload={"device_id": device_id},
+        ))
+    except Exception:
+        logger.warning("could not publish %s", kind, exc_info=True)
+
+
+async def _forget(app_state, device_id: str) -> None:
+    """What is kept about a device outside its own row."""
+    pairs = getattr(app_state, "device_pair_requests", None)
+    if pairs is not None:
+        await pairs.forget_device(device_id)
+    casts = getattr(app_state, "cast_tokens", None)
+    if casts is not None:
+        casts.revoke_for_device(device_id)
+
+
+async def remove_device(app_state, device: dict) -> None:
+    """Unpair. The row goes first: from then on the key opens nothing."""
+    await app_state.device_store.revoke(device["device_id"])
+    await _forget(app_state, device["device_id"])
+    await announce(app_state, device["user_id"], REMOVED, device["device_id"])
+
+
+async def block_device(app_state, device: dict) -> bool:
+    changed = await app_state.device_store.block(device["device_id"])
+    if changed:
+        await _forget(app_state, device["device_id"])
+        await announce(app_state, device["user_id"], CHANGED, device["device_id"])
+    return changed
+
+
+async def unblock_device(app_state, device: dict) -> bool:
+    changed = await app_state.device_store.unblock(device["device_id"])
+    if changed:
+        await announce(app_state, device["user_id"], REMOVED, device["device_id"])
+    return changed
+
+
+async def device_paired(app_state, owner: str, device_id: str, address: str) -> None:
+    """An approved pairing: the starts from that exact address no longer count
+    against it, so that a person can unpair and pair again. Refused, closed and
+    expired starts go on counting until the next approval."""
+    limiter = getattr(app_state, "device_pair_limiter", None)
+    # A global IPv6 caller is counted with its whole /64, which is not forgotten.
+    if limiter is not None and address and limit_key(address) == exact_address(address):
+        limiter.forget(limit_key(address))
+    await announce(app_state, owner, ADDED, device_id)
+
+
+async def forget_removed_devices(device_store, pair_requests) -> None:
+    """At start: what an earlier release left behind for unpaired devices."""
+    await pair_requests.forget_devices_except(await device_store.paired_ids())

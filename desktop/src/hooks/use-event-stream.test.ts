@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useEventStream } from "./use-event-stream";
 import { useNotificationStore } from "@/stores/notification-store";
+import { useDevicePairingStore } from "@/stores/device-pairing-store";
 import { useDecisionEventsStore } from "@/stores/decision-events-store";
 
 // ---------------------------------------------------------------------------
@@ -173,5 +174,43 @@ describe("useEventStream", () => {
     const state = useDecisionEventsStore.getState();
     expect(state.lastAnsweredId).toBeNull();
     expect(state.answeredEpoch).toBe(0);
+  });
+
+  it("has the pairing dialog ask again each time the stream connects", () => {
+    renderHook(() => useEventStream());
+    const before = useDevicePairingStore.getState().epoch;
+    act(() => (lastEs as unknown as { onopen: () => void }).onopen());
+    expect(useDevicePairingStore.getState().epoch).toBe(before + 1);
+  });
+
+  it("has device lists read again each time the stream connects", () => {
+    renderHook(() => useEventStream());
+    const heard = vi.fn();
+    window.addEventListener("taos:devices-changed", heard);
+    act(() => (lastEs as unknown as { onopen: () => void }).onopen());
+    window.removeEventListener("taos:devices-changed", heard);
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the toast and bell entry of a finished pairing request away", () => {
+    renderHook(() => useEventStream());
+    const add = useNotificationStore.getState().addNotification;
+    useNotificationStore.setState({ notifications: [] });
+    for (const id of ["first", "second"]) {
+      act(() => void add({ source: "pair_requests", title: id, body: "", level: "warning",
+        data: { pair_ref: id } }));
+    }
+    act(() => lastEs?._fire({ type: "device_pair_request", payload: { ref: "first", state: "ended" } }));
+    expect(useNotificationStore.getState().notifications.map((n) => n.title)).toEqual(["second"]);
+  });
+
+  it("does not let a late fetch bring a finished pairing entry back", () => {
+    const store = useNotificationStore.getState();
+    store.dropPairing("late");
+    act(() => store.mergeServerNotifications([{
+      id: "srv-9", source: "pair_requests", title: "Pair request", body: "", level: "warning",
+      read: false, timestamp: 1, data: { pair_ref: "late" },
+    }]));
+    expect(useNotificationStore.getState().notifications.map((n) => n.id)).not.toContain("srv-9");
   });
 });
