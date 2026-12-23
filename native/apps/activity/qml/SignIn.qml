@@ -27,8 +27,8 @@ Item {
         ColumnLayout {
             id: form
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 24 }
-            // a phone gives the fields the room their 44 px reach needs
-            spacing: TaosStyle.phoneRoom(Window.width) ? 20 : 12
+            // a phone gives the fields the room their 44 px reach needs; how tall a field is depends on the font
+            spacing: TaosStyle.phoneRoom(Window.width) ? Math.max(20, TaosStyle.minHit - user.implicitHeight) : 12
             Txt { text: Taos.session.unreachable ? qsTr("Can't reach the controller") : qsTr("Sign in to taOS"); font.pixelSize: 15; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading }
             Txt {
                 text: Taos.session.unreachable ? qsTr("taOS is not answering. Your sign-in is kept; try again when the controller is back.")

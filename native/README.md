@@ -392,7 +392,9 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   line inside it, `TouchTarget {}`, and looks the same. Reach cannot be borrowed
   from a neighbour: stacked rows, wrapping pills and close pairs need room, so
   there the item itself grows to 44 px and keeps its drawn part (insets, as
-  `SidebarItem` and `Pill` do) or the layout's spacing widens. Anything you can
+  `SidebarItem` and `Pill` do) or the layout's spacing widens. Take that spacing
+  from the item's `implicitHeight`, not from a number, where the font decides the
+  height (a plain `TextField`). Anything you can
   see like that (a taller or wider item, more spacing or margin) follows the
   phone: `phoneRoom(width)`, which is a compact window in a process started with
   `TAOS_PHONE_CHROME` exactly `1` (`Taos::phoneChrome`, the one place that reads

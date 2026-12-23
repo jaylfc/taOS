@@ -86,7 +86,8 @@ PageBase {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
-                spacing: TaosStyle.phoneRoom(Window.width) ? 12 : 8   // 32 px fields, 44 px reach each
+                // on a phone each field has its 44 px reach; how tall a field is depends on the font
+                spacing: TaosStyle.phoneRoom(Window.width) ? Math.max(12, TaosStyle.minHit - addr.implicitHeight) : 8
                 Txt {
                     Layout.fillWidth: true
                     text: Settings.catalog.title("controller.switch")
