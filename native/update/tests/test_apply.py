@@ -42,7 +42,7 @@ def test_install_switches_everything_and_keeps_local_pieces_and_settings(cfg, ol
     assert_new(cfg, old)
     for name in ("shell", "apps", "qt"):
         assert os.readlink(cfg.opt / name) == f"current/{name}"
-    assert os.readlink(cfg.opt / "current") == f"versions/{A[:7]}"
+    assert os.readlink(cfg.opt / "current") == f"versions/{A[:7]}-10"
     assert not (cfg.opt / "shell/bin/taos-bar.prev-20261201").exists()
     got = status.status(cfg)
     assert got["installed"] == A[:7] and got["can_go_back"] and got["previous"] == "installed by hand"

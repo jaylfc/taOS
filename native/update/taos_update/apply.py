@@ -99,8 +99,8 @@ def _install(cfg, m, downloads, hooks, current):
     old_id = layout.current_id(cfg)
     # before adoption the running trees ARE the old version: nothing is moved until the new one is complete
     old = layout.version_dir(cfg, old_id) if old_id else cfg.opt
-    vid = m["commit"][:7]
-    part = layout.version_dir(cfg, f"{vid}.part")
+    name = f"{m['commit'][:7]}-{m['build']}"
+    part = layout.version_dir(cfg, f"{name}.part")
     shutil.rmtree(part, ignore_errors=True)
     layout.version_dir(cfg, "").mkdir(parents=True, exist_ok=True)
     shipped = unpack.unpack(bundle, part, old, hooks.pace)
@@ -111,6 +111,8 @@ def _install(cfg, m, downloads, hooks, current):
     hooks.prove(cfg, [part / c for c in carried])
     hooks.greeter(cfg, part / "qt")
     os.sync()
+    installed = status.read_installed(cfg)
+    vid = layout.free_id(cfg, name, {v["id"] for v in (installed.get("current"), installed.get("previous")) if v})
     final = layout.version_dir(cfg, vid)
     shutil.rmtree(final, ignore_errors=True)     # an earlier try that never became current
     os.replace(part, final)

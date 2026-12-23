@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""/opt/taos/versions/<id>/{shell,apps,qt}, /opt/taos/current -> one of them, /opt/taos/<name> -> current/<name>."""
+"""/opt/taos/versions/<id>/{shell,apps,qt}, /opt/taos/current -> one of them, /opt/taos/<name> -> current/<name>.
+<id> is <commit>-<build> ("adopted" for what was there before); older installs have folders named by commit alone,
+which work the same."""
 import ctypes
 import os
 import re
@@ -21,6 +23,16 @@ def version_dir(cfg: Config, vid: str) -> Path:
 def current_id(cfg: Config) -> str | None:
     link = cfg.opt / "current"
     return os.path.basename(os.readlink(link)) if link.is_symlink() else None
+
+
+def free_id(cfg: Config, name: str, recorded: set = frozenset()) -> str:
+    """`name`, or name-2, name-3, ...: the first whose folder can be (re)made. One that is current, recorded as
+    current or previous, or has a program running from it is never removed or written again."""
+    kept, candidate, number = {current_id(cfg), *recorded}, name, 1
+    while candidate in kept or (version_dir(cfg, candidate).is_dir() and in_use(cfg, version_dir(cfg, candidate))):
+        number += 1
+        candidate = f"{name}-{number}"
+    return candidate
 
 
 def point_current(cfg: Config, vid: str) -> None:
@@ -60,10 +72,11 @@ def adopt(cfg: Config, at=lambda step: None) -> None:
         for name in real:
             _link_tree(cfg.opt / name, part / name)
         os.sync()
-        shutil.rmtree(version_dir(cfg, ADOPTED), ignore_errors=True)   # from a run that stopped here (links only)
-        os.replace(part, version_dir(cfg, ADOPTED))
+        vid = free_id(cfg, ADOPTED)
+        shutil.rmtree(version_dir(cfg, vid), ignore_errors=True)        # from a run that stopped here
+        os.replace(part, version_dir(cfg, vid))
         at("adopted-copy")
-        point_current(cfg, ADOPTED)
+        point_current(cfg, vid)
         at("adopted-current")
     keep = cfg.opt / "pre-update"
     for name in VERSIONED:

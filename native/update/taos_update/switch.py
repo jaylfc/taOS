@@ -158,7 +158,7 @@ def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
 
 def unadopt_first(cfg: Config) -> None:
     """No version has ever been installed here, so the layout itself is part of what did not happen."""
-    if layout.current_id(cfg) == layout.ADOPTED and not status.read_installed(cfg).get("current"):
+    if (layout.current_id(cfg) or "").startswith(layout.ADOPTED) and not status.read_installed(cfg).get("current"):
         layout.unadopt(cfg)
 
 
