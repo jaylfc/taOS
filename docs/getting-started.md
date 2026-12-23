@@ -419,11 +419,11 @@ taOS stores your configuration, agent data, secrets, and memories in `~/tinyagen
 
 ### Backup via Settings
 
-Go to **Settings** and scroll to the **Back up settings** section. Click **Back up settings**. The platform downloads a backup archive containing your configuration file and the list of installed apps. Store this file somewhere safe — on your laptop, a USB drive, or cloud storage.
+Go to **Settings** and scroll to the **Back up settings** section. Click **Back up settings**. The platform downloads a backup archive containing your configuration file, the installed apps list, the hardware profile, and the app catalog. Store this file somewhere safe, like your laptop, a USB drive, or cloud storage.
 
 **What's included:** Configuration file (`config.yaml`), installed apps list (`installed.json`), hardware profile (`hardware.json`), and the app catalog.
 
-**What's not included:** Memories, chats, files, saved secrets, downloaded model files, and LXC container filesystems (agents will need to be re-deployed from your saved config after a restore).
+**What's not included:** Memories, chats, files, the saved Secrets store, downloaded model files, and agent containers (agents will need to be re-deployed from your saved config after a restore). The saved Secrets store is not in the archive, but `config.yaml` goes in raw and can contain provider API keys and other private keys, so keep the download somewhere safe.
 
 ### Restore
 
@@ -431,20 +431,20 @@ On a fresh taOS install, go to **Settings > Back up settings > Restore**, upload
 
 ### Manual Backup (full backup)
 
-If you want a complete backup of everything — including memories, chats, files, secrets, and container data — you must stop taOS first and copy the entire data directory:
+If you want a complete backup of everything, including memories, chats, files, and the secrets store, you must stop taOS first and copy the entire data directory. Note that this copy does not include agent containers: Incus keeps container filesystems in its own storage pool (by default under `/var/lib/incus/storage-pools/`), outside the taOS data directory. Use `cp -a` so owners and modes survive the copy:
 
 ```bash
-# Stop taOS first
+# Stop taOS first (the unit is tinyagentos.service)
 sudo systemctl stop tinyagentos
 
-# Copy the entire data directory
-cp -r ~/tinyagentos/data /your/backup/location/tinyagentos-data-$(date +%Y%m%d)
+# Copy the entire data directory, preserving owners and modes
+cp -a ~/tinyagentos/data /your/backup/location/tinyagentos-data-$(date +%Y%m%d)
 
 # Restart taOS
 sudo systemctl start tinyagentos
 ```
 
-This manual copy is the only way to get a full backup today. The scheduled automatic backup (Settings > Back up settings > Schedule) writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive.
+This manual copy is the only way to get a full backup today. The scheduled automatic backup writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive. There is no schedule control on the Settings page; set it with `taosctl settings set-backup-schedule daily` (or `weekly`, or `off`), read it with `taosctl settings backup-schedule`, or use the `GET`/`PUT /api/settings/backup-schedule` route.
 
 ### Data directory precedence
 

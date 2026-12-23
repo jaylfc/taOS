@@ -11,7 +11,7 @@
 - **Store**: one-click install of community apps. Each app gets its own container and a safe port.
 - **Models**: see and pull local models; pin cloud models.
 - **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
-- **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
+- **Cluster**: pair other machines into the compute mesh with a six-digit code.
 - **Memory**: browse and manage what agents remember.
 - **Settings**: theme, providers, backends, updates, backups, container runtime.
 - **Activity**: live feed of everything agents do (tool calls, model calls, errors).

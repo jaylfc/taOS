@@ -22,7 +22,7 @@
 
 **"What models can I run?"** — Open Models: the catalog marks what fits your hardware. Small boards run 1-3B quantized well; 8GB handles 7B quantized; GPUs and Apple Silicon handle larger. Cloud models work on anything with a provider key.
 
-**"How do I back up taOS?"** — For a full backup, stop taOS and copy the whole data directory to another drive. Settings > Back up settings downloads only the configuration file and installed apps list — it does not include memories, chats, files, or secrets. The scheduled backup writes to data/data-backups on the same drive, so it does not protect against a failed drive.
+**"How do I back up taOS?"** Back up settings; not the Secrets store, but config.yaml can hold private keys.
 
 **"Where do I report a bug?"** — github.com/jaylfc/taOS/issues with error text and hardware. Mention if it broke after an update.
 

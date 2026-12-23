@@ -434,7 +434,7 @@ Search across agents, apps, messages, and shared folders from a single endpoint.
 - **Health Debug Page.** Checks all services, backends, agents, disk, RAM with live status
 - **Notifications.** Health alerts, backend up/down, worker join/leave, webhook forwarding (Slack/Discord/Telegram). Toast notifications appear top-right. The welcome notification is gated on a `localStorage` flag so it fires once per install, not on every page load.
 - **Agent Logs.** Real-time log viewer with auto-refresh
-- **Backup & Restore.** Downloadable settings backup (config + installed apps list), one-click restore, scheduled auto-backup (daily/weekly, same drive only)
+- **Backup & Restore.** Downloadable settings backup (config.yaml, installed apps list, hardware profile, app catalog), one-click restore, scheduled auto-backup (daily/weekly, same drive only; set with `taosctl settings set-backup-schedule`)
 - **System Updates.** Pull latest from GitHub via Settings page. taOS periodically checks for updates and sends an install ping carrying the version, platform, and a stable random per-install id (a UUID stored in the data dir, no personal data) so the project keeps an exact install count; disable with `TAOS_NO_UPDATE_PING=1` or in Settings.
 - **Provider Management.** Add/test/remove inference providers with live connectivity checks. The Providers desktop app manages cloud LLM credentials; the model browser reflects configured providers automatically.
 
