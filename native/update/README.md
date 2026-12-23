@@ -47,6 +47,10 @@ is no second route. Over ssh there is no seat: the shell pieces to restart are f
 files under `/run/user/*/taos-shell` (the only user running them, else the owner of the seat0 session).
 A "Set up updates" button for other machines is designed and not built.
 
+`taos-polkit-agent` starts the password window without the taOS Qt variables and, on Wayland, names the Wayland
+platform (ukui-polkit otherwise asks for X11). A first install refuses when it cannot read the new component list
+or cannot find the running desktop. `first-install.sh` refreshes the package lists before it installs.
+
 ## Way back and limits
 
 "Go back" goes one version. A new session package applies at the next sign-in; if nobody's desktop starts in the

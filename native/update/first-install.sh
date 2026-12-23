@@ -32,6 +32,7 @@ undo() {
         apt-get remove -y taos-update </dev/null >/dev/null 2>&1
     fi
 }
+apt-get update </dev/null >/dev/null 2>&1 || say "the package lists could not be refreshed; trying with the ones there are"
 apt-get install -y --no-remove -o Dpkg::Options::=--force-confold "$deb" </dev/null || fail "the taos-update package did not install"
 offer=$("$program" check) || { undo; fail "the check did not run; the desktop is unchanged"; }
 set -- $(printf '%s' "$offer" | python3 -I -c 'import json,sys
@@ -50,4 +51,4 @@ if "$program" install "$commit"; then
     exit 0
 fi
 undo
-fail "the update did not go through (reason above); the desktop is as it was"
+fail "the update did not go through (reason above); the desktop runs what it ran before"

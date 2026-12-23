@@ -3,6 +3,10 @@
 # taos-polkit-agent: start the installed polkit password agent for this session (taos-shell-session runs it).
 # Exits 0 when one of this user's agents already runs or none is installed, so it is not restarted for nothing.
 set -u
+# a system program: never with the taOS Qt, which it was not built for (same list as taos-kwin-session)
+unset LD_LIBRARY_PATH QT_PLUGIN_PATH QML_IMPORT_PATH QT_WAYLAND_SHELL_INTEGRATION
+# ukui-polkit picks X11 by itself and dies without one; say Wayland where nothing else does
+[ -z "${WAYLAND_DISPLAY:-}" ] || export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
 pgrep -u "$(id -u)" -f 'polkit-[a-z-]*authentication-agent-1' >/dev/null 2>&1 && exit 0
 for agent in \
     /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 \

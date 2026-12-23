@@ -141,7 +141,9 @@ class Install:
         """The component list the package brings, read from the package before anything is installed."""
         tar = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(self.deb)], capture_output=True, check=True).stdout
         out = subprocess.run(["tar", "-xO", "./opt/taos/kwin/shell.env"], input=tar, capture_output=True)
-        return out.stdout.decode() if out.returncode == 0 else ""
+        if out.returncode != 0 or not components.listed(out.stdout.decode(errors="replace")):
+            raise UpdateError("The new version's list of desktop parts cannot be read, so nothing was changed.")
+        return out.stdout.decode()
 
     def save(self, undo: Path) -> None:
         save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
@@ -168,12 +170,12 @@ AUTOMATIC = {"taos-session", "taos-plugins", "taos-setup", "taos-polkit-agent"}
 def lost_components(cfg: Config, step_, uid: int | None) -> list:
     """Pieces supervised on this desktop now that the new version's list would not start."""
     if uid is None:
-        return []
+        raise UpdateError("The running desktop cannot be found, so nothing was changed. Sign in and try again.")
     state = cfg.root / f"run/user/{uid}/taos-shell"
     now = {p.name.removeprefix("supervisor-").removesuffix(".pid") for p in state.glob("supervisor-*.pid")}
     env = cfg.opt / "kwin/shell.env"
     old = env.read_text() if env.is_file() else None
-    new = (step_.new_shell_env() if isinstance(step_, Install) else "") or old
+    new = step_.new_shell_env() if isinstance(step_, Install) else old
     if new is None:
         return []
     off_file = cfg.root / "etc/taos/components-off"

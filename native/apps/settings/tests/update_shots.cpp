@@ -3,6 +3,8 @@
 // renderer (run under xvfb-run with Mesa's llvmpipe): update_shots <outdir>
 #include <QDateTime>
 #include <QDir>
+#include <QQuickItem>
+#include <functional>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -72,6 +74,39 @@ int main(int argc, char *argv[])
             show(QStringLiteral("uptodate"), have, {{"state", "up-to-date"}, {"message", ""}}, phone);
             show(QStringLiteral("offline"), have, {{"state", "offline"}, {"message", "There is no connection to the download server."}}, phone);
         }
+        // the two large screens, the question before going back, and the state while it is still looking
+        for (const QSize &size : {QSize(1920, 1080), QSize(3840, 1200)}) {
+            FakeUpdate::status(rig, have);
+            FakeUpdate::check(rig, FakeUpdate::offer());
+            w->resize(size);
+            up->refresh();
+            QTest::qWait(500);
+            shot(QStringLiteral("available-%1x%2-").arg(size.width()).arg(size.height()) + mode);
+        }
+        w->resize(900, 640);
+        show(QStringLiteral("confirm"), have, FakeUpdate::offer(), false);
+        std::function<QQuickItem *(QQuickItem *, const QString &)> find = [&](QQuickItem *i, const QString &n) -> QQuickItem * {
+            if (i->objectName() == n && i->isVisible()) return i;
+            for (QQuickItem *c : i->childItems()) if (QQuickItem *f = find(c, n)) return f;
+            return nullptr;
+        };
+        if (QQuickItem *b = find(w->contentItem(), QStringLiteral("goBackButton"))) {
+            QMetaObject::invokeMethod(b, "clicked");
+            shot(QStringLiteral("confirm-") + mode);
+        } else { qWarning("no go back button"); ++failures; }
+        FakeUpdate::write(rig.path("taos-desktop-update"), "#!/bin/sh\nexec sleep 3\n", true);
+        rig.ctx->nav()->navigate(QStringLiteral("appearance"));
+        rig.ctx->nav()->navigate(QStringLiteral("updates"));
+        up->refresh();
+        QTest::qWait(100);
+        shot(QStringLiteral("checking-") + mode);
+        QTest::qWait(3500);   // let the check that was started end
+        QFile::remove(rig.path("taos-desktop-update"));
+        rig.ctx->nav()->navigate(QStringLiteral("appearance"));
+        rig.ctx->nav()->navigate(QStringLiteral("updates"));
+        up->refresh();
+        shot(QStringLiteral("missing-") + mode);
+        FakeUpdate::install(rig);
         show(QStringLiteral("unverified"), FakeUpdate::installed(nullptr, false),
              {{"state", "unverified"}, {"message", "The newest version has no taOS signature, so it will not be installed."}}, false);
         // working, then both results

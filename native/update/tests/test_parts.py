@@ -203,3 +203,16 @@ def test_after_a_restore_the_same_package_version_is_installed_again(cfg, monkey
     session.save_tree(cfg, cfg.state_dir / "undo/9")
     session.restore_tree(cfg, cfg.state_dir / "undo/9")
     assert isinstance(session.step(cfg, manifest, cfg.root, None), session.Install)
+
+
+def test_the_lost_component_check_refuses_when_it_cannot_tell(cfg, tmp_path):
+    with pytest.raises(UpdateError, match="cannot be found"):
+        session.lost_components(cfg, None, None)
+    empty = tmp_path / "empty"
+    (empty / "DEBIAN").mkdir(parents=True)
+    (empty / "DEBIAN/control").write_text("Package: x\nVersion: 1\nArchitecture: all\nMaintainer: x\nDescription: x\n")
+    subprocess.run(["dpkg-deb", "-b", str(empty), str(tmp_path / "x.deb")], check=True, capture_output=True)
+    step = session.Install.__new__(session.Install)
+    step.deb = tmp_path / "x.deb"
+    with pytest.raises(UpdateError, match="cannot be read"):
+        step.new_shell_env()
