@@ -109,8 +109,7 @@ def _guard(cfg: Config) -> Path:
 
 
 def _confirmed(cfg: Config, state: dict) -> bool:
-    """A sign-in of the desktop's own user said so: a plain file named by that uid AND owned by it. The folder is
-    open to everyone, so anything else in it counts for nothing."""
+    """A sign-in of the desktop's own user said so: a plain file named by that uid AND owned by it."""
     folder = cfg.state_dir / "confirm"
     users = [state["uid"]] if state.get("uid") is not None else [p.name for p in folder.glob("*") if p.name.isdigit()]
     for user in users:
@@ -135,7 +134,12 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None) -> None:
     confirm = cfg.state_dir / "confirm"
     shutil.rmtree(confirm, ignore_errors=True)
     confirm.mkdir(parents=True)
-    confirm.chmod(0o1777)      # the desktop user's sign-in writes here; only the owner of a file is looked at
+    if uid is None:            # nobody to give it to (the running desktop is always known to the program)
+        confirm.chmod(0o1777)
+    else:                      # theirs alone: nobody else can get in first with a file of their name
+        confirm.chmod(0o755)
+        if os.geteuid() == 0:
+            os.chown(confirm, uid, -1)
     txns = (state.get("txns") or [state["txn"]]) if state else []
     files.write_json(_guard(cfg), {"txn": state["txn"] if state else txn, "txns": [*txns, txn], "boots": 0,
                                    "uid": uid})
