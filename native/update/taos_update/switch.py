@@ -64,9 +64,9 @@ def _put(cfg: Config, rel: str, source: Path | None) -> None:
 
 
 def switch(cfg: Config, target: str, desired: dict, installed_after: dict, result: str, hooks,
-           session_step=None, undoing: str | None = None) -> None:
+           session_step=None, undoing: str | None = None, unchecked: str | None = None) -> None:
     """Raises UpdateError after going back when the new pieces do not start. `undoing` names the change whose saved
-    session files this one puts back."""
+    session files this one puts back; `unchecked` the change a Go back with nobody signed in goes back over."""
     txn = f"{time.time_ns()}"
     undo = cfg.state_dir / "undo" / txn
     saved = {}
@@ -86,23 +86,34 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
         installed_after["previous"] = {**installed_after["previous"], "undo": txn}
     journal = {"stage": "switching", "txn": txn, "from": layout.current_id(cfg), "to": target, "outside": saved,
                "from_version": status.short(before.get("current")), "result": result, "who": hooks.who,
-               "installed": installed_after, "session": bool(session_step), "disarm": undoing}
+               "installed": installed_after, "session": bool(session_step), "disarm": undoing,
+               "unchecked": unchecked}      # a Go back nobody is signed in to try: a cut finishes it
     files.write_json(journal_path(cfg), journal)
     at("journal")
+
+    def health(c):
+        status.progress(cfg, "working", "restart", 90)
+        return hooks.health(c)
+
+    _carry_out(cfg, journal, desired, session_step, hooks, health)
+
+
+def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, health) -> None:
+    """From the written journal to the commit; goes back when a step or the check fails."""
+    txn = journal["txn"]
     ok, why = False, "the update stopped"
     try:
         if session_step:
-            session_step.apply(undo)
+            session_step.apply(cfg.state_dir / "undo" / txn)
             at("session")
         for number, (rel, source) in enumerate(desired.items()):
             _put(cfg, rel, source)
             if number == 0:
                 at("first-file")
         at("files")
-        layout.point_current(cfg, target)
+        layout.point_current(cfg, journal["to"])
         at("current")
-        status.progress(cfg, "working", "restart", 90)
-        ok, why = hooks.health(cfg)
+        ok, why = health(cfg)
         at("health")
         if ok and session_step:          # an update, and a Go back just the same
             if session.can_confirm(cfg):
@@ -127,6 +138,14 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
     files.write_json(journal_path(cfg), journal)
     at("commit")
     finish(cfg, journal)
+
+
+def earlier(cfg: Config, txn: str) -> tuple:
+    """(files outside the version folders, session step) that put back what the change `txn` replaced."""
+    saved = cfg.state_dir / "undo" / txn
+    record = files.read_json(saved / "outside.json", {})
+    desired = {rel: (saved / "files" / rel if existed else None) for rel, existed in record.items()}
+    return desired, session.Restore(cfg, saved) if (saved / "session.json").is_file() else None
 
 
 def _record(cfg: Config, journal: dict, result: str) -> None:
@@ -192,12 +211,16 @@ def unadopt_first(cfg: Config) -> None:
 
 
 def recover(cfg: Config, hooks) -> None:
-    """Finish or undo whatever a power cut or a kill left behind. Restarts nothing."""
+    """Finish or undo whatever a power cut or a kill left behind. Restarts nothing while it works."""
     journal = files.read_json(journal_path(cfg))
     if journal is None:
         unadopt_first(cfg)              # cut off between adopting the folders and starting the switch
         return
     if journal["stage"] == "commit":
         finish(cfg, journal)
+    elif journal.get("unchecked"):
+        # nobody signed in was asked for a Go back, so a cut is no reason to return to the version being left
+        desired, session_step = earlier(cfg, journal["unchecked"])
+        _carry_out(cfg, journal, desired, session_step, hooks, lambda c: (True, ""))
     else:
         rollback(cfg, journal, "recovered after an interruption", hooks)

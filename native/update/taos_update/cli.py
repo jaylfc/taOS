@@ -53,7 +53,7 @@ def hooks(cfg: Config) -> apply.Hooks:
 
     pacer = temperature.Pacer(cfg)
     return apply.Hooks(health=health, prove=prove.prove, session=session_step, pace=pacer, who=who, lost=lost,
-                       desktop=lambda c: target[0],
+                       desktop=lambda c: target[0], idle=restart.nobody,
                        repair=lambda: repair.configure(cfg))
 
 
@@ -79,7 +79,7 @@ def main(argv: list | None = None, cfg: Config | None = None) -> int:
         if verb == "install":
             apply.install(cfg, args[1], hooks(cfg))
         elif verb == "back":
-            apply.back(cfg, hooks(cfg))
+            print(apply.back(cfg, hooks(cfg)))
         else:
             try:
                 apply.recover(cfg, hooks(cfg))

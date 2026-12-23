@@ -4,7 +4,7 @@ import contextlib
 import fcntl
 import os
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import check, components, fetch, files, layout, prove, session, status, switch, unpack
 from .config import Config, UpdateError
@@ -26,6 +26,7 @@ class Hooks:
     lost: object = lambda cfg, step: []   # running pieces the new version would not start (first install)
     desktop: object = lambda cfg: None    # the uid whose desktop was restarted: only its sign-in confirms
     greeter: object = prove.greeter       # (cfg, new qt folder) raises UpdateError: the login screen must run on it
+    idle: object = lambda cfg, version: False      # no running piece that going back to `version` could try
 
 
 @contextlib.contextmanager
@@ -133,7 +134,7 @@ def _install(cfg, m, downloads, hooks, current):
     layout.prune(cfg, {vid, old_id})
 
 
-def back(cfg: Config, hooks: Hooks) -> None:
+def back(cfg: Config, hooks: Hooks) -> str:
     with _reported(cfg):
         switch.recover(cfg, hooks)
         installed = status.read_installed(cfg)
@@ -141,11 +142,17 @@ def back(cfg: Config, hooks: Hooks) -> None:
         if not previous or not layout.version_dir(cfg, previous["id"]).is_dir():
             raise UpdateError("There is no earlier version to go back to.")
         status.progress(cfg, "working", "switch", 50)
-        undo = cfg.state_dir / "undo" / previous["undo"] / "files"
-        record = files.read_json(cfg.state_dir / "undo" / previous["undo"] / "outside.json", {})
-        desired = {rel: (undo / rel if existed else None) for rel, existed in record.items()}
-        saved = cfg.state_dir / "undo" / previous["undo"]
-        session_step = session.Restore(cfg, saved) if (saved / "session.json").is_file() else None
+        desired, session_step = switch.earlier(cfg, previous["undo"])
+        # Go back is what gets a desktop that does not come up: with nobody signed in there is nothing to restart
+        # and nothing to check, and refusing would leave the person on the version they are trying to leave
+        signed_out = hooks.idle(cfg, layout.version_dir(cfg, previous["id"]))
+        if signed_out:
+            hooks = replace(hooks, health=lambda c: (True, ""))
         switch.switch(cfg, previous["id"], desired, {"current": previous, "previous": None}, "went back", hooks,
-                      session_step, undoing=previous["undo"] if session_step else None)
-        status.progress(cfg, "done", percent=100, message="Back on the version you had before.")
+                      session_step, undoing=previous["undo"] if session_step else None,
+                      unchecked=previous["undo"] if signed_out else None)
+        message = "Back on the version you had before."
+        if signed_out:
+            message += " Nobody was signed in, so it starts at the next sign-in."
+        status.progress(cfg, "done", percent=100, message=message)
+        return message
