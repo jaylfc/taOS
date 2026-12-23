@@ -172,7 +172,11 @@ class Book:
                     if time.monotonic() >= until:
                         raise NotAccepted("the book of orders is held by something else") from None
                     time.sleep(0.02)
-            newest, seen = self._read()
+            newest, seen, ended = self._read()
+            if order["kind"] == "start" and order["issued"] <= ended:
+                raise NotAccepted("ordered before everything was ended")
+            if order["kind"] == "end-all":
+                ended = max(ended, order["issued"])
             if any(s[0] == order["id"] for s in seen):
                 raise NotAccepted("the same order twice")
             if order["issued"] < newest - MAX_AGE_S:
@@ -185,36 +189,36 @@ class Book:
             full = not ending and ((risky and sum(s[2] for s in seen) >= self._limits.risky)
                                    or (trust and sum(s[3] for s in seen) >= self._limits.trusts))
             seen.append([order["id"], clock, int(risky and not full), int(trust and not full)])
-            self._write(newest, seen)
+            self._write(newest, seen, ended)
         finally:
             os.close(lock)
         if full:
             raise NotAccepted("the limit for this hour is reached")
 
-    def _read(self) -> tuple[int, list[list]]:
+    def _read(self) -> tuple[int, list[list], int]:
         try:
             data = read_private(self._path)
         except FileNotFoundError:
-            return 0, []
+            return 0, [], 0
         except (OSError, ValueError) as exc:
             raise NotAccepted("the book of orders cannot be read") from exc
         try:
-            newest, seen = data["newest"], data["orders"]
-            good = isinstance(newest, int) and isinstance(seen, list) and all(
+            newest, seen, ended = data["newest"], data["orders"], data["ended"]
+            good = isinstance(newest, int) and isinstance(ended, int) and isinstance(seen, list) and all(
                 len(s) == 4 and isinstance(s[0], str) and all(isinstance(v, (int, float)) for v in s[1:]) for s in seen)
         except (KeyError, TypeError):
             good = False
         if not good:
             raise NotAccepted("the book of orders looks different")
-        return newest, seen
+        return newest, seen, ended
 
-    def _write(self, newest: int, seen: list[list]) -> None:
+    def _write(self, newest: int, seen: list[list], ended: int) -> None:
         name = f"{self._path}.{secrets.token_hex(6)}"
         try:
             fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
             try:
                 with os.fdopen(fd, "w") as f:
-                    json.dump({"newest": newest, "orders": seen}, f)
+                    json.dump({"newest": newest, "orders": seen, "ended": ended}, f)
                     f.flush()
                     os.fsync(f.fileno())
                 os.rename(name, self._path)

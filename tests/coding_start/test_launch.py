@@ -252,3 +252,9 @@ def test_the_fixed_file_belongs_to_root(place, tmp_path):
     place.symlink_to(tmp_path / "x")
     with pytest.raises(NotStarted, match="fixed"):
         Place.read(place, owner=os.getuid())
+
+
+def test_a_file_in_the_way_of_the_notes_is_said(place, home, tmp_path):
+    (tmp_path / "runs").write_text("")
+    out, done = start(place, home, tmp_path)
+    assert out.returncode != 0 and done == {"error": "it could not be noted"}

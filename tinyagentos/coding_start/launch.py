@@ -218,8 +218,8 @@ def _note(runs: Path, order_id: str, order: dict) -> None:
     pid = os.getpid()
     note = {"id": order_id, "pid": pid, "start": started_at(pid), "boot": BOOT, "scope": own_scope(order_id), "at": int(time.time()),
             **{k: order.get(k) for k in ("tool", "mode", "device", "device_name")}}
-    runs.mkdir(mode=0o700, exist_ok=True)
     try:
+        runs.mkdir(mode=0o700, exist_ok=True)
         write_once(runs / order_id, note)
     except OSError as exc:
         raise NotStarted("it could not be noted") from exc
