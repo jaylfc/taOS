@@ -135,6 +135,7 @@ private:
     bool m_open = false, m_actionsOpen = false, m_searching = false, m_launching = false, m_userMoved = false, m_visible = false, m_home = false;
     int m_cur = -1, m_actionIdx = 0, m_gen = 0;
     QString m_confirmId;      // result id waiting for a second Enter
+    QString m_keptApp;        // the menu cursor's app while the lists are read again
     QString m_notice;
     QObject *m_a11y = nullptr;
     std::shared_ptr<taos::search::LauncherConfig> m_cfg;

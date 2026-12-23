@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <QAbstractItemModel>
 #include <QCursor>
 #include <QObject>
 #include <QPointF>
@@ -10,7 +11,8 @@ namespace taos::launcher {
 
 // May the pointer steer the launcher? Not while it stands still: rows that arrive under a resting pointer
 // (a list change, a sheet or a panel opening) are hovered by Qt, and must not take the selection from the
-// keyboard. `active` is false when the launcher opens and after every key press or text change, and turns true
+// keyboard. `active` is false when the launcher opens, after every key press or text change and whenever a
+// followed list changes (results arriving, reordered or removed), and turns true
 // only once the pointer has moved by `kThreshold` from where it was then. It watches the window's own events,
 // which the hover Qt delivers to items again never passes through. Positions are on the screen, so a window
 // that moves under the pointer moves nothing.
@@ -31,7 +33,11 @@ public:
     Q_INVOKABLE void watch(QObject *window);
     void reset();   // the launcher opens: where the pointer was last is forgotten
     void release(); // the launcher closes: the pointer is normal again
-    void hold();    // a key press or a text change: measure from where the pointer is now
+    void hold();    // a key press, a text or list change: measure from where the pointer is now
+    // hold() whenever a reset of `list` leaves other rows, or another order, told apart by `roles`. The same
+    // rows delivered again, and scrolling, change nothing. Follow before any view does, so that the gate is
+    // closed by the time the view hovers its new rows.
+    void follow(QAbstractItemModel *list, const QList<int> &roles);
 
     bool eventFilter(QObject *watched, QEvent *event) override;
 

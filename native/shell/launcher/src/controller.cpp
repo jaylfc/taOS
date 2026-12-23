@@ -17,6 +17,7 @@ namespace taos::launcher {
 Controller::Controller(SearchEngine *engine, std::shared_ptr<Frecency> frec, QObject *parent)
     : QObject(parent), m_engine(engine), m_frec(std::move(frec)) {
     connect(engine, &SearchEngine::updated, this, &Controller::onUpdated);
+    m_pointer.follow(&m_model, { RowModel::IdRole, RowModel::SectionRole });
     m_launchTimer.setSingleShot(true);
     connect(&m_launchTimer, &QTimer::timeout, this, &Controller::finishLaunch);
     m_noticeTimer.setSingleShot(true);
@@ -28,6 +29,23 @@ void Controller::setMenu(std::shared_ptr<AppMenu> apps, std::shared_ptr<ActionMe
     m_menuCtl = std::make_unique<MenuController>(std::move(apps), std::move(actions));
     m_menuCtl->setPerform([this](const Result &r, int i) { return perform(r, i); });
     m_menuCtl->setNotify([this](const QString &s) { setNotice(s); });
+    MenuController *m = m_menuCtl.get();
+    for (AppListModel *l : { &m->pinnedList(), &m->recentList(), &m->allList() })
+        m_pointer.follow(l, { AppListModel::IdRole, AppListModel::SectionRole });
+    for (QObject *l : { m->actionModel(), m->powerModel() })
+        m_pointer.follow(static_cast<ActionListModel *>(l), { ActionListModel::IdRole });
+    // the cursor is a place in a list: when the lists are read again it stays on the same app, not the same place
+    connect(&m->pinnedList(), &QAbstractItemModel::modelAboutToBeReset, this, [this, m] { m_keptApp = m->currentApp().id; });
+    connect(m, &MenuController::modelsChanged, this, [this, m] {
+        const QString zone = m->zone();
+        const AppListModel *l = zone == QLatin1String("pinned") ? &m->pinnedList() : zone == QLatin1String("recent") ? &m->recentList()
+                              : zone == QLatin1String("all") ? &m->allList() : nullptr;
+        for (int i = 0; l && !m_keptApp.isEmpty() && i < l->count(); ++i) {
+            if (l->at(i)->id != m_keptApp) continue;
+            if (m->nav().select(zone, i)) emit m->cursorChanged();
+            return;
+        }
+    });
 }
 
 void Controller::menuMove(int dx, int dy) { if (m_menuCtl) m_menuCtl->move(dx, dy); }
@@ -198,7 +216,11 @@ void Controller::move(int delta) {
     select(i, true);
 }
 
-void Controller::hoverIndex(int i) { if (!m_actionsOpen) select(i, true); }
+void Controller::hoverIndex(int i) {
+    if (m_actionsOpen || i < 0 || i >= m_model.count()) return;
+    select(i, true);
+    m_userMoved = true;   // also on the row that was selected already: late results must not take it away
+}
 
 void Controller::openActions() {
     const Row *r = m_model.at(m_cur);

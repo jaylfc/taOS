@@ -4,6 +4,7 @@
 #include <QEnterEvent>
 #include <QLineF>
 #include <QMouseEvent>
+#include <QVariant>
 
 namespace taos::launcher {
 
@@ -36,6 +37,21 @@ void PointerGate::hold() {
     m_marked = m_known;
     m_mark = m_last;
     setActive(false);
+}
+
+void PointerGate::follow(QAbstractItemModel *list, const QList<int> &roles) {
+    const auto read = [list, roles] {
+        QVariantList rows;
+        for (int i = 0; i < list->rowCount(); ++i)
+            for (int role : roles) rows << list->index(i, 0).data(role);
+        return rows;
+    };
+    connect(list, &QAbstractItemModel::modelReset, this, [this, read, last = read()]() mutable {
+        const QVariantList now = read();
+        if (now == last) return;
+        last = now;
+        hold();
+    });
 }
 
 bool PointerGate::eventFilter(QObject *, QEvent *event) {

@@ -6,6 +6,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QSemaphore>
 #include <QtQml>
 #include <QtTest>
 #include <memory>
@@ -32,7 +33,7 @@ public:
     QString name() const override { return "list"; }
     QList<Result> query(const QString &text, const CancelToken &) override {
         QList<Result> out;
-        if (!text.startsWith("q")) return out;
+        if (!text.startsWith("q") && !text.startsWith("w") && !text.startsWith("e")) return out;
         for (int i = 0; i < 6; ++i) {
             Result r;
             r.id = QStringLiteral("cmd:%1-%2").arg(text).arg(i);
@@ -50,6 +51,34 @@ public:
             out << r;
         }
         return out;
+    }
+};
+
+// Answers only when the test says so: after "w" with one result that outranks everything (all rows move
+// down), after "e" with nothing (the same list is delivered again).
+class LateProvider : public Provider {
+public:
+    mutable QSemaphore go;
+    QString id() const override { return "late"; }
+    QString name() const override { return "late"; }
+    int timeBudgetMs() const override { return 20000; }
+    QList<Result> query(const QString &text, const CancelToken &token) override {
+        if (!text.startsWith("w") && !text.startsWith("e")) return {};
+        while (!go.tryAcquire(1, 10))
+            if (token.cancelled()) return {};
+        if (text.startsWith("e")) return {};
+        Result r;
+        r.id = "cmd:late";
+        r.kind = "command";
+        r.title = "late";
+        r.score = 2.0;
+        Action a;
+        a.id = "a0";
+        a.label = "Copy";
+        a.verb = "copy";
+        a.data = "late";
+        r.actions << a;
+        return { r };
     }
 };
 
@@ -71,6 +100,9 @@ class TestPointer : public QObject {
     std::unique_ptr<Style> m_style;
     SearchEngine m_engine;
     std::shared_ptr<Frecency> m_frec;
+    std::shared_ptr<LateProvider> m_late = std::make_shared<LateProvider>();
+    std::shared_ptr<AppMenu> m_menu;
+    std::shared_ptr<AppsProvider> m_apps;
     std::unique_ptr<Controller> m_c;
     std::unique_ptr<QQmlEngine> m_qml;
     std::unique_ptr<QQuickView> m_view;
@@ -147,12 +179,14 @@ private slots:
         pins.write(R"({"pinned":["alpha.desktop","bravo.desktop","charlie.desktop","delta.desktop"]})");
         pins.close();
         m_frec = std::make_shared<Frecency>(m_tmp.path() + "/f.json");
-        auto apps = std::make_shared<AppsProvider>(m_frec, QStringList{ m_tmp.path() + "/apps" }, "C", QStringList{});
+        m_apps = std::make_shared<AppsProvider>(m_frec, QStringList{ m_tmp.path() + "/apps" }, "C", QStringList{});
         m_engine.addProvider(std::make_shared<ListProvider>());
+        m_engine.addProvider(m_late);
         m_c = std::make_unique<Controller>(&m_engine, m_frec);
         m_c->setLaunchDelay(60000);   // an activated row stays on screen
-        apps->prepare();
-        m_c->setMenu(std::make_shared<AppMenu>(apps, m_frec, AppMenu::Paths{ m_tmp.path() + "/start.json", m_tmp.path() + "/dock.json" }, false),
+        m_apps->prepare();
+        m_menu = std::make_shared<AppMenu>(m_apps, m_frec, AppMenu::Paths{ m_tmp.path() + "/start.json", m_tmp.path() + "/dock.json" }, false);
+        m_c->setMenu(m_menu,
                      std::make_shared<ActionMenu>([](const QString &) { return true; }));
         QQmlEngine::setObjectOwnership(m_c.get(), QQmlEngine::CppOwnership);
         qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "Style", m_style.get());
@@ -296,6 +330,110 @@ private slots:
         QTest::touchEvent(m_view.get(), screen.get()).press(0, p, m_view.get());
         QTest::touchEvent(m_view.get(), screen.get()).release(0, p, m_view.get());
         QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("qz-3/0"));
+    }
+
+    // ---- the list changes under a pointer that was moved earlier and now rests
+    void lateResultsDoNotTakeTheSelection_data() {
+        QTest::addColumn<int>("row");
+        QTest::newRow("third row") << 2;
+        QTest::newRow("first row, selected already") << 0;
+    }
+    void lateResultsDoNotTakeTheSelection() {
+        QFETCH(int, row);
+        QTest::keyClick(m_view.get(), 'w');
+        QTRY_COMPARE(m_c->count(), 5);
+        QTest::qWait(80);
+        const QPoint p = rowPoint(row);
+        movePointer(p - QPoint(40, 0));
+        movePointer(p);
+        QCOMPARE(m_c->currentIndex(), row);
+        QVERIFY(!hidden());
+        m_late->go.release();
+        settle();
+        QCOMPARE(m_c->currentTitle(), QString("w-%1").arg(row));
+        QCOMPARE(m_c->currentIndex(), row + 1);
+        QVERIFY(hidden());
+        movePointer(p + QPoint(2, 0));
+        QCOMPARE(m_c->currentIndex(), row + 1);
+        QVERIFY(hidden());
+        movePointer(p + QPoint(10, 0));
+        QCOMPARE(m_c->currentIndex(), row);   // a real move: the row under the pointer again
+        QVERIFY(!hidden());
+    }
+    void anUntouchedSelectionStillFollowsTheTopHit() {
+        QTest::keyClick(m_view.get(), 'w');
+        QTRY_COMPARE(m_c->count(), 5);
+        m_late->go.release();
+        settle();
+        QCOMPARE(m_c->currentTitle(), QString("late"));
+        QCOMPARE(m_c->currentIndex(), 0);
+    }
+    void theSameListAgainLeavesHoverImmediate() {
+        QTest::keyClick(m_view.get(), 'e');
+        QTRY_COMPARE(m_c->count(), 5);
+        QTest::qWait(80);
+        const QPoint p = rowPoint(2);
+        movePointer(p - QPoint(40, 0));
+        movePointer(p);
+        QSignalSpy delivered(m_c.get(), &Controller::rowsChanged);
+        m_late->go.release();
+        settle();
+        QVERIFY(delivered.size() >= 1);
+        QVERIFY(!hidden());
+        movePointer(rowPoint(3));
+        QCOMPARE(m_c->currentIndex(), 3);
+    }
+    void theWheelIsNotAListChange() {
+        m_view->resize(1280, 300);
+        type("q");
+        QQuickItem *list = item([](QQuickItem *i) { return has(i, "contentY") && has(i, "currentIndex"); });
+        QVERIFY(list);
+        QVERIFY(list->property("contentHeight").toReal() > list->height() + 40);
+        const QPoint p = rowPoint(1);
+        const auto wheel = [&](int delta) {
+            QWheelEvent e(p, m_view->mapToGlobal(p), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(m_view.get(), &e);
+            QTest::qWait(400);
+        };
+        const qreal top = list->property("contentY").toReal();
+        wheel(-120);
+        QVERIFY(list->property("contentY").toReal() > top);
+        QVERIFY(hidden());
+        QCOMPARE(m_c->currentIndex(), 0);
+        wheel(120);
+        movePointer(p - QPoint(40, 0));
+        movePointer(p);
+        QVERIFY(!hidden());
+        wheel(-120);
+        QVERIFY(!hidden());
+    }
+    void anAppArrivingInTheMenuKeepsTheSelectedAppAndClosesTheGuard() {
+        load("anchored");
+        reopen();
+        const auto row = [this] { return item([](QQuickItem *i) { return has(i, "appId") && !has(i, "firstInSection") && !has(i, "showGroup") && i->property("appId").toString() == "bravo.desktop"; }); };
+        QVERIFY(row());
+        const QPoint p = centre(row());
+        movePointer(p - QPoint(40, 0));
+        movePointer(p);
+        QCOMPARE(mc()->zone(), QString("all"));
+        QCOMPARE(mc()->currentName(), QString("bravo"));
+        QFile f(m_tmp.path() + "/apps/aardvark.desktop");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[Desktop Entry]\nType=Application\nName=aardvark\nExec=true\nCategories=Network;\n");
+        f.close();
+        const int before = mc()->allCount();
+        m_apps->prepare();
+        m_menu->refresh();
+        QTest::qWait(150);
+        const bool arrived = mc()->allCount() == before + 1;
+        QFile::remove(f.fileName());
+        const QString name = mc()->currentName();
+        const bool blank = hidden();
+        m_apps->prepare();
+        m_menu->refresh();
+        QVERIFY(arrived);
+        QCOMPARE(name, QString("bravo"));
+        QVERIFY(blank);
     }
 
     // ---- the actions of a result

@@ -10,5 +10,8 @@
 - Clicking, wheel scrolling and touch work as before, also while the pointer is hidden; a click acts on the
   row under it. The pointer is normal again as soon as the launcher closes. Keyboard use is unchanged, and
   there is nothing to set up.
-- Known limit: once you have moved the mouse and left it on a row, results that arrive late can still change
-  which row is under it. Pressing any key makes the launcher ignore the resting pointer again.
+- A list that changes under a pointer you moved earlier and then left resting (results that arrive late or in a
+  new order, an app installed or removed while the menu is open) no longer moves your selection either: the
+  same result or app stays selected while it is still in the list, and the pointer is hidden until you move it
+  again. That also applies when your own click changes the list, such as switching the app list between
+  Category and A-Z. Scrolling with the wheel is not such a change.
