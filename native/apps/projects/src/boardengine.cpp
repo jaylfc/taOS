@@ -1353,6 +1353,7 @@ void BoardEngine::toggleHideFinished()
 {
     setHideFinished(!m_filters.hideFinished);
 }
+
 void BoardEngine::clearFilters()
 {
     m_filters = {};

@@ -91,5 +91,5 @@ Item {
         }
     }
 
-    readonly property var columns: [ready, progress, done]
+    readonly property var columns: root.hideFinished ? [ready, progress] : [ready, progress, done]
 }

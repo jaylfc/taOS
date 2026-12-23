@@ -63,6 +63,10 @@ Item {
         target: root.engine
         function onSelectedProjectIdChanged() {}
         function onCardCreated(id) { root.engine.selectCard(id) }
+        function onHideFinishedChanged() {
+            const maxSeg = root.engine.hideFinished ? 1 : 2
+            if (root.seg > maxSeg) root.seg = maxSeg
+        }
     }
 
     ColumnLayout {
@@ -206,35 +210,40 @@ Item {
                         currentIndex: root.seg
                         onCurrentIndexChanged: root.seg = currentIndex
                         clip: true
-                        Repeater {
-                            model: root.engine.hideFinished ? 2 : 3
-                            delegate: ListView {
-                                id: col
-                                required property int index
-                                clip: true
-                                layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
-                                spacing: 10
-                                topMargin: 4; bottomMargin: 12
-                                leftMargin: 12; rightMargin: 12
-                                model: root.segModels[index]
-                                reuseItems: true
-                                boundsBehavior: Flickable.StopAtBounds
-                                delegate: BoardTile {
-                                    width: col.width - 24
-                                    engine: root.engine
-                                    sheetMode: true
-                                    onMenuAt: (id, item) => root.openMenu(id)
+                                Repeater {
+                                    model: root.engine.hideFinished ? 2 : 3
+                                    delegate: ListView {
+                                        id: col
+                                        required property int index
+                                        clip: true
+                                        layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+                                        spacing: 10
+                                        topMargin: 4; bottomMargin: 12
+                                        leftMargin: 12; rightMargin: 12
+                                        model: root.segModels[index]
+                                        reuseItems: true
+                                        boundsBehavior: Flickable.StopAtBounds
+                                        delegate: BoardTile {
+                                            width: col.width - 24
+                                            engine: root.engine
+                                            sheetMode: true
+                                            onMenuAt: (id, item) => root.openMenu(id)
+                                        }
+                                        footer: Item {
+                                            width: col.width
+                                            height: (!root.engine.hideFinished && col.index === 2 && root.engine.doneShown < root.engine.doneCount) ? 52 : 8
+                                            TaosButton {
+                                                visible: !root.engine.hideFinished && col.index === 2 && root.engine.doneShown < root.engine.doneCount
+                                                anchors.centerIn: parent
+                                                text: qsTr("Show more")
+                                                onClicked: root.engine.loadMoreDone()
+                                            }
+                                        }
+                                        TaosText { anchors.centerIn: parent; visible: col.count === 0
+                                                   text: root.engine.activeFilterCount > 0 ? qsTr("No cards match") : qsTr("Nothing here")
+                                                   color: Look.textTertiary }
+                                    }
                                 }
-                                footer: Item {
-                                    width: col.width; height: col.index === (root.engine.hideFinished ? 1 : 2) && root.engine.doneShown < root.engine.doneCount ? 52 : 8
-                                    TaosButton { visible: col.index === (root.engine.hideFinished ? 1 : 2) && root.engine.doneShown < root.engine.doneCount; anchors.centerIn: parent
-                                                 text: qsTr("Show more"); onClicked: root.engine.loadMoreDone() }
-                                }
-                                TaosText { anchors.centerIn: parent; visible: col.count === 0
-                                           text: root.engine.activeFilterCount > 0 ? qsTr("No cards match") : qsTr("Nothing here")
-                                           color: Look.textTertiary }
-                            }
-                        }
                     }
                     // lanes: collapsible sections inside the current column
                     ListView {
