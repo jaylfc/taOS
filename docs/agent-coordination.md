@@ -1103,6 +1103,8 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   `stored_as`), `POST .../mkdir`, `DELETE .../files/{path}`,
   and the trash restore/purge/empty routes. NOTE: the files routes key on the
   project SLUG in the path, not the id.
+- Owner-only cards (`node_signin_link`, `collector_request`): only the person
+  the card is addressed to can answer; another admin gets 404.
 - **decisions_write**: `POST /api/decisions` (raise a human-in-the-loop
   decision; a `metadata.kind` naming a server-owned gate, `execution_gate`,
   `delegation_gate`, `device_pairing`, `app_grant`, `project_create` or
@@ -2199,6 +2201,12 @@ and the owner's event stream gets `device.removed` (`device.added` on pairing,
 `device.changed` on block or a rights switch). A new table or cache keyed by a
 paired device's id must be cleared there. A blocked row keeps owner, platform,
 name and push token only. See `docs/device-api-v1.md`.
+
+A machine that wants to send coding sessions asks with
+`POST /api/coding-sessions/collector/requests` and polls
+`.../requests/{request_id}` with its own secret; a signed-in owner alone answers
+the Decision (`docs/coding-sessions-live.md`). `tinyagentos/request_sweep.py` ends the card
+and notification of any request (collector or device pairing) that ran out.
 
 ## Hardware controls (Wi-Fi, Bluetooth)
 

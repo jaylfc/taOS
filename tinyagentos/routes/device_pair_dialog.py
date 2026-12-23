@@ -51,7 +51,13 @@ async def active_pair_request(request: Request):
     """The oldest request waiting for this owner, one at a time, or null."""
     owner = await _require_owner(request)
     store = request.app.state.device_pair_requests
-    await retire_notifications(request.app.state, owner)  # no event says "ran out"
+    # No event says "ran out", so this poll retires notifications: while a
+    # request is open, and once more after the last one is gone.
+    open_now = await store.count_pending() > 0
+    retired = True
+    if open_now or getattr(request.app.state, "pair_requests_open", True):
+        retired = await retire_notifications(request.app.state, owner)
+    request.app.state.pair_requests_open = open_now or not retired
     record = await store.dialog_candidate(owner)
     while record and await end_if_certificate_changed(request.app.state, record):
         record = await store.dialog_candidate(owner)
@@ -103,4 +109,6 @@ async def decide_pair_request(request: Request, pair_request_id: str, body: Pair
     )
     if isinstance(answered, JSONResponse):
         return answered
-    return {"status": (await store.get(pair_request_id))["status"]}
+    # A device removed or blocked in this moment has taken the row with it.
+    row = await store.get(pair_request_id)
+    return {"status": row["status"] if row else ("accepted" if body.approve else "denied")}

@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.coding_live.requests import SCHEMA as REQUESTS_SCHEMA, CollectorRequests
 from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
 
 CREDENTIAL_PREFIX = "taoscol_"
@@ -34,7 +35,8 @@ CREATE TABLE IF NOT EXISTS coding_live_collectors (
     approved_at REAL,
     revoked_at REAL,
     last_sync_at REAL,
-    refused INTEGER NOT NULL DEFAULT 0
+    refused INTEGER NOT NULL DEFAULT 0,
+    syncs INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_clc_machine
     ON coding_live_collectors(user_id, machine) WHERE revoked_at IS NULL;
@@ -53,6 +55,7 @@ CREATE TABLE IF NOT EXISTS coding_live_sessions (
     state_since REAL,
     tool_pid INTEGER,
     tool_started REAL,
+    reported_since REAL,
     UNIQUE (user_id, machine, instance, run, tuiui_id)
 );
 CREATE INDEX IF NOT EXISTS idx_cls_collector ON coding_live_sessions(collector_id);
@@ -60,7 +63,7 @@ CREATE INDEX IF NOT EXISTS idx_cls_collector ON coding_live_sessions(collector_i
 
 _COLLECTOR_COLS = (
     "collector_id", "user_id", "machine", "created_at", "approved_at",
-    "revoked_at", "last_sync_at", "refused",
+    "revoked_at", "last_sync_at", "refused", "syncs",
 )
 
 
@@ -86,9 +89,19 @@ def _online(last_sync_at: float | None, refused: int, now: float) -> bool:
     return not refused and last_sync_at is not None and 0 <= now - last_sync_at <= ONLINE_S
 
 
-class CodingLiveStore(BaseStore):
-    SCHEMA = _SCHEMA
+class CodingLiveStore(CollectorRequests, BaseStore):
+    SCHEMA = _SCHEMA + REQUESTS_SCHEMA
     AUTOCOMMIT = True  # every write goes through _immediate_write
+
+    async def _post_init(self) -> None:
+        cur = await self._db.execute("PRAGMA table_info(coding_live_sessions)")
+        if "reported_since" not in {row[1] for row in await cur.fetchall()}:
+            await self._db.execute(
+                "ALTER TABLE coding_live_sessions ADD COLUMN reported_since REAL")
+        cur = await self._db.execute("PRAGMA table_info(coding_live_collectors)")
+        if "syncs" not in {row[1] for row in await cur.fetchall()}:
+            await self._db.execute(
+                "ALTER TABLE coding_live_collectors ADD COLUMN syncs INTEGER NOT NULL DEFAULT 0")
 
     async def _write(self, work, *, what: str):
         """A write that runs to its end. A caller cancelled while SQLite makes
@@ -118,24 +131,59 @@ class CodingLiveStore(BaseStore):
     async def create_collector(self, user_id: str, machine: str) -> dict | None:
         """A new, not yet approved credential. None when the person already has
         a live one for this machine, or too many of them."""
-        credential = CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
-        collector_id = uuid.uuid4().hex
-
         async def work():
-            live = await self._all(
-                "SELECT machine FROM coding_live_collectors "
-                "WHERE user_id = ? AND revoked_at IS NULL", (user_id,))
-            if len(live) >= MAX_COLLECTORS_PER_USER or (machine,) in [tuple(r) for r in live]:
-                return None
-            await self._db.execute(
-                "INSERT INTO coding_live_collectors "
-                "(collector_id, user_id, machine, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-                (collector_id, user_id, machine, _hash(credential), _clock()),
-            )
-            return {"collector_id": collector_id, "machine": machine,
-                    "status": "waiting_approval", "credential": credential}
+            return await self._new_collector(user_id, machine)
 
         return await self._write(work, what="create collector")
+
+    async def _new_collector(
+        self, user_id: str, machine: str, *, approved_at: float | None = None
+    ) -> dict | None:
+        """``create_collector`` inside a write that is already open."""
+        live = await self._all(
+            "SELECT machine FROM coding_live_collectors "
+            "WHERE user_id = ? AND revoked_at IS NULL", (user_id,))
+        if len(live) >= MAX_COLLECTORS_PER_USER or (machine,) in [tuple(r) for r in live]:
+            return None
+        credential = CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
+        collector_id = uuid.uuid4().hex
+        await self._db.execute(
+            "INSERT INTO coding_live_collectors "
+            "(collector_id, user_id, machine, token_hash, created_at, approved_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (collector_id, user_id, machine, _hash(credential), _clock(), approved_at),
+        )
+        return {"collector_id": collector_id, "machine": machine,
+                "status": "waiting_approval", "credential": credential}
+
+    async def collect_request(self, request_id: str) -> dict | None:
+        """The credential of an allowed request, once. It takes the place of the
+        machine's old one, all in one write: a step that fails leaves the request
+        allowed, and a Remove lands wholly before or after. None: nothing to
+        collect. ``{}``: the person has too many machines."""
+        async def work():
+            found = await self._all(
+                "SELECT owner_id, machine FROM coding_live_requests "
+                "WHERE request_id = ? AND status = 'accepted' AND expires_at > ?",
+                (request_id, _clock()))
+            if not found:
+                return None
+            owner, machine = found[0]
+            held = await self._all(
+                "SELECT collector_id, machine FROM coding_live_collectors "
+                "WHERE user_id = ? AND revoked_at IS NULL", (owner,))
+            old = [cid for cid, name in held if name == machine]
+            if len(held) - len(old) >= MAX_COLLECTORS_PER_USER:
+                return {}
+            for collector_id in old:
+                await self._revoke_in_write(owner, collector_id)
+            made = await self._new_collector(owner, machine, approved_at=_clock())
+            await self._db.execute(
+                "UPDATE coding_live_requests SET status = 'collected' WHERE request_id = ?",
+                (request_id,))
+            return made
+
+        return await self._write(work, what="collect collector request")
 
     async def list_collectors(self, user_id: str) -> list[dict]:
         async with self._tx_lock:  # the time and the rows belong together
@@ -166,17 +214,20 @@ class CodingLiveStore(BaseStore):
 
     async def revoke(self, user_id: str, collector_id: str) -> bool:
         async def work():
-            cur = await self._db.execute(
-                "UPDATE coding_live_collectors SET revoked_at = ? "
-                "WHERE collector_id = ? AND user_id = ? AND revoked_at IS NULL",
-                (_clock(), collector_id, user_id))
-            if cur.rowcount == 0:
-                return False
-            await self._db.execute(
-                "DELETE FROM coding_live_sessions WHERE collector_id = ?", (collector_id,))
-            return True
+            return await self._revoke_in_write(user_id, collector_id)
 
         return await self._write(work, what="revoke collector")
+
+    async def _revoke_in_write(self, user_id: str, collector_id: str) -> bool:
+        cur = await self._db.execute(
+            "UPDATE coding_live_collectors SET revoked_at = ? "
+            "WHERE collector_id = ? AND user_id = ? AND revoked_at IS NULL",
+            (_clock(), collector_id, user_id))
+        if cur.rowcount == 0:
+            return False
+        await self._db.execute(
+            "DELETE FROM coding_live_sessions WHERE collector_id = ?", (collector_id,))
+        return True
 
     async def by_credential(self, credential: str) -> dict | None:
         async with self._tx_lock:
@@ -195,12 +246,14 @@ class CodingLiveStore(BaseStore):
 
     # -- sync -------------------------------------------------------------
 
-    async def mark_refused(self, collector_id: str) -> None:
-        """A rejected message: the rows stay, shown offline, until a full list."""
+    async def mark_refused(self, collector_id: str, syncs: int) -> None:
+        """A rejected message: the rows stay, shown offline, until a full list.
+        Not when a list was accepted since *syncs* was read: a count, because a
+        clock can be set back."""
         async def work():
             await self._db.execute(
-                "UPDATE coding_live_collectors SET refused = 1 WHERE collector_id = ?",
-                (collector_id,))
+                "UPDATE coding_live_collectors SET refused = 1 WHERE collector_id = ? "
+                "AND syncs = ?", (collector_id, syncs))
 
         await self._write(work, what="mark collector refused")
 
@@ -226,7 +279,7 @@ class CodingLiveStore(BaseStore):
                 (r[0], r[1], r[2]): r[3:]
                 for r in await self._all(
                     "SELECT instance, run, tuiui_id, tool, tool_pid, tool_started, state, "
-                    "state_since FROM coding_live_sessions WHERE collector_id = ?",
+                    "state_since, reported_since FROM coding_live_sessions WHERE collector_id = ?",
                     (collector_id,))
             }
             keys = set() if message.full else set(held) - {g.key for g in message.gone}
@@ -248,31 +301,33 @@ class CodingLiveStore(BaseStore):
             for row in message.sessions:
                 await self._upsert(who, row, held.get(row.key), now)
             await self._db.execute(
-                "UPDATE coding_live_collectors SET last_sync_at = ?, refused = 0 "
+                "UPDATE coding_live_collectors SET last_sync_at = ?, refused = 0, syncs = syncs + 1 "
                 "WHERE collector_id = ?", (now, collector_id))
             return len(keys)
 
         return await self._write(work, what="collector sync")
 
     async def _upsert(self, who: dict, row: Row, before: tuple | None, now: float) -> None:
-        since = row.state_since
-        if since is not None and since > now:
-            # Cut to now, once: a skewed machine must not restart the clock on
-            # every sync. A different tool run or state does start a new one.
-            same = before is not None and before[:4] == (
-                row.tool, row.tool_pid, row.tool_started, row.state)
-            since = before[4] if same and before[4] is not None else now
+        reported = since = row.state_since
+        # The same transition keeps the time first stored for it: a skewed
+        # machine must not move the clock, on a later sync or once the
+        # controller's clock has passed what it reported.
+        if before is not None and before[:4] == (
+                row.tool, row.tool_pid, row.tool_started, row.state) and before[5] == reported:
+            since = before[4]
+        elif since is not None and since > now:
+            since = now
         await self._db.execute(
             "INSERT INTO coding_live_sessions (id, collector_id, user_id, machine, instance, "
-            "run, tuiui_id, tool, project, state, state_since, tool_pid, tool_started) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "run, tuiui_id, tool, project, state, state_since, tool_pid, tool_started, reported_since) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (user_id, machine, instance, run, tuiui_id) DO UPDATE SET "
             "tool = excluded.tool, project = excluded.project, state = excluded.state, "
             "state_since = excluded.state_since, tool_pid = excluded.tool_pid, "
-            "tool_started = excluded.tool_started",
+            "tool_started = excluded.tool_started, reported_since = excluded.reported_since",
             (uuid.uuid4().hex, who["collector_id"], who["user_id"], who["machine"],
              *row.key, row.tool, row.project, row.state, since,
-             row.tool_pid, row.tool_started),
+             row.tool_pid, row.tool_started, reported),
         )
 
     # -- reading ----------------------------------------------------------

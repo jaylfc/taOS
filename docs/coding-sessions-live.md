@@ -146,6 +146,71 @@ device holds `sessions:read`:
 These frames have no `id:` line, so they do not move `Last-Event-ID`. Switching
 the right off stops them on a running stream.
 
+### Running the collector
+
+One per OS user on each machine or container. It needs a tuiui that has
+`tuiui ps --watch --json`, and Python with taOS installed. It does not ship or
+start by itself yet.
+
+```sh
+python -m tinyagentos.session_collector \
+  --controller https://CONTROLLER --credential-file ~/.config/taos/collector-credential
+```
+
+**Which server gets the credential.** A controller with its own certificate is
+reached on its TLS listener and is known by that certificate. The answer that
+creates or approves the collector credential carries `server_cert_fingerprint`
+and `tls_port`; the collector keeps both with the credential, connects to that
+port when the address names none, and accepts only that certificate. The check
+is part of every connection, before anything is sent: a server with another
+certificate gets nothing, and there is no unchecked fallback. Without a
+fingerprint only a certificate that a public authority signed for that host name
+is accepted. Redirects are never followed. Plain `http` works only to this same
+machine, with `--allow-http` and no fingerprint.
+
+**The credential file** is a regular file of the collector's OS user, mode
+`600`, not a symbolic link: line 1 the credential, line 2 the fingerprint, line
+3 the TLS port. When taOS sets up the collector on a machine it writes the file
+with one call that replaces all of it at once, `made` being the answer that
+created the credential:
+
+```python
+from tinyagentos.session_collector.credential import write_credential
+
+write_credential(path, made["credential"],
+                 made.get("server_cert_fingerprint"), made.get("tls_port"))
+```
+
+The set-up step is one command on the machine; the owner answers one question
+on their taOS and nobody copies or edits anything:
+
+```sh
+python -m tinyagentos.session_collector.ask \
+  --controller https://CONTROLLER --fingerprint SHA256 \
+  --credential-file ~/.config/taos/collector-credential --machine NAME
+```
+
+**A controller that moves.** `--controller-file PATH` (in place of
+`--controller`) names a file holding the address, read before each message. It
+needs the fingerprint and an `https` address. The file must be a regular file of
+the same user, not writable by others, no symbolic link. A new address is taken
+only if that server shows the pinned certificate, then gets a full list. A
+missing, empty or bad file keeps the last good address and logs one line. The
+collector does not discover the controller by itself yet.
+
+`--instance DIR` (repeatable) adds further tuiui instances to the default one.
+`--tuiui PATH` picks the executable.
+
+It only watches tuiui: it never stops it or types into it. For each app with a
+coding tool it sends the fields listed above and nothing else: no titles,
+commands, arguments, paths, session ids or questions. Any state it does not know
+is sent as `unknown`. The project is empty when the tool works in a home
+directory, and the tuiui instance is sent as a digest, not as its path. A line
+from tuiui that cannot be read is dropped and counted in the log. When tuiui
+stops answering, or sends nothing usable for 60 s, rows stay with state
+`unknown`; after 10 minutes without a usable list they are reported gone. When
+the app server ends, they leave at once.
+
 ### Moving or restoring the controller
 
 Collector credentials are in `coding_sessions.db` and paired devices with their
@@ -154,3 +219,34 @@ of that folder accepts the same collectors and devices. The live rows are only
 the last report: they may be lost or out of date after a restore, and the next
 full list from each collector rebuilds them. `POST /api/backup` does not include
 either file today; copy the data folder itself.
+
+## A machine asks to be added
+
+`POST /api/coding-sessions/collector/requests` (no sign-in) with
+`{"machine": "...", "poll_secret_sha256": "..."}` raises one Decision for the
+instance admin: "Show coding sessions from <machine> on your devices?". Only a
+signed-in owner can answer it; no token and no device can. The answer
+`201 {request_id, expires_in, server_cert_fingerprint, tls_port}`; `503` while
+the secure device port is not running; `429` after three requests in ten
+minutes from one address or five open ones.
+
+`GET /api/coding-sessions/collector/requests/{request_id}` with header
+`X-Taos-Poll-Secret` answers `{"status": "pending" | "denied" | "expired" |
+"accepted"}`, and `404` without the right secret. The first poll after Allow
+also carries `credential`: it is made then, approved, and never shown again. A
+machine that asks again under the same name replaces its old credential.
+
+The machines are listed under Cluster, Devices, each with Remove.
+
+The card names the asking address and, when a machine of that name is already
+there, says that Allow replaces it. The card and its notification leave every
+surface when the request is answered or runs out (checked every 10 s on the
+server, also with no page open); asking again from the same address replaces the
+older card, and an Allow on an ended request answers `409`. Cluster, Devices
+lists an allowed machine that has not collected yet; Remove takes it back. The
+credential is handed out over https only. It is made, and the old one removed,
+in one step: if that fails the next poll tries again, and a Remove made at the
+same time takes effect wholly before or after it. An answer that could not be
+applied at once is applied by the same check; if it still cannot be before the
+request runs out, a note on the card says so. Pairing cards and notifications that
+run out are cleared by the same check.
