@@ -1,7 +1,9 @@
 """Carries out the orders for one place, through the person's own tuiui.
 
-``accept`` is the only way in and checks each order itself. What it answers is a
-claim of this place; the controller shows it, it decides nothing by it.
+``take`` is the only way in and checks each order itself; ``carry_out`` does what
+it says. Between the two an order may wait, and an End must not overtake the start
+it is for: ``take`` notes the start, in the order in which they came. What is
+answered is a claim of this place; the controller shows it, it decides nothing by it.
 
 A start leaves a private file with the order, and tuiui is asked to run our own
 program with nothing but the id. If the file is still there when tuiui is done,
@@ -18,17 +20,19 @@ from __future__ import annotations
 import logging
 import os
 import re
-import signal
 import subprocess
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from tinyagentos.coding_start.catalogue import HARNESSES, mode_of
+from tinyagentos.coding_start.catalogue import HARNESSES
 from tinyagentos.coding_start.folders import Refused, Root
-from tinyagentos.coding_start.launch import BOOT, Place, look, started_at, write_once
+from tinyagentos.coding_start.launch import BOOT, Place, look, write_once
 from tinyagentos.coding_start.orders import MAX_AGE_S, Book, Limits, NotAccepted, read_order, read_private
+from tinyagentos.coding_start.runs import (
+    became, end_runs, is_ours, is_run, left_over, person_scopes, run_alive, terminal_times, unchecked, wait_for,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,150 +41,29 @@ UNUSED_S = 30 * 60  # without checks and never used: ended
 _AT_THE_START_S = 60  # the tool asks the terminal things by itself then
 QUIET_S = 10 * 60  # ... and nothing on the screen for so long
 _BECOME_S = 5.0
+_WAKE_S = 10.0
 _MADE_FOR_S = 600  # so long a folder made here counts as the new one of this order
 _ID = re.compile(r"[0-9a-f]{32}")
-_SCOPE = re.compile(r"taos-session-([0-9a-f]{32})\.scope")
-_MAX_PID = 2**22
-_CGROUPS = Path("/sys/fs/cgroup")
 
 
-def _is_run(run: dict, run_id: str) -> bool:
-    return (run.get("id") == run_id and all(type(run.get(k)) is int and run[k] > 0 for k in ("pid", "start", "at"))
-            and 1 < run["pid"] <= _MAX_PID and run["pid"] != os.getpid()
-            and all(isinstance(run.get(k), str) for k in ("boot", "scope", "tool", "mode", "device")))
-
-
-def _is_ours(run: dict) -> bool:
-    """A note can name any process. Only one of this person is a session."""
+def wake_tuiui(tuiui: str, home: str) -> None:
+    """Start tuiui's own server, which ``tuiui launch`` does not do. It belongs to
+    the person's systemd, not to this service: it holds their terminals too."""
+    env = {"HOME": home, "PATH": f"{home}/.local/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TERM": "xterm-256color",
+           "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"}
     try:
-        return os.stat(f"/proc/{run['pid']}").st_uid == os.getuid()
-    except OSError:
-        return True  # it is gone, so nothing will be ended
-
-
-def run_alive(run: dict) -> bool:
-    if run["boot"] != BOOT:
-        return False
-    try:
-        with open(f"/proc/{run['pid']}/stat", "rb") as f:
-            state = f.read().rsplit(b")", 1)[1].split()[0]
-        return state != b"Z" and started_at(run["pid"]) == run["start"]
-    except (OSError, IndexError, ValueError):
-        return False
-
-
-def _scope(run: dict) -> Path | None:
-    """The cgroup of this session, if it has one of its own and it still exists."""
-    path = run.get("scope") or ""
-    if not path.endswith(f"/taos-session-{run['id']}.scope") or ".." in path.split("/"):
-        return None
-    folder = _CGROUPS / path.lstrip("/")
-    return folder if run["boot"] == BOOT and folder.is_dir() else None
-
-
-def _populated(folder: Path) -> bool:
-    try:
-        return "populated 1" in (folder / "cgroup.events").read_text()
-    except OSError:
-        return False  # gone with its last program
-
-
-def _left(run: dict) -> bool:
-    """Something of this session still runs in its cgroup."""
-    scope = _scope(run)
-    return scope is not None and _populated(scope)
-
-
-def person_scopes() -> dict[str, str]:
-    """The cgroups of sessions in which something runs, by the id of the session.
-    No session can take its own away, whatever it does to the notes."""
-    top = _CGROUPS / f"user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
-    if not top.is_dir():
-        return {}
-    found = {}
-    for folder in (top, *(f for f in top.iterdir() if f.name.endswith(".slice"))):
-        for scope in folder.iterdir():
-            name = _SCOPE.fullmatch(scope.name)
-            if name and _populated(scope):
-                found[name[1]] = f"/{scope.relative_to(_CGROUPS)}"
-    return found
-
-
-def terminal_times(run: dict) -> tuple[float, float] | None:
-    """(last input, last output) at the program's terminal, in steps of 8 s."""
-    try:
-        info = os.stat(f"/proc/{run['pid']}/fd/0")
-    except OSError:
-        return None
-    return (info.st_atime, info.st_mtime) if run_alive(run) else None
-
-
-def _became(run: dict) -> bool:
-    """The start program, which has the order's id as an argument, is gone from
-    this process. The tool may go on as any program it likes."""
-    try:
-        with open(f"/proc/{run['pid']}/cmdline", "rb") as f:
-            words = f.read().split(b"\0")
-            return words != [b""] and run["id"].encode() not in words
-    except OSError:
-        return False
-
-
-def _wait(seconds: float, done: Callable[[], bool]) -> bool:
-    until = time.monotonic() + seconds
-    while not done():
-        if time.monotonic() >= until:
-            return False
-        time.sleep(0.05)
-    return True
-
-
-def end_runs(runs: list[dict], *, grace_s: float = 5.0) -> list[bool]:
-    """End these sessions and everything in their cgroups. For each: is it gone?
-    All get the signal before the first wait, and trouble with one holds up no other."""
-    handles = {}
-    for n, run in enumerate(runs):
-        try:
-            handles[n] = os.pidfd_open(run["pid"])
-        except (OSError, OverflowError, ValueError):
-            pass
-
-    def send(sig: int) -> None:
-        for n, fd in handles.items():
-            try:
-                # Checked after opening: the handle stays with the process that was checked.
-                if run_alive(runs[n]):
-                    signal.pidfd_send_signal(fd, sig)
-            except OSError:
-                pass
-
-    def gone() -> bool:
-        return not any(run_alive(run) for run in runs)
-
-    try:
-        send(signal.SIGHUP)
-        send(signal.SIGTERM)
-        if not _wait(grace_s, gone):
-            send(signal.SIGKILL)
-            _wait(grace_s, gone)
-    finally:
-        for fd in handles.values():
-            os.close(fd)
-    for run in runs:
-        scope = _scope(run)
-        if scope is not None and _populated(scope):
-            try:
-                (scope / "cgroup.kill").write_text("1")
-            except OSError:
-                pass
-    _wait(grace_s, lambda: gone() and not any(_left(run) for run in runs))
-    return [not run_alive(run) and not _left(run) for run in runs]
+        subprocess.run(["/usr/bin/systemd-run", "--user", "--quiet", "--collect", f"--unit=taos-tuiui-{os.urandom(4).hex()}",
+                        "--property=KillMode=process", *(f"--setenv={k}={v}" for k, v in env.items()), tuiui, "--daemon"],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, env=env, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.error("tuiui's server could not be started: %s", type(exc).__name__)
 
 
 class Service:
     def __init__(self, place: Place, state: Path, limits: Limits, *, place_id: str, owner: str,
                  verify: Callable[[bytes, str], bool], tuiui: str, launcher: list[str],
-                 scopes: Callable[[], dict[str, str]] = person_scopes, launch_s: float = 30.0, done_s: float = 10.0):
+                 scopes: Callable[[], dict[str, str]] = person_scopes, launch_s: float = 30.0, done_s: float = 10.0,
+                 wake: Callable[[str, str], None] = wake_tuiui):
         self._place = place
         self._place_id, self._owner, self._verify = place_id, owner, verify
         self.place_home = Path(place.home)
@@ -194,7 +77,7 @@ class Service:
         self._scopes = scopes
         self._book = Book(state / "book.json", limits)
         self._tuiui, self._launcher = tuiui, launcher
-        self._launch_s, self._done_s = launch_s, done_s
+        self._launch_s, self._done_s, self._wake = launch_s, done_s, wake
         self._made: dict[tuple[str, str], tuple[tuple[int, int], float]] = {}
         self._starting = threading.Lock()  # one start after the other; ending never waits for it
         self._guard = threading.Lock()  # for the fields below, held only for a moment
@@ -223,7 +106,7 @@ class Service:
             if run is None or not run["pid"]:  # only its cgroup so far: the note comes a moment later
                 try:
                     note = read_private(self._runs / name)
-                    if not _is_run(note, name) or not _is_ours(note):
+                    if not is_run(note, name) or not is_ours(note):
                         raise ValueError("looks different")
                 except (OSError, ValueError):
                     if run is None and name not in scopes and not self._forget(name, None):
@@ -235,7 +118,7 @@ class Service:
                         if self._known.get(name) is run:
                             self._known[name] = {**note, "scope": run["scope"]} if run else note
                         run = self._known.get(name, note)
-            if not run_alive(run) and not _left(run) and name not in scopes:
+            if not run_alive(run) and not left_over(run) and name not in scopes:
                 self._forget(name, run)
         with self._guard:
             for name, scope in scopes.items():
@@ -269,7 +152,7 @@ class Service:
     def runs(self) -> list[dict]:
         """The sessions started here that still run, oldest first."""
         self._look()
-        return [run for run in self._all() if run_alive(run) or _left(run)]
+        return [run for run in self._all() if run_alive(run) or left_over(run)]
 
     def last_scope(self, run_id: str) -> str:
         with self._guard:
@@ -277,9 +160,20 @@ class Service:
 
     # -- orders --------------------------------------------------------------
 
-    def accept(self, body: str, signature: str) -> dict:
-        """Check one order and carry it out. NotAccepted if it may not be used."""
+    def take(self, body: str, signature: str) -> dict:
+        """Check one order. NotAccepted if it may not be used. A start is on its way
+        from here on, and has to be given to ``carry_out``."""
         order = read_order(body, signature, verify=self._verify, place=self._place_id, owner=self._owner, now=time.time())
+        if order["kind"] == "start":
+            with self._guard:
+                self._on_their_way.add(order["id"])
+        return order
+
+    def accept(self, body: str, signature: str) -> dict:
+        return self.carry_out(self.take(body, signature))
+
+    def carry_out(self, order: dict) -> dict:
+        """NotAccepted if it was used before or the hour is full."""
         kind = order["kind"]
         if kind in ("end", "end-all"):
             # Ended first and noted afterwards: a session could have spoiled the
@@ -340,15 +234,13 @@ class Service:
 
     def _start(self, order: dict) -> dict:
         order_id = order["id"]
-        with self._guard:
-            if order["issued"] <= self._ended_until:
-                raise NotAccepted("ordered before everything was ended")
-            self._on_their_way.add(order_id)
         try:
             with self._starting:
                 with self._guard:
                     if order_id in self._stopped:
                         return {"result": "failed", "error": "stopped before it started"}
+                    if order["issued"] <= self._ended_until:
+                        raise NotAccepted("ordered before everything was ended")
                 # Claimed in here, so that the limits hold for orders at the same time.
                 self._book.claim(order, time.time())
                 if time.time() - order["issued"] > MAX_AGE_S:
@@ -374,13 +266,13 @@ class Service:
                                  "made": self._made_id(order["root"], order["path"])})
         except OSError:
             return {"result": "failed", "error": "it could not be noted"}
-        try:
-            code = subprocess.run(
-                [self._tuiui, "launch", "--json", "--cwd", self._place.home, "--name", f"{order['tool']}-{order_id[-6:]}",
-                 *self._launcher, order_id],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=self._launch_s).returncode
-        except (OSError, subprocess.TimeoutExpired):
-            code = None
+        code, asleep = self._ask_tuiui(order)
+        if asleep:  # nobody has opened it since the machine started
+            self._wake(self._tuiui, self._place.home)
+            until = time.monotonic() + _WAKE_S
+            while asleep and time.monotonic() < until:
+                time.sleep(0.2)
+                code, asleep = self._ask_tuiui(order)
         done = self._done(order_id, self._done_s if code == 0 else 0)
         try:
             waiting.unlink()  # still there: nobody took it, and now nobody can
@@ -397,15 +289,26 @@ class Service:
             return {"result": "failed", "error": str(done["error"])[:200]}
         if done is None or run is None:
             return {"result": "unknown", "run": order_id}
-        _wait(_BECOME_S, lambda: _became(run) or not run_alive(run))
+        wait_for(_BECOME_S, lambda: became(run) or not run_alive(run))
         time.sleep(0.3)  # a tool that cannot run ends right away
         if not run_alive(run):
             return {"result": "failed", "error": "the tool ended at once"}
-        if not _became(run):
+        if not became(run):
             return {"result": "unknown", "run": order_id}
         waits = done.get("trust") not in ("known", "stored")
         logger.info("session started from a device: %s, %s, %s", order["device_name"], order["tool"], order["mode"])
         return {"result": "at-computer" if waits else "started", "run": order_id, "pid": run["pid"]}
+
+    def _ask_tuiui(self, order: dict) -> tuple[int | None, bool]:
+        """Its exit code, and whether it did nothing because its server does not run."""
+        try:
+            got = subprocess.run(
+                [self._tuiui, "launch", "--json", "--cwd", self._place.home, "--name", f"{order['tool']}-{order['id'][-6:]}",
+                 *self._launcher, order["id"]],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=self._launch_s)
+        except (OSError, subprocess.TimeoutExpired):
+            return None, False
+        return got.returncode, got.returncode != 0 and b"no daemon running" in got.stderr
 
     def _done(self, order_id: str, seconds: float) -> dict | None:
         """What the start program left behind about its order."""
@@ -420,7 +323,7 @@ class Service:
                 return bool(found)
             return True
 
-        _wait(seconds, there)
+        wait_for(seconds, there)
         return found[0] if found else None
 
     # -- ending --------------------------------------------------------------
@@ -466,7 +369,7 @@ class Service:
             waiting = None
         back = waiting is not None and all([self._take_back(name) for name in waiting])
         unread, sure = self._look()
-        runs = [run for run in self._all() if run_alive(run) or _left(run)]
+        runs = [run for run in self._all() if run_alive(run) or left_over(run)]
         ended = [run for run, gone in zip(runs, end_runs(runs)) if gone]
         with self._guard:
             coming &= self._on_their_way
@@ -477,14 +380,29 @@ class Service:
         others = any("others_may_run" in self._ended(run) for run in ended)
         return {"result": "ended", "count": len(ended), **({"others_may_run": True} if others else {})}
 
+    def end_everything(self) -> list[str] | None:
+        """Without an order. The ids of what ran, or None while something still does
+        or a start is on its way."""
+        ran = [run["id"] for run in self.runs()]
+        with self._guard:
+            issued = self._ended_until  # an order for a later start stays good
+        got = self._end_all(issued)
+        return None if got["result"] == "still-running" or self.runs() else ran
+
+    def end_unchecked(self) -> tuple[list[str], bool]:
+        """Without an order: the sessions without checks, and those of which only
+        the cgroup is known. The ids of those that are gone, and whether all are."""
+        runs = [run for run in self.runs() if unchecked(run)]
+        gone = [run["id"] for run, ended in zip(runs, end_runs(runs)) if ended]
+        return gone, len(gone) == len(runs)
+
     def end_unused(self, now: float | None = None) -> list[str]:
         """End sessions without checks that nobody has used in their first half hour:
         no input, and nothing new on the screen for ten minutes. In doubt it stays."""
         now = time.time() if now is None else now
         ended = []
         for run in self.runs():
-            mode = mode_of(run["tool"], run["mode"])
-            if (mode is None or mode.needs_pin) and now - run["at"] >= UNUSED_S:
+            if unchecked(run) and now - run["at"] >= UNUSED_S:
                 times = terminal_times(run)
                 if times and times[0] <= run["at"] + _AT_THE_START_S and times[1] <= now - QUIET_S and end_runs([run])[0]:
                     ended.append(run["id"])

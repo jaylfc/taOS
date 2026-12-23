@@ -20,6 +20,7 @@ how = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'how')).read
 a = sys.argv[1:]
 open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'asked'), 'a').write(json.dumps(a) + '\\n')
 if how == 'refuse': sys.exit(1)
+if how == 'asleep' and not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'awake')): sys.exit('tuiui: no daemon running (start it with `tuiui`)')
 if how == 'hang': time.sleep(60)
 cut = a.index('--name') + 2
 if how != 'lost':
@@ -268,7 +269,7 @@ def test_a_tool_that_becomes_another_program_runs(world):
 
 def test_running_but_not_seen_to_become_the_tool_is_not_called_a_failure(world, monkeypatch):
     from tinyagentos.coding_start import service
-    monkeypatch.setattr(service, "_became", lambda run: False)
+    monkeypatch.setattr(service, "became", lambda run: False)
     monkeypatch.setattr(service, "_BECOME_S", 0.2)
     assert world.do(start())["result"] == "unknown"
     assert len(world.runs()) == 1  # and it can still be ended

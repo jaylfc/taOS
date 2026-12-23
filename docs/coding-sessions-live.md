@@ -316,8 +316,8 @@ container is set aside; only an admin can continue one.
 ### Places: containers where a device may start sessions
 
 A recorded container on a paired worker is a place its owner can tick for a
-device. The tick is the permission, there is no other switch. The part inside
-the container and the worker's part are not there yet, so nothing polls today.
+device. The tick is the permission, there is no other switch. Nothing installs
+the program below yet, so nothing polls today.
 
 - The worker's signed list has a second field, `files`: the containers whose
   start credential it looks after, with their `purposes` (`session-start`).
@@ -328,9 +328,11 @@ the container and the worker's part are not there yet, so nothing polls today.
   credential (`taosplc_...`), certificate fingerprint, port, place id, owner.
   It is renewed after 20 hours; after 24 it fetches End orders only.
 - `POST /api/session-place/v1/next` (https, the place's credential, body
-  `{"running": [ids]}`, optionally `version`) waits up to 25 seconds and returns
+  `{"running": [ids]}`, optionally `version` and `ended`) waits up to 25 seconds and returns
   `{order, signature}` or 204. A newer poll of the same place ends the older
-  one with 409.
+  one with 409. `ended` is `[{"id", "why"}]`, sessions the place ended without an
+  order: `refused`, `other-owner` or `unused`. The owner reads the reason. A 200
+  or 204 confirms them.
 - `POST /api/session-place/v1/answer` with `{"id", "answer"}`: 200, or 404 when
   there is no such order, so that repeating it is of no use.
 - 401 with exactly `{"error": "place_dropped"}` means this credential will never
@@ -356,6 +358,35 @@ Switching off a container's list
 `sessions_would_end` with their number in `ending` while sessions without checks
 run there. Send it again with `?ending=<number>` to agree; if there are more by
 then, it asks again.
+
+### The program at a place
+
+`python3 scripts/build_session_start.py OUT` builds `taos-session-start.pyz`: one
+file for the system's own Python, always the same bytes for the same source. It
+runs as the person, from a system unit with `KillMode=process`, so that sessions
+outlive it, and needs openssl 3 and tuiui. It reads:
+
+| File | Whose | What |
+|---|---|---|
+| `/etc/taos/session-start/place.json` | root | the person's home and the roots a device may choose from |
+| `/etc/taos/session-start/hub.pub` | root | the hub key that signs every order |
+| `~/.config/taos/session-start-credential` | the person | the five lines above |
+| `~/.config/taos/controller` | the person | the controller's `https` address; the port of the credential file is used when it names none. Who answers there is decided by the certificate |
+
+- Ends are carried out apart from starts, so they never wait behind one, and an
+  End that comes right behind its start still ends it. Answers are repeated until
+  the controller has them.
+- After ten minutes of `place_dropped`, or without a usable credential file, it
+  ends the sessions without checks. Anything else, also no answer at all, ends
+  nothing. A new credential file is used within seconds.
+- When the place or owner in the file is another one, or it cannot tell under
+  whom its sessions were started, it ends all of them before it asks for orders.
+- When tuiui's server does not run, it starts it in the person's own systemd.
+
+A session runs as the same person and can change these two files of theirs, or
+stop the program. That gains it no start, but it can keep an End from arriving.
+Then the page goes on saying that the end is not confirmed, and stopping the
+container is the sure way.
 
 ## The root step on a paired worker
 

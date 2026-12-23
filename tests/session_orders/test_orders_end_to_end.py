@@ -248,7 +248,9 @@ async def test_all_the_way_through_the_service_of_the_place(world, tmp_path, mon
     import os
     import sys
     from tests.coding_start.test_service import FAKE_TUIUI, VERSION
+    from tinyagentos.coding_start.controller import Line
     from tinyagentos.coding_start.launch import Place
+    from tinyagentos.coding_start.loop import Loop
     from tinyagentos.coding_start.service import Service
 
     home = tmp_path / "home"
@@ -267,21 +269,35 @@ async def test_all_the_way_through_the_service_of_the_place(world, tmp_path, mon
     (tmp_path / "how").write_text("ok")
     launcher = [sys.executable, "-c", "import os, sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from tinyagentos.coding_start import launch; "
                 "launch.main(sys.argv[4], fixed=Path(sys.argv[2]), pending=Path(sys.argv[3]), owner=os.getuid())", os.getcwd(), str(fixed), str(tmp_path / "s/pending")]
-    service = Service(Place.read(fixed, owner=os.getuid()), tmp_path / "s", place_orders.Limits(), place_id="p1", owner=world.uid,
-                      verify=world.verify, tuiui=str(tuiui), launcher=launcher, scopes=dict)
+    where = asyncio.get_running_loop()
+
+    def post(line, path, body, timeout):
+        async def ask():
+            async with AsyncClient(transport=ASGITransport(app=world.app), base_url=TLS, headers={"Authorization": f"Bearer {line.credential}"}) as c:
+                r = await c.post(path, json=body)
+                return r.status_code, r.json() if r.content else None
+        return asyncio.run_coroutine_threadsafe(ask(), where).result(timeout)
+
+    place = Place.read(fixed, owner=os.getuid())
+    services = []
+
+    def service_for(place_id, owner):
+        services.append(Service(place, tmp_path / "s", place_orders.Limits(), place_id=place_id, owner=owner,
+                                verify=world.verify, tuiui=str(tuiui), launcher=launcher, scopes=dict))
+        return services[-1]
+
     d = await world.device()
-    cred = await world.set_up()
+    line = Line(await world.set_up(), "0" * 64, 6974, "p1", world.uid)
     monkeypatch.setattr("tinyagentos.routes.session_places.WAIT_S", 0.0)
+    loop = Loop(tmp_path / "s", service_for=service_for, read_line=lambda: line, post=post)
+    await asyncio.to_thread(loop.turn)
+    [service] = services
 
     async def turn():
-        async with AsyncClient(transport=ASGITransport(app=world.app), base_url=TLS, headers={"Authorization": f"Bearer {cred}"}) as c:
-            r = await c.post("/api/session-place/v1/next", json={"running": [r["id"] for r in service.runs()]})
-            assert r.status_code in (200, 204), r.text
-            if r.status_code == 200:
-                got = r.json()
-                answer = await asyncio.to_thread(service.accept, got["order"], got["signature"])
-                body = {"id": json.loads(got["order"])["id"], "answer": answer}
-                assert (await c.post("/api/session-place/v1/answer", json=body)).status_code == 200
+        await asyncio.to_thread(loop.turn)
+        for orders in (loop._ends, loop._others):
+            await asyncio.to_thread(loop.carry_out, orders, 0)
+        assert await asyncio.to_thread(loop.send_answers)
 
     async def result(r):
         assert r.status_code == 202, r.text

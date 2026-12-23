@@ -4,7 +4,11 @@
   starts coding sessions. Each gets a credential of its own
   (`POST /api/cluster/session-place/credential`, signed by the worker) that
   opens only `POST /api/session-place/v1/next` and `.../answer`. Nothing uses
-  this yet: the worker and the program inside the container come later.
+  this yet: what installs it on a worker and in a container comes later.
+- The program inside the container, as one file for the system's Python
+  (`scripts/build_session_start.py`): it fetches orders, starts sessions through
+  tuiui and ends them. When taOS has refused it for ten minutes it ends the
+  sessions without checks by itself, and the owner reads why.
 - What a place may still do follows the ticks, the owner and the record. When
   the last tick goes, sessions without checks are ended, others run on and can
   still be ended, and only then does the credential stop working.

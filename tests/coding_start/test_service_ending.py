@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import threading
 import time
 
 import pytest
@@ -46,17 +47,17 @@ def test_a_forged_note_does_not_stop_end_all(world, what):  # noqa: F811
 
 
 def test_one_that_cannot_be_ended_holds_up_no_other(monkeypatch):
-    from tinyagentos.coding_start import service
+    from tinyagentos.coding_start import runs as runs_mod
     procs = [subprocess.Popen(["sleep", "61"]) for _ in range(2)]
     runs = [{"id": f"{n:032x}", "pid": p.pid, "start": started_at(p.pid), "boot": BOOT, "scope": ""} for n, p in enumerate(procs)]
-    real = service.signal.pidfd_send_signal
+    real = runs_mod.signal.pidfd_send_signal
 
     def send(fd, sig):
         if f"Pid:\t{procs[0].pid}\n" in open(f"/proc/self/fdinfo/{fd}").read():
             raise PermissionError
         real(fd, sig)
 
-    monkeypatch.setattr(service.signal, "pidfd_send_signal", send)
+    monkeypatch.setattr(runs_mod.signal, "pidfd_send_signal", send)
     try:
         assert end_runs(runs, grace_s=0.2) == [False, True]
     finally:
@@ -197,3 +198,16 @@ def test_end_all_counts_even_when_the_book_is_broken(world):  # noqa: F811
 def test_only_scopes_of_sessions_are_found():
     for run_id, path in person_scopes().items():
         assert len(run_id) == 32 and path.endswith(f"/taos-session-{run_id}.scope")
+
+
+@pytest.mark.parametrize("wakes", [True, False])
+def test_a_tuiui_that_nobody_has_opened_is_woken(world, monkeypatch, wakes):  # noqa: F811
+    from tinyagentos.coding_start import service
+    monkeypatch.setattr(service, "_WAKE_S", 1.5)
+    (world.t / "how").write_text("asleep")
+    asked = []
+    world._wake = lambda tuiui, home: (asked.append((tuiui, home)), wakes and threading.Timer(0.5, (world.t / "awake").touch).start())
+    got = world.do(start())
+    assert asked == [(world._tuiui, world._place.home)]
+    assert (got["result"], len(world.runs())) == (("at-computer", 1) if wakes else ("failed", 0))
+    assert not list((world.t / "state/pending").iterdir())
