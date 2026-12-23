@@ -226,3 +226,65 @@ async def test_ten_thousand_tasks_come_in_pages_of_50_newest_first(rig):
 async def test_a_bad_cursor_is_refused(rig, bad):
     r = await rig.get(await rig.device(rig.admin_id), f"?next={bad}")
     assert r.status_code == 422, r.text
+
+
+@pytest.mark.asyncio
+async def test_each_blocker_is_looked_up_by_its_id(rig):
+    from tinyagentos.device_tasks import _BLOCKERS_SQL
+
+    cur = await rig.tasks._db.execute("EXPLAIN QUERY PLAN " + _BLOCKERS_SQL, ('["x"]',))
+    steps = [row[-1] for row in await cur.fetchall()]
+    blocker_steps = [s for s in steps if s.startswith(("SEARCH bt ", "SCAN bt"))]
+    assert len(blocker_steps) == 2 and all("(id=?" in s for s in blocker_steps), steps
+
+
+@pytest.mark.asyncio
+async def test_long_project_and_agent_names_are_cut(rig):
+    pid = await rig.project(rig.admin_id, "p" * 5001)
+    rig.app.state.config.agents = [{"name": "a" * 500}]
+    await rig.tasks.claim_task(await rig.task(pid, "one"), "a" * 500)
+    await rig.app.state.agent_registry.init()
+    r = await rig.get(await rig.device(rig.admin_id))
+    await rig.app.state.agent_registry.close()
+    task = r.json()["tasks"][0]
+    assert (task["project_name"], task["agent"]) == ("p" * 120, "a" * 120)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["archived", "deleted"])
+async def test_tasks_of_a_project_that_is_put_away_are_not_shown(rig, status):
+    pid = await rig.project(rig.admin_id, "Old")
+    await rig.task(pid, "old work")
+    device = await rig.device(rig.admin_id)
+    assert await rig.titles(device) == ["old work"]
+    await rig.projects.set_status(pid, status)
+    assert await rig.titles(device) == []
+
+
+@pytest.mark.asyncio
+async def test_a_blocker_in_another_persons_project_is_not_named(rig):
+    bob_id, bob = rig.person("bob")
+    async with bob:
+        theirs = await rig.task(await rig.project(bob_id, "Bobs"), "bob secret")
+    mine = await rig.project(rig.admin_id, "Mine")
+    await rig.task(mine, "by label", labels=[f"blocked-on:{theirs}"])
+    linked = await rig.task(mine, "by link")
+    await rig.sql(
+        "INSERT INTO task_relationships (id, project_id, from_task_id, to_task_id, kind,"
+        " created_by, created_at) VALUES ('rel-1', ?, ?, ?, 'blocks', 'x', 0)",
+        mine, linked, theirs)
+    r = await rig.get(await rig.device(rig.admin_id))
+    assert [t["blocked_by"] for t in r.json()["tasks"]] == [None, None]
+    assert "bob secret" not in r.text
+    assert {t["title"]: t["state"] for t in r.json()["tasks"]}["by link"] == "blocked"
+
+
+@pytest.mark.asyncio
+async def test_switching_the_right_needs_the_csrf_token(rig):
+    device = await rig.device(rig.admin_id, right=False)
+    token = rig.app.state.auth.create_session(user_id=rig.admin_id, long_lived=True)
+    async with AsyncClient(transport=ASGITransport(app=rig.app), base_url=PLAIN,
+                           cookies={"taos_session": token}) as c:
+        r = await c.put(f"/api/devices/{device['device_id']}/tasks-read", json={"enabled": True})
+    assert r.status_code == 403, r.text
+    assert (await rig.get(device)).status_code == 403

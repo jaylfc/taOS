@@ -12,6 +12,7 @@ import time
 DONE_FOR_S = 24 * 3600
 PAGE = 50
 _TITLE = 120
+_NAME = 120
 _CURSOR = re.compile(r"(\d{1,12}(?:\.\d{1,12})?):([A-Za-z0-9_-]{1,64})")
 
 # Cancelled tasks are none of the five states a device knows, so they are left out.
@@ -38,8 +39,12 @@ WHERE t.id IN (SELECT value FROM json_each(?1))
 UNION ALL
 SELECT t.id, bt.title
 FROM project_tasks t
-JOIN json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) je
-JOIN project_tasks bt ON 'blocked-on:' || bt.id = je.value AND bt.project_id = t.project_id
+-- CROSS JOIN keeps this order, so each blocker is one look-up by its id and not
+-- a walk through the whole project. 'blocked-on:' is eleven characters.
+CROSS JOIN json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) je
+CROSS JOIN project_tasks bt
+  ON je.value GLOB 'blocked-on:*' AND bt.id = substr(je.value, 12)
+  AND bt.project_id = t.project_id
 WHERE t.id IN (SELECT value FROM json_each(?1))
   AND bt.status NOT IN ('closed', 'cancelled')
 """
@@ -113,7 +118,8 @@ async def list_device_tasks(state, user_id: str, after: tuple[float, str] | None
             agent = names[actor]
         tasks.append({
             "id": task_id, "title": title[:_TITLE], "project_id": project_id,
-            "project_name": projects[project_id], "state": shown, "agent": agent,
+            "project_name": projects[project_id][:_NAME], "state": shown,
+            "agent": agent[:_NAME] if agent else None,
             "mine": actor == user_id and shown != "done",
             "updated_at": int(updated_at),
             "blocked_by": why[:_TITLE] if why else None,
