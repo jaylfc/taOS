@@ -84,6 +84,9 @@ whom and when, never what was written, no title and no thread name:
 - Send back `boot` and `seq`. Without them, or when `boot` is another one (taOS
   was started again), there are no pulses: what happened before is no news. One
   answer has the 10 newest.
+- `seq` is the highest number among the pulses this device may see, not a count
+  of everything that happens. It is never lower than the `after` sent with the
+  same `boot`, so nothing comes twice, and 0 while there was nothing to see.
 - Every device gets the same pulses. `at` and `time` let them show a pulse at
   the same moment: a fixed time after `at`.
 - `nodes` are the services, each with its name. Kinds: `message`, `request`,
@@ -91,8 +94,10 @@ whom and when, never what was written, no title and no thread name:
 - Models (`model:<name>`) only with the right `activity:read`, off by default:
   each one asked in the last hour, at most six, with the number of answers and
   for the gateway the provider. A request through the LLM gateway is a
-  `request` and an `answer`; one that failed has no `answer`. An answer in a coding session is one `exchange`
-  from `session:<id>` through the model and back; it needs `sessions:read` too.
+  `request` and an `answer`; one that failed or broke off has no `answer`. An
+  answer in a coding session is one `exchange` from `session:<id>` through the
+  model and back; it needs `sessions:read` too. A model's name is short ("Opus",
+  "qwen3"), and keeps its tag or its whole id where two would look the same.
   Embeddings are not shown yet.
 - An agent is named only when its owner switched it on (below). A message is
   shown only when everybody in its thread is the owner or such an agent, and
