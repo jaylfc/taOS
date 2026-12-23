@@ -27,7 +27,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from tinyagentos.coding_start.controller import Line, NoAnswer, NotUsable
+from tinyagentos.coding_start.launch import BOOT
 from tinyagentos.coding_start.orders import NotAccepted, read_private
+from tinyagentos.coding_start.runs import person_services
 from tinyagentos.coding_start.service import Service
 
 logger = logging.getLogger(__name__)
@@ -45,7 +47,7 @@ UNUSED_EVERY_S = 60.0
 _MOST_ANSWERS = 200
 _MOST_ENDED = 100
 _ID = re.compile(r"[0-9a-f]{32}")
-_WHY = ("refused", "other-owner", "unused")
+_WHY = ("refused", "other-owner", "unused", "services", "machine")
 _now = time.monotonic  # replaced in tests
 
 
@@ -76,6 +78,7 @@ class Loop:
         self._state = state
         self._make, self._read_line, self._post = service_for, read_line, post
         self._lock, self._is_alone = None, False
+        self._ran: dict | None = None  # what ran at the last look, since which start of the machine and services
         self._not_noted = False  # the pair is in use, but what ran before may not all have ended
         self._line: Line | None = None
         self._service: Service | None = None
@@ -215,9 +218,11 @@ class Loop:
         # Only here are starts taken in, so none can come while we look.
         if self._not_noted and self._service.nothing_left():
             self._not_noted = not _keep(self._state / "pair.json", self._pair)
+        running = [r["id"] for r in self._service.runs()]
+        self._look_for_restart(set(running))
         with self._guard:
             ended = dict(self._ended)
-        body = {"running": [r["id"] for r in self._service.runs()][:500], "version": VERSION,
+        body = {"running": running[:500], "version": VERSION,
                 **({"ended": [{"id": i, "why": why} for i, why in ended.items()]} if ended else {})}
         began = _now()
         try:
@@ -238,6 +243,26 @@ class Loop:
             return REFUSED_S if self._refused("dropped") else LONGEST_S
         self._trouble(f"the controller answered {status}")
         return LONGEST_S if status == 409 else self._later()
+
+    def _look_for_restart(self, running: set[str]) -> None:
+        """Why sessions are gone that nobody here ended. Only words for the owner:
+        taOS uses them for a session it still believes to run."""
+        note, before = self._state / "ran.json", self._ran
+        if before is None:  # we were started: the note is from the program before us
+            try:
+                before = read_private(note)
+            except (OSError, ValueError):
+                before = {}
+        now = {"boot": BOOT, "services": person_services(), "ids": sorted(running)[:_MOST_ENDED]}
+        ids = before.get("ids")
+        gone = [i for i in ids if isinstance(i, str) and _ID.fullmatch(i) and i not in running] if isinstance(ids, list) else []
+        if before.get("boot") != BOOT:
+            self._note_ended(gone, "machine")
+        elif before.get("services") != now["services"]:
+            self._note_ended(gone, "services")
+        if now != self._ran:
+            _keep(note, now)
+        self._ran = now
 
     def _later(self) -> float:
         wait, self._back_off = self._back_off, min(self._back_off * 2, LONGEST_S)

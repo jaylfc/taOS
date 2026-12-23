@@ -16,6 +16,7 @@ from .test_loop import DROPPED, LINE, place  # noqa: F401 (a fixture)
 from .test_service import order, scopes_of_this_test, start, world  # noqa: F401 (a fixture)
 from tinyagentos.coding_start import loop as loop_mod, runs, service as service_mod
 from tinyagentos.coding_start.controller import Line
+from tinyagentos.coding_start.runs import end_runs
 
 HOLD = "import fcntl, sys, time; f = open(sys.argv[1], 'a+'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(60)"
 
@@ -168,6 +169,41 @@ def test_refused_and_not_certain_is_looked_at_again_soon(place):  # noqa: F811
     assert place.minutes(10.1) == loop_mod.LONGEST_S
     place.loop._service._scopes = scopes_of_this_test
     assert place.minutes(1) == loop_mod.REFUSED_S
+
+
+# -- why a session is gone ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("why", ["services", "machine", None])
+@pytest.mark.parametrize("again", [False, True])
+def test_a_restart_is_named_as_the_reason(place, monkeypatch, why, again):  # noqa: F811
+    """Only for what still ran at the last look, also when this program was restarted."""
+    monkeypatch.setattr(loop_mod, "person_services", lambda: 1)
+    before, after = start(), start()
+    place.do(before)
+    place.do(after)
+    place.do(order("end", run=before["id"]))
+    place.loop.turn()
+    end_runs(place.s.runs(), grace_s=0.2)  # as a restart does it: nobody here ordered it
+    if why == "services":
+        monkeypatch.setattr(loop_mod, "person_services", lambda: 2)
+    elif why == "machine":
+        monkeypatch.setattr(loop_mod, "BOOT", "another")
+    if again:
+        place.new()
+    place.loop.turn()
+    assert place.asked[-1][1].get("ended") == ([{"id": after["id"], "why": why}] if why else None)
+    place.loop.turn()
+    assert "ended" not in place.asked[-1][1]
+
+
+@pytest.mark.parametrize("text", ["x", '{"ids": 7}', '{"ids": [7, "../x", null], "boot": 1}', "[]"])
+def test_a_note_of_what_ran_that_says_nothing(place, text):  # noqa: F811
+    place.new()
+    (place.state / "ran.json").write_text(text)
+    (place.state / "ran.json").chmod(0o600)
+    place.loop.turn()
+    assert "ended" not in place.asked[-1][1]
 
 
 # -- tuiui -----------------------------------------------------------------------------

@@ -324,6 +324,15 @@ async def test_the_owner_reads_why_a_place_ended_a_session(real):
         assert (await real.post(cred, NEXT, {"running": [], "ended": bad})).status_code == 400
 
 
+@pytest.mark.parametrize("why, text", [("services", "ended when the computer restarted this person's services"), ("machine", "ended when the computer restarted")])
+async def test_a_restart_is_a_reason_too(real, why, text):
+    rid = await real.container()
+    d, cred = await real.ready(rid)
+    run = await real.risky(d, cred, rid)
+    await real.post(cred, NEXT, {"running": [], "ended": [{"id": run, "why": why}]})
+    assert ((got := await real.store.get(run))["state"], got["error"]) == ("ended", text)
+
+
 async def test_the_reason_is_kept_when_it_had_vanished_from_the_list_before(real):
     rid = await real.container()
     d, cred = await real.ready(rid)

@@ -332,7 +332,8 @@ worker".
   `{"running": [ids]}`, optionally `version` and `ended`) waits up to 25 seconds and returns
   `{order, signature}` or 204. A newer poll of the same place ends the older
   one with 409. `ended` is `[{"id", "why"}]`, sessions the place ended without an
-  order: `refused`, `other-owner` or `unused`. The owner reads the reason. A 200
+  order: `refused`, `other-owner` or `unused`, or that went with a restart of the
+  person's `services` or of the `machine`. The owner reads the reason. A 200
   or 204 confirms them.
 - `POST /api/session-place/v1/answer` with `{"id", "answer"}`: 200, or 404 when
   there is no such order, so that repeating it is of no use.

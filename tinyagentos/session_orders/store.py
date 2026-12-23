@@ -25,6 +25,8 @@ ENDED_BECAUSE = {
     "refused": "ended at the machine: taOS had refused it for ten minutes",
     "other-owner": "ended at the machine: it belongs to another place or person now",
     "unused": "ended at the machine: it ran without checks and nobody used it",
+    "services": "ended when the computer restarted this person's services",
+    "machine": "ended when the computer restarted",
 }
 _clock = time.time  # replaced in tests
 

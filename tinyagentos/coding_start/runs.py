@@ -97,6 +97,15 @@ def person_scopes() -> tuple[dict[str, str], bool]:
     return found, sure
 
 
+def person_services() -> int:
+    """Which start of the person's own systemd this is; 0 while there is none. The
+    cgroups of the sessions lie below it and end with it."""
+    try:
+        return os.stat(_CGROUPS / f"user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service").st_ino
+    except OSError:
+        return 0
+
+
 def terminal_times(run: dict) -> tuple[float, float] | None:
     """(last input, last output) at the program's terminal, in steps of 8 s."""
     try:
