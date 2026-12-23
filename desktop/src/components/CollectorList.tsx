@@ -110,8 +110,8 @@ export function CollectorList() {
       )}
       <ul className="space-y-1">
         {items.map((c) => (
-          <li key={c.collector_id} className="flex items-center justify-between gap-3 min-h-9">
-            <span className="min-w-0 text-xs text-shell-text break-words">
+          <li key={c.collector_id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 min-h-9">
+            <span className="min-w-0 flex-1 text-xs text-shell-text break-words">
               {c.machine}{" "}
               <span className="text-shell-text-tertiary">{c.status.replace("_", " ")}</span>
               {c.reason && (
@@ -130,8 +130,8 @@ export function CollectorList() {
               </Button>
             )}
             {would?.id === c.collector_id ? (
-              <span role="group" aria-label={`Switch off ${c.machine}?`} className="flex items-center gap-2">
-                <span className="text-xs text-shell-text">
+              <span role="group" aria-label={`Switch off ${c.machine}?`} className="basis-full flex flex-wrap items-center gap-2 pb-1">
+                <span className="basis-full text-xs text-shell-text">
                   {would.ending === 1
                     ? "One session without checks runs there and will be ended."
                     : `${would.ending} sessions without checks run there and will be ended.`}

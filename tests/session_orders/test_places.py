@@ -393,7 +393,7 @@ async def states(real):
 async def test_the_state_of_a_place(real):
     rid = await real.container()
     assert await states(real) == {rid: "not-ticked"}
-    await real.w.device(places=(rid,))
+    d = await real.w.device(places=(rid,))
     assert await states(real) == {rid: "setting-up"}
     real.w.clock.off = 130
     assert await states(real) == {rid: "offline"}  # the worker is off
@@ -407,6 +407,7 @@ async def test_the_state_of_a_place(real):
     assert await states(real) == {rid: "offline"}
     await real.state.app_containers.set_collector_off(rid, True)
     assert await states(real) == {rid: "off"}
+    assert (await real.w.start(d, place=rid)).json() == {"error": "its list of coding sessions is switched off in taOS", "state": "off"}
 
 
 async def test_not_ready_costs_no_pin_and_no_start(real, monkeypatch):
@@ -422,7 +423,7 @@ async def test_not_ready_costs_no_pin_and_no_start(real, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr("tinyagentos.session_orders.desk.check_for", asked)
         r = await real.w.start(d, place=rid, mode="no-checks", pin="0000")
-    assert (r.status_code, r.json()) == (409, {"error": "place_not_ready", "state": "offline"})
+    assert (r.status_code, r.json()) == (409, {"error": "it cannot be reached right now", "state": "offline"})
     assert (await real.w.order(d, rid, kind="folders", **FOLDER)).status_code == 409
     assert len(await real.store.list_starts(real.w.uid)) == 1
     # The answer to the first one got lost: the same again, whatever the place is now.

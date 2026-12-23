@@ -61,12 +61,15 @@ export function SessionPlaces({ deviceId }: { deviceId: string }) {
   // The device on screen: an answer for another one is dropped.
   const shown = useRef(url);
   shown.current = url;
+  const latest = useRef(0); // only the newest request may change the list
 
   const read = useCallback(
-    (init?: RequestInit) =>
-      ask<{ places: Place[] }>(url, init).then((got) => {
-        if (shown.current === url) setPlaces(Array.isArray(got.places) ? got.places : []);
-      }),
+    (init?: RequestInit) => {
+      const mine = ++latest.current;
+      return ask<{ places: Place[] }>(url, init).then((got) => {
+        if (shown.current === url && mine === latest.current) setPlaces(Array.isArray(got.places) ? got.places : []);
+      });
+    },
     [url],
   );
   useEffect(() => {
@@ -75,6 +78,14 @@ export function SessionPlaces({ deviceId }: { deviceId: string }) {
     read().catch(() => {}); // an older taOS cannot do this: show nothing
   }, [read]);
   useDevicesChanged(useCallback(() => void read().catch(() => {}), [read]));
+  // Being set up, ready and out of reach come with no event.
+  const ticked = places.some((p) => p.on && p.state);
+  const waits = places.some((p) => p.on && p.state && p.state !== "ready");
+  useEffect(() => {
+    if (!ticked || busy) return;
+    const again = setInterval(() => void read().catch(() => {}), waits ? 5000 : 30000);
+    return () => clearInterval(again);
+  }, [read, ticked, waits, busy]);
 
   async function change(id: string, on: boolean) {
     setBusy(true);
@@ -209,16 +220,19 @@ export function SessionStarts() {
           That did not work. Try again.
         </p>
       )}
-      <ul className="space-y-1 max-h-64 overflow-y-auto">
+      <ul className="space-y-2 max-h-64 overflow-y-auto">
         {starts.map((s) => (
           <li key={s.id} className="flex items-center justify-between gap-3 min-h-9">
             <div className="min-w-0">
               <p className="text-xs text-shell-text truncate">
                 {s.tool_name} on {s.place_name}
-                <span className={s.risky ? "text-amber-300" : "text-shell-text-secondary"}> · {s.mode_name}</span>
               </p>
+              {/* Not on the line above: a long name would cut it off. */}
               <p className="text-xs text-shell-text-secondary">
-                {says(s)} · {s.device_name}, {new Date(s.made_at * 1000).toLocaleString()}
+                <span className={s.risky ? "text-amber-300" : undefined}>{s.mode_name}</span> · {says(s)}
+              </p>
+              <p className="text-xs text-shell-text-tertiary">
+                {s.device_name}, {new Date(s.made_at * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
               </p>
             </div>
             {!OVER.includes(s.state) && !s.unreachable && (
@@ -226,7 +240,7 @@ export function SessionStarts() {
                 variant="secondary"
                 size="sm"
                 disabled={busy || s.ending === "asked"}
-                aria-label={`End ${s.tool_name} on ${s.place_name}`}
+                aria-label={`End ${s.tool_name} on ${s.place_name}, ${s.mode_name}`}
                 onClick={() => act(`${encodeURIComponent(s.id)}/end`)}
               >
                 End

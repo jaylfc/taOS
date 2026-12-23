@@ -17,7 +17,7 @@
   still be ended, and only then does the credential stop working.
 - A place now has a state (`ready`, `setting-up`, `root-step`, `offline`, `off`,
   `not-ticked`). Ordering something at one that is not ready is refused with
-  409 `place_not_ready`, before a PIN is asked for.
+  409, the `state` and a sentence for the device, before a PIN is asked for.
 
 ### Changed
 

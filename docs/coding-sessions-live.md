@@ -355,7 +355,7 @@ a `state`: `ready` (polled within 60 seconds), `setting-up`, `no-room` (too
 many containers on that worker for one list), `root-step` (the worker is there
 but does not ask for places: run the root step again), `setup-refused` (the
 container lacks something, named in `missing`), `offline`, `off` or `not-ticked`.
-Ordering at one that is not `ready` gives 409 `place_not_ready` with the state.
+Ordering at one that is not `ready` gives 409 with that `state` and, as `error`, a sentence for the device.
 
 Switching off a container's list
 (`DELETE /api/coding-sessions/collector/credentials/{id}`) gives 409

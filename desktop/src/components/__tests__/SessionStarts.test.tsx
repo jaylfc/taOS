@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SessionPlaces, SessionStarts } from "../SessionStarts";
+import { DEVICES_CHANGED } from "@/lib/devices-changed";
 
 const answer = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -61,6 +62,41 @@ describe("SessionPlaces", () => {
     expect(screen.getByRole("listitem").textContent).toBe(`box${text}`);
   });
 
+  it("looks again by itself until a machine is ready", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let state = "setting-up";
+      vi.stubGlobal("fetch", vi.fn(() => answer({ places: [{ id: "a", name: "box", on: true, state }] })));
+      render(<SessionPlaces deviceId="d1" />);
+      await screen.findByText("Being set up");
+      state = "ready";
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(screen.queryByText("Being set up")).toBeNull();
+      state = "offline";
+      await act(() => vi.advanceTimersByTimeAsync(30100));
+      expect(screen.queryByText("Not reachable right now")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not let an older answer undo a change", async () => {
+    let late: (v: Response) => void = () => {};
+    let gets = 0;
+    vi.stubGlobal("fetch", vi.fn((_: string, init?: RequestInit) => {
+      const box = (on: boolean) => new Response(JSON.stringify({ places: [{ id: "a", name: "box", on, state: "ready" }] }));
+      if (init) return Promise.resolve(box(true));
+      return ++gets === 1 ? Promise.resolve(box(false)) : new Promise<Response>((r) => { late = () => r(box(false)); });
+    }));
+    render(<SessionPlaces deviceId="d1" />);
+    const one = await screen.findByRole("switch");
+    act(() => void window.dispatchEvent(new Event(DEVICES_CHANGED)));
+    fireEvent.click(one);
+    await waitFor(() => expect(one.getAttribute("aria-checked")).toBe("true"));
+    await act(async () => late(new Response()));
+    expect(one.getAttribute("aria-checked")).toBe("true");
+  });
+
   it("keeps the old state when saving fails", async () => {
     vi.stubGlobal("fetch", vi.fn((_: string, init?: RequestInit) =>
       init ? answer({}, 500) : answer({ places: [{ id: "a", name: "box", on: false }] })));
@@ -92,15 +128,15 @@ describe("SessionStarts", () => {
   ])("says how it stands: %o", async (over, text, canEnd) => {
     vi.stubGlobal("fetch", vi.fn(() => answer({ starts: [start(over)] })));
     render(<SessionStarts />);
-    await screen.findByText(new RegExp(`^${text}`.replace(/[.]/g, "\\.")));
-    expect(screen.queryByRole("button", { name: "End Claude Code on workbench" }) !== null).toBe(canEnd);
+    expect((await screen.findByRole("listitem")).textContent).toContain(`Ask · ${text}Slate, `);
+    expect(screen.queryByRole("button", { name: "End Claude Code on workbench, Ask" }) !== null).toBe(canEnd);
   });
 
   it("ends one, and asks once more before it stops all", async () => {
     const fetch = vi.fn((_: string, init?: RequestInit) => answer(init ? { asked: true } : { starts: [start()] }));
     vi.stubGlobal("fetch", fetch);
     render(<SessionStarts />);
-    fireEvent.click(await screen.findByRole("button", { name: "End Claude Code on workbench" }));
+    fireEvent.click(await screen.findByRole("button", { name: "End Claude Code on workbench, Ask" }));
     await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/session-starts/r1/end", { method: "POST" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "End all and stop starting" })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "End all and stop starting" }));

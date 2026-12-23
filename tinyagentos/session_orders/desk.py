@@ -33,6 +33,15 @@ _now = time.monotonic  # both replaced in tests
 _wall = time.time
 
 
+# Shown on the device as they are. Programs go by the ``state`` beside them.
+_LOOK_THERE = "it cannot be used yet, taOS says why under Cluster, Devices"
+NOT_READY = {
+    "off": "its list of coding sessions is switched off in taOS",
+    "offline": "it cannot be reached right now",
+    "setting-up": "it is still being set up, try again in a minute",
+}
+
+
 class Refused(Exception):
     def __init__(self, status: int, error: str, **more):
         super().__init__(error)
@@ -100,7 +109,7 @@ class Desk:
     @staticmethod
     def _ready(place: dict) -> None:
         if place.get("state", "ready") != "ready":
-            raise Refused(409, "place_not_ready", state=place["state"])
+            raise Refused(409, NOT_READY.get(place["state"], _LOOK_THERE), state=place["state"])
 
     async def ask(self, device: dict, place_id: str, kind: str, choices: dict) -> str:
         """A list, a new folder or the tools. Returns the id to ask for the answer."""
