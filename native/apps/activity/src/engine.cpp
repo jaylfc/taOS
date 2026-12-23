@@ -6,6 +6,7 @@
 
 #include "fmt.h"
 #include "taosqt/error.h"
+#include <taosqt/livequery.h>
 
 using namespace Qt::StringLiterals;
 
@@ -38,6 +39,19 @@ constexpr int kWorkersMs = 10000;
 ActivityEngine::ActivityEngine(QObject *parent) : QObject(parent)
 {
     m_poll.setInterval(kPollMs);
+    m_workersLiveQuery = new Taos::LiveQuery(client(), u"cluster.workers"_s, {}, {u"cluster.workers.changed"_s},
+                                              {}, this);
+    connect(m_workersLiveQuery, &Taos::LiveQuery::loaded, this, [this] {
+        m_workersLive = m_workersLiveQuery->live();
+        Q_EMIT workersLiveChanged();
+        refreshWorkers();
+    });
+    connect(m_workersLiveQuery, &Taos::LiveQuery::failed, this, [this](const Taos::Error &error) {
+        m_workersLive = false;
+        Q_EMIT workersLiveChanged();
+    });
+    connect(m_workersLiveQuery, &Taos::LiveQuery::loadingChanged, this, [this] { Q_EMIT workersLiveChanged(); });
+    connect(m_workersLiveQuery, &Taos::LiveQuery::liveChanged, this, [this] { refreshWorkers(); });
     // m_workersTimer removed: /api/cluster/workers is now kept fresh via LiveQuery
     // with cluster.workers.changed event kind (tsk-t67734). The timer only refetched
     // the same data unnecessarily.

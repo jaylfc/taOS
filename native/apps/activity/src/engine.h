@@ -101,6 +101,7 @@ Q_SIGNALS:
     /// One batch finished (for tests and for the busy indicator).
     void batchFinished(bool activityOk);
     void workersFinished(bool ok);
+    void workersLiveChanged();
 
 private:
     void fetchBatch();
@@ -130,6 +131,7 @@ private:
     QVariantList m_tasks;
     QVariantList m_workersRaw;
     QVariantList m_workersView;
+    bool m_workersLive = false;
     QVariantMap m_history;
     RestartPhase m_restartPhase = RestartIdle;
     QVariantMap m_restartResult;

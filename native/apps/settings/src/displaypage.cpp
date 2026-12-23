@@ -14,11 +14,12 @@ DisplayPage::DisplayPage(SwayRunner *sway, const DisplayConfigFile &cfg, const Q
 {
     m_liveQuery = new Taos::LiveQuery(nullptr, u"settings.changed"_s, {}, {u"settings.changed"_s, u"providers.changed"_s, u"cluster.workers.changed"_s, u"models.changed"_s},
                                       {}, this);
-    connect(m_liveQuery, &Taos::LiveQuery::loaded, this, [this] {
+connect(m_liveQuery, &Taos::LiveQuery::loaded, this, [this] {
         m_live = m_liveQuery->live();
         Q_EMIT liveChanged();
         update(m_ctl.refresh());
     });
+    connect(m_liveQuery, &Taos::LiveQuery::liveChanged, this, [this] { update(m_ctl.refresh()); Q_EMIT liveChanged(); });
     connect(m_liveQuery, &Taos::LiveQuery::failed, this, [this](const Taos::Error &error) {
         m_errorText = error.userMessage();
         Q_EMIT stateChanged();
