@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { X } from "lucide-react";
 import { ModelPickerFlow, type AgentModel } from "./ModelPickerFlow";
 import { HostBadge } from "./HostBadge";
+import { uniqueModelHost } from "@/lib/model-host";
 import { loadAgentModels } from "@/lib/models";
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
 
@@ -80,8 +81,8 @@ export function TaosAssistantSettings({ open, onClose }: Props) {
             <span className="inline-flex items-center gap-1.5 text-xs text-shell-text-tertiary mr-auto ml-3 min-w-0">
               <span className="truncate max-w-[120px]">{model}</span>
               {(() => {
-                const m = models.find(mo => mo.id === model);
-                return m?.host ? <HostBadge host={m.host} hostKind={m.hostKind} /> : null;
+                const h = uniqueModelHost(models, model);
+                return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
               })()}
             </span>
           )}

@@ -297,16 +297,20 @@ export function AppCard(props: {
   // #760: the card badges the machine's NAME, never its raw host. The
   // backend records runtime_host as the address the controller uses to
   // reach the service (an IP/hostname); resolve it back to the install
-  // target's friendly name. The controller itself gets no badge.
+  // target's friendly name. The controller itself gets no badge, and an
+  // address that matches no target is left unbadged rather than shown as
+  // if it were a name. (Python's urlparse strips IPv6 brackets from the
+  // recorded host; JS URL.hostname keeps them — normalise both sides.)
   const runtimeHostName = ((): string | null => {
     if (!runtimeHost) return null;
-    const h = runtimeHost.trim().toLowerCase();
+    const unbracket = (x: string) => x.replace(/^\[|\]$/g, "");
+    const h = unbracket(runtimeHost.trim().toLowerCase());
     if (h === "127.0.0.1" || h === "localhost" || h === "::1") return null;
     const match = installTargets.find((t) => {
       if (t.type !== "remote" || !t.addr) return false;
-      try { return new URL(t.addr).hostname === runtimeHost; } catch { return false; }
+      try { return unbracket(new URL(t.addr).hostname.toLowerCase()) === h; } catch { return false; }
     });
-    return match ? (match.friendly_name ?? match.name) : runtimeHost;
+    return match ? (match.friendly_name ?? match.name) : null;
   })();
   const [busy, setBusy] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<string>(defaultTargetRemote ?? "local");

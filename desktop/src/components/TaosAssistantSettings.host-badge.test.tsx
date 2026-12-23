@@ -9,10 +9,14 @@ import { useTaosAgentStore } from "@/stores/taos-agent-store";
 // ModelPickerFlow is mocked out so the only badge that can appear is the
 // saved-state one in the header.
 
+const catalog = vi.hoisted(() => ({
+  models: [
+    { id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" as const },
+  ] as { id: string; name: string; host: string; hostKind: "controller" | "worker" | "cloud" }[],
+}));
+
 vi.mock("@/lib/models", () => ({
-  loadAgentModels: vi.fn(async () => [
-    { id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" },
-  ]),
+  loadAgentModels: vi.fn(async () => catalog.models),
 }));
 
 vi.mock("./ModelPickerFlow", () => ({ ModelPickerFlow: () => null }));
@@ -20,6 +24,9 @@ vi.mock("./ModelPickerFlow", () => ({ ModelPickerFlow: () => null }));
 const mockFetch = vi.fn();
 
 beforeEach(() => {
+  catalog.models = [
+    { id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" },
+  ];
   useTaosAgentStore.setState({
     isOpen: false,
     messages: [],
@@ -42,5 +49,19 @@ describe("TaosAssistantSettings saved-state host badge (#760)", () => {
   it("badges the current model in the header when it is worker-hosted", async () => {
     render(<TaosAssistantSettings open={true} onClose={vi.fn()} />);
     expect(await screen.findByRole("img", { name: "Hosted on gpu-box" })).toBeTruthy();
+  });
+
+  it("shows no badge when the saved id exists on more than one host", async () => {
+    // The saved settings hold only the bare model id; when the catalog has
+    // that id on two workers, no single host can be named truthfully.
+    catalog.models = [
+      { id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" },
+      { id: "worker-model", name: "Worker Model", host: "gpu-box-2", hostKind: "worker" },
+    ];
+    render(<TaosAssistantSettings open={true} onClose={vi.fn()} />);
+    // Wait for the model name itself to render (catalog applied), then
+    // assert neither host was badged.
+    expect(await screen.findAllByText("worker-model")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /hosted on/i })).toBeNull();
   });
 });

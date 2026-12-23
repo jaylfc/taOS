@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Play, X, ChevronRight, ChevronLeft, Check, Plus } from "lucide-react";
 import { fetchClusterWorkers, workersToAggregated, CLOUD_PROVIDER_TYPES } from "@/lib/models";
 import { HostBadge } from "@/components/HostBadge";
+import { uniqueModelHost } from "@/lib/model-host";
 import { availableKvQuantOptions, type KvQuantOptions } from "@/lib/cluster";
 import { EmojiPickerField } from "@/components/EmojiPicker";
 import {
@@ -1357,8 +1358,8 @@ export function DeployWizard({
                           {models.find(m => m.id === selectedModel)?.name ?? selectedModel}
                         </div>
                         {(() => {
-                          const m = models.find(mo => mo.id === selectedModel);
-                          return m?.host ? <HostBadge host={m.host} hostKind={m.hostKind} /> : null;
+                          const h = uniqueModelHost(models, selectedModel);
+                          return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
                         })()}
                       </div>
                       <div className="text-xs text-shell-text-tertiary mt-0.5">{selectedModel}</div>
@@ -1556,8 +1557,8 @@ export function DeployWizard({
                         {models.find(mo => mo.id === m)?.name ?? m}
                       </span>
                       {(() => {
-                        const fm = models.find(mo => mo.id === m);
-                        return fm?.host ? <HostBadge host={fm.host} hostKind={fm.hostKind} /> : null;
+                        const fh = uniqueModelHost(models, m);
+                        return fh ? <HostBadge host={fh.host} hostKind={fh.hostKind} /> : null;
                       })()}
                       <button
                         onClick={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))}
@@ -1697,15 +1698,26 @@ export function DeployWizard({
                       {label === "Color" && (
                         <span className="w-3 h-3 rounded-full inline-block" style={{ backgroundColor: value }} />
                       )}
-                      {value}
+                      {label === "Fallbacks" && fallbackModels.filter(Boolean).length > 0 ? (
+                        <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                          {fallbackModels.filter(Boolean).map((fid, i) => {
+                            const fh = uniqueModelHost(models, fid);
+                            return (
+                              <span key={fid} className="inline-flex items-center gap-1.5">
+                                {i > 0 ? <span aria-hidden="true">,</span> : null}
+                                {models.find((mo) => mo.id === fid)?.name ?? fid}
+                                {fh ? <HostBadge host={fh.host} hostKind={fh.hostKind} /> : null}
+                              </span>
+                            );
+                          })}
+                        </span>
+                      ) : (
+                        value
+                      )}
                       {label === "Model" && (() => {
-                        const m = models.find(mo => mo.id === selectedModel);
-                        return m?.host ? <HostBadge host={m.host} hostKind={m.hostKind} /> : null;
+                        const h = uniqueModelHost(models, selectedModel);
+                        return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
                       })()}
-                      {label === "Fallbacks" && fallbackModels.filter(Boolean).map((fid) => {
-                        const m = models.find(mo => mo.id === fid);
-                        return m?.host ? <HostBadge key={fid} host={m.host} hostKind={m.hostKind} /> : null;
-                      })}
                     </span>
                   </div>
                 ))}

@@ -13,6 +13,11 @@ const targets: InstallTarget[] = [
   { name: "gpu-box", label: "gpu-box", type: "remote", addr: "https://192.168.1.20:8443" },
 ];
 
+const v6Targets: InstallTarget[] = [
+  { name: "local", label: "This controller", type: "local" },
+  { name: "gpu-box", label: "gpu-box", type: "remote", addr: "https://[fd00::20]:8443" },
+];
+
 function installedApp(over: Partial<CatalogApp>): CatalogApp {
   return {
     id: "some-service",
@@ -27,14 +32,14 @@ function installedApp(over: Partial<CatalogApp>): CatalogApp {
   } as CatalogApp;
 }
 
-function renderCard(runtimeHost: string | null) {
+function renderCard(runtimeHost: string | null, tgts: InstallTarget[] = targets) {
   return render(
     <AppCard
       app={installedApp({})}
       affected={0}
       onInstall={() => {}}
       onUninstall={() => {}}
-      installTargets={targets}
+      installTargets={tgts}
       runtimeHost={runtimeHost}
     />,
   );
@@ -58,5 +63,21 @@ describe("StoreApp installed-app host badge (#760)", () => {
     renderCard("127.0.0.1");
     expect(screen.queryByRole("img", { name: /hosted on/i })).toBeNull();
     expect(screen.queryByText(/on controller/i)).toBeNull();
+  });
+
+  it("matches an IPv6 target address against the bracket-free runtime host", () => {
+    // The backend records runtime_host via Python's urlparse().hostname,
+    // which strips the brackets ("fd00::20"); JS URL.hostname keeps them.
+    renderCard("fd00::20", v6Targets);
+    expect(screen.getByRole("img", { name: "Hosted on gpu-box" })).toBeTruthy();
+    expect(screen.queryByText(/fd00::20/)).toBeNull();
+  });
+
+  it("shows no badge when the runtime host matches no install target", () => {
+    // An unresolved address must not be passed to the badge as if it were
+    // a machine name (#760: name, never URL/address).
+    renderCard("10.9.9.9");
+    expect(screen.queryByRole("img", { name: /hosted on/i })).toBeNull();
+    expect(screen.queryByText(/10\.9\.9\.9/)).toBeNull();
   });
 });

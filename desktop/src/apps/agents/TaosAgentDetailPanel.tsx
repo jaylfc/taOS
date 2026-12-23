@@ -4,6 +4,7 @@ import { ModelPickerModal } from "@/components/ModelPickerModal";
 import type { AgentModel } from "@/components/ModelPickerFlow";
 import { loadAgentModels } from "@/lib/models";
 import { HostBadge } from "@/components/HostBadge";
+import { uniqueModelHost } from "@/lib/model-host";
 import { TaosAgentShellTab } from "./TaosAgentShellTab";
 import {
   fetchTaosAgentConfig,
@@ -75,7 +76,10 @@ export function TaosAgentDetailPanel({
   useEffect(() => { load(); ensureModelsLoaded(); }, []);
 
   async function ensureModelsLoaded() {
-    if (modelsLoaded) return;
+    // Retry when a previous attempt left the catalog empty (e.g. the
+    // mount-time prefetch raced a transient endpoint failure): latching
+    // an empty catalog would strand the picker until the panel reopens.
+    if (modelsLoaded && models.length > 0) return;
     try {
       // Use the same unified loader as the agent deploy picker so the taOS
       // agent chooser lists exactly the same models (controller-catalog,
@@ -216,8 +220,8 @@ export function TaosAgentDetailPanel({
                   <span className="opacity-60 text-sm">Model</span>
                   <code className="text-sm">{currentModel || "(not set)"}</code>
                   {(() => {
-                    const m = models.find(mo => mo.id === currentModel);
-                    return m?.host ? <HostBadge host={m.host} hostKind={m.hostKind} /> : null;
+                    const h = currentModel ? uniqueModelHost(models, currentModel) : null;
+                    return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
                   })()}
                   <button
                     onClick={async () => { setPickerOpen(true); await ensureModelsLoaded(); }}
@@ -255,8 +259,8 @@ export function TaosAgentDetailPanel({
                           >
                             <code>{m}</code>
                             {(() => {
-                              const pm = models.find(mo => mo.id === m);
-                              return pm?.host ? <HostBadge host={pm.host} hostKind={pm.hostKind} /> : null;
+                              const ph = uniqueModelHost(models, m);
+                              return ph ? <HostBadge host={ph.host} hostKind={ph.hostKind} /> : null;
                             })()}
                             {isCurrent && (
                               <span
