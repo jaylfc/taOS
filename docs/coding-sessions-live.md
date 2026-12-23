@@ -313,6 +313,50 @@ A renewed credential is taken up while the collector runs: the rows it holds and
 the last good controller address stay. Switching off is possible also while a
 container is set aside; only an admin can continue one.
 
+### Places: containers where a device may start sessions
+
+A recorded container on a paired worker is a place its owner can tick for a
+device. The tick is the permission, there is no other switch. The part inside
+the container and the worker's part are not there yet, so nothing polls today.
+
+- The worker's signed list has a second field, `files`: the containers whose
+  start credential it looks after, with their `purposes` (`session-start`).
+  A container missing there means "nothing to do", never "remove the file".
+- `POST /api/cluster/session-place/credential` (https, signed by the worker,
+  body as for the collector's credential, optionally `helper_version`) returns
+  a signed `put` order with purpose `session-start`. The file has five lines:
+  credential (`taosplc_...`), certificate fingerprint, port, place id, owner.
+  It is renewed after 20 hours; after 24 it fetches End orders only.
+- `POST /api/session-place/v1/next` (https, the place's credential, body
+  `{"running": [ids]}`, optionally `version`) waits up to 25 seconds and returns
+  `{order, signature}` or 204. A newer poll of the same place ends the older
+  one with 409.
+- `POST /api/session-place/v1/answer` with `{"id", "answer"}`: 200, or 404 when
+  there is no such order, so that repeating it is of no use.
+- 401 with exactly `{"error": "place_dropped"}` means this credential will never
+  work again. Any other answer, another 401 too, says nothing about the place.
+
+What a credential may still do, the first that is so:
+
+| What is so | What happens |
+|---|---|
+| another instance, set aside, given back, worker paired again or removed | stops working at once |
+| the owner was removed | one last End all, then it stops working |
+| the owner is not in the accounts, or they cannot be read | nothing new: no starts and no new Ends |
+| no tick left, list switched off, owner of a taken-over container no longer an admin | sessions without checks are ended, others run on and can be ended; it stops working when none is left |
+| none of these | everything |
+
+`GET /api/devices/{id}/session-places` and the device's own list give each place
+a `state`: `ready` (polled within 60 seconds), `setting-up`, `root-step` (the
+worker is there but does not ask for places), `offline`, `off` or `not-ticked`.
+Ordering at one that is not `ready` gives 409 `place_not_ready` with the state.
+
+Switching off a container's list
+(`DELETE /api/coding-sessions/collector/credentials/{id}`) gives 409
+`sessions_would_end` with their number in `ending` while sessions without checks
+run there. Send it again with `?ending=<number>` to agree; if there are more by
+then, it asks again.
+
 ## The root step on a paired worker
 
 A worker installed to run as `taos` cannot reach the containers beside it. One

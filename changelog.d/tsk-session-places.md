@@ -1,0 +1,22 @@
+### Added
+
+- Recorded containers on paired workers can become places where a paired device
+  starts coding sessions. Each gets a credential of its own
+  (`POST /api/cluster/session-place/credential`, signed by the worker) that
+  opens only `POST /api/session-place/v1/next` and `.../answer`. Nothing uses
+  this yet: the worker and the program inside the container come later.
+- What a place may still do follows the ticks, the owner and the record. When
+  the last tick goes, sessions without checks are ended, others run on and can
+  still be ended, and only then does the credential stop working.
+- A place now has a state (`ready`, `setting-up`, `root-step`, `offline`, `off`,
+  `not-ticked`). Ordering something at one that is not ready is refused with
+  409 `place_not_ready`, before a PIN is asked for.
+
+### Changed
+
+- Switching off the coding sessions list of a container is refused with 409 and
+  the number of sessions without checks that would end there, until it is sent
+  again with `?ending=<number>`.
+- The removal of a person that was interrupted is finished by the running
+  controller, no longer only at the next start.
+- Upgrade: two new tables in `session_orders.db`, nothing to do.

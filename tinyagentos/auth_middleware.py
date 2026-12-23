@@ -1035,7 +1035,11 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     # A paired worker about its own containers; signed, checked by the route.
     if method == "POST" and path in ("/api/cluster/coding-collector/containers",
-                                     "/api/cluster/coding-collector/credential"):
+                                     "/api/cluster/coding-collector/credential",
+                                     "/api/cluster/session-place/credential"):
+        return True
+    # A place about its own orders: the route checks the place's credential.
+    if method == "POST" and path in ("/api/session-place/v1/next", "/api/session-place/v1/answer"):
         return True
     if method == "GET" and re.fullmatch(r"/api/coding-sessions/collector/requests/[0-9a-f]{32}", path):
         return True

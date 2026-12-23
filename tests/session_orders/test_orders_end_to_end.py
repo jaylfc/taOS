@@ -5,14 +5,14 @@ import asyncio
 import json
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
 pytestmark = pytest.mark.asyncio
 
 
-from .conftest import FOLDER, ORDERS, PIN
+from .conftest import FOLDER, ORDERS, PIN, TLS
 from tinyagentos.coding_start import orders as place_orders
 from tinyagentos.device_removal import block_device, remove_device
-from tinyagentos.routes.session_orders import desk
 from tinyagentos.session_orders import desk as desk_mod
 
 
@@ -243,7 +243,7 @@ async def test_odd_device_names_do_not_stop_an_order(world, name):
     assert (await world.fetch())["device_name"]
 
 
-async def test_all_the_way_through_the_service_of_the_place(world, tmp_path):
+async def test_all_the_way_through_the_service_of_the_place(world, tmp_path, monkeypatch):
     """Device, controller, signature, service: only tuiui is a stand-in."""
     import os
     import sys
@@ -270,13 +270,18 @@ async def test_all_the_way_through_the_service_of_the_place(world, tmp_path):
     service = Service(Place.read(fixed, owner=os.getuid()), tmp_path / "s", place_orders.Limits(), place_id="p1", owner=world.uid,
                       verify=world.verify, tuiui=str(tuiui), launcher=launcher, scopes=dict)
     d = await world.device()
+    cred = await world.set_up()
+    monkeypatch.setattr("tinyagentos.routes.session_places.WAIT_S", 0.0)
 
     async def turn():
-        running = [r["id"] for r in service.runs()]
-        got = await desk(world.state).next_order("p1", world.uid, running)
-        if got:
-            answer = await asyncio.to_thread(service.accept, got["order"], got["signature"])
-            assert await desk(world.state).answered("p1", world.uid, json.loads(got["order"])["id"], answer)
+        async with AsyncClient(transport=ASGITransport(app=world.app), base_url=TLS, headers={"Authorization": f"Bearer {cred}"}) as c:
+            r = await c.post("/api/session-place/v1/next", json={"running": [r["id"] for r in service.runs()]})
+            assert r.status_code in (200, 204), r.text
+            if r.status_code == 200:
+                got = r.json()
+                answer = await asyncio.to_thread(service.accept, got["order"], got["signature"])
+                body = {"id": json.loads(got["order"])["id"], "answer": answer}
+                assert (await c.post("/api/session-place/v1/answer", json=body)).status_code == 200
 
     async def result(r):
         assert r.status_code == 202, r.text
