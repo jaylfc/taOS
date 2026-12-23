@@ -1,3 +1,3 @@
 ### Added
 
-- Native desktop: the engine behind a coming Settings > Software update page. It offers only versions that taOS's own build system signed, never an older one, and says "cannot check" rather than "up to date" when it does not know.
+- Native desktop: software update. A desktop can now be updated in one step to the newest version that taOS's own build system signed: it is unpacked beside the running one, switched in, checked (the desktop's parts must come back up), and put back by itself if they do not, also after a power cut. "Go back" returns to the previous version. Local additions and settings are kept, and an older or unsigned version is never installed. The Settings page for it is not there yet.
