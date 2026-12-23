@@ -42,6 +42,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import fake_transfers  # noqa: E402
+
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "taos-client", "tests", "fixtures")
 USER, PASSWORD = "alex", "hunter2-secret-pw"
 
@@ -75,6 +78,7 @@ def reset():
             os_ids={},      # client id -> row id (POST /api/notifications/os is idempotent on it)
             os_posts=0,     # every POST that reached the handler, duplicates included
         )
+        fake_transfers.reset(state)
 
 
 def fx(name):
@@ -107,7 +111,7 @@ class H(BaseHTTPRequestHandler):
 
     def read_body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(n) if n else b""
+        raw = self._raw = self.rfile.read(n) if n else b""  # uploads need the bytes themselves
         try:
             self._body = json.loads(raw) if raw else {}
         except ValueError:
@@ -171,6 +175,8 @@ class H(BaseHTTPRequestHandler):
         err = self.authed(mutating)
         if err:
             return self.send_json({"detail": err[1]}, err[0])
+        if fake_transfers.handle(self, state, verb, path, query, self._raw):
+            return
         getattr(self, "r_" + verb)(path, q)
 
     def do_GET(self):
@@ -188,7 +194,7 @@ class H(BaseHTTPRequestHandler):
     def control(self, verb, path):
         if path == "/__fake/stats":
             with lock:
-                return self.send_json({"sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
+                return self.send_json({**fake_transfers.stats(state), "sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
                                        "os_posts": state["os_posts"],
                                        "os_rows": [r for r in state["notifications"] if str(r.get("source", "")).startswith("os:")]})
         b = self.body()
@@ -202,6 +208,7 @@ class H(BaseHTTPRequestHandler):
                       "snapshot_delay_ms", "sse_delay_ms"):
                 if k in b:
                     state[k] = b[k]
+            fake_transfers.control(state, b)
             if "fail" in b:
                 state["fail"] = [b["fail"]] if b["fail"] else []
             if b.get("expire"):

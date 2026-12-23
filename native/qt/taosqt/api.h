@@ -125,4 +125,32 @@ private:
     Client *m_c;
 };
 
+/// Files of a location: "workspace", "agent:<name>", "project:<slug>" (the files
+/// routes take the project SLUG). Paths are relative to the location root. There is
+/// deliberately no purge here: trashing can always be undone.
+class TAOSQT_EXPORT Files
+{
+public:
+    explicit Files(Client *c) : m_c(c) {}
+    /// Stream an absolute local file into folder `dir`. -> {name, path, size, ...}
+    Reply *upload(const QString &location, const QString &dir, const QString &localFile) const;
+    /// Write a file to the absolute path `dest`; an existing one is refused unless
+    /// `overwrite`. -> {bytes, content_type, dest}
+    Reply *download(const QString &location, const QString &path, const QString &dest, bool overwrite = false) const;
+    /// The same for any controller path starting with /api/.
+    Reply *downloadPath(const QString &apiPath, const QString &dest, bool overwrite = false) const;
+    Reply *list(const QString &location, const QString &dir = {}) const;   ///< -> [entry]
+    Reply *mkdir(const QString &location, const QString &path) const;
+    Reply *trash(const QString &location, const QString &path) const;      ///< move to the trash
+    Reply *stats(const QString &location) const;                          ///< -> {total_files, total_size}
+    Reply *trashList(const QString &location) const;                      ///< -> {items}
+    Reply *restore(const QString &location, const QString &itemId) const;
+    /// The path of the folder watch, for Client::openStream (query {path: dir}).
+    static QString watchPath(const QString &location);
+    /// The controller route of a location; empty for one that has no file routes.
+    static QString root(const QString &location);
+private:
+    Client *m_c;
+};
+
 } // namespace Taos
