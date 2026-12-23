@@ -292,6 +292,45 @@ private Q_SLOTS:
         shot(w, u"create-refused-%1"_s.arg(status));
     }
 
+    // The lowest window the app allows, with a refusal whose suggestions take several rows.
+    void a_low_window_keeps_the_buttons_in_sight()
+    {
+        QQuickWindow *w = open(800, 460);
+        QVERIFY(w && openForm(w));
+        type(w, u"Website"_s);
+        const QString base = u"A rather long name for one more project, number "_s;
+        knob(u"fail"_s, QJsonObject{{u"status"_s, 409}, {u"body"_s, QJsonObject{{u"error"_s, u"taken"_s}, {u"field"_s, u"name"_s},
+            {u"suggestions"_s, QJsonArray{base + u'1', base + u'2', base + u'3'}}}}});
+        QVERIFY(clickOn(w, u"createProject"_s));
+        QVERIFY(waitFor([&] { return shown(w, u"projectNameError"_s) != nullptr; }));
+        QTest::qWait(300);
+        QQuickItem *go = shown(w, u"createProject"_s);
+        const QRectF r = go->mapRectToScene(QRectF(0, 0, go->width(), go->height()));
+        QVERIFY2(r.bottom() <= w->height(), qPrintable(u"Create ends at %1 of %2"_s.arg(r.bottom()).arg(w->height())));
+        QVERIFY(dialog(w)->property("y").toReal() + dialog(w)->property("height").toReal() <= w->height());
+        shot(w, u"create-low-window"_s);
+    }
+
+    void a_description_typed_during_the_request_is_sent_next()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w && openForm(w));
+        type(w, u"Kite"_s);
+        knob(u"hold_ms"_s, 1500);
+        knob(u"fail"_s, QJsonObject{{u"status"_s, 500}, {u"body"_s, QJsonObject{{u"detail"_s, u"no"_s}}}});
+        QVERIFY(clickOn(w, u"createProject"_s));
+        QVERIFY(clickOn(w, u"projectDescription"_s));
+        type(w, u"Tail"_s);
+        QVERIFY2(!shown(w, u"cancelProject"_s)->isEnabled(), "the answer came before the typing: raise hold_ms");
+        QVERIFY(waitFor([&] { return shown(w, u"projectFormError"_s) != nullptr; }));
+        knob(u"hold_ms"_s, 0);
+        knob(u"fail"_s, QJsonValue::Null);
+        QVERIFY(clickOn(w, u"createProject"_s));
+        QVERIFY(waitFor([&] { return !isOpen(w); }));
+        QCOMPARE(posts().size(), 2);
+        QCOMPARE(posts().at(1).toObject().value(u"description"_s).toString(), u"Tail"_s);
+    }
+
     void the_phone_uses_a_sheet()
     {
         QQuickWindow *w = open(390, 844);
