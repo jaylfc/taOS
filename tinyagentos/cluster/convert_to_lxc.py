@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import subprocess
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -75,16 +76,19 @@ async def drain_and_delete_agents(agents: list[dict[str, str]]) -> None:
 
 
 async def redeploy_agents(agent_configs: list[dict[str, Any]], llm_proxy=None, gateway_port: int = 0,
-                          agent_controller_port: int = 0) -> list[str]:
+                          agent_controller_port: int = 0, data_dir: Path | None = None) -> list[str]:
     """Redeploy each agent into the new worker LXC's nested incus.
 
     Each entry is the agent's row from agents.json (name, framework, model,
     plus whatever else DeployRequest accepts). Deploys sequentially —
     parallel deploy could thrash incus.
 
+    *data_dir* is the controller's: each agent's owner is read from its stores.
+
     Returns a list of agent names whose deploy failed.
     """
     from tinyagentos.deployer import DeployRequest, deploy_agent
+    from tinyagentos.kilo_agent.owner_identity import owner_from_data_dir
     failed: list[str] = []
     for cfg in agent_configs:
         logger.info("redeploying %s", cfg["name"])
@@ -96,8 +100,10 @@ async def redeploy_agents(agent_configs: list[dict[str, Any]], llm_proxy=None, g
         if agent_controller_port:
             extra_config["agent_controller_port"] = agent_controller_port
         req = DeployRequest(
-            **{k: v for k, v in cfg.items() if k != "extra_config"},
+            **{k: v for k, v in cfg.items() if k not in ("extra_config", "git_owner")},
             extra_config=extra_config,
+            git_owner=owner_from_data_dir(data_dir or cfg.get("data_dir"),
+                                          cfg.get("registry_canonical_id")),
         )
         result = await deploy_agent(req)
         if not result.get("success"):
