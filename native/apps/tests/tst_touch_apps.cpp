@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Notifications and Decisions: every pressable must have a 44 px touch reach in a phone window (touchwalk.h).
+#include <QQmlContext>
+#include <QQmlProperty>
+
+#include "apphost.h"
+#include "kitprobe.h"
+#include "touchwalk.h"
+
+using namespace Qt::StringLiterals;
+
+class TstTouchApps : public QObject
+{
+    Q_OBJECT
+    FakeHost *m_fake = nullptr;
+    AppHost *m_host = nullptr;
+    QQuickWindow *m_win = nullptr;
+
+    void open(const QString &app)
+    {
+        m_win = m_host->load(u"qrc:/my.taos.%1/Main.qml"_s.arg(app));
+        QVERIFY(m_win);
+        touch::toPhone(m_win);
+    }
+    bool shows(const QString &name)
+    {
+        return waitFor([&] {
+            return findItem(m_win->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); }) != nullptr;
+        });
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        m_fake = new FakeHost;
+        QVERIFY2(m_fake->ok(), "fake controller did not start");
+        m_fake->reseed();
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.test"_s);
+        QVERIFY(m_host->waitSignedIn());
+        open(u"notifications"_s);
+        const QString error = touch::controls(qmlEngine(m_win));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+    }
+    void cleanupTestCase()
+    {
+        delete m_host;
+        delete m_fake;
+    }
+    void init() { m_fake->reseed(); }
+    void cleanup()
+    {
+        m_host->unload();
+        m_win = nullptr;
+    }
+
+    void notifications()
+    {
+        open(u"notifications"_s);
+        QObject *feed = m_win->findChild<QObject *>(u"feed"_s);
+        QVERIFY(feed);
+        QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() > 0; }));
+        QVERIFY(shows(u"notificationList"_s));
+        TOUCH_PAGE(m_win, "notifications", u"main"_s);
+    }
+
+    void decisions_data()
+    {
+        QTest::addColumn<int>("tab");
+        QTest::addColumn<bool>("requests");
+        QTest::newRow("pending") << 0 << true;
+        QTest::newRow("questions") << 0 << false;
+        QTest::newRow("archive") << 1 << true;
+        QTest::newRow("withdrawn") << 2 << true;
+    }
+    void decisions()
+    {
+        QFETCH(int, tab);
+        QFETCH(bool, requests);
+        if (!requests)
+            m_fake->config({{u"seed"_s, true}, {u"requests"_s, false}});
+        open(u"decisions"_s);
+        QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool() && m_win->property("pendingCount").toInt() > 0; }));
+        m_win->setProperty("tab", tab);
+        QTest::qWait(400);
+        TOUCH_PAGE(m_win, "decisions", QString::fromLatin1(QTest::currentDataTag()));
+    }
+
+    // Off a phone (no TAOS_PHONE_CHROME) these two open narrower than 720 on the desktop, and look there as they
+    // did before the touch fix: the reach is invisible, the room it needs is the phone's. The numbers are those of
+    // the items before the fix; none depends on a font.
+    void aNarrowDesktopWindowLooksAsItDid_data()
+    {
+        QTest::addColumn<QString>("app");
+        QTest::addColumn<bool>("requests");
+        QTest::newRow("notifications") << u"notifications"_s << true;
+        QTest::newRow("decisions") << u"decisions"_s << true;
+        QTest::newRow("decisions questions") << u"decisions"_s << false;
+    }
+    void aNarrowDesktopWindowLooksAsItDid()
+    {
+        QFETCH(QString, app);
+        QFETCH(bool, requests);
+        const auto restore = qScopeGuard([] { qputenv("TAOS_PHONE_CHROME", "1"); });
+        qunsetenv("TAOS_PHONE_CHROME");
+        if (!requests)
+            m_fake->config({{u"seed"_s, true}, {u"requests"_s, false}});
+        m_win = m_host->load(u"qrc:/my.taos.%1/Main.qml"_s.arg(app));
+        QVERIFY(m_win);
+        QCOMPARE(m_win->width(), app == u"decisions"_s ? 640 : 480);
+        const auto all = [this](const std::function<bool(QQuickItem *)> &which) { return findItems(m_win->contentItem(), which); };
+        const auto margin = [](QQuickItem *i) { return QQmlProperty::read(i, u"Layout.bottomMargin"_s, qmlContext(i)).toReal(); };
+        const auto lead = [](QQuickItem *i) { return i->property("text").toString() == u"Make project lead"_s && i->isVisible(); };
+        QStringList grew;
+        const auto same = [&grew](const QString &what, qreal now, qreal before) {
+            if (!qFuzzyCompare(now + 1, before + 1))
+                grew << u"%1 %2 was %3"_s.arg(what).arg(now).arg(before);
+        };
+
+        if (app == u"notifications"_s) {
+            QObject *feed = m_win->findChild<QObject *>(u"feed"_s);
+            QVERIFY(feed && waitFor([&] { return feed->property("totalCount").toInt() > 0; }));
+            QVERIFY(shows(u"notificationList"_s));
+            QTest::qWait(300);
+            for (const QString &name : {u"filterAll"_s, u"filterInfo"_s, u"filterSuccess"_s, u"filterWarning"_s, u"filterError"_s, u"filterUnread"_s}) {
+                QQuickItem *pill = itemNamed(m_win->contentItem(), name);
+                QVERIFY2(pill, qPrintable(name));
+                auto *label = pill->property("contentItem").value<QQuickItem *>();
+                same(name + u" height"_s, pill->height(), 24);
+                same(name + u" width"_s, pill->width(), label->implicitWidth() + 20);
+                same(name + u" inset"_s, pill->property("topInset").toReal() + pill->property("leftInset").toReal(), 0);
+            }
+            const auto open = all([](QQuickItem *i) { return isType(i, "TaosButton") && i->property("text").toString() == u"Open"_s && i->isVisible(); });
+            QVERIFY2(!open.isEmpty(), "no sign-in card");
+            same(u"sign-in Open margin"_s, margin(open.first()), 0);
+            const auto checks = all(lead);
+            QVERIFY2(!checks.isEmpty(), "no access request card");
+            same(u"lead check margin"_s, margin(checks.first()), 0);
+        } else {
+            QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool() && m_win->property("pendingCount").toInt() > 0; }));
+            QTest::qWait(400);
+            QQuickItem *bar = itemNamed(m_win->contentItem(), u"tabBar"_s);
+            QVERIFY(bar);
+            same(u"tab bar height"_s, bar->height(), 32);
+            same(u"tab bar inset"_s, bar->property("topInset").toReal(), 0);
+            for (const QString &name : {u"tabPending"_s, u"tabArchive"_s, u"tabWithdrawn"_s}) {
+                QQuickItem *tab = itemNamed(m_win->contentItem(), name);
+                QVERIFY2(tab, qPrintable(name));
+                same(name + u" height"_s, tab->height(), 28);
+                same(name + u" inset"_s, tab->property("topInset").toReal(), 0);
+            }
+            if (requests) {
+                const auto checks = all(lead);
+                QVERIFY2(!checks.isEmpty(), "no access request card");
+                same(u"lead check margin"_s, margin(checks.first()), 0);
+            } else {
+                const auto options = all([](QQuickItem *i) { return isType(i, "OptionRow") && i->isVisible(); });
+                QVERIFY2(!options.isEmpty(), "no question with options");
+                for (QQuickItem *o : options) {
+                    qreal content = 0;
+                    for (QQuickItem *c : o->childItems())
+                        content = qMax(content, c->implicitHeight());
+                    same(o->property("label").toString() + u" option height"_s, o->height(), content + 18);
+                }
+            }
+        }
+        QVERIFY2(grew.isEmpty(), qPrintable(u"a narrow desktop window moved: "_s + grew.join(u"; "_s)));
+    }
+
+    // last: it ends the session
+    void signed_out_data()
+    {
+        QTest::addColumn<QString>("app");
+        QTest::newRow("notifications") << u"notifications"_s;
+        QTest::newRow("decisions") << u"decisions"_s;
+    }
+    void signed_out()
+    {
+        QFETCH(QString, app);
+        m_host->session().signOut();
+        QVERIFY(waitFor([this] { return m_host->session().state() == Taos::Session::SignedOut; }));
+        open(app);
+        const touch::Result r = touch::walk(m_win, app, u"sign-in"_s);
+        QVERIFY2(r.error.isEmpty() && r.phone.pressables > 0, qPrintable(u"sign-in page not walked "_s + r.error));
+        QVERIFY2(r.phone.rows.isEmpty() && r.desktopBad.isEmpty(), qPrintable(u"%1 under reach"_s.arg(r.phone.rows.size())));
+    }
+
+    // after signed_out, the session is over
+    void theSignInFormOfANarrowDesktopWindowIsAsItWas()
+    {
+        const auto restore = qScopeGuard([] { qputenv("TAOS_PHONE_CHROME", "1"); });
+        qunsetenv("TAOS_PHONE_CHROME");
+        m_win = m_host->load(u"qrc:/my.taos.notifications/Main.qml"_s);
+        QVERIFY(m_win);
+        QQuickItem *form = nullptr;
+        QVERIFY(waitFor([&] {
+            const auto fields = findItems(m_win->contentItem(), [](QQuickItem *i) {
+                return i->property("placeholderText").toString() == u"Password"_s && i->isVisible();
+            });
+            form = fields.isEmpty() ? nullptr : fields.first()->parentItem();
+            return form != nullptr;
+        }));
+        QCOMPARE(form->property("spacing").toReal(), 10.0);
+    }
+};
+
+TOUCH_MAIN(TstTouchApps)
+#include "tst_touch_apps.moc"

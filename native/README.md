@@ -390,6 +390,11 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   cannot borrow space from each other, so `SidebarItem` grows to 44 px there and
   keeps its 34 px pill. Test it with a real click just outside the visible edge
   (`apps_tst_kit`).
+  The touch tests (`*_touch`, sharing `apps/tests/touchwalk.h`) walk every app's pages in a
+  540x1200 window at scale 2, as the phone runs them, and fail on any pressable whose reach is too
+  small, clipped or covered by a neighbour. `TOUCH_SHOTS=<folder>` saves a picture of each page.
+  Delegates a `ListView` has put away for reuse are left out: Qt culls them, so no press reaches one
+  (`tst_touch_kit` holds that with a real touch).
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
 

@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Projects: every pressable must have a 44 px touch reach in a phone window (../../tests/touchwalk.h).
+#include <QTemporaryDir>
+
+#include "shellhelpers.h"
+#include "touchwalk.h"
+
+class TstProjectsTouch : public QObject
+{
+    Q_OBJECT
+    FakeHost *m_fake = nullptr;
+    AppHost *m_host = nullptr;
+    QQuickWindow *m_win = nullptr;
+    QTemporaryDir m_cache;
+
+    QObject *engine() { return m_win->findChild<QObject *>(u"engine"_s); }
+    QObject *named(const QString &name) { return m_win->findChild<QObject *>(name); }
+    QQuickItem *phone() { return shown(m_win, u"phoneLayout"_s); }
+    void open()
+    {
+        m_fake->post("/__fake/projects", {{u"seed"_s, true}});
+        for (const QString &f : QDir(m_cache.path()).entryList({u"*.json"_s}))
+            QFile::remove(m_cache.path() + u'/' + f);
+        m_win = m_host->load(u"qrc:/my.taos.projects/Main.qml"_s);
+        QVERIFY(m_win);
+        touch::toPhone(m_win);
+        QVERIFY(waitFor([this] {
+            QObject *e = engine();
+            return e && e->property("state").toString() == u"ready"_s && e->property("readyCount").toInt() > 0 && phone();
+        }, 15000));
+        QTest::qWait(900);   // the layout's startup flags run 700 ms after the board is ready
+    }
+    QString firstReady()
+    {
+        QObject *m = engine()->property("readyModel").value<QObject *>();
+        QString id;
+        QMetaObject::invokeMethod(m, "idAt", Q_RETURN_ARG(QString, id), Q_ARG(int, 0));
+        return id;
+    }
+    /// The names of the controls outside `sheet` (or the one named `only`) that a touch over their box presses.
+    QStringList pressedBy(const QQuickItem *sheet, const QString &only)
+    {
+        static QPointingDevice *finger = QTest::createTouchDevice();
+        QStringList hit;
+        int tried = 0;
+        QList<QQuickItem *> q{m_win->contentItem()};
+        while (!q.isEmpty()) {
+            QQuickItem *i = q.takeFirst();
+            if (i == sheet || !i->isVisible())
+                continue;
+            q += i->childItems();
+            if (!i->isEnabled() || !i->property("pressed").isValid() || (!only.isEmpty() && i->objectName() != only))
+                continue;
+            const QRectF r = touch::sceneRect(i) & QRectF(0, 0, m_win->width(), m_win->height());
+            if (r.width() < 2 || r.height() < 2)
+                continue;
+            ++tried;
+            bool pressed = false;
+            for (int x = 1; x <= 5 && !pressed; ++x) {
+                for (int y = 1; y <= 5 && !pressed; ++y) {
+                    const QPoint at(qRound(r.left() + r.width() * x / 6), qRound(r.top() + r.height() * y / 6));
+                    QTest::touchEvent(m_win, finger).press(0, at, m_win);
+                    pressed = i->property("pressed").toBool();
+                    QTest::touchEvent(m_win, finger).move(0, QPoint(-10, -10), m_win);
+                    QTest::touchEvent(m_win, finger).release(0, QPoint(-10, -10), m_win);
+                    QTest::qWait(10);
+                }
+            }
+            if (pressed)
+                hit << (i->objectName().isEmpty() ? touch::describeType(i) + u' ' + touch::whereDeclared(i) : i->objectName());
+        }
+        if (tried == 0)
+            hit << u"(nothing to try)"_s;
+        return hit;
+    }
+    void call(QObject *o, const char *method)
+    {
+        QVERIFY(o);
+        QVERIFY(QMetaObject::invokeMethod(o, method));
+        QTest::qWait(600);
+    }
+    void select(const QString &project)
+    {
+        QMetaObject::invokeMethod(engine(), "selectProject", Q_ARG(QString, project));
+        QTest::qWait(1200);
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        qputenv("TAOS_PROJECTS_CACHE", m_cache.path().toUtf8());
+        m_fake = new FakeHost;
+        QVERIFY(m_fake->ok());
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.projects"_s);
+        QVERIFY(m_host->waitSignedIn());
+        open();
+        const QString error = touch::controls(qmlEngine(m_win));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+    }
+    void cleanupTestCase()
+    {
+        delete m_host;
+        delete m_fake;
+    }
+    void cleanup() { m_host->unload(); }
+
+    void board_data()
+    {
+        QTest::addColumn<int>("seg");
+        QTest::newRow("ready") << 0;
+        QTest::newRow("inprogress") << 1;
+        QTest::newRow("done") << 2;
+    }
+    void board()
+    {
+        QFETCH(int, seg);
+        open();
+        phone()->setProperty("seg", seg);
+        QTest::qWait(600);
+        TOUCH_PAGE(m_win, "projects", u"board-"_s + QString::fromLatin1(QTest::currentDataTag()));
+    }
+    void card()
+    {
+        open();
+        QMetaObject::invokeMethod(engine(), "selectCard", Q_ARG(QString, firstReady()));
+        QVERIFY(waitFor([this] { return shown(m_win, u"cardSheet"_s) != nullptr; }));
+        QTest::qWait(900);
+        TOUCH_SHEET_PAGE(m_win, "projects", u"card"_s);
+    }
+    // The card sheet covers the whole board: nothing under it may take a press. A real touch goes down on a grid of
+    // points over each control outside the sheet, and leaves before it lifts, so nothing is clicked.
+    void nothingUnderTheCardSheetTakesAPress()
+    {
+        open();
+        QStringList before = pressedBy(nullptr, u"phoneMembersButton"_s);
+        QCOMPARE(before, QStringList{u"phoneMembersButton"_s});   // the probe does see a press
+        QMetaObject::invokeMethod(engine(), "selectCard", Q_ARG(QString, firstReady()));
+        QQuickItem *sheet = nullptr;
+        QVERIFY(waitFor([&] { sheet = shown(m_win, u"cardSheet"_s); return sheet != nullptr; }));
+        QTest::qWait(900);
+        const QStringList under = pressedBy(sheet, QString());
+        QVERIFY2(under.isEmpty(), qPrintable(u"pressed through the card sheet: "_s + under.join(u", "_s)));
+    }
+
+    void card_edit()
+    {
+        open();
+        QMetaObject::invokeMethod(engine(), "selectCard", Q_ARG(QString, firstReady()));
+        QQuickItem *edit = nullptr;
+        QVERIFY(waitFor([&] { edit = shown(m_win, u"editButton"_s); return edit != nullptr; }));
+        QTest::qWait(600);
+        QMetaObject::invokeMethod(edit, "clicked");
+        QVERIFY(waitFor([this] { return shown(m_win, u"titleEdit"_s) != nullptr; }));
+        TOUCH_SHEET_PAGE(m_win, "projects", u"card-edit"_s);
+    }
+    void popups_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("new-card") << u"newCardPopup"_s;
+        QTest::newRow("filters") << u"filterSheet"_s;
+        QTest::newRow("tray") << u"trayPanel"_s;
+        QTest::newRow("project-list") << u"projectSheet"_s;
+        QTest::newRow("members") << u"membersPanel"_s;
+    }
+    void popups()
+    {
+        QFETCH(QString, name);
+        open();
+        call(named(name), "open");
+        TOUCH_PAGE(m_win, "projects", QString::fromLatin1(QTest::currentDataTag()));
+    }
+    void invite()
+    {
+        open();
+        call(named(u"membersPanel"_s), "open");
+        named(u"membersPanel"_s)->setProperty("view", u"invite"_s);
+        QTest::qWait(600);
+        TOUCH_PAGE(m_win, "projects", u"invite"_s);
+    }
+    void card_menu()
+    {
+        open();
+        QVERIFY(QMetaObject::invokeMethod(phone(), "openMenu", Q_ARG(QVariant, firstReady())));
+        QTest::qWait(600);
+        TOUCH_PAGE(m_win, "projects", u"card-menu"_s);
+    }
+    void search()
+    {
+        open();
+        QVERIFY(QMetaObject::invokeMethod(phone(), "showTab", Q_ARG(QVariant, u"search"_s)));
+        QTest::qWait(600);
+        TOUCH_PAGE(m_win, "projects", u"search"_s);
+    }
+    void other_projects_data()
+    {
+        QTest::addColumn<QString>("project");
+        QTest::newRow("my-work") << u"__mine__"_s;
+        QTest::newRow("empty") << u"prj-empty"_s;
+        QTest::newRow("forbidden") << u"prj-locked"_s;
+    }
+    void other_projects()
+    {
+        QFETCH(QString, project);
+        open();
+        select(project);
+        TOUCH_PAGE(m_win, "projects", QString::fromLatin1(QTest::currentDataTag()));
+    }
+    void tabs()
+    {
+        open();
+        QObject *registry = named(u"tabRegistry"_s);
+        QVERIFY(registry);
+        const QStringList ids = registry->property("ids").toStringList();
+        for (const QString &id : kAll)
+            if (!ids.contains(id))
+                touch::notWalked(u"projects tab "_s + id, u"the tab is not ready, the app does not show it"_s);
+        QStringList failed;
+        for (const QString &id : ids) {
+            if (id == u"board"_s)
+                continue;
+            QVERIFY(QMetaObject::invokeMethod(registry, "pick", Q_ARG(QVariant, id)));
+            QTest::qWait(900);
+            const QString error = touch::check(m_win, u"projects"_s, u"tab-"_s + id);
+            if (!error.isEmpty())
+                failed << id + u": "_s + error;
+        }
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(u"; "_s)));
+    }
+    // last: it ends the session
+    void signed_out()
+    {
+        open();
+        m_host->session().signOut();
+        QVERIFY(waitFor([this] { return m_host->session().state() == Taos::Session::SignedOut; }));
+        QTest::qWait(300);
+        TOUCH_PAGE(m_win, "projects", u"sign-in"_s);
+    }
+};
+
+TOUCH_MAIN(TstProjectsTouch)
+#include "tst_projects_touch.moc"

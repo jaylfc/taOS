@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The touch walk's own checks: its two controls, a real finger just outside the drawn box for each kind of
+// pressable, the clipped and covered cases, and the list of apps it covers.
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QDirIterator>
+#include <QPointingDevice>
+
+#include <taosqt/qmlregister.h>
+#include "kitprobe.h"
+#include "touchwalk.h"
+
+using namespace Qt::StringLiterals;
+
+#ifndef SURVIVAL_BUILT
+#define SURVIVAL_BUILT 0
+#endif
+
+namespace {
+// Every folder under native/apps that holds QML, and the test that walks it (empty: not walked, with the reason).
+struct App {
+    const char *folder, *test, *note;
+};
+const App kApps[] = {
+    {"activity", "activity/tests/tst_activity_touch.cpp", ""},
+    {"agents", "agents/tests/tst_agents_touch.cpp", ""},
+    {"common", "", "the shared kit, not an app: walked inside the apps that use it"},
+    {"decisions", "tests/tst_touch_apps.cpp", ""},
+    {"messages", "messages/tests/tst_messages_touch.cpp", ""},
+    {"notifications", "tests/tst_touch_apps.cpp", ""},
+    {"projects", "projects/tests/tst_projects_touch.cpp", ""},
+    {"settings", "settings/tests/tst_settings_touch.cpp", ""},
+    {"setup", "setup/tests/tst_setup_touch.cpp", ""},
+    {"store", "store/tests/tst_store_touch.cpp", ""},
+    {"survival", "", "no walk written yet: it needs libzim and zlib to build"},
+    {"taostask", "taostask/tests/tst_taostask_touch.cpp", ""},
+};
+
+const char *kScene = "Item { anchors.fill: parent\n"
+    "MouseArea { objectName: \"area\"; x: 100; y: 100; width: 30; height: 30; property int n: 0; onClicked: n++; TouchTarget {} }\n"
+    "MouseArea { objectName: \"bare-area\"; x: 300; y: 100; width: 30; height: 30; property int n: 0; onClicked: n++ }\n"
+    "Item { objectName: \"tap\"; x: 100; y: 300; width: 30; height: 30; property int n: 0\n"
+    "  TapHandler { onTapped: parent.n++ } TouchTarget {} }\n"
+    "Item { objectName: \"bare-tap\"; x: 300; y: 300; width: 30; height: 30; property int n: 0\n"
+    "  TapHandler { onTapped: parent.n++ } }\n"
+    "TaosButton { objectName: \"button\"; x: 100; y: 500; text: \"New\"; compact: true; property int n: 0; onClicked: n++ }\n"
+    "C.AbstractButton { objectName: \"bare-button\"; x: 300; y: 500; width: 60; height: 26; property int n: 0; onClicked: n++ }\n"
+    "}";
+} // namespace
+
+class TstTouchKit : public QObject
+{
+    Q_OBJECT
+    std::unique_ptr<QPointingDevice> m_finger;
+
+    void finger(QQuickWindow *w, const QPoint &at)
+    {
+        QTest::touchEvent(w, m_finger.get()).press(1, at, w);
+        QTest::touchEvent(w, m_finger.get()).release(1, at, w);
+        QTest::qWait(30);
+    }
+    static const touch::Row *rowFor(const QList<touch::Row> &rows, const QString &name)
+    {
+        for (const touch::Row &r : rows)
+            if (r.label.startsWith(u'#' + name + u' ') || r.label == u'#' + name)
+                return &r;
+        return nullptr;
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        m_finger.reset(QTest::createTouchDevice());
+        KitProbe k;
+        const QString error = touch::controls(&k.engine);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+    }
+
+    void everyFolderWithQmlIsOnTheList()
+    {
+        const QDir apps(QStringLiteral(APPS_SRC_DIR));
+        QStringList withQml, listed;
+        for (const QString &folder : apps.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            QDirIterator it(apps.filePath(folder), {u"*.qml"_s}, QDir::Files, QDirIterator::Subdirectories);
+            if (it.hasNext())
+                withQml << folder;
+        }
+        for (const App &a : kApps) {
+            listed << QString::fromLatin1(a.folder);
+            const QString test = QString::fromLatin1(a.test);
+            if (test.isEmpty()) {
+                QString note = QString::fromLatin1(a.note);
+                if (qstrcmp(a.folder, "survival") == 0)
+                    note += SURVIVAL_BUILT ? u" (they are present here)"_s : u" (not found here)"_s;
+                touch::notWalked(QString::fromLatin1(a.folder), note);
+            } else {
+                QVERIFY2(apps.exists(test), qPrintable(u"no touch test: "_s + test));
+            }
+        }
+        // states native/ci/shots.sh reaches that no walk sets up yet
+        const char *const states[][2] = {
+            {"notifications", "empty"},
+            {"activity", "unavailable, restart done, restart error"},
+            {"messages", "channel list failed to load"},
+            {"projects", "lanes view, board with filters set, controller unreachable"},
+            {"settings", "GPU model confirm, app group, no GPU cards, Bluetooth plugin panel, plugins list"},
+        };
+        for (const auto &s : states)
+            touch::notWalked(QString::fromLatin1(s[0]) + u" states: "_s + QString::fromLatin1(s[1]),
+                             u"reached by native/ci/shots.sh, no walk written yet"_s);
+        withQml.sort();
+        listed.sort();
+        QCOMPARE(withQml, listed);
+    }
+
+    // The walk's verdict and a finger have to agree, just outside each drawn box.
+    void aFingerJustOutsideTheDrawnBox_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("reaches");
+        QTest::newRow("MouseArea") << u"area"_s << true;
+        QTest::newRow("bare MouseArea") << u"bare-area"_s << false;
+        QTest::newRow("TapHandler") << u"tap"_s << true;
+        QTest::newRow("bare TapHandler") << u"bare-tap"_s << false;
+        QTest::newRow("button") << u"button"_s << true;
+        QTest::newRow("bare button") << u"bare-button"_s << false;
+    }
+    void aFingerJustOutsideTheDrawnBox()
+    {
+        QFETCH(QString, name);
+        QFETCH(bool, reaches);
+        KitProbe k;
+        // made through make(), so that the scene can bring its own import
+        const QString qml = u"import QtQuick.Controls.Basic as C\nWindow { width: 540; height: 1200; color: \"white\"\n%1\n}"_s
+                                .arg(QString::fromLatin1(kScene));
+        std::unique_ptr<QObject> root = k.make(qml);
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        QTest::qWait(100);
+        auto *t = itemNamed(w->contentItem(), name);
+        QVERIFY(t);
+        const QPointF mid = t->mapToScene(QPointF(t->width() / 2, t->height() / 2));
+        finger(w, mid.toPoint());
+        QCOMPARE(t->property("n").toInt(), 1);   // the finger arrives at all
+        QTest::qWait(500);                       // not a double tap
+        finger(w, QPoint(int(mid.x()), int(t->y()) - 4));
+        QCOMPARE(t->property("n").toInt(), reaches ? 2 : 1);
+        const touch::Result r = touch::walk(w, u"(kit)"_s, u"kinds"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        const touch::Row *row = rowFor(r.phone.rows, name);
+        QCOMPARE(row == nullptr, reaches);
+        if (row)
+            QCOMPARE(row->group, u"small"_s);
+    }
+
+    void stackedNeighboursAreListedAsCovered()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"TaosButton { objectName: \"above\"; x: 100; y: 100; text: \"New\"; compact: true; property int n: 0; onClicked: n++ }\n"
+                          "TaosButton { objectName: \"below\"; x: 100; y: 128; text: \"New\"; compact: true; property int n: 0; onClicked: n++ }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"covered"_s);
+        const touch::Row *row = rowFor(r.phone.rows, u"above"_s);
+        QVERIFY(row);
+        QCOMPARE(row->group, u"covered"_s);
+        QVERIFY(!rowFor(r.phone.rows, u"below"_s));
+        auto *above = itemNamed(w->contentItem(), u"above"_s), *below = itemNamed(w->contentItem(), u"below"_s);
+        finger(w.get(), QPoint(120, 130));   // 4 px under the upper one, inside its 44 px box
+        QCOMPARE(above->property("n").toInt(), 0);
+        QCOMPARE(below->property("n").toInt(), 1);
+    }
+
+    // Whatever lies over part of a button's reach, the walk and the finger have to agree on who gets the press.
+    void whatLiesInFront_data()
+    {
+        QTest::addColumn<QString>("front");
+        QTest::newRow("Rectangle") << u"Rectangle { x: 100; y: 128; width: 60; height: 20 }"_s;
+        QTest::newRow("Text") << u"Text { x: 100; y: 128; width: 60; height: 20; text: \"words\" }"_s;
+        QTest::newRow("Control") << u"C.Control { x: 100; y: 128; width: 60; height: 20 }"_s;
+        QTest::newRow("Pane") << u"C.Pane { x: 100; y: 128; width: 60; height: 20 }"_s;
+        QTest::newRow("Flickable") << u"Flickable { x: 100; y: 128; width: 60; height: 20; contentHeight: 100; contentWidth: 60 }"_s;
+        QTest::newRow("still Flickable") << u"Flickable { x: 100; y: 128; width: 60; height: 20; interactive: false }"_s;
+        QTest::newRow("TextInput") << u"TextInput { x: 100; y: 128; width: 60; height: 20 }"_s;
+        QTest::newRow("disabled MouseArea") << u"MouseArea { x: 100; y: 128; width: 60; height: 20; enabled: false }"_s;
+    }
+    void whatLiesInFront()
+    {
+        QFETCH(QString, front);
+        KitProbe k;
+        const QString qml = u"import QtQuick.Controls.Basic as C\nWindow { width: 540; height: 1200; color: \"white\"\n"
+                            "TaosButton { objectName: \"under\"; x: 100; y: 100; text: \"New\"; compact: true; property int n: 0; onClicked: n++ }\n"
+                            "%1\n}"_s.arg(front);
+        std::unique_ptr<QObject> root = k.make(qml);
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        QTest::qWait(100);
+        auto *under = itemNamed(w->contentItem(), u"under"_s);
+        finger(w, QPoint(120, 130));
+        const bool fingerReaches = under->property("n").toInt() == 1;
+        const touch::Result r = touch::walk(w, u"(kit)"_s, u"front"_s);
+        const touch::Row *row = rowFor(r.phone.rows, u"under"_s);
+        QCOMPARE(row == nullptr, fingerReaches);
+    }
+
+    // A full-window sheet, even one whose own small control takes the middle: what is under it is not this page.
+    void whatIsUnderASheetIsNotCounted()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"TaosButton { objectName: \"under\"; x: 100; y: 100; text: \"New\"; compact: true }\n"
+                          "Item { anchors.fill: parent; MouseArea { x: 90; y: 90; width: 80; height: 50 } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"sheet"_s);
+        QVERIFY(!rowFor(r.phone.rows, u"under"_s));
+        QCOMPARE(r.phone.behind.size(), 1);
+        QCOMPARE(r.phone.pressables, 1);
+        // the same window passes only when the page says it has a sheet
+        QVERIFY(touch::check(w.get(), u"(kit)"_s, u"sheet"_s, true).isEmpty());
+        QVERIFY(touch::check(w.get(), u"(kit)"_s, u"no-sheet"_s).contains(u"no declared sheet"_s));
+    }
+
+    // The desktop walk can fail: in a compact window a TouchTarget does reach past its box, and it must say so.
+    void theDesktopWalkSeesAReachPastTheBox()
+    {
+        KitProbe k;
+        const QString body = u"TaosButton { x: 100; y: 100; text: \"New\"; compact: true }"_s;
+        auto narrow = k.window(540, 1200, body);
+        QVERIFY(narrow);
+        int checked = 0;
+        QStringList bad;
+        touch::desktopWalk(narrow->contentItem(), checked, bad);
+        QCOMPARE(checked, 1);
+        QCOMPARE(bad.size(), 1);
+    }
+
+    // The walk dresses the window as the phone does; without the phone's variable the same window has its title bar.
+    void theTitleBarIsGoneAsOnThePhone()
+    {
+        KitProbe k;
+        Taos::registerQmlTypes();   // the title bar needs the window controls
+        auto o = k.make(u"import Taos.Style 1.0\nTaosWindow { width: 540; height: 1200; visible: true }"_s);
+        auto *w = qobject_cast<QQuickWindow *>(o.get());
+        QVERIFY(w);
+        QVERIFY(touch::showsTitleBar(w->contentItem()));
+        qunsetenv("TAOS_PHONE_CHROME");
+        touch::toPhone(w);
+        const bool withoutTheVariable = touch::showsTitleBar(w->contentItem());
+        qputenv("TAOS_PHONE_CHROME", "1");
+        QVERIFY(withoutTheVariable);
+        touch::toPhone(w);
+        QVERIFY(!touch::showsTitleBar(w->contentItem()));
+    }
+
+    // A list keeps the delegates it has put away, where they were and still "visible". No finger reaches one, so the
+    // walk neither lists them nor lets them take a press. A real touch holds that, so the walk's model is Qt's and not
+    // ours; an item written into the list by hand, in the same place, is pressed and does count as covering.
+    void rowsAListHasPutAwayAreNotThere_data()
+    {
+        QTest::addColumn<bool>("putAway");
+        QTest::newRow("a put-away delegate over a live row") << true;
+        QTest::newRow("control: an ordinary item over a live row") << false;
+    }
+    void rowsAListHasPutAwayAreNotThere()
+    {
+        QFETCH(bool, putAway);
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"ListView { id: list; objectName: \"list\"; width: 540; height: 420; clip: true; reuseItems: true; cacheBuffer: 0\n"
+                          "  boundsBehavior: Flickable.StopAtBounds; model: 200\n"
+                          "  delegate: MouseArea { required property int index; property int n: 0; width: 540; height: 60; onClicked: n++ } }"_s);
+        QVERIFY(w);
+        QQuickItem *list = itemNamed(w->contentItem(), u"list"_s);
+        QVERIFY(list);
+        QTest::qWait(200);
+        for (int y = 300; y <= 3000; y += 300) {
+            list->setProperty("contentY", y);
+            QTest::qWait(20);
+        }
+        list->setProperty("contentY", 6000);
+        QTest::qWait(200);
+        QQuickItem *content = list->property("contentItem").value<QQuickItem *>();
+        QQuickItem *live = nullptr, *away = nullptr;
+        QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, live), Q_ARG(int, 101));
+        for (QQuickItem *c : content->childItems())
+            if (touch::isPooled(c))
+                away = c;
+        QVERIFY2(live, "row 101 is not there: the case is not set up");
+        QVERIFY2(away, "the list put nothing away: the case is not set up");
+        QVERIFY(away->isVisible() && away->isEnabled());
+
+        std::unique_ptr<QObject> ordinary;
+        QQuickItem *over = away;
+        if (!putAway) {
+            QQmlComponent made(qmlEngine(list));
+            // it asks for the attached object too, so only the view's own mark can tell it from a delegate
+            made.setData("import QtQuick\nMouseArea { property int n: 0; property var v: ListView.view; width: 540; height: 60; onClicked: n++ }", QUrl());
+            ordinary.reset(made.create(qmlContext(list)));
+            over = qobject_cast<QQuickItem *>(ordinary.get());
+            QVERIFY2(over, qPrintable(made.errorString()));
+            over->setParentItem(content);
+            QVERIFY(!touch::isPooled(over));
+        }
+        over->setY(live->y());
+        over->setZ(1);
+        QTest::qWait(50);
+
+        const QPoint at = live->mapToScene(QPointF(270, 30)).toPoint();
+        finger(w.get(), at);
+        QCOMPARE(live->property("n").toInt(), putAway ? 1 : 0);
+        QCOMPARE(over->property("n").toInt(), putAway ? 0 : 1);
+        QCOMPARE(touch::topAt(w->contentItem(), at), putAway ? live : over);
+
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"pooled"_s);
+        const bool covered = std::any_of(r.phone.rows.cbegin(), r.phone.rows.cend(), [](const touch::Row &row) { return row.group == u"covered"_s; });
+        QCOMPARE(covered, !putAway);
+        if (putAway)
+            QVERIFY2(r.phone.rows.isEmpty(), qPrintable(QString::number(r.phone.rows.size())));
+    }
+
+    // The room a phone gets is for a phone: narrow AND told it is one. Every other value of the signal is "no".
+    void phoneRoomIsForAPhoneOnly_data()
+    {
+        QTest::addColumn<QByteArray>("signal");
+        QTest::addColumn<int>("width");
+        QTest::addColumn<bool>("yes");
+        QTest::newRow("on and narrow") << QByteArray("1") << 540 << true;
+        QTest::newRow("on and wide") << QByteArray("1") << 720 << false;
+        QTest::newRow("off and narrow") << QByteArray() << 540 << false;
+        QTest::newRow("0") << QByteArray("0") << 540 << false;
+        QTest::newRow("true") << QByteArray("true") << 540 << false;
+    }
+    void phoneRoomIsForAPhoneOnly()
+    {
+        QFETCH(QByteArray, signal);
+        QFETCH(int, width);
+        QFETCH(bool, yes);
+        const auto restore = qScopeGuard([] { qputenv("TAOS_PHONE_CHROME", "1"); });
+        if (signal.isNull())
+            qunsetenv("TAOS_PHONE_CHROME");
+        else
+            qputenv("TAOS_PHONE_CHROME", signal);
+        Taos::registerQmlTypes();
+        KitProbe k;   // a new engine: the style asks again
+        auto o = k.make(u"import Taos.Style 1.0\nQtObject { property bool has: typeof TaosStyle.phoneRoom === \"function\"\n"
+                        "  property bool style: has && TaosStyle.phoneRoom(%1)\n  property bool look: has && Look.phoneRoom(%1) }"_s.arg(width));
+        QVERIFY(o);
+        QVERIFY2(o->property("has").toBool(), "there is no TaosStyle.phoneRoom");
+        QCOMPARE(o->property("style").toBool(), yes);
+        QCOMPARE(o->property("look").toBool(), yes);
+    }
+
+    void aClipAncestorIsListedAsClipped()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"Item { x: 100; y: 100; width: 200; height: 26; clip: true\n"
+                          "TaosButton { objectName: \"cut\"; text: \"New\"; compact: true; property int n: 0; onClicked: n++ } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"clipped"_s);
+        const touch::Row *row = rowFor(r.phone.rows, u"cut"_s);
+        QVERIFY(row);
+        QCOMPARE(row->group, u"clipped"_s);
+        finger(w.get(), QPoint(120, 95));
+        QCOMPARE(itemNamed(w->contentItem(), u"cut"_s)->property("n").toInt(), 0);
+    }
+};
+
+TOUCH_MAIN(TstTouchKit)
+#include "tst_touch_kit.moc"
