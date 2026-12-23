@@ -84,9 +84,9 @@ class TestSecretReadAudit:
         assert rows[0]["source"] == "admin"
 
     async def test_admin_route_get_attributes_the_reading_user(self, app, client):
-        """Jay's review on #4881, item 3: an admin read through the route
-        must record WHO read the secret (the signed-in user's id, or the
-        local-token marker), not a NULL agent_name."""
+        """An admin read through the route must record WHO read the
+        secret (the signed-in user's id, or the local-token marker),
+        not a NULL agent_name."""
         resp = await client.post("/api/secrets", json={
             "name": "WHO_KEY",
             "value": "who-me",
@@ -153,9 +153,9 @@ class TestSecretReadAudit:
 
 
     async def test_locked_database_system_read_still_returns_value(self, store):
-        """Jay's review on #4881 (2026-12-22), blocking 1: with the
-        database write-locked by a second connection, a system read
-        (gateway) must still return the secret, quickly -- a failed
+        """With the database write-locked by a second connection, a
+        system read (gateway) must still return the secret, quickly --
+        a failed
         audit write must not fail or stall the read.  No row is written
         while the lock is held, so a later read retries the audit."""
         import sqlite3
@@ -176,7 +176,7 @@ class TestSecretReadAudit:
         assert await store.get_read_audit(secret_id) == []
 
     async def test_locked_database_admin_read_is_strict(self, store):
-        """The other half of Jay's split: for `admin` (and `self`) reads,
+        """The other half of the split: for `admin` (and `self`) reads,
         no audit row means no value -- the read fails rather than
         returning plaintext unrecorded."""
         import sqlite3
@@ -205,8 +205,8 @@ class TestSecretReadAudit:
             locker.close()
 
     async def test_admin_route_local_token_records_marker_despite_user_id(self, store):
-        """CodeRabbit on #4881: after onboarding the middleware stamps a
-        host-local-token request with BOTH the primary user's id and
+        """After onboarding the middleware stamps a host-local-token
+        request with BOTH the primary user's id and
         via="local_token" (auth_middleware._stamp_local_token_identity),
         so the route must select the "local-token" marker from `via`,
         not from the absence of a user id."""
@@ -224,3 +224,149 @@ class TestSecretReadAudit:
         rows = await store.get_read_audit(secret_id)
         assert len(rows) == 1
         assert rows[0]["agent_name"] == "local-token"
+
+
+@pytest.mark.asyncio
+class TestFailedAuditWriteTransaction:
+    """A failed audit INSERT opens a transaction on the store's
+    connection before it asks for the write lock; when the lock is busy
+    the statement fails, and the transaction must not stay open --
+    otherwise the connection keeps reading a stale snapshot and refuses
+    writes until something ends it.  On failure the audit write rolls
+    back, but only its own transaction: a transaction a caller already
+    had open on the shared connection must survive."""
+
+    async def test_locked_database_system_read_rolls_back(self, store):
+        """The three-step wedge, system source: while a second
+        connection holds the write lock, a gateway read still returns
+        the value (its audit write gives up after the short timeout).
+        Once the lock is released and another connection updates the
+        secret, the store must see the new data, accept writes, and
+        serve strict reads -- on the wedged connection the second read
+        below still showed the old description and `add` failed at
+        once with "database is locked"."""
+        import sqlite3
+
+        secret_id = await store.add(
+            "TX_GATEWAY_KEY", "gateway-value", description="before"
+        )
+        locker = sqlite3.connect(str(store.db_path))
+        locker.execute("BEGIN IMMEDIATE")
+        try:
+            got = await store.get("TX_GATEWAY_KEY", source="gateway")
+        finally:
+            locker.execute("ROLLBACK")
+            locker.close()
+        assert got is not None and got["value"] == "gateway-value"
+        assert not store._db.in_transaction
+
+        await store.list()  # any SELECT pins the read snapshot
+        other = sqlite3.connect(str(store.db_path))
+        other.execute(
+            "UPDATE secrets SET description = 'after' WHERE id = ?",
+            (secret_id,),
+        )
+        other.commit()
+        other.close()
+
+        got = await store.get("TX_GATEWAY_KEY", source="gateway")
+        assert got["description"] == "after"
+        await store.add("TX_GATEWAY_NEW", "new-value")
+        admin = await store.get("TX_GATEWAY_KEY", source="admin")
+        assert admin["description"] == "after"
+
+    async def test_locked_database_admin_read_rolls_back(self, store):
+        """The same three steps for a strict source: the admin read
+        raises while the database is write-locked (no row, no value),
+        and the rollback must happen before the raise, so the store is
+        not left wedged once the lock is released."""
+        import sqlite3
+
+        secret_id = await store.add(
+            "TX_ADMIN_KEY", "admin-value", description="before"
+        )
+        locker = sqlite3.connect(str(store.db_path))
+        locker.execute("BEGIN IMMEDIATE")
+        try:
+            with pytest.raises(Exception):
+                await store.get("TX_ADMIN_KEY", source="admin")
+        finally:
+            locker.execute("ROLLBACK")
+            locker.close()
+        assert not store._db.in_transaction
+
+        await store.list()  # any SELECT pins the read snapshot
+        other = sqlite3.connect(str(store.db_path))
+        other.execute(
+            "UPDATE secrets SET description = 'after' WHERE id = ?",
+            (secret_id,),
+        )
+        other.commit()
+        other.close()
+
+        got = await store.get("TX_ADMIN_KEY", source="admin")
+        assert got["description"] == "after"
+        await store.add("TX_ADMIN_NEW", "new-value")
+
+    async def test_failed_audit_write_keeps_callers_transaction(self, store):
+        """Negative case: if a caller already had a transaction open
+        on the shared connection, a failed audit write must NOT roll
+        it back -- only the transaction the audit write itself opened
+        is rolled back.  (This passes on the old code too; it guards
+        against an unconditional-rollback fix.)"""
+        secret_id = await store.add("TX_CALLER_KEY", "v1")
+        await store._db.execute(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT "
+            "ON secret_read_audit "
+            "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+        )
+        await store._db.commit()
+        try:
+            # The caller's own uncommitted write opens a transaction.
+            await store._db.execute(
+                "UPDATE secrets SET description = 'caller-edit' WHERE id = ?",
+                (secret_id,),
+            )
+            assert store._db.in_transaction
+            with pytest.raises(Exception):
+                await store.get("TX_CALLER_KEY", source="admin")
+            # The caller's transaction and its edit survive.
+            assert store._db.in_transaction
+            async with store._db.execute(
+                "SELECT description FROM secrets WHERE id = ?", (secret_id,)
+            ) as cursor:
+                (desc,) = await cursor.fetchone()
+            assert desc == "caller-edit"
+            await store._db.commit()
+        finally:
+            await store._db.execute("DROP TRIGGER IF EXISTS fail_audit_insert")
+            await store._db.commit()
+        got = await store.get("TX_CALLER_KEY", source="admin")
+        assert got["description"] == "caller-edit"
+
+    async def test_failed_system_audit_write_keeps_callers_transaction(
+        self, store
+    ):
+        """Same guard on the lenient path: the gateway read returns
+        the value despite the failed audit write, and the caller's
+        open transaction is untouched."""
+        secret_id = await store.add("TX_CALLER_GW_KEY", "v1")
+        await store._db.execute(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT "
+            "ON secret_read_audit "
+            "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+        )
+        await store._db.commit()
+        try:
+            await store._db.execute(
+                "UPDATE secrets SET description = 'caller-edit' WHERE id = ?",
+                (secret_id,),
+            )
+            assert store._db.in_transaction
+            got = await store.get("TX_CALLER_GW_KEY", source="gateway")
+            assert got is not None and got["value"] == "v1"
+            assert store._db.in_transaction
+            await store._db.rollback()
+        finally:
+            await store._db.execute("DROP TRIGGER IF EXISTS fail_audit_insert")
+            await store._db.commit()

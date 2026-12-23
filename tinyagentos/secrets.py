@@ -234,9 +234,9 @@ class WriteOnceError(Exception):
 # row is part of the read, so a failed audit write fails the read (no row,
 # no value).  Every other source is a system read (gateway, runtimes,
 # broker, backup, logs, internal callers): a failed audit write must not
-# fail or stall the read -- Jay's ruling on #4881 (2026-12-22), after a
-# write-locked database took the model gateway down for the full SQLite
-# busy timeout and the model call went out without a key.
+# fail or stall the read -- a write-locked database once took the
+# model gateway down for the full SQLite busy timeout and the model
+# call went out without a key.
 _STRICT_AUDIT_SOURCES = frozenset({"admin", "self"})
 
 # How long a system read's audit write waits on a locked database before
@@ -366,7 +366,7 @@ class SecretsStore(BaseStore):
         the gateway resolves a provider key on every request and must
         not grow the table by one row per request.
 
-        Audit-write failures split by source (Jay, #4881): ``admin``
+        Audit-write failures split by source: ``admin``
         and ``self`` reads are strict -- a failed audit write fails the
         read.  System reads are not: the write is attempted with a
         short busy timeout and, on failure, the read still returns the
@@ -598,12 +598,26 @@ class SecretsStore(BaseStore):
         # between selection and this insert leaves no row instead of
         # FK-failing the whole read (the audit table cascades on delete,
         # so a row for a gone secret would be meaningless anyway).
-        await self._db.execute(
-            "INSERT INTO secret_read_audit (secret_id, agent_name, read_at, source) "
-            "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM secrets WHERE id = ?)",
-            (secret_id, agent_name, int(time.time()), source, secret_id),
-        )
-        await self._db.commit()
+        #
+        # The INSERT opens a transaction before it asks for the write
+        # lock; if the lock is busy the statement fails but the
+        # transaction stays open, and the connection then reads a stale
+        # snapshot and refuses writes until something ends it.  On
+        # failure, roll back -- but only the transaction this write
+        # opened: if a caller already had a transaction open on the
+        # shared connection, it is theirs and must survive.
+        was_in_transaction = self._db.in_transaction
+        try:
+            await self._db.execute(
+                "INSERT INTO secret_read_audit (secret_id, agent_name, read_at, source) "
+                "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM secrets WHERE id = ?)",
+                (secret_id, agent_name, int(time.time()), source, secret_id),
+            )
+            await self._db.commit()
+        except Exception:
+            if not was_in_transaction and self._db.in_transaction:
+                await self._db.rollback()
+            raise
 
     async def get_read_audit(self, secret_id: int) -> list[dict] | None:
         """Return the read-audit rows for *secret_id*, newest first.

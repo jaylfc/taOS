@@ -1,7 +1,7 @@
 """Secret-read audit coverage guard (#121, audit-by-default).
 
-Jay's blocking item 1 on PR #4881: the audit was opt-in, so most secret
-reads were never logged.  ``SecretsStore.get()`` now records a row on
+The audit was opt-in, so most secret reads were never logged.
+``SecretsStore.get()`` now records a row on
 EVERY read that returns plaintext: callers pass an explicit ``source``
 naming their subsystem, and a caller that passes nothing is recorded
 under the ``internal:unspecified`` fallback rather than silently
