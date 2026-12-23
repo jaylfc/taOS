@@ -1027,22 +1027,15 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
 
             config.agents.append(new_agent)
             await save_config_locked(config, config.config_path)
+            # The list reads config, so announce again now the entry is there.
+            await agent_deploy.announce_listed(ar, canonical_id)
         finally:
             # Release the reserved slug once the entry is appended (or the
             # create path failed before config mutation) so a later
             # archive/restore or redeploy of the same name can reuse it.
             release_agent_slug(unique_slug)
 
-        # Write to user persona library if requested.
-        if body.save_to_library:
-            store = getattr(request.app.state, "user_personas", None)
-            if store is not None:
-                store.create(
-                    name=body.save_to_library.get("name") or body.name,
-                    description=body.save_to_library.get("description"),
-                    soul_md=body.soul_md,
-                    agent_md=body.agent_md,
-                )
+        agent_deploy.save_persona_to_library(request, body)
 
         # Record deploy task
         deploy_tasks = request.app.state.deploy_tasks

@@ -25,6 +25,15 @@ from typing import Optional
 
 import aiosqlite
 
+from tinyagentos.agent_registry_reserved import (  # noqa: F401  (re-exported)
+    _RESERVED_PREFIXES,
+    CONTROLLER_HANDLE,
+    RESERVED_HANDLE_PREFIX,
+    _check_reserved_handle,
+    _check_reserved_prefix,
+    is_reserved_handle,
+)
+from tinyagentos.agents_events import AgentEventBusMixin
 from tinyagentos.base_store import BaseStore
 from tinyagentos.config import slugify_agent_name
 
@@ -681,68 +690,6 @@ def _slug_globs(slug: str) -> tuple[str, str]:
     return base, base + "-[0-9a-f][0-9a-f]"
 
 
-_RESERVED_PREFIXES = ("user-", "human-", "admin-", "taos-")
-
-# Handles the OS keeps for itself.  The controller's service identity registers
-# "service:controller"; anyone else holding it first would stop that identity
-# from ever being minted.  Reserved: the whole "service:" namespace and any
-# spelling that slugs to the controller's handle.
-RESERVED_HANDLE_PREFIX = "service:"
-CONTROLLER_HANDLE = "service:controller"
-
-
-def is_reserved_handle(handle: str) -> bool:
-    raw = (handle or "").strip().lstrip("@").lower()
-    return raw.startswith(RESERVED_HANDLE_PREFIX) or _slugify(raw) == "service-controller"
-
-
-def _check_reserved_handle(handle: str) -> None:
-    if is_reserved_handle(handle):
-        raise ValueError(
-            f"handle {handle!r} is reserved for the OS; choose a different handle"
-        )
-
-
-def _check_reserved_prefix(
-    slug: str,
-    raw_name: str = "",
-    *,
-    allow_taos_team_prefix: bool = False,
-) -> None:
-    """Raise ValueError if *slug* (or the raw display name) would collide with a
-    reserved canonical-id prefix.
-
-    The check catches:
-    - slug equals a bare reserved word (e.g. ``user`` -> ``user-YYYYMMDD-HHMMSS``)
-    - slug starts with a reserved prefix (e.g. ``user-agent``)
-    - raw display names that obfuscate a reserved word with spacing or
-      punctuation (e.g. ``U s e r``, ``user!``)
-
-    When ``allow_taos_team_prefix`` is True (admin-verified team member approval),
-    explicit ``taos-*`` team member names (e.g. ``taos-quickfix``) are permitted
-    while bare ``taos`` and all other reserved prefixes (``user-``, ``human-``,
-    ``admin-``) remain strictly blocked.
-    """
-    for prefix in _RESERVED_PREFIXES:
-        bare = prefix.rstrip("-")
-        if allow_taos_team_prefix and prefix == "taos-" and slug.startswith("taos-") and slug != "taos":
-            continue
-        if slug == bare or slug.startswith(prefix):
-            raise ValueError(
-                f"cannot register agent: name {raw_name!r} resolves to reserved "
-                f"prefix {prefix!r}; choose a different name"
-            )
-    if raw_name:
-        normalized = re.sub(r"[^a-z0-9]", "", raw_name.lower())
-        for prefix in _RESERVED_PREFIXES:
-            bare = prefix.rstrip("-")
-            if normalized == bare:
-                raise ValueError(
-                    f"cannot register agent: name {raw_name!r} resolves to reserved "
-                    f"prefix {prefix!r}; choose a different name"
-                )
-
-
 # ---------------------------------------------------------------------------
 # Store
 # ---------------------------------------------------------------------------
@@ -757,7 +704,7 @@ def _row_to_dict(row: aiosqlite.Row) -> dict:
     return d
 
 
-class AgentRegistryStore(BaseStore):
+class AgentRegistryStore(AgentEventBusMixin, BaseStore):
     """Persistent store for the canonical agent registry.
 
     Keeps track of registered agents (canonical_id, signing token, metadata).
@@ -936,6 +883,7 @@ class AgentRegistryStore(BaseStore):
                     (canonical_id,),
                 )
             ).fetchone()
+            await self._announce("agent.created", user_id)
             return _row_to_dict(row)
 
     async def adopt(
@@ -1079,6 +1027,7 @@ class AgentRegistryStore(BaseStore):
                 raise ValueError(
                     f"adopt: could not persist canonical_id {canonical_id!r}"
                 ) from exc
+            await self._announce("agent.created", user_id)
 
             row = await (
                 await self._db.execute(
@@ -1109,10 +1058,13 @@ class AgentRegistryStore(BaseStore):
         if self._db is None:
             raise RuntimeError("AgentRegistryStore not initialised")
         async with self._write_lock:
-            await self._db.execute(
-                "DELETE FROM agent_registry WHERE canonical_id = ?", (canonical_id,)
+            gone = await self._db.execute_fetchall(
+                "DELETE FROM agent_registry WHERE canonical_id = ? RETURNING user_id",
+                (canonical_id,),
             )
             await self._db.commit()
+            for row in gone:  # empty for an unknown id: nothing changed, say nothing
+                await self._announce("agent.deleted", row[0])
 
     async def get(self, canonical_id: str) -> Optional[dict]:
         """Return the record for *canonical_id*, or ``None``."""
@@ -1540,6 +1492,7 @@ class AgentRegistryStore(BaseStore):
                     f"lifecycle transition conflict: {canonical_id!r} is no longer "
                     f"in state {before_status!r}"
                 )
+            await self._announce("agent.status_changed", record.get("user_id"))
             return await self.get(canonical_id)  # type: ignore[return-value]
 
     async def revert_activation(self, canonical_id: str) -> bool:
@@ -1552,13 +1505,15 @@ class AgentRegistryStore(BaseStore):
         if self._db is None:
             raise RuntimeError("AgentRegistryStore not initialised")
         async with self._write_lock:
-            cur = await self._db.execute(
+            reverted = await self._db.execute_fetchall(
                 "UPDATE agent_registry SET status = 'pending' "
-                "WHERE canonical_id = ? AND status = 'active'",
+                "WHERE canonical_id = ? AND status = 'active' RETURNING user_id",
                 (canonical_id,),
             )
             await self._db.commit()
-            return cur.rowcount > 0
+            for row in reverted:
+                await self._announce("agent.status_changed", row[0])
+            return bool(reverted)
 
     # ------------------------------------------------------------------
     # Revoke

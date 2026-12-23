@@ -1714,6 +1714,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # tsk-yh36f7: late-bind the bus to the task store so every task mutation
         # is announced on /api/os/events as projects.task.changed (project-scoped).
         project_task_store.set_event_bus(app.state.event_bus)
+        # tsk-g4ad2b (#2094): late-bind the bus to the agent registry store so
+        # every status and membership change is announced on /api/os/events, to
+        # the agent's owner and admins only (hence auth_manager).
+        agent_registry_store.set_event_bus(app.state.event_bus, auth_manager)
 
         # Model Activity feed (#208): bounded in-process ring buffer that the
         # scheduler and LLM gateway record into; the Activity app reads it via

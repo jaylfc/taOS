@@ -2358,6 +2358,25 @@ The desktop side is `desktop/src/hooks/use-os-events.ts`:
 in the same window, returns `connected` / `stale`, dedupes by event id, and
 reconnects with exponential backoff.
 
+Agent registry changes are emitted from the store layer (not the route layer),
+so agent-driven changes announce too (parity law, jaylfc/taOS#2094):
+`tinyagentos/agents_events.py` publishes `agent.status_changed` (every status
+change made through `AgentRegistryStore.set_status` or `revert_activation`),
+`agent.created` (`register` / `adopt`, and once more when a deploy has added the
+agent to the config that `GET /api/agents` reads) and `agent.deleted`
+(`delete`, only when a row was removed). Emits happen after the commit and are
+best effort.
+
+These frames go only to the `user:<id>` channel of the agent's owner and of each
+admin, never to `broadcast`, so other users learn nothing, live or from replay.
+The payload is empty: a subscriber refetches through the permission-checked
+routes (`GET /api/agents`, `GET /api/agents/registry`) to see what changed. An
+agent with no owner is announced to admins only.
+
+The desktop Agents app also subscribes to `agent.archived` / `agent.restored`;
+those are container-level lifecycle events served by `routes/agents.py` and are
+not emitted yet.
+
 The stream is opened with `?kinds=` set to the UNION of every live
 subscriber's list, and each subscriber's own list is applied again in the
 browser so it only sees what it asked for. The union is what goes on the wire
