@@ -168,8 +168,11 @@ private slots:
         QQuickItem *i = image(QStringLiteral("taos-third"));
         QVERIFY(i);
         const QUrl before = i->property("source").toUrl();
-        write(data() + QStringLiteral("/unrelated.txt"), "x");   // a watched folder changes, no icon folder does
+        QVERIFY(!QFileInfo::exists(tmp.path() + QStringLiteral("/sys")));   // missing, so its parent is watched
+        QSignalSpy changed(dock, &DockController::iconsChanged);
+        write(tmp.path() + QStringLiteral("/unrelated.txt"), "x");   // a watched folder changes, no icon folder does
         QTest::qWait(900);
+        QCOMPARE(changed.count(), 0);
         QCOMPARE(image(QStringLiteral("taos-third"))->property("source").toUrl(), before);
     }
 };
