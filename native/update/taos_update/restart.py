@@ -9,7 +9,7 @@ import signal
 import time
 from pathlib import Path
 
-from .config import Config
+from .config import VERSIONED, Config
 from .session import AUTOMATIC as ONESHOT   # a clean exit is final for these, so none of them is restarted here
 
 SETTLE, STAY, STEP = 45, 15, 0.5
@@ -51,6 +51,32 @@ def running(cfg: Config, uid: int) -> dict:
     return out
 
 
+def checkable(cfg: Config, uid: int, version: Path | None = None) -> dict:
+    """The running pieces a restart can try: not one-shot, and with a program in the version being started (the one
+    linked now, or the folder `version`). A piece only the other version has is left running: its supervisor keeps the
+    path it started with, so ending it would only fail there again and again, and tell the person each time."""
+    out = {}
+    for name, pid in running(cfg, uid).items():
+        if name in ONESHOT:
+            continue
+        try:
+            exe = os.readlink(cfg.proc_dir / str(pid) / "exe").removesuffix(" (deleted)")
+        except OSError:
+            continue
+        parts = Path(exe).relative_to(cfg.opt).parts      # running() took only programs under /opt/taos
+        if parts[0] == "versions":
+            parts = parts[2:]
+        base = version if version and parts[0] in VERSIONED else cfg.opt
+        if os.access(base.joinpath(*parts), os.X_OK):
+            out[name] = pid
+    return out
+
+
+def nobody(cfg: Config, version: Path) -> bool:
+    """No desktop anywhere has a piece that going back to `version` could try."""
+    return not any(checkable(cfg, int(p.name), version) for p in (cfg.root / "run/user").glob("[0-9]*"))
+
+
 def desktop_user(cfg: Config, asked: int | None, seat_owner) -> int | None:
     """Whose desktop to restart: the caller's, else the only one running, else the one at the screen."""
     if asked is not None and running(cfg, asked):
@@ -79,10 +105,9 @@ def _term(cfg: Config, pid: int, uid: int) -> None:
 def restart(cfg: Config, uid: int | None, settle=SETTLE, stay=STAY) -> tuple:
     """(True, "") when every piece that was running runs again and stays; else (False, why).
 
-    One-shot pieces are left alone and not looked for: one that ends stays ended. They run the new version at the
-    next sign-in."""
-    before = running(cfg, uid) if uid is not None else {}
-    before = {name: pid for name, pid in before.items() if name not in ONESHOT}
+    One-shot pieces are left alone and not looked for: one that ends stays ended. So is a piece the version being
+    started has no program for (see checkable). With nothing left to try, that is not a pass."""
+    before = checkable(cfg, uid) if uid is not None else {}
     if not before:
         return False, "the desktop is not running, so the new version could not be tried"
     for pid in before.values():

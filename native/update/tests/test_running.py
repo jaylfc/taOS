@@ -23,6 +23,11 @@ def pretend(cfg, uid, name, pid, exe=None):
     state = cfg.root / f"run/user/{uid}/taos-shell"
     state.mkdir(parents=True, exist_ok=True)
     (state / f"{name}.pid").write_text(f"{pid}\n")
+    program = cfg.opt / "shell/bin" / name
+    if exe is None and not program.exists():                 # a piece with no program in the version is not waited for
+        program.parent.mkdir(parents=True, exist_ok=True)
+        program.write_text("")
+        program.chmod(0o755)
     proc = cfg.proc_dir / str(pid)
     proc.mkdir(parents=True, exist_ok=True)
     (proc / "status").write_text(f"Uid:\t{uid}\t{uid}\n")
@@ -153,6 +158,18 @@ def test_a_bar_that_does_not_start_is_named(desktop):
     layout.point_current(cfg, "bad")
     ok, why = restart.restart(cfg, uid, settle=8, stay=3)
     assert not ok and "taos-bar did not start" == why
+
+
+@process
+def test_a_piece_only_the_other_version_has_is_left_running(desktop):
+    cfg, uid = desktop
+    before = restart.running(cfg, uid)
+    version(cfg, "two")
+    (cfg.opt / "versions/two/shell/bin/taos-dock").unlink()
+    layout.point_current(cfg, "two")
+    assert restart.restart(cfg, uid, settle=10, stay=3) == (True, "")
+    after = restart.running(cfg, uid)
+    assert after["taos-dock"] == before["taos-dock"] and after["taos-bar"] != before["taos-bar"]
 
 
 @process
