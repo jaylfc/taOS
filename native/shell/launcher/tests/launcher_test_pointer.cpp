@@ -265,6 +265,39 @@ private slots:
         QVERIFY(hidden());
     }
 
+    // what a compositor sends when the surface appears under the pointer, or the pointer comes over from elsewhere
+    void aPointerEnterIsNotAMovementAndIsMeasuredFrom() {
+        type("q");
+        const auto enter = [this](const QPoint &p) {
+            QEnterEvent e(p, p, m_view->mapToGlobal(p));
+            QCoreApplication::sendEvent(m_view.get(), &e);
+            QTest::qWait(30);
+        };
+        enter(rowPoint(2));
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(m_view.get(), &leave);
+        const QPoint p = rowPoint(4);
+        enter(p);
+        QCOMPARE(m_c->currentIndex(), 0);
+        QVERIFY(hidden());
+        movePointer(p + QPoint(2, 0));
+        QCOMPARE(m_c->currentIndex(), 0);
+        QVERIFY(hidden());
+        movePointer(p + QPoint(5, 0));   // 5 px from where it entered
+        QCOMPARE(m_c->currentIndex(), 4);
+        QVERIFY(!hidden());
+    }
+    void aTouchTapActsWhileThePointerIsHidden() {
+        restOverThirdRow();
+        type("z");
+        std::unique_ptr<QPointingDevice> screen(QTest::createTouchDevice());
+        QGuiApplication::clipboard()->clear();
+        const QPoint p = rowPoint(3);
+        QTest::touchEvent(m_view.get(), screen.get()).press(0, p, m_view.get());
+        QTest::touchEvent(m_view.get(), screen.get()).release(0, p, m_view.get());
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("qz-3/0"));
+    }
+
     // ---- the actions of a result
     void stillPointerDoesNotChooseAnAction() {
         type("q");

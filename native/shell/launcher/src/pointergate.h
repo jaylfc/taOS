@@ -17,8 +17,9 @@ namespace taos::launcher {
 //
 // While the launcher is open and the gate is closed the pointer is invisible over it. That is the cursor of the
 // launcher's own window (never an override cursor): Qt Quick sets item cursors only on mouse events, and a
-// still pointer sends none. Qt Quick also sets and unsets the window's cursor on its own while we hide: what it
-// asks for is kept and put back when the pointer shows again.
+// still pointer sends none. Measured with Qt 6.12 (offscreen): the window also gets cursor changes back to the
+// arrow while we hide (which call in Qt makes them was not traced), so every CursorChange is answered by hiding
+// again, and the last shape asked for is put back when the pointer shows.
 class PointerGate : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
