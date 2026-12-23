@@ -329,7 +329,9 @@ describe("ClusterApp — Optimise cluster", () => {
     // Wait for the toast to appear and disappear, then check for the suggestions panel
     await waitFor(() => {
       expect(screen.getByText("embedding-model")).toBeInTheDocument();
-      expect(screen.getByText("→ w2")).toBeInTheDocument();
+      // #760: the suggested worker is badged with the shared HostBadge
+      // (machine name + screen-reader label), not plain "→ name" text.
+      expect(screen.getByRole("img", { name: "Hosted on w2" })).toBeInTheDocument();
       expect(screen.getByText("r")).toBeInTheDocument();
     });
   });

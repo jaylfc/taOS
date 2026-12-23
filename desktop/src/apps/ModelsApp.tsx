@@ -17,8 +17,8 @@ import {
   cloudProvidersToAggregated,
   fetchClusterWorkers,
   fetchCloudProviders,
-  HOST_BADGE_CLASS,
 } from "@/lib/models";
+import { HostBadge } from "@/components/HostBadge";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
 
@@ -776,14 +776,7 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
                                 <p className="text-sm font-medium truncate" title={model.filename}>
                                   {model.filename}
                                 </p>
-                                {!isLocal && (
-                                  <span
-                                    className={HOST_BADGE_CLASS}
-                                    title={`Hosted on ${model.host}`}
-                                  >
-                                    {model.host}
-                                  </span>
-                                )}
+                                <HostBadge host={model.host} hostKind={model.hostKind} />
                               </div>
                             </div>
                             {isLocal && (
@@ -841,9 +834,7 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
                       <CardContent className="p-3.5 flex flex-col gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <p className="text-sm font-medium truncate" title={model.filename}>{model.filename}</p>
-                          <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-200 font-semibold whitespace-nowrap shrink-0">
-                            {model.host}
-                          </span>
+                          <HostBadge host={model.host} hostKind="cloud" />
                         </div>
                         {model.backend && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-shell-text-tertiary w-fit">{model.backend}</span>

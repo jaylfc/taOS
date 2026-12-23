@@ -9,8 +9,8 @@
  *   3. Cloud provider models (from /api/providers)
  *
  * Each entry carries a `host` field (controller name, worker name, or
- * provider display name) so the UI can show a host badge matching the
- * teal badge pattern used by the Loaded Models widget in ActivityApp.
+ * provider display name) so the UI can badge it with the shared HostBadge
+ * component (src/components/HostBadge.tsx).
  */
 import type { ClusterWorker } from "@/lib/cluster";
 
@@ -337,6 +337,3 @@ export async function loadAgentModels(): Promise<AggregatedModel[]> {
   return union;
 }
 
-/** Teal host badge class matching the Loaded Models widget. */
-export const HOST_BADGE_CLASS =
-  "text-[9px] px-1.5 py-0.5 rounded-full bg-teal-500/15 text-teal-200 font-semibold whitespace-nowrap";

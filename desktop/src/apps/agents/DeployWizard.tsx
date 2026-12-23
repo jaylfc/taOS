@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Play, X, ChevronRight, ChevronLeft, Check, Plus } from "lucide-react";
-import { fetchClusterWorkers, workersToAggregated, HOST_BADGE_CLASS, CLOUD_PROVIDER_TYPES } from "@/lib/models";
+import { fetchClusterWorkers, workersToAggregated, CLOUD_PROVIDER_TYPES } from "@/lib/models";
+import { HostBadge } from "@/components/HostBadge";
 import { availableKvQuantOptions, type KvQuantOptions } from "@/lib/cluster";
 import { EmojiPickerField } from "@/components/EmojiPicker";
 import {
@@ -1357,9 +1358,7 @@ export function DeployWizard({
                         </div>
                         {(() => {
                           const m = models.find(mo => mo.id === selectedModel);
-                          return m?.host && m.hostKind !== "controller" ? (
-                            <span className={HOST_BADGE_CLASS}>{m.host}</span>
-                          ) : null;
+                          return m?.host ? <HostBadge host={m.host} hostKind={m.hostKind} /> : null;
                         })()}
                       </div>
                       <div className="text-xs text-shell-text-tertiary mt-0.5">{selectedModel}</div>
@@ -1556,6 +1555,10 @@ export function DeployWizard({
                       <span className="flex-1 text-sm truncate">
                         {models.find(mo => mo.id === m)?.name ?? m}
                       </span>
+                      {(() => {
+                        const fm = models.find(mo => mo.id === m);
+                        return fm?.host ? <HostBadge host={fm.host} hostKind={fm.hostKind} /> : null;
+                      })()}
                       <button
                         onClick={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))}
                         className="text-shell-text-tertiary hover:text-red-400 transition-colors"
@@ -1695,6 +1698,14 @@ export function DeployWizard({
                         <span className="w-3 h-3 rounded-full inline-block" style={{ backgroundColor: value }} />
                       )}
                       {value}
+                      {label === "Model" && (() => {
+                        const m = models.find(mo => mo.id === selectedModel);
+                        return m?.host ? <HostBadge host={m.host} hostKind={m.hostKind} /> : null;
+                      })()}
+                      {label === "Fallbacks" && fallbackModels.filter(Boolean).map((fid) => {
+                        const m = models.find(mo => mo.id === fid);
+                        return m?.host ? <HostBadge key={fid} host={m.host} hostKind={m.hostKind} /> : null;
+                      })}
                     </span>
                   </div>
                 ))}

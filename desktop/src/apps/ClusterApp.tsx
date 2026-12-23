@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Button, Card, CardContent, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { HostBadge } from "@/components/HostBadge";
 import type { ClusterWorker, ClusterDevice, WorkerStatus, BleScanDevice, ClusterMap, ClusterResources } from "@/lib/cluster";
 import {
   CapabilityMapList,
@@ -1687,9 +1688,9 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                         key={`suggestion-${i}`}
                         className="text-xs text-shell-text bg-white/[0.03] rounded p-2 border border-white/5"
                       >
-                        <div className="font-medium">{s.model_or_service}</div>
-                        <div className="text-shell-text-tertiary">
-                          → {s.suggested_worker}
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium">{s.model_or_service}</span>
+                          {s.suggested_worker && <HostBadge host={s.suggested_worker} />}
                         </div>
                         <div className="text-shell-text-tertiary">{s.reason}</div>
                       </li>

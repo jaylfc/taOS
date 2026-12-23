@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
-  Search, Download, Trash2, Check, Package, Loader2, Server,
+  Search, Download, Trash2, Check, Package, Loader2,
   Compass, Grid2x2, Bot, Brain, Plug, Wrench, Star, Globe,
   ArrowDownToLine, RefreshCw, Cpu, Sparkles,
 } from "lucide-react";
@@ -22,6 +22,7 @@ import { CountryPromptDialog } from "./CountryPromptDialog";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { MobileStore } from "./MobileStore";
 import { AppIcon, StoreCover } from "./AppIcon";
+import { HostBadge } from "@/components/HostBadge";
 import { getApp } from "@/registry/app-registry";
 import { StudiosView } from "./StudiosView";
 
@@ -293,6 +294,20 @@ export function AppCard(props: {
   recommendedFramework?: string;
 }) {
   const { app, affected, onInstall, onUninstall, installTargets, runtimeHost, defaultTargetRemote, resolveResponse, recommendedFramework } = props;
+  // #760: the card badges the machine's NAME, never its raw host. The
+  // backend records runtime_host as the address the controller uses to
+  // reach the service (an IP/hostname); resolve it back to the install
+  // target's friendly name. The controller itself gets no badge.
+  const runtimeHostName = ((): string | null => {
+    if (!runtimeHost) return null;
+    const h = runtimeHost.trim().toLowerCase();
+    if (h === "127.0.0.1" || h === "localhost" || h === "::1") return null;
+    const match = installTargets.find((t) => {
+      if (t.type !== "remote" || !t.addr) return false;
+      try { return new URL(t.addr).hostname === runtimeHost; } catch { return false; }
+    });
+    return match ? (match.friendly_name ?? match.name) : runtimeHost;
+  })();
   const [busy, setBusy] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<string>(defaultTargetRemote ?? "local");
   const [selectedVariant, setSelectedVariant] = useState<string>("auto");
@@ -557,11 +572,10 @@ export function AppCard(props: {
             </select>
           </div>
         )}
-        {app.installed && runtimeHost && (
-          <p className="text-[10px] text-shell-text-tertiary flex items-center gap-1">
-            <Server className="w-3 h-3 shrink-0" />
-            {runtimeHost === "127.0.0.1" ? "on controller" : `on ${runtimeHost}`}
-          </p>
+        {app.installed && runtimeHostName && (
+          <div>
+            <HostBadge host={runtimeHostName} />
+          </div>
         )}
         {app.installed && isFramework ? (
           <div className="flex items-center gap-1.5">

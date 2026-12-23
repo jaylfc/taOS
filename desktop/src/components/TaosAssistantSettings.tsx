@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { X } from "lucide-react";
 import { ModelPickerFlow, type AgentModel } from "./ModelPickerFlow";
+import { HostBadge } from "./HostBadge";
 import { loadAgentModels } from "@/lib/models";
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
 
@@ -76,8 +77,12 @@ export function TaosAssistantSettings({ open, onClose }: Props) {
             taOS Agent — Settings
           </h2>
           {model && (
-            <span className="text-xs text-shell-text-tertiary mr-auto ml-3 truncate max-w-[120px]">
-              {model}
+            <span className="inline-flex items-center gap-1.5 text-xs text-shell-text-tertiary mr-auto ml-3 min-w-0">
+              <span className="truncate max-w-[120px]">{model}</span>
+              {(() => {
+                const m = models.find(mo => mo.id === model);
+                return m?.host ? <HostBadge host={m.host} hostKind={m.hostKind} /> : null;
+              })()}
             </span>
           )}
           <button

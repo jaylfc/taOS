@@ -3,6 +3,7 @@ import { Activity, Bot, Settings, TerminalSquare, X } from "lucide-react";
 import { ModelPickerModal } from "@/components/ModelPickerModal";
 import type { AgentModel } from "@/components/ModelPickerFlow";
 import { loadAgentModels } from "@/lib/models";
+import { HostBadge } from "@/components/HostBadge";
 import { TaosAgentShellTab } from "./TaosAgentShellTab";
 import {
   fetchTaosAgentConfig,
@@ -71,7 +72,7 @@ export function TaosAgentDetailPanel({
     }
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); ensureModelsLoaded(); }, []);
 
   async function ensureModelsLoaded() {
     if (modelsLoaded) return;
@@ -214,6 +215,10 @@ export function TaosAgentDetailPanel({
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="opacity-60 text-sm">Model</span>
                   <code className="text-sm">{currentModel || "(not set)"}</code>
+                  {(() => {
+                    const m = models.find(mo => mo.id === currentModel);
+                    return m?.host ? <HostBadge host={m.host} hostKind={m.hostKind} /> : null;
+                  })()}
                   <button
                     onClick={async () => { setPickerOpen(true); await ensureModelsLoaded(); }}
                     aria-label="Change taOS Agent model"
@@ -249,6 +254,10 @@ export function TaosAgentDetailPanel({
                             className="flex items-center gap-1.5 bg-white/10 rounded px-2 py-0.5 text-xs"
                           >
                             <code>{m}</code>
+                            {(() => {
+                              const pm = models.find(mo => mo.id === m);
+                              return pm?.host ? <HostBadge host={pm.host} hostKind={pm.hostKind} /> : null;
+                            })()}
                             {isCurrent && (
                               <span
                                 className="bg-blue-600/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
