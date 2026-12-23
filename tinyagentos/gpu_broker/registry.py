@@ -68,18 +68,34 @@ def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
         name, kind, url = raw.get("name"), raw.get("kind"), raw.get("url")
         if not name or kind not in KINDS or not url:
             raise EngineConfigError(f"gpu_engines entry needs name, kind in {KINDS} and url: {raw!r}")
+        gpu = raw.get("gpu", "0")
+        exclusive = bool(raw.get("exclusive", False))
+        default = bool(raw.get("default", False))
+        ctl_url = raw.get("ctl_url")
+        ctl_token_secret = raw.get("ctl_token_secret")
         worker = raw.get("worker")
         if worker is not None and (not isinstance(worker, str) or not worker.strip()):
             raise EngineConfigError(f"gpu_engines entry {name!r}: worker must be a non-empty worker name")
+        label = raw.get("label")
+        memory_mib_raw = raw.get("memory_mib")
+        if memory_mib_raw is not None:
+            try:
+                memory_mib = int(memory_mib_raw)
+            except (ValueError, TypeError):
+                raise EngineConfigError(f"gpu_engines entry {name!r}: memory_mib must be a positive integer, got {memory_mib_raw!r}")
+            if memory_mib <= 0:
+                raise EngineConfigError(f"gpu_engines entry {name!r}: memory_mib must be a positive integer, got {memory_mib}")
+        else:
+            memory_mib = None
         specs.append(EngineSpec(
             name=str(name), kind=kind, url=str(url).rstrip("/"),
-            token_secret=raw.get("token_secret"), gpu=str(raw.get("gpu", "0")),
-            exclusive=bool(raw.get("exclusive", False)), default=bool(raw.get("default", False)),
-            ctl_url=str(raw["ctl_url"]).rstrip("/") if raw.get("ctl_url") else None,
-            ctl_token_secret=raw.get("ctl_token_secret"),
+            token_secret=raw.get("token_secret"), gpu=str(gpu),
+            exclusive=exclusive, default=default,
+            ctl_url=str(ctl_url).rstrip("/") if ctl_url else None,
+            ctl_token_secret=ctl_token_secret,
             worker=worker.strip() if worker else None,
             label=str(raw["label"]) if raw.get("label") else None,
-            memory_mib=int(raw["memory_mib"]) if raw.get("memory_mib") else None,
+            memory_mib=memory_mib,
         ))
     return specs
 

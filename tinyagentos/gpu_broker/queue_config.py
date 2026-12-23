@@ -12,25 +12,28 @@ from dataclasses import asdict, dataclass, fields
 
 from tinyagentos.gpu_broker.registry import IMAGE_KINDS, KINDS
 
-# Hardware templates: recommended engine/model for each GPU type and VRAM tier.
+# Project hardware templates: recommended engine/model for each GPU type.
 # Used as first-run suggestions for per-card defaults.
-# The key is (gpu_type, vram_mb_tier) and the value is (engine_name, model_name).
+# Keyed by GPU type; values are (engine_name, model_name).
+project_hardware_templates: dict[str, tuple[str, str]] = {
+    "nvidia": ("comfyui", "SD 1.5"),
+    "amd": ("comfyui", "SD 1.5"),
+    "apple": ("comfyui", "SD 1.5"),
+    "intel": ("comfyui", "SD 1.5"),
+}
+
+# Hardware templates: recommended engine/model for each detected card.
+# Keyed by (gpu_type, card_index) so multiple cards of the same type
+# each get a recommended pick. Values are (engine_name, model_name).
+# Derived from project_hardware_templates; no Strata/"strata" assumptions.
 HARDWARE_TEMPLATES: dict[tuple[str, int], tuple[str, str]] = {
-    # NVIDIA RTX 3090 (24GB)
-    ("nvidia", 24576): ("strata", "SDXL"),
-    # NVIDIA RTX 3060 (12GB)
-    ("nvidia", 12288): ("comfyui", "SD 1.5"),
-    # NVIDIA RTX 3070 (8GB)
-    ("nvidia", 8192): ("comfyui", "SD 1.5"),
-    # NVIDIA RTX 4090 (24GB)
-    ("nvidia", 24576): ("strata", "SDXL"),
-    # AMD RX 7900 XTX (24GB)
-    ("amd", 24576): ("comfyui", "SD 1.5"),
-    # AMD RX 6800 XT (16GB)
-    ("amd", 16384): ("comfyui", "SD 1.5"),
-    # Apple Silicon (unified memory)
+    # NVIDIA cards - first detected NVIDIA card
+    ("nvidia", 0): ("comfyui", "SD 1.5"),
+    # AMD cards - first detected AMD card
+    ("amd", 0): ("comfyui", "SD 1.5"),
+    # Apple Silicon - first detected
     ("apple", 0): ("comfyui", "SD 1.5"),
-    # Intel iGPU (shared memory)
+    # Intel iGPU - first detected
     ("intel", 0): ("comfyui", "SD 1.5"),
 }
 

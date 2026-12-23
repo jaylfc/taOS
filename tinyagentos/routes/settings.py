@@ -2153,15 +2153,22 @@ async def set_memory_url(request: Request, body: MemoryUrlUpdate):
         return JSONResponse({"error": "URL must include a hostname"}, status_code=400)
 
     is_local = _is_local_url(url)
-    reachable, tier = await _probe_taosmd(request, url)
+    # Return cached probe result if fresh (< 30 s), else re-probe.
+    cached = _MEMORY_URL_PROBE_CACHE.get(url)
+    now = time.monotonic()
+    if cached and (now - cached[0]) < 30:
+        reachable, tier = cached[1], cached[2]
+    else:
+        reachable, tier = await _probe_taosmd(request, url)
+        _MEMORY_URL_PROBE_CACHE[url] = (now, reachable, tier)
+        if len(_MEMORY_URL_PROBE_CACHE) > 32:
+            _MEMORY_URL_PROBE_CACHE.popitem(last=False)
 
     config = request.app.state.config
     config.memory_url = url
     await save_config_locked(config, request.app.state.config_path)
     # Keep app.state.taosmd_url in sync for runtime access
     request.app.state.taosmd_url = url
-
-
 
 @router.get("/api/settings/gpu-queue-config")
 async def get_gpu_queue_config(request: Request):
