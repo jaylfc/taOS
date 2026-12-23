@@ -18,7 +18,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 MAX_ENTRIES = 40
-MAX_PAGE_BYTES = 32 * 1024
+MAX_PAGE_BYTES = 32 * 1024  # the whole page, not only its entries
 MAX_TEXT_BYTES = 4 * 1024
 MAX_TITLE = 160
 MAX_BODY_BYTES = 64 * 1024
@@ -93,7 +93,11 @@ class Answer(_Strict):
 
 def parse_answer(body: bytes) -> Answer:
     try:
-        answer = Answer.model_validate(json.loads(body))
+        data = json.loads(body)
+        answer = Answer.model_validate(data)
+        if answer.page is not None and len(json.dumps(
+                data["page"], ensure_ascii=False, separators=(",", ":")).encode()) > MAX_PAGE_BYTES:
+            raise InvalidAnswer
     except (ValidationError, ValueError, RecursionError):
         raise InvalidAnswer from None
     if (answer.page is None) == (answer.error is None):

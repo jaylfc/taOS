@@ -154,10 +154,9 @@ Two switches, both off until somebody turns them on: the device needs the right
 Cluster, Devices, or with `PUT /api/devices/{device_id}/rights`), and the
 machine's collector must have been started with `--session-text`. On
 a machine that a person joined, the controller cannot switch the second one on.
-In a container that taOS created or manages it is no protection: taOS has root
-there and installs the collector itself, so there the device right decides. A
-collector without the switch never asks
-for work, so its sessions answer `504`.
+A collector in a container needs `--session-text` too, but there it is no
+protection against taOS, which has root in the containers it manages. A
+collector without the switch never asks for work, so its sessions answer `504`.
 
 `GET /api/device/v1/coding-sessions/{id}/messages`, optionally with `before` or
 `after` (not both), answers one page, oldest entry first:
@@ -179,12 +178,14 @@ for work, so its sessions answer `504`.
 - `left_out` counts entries of a kind the reader does not know, and messages of
   an older Claude Code that did not mark who wrote them.
 - The rest of a text that was cut cannot be asked for yet.
-- At most 40 entries and 32 KB. The places are opaque: nothing in them names a file.
+- At most 40 entries, 40 names in `finished` and 32 KB for the whole page. More
+  calls ended than fit: `gap` is true and the rest is behind `older`. The places are opaque: nothing in them names a file.
 
-What is never sent: commands, arguments, output, the contents of files, thinking,
-paths, and the tool's own session id. Mail from other agents, notes of the
-program and summaries are not shown as typed. **What a person typed or an agent
-wrote can still contain a password: no filter finds that.**
+What is not sent: the arguments of a tool call (so its command and paths), its
+output, the contents of files, thinking, and the tool's own session id. Mail from
+other agents, notes of the program and summaries are not shown as typed. **What a
+person typed, what an agent wrote and the description it gave a tool call are sent
+as they are. They can contain a path, a command or a password: no filter finds that.**
 
 | Status | `error` | Meaning |
 |---|---|---|

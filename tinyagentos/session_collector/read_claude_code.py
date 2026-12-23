@@ -46,6 +46,8 @@ def session_file(session_id: str, home: str) -> str:
 
 def understand(line: dict) -> Line:
     kind = line.get("type")
+    if not isinstance(kind, str):
+        return Line(unknown=1)
     if kind in _BOOKS or line.get("isSidechain") is True:  # a helper's work is not the session's talk
         return Line()
     when = _when(line.get("timestamp"))
@@ -130,11 +132,11 @@ def _agent(line: dict, content: object, when: dict) -> Line:
 
 
 def _text(out: Line, kind: str, block: object, when: dict) -> None:
-    if not isinstance(block, dict):
+    if not isinstance(block, dict) or not isinstance(block.get("type"), str):
         out.unknown += 1
     elif block.get("type") == "text" and isinstance(block.get("text"), str):
         text, cut = clean(block["text"])
         if text.strip():
             out.entries.append({"kind": kind, "text": text, **({"cut": True} if cut else {}), **when})
-    elif block.get("type") not in _NOT_SHOWN and not str(block.get("type")).endswith("_tool_result"):
+    elif block.get("type") not in _NOT_SHOWN and not block["type"].endswith("_tool_result"):
         out.unknown += 1

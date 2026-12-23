@@ -19,6 +19,7 @@ from tinyagentos.coding_live.pages import MAX_ENTRIES, MAX_PAGE_BYTES
 MAX_LINE = 4 * 1024 * 1024  # a longer line is passed over
 MAX_SCAN = 16 * 1024 * 1024  # a page may stay short; the next one goes on from there
 _BLOCK = 64 * 1024
+_ROOM = MAX_PAGE_BYTES - 512  # what is left beside the places and the names of the fields
 _CURSOR = re.compile(r"([0-9a-f]{1,16})-([0-9]{1,15})", re.ASCII)
 
 
@@ -63,10 +64,12 @@ def _lines_back(fd: int, end: int, floor: int) -> Iterator[tuple[int, bytes | No
             raise Moved("the file became shorter")
         at -= size
         parts = block.split(b"\n")
+        start = at + size + 1
         # The last part belongs to the line whose end was seen before.
         while len(parts) > 1:
-            line = parts.pop() + rest
-            start = at + sum(len(p) + 1 for p in parts)
+            part = parts.pop()
+            start -= len(part) + 1
+            line = part + rest
             if too_long or line:
                 yield start, None if too_long else line
             rest, too_long = b"", False
@@ -126,23 +129,27 @@ def read_page(path: str, understand: Callable[[dict], Line], *,
                 line = Line(unknown=1)
             else:
                 line = _understand(raw, understand)
+            ended = dict(list(line.finished.items())[:MAX_ENTRIES])
+            line.unknown += len(line.finished) - len(ended)
             here, size = [], 0
             for n, entry in enumerate(line.entries):
                 entry = {"id": f"{start}.{n}", **entry}
                 more = len(json.dumps(entry)) + 16  # what is added to it below
-                if len(here) == MAX_ENTRIES or size + more > MAX_PAGE_BYTES:
+                if len(here) == MAX_ENTRIES or size + more + _cost(ended) > _ROOM:
                     line.unknown += len(line.entries) - n  # one line never fills more than a page
                     break
                 here.append(entry)
                 size += more
-            if entries and (len(entries) + len(here) > MAX_ENTRIES or used + size > MAX_PAGE_BYTES):
-                full = True
-                break
-            finished.update(line.finished)
+            known = {**finished, **ended}
             for entry in here:
                 call = entry.get("call")
-                if call in finished:
-                    entry["ok"] = finished.pop(call)
+                if call in known:
+                    entry["ok"] = known.pop(call)
+            if (entries or finished) and (len(entries) + len(here) > MAX_ENTRIES or len(known) > MAX_ENTRIES
+                                          or used + size + _cost(known) > _ROOM):
+                full = True  # this line is read again for the next page
+                break
+            finished = known
             entries = here + entries
             used += size
             unknown += line.unknown
@@ -157,11 +164,15 @@ def read_page(path: str, understand: Callable[[dict], Line], *,
             "older": f"{inode:x}-{at}" if at > 0 else None,
             "newest": newest,
             "gap": full and after is not None,
-            "finished": dict(list(finished.items())[:MAX_ENTRIES]),
+            "finished": finished,
             "left_out": unknown,
         }
     finally:
         os.close(fd)
+
+
+def _cost(finished: dict[str, bool]) -> int:
+    return sum(len(call) + 12 for call in finished)
 
 
 def _understand(raw: bytes, understand: Callable[[dict], Line]) -> Line:

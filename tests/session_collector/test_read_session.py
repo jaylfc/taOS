@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import tracemalloc
 
 import pytest
 
 from tinyagentos.session_collector import read_claude_code as claude
-from tinyagentos.coding_live.pages import MAX_BODY_BYTES, MAX_ENTRIES, MAX_PAGE_BYTES, parse_answer
+from tinyagentos.coding_live.pages import MAX_BODY_BYTES, MAX_ENTRIES, MAX_PAGE_BYTES, InvalidAnswer, parse_answer
 from tinyagentos.session_collector.read_session import MAX_LINE, CannotRead, Moved, read_page
 
 ID = "12345678-1234-1234-1234-123456789abc"
@@ -167,6 +168,55 @@ def test_only_what_is_new(tmp_path):
         f.writelines(json.dumps(said(f"n{i}")) + "\n" for i in range(100))
     got = page(path, after=newest)
     assert got["gap"] is True and texts(got)[-1] == "n99" and page(path, before=got["older"])["entries"]
+
+
+def test_more_ended_calls_than_fit_are_reached_with_older(tmp_path):
+    path = write(tmp_path / "s", said("start"))
+    newest = page(path)["newest"]
+    with open(path, "a") as f:
+        f.writelines(json.dumps(result(f"t{i}")) + "\n" for i in range(100))
+    got = page(path, after=newest)
+    assert got["gap"] is True and len(got["finished"]) == MAX_ENTRIES
+    seen, pages = dict(got["finished"]), 1
+    while got["older"]:
+        got, pages = page(path, before=got["older"]), pages + 1
+        assert not set(seen) & set(got["finished"])
+        seen.update(got["finished"])
+    assert set(seen) == {f"t{i}" for i in range(100)} and pages == 3
+
+
+def test_the_whole_page_stays_in_its_limit(tmp_path):
+    long = [f"{i:02}" + "c" * 78 for i in range(60)]
+    path = write(tmp_path / "s", *(said("a" * 4000) for _ in range(12)), *(result(c) for c in long[:MAX_ENTRIES]))
+    got = page(path)
+    assert len(json.dumps(got)) <= MAX_PAGE_BYTES and len(got["finished"]) == MAX_ENTRIES and got["entries"]
+    many = {"type": "user", "timestamp": AT, "origin": {"kind": "human"}, "message": {"content": [
+        *({"type": "tool_result", "tool_use_id": c} for c in long), *({"type": "text", "text": "b" * 4000} for _ in range(12))]}}
+    got = page(write(tmp_path / "s", many))  # one line that alone is too much
+    assert len(json.dumps(got)) <= MAX_PAGE_BYTES and len(got["finished"]) == MAX_ENTRIES and got["left_out"] > 20
+
+
+def test_the_controller_refuses_a_page_that_is_too_big():
+    entries = [{"id": f"{i}.0", "kind": "agent", "text": "a" * 4096} for i in range(9)]
+    whole = {"entries": entries, "older": None, "newest": "1-1", "gap": False, "finished": {}, "left_out": 0}
+    with pytest.raises(InvalidAnswer):
+        parse_answer(json.dumps({"ask": "0" * 32, "page": whole}).encode())
+    whole["entries"] = entries[:7]
+    assert parse_answer(json.dumps({"ask": "0" * 32, "page": whole}).encode()).page
+
+
+@pytest.mark.parametrize("kind", [[], {}, 5, None])
+def test_a_type_that_is_no_word_is_counted(tmp_path, kind):
+    got = page(write(tmp_path / "s", {"type": kind}, said({"type": kind, "text": "x"}), typed([{"type": kind}]), said("fine")))
+    assert texts(got) == ["fine"] and got["left_out"] == 3
+
+
+def test_a_block_of_empty_lines_costs_little(tmp_path):
+    path = write(tmp_path / "s", said("first"), "\n" * 300_000, said("last"))
+    begun = time.process_time()
+    got = page(path)
+    assert texts(got) == ["first", "last"] and time.process_time() - begun < 2
+    assert got["entries"][0]["id"] == "0.0" and page(path, before=f"{got['newest'].split('-')[0]}-{got['entries'][1]['id'][:-2]}")
 
 
 def test_a_half_written_last_line_waits(tmp_path):
