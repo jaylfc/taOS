@@ -138,11 +138,6 @@ def swapped(path):
     os.replace(other, path)
 
 
-def linked_elsewhere(path):
-    path.unlink()
-    os.symlink("/etc/hostname", path)
-
-
 @pytest.mark.parametrize("name,change", [("taos-overview-desktop", loosened),      # carried, then adopted
                                          ("taos-dock", loosened),                 # unchanged in the release
                                          ("taos-dock", swapped)])

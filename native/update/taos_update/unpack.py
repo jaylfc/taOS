@@ -71,8 +71,12 @@ def _write(out: Path, data: bytes, mode: int, old: Path | None, pace, owner: int
     if old and old.is_file() and not old.is_symlink() and shareable(old.lstat(), owner) \
             and old.stat().st_size == len(data) \
             and old.stat().st_mode & 0o777 == mode and old.read_bytes() == data:
-        os.link(old, out)
-        return
+        os.link(old, out, follow_symlinks=False)
+        # checked again on the linked file itself: `old` may have been swapped or opened up in between
+        if not out.is_symlink() and shareable(out.lstat(), owner) and out.lstat().st_mode & 0o777 == mode \
+                and out.read_bytes() == data:
+            return
+        out.unlink()
     pace(len(data))
     with open(out, "xb") as fh:
         fh.write(data)

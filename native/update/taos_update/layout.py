@@ -48,8 +48,12 @@ def shareable(found: os.stat_result, owner: int) -> bool:
 def _place(cfg: Config, source: Path, dest: Path, pace) -> None:
     """`source` at `dest`: a hard link when it is shareable, else a copy of our own that nobody else can write."""
     if shareable(os.lstat(source), cfg.owner):
-        os.link(source, dest)
-        return
+        os.link(source, dest, follow_symlinks=False)
+        # the name may be in a user's folder: judge what was really linked, not what was there a moment ago
+        linked = os.lstat(dest)
+        if stat.S_ISREG(linked.st_mode) and shareable(linked, cfg.owner):
+            return
+        os.unlink(dest)
     # the folder may be somebody's: never follow a link swapped in meanwhile, never wait on a pipe
     with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
         found = os.fstat(fh.fileno())
