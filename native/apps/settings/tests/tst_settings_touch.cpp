@@ -6,6 +6,7 @@
 
 #include "apphost.h"
 #include "fakebluez.h"
+#include "fakenm.h"
 #include "rig.h"
 #include "storeengine.h"
 #include "touchwalk.h"
@@ -25,6 +26,11 @@ class TstSettingsTouch : public QObject
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     QQuickWindow *m_win = nullptr;
 
+    QQuickItem *item(const std::function<bool(QQuickItem *)> &which) { return findItem(m_win->contentItem(), which); }
+    QQuickItem *withText(const char *property, const QString &text)
+    {
+        return item([&](QQuickItem *i) { return i->isVisible() && i->property(property).toString() == text; });
+    }
     void show(const QString &section, const QString &setting = QString())
     {
         m_rig->ctx->nav()->setQuery(QString());
@@ -119,6 +125,117 @@ private Q_SLOTS:
         QTest::qWait(600);
         TOUCH_PAGE(m_win, "settings", u"gpu-engine"_s);
         m_rig->ctx->gpu()->closeSubject();
+    }
+    void picker_open()
+    {
+        show(u"lock"_s);
+        QQuickItem *pick = item([](QQuickItem *i) { return i->isVisible() && i->isEnabled() && i->inherits("QQuickComboBox"); });
+        QVERIFY(pick);
+        auto *popup = pick->property("popup").value<QObject *>();
+        QMetaObject::invokeMethod(popup, "open");
+        QTest::qWait(500);
+        TOUCH_PAGE(m_win, "settings", u"picker-open"_s);
+        QMetaObject::invokeMethod(popup, "close");
+    }
+    // a list taller than its cap stays in the window and opens at the current choice
+    void a_long_picker_list_fits_and_shows_the_choice_data()
+    {
+        QTest::addColumn<int>("y");
+        QTest::newRow("near the top") << 100;
+        QTest::newRow("near the bottom") << 1130;
+    }
+    void a_long_picker_list_fits_and_shows_the_choice()
+    {
+        QFETCH(int, y);
+        QQmlComponent c(m_engine.get());
+        c.setData(u"import QtQuick\nimport \".\"\nWindow { width: 540; height: 1200; visible: true\n"
+                  "Picker { x: 100; y: %1; currentIndex: 25; model: Array.from({length: 30}, (v, i) => \"choice \" + i) } }"_s.arg(y).toUtf8(),
+                  QUrl(u"qrc:/my.taos.settings/probe.qml"_s));
+        std::unique_ptr<QObject> o(c.create());
+        auto *win = qobject_cast<QQuickWindow *>(o.get());
+        QVERIFY2(win, qPrintable(c.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+        QQuickItem *pick = findItem(win->contentItem(), [](QQuickItem *i) { return i->inherits("QQuickComboBox"); });
+        QVERIFY(pick);
+        auto *popup = pick->property("popup").value<QObject *>();
+        QMetaObject::invokeMethod(popup, "open");
+        QTest::qWait(400);
+        auto *list = popup->property("contentItem").value<QQuickItem *>();
+        QQuickItem *row = nullptr;
+        QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 25));
+        QVERIFY2(row, "the current choice has no row: the list did not scroll to it");
+        const QRectF shown = touch::sceneRect(list), current = touch::sceneRect(row);
+        QVERIFY2(QRectF(0, 0, 540, 1200).contains(shown), qPrintable(u"the list leaves the window: y %1 h %2"_s.arg(shown.y()).arg(shown.height())));
+        QVERIFY2(shown.adjusted(-0.5, -0.5, 0.5, 0.5).contains(current), "the current choice is not in view");
+        QVERIFY2(row->height() >= 44, qPrintable(u"a row is %1 high"_s.arg(row->height())));
+    }
+    void gpu_limit_field()
+    {
+        show(u"gpu"_s);
+        m_rig->ctx->gpu()->refresh();
+        QTest::qWait(1500);
+        m_rig->ctx->gpu()->select(u"model"_s, u"notes-writer"_s);   // a model: its memory can be limited
+        QTest::qWait(600);
+        QQuickItem *editor = item([](QQuickItem *i) { return i->property("advancedOpen").isValid() && i->property("limitOn").isValid(); });
+        QVERIFY(editor);
+        editor->setProperty("advancedOpen", true);
+        editor->setProperty("limitOn", true);
+        QTest::qWait(500);
+        QQuickItem *limit = withText("label", u"Memory limit in GB"_s);
+        QVERIFY2(limit && limit->isEnabled(), "no memory limit field to measure");
+        TOUCH_PAGE(m_win, "settings", u"gpu-limit"_s);
+        m_rig->ctx->gpu()->closeSubject();
+    }
+    // the rename row comes from a plugin's declaration (the earbuds'); a stand-in for its face is enough to draw it
+    void plugin_rename()
+    {
+        QQmlComponent c(m_engine.get());
+        c.setData("import QtQuick\nimport \".\"\nWindow { width: 540; height: 1200; visible: true\n"
+                  "  QtObject { id: fake; property int revision: 1; property string settingsTitle: \"Earbuds\"; property bool available: true\n"
+                  "    property string settingsVisibleIf: \"\"; property string errorText: \"\"\n"
+                  "    property var settingsSection: [{type: \"rename\", label: \"Name\", bind: \"name\", action: \"rename\"},\n"
+                  "                                   {type: \"button\", label: \"Forget\", action: \"forget\"}]\n"
+                  "    function test(x) { return true } function str(x) { return \"Buds\" } function ensure() {} function invoke(a, b) {} }\n"
+                  "  PluginPanel { x: 16; y: 100; width: 508; face: fake; active: true } }\n",
+                  QUrl(u"qrc:/my.taos.settings/probe.qml"_s));
+        std::unique_ptr<QObject> o(c.create());
+        auto *win = qobject_cast<QQuickWindow *>(o.get());
+        QVERIFY2(win, qPrintable(c.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+        QTest::qWait(400);
+        TOUCH_PAGE(win, "settings", u"plugin-rename"_s);
+    }
+    void wifi_password()
+    {
+        QDBusConnection bus = m_bus.connect(QStringLiteral("fakenm"));
+        FakeNm nm(bus);
+        nm.addWifi(30);
+        nm.addAp(u"Neighbour"_s, 55, true);
+        QVERIFY(bus.registerService(NM));
+        const auto done = qScopeGuard([&] { bus.unregisterService(NM); });
+        show(u"network"_s);
+        QObject *wifi = m_rig->ctx->property("wifi").value<QObject *>();
+        QVERIFY(wifi);
+        QTRY_VERIFY(withText("ssid", u"Neighbour"_s));
+        QMetaObject::invokeMethod(wifi, "connectTo", Q_ARG(QString, u"Neighbour"_s));
+        const auto field = [this] { return item([](QQuickItem *i) { return i->isVisible() && i->property("echoMode").toInt() == 2 && i->property("placeholderText").isValid(); }); };
+        QTRY_VERIFY(field());
+        QTest::qWait(400);
+        TOUCH_PAGE(m_win, "settings", u"network-password"_s);
+        QMetaObject::invokeMethod(wifi, "cancelPassword");
+    }
+    void bluetooth_code()
+    {
+        show(u"network"_s);
+        QTRY_VERIFY(!m_bluez->agentPath.isEmpty());
+        QDBusMessage ask = QDBusMessage::createMethodCall(m_bluez->agentSender, m_bluez->agentPath, u"org.bluez.Agent1"_s, u"RequestPinCode"_s);
+        ask.setArguments({QVariant::fromValue(QDBusObjectPath(HCI + u"/dev_05"_s))});
+        m_bluez->bus().asyncCall(ask, 30000);
+        QTest::qWait(600);
+        QQuickItem *field = item([](QQuickItem *i) { return i->isVisible() && i->inherits("QQuickTextField") && i->width() == 140; });
+        QVERIFY2(field, "the code row did not open");
+        TOUCH_PAGE(m_win, "settings", u"network-bt-code"_s);
+        QMetaObject::invokeMethod(m_rig->ctx->property("bluetooth").value<QObject *>(), "respond", Q_ARG(bool, false), Q_ARG(QString, QString()));
     }
     void lock_advanced()
     {

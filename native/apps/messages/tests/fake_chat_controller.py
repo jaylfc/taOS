@@ -283,6 +283,12 @@ class H(fc.H):
             if b.get("seed"):
                 with lk:
                     seed()
+            if b.get("extra_channels"):  # more conversations than a list shows at once
+                with lk:
+                    for i in range(b["extra_channels"]):
+                        chat["channels"].append(dict(id="ch-x%d" % i, name="extra-%d" % i, type="topic", description="",
+                                                     members=["user"], created_at=T0, last_message_at=T0 - i))
+                        chat["messages"]["ch-x%d" % i] = []
             if "frame" in b:
                 broadcast(b.get("channel_id"), b["frame"])
             if b.get("drop"):

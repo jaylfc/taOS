@@ -228,7 +228,7 @@ struct Row {
 struct Walk {
     QList<Row> rows;
     int pressables = 0;
-    QStringList offscreen, behind;   // not measured: said by name, never dropped silently
+    QStringList offscreen, behind, disabled;   // not measured: said by name, never dropped silently
 };
 
 struct Walker {
@@ -256,17 +256,18 @@ struct Walker {
             root = w->contentItem();
     }
 
-    void collect(QQuickItem *i, QQuickItem *owner, QList<QPointer<QQuickItem>> &out) const
+    /// A disabled control gets no press, so it is not measured; it goes to `disabled` to be said by name.
+    void collect(QQuickItem *i, QQuickItem *owner, QList<QPointer<QQuickItem>> &out, QList<QPointer<QQuickItem>> &disabled) const
     {
-        if (!i->isVisible() || !i->isEnabled() || i->opacity() < 0.01 || isPooled(i))
+        if (!i->isVisible() || i->opacity() < 0.01 || isPooled(i))
             return;
         QQuickItem *next = owner;
         if (!pressableKind(i).isEmpty() && i->width() > 0 && i->height() > 0 && !(owner && isOwnPart(i, owner))) {
-            out << i;
+            (i->isEnabled() ? out : disabled) << i;
             next = i;
         }
         for (QQuickItem *c : i->childItems())
-            collect(c, next, out);
+            collect(c, next, out, disabled);
     }
 
     /// A control's inner parts are not a second target: what a combo or spin box holds, and a press area that only
@@ -467,8 +468,13 @@ struct Walker {
         QSet<QQuickItem *> seen;
         // again after scrolling: a list makes its rows as they come into view
         for (int pass = 0; pass < 3; ++pass) {
-            QList<QPointer<QQuickItem>> found;
-            collect(root, nullptr, found);
+            QList<QPointer<QQuickItem>> found, disabled;
+            collect(root, nullptr, found, disabled);
+            for (const QPointer<QQuickItem> &t : std::as_const(disabled))
+                if (t && !seen.contains(t.data())) {
+                    seen.insert(t.data());
+                    out.disabled << describeType(t) + u' ' + whereDeclared(t) + u' ' + labelOf(t);
+                }
             for (const QPointer<QQuickItem> &t : std::as_const(found)) {
                 if (!t || seen.contains(t.data()) || !t->isVisible())
                     continue;
@@ -611,6 +617,9 @@ inline Result walk(QQuickWindow *win, const QString &app, const QString &page)
     for (const QString &s : std::as_const(r.phone.behind))
         line(QStringLiteral("TOUCHOFF|%1|%2|behind a layer|%3").arg(app, page, s));
 
+    for (const QString &s : std::as_const(r.phone.disabled))
+        line(QStringLiteral("TOUCHOFF|%1|%2|not measured (disabled)|%3").arg(app, page, s));
+
     win->resize(Desktop);
     settle(win);
     if (look(engine, QStringLiteral("Look.isCompact(%1)").arg(win->width())).toBool())
@@ -630,9 +639,10 @@ inline Result walk(QQuickWindow *win, const QString &app, const QString &page)
     }
     toPhone(win);
 
-    line(QStringLiteral("TOUCHPAGE|%1|%2|pressables=%3|failing=%4|offscreen=%5|behind=%6|desktopTouchTargets=%7|desktopBad=%8|popup=%9")
+    line(QStringLiteral("TOUCHPAGE|%1|%2|pressables=%3|failing=%4|offscreen=%5|behind=%6|desktopTouchTargets=%7|desktopBad=%8|popup=%9|disabled=%10")
              .arg(app, page).arg(r.phone.pressables).arg(r.phone.rows.size()).arg(r.phone.offscreen.size())
-             .arg(r.phone.behind.size()).arg(r.desktopChecked).arg(r.desktopBad.size()).arg(w.root != win->contentItem() ? 1 : 0));
+             .arg(r.phone.behind.size()).arg(r.desktopChecked).arg(r.desktopBad.size()).arg(w.root != win->contentItem() ? 1 : 0)
+             .arg(r.phone.disabled.size()));
     return r;
 }
 

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Notifications and Decisions: every pressable must have a 44 px touch reach in a phone window (touchwalk.h).
 #include <QQmlContext>
+#include <QPointingDevice>
 #include <QQmlProperty>
+#include <cmath>
 
 #include "apphost.h"
 #include "kitprobe.h"
@@ -21,6 +23,14 @@ class TstTouchApps : public QObject
         m_win = m_host->load(u"qrc:/my.taos.%1/Main.qml"_s.arg(app));
         QVERIFY(m_win);
         touch::toPhone(m_win);
+    }
+    /// The first visible control of a consent card that is spoken or labelled as `name`.
+    QQuickItem *consent(const QString &name)
+    {
+        return findItem(m_win->contentItem(), [&](QQuickItem *i) {
+            return i->isVisible() && i->property("accessibleName").isValid()
+                   && (i->property("accessibleName").toString() == name || i->property("text").toString() == name);
+        });
     }
     bool shows(const QString &name)
     {
@@ -164,6 +174,76 @@ private Q_SLOTS:
             }
         }
         QVERIFY2(grew.isEmpty(), qPrintable(u"a narrow desktop window moved: "_s + grew.join(u"; "_s)));
+    }
+
+    void combo_list_open()
+    {
+        open(u"decisions"_s);
+        QVERIFY(waitFor([&] { return m_win->property("accessCount").toInt() > 0; }));
+        QTest::qWait(400);
+        QQuickItem *combo = consent(u"Grant project access for"_s);
+        QVERIFY(combo);
+        QTRY_VERIFY(combo->isEnabled());
+        auto *popup = combo->property("popup").value<QObject *>();
+        QMetaObject::invokeMethod(popup, "open");
+        QTest::qWait(500);
+        TOUCH_PAGE(m_win, "decisions", u"combo-open"_s);
+        QMetaObject::invokeMethod(popup, "close");
+    }
+
+    // "Make project lead" grants rights: a finger on the bottom pixels of the control above must never tick it
+    void a_touch_above_make_project_lead_does_not_tick_it_data()
+    {
+        QTest::addColumn<bool>("newName");
+        QTest::newRow("under the project list") << false;
+        QTest::newRow("under the new project name") << true;
+    }
+    void a_touch_above_make_project_lead_does_not_tick_it()
+    {
+        QFETCH(bool, newName);
+        const std::unique_ptr<QPointingDevice> finger(QTest::createTouchDevice());
+        open(u"decisions"_s);
+        QVERIFY(waitFor([&] { return m_win->property("accessCount").toInt() > 0; }));
+        QTest::qWait(400);
+        QQuickItem *check = consent(u"Make project lead"_s);
+        QVERIFY(check);
+        QQuickItem *card = check->parentItem();
+        while (card && !card->property("makeLead").isValid())
+            card = card->parentItem();
+        QVERIFY(card);
+        if (newName) {
+            card->setProperty("creating", true);
+            QTest::qWait(400);
+        }
+        QQuickItem *above = consent(newName ? u"New project name"_s : u"Grant project access for"_s);
+        QVERIFY(above);
+        QTRY_VERIFY(above->isEnabled() && check->isEnabled());
+        const auto tap = [&](const QPointF &p) {
+            QTest::touchEvent(m_win, finger.get()).press(0, p.toPoint(), m_win);
+            QTest::touchEvent(m_win, finger.get()).release(0, p.toPoint(), m_win);
+            QTest::qWait(150);
+        };
+        const QRectF a = touch::sceneRect(above), c = touch::sceneRect(check);
+        QVERIFY2(QRectF(0, 0, m_win->width(), m_win->height()).contains(c), "the check box is not on screen");
+        QVERIFY2(!card->property("makeLead").toBool(), "ticked before any touch");
+        // every whole pixel of the last three rows of the control above, over the box and over its label
+        for (const qreal x : {c.left() + 8, c.left() + 60})
+            for (int up = 1; up <= 3; ++up) {
+                tap(QPointF(x, std::floor(a.bottom()) - up));
+                QVERIFY2(!card->property("makeLead").toBool(),
+                         qPrintable(u"a touch %1 px above the bottom of the control above ticked it (control %2..%3, box %4..%5)"_s
+                                        .arg(up).arg(a.top()).arg(a.bottom()).arg(c.top()).arg(c.bottom())));
+                QTest::keyClick(m_win, Qt::Key_Escape);   // the list the touch opened
+                QTest::qWait(150);
+            }
+        // and the two reaches share no point at all
+        for (qreal y = a.bottom() - 4; y < c.top() + 4; y += 0.5) {
+            const QPointF p(c.left() + 8, y);
+            QVERIFY2(!(above->contains(above->mapFromScene(p)) && check->contains(check->mapFromScene(p))),
+                     qPrintable(u"both reaches hold y=%1 (control ends %2, box starts %3)"_s.arg(y).arg(a.bottom()).arg(c.top())));
+        }
+        tap(c.center());
+        QVERIFY2(card->property("makeLead").toBool(), "control: a touch on the box itself does not tick it");
     }
 
     // last: it ends the session

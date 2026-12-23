@@ -406,7 +406,10 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   outside the visible edge (`apps_tst_kit`).
   The touch tests (`*_touch`, sharing `apps/tests/touchwalk.h`) walk every app's pages in a
   540x1200 window at scale 2, as the phone runs them, and fail on any pressable whose reach is too
-  small, clipped or covered by a neighbour. `TOUCH_SHOTS=<folder>` saves a picture of each page.
+  small, clipped or covered by a neighbour. A disabled control takes no press and is not measured;
+  like one off screen or behind a layer it is printed by name. A state with a list, a row or a button
+  that only shows after an action (typing, joining a network, opening a list) needs its own page in
+  the test. `TOUCH_SHOTS=<folder>` saves a picture of each page.
   Delegates a `ListView` has put away for reuse are left out: Qt culls them, so no press reaches one
   (`tst_touch_kit` holds that with a real touch).
 * **Empty and error states** are `EmptyState`; it centres in whatever width its

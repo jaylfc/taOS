@@ -76,6 +76,49 @@ private Q_SLOTS:
         QVERIFY2(error.isEmpty(), qPrintable(error));
     }
 
+    void aDisabledControlIsSaidByName()
+    {
+        KitProbe k;
+        auto win = k.window(540, 1200, u"TaosButton { x: 100; y: 100; text: \"Off\"; objectName: \"off\"; enabled: false }\n"
+                                       "TaosButton { x: 100; y: 300; text: \"On\" }"_s);
+        QVERIFY(win);
+        const touch::Result r = touch::walk(win.get(), u"(kit)"_s, u"disabled"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(r.phone.pressables, 1);
+        QCOMPARE(r.phone.disabled.size(), 1);
+        QVERIFY2(r.phone.disabled.first().contains(u"#off Off"_s), qPrintable(r.phone.disabled.first()));
+    }
+
+    // a list taller than its cap stays in the window and opens at the current choice, with rows of minHit on a phone
+    void aLongComboListFitsAndShowsTheChoice_data()
+    {
+        QTest::addColumn<int>("y");
+        QTest::newRow("near the top") << 100;
+        QTest::newRow("near the bottom") << 1130;
+    }
+    void aLongComboListFitsAndShowsTheChoice()
+    {
+        QFETCH(int, y);
+        KitProbe k;
+        auto win = k.window(540, 1200, u"TaosCombo { x: 100; y: %1; width: 250; currentIndex: 25\n"
+                                       "model: Array.from({length: 30}, (v, i) => \"choice \" + i) }"_s.arg(y));
+        QVERIFY(win);
+        QQuickItem *combo = win->contentItem()->childItems().constFirst();
+        QVERIFY(combo->inherits("QQuickComboBox"));
+        auto *popup = combo->property("popup").value<QObject *>();
+        QMetaObject::invokeMethod(popup, "open");
+        QTest::qWait(400);
+        auto *list = popup->property("contentItem").value<QQuickItem *>();
+        QQuickItem *row = nullptr;
+        QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 25));
+        QVERIFY2(row, "the current choice has no row: the list did not scroll to it");
+        const QRectF shown = touch::sceneRect(list), current = touch::sceneRect(row);
+        QVERIFY2(QRectF(0, 0, 540, 1200).contains(shown), qPrintable(u"the list leaves the window: y %1 h %2"_s.arg(shown.y()).arg(shown.height())));
+        QVERIFY2(shown.adjusted(-0.5, -0.5, 0.5, 0.5).contains(current), "the current choice is not in view");
+        QVERIFY2(row->height() >= 44, qPrintable(u"a row is %1 high"_s.arg(row->height())));
+        QMetaObject::invokeMethod(popup, "close");
+    }
+
     void everyFolderWithQmlIsOnTheList()
     {
         const QDir apps(QStringLiteral(APPS_SRC_DIR));
