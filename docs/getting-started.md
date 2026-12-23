@@ -433,31 +433,54 @@ On a fresh taOS install, go to **Settings > Back up settings > Restore**, upload
 
 If you want a complete backup of the taOS data directory, with its memories, chats, files, and the secrets store, stop taOS first and copy the whole directory. This copy does not include agent containers. Incus keeps their filesystems in its own storage pool (by default under `/var/lib/incus/storage-pools/`), so an agent's own memory, workspace, and home folder, which live inside its container, are not in this copy either.
 
-First find your install directory. The service knows it:
+taOS runs in one of three ways. Find yours, and use only the commands for that one.
+
+**1. As a system service** (the normal install). This prints the install directory:
 
 ```bash
-TAOS_DIR="$(systemctl show tinyagentos -p WorkingDirectory --value)"
-echo "$TAOS_DIR"
+systemctl show tinyagentos -p WorkingDirectory --value
 ```
 
-If this prints nothing, you have no taOS service. Set `TAOS_DIR` by hand to the folder you installed taOS in, for example `TAOS_DIR=~/tinyagentos`. If you set `TAOS_DATA_DIR`, copy that directory in the commands below instead of `$TAOS_DIR/data`.
-
-Then make the copy. `cp -a` keeps owners and modes, and `sudo` is needed because some files can only be read by the taOS user or root:
+**2. As a service of your own user** (installed without `sudo`). If the first command printed nothing, try:
 
 ```bash
-# Stop taOS first (the unit is tinyagentos.service)
+systemctl --user show tinyagentos -p WorkingDirectory --value
+```
+
+**3. Started by hand** with `python -m uvicorn ...`. Both commands print nothing. The install directory is the folder you installed taOS in, for example `~/tinyagentos`.
+
+Now name the data directory and a new folder for the copy. If you set `TAOS_DATA_DIR` for taOS, use that directory as `SOURCE`. `readlink -f` makes sure that the files are copied, and not only a link to them. The time in the name gives every attempt its own folder:
+
+```bash
+SOURCE="$(readlink -f "/your/install/directory/data")"
+TARGET="/your/backup/location/tinyagentos-data-$(date +%Y%m%d-%H%M%S)"
+```
+
+Stop taOS, make the copy, and start taOS again. `cp -a` keeps owners and modes.
+
+For a system service, `sudo` is needed because some files can only be read by the taOS user or root:
+
+```bash
 sudo systemctl stop tinyagentos
-
-# Copy the entire data directory, preserving owners and modes
-sudo cp -a "$TAOS_DIR/data" "/your/backup/location/tinyagentos-data-$(date +%Y%m%d)" && echo "Backup finished"
-
-# Restart taOS
+sudo cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
 sudo systemctl start tinyagentos
 ```
 
-Only trust the copy when you see `Backup finished`. If you see an error instead, start taOS again and fix the cause before you repeat the copy.
+For a service of your own user:
 
-If you started taOS by hand with `python -m uvicorn ...`, the `systemctl` commands do not stop it. Press Ctrl+C in the terminal where it runs, make the copy, and then run the same start command again.
+```bash
+systemctl --user stop tinyagentos
+cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+systemctl --user start tinyagentos
+```
+
+If you started taOS by hand, press Ctrl+C in the terminal where it runs, make the copy, and then run the same start command again:
+
+```bash
+cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+```
+
+Only trust the copy when you see `Backup finished`. If you see an error instead, start taOS again and fix the cause. Before you repeat the copy, run the `TARGET=` line again, so that the new copy does not mix with the unfinished one.
 
 This manual copy is the only way to get a full backup today. The scheduled automatic backup writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive. There is no schedule control on the Settings page; set it with `taosctl settings set-backup-schedule daily` (or `weekly`, or `off`), read it with `taosctl settings backup-schedule`, or use the `GET`/`PUT /api/settings/backup-schedule` route.
 
