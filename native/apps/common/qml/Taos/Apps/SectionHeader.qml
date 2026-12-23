@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // A shelf's title with "See all" at its right.
 RowLayout {

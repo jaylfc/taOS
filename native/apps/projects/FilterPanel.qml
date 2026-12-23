@@ -16,8 +16,12 @@ ColumnLayout {
         property bool on: false
         property string label: ""
         property string note: ""
-        implicitHeight: 28
-        implicitWidth: row.implicitWidth + 20
+        readonly property bool compactWindow: Look.phoneRoom(Window.width)
+        readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (row.implicitWidth + 20)) / 2) : 0
+        readonly property real padY: compactWindow ? (Look.minHit - 28) / 2 : 0
+        topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
+        implicitHeight: 28 + 2 * padY
+        implicitWidth: row.implicitWidth + 20 + 2 * padX
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         Accessible.role: Accessible.CheckBox

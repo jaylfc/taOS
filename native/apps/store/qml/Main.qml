@@ -209,7 +209,7 @@ TaosWindow {
                 Glyph { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 15; stroke: 2; color: Look.textTertiary }
             }
             Flickable {
-                Layout.fillWidth: true; Layout.preferredHeight: 30
+                Layout.fillWidth: true; Layout.preferredHeight: Look.phoneRoom(Window.width) ? Look.minHit : 30
                 contentWidth: pillRow.implicitWidth; clip: true; flickableDirection: Flickable.HorizontalFlick
                 Row {
                     id: pillRow; spacing: 6

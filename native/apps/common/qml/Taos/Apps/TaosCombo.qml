@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic as C
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // A drop-down. `accessibleName` is spoken with the current choice.
 C.ComboBox {

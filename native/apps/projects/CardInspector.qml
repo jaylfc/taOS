@@ -77,7 +77,7 @@ Inspector {
             Accessible.role: Accessible.Heading
             Accessible.name: text
         }
-        TaosField { id: titleEdit; objectName: "titleEdit"; visible: root.editing; Layout.fillWidth: true; accessibleName: qsTr("Title")
+        TaosField { id: titleEdit; objectName: "titleEdit"; visible: root.editing; Layout.topMargin: Look.phoneRoom(Window.width) ? 6 : 0; Layout.fillWidth: true; accessibleName: qsTr("Title")
                     onAccepted: root.save() }
         StatusBanner {
             Layout.fillWidth: true

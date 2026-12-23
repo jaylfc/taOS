@@ -131,7 +131,7 @@ private Q_SLOTS:
         QFETCH(bool, reaches);
         KitProbe k;
         // made through make(), so that the scene can bring its own import
-        const QString qml = u"import QtQuick.Controls.Basic as C\nWindow { width: 540; height: 1200; color: \"white\"\n%1\n}"_s
+        const QString qml = u"import QtQuick.Controls.Basic as C\nimport Taos.Style 1.0\nWindow { width: 540; height: 1200; color: \"white\"\n%1\n}"_s
                                 .arg(QString::fromLatin1(kScene));
         std::unique_ptr<QObject> root = k.make(qml);
         auto *w = qobject_cast<QQuickWindow *>(root.get());
@@ -190,7 +190,7 @@ private Q_SLOTS:
     {
         QFETCH(QString, front);
         KitProbe k;
-        const QString qml = u"import QtQuick.Controls.Basic as C\nWindow { width: 540; height: 1200; color: \"white\"\n"
+        const QString qml = u"import QtQuick.Controls.Basic as C\nimport Taos.Style 1.0\nWindow { width: 540; height: 1200; color: \"white\"\n"
                             "TaosButton { objectName: \"under\"; x: 100; y: 100; text: \"New\"; compact: true; property int n: 0; onClicked: n++ }\n"
                             "%1\n}"_s.arg(front);
         std::unique_ptr<QObject> root = k.make(qml);

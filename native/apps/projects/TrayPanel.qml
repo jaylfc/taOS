@@ -49,7 +49,7 @@ C.Popup {
             model: root.engine.trayModel
             C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
             delegate: BoardTile {
-                width: ListView.view ? ListView.view.width : 300
+                width: (ListView.view ? ListView.view.width : 300) - (Look.phoneRoom(Window.width) ? 10 : 0)   // room beside the scroll bar
                 engine: root.engine
                 sheetMode: root.sheet
                 cursorId: root.cursorId

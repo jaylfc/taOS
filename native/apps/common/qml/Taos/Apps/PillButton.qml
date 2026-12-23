@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // The rounded action of a card and a hero ("Get", "Open", "Preview"). `variant`: tint (the quiet default) |
 // primary (the accent) | outline. Hover, press and keyboard focus are all visible; press eases a little.

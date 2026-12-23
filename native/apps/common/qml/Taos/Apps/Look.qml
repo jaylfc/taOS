@@ -88,11 +88,11 @@ QtObject {
     readonly property int radius10: 10
     readonly property int radius12: 12
 
-    // Touch: in a compact (phone) window every small control answers to at least minHit px (TouchTarget.qml).
-    // The one place the apps decide "compact"; bind it to the shell's form factor when apps can read that.
-    readonly property int compactWidth: 720
-    readonly property int minHit: 44
-    function isCompact(w) { return w > 0 && w < compactWidth }
+    // Touch: what "compact" is and how big a target is are Taos.Style's (TaosStyle, TouchTarget.qml).
+    readonly property int compactWidth: TaosStyle.compactWidth
+    readonly property int minHit: TaosStyle.minHit
+    function isCompact(w) { return TaosStyle.isCompact(w) }
+    function phoneRoom(w) { return TaosStyle.phoneRoom(w) }
 
     // motion: zero when the user asked for reduced motion
     readonly property bool reduceMotion: TaosStyle.reduceMotion

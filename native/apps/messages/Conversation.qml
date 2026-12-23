@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // The right pane: header, transcript, typing and stall lines, composer.
 Item {
@@ -46,6 +47,7 @@ Item {
                 spacing: 10
                 C.AbstractButton {
                     id: backBtn
+                    TouchTarget {}
                     visible: root.narrow
                     implicitWidth: 28; implicitHeight: 28
                     focusPolicy: Qt.StrongFocus; hoverEnabled: true

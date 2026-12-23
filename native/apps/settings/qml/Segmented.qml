@@ -28,6 +28,7 @@ Rectangle {
             model: seg.options
             delegate: C.AbstractButton {
                 id: opt
+                TouchTarget {}
                 required property var modelData
                 readonly property bool on: seg.current === modelData.value
                 text: modelData.label

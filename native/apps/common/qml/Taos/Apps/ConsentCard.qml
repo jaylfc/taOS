@@ -468,6 +468,7 @@ Item {
             TaosCheck {
                 visible: root.canLead
                 text: "Make project lead"
+                Layout.bottomMargin: Look.phoneRoom(Window.width) ? 8 : 0
                 enabled: !root.busy
                 checked: root.makeLead
                 onToggled: root.makeLead = checked

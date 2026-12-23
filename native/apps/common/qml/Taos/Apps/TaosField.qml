@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic as C
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // A single-line field. `accessibleName` is what a screen reader says.
 C.TextField {

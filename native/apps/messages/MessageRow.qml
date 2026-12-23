@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // One message in the transcript: a plain, dense row (no bubble). The first row of a
 // run shows the author and time; later rows of the run show the time on hover.
@@ -162,16 +163,19 @@ Item {
                 }
                 C.AbstractButton {
                     id: moreBtn
+                    // the next message lies under it: on a phone the button itself grows, and draws as before
+                    topInset: Look.phoneRoom(Window.width) ? (Look.minHit - 22) / 2 : 0
+                    bottomInset: topInset
                     visible: root.model.isLong && !root.deleted
                     objectName: "showMore"
-                    implicitHeight: 22; implicitWidth: moreText.implicitWidth + 12
+                    implicitHeight: 22 + 2 * topInset; implicitWidth: moreText.implicitWidth + 12
                     focusPolicy: Qt.StrongFocus; hoverEnabled: true
                     Accessible.role: Accessible.Button
                     Accessible.name: root.model.expanded ? qsTr("Show less") : qsTr("Show more")
                     onClicked: root.engine.messages.toggleExpanded(root.model.msgId)
                     background: Rectangle { radius: 5; color: moreBtn.hovered ? Look.hover : "transparent"
                         border.width: moreBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
-                    contentItem: TaosText { id: moreText; text: root.model.expanded ? qsTr("Show less") : qsTr("Show more")
+                    contentItem: TaosText { id: moreText; verticalAlignment: moreBtn.topInset > 0 ? Text.AlignVCenter : Text.AlignTop; text: root.model.expanded ? qsTr("Show less") : qsTr("Show more")
                         font.pixelSize: Look.small; font.weight: Font.Medium; color: Look.textSecondary }
                 }
                 // streaming / pending
@@ -285,6 +289,7 @@ Item {
             spacing: 4
             C.AbstractButton {
                 id: tb
+                TouchTarget {}
                 implicitHeight: 22; implicitWidth: tt.implicitWidth + 28
                 focusPolicy: Qt.StrongFocus; hoverEnabled: true
                 Accessible.role: Accessible.Button

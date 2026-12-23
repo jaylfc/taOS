@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // Ctrl+K: jump to any conversation by typing part of its name.
 Item {
@@ -33,6 +34,7 @@ Item {
             anchors.fill: parent; anchors.margins: 8; spacing: 6
             C.TextField {
                 id: field
+                TouchTarget {}
                 objectName: "switcherField"
                 Layout.fillWidth: true; implicitHeight: 40
                 placeholderText: qsTr("Go to a conversation")
@@ -56,7 +58,7 @@ Item {
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
-                    width: list.width; height: 36; radius: 7
+                    width: list.width; height: Look.phoneRoom(Window.width) ? Look.minHit : 36; radius: 7
                     color: ListView.isCurrentItem ? Look.selection : "transparent"
                     Accessible.role: Accessible.ListItem; Accessible.name: modelData.name
                     Row {

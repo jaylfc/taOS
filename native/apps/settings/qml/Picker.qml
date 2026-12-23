@@ -6,6 +6,7 @@ import Taos.Style 1.0
 // A drop down list. `model` is a list of strings, objects or a list model; `textRole` names the label.
 C.ComboBox {
     id: pick
+    TouchTarget {}
     property string label: ""
     implicitWidth: 220
     implicitHeight: 30
