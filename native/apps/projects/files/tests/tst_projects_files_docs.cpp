@@ -304,6 +304,12 @@ private Q_SLOTS:
         }
         QVERIFY(DocEngine::safeName(QString(400, u'x') + u".md"_s).toUtf8().size() <= 200);
         QVERIFY(DocEngine::safeName(QString(400, u'x') + u".md"_s).endsWith(u".md"_s));
+        // an ending longer than the limit, also in signs of four bytes, is cut like the rest and never in half
+        const QString face = u"\U0001F600"_s;
+        for (const QString &longEnding : {u"a."_s + QString(400, u'x'), u"a."_s + face.repeated(300), face.repeated(300)}) {
+            const QString cut = DocEngine::safeName(longEnding);
+            QVERIFY(!cut.isEmpty() && cut.toUtf8().size() <= 200 && !cut.back().isHighSurrogate());
+        }
     }
 
     void dragging_selects_across_paragraphs_and_copies()

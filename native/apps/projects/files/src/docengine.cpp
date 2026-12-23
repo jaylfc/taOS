@@ -199,9 +199,14 @@ QString DocEngine::safeName(const QString &name)
     }
     while (out.startsWith(u'.') || out.startsWith(u' '))
         out.remove(0, 1);
-    const QString suffix = suffixOf(out);
-    while (out.toUtf8().size() > 200)
-        out.remove(out.size() - suffix.size() - 2, 1);
+    // too long: the ending stays and the rest is cut, unless the ending is what is too long
+    QString ending = suffixOf(out).isEmpty() ? QString() : out.mid(out.lastIndexOf(u'.'));
+    if (ending.size() > 16)
+        ending.clear();
+    QString stem = out.left(out.size() - ending.size());
+    while ((stem + ending).toUtf8().size() > 200)
+        stem.chop(stem.size() > 1 && stem.back().isLowSurrogate() ? 2 : 1);
+    out = stem + ending;
     return out.isEmpty() ? u"file"_s : out;
 }
 
