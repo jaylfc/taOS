@@ -207,19 +207,22 @@ async def device_agent_avatar(
     # shared.
     config_agents = getattr(getattr(request.app.state, "config", None), "agents", None)
 
-    def listed(full: str) -> bool:
-        # The state list cuts long names, so the short form asks for the same.
-        return name in (full, _cap(full, _CAP_NAME))
-
-    found = next((
-        a["name"] for a in config_agents or []
-        if a.get("user_id") in (None, "", owner_id) and listed(a.get("name") or "")
-    ), None)
+    configured = [
+        a.get("name") or "" for a in config_agents or []
+        if a.get("user_id") in (None, "", owner_id)
+    ]
+    found = name if name in configured else None
     if found is None:
         # An agent that joined from outside, as the state list names it.
-        outside = await owned_registry_agents(request.app.state, owner_id)
-        found = next((a["name"] for a in outside if listed(a["name"])), None)
-        if found is not None and await name_is_anothers(request.app.state, owner_id, found):
+        outside = [a["name"] for a in await owned_registry_agents(request.app.state, owner_id)]
+        found = name if name in outside else None
+        if found is None:
+            # The state list cuts long names, so the short form asks for the
+            # same, when it is the short form of one agent only.
+            cut = {full for full in [*configured, *outside] if _cap(full, _CAP_NAME) == name}
+            found = cut.pop() if len(cut) == 1 else None
+        if found is not None and found not in configured \
+                and await name_is_anothers(request.app.state, owner_id, found):
             found = None
     if found is None:
         raise HTTPException(status_code=404, detail={"error": "avatar_not_found"})

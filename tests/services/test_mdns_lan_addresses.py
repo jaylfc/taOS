@@ -31,6 +31,8 @@ class _Zc:
     renames: dict[str, str] = {}
     #: interface address -> addresses of ours heard answering on that network
     heard: dict[str, list[str]] = {}
+    #: interface address -> addresses another machine answers with there
+    foreign: dict[str, list[str]] = {}
 
     def __init__(self, *args, interfaces=None, **kwargs):
         if interfaces and interfaces[0] in _Zc.broken:
@@ -58,6 +60,8 @@ class _Zc:
 
 
 async def _heard(zc, type_, name):
+    if zc.interfaces[0] in _Zc.foreign:
+        return _Zc.foreign[zc.interfaces[0]]
     found = _Zc.heard.get(zc.interfaces[0], [])
     owners = [
         z for z in _Zc.instances
@@ -84,7 +88,7 @@ class _Resolver:
 def machine(tmp_path, monkeypatch):
     """Build a made-up machine and return a publisher that runs on it."""
     _Zc.instances, _Zc.broken, _Resolver.answers = [], set(), []
-    _Zc.renames, _Zc.heard = {}, {}
+    _Zc.renames, _Zc.heard, _Zc.foreign = {}, {}, {}
     monkeypatch.setattr(mp, "heard_addresses", _heard, raising=False)
     monkeypatch.setattr(mp, "AsyncZeroconf", _Zc)
     monkeypatch.setattr(mp, "AddressResolver", _Resolver)
@@ -314,7 +318,7 @@ async def test_overlapping_prefixes_alone_are_not_one_network(machine, answer):
         "10.0.0.10",
     )
     # Nothing of ours answers on eth1: nobody, or another controller.
-    _Zc.heard = {"10.1.0.10": answer}
+    _Zc.foreign = {"10.1.0.10": answer}
     await pub.start()
     second = [z for z in _Zc.instances if z.registered][1]
     assert second.cooperating == [False, False]

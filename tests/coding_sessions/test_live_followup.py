@@ -155,6 +155,34 @@ async def test_a_refused_deletion_touches_no_sessions(live, clock):
 
 
 @pytest.mark.asyncio
+async def test_a_deletion_that_is_refused_meanwhile_touches_nothing(live, clock, monkeypatch):
+    """Two admins delete each other: the second is refused, and the one who
+    stays keeps their sessions and collectors."""
+    bob_id, bob = live.person("bob")
+    auth = live.app.state.auth
+    data = auth._read_users()
+    next(u for u in data["users"] if u["id"] == bob_id)["is_admin"] = True
+    auth._write_users(data)
+    store = live.app.state.coding_live_store
+    real = store.remove_user
+
+    async def slow(user_id):
+        await asyncio.sleep(0.2)
+        await real(user_id)
+
+    async with bob:
+        made = {"admin": await live.collector(live.admin), "bob": await live.collector(bob)}
+        monkeypatch.setattr(store, "remove_user", slow)
+        first, second = await asyncio.gather(
+            live.admin.delete("/auth/users/bob"), bob.delete("/auth/users/admin"))
+    assert sorted([first.status_code, second.status_code])[0] == 200
+    assert max(first.status_code, second.status_code) in (400, 401, 403)
+    stays = "admin" if first.status_code == 200 else "bob"
+    assert auth.find_user(stays) is not None
+    assert await store.by_credential(made[stays]["credential"]) is not None
+
+
+@pytest.mark.asyncio
 async def test_no_other_write_fits_inside_a_deletion(live, monkeypatch):
     """A write that read the accounts before the deletion, and saved after it,
     would bring the account back."""
@@ -194,4 +222,4 @@ async def test_removing_a_person_ends_their_open_collector_requests(live, clock)
     for request_id in (allowed, waiting):
         found = await store.read_request(request_id, "secret", clock.t)
         assert found["status"] == "denied", found
-    assert not await store.claim_request(allowed)
+    assert not await store.collect_request(allowed)

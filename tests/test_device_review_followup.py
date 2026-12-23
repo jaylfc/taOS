@@ -107,6 +107,41 @@ async def test_the_listed_short_form_of_a_long_name_opens_its_picture(app, clien
     assert await _avatar(app, "owner-2", listed) == 404
 
 
+def _picture(folder, name):
+    from PIL import Image
+
+    Image.new("RGB", (100, 100), (80, 80, 80)).save(folder / f"{name}.jpg")
+
+
+@pytest.mark.asyncio
+async def test_an_exact_name_comes_before_a_cut_one(app, client, tmp_path, monkeypatch):
+    """The older agent's whole name is what the newer one is cut to."""
+    from tinyagentos.routes.device_state import _CAP_NAME, _cap
+
+    monkeypatch.setattr(avatars, "LOCK_AVATAR_DIR", str(tmp_path))
+    stem = "p" * (_CAP_NAME - 1)
+    older, newer = stem + "\u2026", stem + "-long"
+    assert _cap(newer, _CAP_NAME) == older
+    app.state.config.agents = []
+    await _outside(app, "owner-1", older)
+    await _outside(app, "owner-1", newer)
+    _picture(tmp_path, stem)  # the file name drops the ellipsis
+    assert await _avatar(app, "owner-1", older) == 200
+
+
+@pytest.mark.asyncio
+async def test_a_cut_name_that_two_agents_share_opens_neither(app, client, tmp_path, monkeypatch):
+    from tinyagentos.routes.device_state import _CAP_NAME, _cap
+
+    monkeypatch.setattr(avatars, "LOCK_AVATAR_DIR", str(tmp_path))
+    stem = "q" * _CAP_NAME
+    app.state.config.agents = []
+    for name in (stem + "-one", stem + "-two"):
+        await _outside(app, "owner-1", name)
+        _picture(tmp_path, name)
+    assert await _avatar(app, "owner-1", _cap(stem + "-one", _CAP_NAME)) == 404
+
+
 @pytest.mark.asyncio
 async def test_a_revoked_device_takes_no_right(app, client):
     store = app.state.device_store
