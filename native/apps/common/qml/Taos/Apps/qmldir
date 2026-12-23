@@ -35,6 +35,13 @@ ListRow 1.0 ListRow.qml
 StudioAgentPanel 1.0 StudioAgentPanel.qml
 StableModel 1.0 StableModel.qml
 Avatar 1.0 Avatar.qml
+ColorLabel 1.0 ColorLabel.qml
+PersonRow 1.0 PersonRow.qml
+GroupHeader 1.0 GroupHeader.qml
+RoundButton 1.0 RoundButton.qml
+SearchField 1.0 SearchField.qml
+AskCard 1.0 AskCard.qml
+SideList 1.0 SideList.qml
 StatusBanner 1.0 StatusBanner.qml
 CardTile 1.0 CardTile.qml
 BoardColumn 1.0 BoardColumn.qml

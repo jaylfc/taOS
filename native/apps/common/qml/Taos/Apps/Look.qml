@@ -43,9 +43,27 @@ QtObject {
     readonly property color field: dark ? "#14161B" : Qt.rgba(text.r, text.g, text.b, 0.06)
     readonly property color accentText: TaosStyle.accentText
     // a control that cannot be used: a flat neutral fill with its own words, never a faded accent
-    readonly property color disabledFill: Qt.rgba(text.r, text.g, text.b, 0.08)
+    readonly property color disabledFill: Qt.rgba(text.r, text.g, text.b, dark ? 0.08 : 0.04)
+    // the fill of a quiet button or field of the new look: it has to show on a card. A dark theme's raised colour
+    // does; a light theme's raised colour is the lighter one, so there it is a step of ink down from the surface.
+    readonly property color control: dark ? raised : Qt.tint(surface, Qt.rgba(text.r, text.g, text.b, 0.08))
     readonly property color disabledText: textTertiary
     readonly property color scrim: TaosStyle.scrim
+
+    // The colours of people, agents, groups and labels. Two sets per name: `hue` is for words and dots and changes
+    // with light and dark so it stays readable on the ground; `fillHue` is a full disc with `avatarInk` on it.
+    readonly property var fills: ({ "purple": "#6D4FD6", "blue": "#1F6FE0", "teal": "#0B7D74", "orange": "#B4570C",
+                                    "pink": "#B8377A", "green": "#2B7D3B", "red": "#C4362B", "brown": "#7A5733",
+                                    "grey": "#5A6170", "yellow": "#8A6A00" })
+    readonly property var hues: dark ? ({ "red": "#FF6B63", "orange": "#FF9F43", "yellow": "#F5CE4B", "green": "#5CCB6B",
+                                          "teal": "#45C4B8", "blue": "#5AA2FF", "purple": "#A88BFA", "pink": "#F47FB8",
+                                          "brown": "#C09A74", "grey": "#9AA3AE" }) : fills
+    function hue(name) { return hues[name] !== undefined ? hues[name] : textSecondary }
+    function fillHue(name) { return fills[name] !== undefined ? fills[name] : fills["grey"] }
+    readonly property var avatarOrder: ["purple", "blue", "teal", "orange", "pink", "green", "red", "brown"]
+    function avatarColor(key) { return fills[avatarOrder[hashOf(key) % avatarOrder.length]] }
+    readonly property color avatarInk: "#FFFFFF"
+    readonly property color avatarOffline: fills["grey"]
 
     function tone(name) {
         switch (name) {
@@ -67,6 +85,9 @@ QtObject {
     // type scale (px)
     readonly property int caption: 11
     readonly property int small: 12
+    readonly property int line: 13           // a status line, a button of the new look
+    readonly property int sideTitle: 22      // the title of a side column
+    readonly property int phoneTitle: 30     // the same on a phone
     readonly property int body: 14
     readonly property int bodyMedium: 14
     readonly property int bodyLarge: 15
@@ -91,6 +112,10 @@ QtObject {
     readonly property int radius8: 8
     readonly property int radius10: 10
     readonly property int radius12: 12
+    readonly property int radiusRow: 14
+    readonly property int radiusAsk: 24
+    readonly property int radiusAskNarrow: 22
+    readonly property int sideWidth: 336     // the side column on a desktop
 
     // Touch: what "compact" is and how big a target is are Taos.Style's (TaosStyle, TouchTarget.qml).
     readonly property int compactWidth: TaosStyle.compactWidth

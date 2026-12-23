@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The shared parts of the new look (Avatar, PersonRow, GroupHeader, PillButton, RoundButton, SearchField, AskCard,
+// SideList), on the real components in a real window: names and roles, keyboard, what a phone gets, what a long
+// question may and may not do, and that no new part carries a colour of its own.
+#include <QAccessible>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+
+#include "kitprobe.h"
+#include "taosqt/qmlregister.h"
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+// a phone is a narrow window in a process started as the phone starts apps; read per engine
+struct Phone
+{
+    explicit Phone(bool on) { qputenv("TAOS_PHONE_CHROME", on ? "1" : "0"); }
+    ~Phone() { qunsetenv("TAOS_PHONE_CHROME"); }
+};
+
+QQuickItem *named(QQuickWindow *w, const QString &name) { return itemNamed(w->contentItem(), name); }
+
+const QString Short = u"Can I restart your phone tonight?"_s;
+const QString Long = u"Can I delete the old backups on the home server, all seven folders of them, including the ones "
+                     "from before the move, the photos from the summer, the two copies of the shopping list, the "
+                     "recordings, the notes about the garden and everything else that has not been opened this year?"_s;
+
+QString ask(const QString &question, const QString &detail, int width)
+{
+    return u"AskCard { objectName: \"ask\"; width: %1; question: \"%2\"; detail: \"%3\" }"_s.arg(width).arg(question, detail);
+}
+
+} // namespace
+
+class TstLookParts : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void initTestCase() { Taos::registerQmlTypes(); }
+
+    void everyIconTheLookNamesExists()
+    {
+        KitProbe k;
+        auto g = k.make(u"Glyph {}"_s);
+        QVERIFY(g);
+        const QVariant v = g->property("paths");
+        const QVariantMap known = v.metaType() == QMetaType::fromType<QJSValue>() ? v.value<QJSValue>().toVariant().toMap() : v.toMap();
+        QStringList missing;
+        for (const char *name : {"search", "x", "check", "chevron-down", "plus", "user", "bot", "users", "message", "more",
+                                 "folder", "code", "tag", "terminal"})
+            if (!known.contains(QLatin1String(name)))
+                missing << QLatin1String(name);
+        QVERIFY2(missing.isEmpty(), qPrintable(u"no glyph named: "_s + missing.join(u", "_s)));
+    }
+
+    void roundButtonIconIsCentred()
+    {
+        KitProbe k;
+        auto w = k.window(36, 36, u"RoundButton { glyph: \"x\"; accessibleName: \"Reject\" }"_s);
+        QVERIFY(w);
+        const QImage img = w->grabWindow();
+        // the ink of the cross is what is darker than the button's own fill
+        const QColor fill = img.pixelColor(18, 4);
+        QRect ink;
+        for (int y = 6; y < 30; ++y)
+            for (int x = 6; x < 30; ++x)
+                if (qAbs(img.pixelColor(x, y).lightness() - fill.lightness()) > 60)
+                    ink |= QRect(x, y, 1, 1);
+        QVERIFY(!ink.isEmpty());
+        const QPointF c = QRectF(ink).center();
+        QVERIFY2(qAbs(c.x() - 18) <= 1 && qAbs(c.y() - 18) <= 1,
+                 qPrintable(u"ink centred at %1,%2 of 18,18"_s.arg(c.x()).arg(c.y())));
+    }
+
+    void roundButtonWithoutANameWarns()
+    {
+        KitProbe k;
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"RoundButton: no accessibleName"_s));
+        QTest::failOnWarning(QRegularExpression(u"RoundButton"_s));
+        auto w = k.window(100, 100, u"RoundButton { glyph: \"x\" }"_s);
+        QVERIFY(w);
+    }
+
+    void phonePartsAreAtLeastFortyFour_data()
+    {
+        QTest::addColumn<QString>("qml");
+        QTest::addColumn<qreal>("desktop");
+        QTest::addColumn<qreal>("phone");
+        QTest::newRow("round") << u"RoundButton { objectName: \"t\"; glyph: \"x\"; accessibleName: \"Close\" }"_s << 36.0 << 44.0;
+        QTest::newRow("big pill") << u"PillButton { objectName: \"t\"; big: true; text: \"Reply\" }"_s << 36.0 << 44.0;
+        QTest::newRow("search") << u"SearchField { objectName: \"t\"; width: 200 }"_s << 38.0 << 44.0;
+        QTest::newRow("group") << u"GroupHeader { objectName: \"t\"; title: \"Builders\"; count: 3 }"_s << 28.0 << 44.0;
+        QTest::newRow("person") << u"PersonRow { objectName: \"t\"; name: \"Slate\"; status: \"Idle\" }"_s << 54.0 << 64.0;
+    }
+    void phonePartsAreAtLeastFortyFour()
+    {
+        QFETCH(QString, qml);
+        QFETCH(qreal, desktop);
+        QFETCH(qreal, phone);
+        for (const bool on : {true, false}) {
+            Phone p(on);
+            KitProbe k;
+            auto w = k.window(on ? 390 : 1200, 600, u"Item { x: 20; y: 100\n%1 }"_s.arg(qml));
+            QVERIFY(w);
+            auto *t = named(w.get(), u"t"_s);
+            QVERIFY(t);
+            QCOMPARE(t->height(), on ? phone : desktop);
+            if (on) // the hit area, not only the drawn box
+                QVERIFY(t->contains({t->width() / 2, t->height() / 2 - 21}) && t->contains({t->width() / 2, t->height() / 2 + 21}));
+        }
+    }
+
+    void aLongQuestionHasNoTickButOpen_data()
+    {
+        QTest::addColumn<QString>("question");
+        QTest::addColumn<QString>("detail");
+        QTest::addColumn<int>("width");
+        QTest::addColumn<bool>("tick");
+        QTest::newRow("short") << Short << u"It takes about two minutes."_s << 832 << true;
+        QTest::newRow("short, narrow") << Short << u"It takes about two minutes."_s << 350 << true;
+        QTest::newRow("exactly four lines") << u"One?"_s << u"two\\nthree\\nfour"_s << 832 << true;
+        QTest::newRow("five lines") << u"One?"_s << u"two\\nthree\\nfour\\nfive"_s << 832 << false;
+        QTest::newRow("long question") << Long << QString() << 560 << false;
+        QTest::newRow("long detail") << Short << Long << 560 << false;
+        QTest::newRow("one long word") << Short << QString(600, u'w') << 560 << false;
+        QTest::newRow("no width yet") << Short << QString() << 0 << false;
+    }
+    void aLongQuestionHasNoTickButOpen()
+    {
+        QFETCH(QString, question);
+        QFETCH(QString, detail);
+        QFETCH(int, width);
+        QFETCH(bool, tick);
+        KitProbe k;
+        auto w = k.window(900, 600, ask(question, detail, width));
+        QVERIFY(w);
+        auto *yes = named(w.get(), u"askApprove"_s);
+        auto *open = named(w.get(), u"askOpen"_s);
+        auto *q = named(w.get(), u"askQuestion"_s);
+        auto *d = named(w.get(), u"askDetail"_s);
+        QVERIFY(yes && open && q && d);
+        QCOMPARE(yes->isVisible(), tick);
+        QCOMPARE(open->isVisible(), !tick);
+        if (tick) { // whatever may be approved is shown whole
+            QVERIFY(!q->property("truncated").toBool());
+            QVERIFY(!d->property("truncated").toBool());
+        } else if (width > 0) {
+            const int lines = q->property("lineCount").toInt() + (d->isVisible() ? d->property("lineCount").toInt() : 0);
+            QVERIFY2(lines <= 4, qPrintable(QString::number(lines)));
+        }
+        if (width > 0) { // no button leaves the card
+            auto *card = named(w.get(), u"ask"_s);
+            for (const char *b : {"askReply", "askReject", "askApprove", "askOpen"}) {
+                auto *item = named(w.get(), QLatin1String(b));
+                if (item->isVisible())
+                    QVERIFY2(card->mapRectFromItem(item, item->boundingRect()).right() <= card->width(), b);
+            }
+        }
+    }
+
+    void theCrossAndTheTickHaveNamesAndKeys()
+    {
+        KitProbe k;
+        auto w = k.window(900, 600, ask(Short, QString(), 832));
+        QVERIFY(w);
+        auto *card = named(w.get(), u"ask"_s);
+        QSignalSpy approved(card, SIGNAL(approve()));
+        for (const auto &[object, name] : {std::pair{u"askReject"_s, u"Reject"_s}, std::pair{u"askApprove"_s, u"Approve"_s}}) {
+            auto *b = named(w.get(), object);
+            auto *iface = QAccessible::queryAccessibleInterface(b);
+            QVERIFY(iface);
+            QCOMPARE(iface->text(QAccessible::Name), name);
+        }
+        auto *yes = named(w.get(), u"askApprove"_s);
+        yes->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(yes->property("visualFocus").toBool());
+        QTest::keyClick(w.get(), Qt::Key_Return);
+        QCOMPARE(approved.count(), 1);
+    }
+
+    void aLongNameEndsInDotsAndKeepsTheTime()
+    {
+        KitProbe k;
+        auto w = k.window(312, 100, u"PersonRow { width: 312; name: \"The agent with the longest name anybody ever gave one\"\n"
+                                    "status: \"Writing a status that also goes on and on and on for ever\"; time: \"2 min\"\n"
+                                    "labels: [{text: \"devices\", tone: \"teal\"}]; newCount: 140 }"_s);
+        QVERIFY(w);
+        auto *who = named(w.get(), u"personName"_s);
+        auto *status = named(w.get(), u"personStatus"_s);
+        auto *label = named(w.get(), u"personLabel"_s);
+        auto *mark = named(w.get(), u"personMark"_s);
+        QVERIFY(who && status && label && mark);
+        QVERIFY(who->property("truncated").toBool());
+        QVERIFY(status->property("truncated").toBool());
+        QVERIFY(!label->isVisible()); // left out whole, never cut
+        QVERIFY(mark->mapToScene(QPointF(mark->width(), 0)).x() <= 302);
+        QVERIFY(status->mapToScene(QPointF(status->width(), 0)).x() <= mark->mapToScene(QPointF(0, 0)).x());
+    }
+
+    void rowsAndGroupsWorkFromTheKeyboard()
+    {
+        KitProbe k;
+        auto w = k.window(312, 200, u"Column { PersonRow { objectName: \"p\"; name: \"Slate\"; status: \"Idle\"; time: \"1 h\"; newCount: 2 }\n"
+                                    "GroupHeader { objectName: \"g\"; title: \"Builders\"; count: 3 } }"_s);
+        QVERIFY(w);
+        auto *p = named(w.get(), u"p"_s);
+        auto *g = named(w.get(), u"g"_s);
+        QSignalSpy chosen(p, SIGNAL(clicked()));
+        p->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(w.get(), Qt::Key_Return);
+        QCOMPARE(chosen.count(), 1);
+        auto *row = QAccessible::queryAccessibleInterface(p);
+        QVERIFY(row);
+        QCOMPARE(row->text(QAccessible::Name), u"Slate"_s);
+        QCOMPARE(row->text(QAccessible::Description), u"Idle, 1 h, 2 new"_s);
+
+        g->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(g->property("visualFocus").toBool());
+        QTest::keyClick(w.get(), Qt::Key_Space);
+        QCOMPARE(g->property("open").toBool(), false);
+        QTest::keyClick(w.get(), Qt::Key_Return);
+        QCOMPARE(g->property("open").toBool(), true);
+        auto *head = QAccessible::queryAccessibleInterface(g);
+        QVERIFY(head);
+        QCOMPARE(head->role(), QAccessible::Heading);
+    }
+
+    void avatarColourIsSteadyAndTheAgentsOwnWins()
+    {
+        KitProbe k;
+        auto a = k.make(u"Avatar { filled: true; key: \"agt_1\"; name: \"Slate\" }"_s);
+        auto b = k.make(u"Avatar { filled: true; key: \"agt_1\"; name: \"Renamed\" }"_s);
+        auto own = k.make(u"Avatar { filled: true; key: \"agt_1\"; agentColor: Look.fillHue(\"pink\") }"_s);
+        auto pink = k.make(u"QtObject { property color c: Look.fillHue(\"pink\") }"_s);
+        auto quiet = k.make(u"Avatar { name: \"Slate\" }"_s);
+        QVERIFY(a && b && own && pink && quiet);
+        QCOMPARE(a->property("color"), b->property("color"));
+        QCOMPARE(a->property("color").value<QColor>().alpha(), 255);
+        QCOMPARE(own->property("color").value<QColor>(), pink->property("c").value<QColor>());
+        QVERIFY(quiet->property("color").value<QColor>().alpha() < 255); // today's look is unchanged
+    }
+
+    void aPictureIsRound()
+    {
+        QTemporaryDir dir;
+        QImage red(80, 60, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        QVERIFY(red.save(dir.filePath(u"p.png"_s)));
+        KitProbe k;
+        auto w = k.window(64, 64, u"Avatar { filled: true; size: 64; picture: \"%1\" }"_s.arg(QUrl::fromLocalFile(dir.filePath(u"p.png"_s)).toString()));
+        QVERIFY(w);
+        QTRY_COMPARE(w->grabWindow().pixelColor(32, 32), QColor(Qt::red));
+        QTRY_COMPARE(w->grabWindow().pixelColor(2, 2), QColor(Qt::white)); // outside the circle
+    }
+
+    void sideListIsThreeHundredAndThirtySixOrTheWholeWindow()
+    {
+        for (const int width : {1240, 390}) {
+            KitProbe k;
+            auto w = k.window(width, 600, u"SideList { objectName: \"s\"; height: 600; title: \"Agents\"; actionGlyph: \"plus\"; "
+                                          "actionName: \"New agent\"; filterGlyph: \"tag\"; filterName: \"Filter by label\" }"_s);
+            QVERIFY(w);
+            auto *s = named(w.get(), u"s"_s);
+            QVERIFY(s && named(w.get(), u"sideAction"_s) && named(w.get(), u"sideSearch"_s) && named(w.get(), u"sideFilter"_s));
+            QCOMPARE(s->width(), width == 390 ? 390.0 : 336.0);
+        }
+    }
+
+    void noNewPartHasAColourOfItsOwn()
+    {
+        static const QRegularExpression literal(u"[\"']\\s*#[0-9a-fA-F]{3,8}\\s*[\"']|[\"']\\s*rgba?\\(|Qt\\.(rgba|hsla|hsva)\\(\\s*[0-9.]|"
+                                                "[cC]olor\\s*:\\s*[\"'](?!transparent)[A-Za-z]+[\"']"_s);
+        for (const char *part : {"Avatar", "ColorLabel", "PersonRow", "GroupHeader", "PillButton", "RoundButton", "SearchField",
+                                 "AskCard", "SideList"}) {
+            QFile f(u"%1/Taos/Apps/%2.qml"_s.arg(QStringLiteral(KIT_DIR), QLatin1String(part)));
+            QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.fileName()));
+            const QString src = QString::fromUtf8(f.readAll());
+            const auto m = literal.match(src);
+            QVERIFY2(!m.hasMatch(), qPrintable(u"%1: %2"_s.arg(QLatin1String(part), m.captured())));
+        }
+    }
+};
+
+QTEST_MAIN(TstLookParts)
+#include "tst_look_parts.moc"
