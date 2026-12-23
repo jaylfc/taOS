@@ -5,20 +5,15 @@ Shapes come from tinyagentos/routes/chat.py: channels, messages (ascending, `bef
 unread, mark-read, typing, POST /api/chat/messages (broadcast to joined sockets), agents,
 and the websocket (cookie auth, join/leave, frames fan out to joined sockets only).
 Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} | {"drop": true}
-<<<<<<< HEAD
          | {"unread": {"id": n}} | {"fail_send": "text"} | {"add_message": {channel_id, author_id, content, ...}}
          | {"levels": {channel_id: "all" | "mentions" | "muted"}}
-         ; a "frame" without channel_id goes to every socket (the hub's send_to_user, e.g. unread_tick)
-         ; GET /__fake/chat -> posts and joins.
-=======
-         | {"unread": {"id": n}} | {"fail_send": "text"}
          | {"missed": n, "channel_id": "x"} | {"delete": id, "channel_id": "x"}
          | {"tie": n, "channel_id": "x"} (the row before the newest n gets the time of the oldest of them)
          | {"ws_down": bool} (refuse new sockets) | {"wipe": "x"} (empty a conversation)
          | {"arrive": id, "channel_id": "x", "text": t, "state": s} (stored, then told to joined sockets)
          | {"hold_pages": bool} / {"hold_sends": bool} (the answer is read, then kept back until released)
+         ; a "frame" without channel_id goes to every socket (the hub's send_to_user, e.g. unread_tick)
          ; GET /__fake/chat -> posts, joins and how many pages and sends have been held.
->>>>>>> origin/native
 """
 import base64
 import hashlib
@@ -307,7 +302,6 @@ class H(fc.H):
             if "unread" in b:
                 with lk:
                     chat["unread"] = b["unread"]
-<<<<<<< HEAD
             if "add_message" in b:  # a message in a channel (the newest), as an agent's reply lands
                 with lk:
                     chat["seq"] += 1
@@ -317,7 +311,6 @@ class H(fc.H):
             if "levels" in b:  # the person's notification level per channel: all | mentions | muted
                 with lk:
                     chat["levels"] = b["levels"]
-=======
             if "missed" in b:  # messages that arrive while the client is not told
                 with lk:
                     rows = chat["messages"][b["channel_id"]]
@@ -339,7 +332,6 @@ class H(fc.H):
                     rows[-b["tie"] - 1]["created_at"] = rows[-b["tie"]]["created_at"]
             if "ws_down" in b:
                 chat["ws_down"] = b["ws_down"]
->>>>>>> origin/native
             if "fail_send" in b:
                 chat["fail_send"] = b["fail_send"]
             for k in ("hold_pages", "hold_sends"):
