@@ -6,15 +6,19 @@ decided when it is read, for the owner who asks: ``tinyagentos.activity.view``.
 """
 from __future__ import annotations
 
+import logging
 import secrets
 import time
 from collections import deque
 from collections.abc import Iterable
 from typing import NamedTuple
 
+logger = logging.getLogger(__name__)
+
 MESSAGE = "message"  # agent to agent over the A2A bus
 REQUEST = "request"  # agent asks a service
 ANSWER = "answer"  # the service answered
+EXCHANGE = "exchange"  # asked and answered, known once the answer is there
 SAVE = "save"  # agent gives a service something to keep
 
 A2A = "a2a"
@@ -33,10 +37,12 @@ class Pulse(NamedTuple):
     service: str
     to: tuple[str, ...] = ()  # the agents a message is for, empty when not known
     members: frozenset[str] = frozenset()  # everybody in the thread of a message
+    owner: str = ""  # of a coding session, only they see it
+    detail: str = ""  # of a model: the provider that taOS asks
 
 
 class ActivityFeed:
-    def __init__(self, maxlen: int = 1000) -> None:
+    def __init__(self, maxlen: int = 4000) -> None:
         self.boot = secrets.token_hex(4)  # the numbers begin again with every start
         self._ring: deque[Pulse] = deque(maxlen=maxlen)
         self._seq = 0
@@ -46,18 +52,23 @@ class ActivityFeed:
         return self._seq
 
     def record(self, kind: str, agent: object, service: str, *, at: float | None = None,
-               to: Iterable[object] = (), members: Iterable[object] = ()) -> None:
+               to: Iterable[object] = (), members: Iterable[object] = (),
+               owner: str = "", detail: str = "") -> None:
         self._seq += 1
         self._ring.append(Pulse(
             self._seq, time.time() if at is None else at, kind, key(agent), service,
-            tuple(key(t) for t in to), frozenset(key(m) for m in members)))
+            tuple(key(t) for t in to), frozenset(key(m) for m in members), owner, detail))
 
     def pulses(self) -> list[Pulse]:
         return list(self._ring)
 
 
-def note(state: object, kind: str, agent: object, service: str) -> None:
+def note(state: object, kind: str, agent: object, service: str, detail: str = "") -> None:
     """For the routes: a picture must never break the work it shows."""
     feed = getattr(state, "activity_feed", None)
-    if feed is not None and agent:
-        feed.record(kind, agent, service)
+    if feed is None or not agent:
+        return
+    try:
+        feed.record(kind, agent, service, detail=str(detail or ""))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("activity: not recorded (%s)", type(exc).__name__)

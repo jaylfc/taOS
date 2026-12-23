@@ -22,7 +22,7 @@ import anyio
 import httpx
 
 from tinyagentos.llm_gateway.errors import GatewayError, bad_request, rate_limit_error, upstream_error
-from tinyagentos.llm_gateway.forward import _notify_lifecycle
+from tinyagentos.llm_gateway.forward import _answered
 from tinyagentos.llm_usage.usage import AnthropicStreamUsage, from_anthropic
 
 ANTHROPIC_API_BASE = "https://api.anthropic.com"
@@ -487,7 +487,7 @@ async def chat_completion_anthropic(
         # The in-use count is owned by this ``with`` alone (see
         # _SchedulerInUse): every exit of the attempt, key resolution
         # through tracing, releases it.
-        with _SchedulerInUse(state, route):
+        with _SchedulerInUse(state, route, principal):
             api_key = await resolve_api_key(state, route.api_key_ref)
             anthropic_request = await _openai_to_anthropic(body, principal, state, api_key, route=route, stream=False)
             response = await _call_anthropic(anthropic_request, api_key, route=route)
@@ -521,7 +521,7 @@ async def chat_completion_anthropic(
                 if cost and cost.usd and cost.usd > 0:
                     _record_spend(state, principal, cost.usd)
 
-            _notify_lifecycle(state, route.backend_name)
+            _answered(state, principal, route)
             return response
 
     response = await _call_with_retry(anthropic_routes, _call_one)
@@ -556,7 +556,7 @@ async def chat_completion_stream_anthropic(
         # attempt (key failure, pre-stream HTTP error, mid-stream error, client
         # disconnect, cancellation, early aclose, an error in tracing) releases
         # it, and a failover attempt's ``with`` ends before the next begins.
-        with _SchedulerInUse(state, route):
+        with _SchedulerInUse(state, route, principal):
             api_key = await resolve_api_key(state, route.api_key_ref)
             anthropic_request = await _openai_to_anthropic(body, principal, state, api_key, route=route, stream=True)
             translator = _StreamTranslator(body.get("model", "unknown"))
@@ -613,7 +613,7 @@ async def chat_completion_stream_anthropic(
                         _record_spend(state, principal, cost.usd)
 
                 if not upstream_failed:
-                    _notify_lifecycle(state, route.backend_name)
+                    _answered(state, principal, route)
 
             async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)) as client:
                 req = client.build_request(

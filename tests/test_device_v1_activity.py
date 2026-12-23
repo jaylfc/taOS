@@ -243,3 +243,27 @@ async def test_only_the_newest_after_a_storm(rig):
         rig.post(rig.ann, "work", "@ben look")
     data = await rig.news(device, start)
     assert len(data["pulses"]) == view.MOST and data["pulses"][-1]["seq"] == data["seq"]
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_shows_only_with_the_right(rig, monkeypatch):
+    device = await rig.device()
+    allowed = await rig.device(scopes=("agents:read", "activity:read"))
+    start = await rig.news(device, None)
+    from types import SimpleNamespace
+
+    from tinyagentos.llm_gateway import forward
+    route = SimpleNamespace(model_name="qwen3-4b", backend_name="local")
+    for who in (rig.ann, "user:u1"):  # a person is no neuron
+        begun = forward._record_request_start(rig.app.state, route, who)
+        forward._record_request_finish(rig.app.state, route, who, begun)
+    with monkeypatch.context() as m:
+        m.setattr(rig.app.state.activity_feed, "record", None)  # a fault in it breaks no request
+        forward._record_request_finish(rig.app.state, route, rig.ann, 0.0)
+    forward._record_request_finish(rig.app.state, route, rig.ann, 0.0, reason="timeout")  # no answer came
+    data = await rig.news(allowed, start)
+    assert ways(data) == [("agent:ann", None, "model:qwen3-4b"), ("model:qwen3-4b", None, "agent:ann")]
+    assert data["nodes"][-1]["name"] == "qwen3-4b" and data["nodes"][-1]["facts"] == [
+        {"label": "", "value": "1 answer in the last hour"}, {"label": "from", "value": "local"}]
+    data = await rig.news(device, start)
+    assert data["pulses"] == [] and len(data["nodes"]) == 2

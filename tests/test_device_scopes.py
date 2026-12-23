@@ -107,7 +107,7 @@ def test_scope_sets_are_literal_and_consistent():
     assert ds.TALK == {"voice:stt", "voice:tts", "chat:send"}
     for grp in (ds.LEGACY_SCOPES, ds.EMBEDDED_DEFAULT, ds.EMBEDDED_NEVER, ds.TALK):
         assert grp <= ds.ALL_SCOPES
-    assert len(ds.ALL_SCOPES) == 12
+    assert len(ds.ALL_SCOPES) == 13
     # What people and agents write there: only for a device its owner allows it to.
     assert "sessions:content" not in ds.EMBEDDED_DEFAULT | ds.LEGACY_SCOPES
 

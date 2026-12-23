@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from tinyagentos.activity.view import answer, people
 from tinyagentos.device_auth import device_scope
-from tinyagentos.device_scopes import AGENTS_READ
+from tinyagentos.device_scopes import AGENTS_READ, effective_scopes
 
 router = APIRouter()
 
@@ -27,4 +27,4 @@ async def device_activity(
     who = await people(request, device["user_id"])
     if who.names:
         await state.activity_bus.read(sorted(who.everybody))
-    return answer(state.activity_feed, who, boot, after)
+    return answer(state.activity_feed, who, device["user_id"], effective_scopes(device), boot, after)

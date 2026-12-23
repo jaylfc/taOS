@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import time
 
-from tinyagentos.activity.feed import A2A, MEMORY, MESSAGE, ActivityFeed, Pulse, key
+from tinyagentos.activity.feed import A2A, ANSWER, EXCHANGE, MEMORY, MESSAGE, ActivityFeed, Pulse, key
+from tinyagentos.activity.models import PREFIX, short_names
 from tinyagentos.device_agents import device_agents, owned_registry_agents
+from tinyagentos.device_scopes import ACTIVITY_READ, SESSIONS_READ
 from tinyagentos.routes.device_state import _CAP_NAME, _cap
 
 _PEOPLE_TTL = 10.0
 _SMALLEST_THREAD = 3
+_MODEL_STAYS = 3600.0  # a model that nobody asked for longer has no place
+_MODELS = 6
 MOST = 10  # pulses in one answer: the newest, a picture cannot show more
 
 OWNER = "owner"
@@ -93,14 +97,21 @@ async def _people(request, owner_id: str) -> People:
     return out
 
 
-def shown(pulse: Pulse, who: People) -> list[dict]:
-    """The pulse as this owner sees it, [] when it is not for them."""
+def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> list[dict]:
+    """The pulse as this device of the owner sees it, [] when it is not for it."""
+    if pulse.service.startswith(PREFIX) and ACTIVITY_READ not in rights:
+        return []
+    if pulse.kind == EXCHANGE:
+        if pulse.owner != owner_id or SESSIONS_READ not in rights:
+            return []
+        return [{"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind,
+                 "from": pulse.agent, "via": pulse.service, "to": pulse.agent}]
     sender = who.name(pulse.agent)
     if sender is None:
         return []
     base = {"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind, "from": f"agent:{sender}"}
     if pulse.kind != MESSAGE:
-        return [{**base, "to": pulse.service} if pulse.kind != "answer"
+        return [{**base, "to": pulse.service} if pulse.kind != ANSWER
                 else {**base, "from": pulse.service, "to": f"agent:{sender}"}]
     if not who.all_shown(pulse.members):
         return []
@@ -112,8 +123,29 @@ def shown(pulse: Pulse, who: People) -> list[dict]:
     return [{**base, "to": f"agent:{r}", "via": A2A} for r in dict.fromkeys(readers) if r != sender]
 
 
-def answer(feed: ActivityFeed, who: People, boot: str | None, after: int | None) -> dict:
-    seen = [line for pulse in feed.pulses() for line in shown(pulse, who)]
+def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
+    """The models that were asked lately, always in the same order."""
+    since = time.time() - _MODEL_STAYS
+    asked: dict[str, list[Pulse]] = {}
+    for pulse, _ in seen:
+        if pulse.at >= since and pulse.service.startswith(PREFIX):
+            asked.setdefault(pulse.service.removeprefix(PREFIX), []).append(pulse)
+    newest = sorted(asked, key=lambda m: asked[m][-1].seq)[-_MODELS:]
+    nodes = []
+    for model, name in sorted(short_names(newest).items()):
+        pulses = asked[model]
+        count = sum(p.kind in (ANSWER, EXCHANGE) for p in pulses)
+        facts = [{"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"}]
+        if pulses[-1].detail:
+            facts.append({"label": "from", "value": _cap(pulses[-1].detail, _CAP_NAME)})
+        nodes.append({"id": PREFIX + model, "kind": "model", "name": name, "facts": facts, "last": pulses[-1].at})
+    return nodes
+
+
+def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str],
+           boot: str | None, after: int | None) -> dict:
+    pairs = [(pulse, line) for pulse in feed.pulses() for line in shown(pulse, who, owner_id, rights)]
+    seen = [line for _, line in pairs]
     nodes = []
     for service, name in ((A2A, "A2A"), (MEMORY, "Memory")):
         last = next((p for p in reversed(seen) if service in (p["from"], p["to"], p.get("via"))), None)
@@ -123,6 +155,7 @@ def answer(feed: ActivityFeed, who: People, boot: str | None, after: int | None)
             facts = [{"label": "Last", "value": " to ".join(ends)}]
         nodes.append({"id": service, "kind": service, "name": name, "facts": facts,
                       "last": last["at"] if last else None})
+    nodes += _models(pairs)
     # Without a place to go on from, or after a restart: what was is no news.
     news = [p for p in seen if p["seq"] > after] if after is not None and boot == feed.boot else []
     return {"boot": feed.boot, "seq": feed.last_seq, "time": time.time(), "nodes": nodes, "pulses": news[-MOST:]}

@@ -87,7 +87,13 @@ whom and when, never what was written, no title and no thread name:
 - Every device gets the same pulses. `at` and `time` let them show a pulse at
   the same moment: a fixed time after `at`.
 - `nodes` are the services, each with its name. Kinds: `message`, `request`,
-  `answer`, `save`.
+  `answer`, `save`, `exchange`.
+- Models (`model:<name>`) only with the right `activity:read`, off by default:
+  each one asked in the last hour, at most six, with the number of answers and
+  for the gateway the provider. A request through the LLM gateway is a
+  `request` and an `answer`; one that failed has no `answer`. An answer in a coding session is one `exchange`
+  from `session:<id>` through the model and back; it needs `sessions:read` too.
+  Embeddings are not shown yet.
 - An agent is named only when its owner switched it on (below). A message is
   shown only when everybody in its thread is the owner or such an agent, and
   there are at least three: the bus has no mark for private threads, so two

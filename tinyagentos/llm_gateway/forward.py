@@ -35,6 +35,8 @@ from typing import Any, Awaitable
 
 import httpx
 
+from tinyagentos.activity.feed import ANSWER, REQUEST, note
+from tinyagentos.activity.models import PREFIX
 from tinyagentos.cluster.worker_link_transport import make_http_client
 from tinyagentos.llm_gateway import engine_hold
 from tinyagentos.llm_gateway.errors import GatewayError, model_not_found, upstream_error
@@ -280,6 +282,12 @@ def _notify_lifecycle(state: Any, backend_name: str) -> None:
         logger.warning("llm_gateway: lifecycle notify failed", exc_info=True)
 
 
+def _answered(state: Any, principal: str, route: Route) -> None:
+    """A model of a provider with a path of its own has answered."""
+    note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
+    _notify_lifecycle(state, route.backend_name)
+
+
 class _SchedulerInUse:
     """The one owner of a request's scheduler in-use count.
 
@@ -295,9 +303,14 @@ class _SchedulerInUse:
     spelling the request.start/finish feed uses), never the alias the caller
     typed, so two aliases of one model share one resident record.
     Best-effort: scheduler errors are logged and never fail the request.
+
+    ``asked_by``: also tell the activity feed who asks, for a path that does
+    not record request.start.
     """
 
-    def __init__(self, state: Any, route: Route):
+    def __init__(self, state: Any, route: Route, asked_by: str = ""):
+        if asked_by:
+            note(state, REQUEST, asked_by, PREFIX + route.model_name, route.backend_name)
         self._scheduler = getattr(state, "model_scheduler", None)
         self._model_name = getattr(route, "model_name", "")
         self._backend_name = getattr(route, "backend_name", "")
@@ -371,6 +384,7 @@ def _record_request_start(state: Any, route: Route, principal: str) -> float:
     for a session is ``user:<id>`` (``llm_gateway/auth.py``), the same spelling
     the session dependency produces on the read side.
     """
+    note(state, REQUEST, principal, PREFIX + route.model_name, route.backend_name)
     feed = _activity_feed(state)
     if feed is not None:
         try:
@@ -395,6 +409,8 @@ def _record_request_finish(
     reason: str | None = None,
 ) -> None:
     """Record ``request.finish`` with duration, tokens and output token rate."""
+    if reason is None:  # else no answer came
+        note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
     feed = _activity_feed(state)
     if feed is None:
         return
