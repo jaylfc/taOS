@@ -378,6 +378,31 @@ its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpup
 `src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
 taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
 
+### Settings > Desktop and windows: keyboard shortcuts on a phone
+
+On a phone (`Taos::phoneChrome`, never the window's width) with no keyboard one can type on, the Keyboard
+shortcuts group is not shown, search does not find the entry (nor the Desktop section by "keyboard", "shortcuts"
+or "keys"), and `--setting desktop.shortcuts` goes nowhere. With a keyboard attached, and always on a desktop,
+everything is there. "A keyboard" is a device in `/proc/bus/input/devices` whose `KEY` bitmap has every letter
+key: a phone's power and volume keys and headset jack are `kbd` devices too. It is read when the page is shown
+and when a search runs, so a Bluetooth keyboard connected while Settings is open counts the next time.
+Code: `src/inputdevices.*`; tests: `tests/tst_inputdevices.cpp` and `tests/tst_keyboardshortcuts.cpp`
+(`TAOS_INPUT_DEVICES` names another file, for tests).
+
+### Store: the section pills on a phone
+
+In the narrow layout the sections are a row of pills that a finger can swipe. On a phone the selected pill is
+scrolled into view when a section is chosen; once a finger has moved the row it stays where it was put, through a
+catalogue refresh or a width change, until another section is chosen. When the row does not fit, the gap between pills is opened so that the pill cut by the
+right edge shows about half of itself (computed from the pills' own widths, so no font is assumed). Narrow
+desktop windows keep the 6 px gap and do not scroll by themselves. Code: `apps/store/qml/Main.qml`
+(`sectionPills`); tests: `apps/store/tests/tst_store_pills.cpp`.
+
+On a phone the group picker (`GroupPicker.qml`, the install card and Move to group) also leaves room between a
+field or group row and the small button under it, computed from their heights, so their 44 px reaches do not
+overlap. The touch walk tries only the square in the middle of an item, so `group_picker_reaches`
+(`tst_store_touch.cpp`) tries these across their whole width.
+
 ## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
 
 Every first-party app draws from the same parts, so a fix here reaches all of them.

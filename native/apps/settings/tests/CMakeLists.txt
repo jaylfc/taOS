@@ -37,6 +37,17 @@ add_test(NAME settings_controllerpage COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLA
          XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_controller $<TARGET_FILE:tst_controllerpage>)
 set_tests_properties(settings_controllerpage PROPERTIES TIMEOUT 200)
 
+# Keyboard shortcuts on a phone: the /proc/bus/input/devices parser, then the page, search and jump.
+taos_settings_test(tst_inputdevices)
+add_test(NAME settings_inputdevices COMMAND $<TARGET_FILE:tst_inputdevices>)
+set_tests_properties(settings_inputdevices PROPERTIES TIMEOUT 120)
+taos_settings_test(tst_keyboardshortcuts)
+target_include_directories(tst_keyboardshortcuts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(tst_keyboardshortcuts PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_gpu_controller.py")
+add_test(NAME settings_keyboardshortcuts COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_keys
+         $<TARGET_FILE:tst_keyboardshortcuts>)
+set_tests_properties(settings_keyboardshortcuts PROPERTIES TIMEOUT 200)
+
 # Renders every first-cut page against fake engines and temporary folders: settings-shots <outdir>
 taos_settings_test(settings_shots)
 
