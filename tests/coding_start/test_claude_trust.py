@@ -97,6 +97,22 @@ def test_a_lock_taken_over_by_another_session(home, monkeypatch, when):
     assert not list(home.glob("*.tmp.*"))
 
 
+def test_a_new_lock_with_the_same_number(home, monkeypatch):
+    """A file system may give the number of a removed folder again."""
+    lock = home / ".claude.json.lock"
+    real = claude_trust._write_new
+
+    def slow(*a):
+        out = real(*a)
+        os.utime(lock, ns=(1, 1))
+        return out
+
+    monkeypatch.setattr(claude_trust, "_write_new", slow)
+    with pytest.raises(NotWritten, match="lock"):
+        trust(home, str(home / "code" / "app"))
+    assert lock.is_dir()
+
+
 def test_too_slow_writes_nothing(home, monkeypatch):
     """After about 1.6 s the tool writes past the lock (measured with 2.1.356)."""
     real, before = claude_trust._write_new, (home / ".claude.json").read_bytes()

@@ -129,14 +129,19 @@ class _Lock:
                     raise NotWritten("another session holds the settings file") from None
                 time.sleep(0.02)
         self._since = time.monotonic()
-        self._ino = os.stat(LOCK, dir_fd=self._dir_fd, follow_symlinks=False).st_ino
+        self._mine = self._seen()
         return self
 
-    def _ours(self) -> bool:
+    def _seen(self) -> tuple[int, int] | None:
+        """The number alone does not do: it can be given again."""
         try:
-            return os.stat(LOCK, dir_fd=self._dir_fd, follow_symlinks=False).st_ino == self._ino
+            info = os.stat(LOCK, dir_fd=self._dir_fd, follow_symlinks=False)
         except FileNotFoundError:
-            return False
+            return None
+        return info.st_ino, info.st_mtime_ns
+
+    def _ours(self) -> bool:
+        return self._mine is not None and self._seen() == self._mine
 
     def check(self) -> None:
         if not self._ours():
