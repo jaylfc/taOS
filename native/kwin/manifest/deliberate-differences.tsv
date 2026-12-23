@@ -35,3 +35,4 @@ share/profiles/mobile/kwinrc	added	phone defaults for KWin, read only by the pho
 share/profiles/mobile/kscreenlockerrc	added	phone lock timing, read only by the phone session
 share/profiles/mobile/shell.env	added	phone shell component list
 share/kwin-scripts/window-fit.js	added	taOS window rule: a new window fits the usable area (above the dock, below the bar), loaded by the bridge in the desktop session only
+share/kwin-scripts/bridge.js	changed	toasts: the shortcut list gains Meta+Shift+N, which moves the keyboard to the notifications
