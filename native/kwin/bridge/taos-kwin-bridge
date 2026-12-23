@@ -25,6 +25,9 @@ SCRIPT_NAME = "taos-bridge"
 # The window rule (a new window fits the usable area) is its own script, so a session can leave it out.
 FIT_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-fit.js")
 FIT_SCRIPT_NAME = "taos-window-fit"
+# Windows stacked by quick tiling get equal heights.
+TILES_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-tiles.js")
+TILES_SCRIPT_NAME = "taos-window-tiles"
 
 # Named commands a key can run (bridge.js names the key; nothing from the script is executed as text).
 COMMANDS = {
@@ -85,6 +88,7 @@ def window_scripts():
     scripts = [(SCRIPT, SCRIPT_NAME)]
     if os.environ.get("TAOS_KWIN_PROFILE") != "mobile":
         scripts.append((FIT_SCRIPT, FIT_SCRIPT_NAME))
+        scripts.append((TILES_SCRIPT, TILES_SCRIPT_NAME))
     return scripts
 
 

@@ -7,7 +7,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | Directory | What it is |
 |---|---|
 | `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
-| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
+| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below), the tiling rule (`window-tiles.js`) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
@@ -46,6 +46,15 @@ watcher only ever ends its own KWin: once that is gone it leaves and stops nothi
 A drag anywhere on the taOS title bar moves the window. Only the top 3 px of the bar resize it from the top (with the
 corners there). The sides, the bottom and the corners are also grabbed just outside the window (7 px). Aurorae passes
 no grab area above a window on to KWin, so the top strip is inside the bar.
+
+## Tiling rule: stacked windows get equal heights (`bridge/window-tiles.js`)
+
+KWin's quick tiling (drag to an edge or corner, Super+arrows) keeps one top/bottom split per screen: a split dragged
+once stayed for later windows while any tile was occupied, and its halves are halves of the screen, not of the space
+between the bar and the dock. Each time a window enters or leaves a top or bottom tile the rule sets that split back to
+equal halves of the usable area, moved only as far as a window's minimum height needs (if the two minimums cannot both
+fit, halves). A split you drag stays while the same windows are tiled. Quick tiling stacks two, never three. Custom
+tile layouts (Meta+T) and left/right splits are untouched. Desktop session only; no settings.
 
 ## Window rule: a new window fits the usable area (`bridge/window-fit.js`)
 
@@ -164,7 +173,7 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     native/kwin/tests/window-fit/test_window_fit_kwin.py   the same rule in a real KWin 6 on virtual outputs, with
                                              Chromium when installed (skipped without kwin_wayland; CI requires it)
     native/kwin/tests/window-fit/test_window_feel_kwin.py  the title bar under a real pointer in that KWin: which rows
-                                             move and which resize, and the buttons (needs the Aurorae plugin)
+                                             move and which resize, the buttons and stacked tiles (needs the Aurorae plugin)
 
 Not here yet (spec tasks T1 and T5): the session smoke test.
 

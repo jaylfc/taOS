@@ -24,6 +24,7 @@ f	755	bridge/taos-kwin-bridge	bin/taos-kwin-bridge
 f	755	bridge/swaymsg-shim	bin/swaymsg-shim
 f	644	bridge/bridge.js	share/kwin-scripts/bridge.js
 f	644	bridge/window-fit.js	share/kwin-scripts/window-fit.js
+f	644	bridge/window-tiles.js	share/kwin-scripts/window-tiles.js
 f	755	wallpaper/taos-kwin-wallpaper	bin/taos-kwin-wallpaper
 f	644	profiles/desktop/kdeglobals	share/defaults/kdeglobals
 f	644	profiles/desktop/kglobalshortcutsrc	share/defaults/kglobalshortcutsrc

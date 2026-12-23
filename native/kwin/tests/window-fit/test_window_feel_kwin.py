@@ -3,7 +3,8 @@
 """How a window feels under the pointer in the taOS desktop: the real KWin, the taOS title bar (Aurorae) and
 kwinrc, the bridge's scripts and a stand-in dock.
 
-The title bar moves a window from every row but the thin strip at the very top, which resizes it.
+The title bar moves a window from every row but the thin strip at the very top, which resizes it. Windows stacked by
+quick tiling get equal heights in the usable area.
 
 Needs what test_window_fit_kwin.py needs, plus KWin's Aurorae decoration plugin.
 
@@ -131,12 +132,6 @@ def t_chromium_moves_from_its_title_bar(d):
         raise AssertionError("; ".join(wrong))
 
 
-def close(d, app):
-    d.s.script('workspace.windowList().forEach(function (v) { if (String(v.resourceClass) === "%s") '
-               'v.closeWindow(); });' % app)
-    time.sleep(0.8)
-
-
 def t_after_opening_a_window_is_the_persons(d):
     # A guard: the window rule fits a new window once, then lets the person's own drags stand, also for an app that
     # rounds or refuses the size it was asked for.
@@ -155,9 +150,71 @@ def t_after_opening_a_window_is_the_persons(d):
         close(d, app)
 
 
-TESTS = [t_every_row_of_the_title_bar_below_the_strip_moves, t_the_strip_and_the_corners_resize,
-         t_the_title_bar_buttons_work,
-         t_after_opening_a_window_is_the_persons]
+# ------------------------------------------------------------- tiles
+def tile(d, app, slot):
+    d.s.script('workspace.windowList().forEach(function (v) { if (String(v.resourceClass) === "%s") '
+               'workspace.activeWindow = v; }); workspace.%s();' % (app, slot))
+    time.sleep(0.8)
+    return d.get(app)
+
+
+def close(d, app):
+    d.s.script('workspace.windowList().forEach(function (v) { if (String(v.resourceClass) === "%s") '
+               'v.closeWindow(); });' % app)
+    time.sleep(0.8)
+
+
+def stack(d, top="one", bottom="two"):
+    d.window(top)
+    tile(d, top, "slotWindowQuickTileTop")
+    d.window(bottom)
+    tile(d, bottom, "slotWindowQuickTileBottom")
+    return d.get(top), d.get(bottom)
+
+
+def equal(a, b, label):
+    area = a["area"]
+    if not (abs(a["h"] - b["h"]) <= 1 and a["y"] == area[1] and b["y"] == a["y"] + a["h"]
+            and b["y"] + b["h"] == area[1] + area[3]):
+        raise AssertionError("%s: not equal halves of %s: %s and %s" % (label, area, frame(a), frame(b)))
+
+
+def t_stacked_tiles_are_equal_halves_of_the_usable_area(d):
+    equal(*stack(d), "two tiled windows")
+
+
+def t_a_dragged_split_lasts_only_as_long_as_its_windows(d):
+    a, b = stack(d)
+    a = d.drag(a["x"] + 900, a["y"] + a["h"] + 1, 0, 900, app="one")
+    b = d.get("two")
+    if not (a["h"] > 700 and b["y"] == a["y"] + a["h"]):
+        raise AssertionError("the split did not follow the drag: %s and %s" % (frame(a), frame(b)))
+    d.window("other")                    # a floating window: the split stays
+    if frame(d.get("one")) != frame(a):
+        raise AssertionError("an untiled window moved the split: %s" % (frame(d.get("one")),))
+    close(d, "one")
+    d.window("three")
+    equal(tile(d, "three", "slotWindowQuickTileTop"), d.get("two"), "a new window beside one that stayed")
+    a = d.drag(1000, d.get("two")["y"] + 1, 0, 300, app="three")
+    tile(d, "two", "slotWindowQuickTileTop")     # Super+Up on the bottom window takes it out of its tile
+    tile(d, "two", "slotWindowQuickTileBottom")
+    equal(d.get("three"), d.get("two"), "tiled again")
+
+
+def t_a_minimum_height_is_kept(d):
+    d.window("one")
+    tile(d, "one", "slotWindowQuickTileTop")
+    d.window("tall", "800x700", "--min", "800x700")
+    b = tile(d, "tall", "slotWindowQuickTileBottom")
+    a = d.get("one")
+    area = a["area"]
+    if not (b["h"] >= 734 and a["h"] + b["h"] == area[3] and b["y"] == a["y"] + a["h"]):
+        raise AssertionError("the minimum height was not kept: %s and %s in %s" % (frame(a), frame(b), area))
+
+
+TESTS = [t_stacked_tiles_are_equal_halves_of_the_usable_area, t_a_dragged_split_lasts_only_as_long_as_its_windows,
+         t_a_minimum_height_is_kept, t_every_row_of_the_title_bar_below_the_strip_moves, t_the_strip_and_the_corners_resize,
+         t_the_title_bar_buttons_work, t_after_opening_a_window_is_the_persons]
 
 
 def main():
