@@ -168,6 +168,8 @@ Item {
                                     }
                                     Flow {
                                         Layout.fillWidth: true
+                                        // clear of the rename row's reach above
+                                        Layout.topMargin: page.renaming === inst.modelData.id && Look.isCompact(Window.width) ? 6 : 0
                                         spacing: 8
                                         visible: page.confirm === "" || page.confirm.split(":")[1] !== inst.modelData.id
                                         TaosButton { objectName: "renameButton"; text: qsTr("Rename"); compact: true; enabled: !inst.busy
