@@ -86,8 +86,10 @@ or the next try, does the rest.
 "Go back" goes one version. A new session package applies at the next sign-in; `taos-kwin-session` says when one
 started the desktop, and a package that lacks that line is refused. If nobody's desktop starts in the
 two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Only the
-sign-in of the user whose desktop was updated counts (the file must be theirs). The trial starts before the update is
-committed, and a second update before anyone signs in keeps the copy from before the first. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
+sign-in of the user whose desktop was updated counts (the file must be theirs). The trial starts before the change is
+committed, and a second change before anyone signs in keeps the copy from before the first. "Go back" goes on the
+same trial as an update; after a boot has put the files back, "Go back" no longer offers the session files nobody
+could sign in with. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
 Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
 ones opened before the first update were not pinned and should be reopened.
 

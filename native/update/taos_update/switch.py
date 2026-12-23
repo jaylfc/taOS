@@ -64,8 +64,9 @@ def _put(cfg: Config, rel: str, source: Path | None) -> None:
 
 
 def switch(cfg: Config, target: str, desired: dict, installed_after: dict, result: str, hooks,
-           session_step=None) -> None:
-    """Raises UpdateError after going back when the new pieces do not start."""
+           session_step=None, undoing: str | None = None) -> None:
+    """Raises UpdateError after going back when the new pieces do not start. `undoing` names the change whose saved
+    session files this one puts back."""
     txn = f"{time.time_ns()}"
     undo = cfg.state_dir / "undo" / txn
     saved = {}
@@ -85,7 +86,7 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
         installed_after["previous"] = {**installed_after["previous"], "undo": txn}
     journal = {"stage": "switching", "txn": txn, "from": layout.current_id(cfg), "to": target, "outside": saved,
                "from_version": status.short(before.get("current")), "result": result, "who": hooks.who,
-               "installed": installed_after, "session": bool(session_step)}
+               "installed": installed_after, "session": bool(session_step), "disarm": undoing}
     files.write_json(journal_path(cfg), journal)
     at("journal")
     ok, why = False, "the update stopped"
@@ -103,7 +104,7 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
         status.progress(cfg, "working", "restart", 90)
         ok, why = hooks.health(cfg)
         at("health")
-        if ok and session_step and result == "installed":
+        if ok and session_step:          # an update, and a Go back just the same
             # armed before the commit: a cut from here on either finishes with it or goes back and ends it
             session.installed_boot_guard(cfg, txn, hooks.desktop(cfg))
             at("armed")
@@ -135,6 +136,8 @@ def finish(cfg: Config, journal: dict) -> None:
     status.write_installed(cfg, journal["installed"])
     at("installed")
     _record(cfg, journal, journal["result"])
+    if journal.get("disarm"):     # part of the commit: going back over the only untried change ends its trial
+        session.disarm(cfg, journal["disarm"])
     journal_path(cfg).unlink()
     files.fsync_dir(cfg.state_dir)
 

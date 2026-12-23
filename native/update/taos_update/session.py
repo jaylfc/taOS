@@ -124,9 +124,10 @@ def _confirmed(cfg: Config, state: dict) -> bool:
 
 
 def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None) -> None:
-    """A new session package applies at the next sign-in, so the restart check cannot see it. Watch for one.
+    """The session files changed (an update or a Go back) and they apply at the next sign-in, so the restart check
+    cannot see them. Watch for one.
 
-    While an earlier one is still untried the copy from before THAT one stays the one to go back to."""
+    While an earlier change is still untried the copy from before THAT one stays the one to go back to."""
     state = files.read_json(_guard(cfg))
     if state is not None and _confirmed(cfg, state):
         _guard(cfg).unlink()      # before its proof is removed: a cut here must not undo a confirmed package
@@ -135,7 +136,9 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None) -> None:
     shutil.rmtree(confirm, ignore_errors=True)
     confirm.mkdir(parents=True)
     confirm.chmod(0o1777)      # the desktop user's sign-in writes here; only the owner of a file is looked at
-    files.write_json(_guard(cfg), {"txn": state["txn"] if state else txn, "boots": 0, "uid": uid})
+    txns = (state.get("txns") or [state["txn"]]) if state else []
+    files.write_json(_guard(cfg), {"txn": state["txn"] if state else txn, "txns": [*txns, txn], "boots": 0,
+                                   "uid": uid})
 
 
 def disarm(cfg: Config, txn: str) -> None:
@@ -157,6 +160,11 @@ def boot_check(cfg: Config) -> bool:
         files.write_json(_guard(cfg), state)
         return False
     restore_tree(cfg, cfg.state_dir / "undo" / state["txn"])
+    # what the LATER changes saved is a copy of the package nobody could sign in with: Go back never offers it
+    for later in state.get("txns", [])[1:]:
+        saved = cfg.state_dir / "undo" / later / "session.json"
+        if saved.is_file():
+            os.replace(saved, saved.with_name("session.json.untried"))
     _guard(cfg).unlink()
     return True
 

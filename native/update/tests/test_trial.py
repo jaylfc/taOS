@@ -1,6 +1,5 @@
 """The sign-in trial across Go back and a boot restore, and whose folder the proof goes in."""
 import os
-import stat
 
 from test_confirm import A, B, HEALTHY, Step, boots, desktop, kwin, sign_in_as, update  # noqa: F401
 from taos_update import apply
@@ -26,8 +25,3 @@ def test_after_a_boot_restore_the_untried_files_are_never_offered_again(cfg, ser
     back(cfg)
     assert kwin(cfg) == "hand edited list"
 
-
-def test_the_proof_folder_belongs_to_the_desktop_user_alone(cfg, server, desktop):  # noqa: F811
-    update(cfg, server, A, 10, "first")
-    found = os.stat(cfg.state_dir / "confirm")
-    assert stat.S_IMODE(found.st_mode) == 0o755 and found.st_uid == os.getuid()

@@ -147,6 +147,5 @@ def back(cfg: Config, hooks: Hooks) -> None:
         saved = cfg.state_dir / "undo" / previous["undo"]
         session_step = session.Restore(cfg, saved) if (saved / "session.json").is_file() else None
         switch.switch(cfg, previous["id"], desired, {"current": previous, "previous": None}, "went back", hooks,
-                      session_step)
-        session.disarm(cfg, previous["undo"])
+                      session_step, undoing=previous["undo"] if session_step else None)
         status.progress(cfg, "done", percent=100, message="Back on the version you had before.")
