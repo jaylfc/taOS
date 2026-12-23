@@ -6,6 +6,7 @@ KWin and the login stay as they are and the new files apply at the next sign-in.
 first, so going back and recovery do not depend on having the old package."""
 import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -100,30 +101,60 @@ def _restore(source: Path, target: Path, existed: bool) -> None:
 CONFIRM_BOOTS = 3   # the second boot after it was installed, with nobody signed in since
 
 
-def installed_boot_guard(cfg: Config, txn: str) -> None:
-    """A new session package applies at the next sign-in, so the restart check cannot see it. Watch for one."""
+def _guard(cfg: Config) -> Path:
+    return cfg.state_dir / "unconfirmed.json"
+
+
+def _confirmed(cfg: Config, state: dict) -> bool:
+    """A sign-in of the desktop's own user said so: a plain file named by that uid AND owned by it. The folder is
+    open to everyone, so anything else in it counts for nothing."""
+    folder = cfg.state_dir / "confirm"
+    users = [state["uid"]] if state.get("uid") is not None else [p.name for p in folder.glob("*") if p.name.isdigit()]
+    for user in users:
+        try:
+            found = os.lstat(folder / str(user))
+        except OSError:
+            continue
+        if stat.S_ISREG(found.st_mode) and found.st_uid == int(user):
+            return True
+    return False
+
+
+def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None) -> None:
+    """A new session package applies at the next sign-in, so the restart check cannot see it. Watch for one.
+
+    While an earlier one is still untried the copy from before THAT one stays the one to go back to."""
+    state = files.read_json(_guard(cfg))
+    if state is not None and _confirmed(cfg, state):
+        _guard(cfg).unlink()      # before its proof is removed: a cut here must not undo a confirmed package
+        state = None
     confirm = cfg.state_dir / "confirm"
     shutil.rmtree(confirm, ignore_errors=True)
     confirm.mkdir(parents=True)
-    confirm.chmod(0o1777)      # any signed-in person's shell may say "I started"; nothing is read from the files
-    files.write_json(cfg.state_dir / "unconfirmed.json", {"txn": txn, "boots": 0})
+    confirm.chmod(0o1777)      # the desktop user's sign-in writes here; only the owner of a file is looked at
+    files.write_json(_guard(cfg), {"txn": state["txn"] if state else txn, "boots": 0, "uid": uid})
+
+
+def disarm(cfg: Config, txn: str) -> None:
+    """The files are back to what they were before `txn`: if that is what the guard would restore, it is done."""
+    if (files.read_json(_guard(cfg)) or {}).get("txn") == txn:
+        _guard(cfg).unlink()
 
 
 def boot_check(cfg: Config) -> bool:
     """At boot: True when an unconfirmed session package was put back to what was there before."""
-    marker = cfg.state_dir / "unconfirmed.json"
-    state = files.read_json(marker)
+    state = files.read_json(_guard(cfg))
     if state is None:
         return False
-    if any((cfg.state_dir / "confirm").glob("*")):
-        marker.unlink()
+    if _confirmed(cfg, state):
+        _guard(cfg).unlink()
         return False
     state["boots"] += 1
     if state["boots"] < CONFIRM_BOOTS:
-        files.write_json(marker, state)
+        files.write_json(_guard(cfg), state)
         return False
     restore_tree(cfg, cfg.state_dir / "undo" / state["txn"])
-    marker.unlink()
+    _guard(cfg).unlink()
     return True
 
 

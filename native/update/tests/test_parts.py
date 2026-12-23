@@ -1,5 +1,6 @@
 """Caller rule, component lists, temperature, session package guard, the verb list."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -159,8 +160,8 @@ def test_an_unconfirmed_session_package_is_put_back_after_two_boots(cfg):
 
 
 def test_one_sign_in_confirms_it(cfg):
-    session.installed_boot_guard(cfg, "7")
-    (cfg.state_dir / "confirm/1000").write_text("")
+    session.installed_boot_guard(cfg, "7", os.getuid())
+    (cfg.state_dir / f"confirm/{os.getuid()}").write_text("")
     assert session.boot_check(cfg) is False and not (cfg.state_dir / "unconfirmed.json").exists()
 
 

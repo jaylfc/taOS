@@ -24,6 +24,7 @@ class Hooks:
     who: dict = field(default_factory=dict)
     repair: object = lambda: None      # finish a cut-off package install
     lost: object = lambda cfg, step: []   # running pieces the new version would not start (first install)
+    desktop: object = lambda cfg: None    # the uid whose desktop was restarted: only its sign-in confirms
     greeter: object = prove.greeter       # (cfg, new qt folder) raises UpdateError: the login screen must run on it
 
 
@@ -142,4 +143,5 @@ def back(cfg: Config, hooks: Hooks) -> None:
         session_step = session.Restore(cfg, saved) if (saved / "session.json").is_file() else None
         switch.switch(cfg, previous["id"], desired, {"current": previous, "previous": None}, "went back", hooks,
                       session_step)
+        session.disarm(cfg, previous["undo"])
         status.progress(cfg, "done", percent=100, message="Back on the version you had before.")

@@ -94,10 +94,14 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
         status.progress(cfg, "working", "restart", 90)
         ok, why = hooks.health(cfg)
         at("health")
+        if ok and session_step and result == "installed":
+            # armed before the commit: a cut from here on either finishes with it or goes back and ends it
+            session.installed_boot_guard(cfg, txn, hooks.desktop(cfg))
+            at("armed")
     except OSError as exc:
-        why = f"writing failed ({exc.strerror})"
+        ok, why = False, f"writing failed ({exc.strerror})"
     except UpdateError as exc:
-        why = str(exc)
+        ok, why = False, str(exc)
     if not ok:
         try:
             rollback(cfg, journal, "went back after failure", hooks)
@@ -110,8 +114,6 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
     files.write_json(journal_path(cfg), journal)
     at("commit")
     finish(cfg, journal)
-    if session_step and result == "installed":
-        session.installed_boot_guard(cfg, txn)
 
 
 def _record(cfg: Config, journal: dict, result: str) -> None:
@@ -147,6 +149,8 @@ def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
     if journal["session"]:
         step("the package install", hooks.repair)   # dpkg --configure -a when the package step was cut off
         step("the session files", session.restore_tree, cfg, undo)
+        if not failed:
+            step("the sign-in trial", session.disarm, cfg, journal["txn"])
     step("the folders", unadopt_first, cfg)
     if failed:
         raise UpdateError(f"Going back did not finish ({failed[0][:200]}). It is tried again at the next start or the "

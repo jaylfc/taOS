@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from taos_update import fetch, session
+from conftest import hand_install
+from taos_update import apply, fetch, session, status
 from taos_update.config import UpdateError
 
 NATIVE = Path(__file__).resolve().parents[2]
@@ -87,3 +88,103 @@ def test_a_session_package_that_cannot_confirm_is_refused(cfg, tmp_path, monkeyp
 
 def test_the_session_this_tree_builds_can_confirm(cfg, tmp_path, monkeypatch):
     assert isinstance(offered(cfg, monkeypatch, session_deb(tmp_path, KWIN_SESSION.read_bytes())), session.Install)
+
+
+# ---- the boot guard over whole installs
+A, B = "a" * 40, "b" * 40
+HEALTHY = apply.Hooks(health=lambda c: (True, ""), prove=lambda c, f: None, session=None, pace=lambda n: None, who={})
+
+
+class Step:
+    """A session step that changes one file of the session package, like the real one."""
+
+    def __init__(self, cfg, tag):
+        self.cfg, self.tag = cfg, tag
+
+    def save(self, undo):
+        session.save_tree(self.cfg, undo)
+
+    def apply(self, undo):
+        (self.cfg.opt / "kwin/shell.env").write_text(self.tag)
+
+
+def update(cfg, server, commit, build, tag, uid=None):
+    server.publish(commit, build, tag)
+    apply.install(cfg, commit, apply.Hooks(**{**HEALTHY.__dict__, "session": lambda c, m, d: Step(cfg, tag),
+                                              "desktop": lambda c: os.getuid() if uid is None else uid}))
+
+
+def kwin(cfg):
+    return (cfg.opt / "kwin/shell.env").read_text()
+
+
+def sign_in_as(cfg, name=None):
+    (cfg.state_dir / "confirm" / str(os.getuid() if name is None else name)).write_text("")
+
+
+def boots(cfg, count=3):
+    return [session.boot_check(cfg) for _ in range(count)]
+
+
+@pytest.fixture
+def desktop(cfg):
+    hand_install(cfg.root)
+
+
+def test_a_second_update_before_any_sign_in_keeps_the_good_copy(cfg, server, desktop):
+    update(cfg, server, A, 10, "first")
+    update(cfg, server, B, 11, "second")
+    assert True in boots(cfg) and kwin(cfg) == "hand edited list"
+
+
+def test_a_sign_in_between_makes_the_first_the_good_copy(cfg, server, desktop):
+    update(cfg, server, A, 10, "first")
+    sign_in_as(cfg)
+    update(cfg, server, B, 11, "second")
+    assert True in boots(cfg) and kwin(cfg) == "first"
+
+
+class Cut(BaseException):
+    pass
+
+
+def cut_at(monkeypatch, step):
+    def at(name):
+        if name == step:
+            raise Cut()
+    monkeypatch.setattr(apply, "at", at)
+
+
+def test_a_cut_after_commit_still_leaves_the_package_on_trial(cfg, server, desktop, monkeypatch):
+    cut_at(monkeypatch, "commit")
+    with pytest.raises(Cut):
+        update(cfg, server, A, 10, "first")
+    assert status.status(cfg)["installed"] == A[:7]
+    assert True in boots(cfg) and kwin(cfg) == "hand edited list"
+
+
+def test_a_cut_between_arming_and_commit_goes_back_and_disarms(cfg, server, desktop, monkeypatch):
+    cut_at(monkeypatch, "armed")
+    with pytest.raises(Cut):
+        update(cfg, server, A, 10, "first")
+    assert status.status(cfg)["installed"] is None and kwin(cfg) == "hand edited list"
+    assert not (cfg.state_dir / "unconfirmed.json").exists()
+
+
+def test_going_back_over_the_only_untried_package_ends_its_trial(cfg, server, desktop):
+    update(cfg, server, A, 10, "first")
+    apply.back(cfg, HEALTHY)
+    assert kwin(cfg) == "hand edited list" and not (cfg.state_dir / "unconfirmed.json").exists()
+
+
+@pytest.mark.parametrize("forge", ["someone else's name", "not the owner", "a link"])
+def test_only_the_desktop_users_own_file_counts(cfg, server, desktop, forge):
+    other = os.getuid() + 1
+    update(cfg, server, A, 10, "first", uid=other if forge == "not the owner" else None)
+    if forge == "someone else's name":
+        sign_in_as(cfg, other)
+    elif forge == "not the owner":
+        sign_in_as(cfg, other)                  # named for the desktop user, made by somebody else
+    else:
+        os.symlink("/proc/self/stat", cfg.state_dir / "confirm" / str(os.getuid()))
+    assert True in boots(cfg) and kwin(cfg) == "hand edited list"
