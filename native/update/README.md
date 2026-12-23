@@ -25,6 +25,12 @@ is never offered or installed. There is no unsigned install.
 | `session.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
 | `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
 
+## What is restarted
+
+The shell pieces with a supervisor, except the one-shot ones (`taos-session`, `taos-plugins`, `taos-setup`,
+`taos-polkit-agent`): a clean exit is final for those, so they are neither restarted nor waited for and change
+over at the next sign-in. `taos-session sso` stopped by a signal ends by that signal, so it is started again.
+
 ## Disk and layout
 
 `/opt/taos/versions/<sha7>/{shell,apps,qt}`, `/opt/taos/current` points at one, `/opt/taos/{shell,apps,qt}` point

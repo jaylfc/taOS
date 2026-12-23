@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from .config import Config
+from .session import AUTOMATIC as ONESHOT   # a clean exit is final for these, so none of them is restarted here
 
 SETTLE, STAY, STEP = 45, 15, 0.5
 
@@ -76,8 +77,12 @@ def _term(cfg: Config, pid: int, uid: int) -> None:
 
 
 def restart(cfg: Config, uid: int | None, settle=SETTLE, stay=STAY) -> tuple:
-    """(True, "") when every piece that was running runs again and stays; else (False, why)."""
+    """(True, "") when every piece that was running runs again and stays; else (False, why).
+
+    One-shot pieces are left alone and not looked for: one that ends stays ended. They run the new version at the
+    next sign-in."""
     before = running(cfg, uid) if uid is not None else {}
+    before = {name: pid for name, pid in before.items() if name not in ONESHOT}
     if not before:
         return False, "the desktop is not running, so the new version could not be tried"
     for pid in before.values():
