@@ -10,6 +10,7 @@
 #include "engine.h"
 #include "frecency.h"
 #include "menucontroller.h"
+#include "pointergate.h"
 #include "rowmodel.h"
 
 namespace taos::launcher {
@@ -34,6 +35,7 @@ class Controller : public QObject {
     Q_PROPERTY(QString currentIcon READ currentIcon NOTIFY currentChanged)
     Q_PROPERTY(QString currentKind READ currentKind NOTIFY currentChanged)
     Q_PROPERTY(QObject *menu READ menuObject CONSTANT)
+    Q_PROPERTY(QObject *pointer READ pointerGate CONSTANT)             // may hover steer? (pointergate.h)
     Q_PROPERTY(QString styleOverride READ styleOverride CONSTANT)   // "" = the theme decides; centered anchored ring text phone force one
     Q_PROPERTY(bool home READ home CONSTANT)                          // the home screen of a phone: always there, under the apps
     Q_PROPERTY(bool menuMode READ menuMode CONSTANT)                  // the app menu is wired in (the daemon); tests of search alone leave it off
@@ -58,6 +60,7 @@ public:
     QString currentIcon() const;
     QString currentKind() const;
     RowModel &model() { return m_model; }
+    QObject *pointerGate() { return &m_pointer; }
     // The app menu: one model and engine for every layout. Without it the launcher is search only.
     void setMenu(std::shared_ptr<taos::search::AppMenu> apps, std::shared_ptr<taos::search::ActionMenu> actions);
     QObject *menuObject() { return m_menuCtl.get(); }
@@ -127,6 +130,7 @@ private:
     QString m_styleOverride;
     std::shared_ptr<taos::search::Frecency> m_frec;
     RowModel m_model;
+    PointerGate m_pointer;
     QString m_query;
     bool m_open = false, m_actionsOpen = false, m_searching = false, m_launching = false, m_userMoved = false, m_visible = false, m_home = false;
     int m_cur = -1, m_actionIdx = 0, m_gen = 0;

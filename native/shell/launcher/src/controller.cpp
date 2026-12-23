@@ -76,6 +76,7 @@ void Controller::show() {
     m_launching = false;
     m_notice.clear();
     m_shownAt = QDateTime::currentMSecsSinceEpoch();
+    m_pointer.reset();
     if (m_cfg) m_cfg->load();
     m_engine->prepare();
     m_model.setRows({});
@@ -95,6 +96,7 @@ void Controller::hide() {
     if (!m_open) return;
     if (m_home) { m_launchTimer.stop(); show(); return; }
     m_open = false;
+    m_pointer.release();
     m_engine->cancel();
     m_launchTimer.stop();
     emit openChanged();   // the QML fades out and calls closeFinished()
@@ -131,6 +133,7 @@ QString Controller::handleCommand(const QStringList &w) {
 
 void Controller::setQuery(const QString &text) {
     if (text == m_query) return;
+    m_pointer.hold();   // typing (or text put there for the person): a resting pointer has no say
     m_query = text;
     m_confirmId.clear();
     m_userMoved = false;

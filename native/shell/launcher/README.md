@@ -16,6 +16,8 @@ desktop entry parser, frecency, IPC) has no GUI in it; the launcher window and t
 
 ## Keys
 
+While you type, a pointer that stands still is hidden and cannot take the selection; move it (4 px) and it is back. Clicks, wheel and touch always work (`src/pointergate.h`, `qml/HoverArea.qml`: use it for anything that reacts to hover).
+
 Type to search. Up/Down (Ctrl+P/N) move. Enter runs. Tab or Right arrow (at end of text) shows the secondary
 actions; Tab, Left or Escape goes back. Ctrl+1..9 picks a row (numbers show while Ctrl is held). Escape clears
 the query, then closes. Power actions ask for a second Enter. Closes on focus loss or a click outside.
