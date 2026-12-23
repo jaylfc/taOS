@@ -20,7 +20,8 @@ C.Popup {
     focus: true
     padding: 0
     width: parent ? (sheet ? parent.width : Math.min(480, parent.width - 2 * Look.space5)) : 480
-    height: sheet && parent ? parent.height : implicitHeight
+    // never past the window's edge: in a low window the fields scroll and Create stays in sight
+    height: !parent ? implicitHeight : sheet ? parent.height : Math.min(implicitHeight, parent.height - 2 * Look.space5)
     x: sheet || !parent ? 0 : Math.round((parent.width - width) / 2)
     y: sheet || !parent ? 0 : Math.max(Look.space5, Math.round((parent.height - height) / 3))
     // a click beside the dialog would throw away what was typed

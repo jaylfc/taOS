@@ -5,7 +5,7 @@
     taos-projects --new-project
 
 The same as `Ctrl+Shift+N` in a running window. A second launch sends the flag to the running app. Fields by
-accessibility name: Name, Short name, Description; buttons Create project and Cancel.
+accessibility name: Name, Short name, "Description, optional"; buttons Create project and Cancel.
 
 ## By route
 

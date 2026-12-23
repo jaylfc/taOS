@@ -103,7 +103,8 @@ void CreateEngine::setSlug(const QString &slug)
 
 void CreateEngine::setDescription(const QString &text)
 {
-    if (text == m_description || m_busy)
+    // also while a request is out: the field stays editable, and a second try must send what it shows
+    if (text == m_description)
         return;
     m_description = text;
     Q_EMIT descriptionChanged();
