@@ -36,3 +36,4 @@ share/profiles/mobile/kscreenlockerrc	added	phone lock timing, read only by the 
 share/profiles/mobile/shell.env	added	phone shell component list
 share/kwin-scripts/window-fit.js	added	taOS window rule: a new window fits the usable area (above the dock, below the bar), loaded by the bridge in the desktop session only
 share/kwin-scripts/bridge.js	changed	toasts: the shortcut list gains Meta+Shift+N, which moves the keyboard to the notifications
+share/kwin/decorations/taos/contents/ui/main.qml	changed	the title area is in window coordinates, so only the top 3 px of the bar resize and every row below moves
