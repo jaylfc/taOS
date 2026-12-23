@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import yaml
 from httpx import ASGITransport, AsyncClient
 
 from tinyagentos import atomic_io
@@ -135,6 +136,13 @@ def _on_config_write(monkeypatch, config, act):
     monkeypatch.setattr(atomic_io, "atomic_write_bytes", intercept)
 
 
+async def _until_waiting(lock, count):
+    """Return once *count* tasks wait for *lock*."""
+    async with asyncio.timeout(5):
+        while len(lock._waiters or ()) < count:
+            await asyncio.sleep(0.01)
+
+
 async def _put_failing(client):
     """PUT the new declaration when the save raises: the error surfaces,
     either as a 500 or as the exception itself."""
@@ -205,6 +213,52 @@ class TestDeclarationSave:
             await asyncio.wait({put}, timeout=0.5)
             assert not put.done()
             assert _record(config)["permissions"] == _OLD
+        assert (await put).status_code == 200
+        assert _record(config)["permissions"] == _NEW
+
+    async def test_config_replaced_while_waiting_for_the_lock_is_the_one_saved(
+        self, app, client, monkeypatch
+    ):
+        """PUT /api/config queued ahead puts a new config object in place. The
+        declaration goes into that one and its other changes survive."""
+        config = await _seed(app, _OLD)
+        lock = asyncio.Lock()
+        monkeypatch.setattr(config_mod, "_config_lock", lock)
+        replacement = config.to_dict()
+        replacement["memory_url"] = "http://localhost:7999"
+        async with lock:
+            replace = asyncio.create_task(
+                client.put("/api/config", json={"yaml": yaml.safe_dump(replacement)})
+            )
+            await _until_waiting(lock, 1)
+            put = asyncio.create_task(client.put(_URL, json=_NEW))
+            await _until_waiting(lock, 2)
+        assert (await replace).status_code == 200
+        assert (await put).status_code == 200
+        live, saved = app.state.config, load_config(config.config_path)
+        assert live is not config
+        for found in (live, saved):
+            assert found.memory_url == "http://localhost:7999"
+            assert _record(found)["permissions"] == _NEW
+
+    async def test_readers_see_the_old_declaration_until_the_file_is_written(
+        self, app, client, monkeypatch
+    ):
+        config = await _seed(app, _OLD)
+        entered, release = threading.Event(), threading.Event()
+
+        def slow(write):
+            entered.set()
+            release.wait(5)
+            write()
+
+        _on_config_write(monkeypatch, config, slow)
+        put = asyncio.create_task(client.put(_URL, json=_NEW))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            assert _record(config)["permissions"] == _OLD
+        finally:
+            release.set()
         assert (await put).status_code == 200
         assert _record(config)["permissions"] == _NEW
 

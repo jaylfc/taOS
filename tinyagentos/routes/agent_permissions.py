@@ -77,6 +77,8 @@ async def update_declared_permissions(
             status_code=400,
         )
     recorded = perms.to_dict()
-    if not await set_agent_field_durably(config, config.config_path, name, "permissions", recorded):
+    if not await set_agent_field_durably(
+        lambda: request.app.state.config, name, "permissions", recorded
+    ):
         return JSONResponse({"error": f"Agent '{name}' not found"}, status_code=404)
     return {"status": "updated", "name": name, "permissions": recorded}

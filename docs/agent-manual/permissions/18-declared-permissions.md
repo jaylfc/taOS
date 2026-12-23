@@ -36,7 +36,9 @@ refused with 403, exactly as the memory-read opt-in refuses one. A registry
 token on its own is refused with 401: this route does not accept registry
 tokens at all. A bad value (an out-of-enum field or an unknown key) is rejected
 with 400 and never recorded. If the config file cannot be written, the request
-fails and the previous declaration stays in place.
+fails and the previous declaration normally stays in place. After such a
+failure read the declaration again before you rely on it: in rare cases the new
+one was already saved.
 
 ## Where they show up
 
