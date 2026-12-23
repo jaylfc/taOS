@@ -36,17 +36,22 @@ class StorageAreaStore(BaseStore):
 
     async def adopt(self, *, area_id: str, name: str, mount_point: str, fstype: str,
                     encrypted: bool, content: list[str]) -> dict:
-        try:
+        # BEGIN IMMEDIATE (inside _immediate_write): the insert takes the write lock
+        # up front, so two adopts at the same moment queue on this store's write
+        # lock instead of both passing a pre-check and one losing the row. The loser
+        # gets a clean AlreadyAdopted, never a silently dropped adopt.
+        async def _insert():
             await self._db.execute(
                 "INSERT INTO storage_areas (id, name, mount_point, fstype, encrypted, content, created_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (area_id, name, mount_point, fstype, int(encrypted), json.dumps(content), time.time()),
             )
-            await self._db.commit()
+
+        try:
+            await self._immediate_write(_insert, what="storage_areas.adopt")
         except BaseException as exc:
-            # A failed insert leaves a write transaction open, which would hold
-            # the database lock.
-            await self._db.rollback()
+            # A failed insert must never leave a write transaction open.
+            await self._rollback_safe("storage_areas.adopt")
             if isinstance(exc, sqlite3.IntegrityError):
                 raise AlreadyAdopted(area_id) from exc
             raise

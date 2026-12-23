@@ -49,7 +49,10 @@ def check(drive: dict, path: Path | str) -> None:
     """Raise unless ``path`` really is on the drive ``drive`` names."""
     name, mount_point = drive["name"], drive["mount_point"]
     try:
-        top = _top_mount(os.path.abspath(path))
+        # Resolve links FIRST: a link inside a home that points at another disk
+        # would otherwise keep looking like a write to the drive it belongs to,
+        # while the write lands on the other disk.
+        top = _top_mount(os.path.realpath(os.path.abspath(path)))
         areas = inventory.collect() if top and top[1] == mount_point else []
     except inventory.InventoryError as exc:
         raise DriveNotConnected(

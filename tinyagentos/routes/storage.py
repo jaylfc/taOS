@@ -60,4 +60,9 @@ async def set_content_home(request: Request, kind: str, body: HomeBody):
 
 @router.get("/api/storage/content")
 async def get_content(request: Request):
+    # A damaged homes file is reported, not a bare 500: the controller still
+    # runs (it started anyway), and the person needs to know what is wrong.
+    broken = homes.fault()
+    if broken is not None:
+        return JSONResponse({"detail": broken}, status_code=503)
     return await asyncio.to_thread(service.describe_content)

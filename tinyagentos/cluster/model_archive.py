@@ -7,8 +7,9 @@ When a model is downloaded and no current worker can run it
     ~/taos/archive/models/<model_id>/
 
 This module scans that directory on worker join and promotes
-any model that the new worker can now run — moving it into the
+any model that the new worker can now run, copying it into the
 active models tree via :func:`~tinyagentos.installers.model_paths.models_root`.
+The archive copy stays until a person asks for it to be removed.
 
 Consumed by:
 - :meth:`~tinyagentos.cluster.manager.ClusterManager.register_worker`
@@ -17,6 +18,7 @@ Consumed by:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -24,13 +26,17 @@ import shutil
 from pathlib import Path
 
 from tinyagentos.storage import connected
-from tinyagentos.storage.durable_move import move_tree
+from tinyagentos.storage.durable_move import copy_into
 
 logger = logging.getLogger(__name__)
 
 # Refusals already notified: a worker re-registers often, one notice is enough
 # until a scan finds nothing to refuse again.
 _notified_refusals: set[str] = set()
+
+
+class NotEnoughSpace(Exception):
+    """The home does not have the room for the copy; refused before it starts."""
 
 
 def _archive_root() -> Path:
@@ -184,15 +190,39 @@ def find_promotable(
     return promotable
 
 
+def _tree_bytes(path: Path) -> int:
+    total = 0
+    for folder, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += (Path(folder) / name).stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _free_bytes(path: Path) -> int:
+    """Free bytes on the filesystem that holds ``path`` (the drive the copy lands on)."""
+    probe = path
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    st = os.statvfs(probe)
+    return st.f_frsize * st.f_bavail
+
+
 def promote_model(model: dict) -> bool:
-    """Move one archived model into the active models tree.
+    """Copy one archived model into the active models tree, KEEPING the archive copy.
+
+    Automatic promotion copies; removing the archive copy happens only when a
+    person asks. A model already in the home is not copied again, and a copy that
+    does not fit is refused with a plain reason before it starts.
 
     Args:
         model: A manifest dict from :func:`list_archived_models`.
 
-    Returns True on success, False if the move fails (model stays archived).
+    Returns True on success, False if the copy fails (model stays archived).
     Raises :class:`~tinyagentos.storage.connected.DriveNotConnected`, having
-    changed nothing, when a drive it would write to or move from is missing.
+    changed nothing, when a drive it would write to or copy from is missing.
     """
     model_id = model.get("model_id", "")
     manifest_path_str = model.get("manifest_path", "")
@@ -249,29 +279,26 @@ def promote_model(model: dict) -> bool:
     # but land on the system disk.
     connected.require(manifest_path, target_dir)
 
-    try:
-        target_dir.parent.mkdir(parents=True, exist_ok=True)
-        # If target already exists, don't overwrite — but still remove
-        # the archive manifest so we don't keep trying.
-        if target_dir.exists():
-            logger.info(
-                "model_archive: target %s already exists; removing archive entry, skipping move",
-                target_dir,
-            )
-            manifest_path.unlink(missing_ok=True)
-            # Clean up empty model files dir if possible
-            if model_files_dir.is_dir():
-                try:
-                    model_files_dir.rmdir()
-                except OSError:
-                    pass
-            return True
+    # A model already in the home is not copied again; the archive copy stays.
+    if target_dir.exists():
+        logger.info("model_archive: %s already in the home at %s; nothing to copy",
+                    model_id, target_dir)
+        return True
 
-        move_tree(model_files_dir, target_dir,
-                  before_delete=lambda: connected.require(manifest_path, target_dir))
-        # Remove the archive manifest after successful move
-        manifest_path.unlink(missing_ok=True)
-        logger.info("model_archive: promoted %s -> %s", model_id, target_dir)
+    # A copy that does not fit is refused with a plain reason BEFORE it starts.
+    need = _tree_bytes(model_files_dir)
+    try:
+        have = _free_bytes(target_dir)
+    except OSError as exc:
+        raise NotEnoughSpace(f"{model_id}: cannot check free space on the home drive: {exc}")
+    if need > have:
+        raise NotEnoughSpace(
+            f"{model_id}: needs {need} bytes, the home has {have} free"
+        )
+
+    try:
+        copy_into(model_files_dir, target_dir)
+        logger.info("model_archive: copied %s -> %s (archive copy kept)", model_id, target_dir)
         return True
     except (OSError, shutil.Error) as exc:
         logger.error("model_archive: failed to promote %s: %s", model_id, exc)
@@ -299,8 +326,15 @@ async def promote_compatible_models(
     for model in promotable:
         model_id = model.get("model_id", "?")
         try:
-            moved = promote_model(model)
+            # The full copy runs off the event loop (a worker join must not block).
+            moved = await asyncio.to_thread(promote_model, model)
         except connected.DriveNotConnected as exc:
+            logger.warning("model_archive: %s stays archived: %s", model_id, exc)
+            blocked.setdefault(str(exc), []).append(model_id)
+            if refused is not None:
+                refused[model_id] = str(exc)
+            continue
+        except NotEnoughSpace as exc:
             logger.warning("model_archive: %s stays archived: %s", model_id, exc)
             blocked.setdefault(str(exc), []).append(model_id)
             if refused is not None:
@@ -314,7 +348,8 @@ async def promote_compatible_models(
                         "model.promoted",
                         f"Archived model '{model_id}' promoted",
                         f"Worker '{worker_name}' can now run '{model_id}'. "
-                        f"Moved from archive to active models.",
+                        f"Copied from the archive into the active models; the archive "
+                        f"copy stays until you remove it.",
                         level="info",
                     )
                 except Exception:

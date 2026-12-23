@@ -49,7 +49,15 @@ def models_root() -> Path:
         return Path(override)
     from tinyagentos.storage import homes
 
-    return homes.home_for("models") or _default_models_root()
+    # A damaged storage-homes file must not stop the controller from starting or
+    # break reads: this is a READ path, so fall back to the install default instead
+    # of raising. Writes refuse separately via ``homes.fault()`` (set-home,
+    # downloads), so nothing lands on the system disk silently while the file is
+    # damaged.
+    try:
+        return homes.home_for("models") or _default_models_root()
+    except homes.HomesFileError:
+        return _default_models_root()
 
 
 def model_roots() -> list[Path]:

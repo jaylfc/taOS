@@ -201,7 +201,10 @@ def test_real_callers_after_the_home_moves(http, admin, world, app, monkeypatch)
 
     from tinyagentos.routes import lora_studio
 
-    assert lora_studio.loras_root() == old / "loras"  # stays with its data
+    # New adapters go to the home's loras/ folder, not the old root that
+    # already has one; the old root stays readable via _owning_root.
+    assert lora_studio.loras_root() == new_home / "loras"
+    assert lora_studio._owning_root(old / "loras" / "x.safetensors") == old / "loras"
     listed = models_routes._scan_all_roots(models_routes._scan_roots(types.SimpleNamespace(app=app)))
     assert str(held / "qwen.gguf") in {m["path"] for m in listed}
 
@@ -258,6 +261,32 @@ def test_set_home_refuses_area_not_adopted_for_that_kind(http, admin, world):
     _adopt(http, admin, world["ids"]["a"], ["backups"])
     r = http.put("/api/storage/content/models", json={"area_id": world["ids"]["a"]}, headers=admin)
     assert r.status_code == 409 and "models" in r.text
+
+
+# (f) a damaged storage-homes file: start anyway, refuse writes, say what is wrong
+
+def test_a_damaged_homes_file_says_what_is_wrong_and_refuses_writes(
+        http, admin, world, monkeypatch):
+    from tinyagentos.storage import homes
+
+    broken = world["tmp"] / "storage-homes.json"
+    broken.write_text("{ not valid json")
+    monkeypatch.setenv("TAOS_STORAGE_HOMES_FILE", str(broken))
+
+    # The controller still answers reads, but says what is wrong instead of 500.
+    r = http.get("/api/storage/content", headers=admin)
+    assert r.status_code == 503, r.text
+    assert "storage homes" in r.json()["detail"].lower() or "cannot read" in r.json()["detail"].lower()
+
+    # set-home refuses to write over the damaged file rather than clobber it.
+    _adopt(http, admin, world["ids"]["a"], ["models"])
+    r = http.put("/api/storage/content/models", json={"area_id": world["ids"]["a"]}, headers=admin)
+    assert r.status_code == 500, r.text
+
+    # An entry without a home must not fall back silently to the system disk.
+    broken.write_text('{"content": {"models": {"roots": ["/somewhere"]}}}')
+    reason = homes.fault()
+    assert reason is not None and "no home" in reason.lower()
 
 
 # (e) admin only ----------------------------------------------------------------

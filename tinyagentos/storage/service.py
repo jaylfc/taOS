@@ -160,6 +160,10 @@ def describe_content() -> dict:
         if e is None:
             continue
         env = ENV_OVERRIDES.get(kind)
-        out[kind] = {**e, "available": _available(e["home"]), **_activity(kind),
+        # An entry without a home is reported as unavailable here (the API
+        # refuses writes to it), never guessed at.
+        home = e.get("home")
+        out[kind] = {**e, "available": _available(home) if home else False,
+                     **_activity(kind),
                      "env_override": env if env and os.environ.get(env) else None}
     return {"kinds": list(eligibility.PHASE1_KINDS), "content": out}

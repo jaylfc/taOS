@@ -72,10 +72,10 @@ def files_under(path: Path) -> list[str]:
     return sorted(str(p.relative_to(path)) for p in path.rglob("*") if not p.is_dir())
 
 
-def write_archive(root: Path, model_id: str = "qwen3.5-4b", data: str = "only-copy") -> Path:
+def write_archive(root: Path, model_id: str = "example-4b", data: str = "only-copy") -> Path:
     files = root / model_id
     files.mkdir(parents=True)
     (files / "m.gguf").write_text(data)
     (root / f"{model_id}.json").write_text(json.dumps(
-        {"model_id": model_id, "backend": "llama-cpp", "family": "qwen3.5", "requirements": {}}))
+        {"model_id": model_id, "backend": "llama-cpp", "family": "example", "requirements": {}}))
     return files

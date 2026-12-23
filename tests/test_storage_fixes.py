@@ -36,6 +36,30 @@ def test_duplicate_adopt_leaves_no_open_transaction(tmp_path):
     assert asyncio.run(run()) is False
 
 
+def test_two_concurrent_adopts_do_not_lose_one(tmp_path):
+    """Two adopts of DIFFERENT areas at the same moment must both land: the
+    write lock serialises them instead of one silently dropping a row."""
+    async def run():
+        store = StorageAreaStore(tmp_path / "areas.db")
+        await store.init()
+        try:
+            results = await asyncio.gather(
+                store.adopt(area_id="x", name="n", mount_point="/m", fstype="ext4",
+                            encrypted=False, content=["models"]),
+                store.adopt(area_id="y", name="n", mount_point="/m", fstype="ext4",
+                            encrypted=False, content=["models"]),
+                return_exceptions=True,
+            )
+            rows = await store.list()
+            return [type(r).__name__ for r in results], sorted(r["id"] for r in rows)
+        finally:
+            await store.close()
+
+    names, ids = asyncio.run(run())
+    assert "AlreadyAdopted" not in names, f"a concurrent adopt was refused: {names}"
+    assert ids == ["x", "y"], f"one of the two adopts was lost: {ids}"
+
+
 def _two_roots(machine, backend="rk-llama.cpp"):
     """Variant A installed under the default root, then the home moves to drive A."""
     old = machine.default_models / backend / "fresh" / "fresh-1b"
@@ -142,17 +166,14 @@ def test_read_only_flag_comes_from_the_selected_mount():
     assert (area["mount_point"], area["read_only"]) == ("/srv/all", False)
 
 
-def test_failed_cross_drive_move_keeps_the_archive_and_leaves_no_half_model(machine, monkeypatch):
+def test_a_failed_copy_keeps_the_archive_and_leaves_no_half_model(machine, monkeypatch):
+    # Promotion copies into the home; if the copy fails part-way (the drive is
+    # pulled), nothing is promoted, the archive copy stays, and no half model is
+    # left in the home.
     archive = machine.tmp / "archive"
     write_archive(archive)
     monkeypatch.setenv("TAOS_ARCHIVE_ROOT", str(archive))
     home = machine.set_home("models", A_ID, machine.mount_a)
-    real_rename = os.rename
-
-    def cross_device(src, dst, *a, **k):
-        if str(src).startswith(str(archive)):
-            raise OSError(errno.EXDEV, "cross-device")
-        return real_rename(src, dst, *a, **k)
 
     def unplugged_mid_copy(src, dst, *a, **k):
         with open(dst, "w") as fh:
@@ -161,11 +182,10 @@ def test_failed_cross_drive_move_keeps_the_archive_and_leaves_no_half_model(mach
 
     import shutil
 
-    monkeypatch.setattr(os, "rename", cross_device)
     monkeypatch.setattr(shutil, "copy2", unplugged_mid_copy)
     monkeypatch.setattr(shutil, "copyfile", unplugged_mid_copy)
     assert asyncio.run(model_archive.promote_compatible_models({}, "box")) == []
-    assert files_under(archive) == ["qwen3.5-4b.json", "qwen3.5-4b/m.gguf"]
+    assert files_under(archive) == ["example-4b.json", "example-4b/m.gguf"]
     assert files_under(home) == []
 
 
@@ -183,6 +203,18 @@ def test_moving_the_home_keeps_an_older_homes_file_checked(machine):
     machine.unplug(A_ID)
     with pytest.raises(connected.DriveNotConnected):
         connected.require(first)
+
+
+def test_a_link_inside_the_home_pointing_at_another_disk_is_refused(machine):
+    """A symlink inside a home that points at another disk is not that disk's
+    write: the link is resolved before the drive check, so it cannot carry data
+    onto a drive nobody asked to write to."""
+    from tinyagentos.storage import connected
+
+    home = machine.set_home("models", A_ID, machine.mount_a)
+    (home / "link").symlink_to(machine.mount_b)
+    with pytest.raises(connected.DriveNotConnected):
+        connected.require(home / "link")
 
 
 def test_a_missing_drive_is_notified_once_until_it_returns(machine, monkeypatch):

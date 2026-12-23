@@ -27,7 +27,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from tinyagentos.installers.download_installer import download_file
-from tinyagentos.installers.model_paths import existing_subdir, model_roots
+from tinyagentos.installers.model_paths import models_root, model_roots
 from tinyagentos.lora_civitai_urls import (  # noqa: F401  (re-exported)
     ALLOWED_CIVITAI_HOSTS,
     _slugify,
@@ -79,8 +79,13 @@ def _schedule(request: Request, coro) -> None:
 
 
 def loras_root() -> Path:
-    """LoRA Studio owns <root>/loras/ (routes/models.py excludes it); stays with the root that has it."""
-    return existing_subdir("loras")
+    """Where NEW LoRAs are written: the home's ``loras/`` folder.
+
+    New adapters go to the chosen home, NOT the old root that happens to already
+    have a ``loras/`` folder. The old folders stay readable -- ``_owning_root``
+    searches every models root for that.
+    """
+    return models_root() / "loras"
 
 
 def _owning_root(path: str | Path) -> Path:
@@ -213,6 +218,16 @@ async def run_civitai_ingest(store: LoraStore, lora_id: str, proxy_url: str) -> 
     row = await store.get(lora_id)
     if not row:
         return
+
+    # A damaged homes file refuses writes to the home: loras_root() would
+    # otherwise fall back to the system disk, and connected.require does not
+    # check a root that is not on a stored drive.
+    from tinyagentos.storage import homes
+
+    broken = homes.fault()
+    if broken is not None:
+        await store.update(lora_id, status="failed", error=broken)
+        raise CivitaiIngestError(broken)
 
     slug = slug_from_lora_id(lora_id)
     lora_dir = loras_root() / slug

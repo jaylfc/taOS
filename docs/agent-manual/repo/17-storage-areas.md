@@ -12,7 +12,7 @@ An admin (or the host local token) can see drives and choose where NEW data goes
 ## What is active
 
 - `models`: new downloads and LoRA adapters land in the home. Models installed before the move stay where they are, still list and are still reused.
-- `model-archive`: the archive is read (listing and promotion on worker join) from the home and every earlier archive folder. No part of taOS puts files into the archive by itself.
+- `model-archive`: the archive is read (listing and promotion on worker join) from the home and every earlier archive folder. No part of taOS puts files into the archive by itself. Automatic promotion COPIES an archived model into the home and KEEPS the archive copy; removing the archive copy happens only when a person asks. A model already in the home is not copied again, and a copy that does not fit is refused with a plain reason before it starts.
 - `backups`, `media`: **not active yet**. The home is recorded and nothing else: data snapshots and media still go where they went before. Do not tell a person their backups are on that drive.
 
 ## A drive that is not connected

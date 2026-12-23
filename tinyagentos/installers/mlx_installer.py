@@ -99,6 +99,7 @@ from tinyagentos.installers.hf_multi_installer import HFMultiInstaller
 from tinyagentos.installers.mlx_guards import _is_safe_app_id, _serve_lock
 from tinyagentos.installers.model_paths import (
     family_from_manifest,
+    model_roots,
     models_root,
 )
 from tinyagentos.installers.port_allocator import allocate_host_port
@@ -799,6 +800,21 @@ class MLXInstaller(AppInstaller):
                     f"outside {backend_root}"
                 ),
             }
+        if not target.exists():
+            # The manifest may sit on an older root (the home moved since it was
+            # installed): check those too instead of answering success with
+            # nothing deleted.
+            for older_root in model_roots():
+                if older_root == backend_root:
+                    continue
+                older_target = (
+                    older_root / BACKEND_ID / family_from_manifest(app_id) / app_id
+                ).resolve()
+                if older_target.parent.parent != (older_root / BACKEND_ID).resolve():
+                    continue
+                if older_target.exists():
+                    target, backend_root = older_target, older_root.resolve()
+                    break
         if not target.exists():
             return {"success": True, "deleted": 0, "target_dir": str(target)}
         try:

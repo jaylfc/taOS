@@ -61,6 +61,25 @@ def entry(kind: str) -> dict | None:
     return _load()["content"].get(kind)
 
 
+def fault() -> str | None:
+    """The one-line reason the stored homes file cannot be trusted, else None.
+
+    Non-raising: this is what lets the controller start with a damaged file. Two
+    situations count as a fault: the file cannot be read at all, and an entry that
+    exists but carries no ``home`` -- that one must never fall back silently to the
+    system disk.
+    """
+    try:
+        data = _load()
+    except HomesFileError as exc:
+        return str(exc)
+    for kind, e in (data.get("content") or {}).items():
+        if isinstance(e, dict) and "home" not in e:
+            return (f"storage homes entry {kind!r} has no home; refusing to fall "
+                    f"back to the system disk")
+    return None
+
+
 def home_for(kind: str) -> Path | None:
     e = entry(kind)
     return Path(e["home"]) if e and e.get("home") else None
@@ -92,6 +111,11 @@ def root_drives() -> list[tuple[str, dict]]:
 def set_home(kind: str, home: Path, *, area_id: str, mount_point: str,
              name: str | None = None, seed_roots: list[Path] | None = None) -> dict:
     """Make ``home`` the home for ``kind``; every earlier root stays readable."""
+    # A damaged homes file is refused, not written over: with the file unreadable
+    # we cannot see the entries a write would clobber.
+    broken = fault()
+    if broken is not None:
+        raise HomesFileError(broken)
     with _write_lock:
         data = {"content": all_entries()}
         prior = [str(r) for r in roots_for(kind)] or [str(r) for r in (seed_roots or [])]

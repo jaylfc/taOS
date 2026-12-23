@@ -44,7 +44,7 @@ def test_worker_join_does_not_move_the_only_copy_off_a_missing_drive(machine, mo
         await asyncio.gather(*manager._background_tasks)
 
     asyncio.run(join())
-    assert files_under(archive) == ["qwen3.5-4b.json", "qwen3.5-4b/m.gguf"]
+    assert files_under(archive) == ["example-4b.json", "example-4b/m.gguf"]
     assert files_under(machine.mount_a) == []
 
 
@@ -76,7 +76,7 @@ def test_promote_route_reports_the_refusal(machine, monkeypatch):
     got = asyncio.run(promote_archived_models(
         types.SimpleNamespace(app=types.SimpleNamespace(state=state))))
     assert got["promoted"] == 0
-    assert NOT_CONNECTED in got["refused"]["qwen3.5-4b"]
+    assert NOT_CONNECTED in got["refused"]["example-4b"]
 
 
 def test_promote_does_not_move_from_a_missing_archive_drive(machine):
@@ -85,7 +85,7 @@ def test_promote_does_not_move_from_a_missing_archive_drive(machine):
     write_archive(home)
     machine.unplug(A_ID)
     asyncio.run(model_archive.promote_compatible_models({}, "box"))
-    assert files_under(home) == ["qwen3.5-4b.json", "qwen3.5-4b/m.gguf"]
+    assert files_under(home) == ["example-4b.json", "example-4b/m.gguf"]
     assert files_under(machine.default_models) == []
 
 
@@ -98,7 +98,7 @@ def test_another_drive_at_the_same_path_is_refused(machine, monkeypatch):
     machine.unplug(B_ID)
     machine.plug(B_ID, "sdc1", machine.mount_a)
     asyncio.run(model_archive.promote_compatible_models({}, "box"))
-    assert files_under(archive) == ["qwen3.5-4b.json", "qwen3.5-4b/m.gguf"]
+    assert files_under(archive) == ["example-4b.json", "example-4b/m.gguf"]
 
 
 def test_connected_drive_still_promotes(machine, monkeypatch):
@@ -106,9 +106,10 @@ def test_connected_drive_still_promotes(machine, monkeypatch):
     write_archive(archive)
     monkeypatch.setenv("TAOS_ARCHIVE_ROOT", str(archive))
     home = machine.set_home("models", A_ID, machine.mount_a)
-    assert asyncio.run(model_archive.promote_compatible_models({}, "box")) == ["qwen3.5-4b"]
-    assert (home / "llama-cpp" / "qwen3.5" / "qwen3.5-4b" / "m.gguf").read_text() == "only-copy"
-    assert files_under(archive) == []
+    assert asyncio.run(model_archive.promote_compatible_models({}, "box")) == ["example-4b"]
+    assert (home / "llama-cpp" / "example" / "example-4b" / "m.gguf").read_text() == "only-copy"
+    # Promotion copies; the archive copy stays until a person asks for it to be removed.
+    assert files_under(archive) == ["example-4b.json", "example-4b/m.gguf"]
 
 
 # -- installers ----------------------------------------------------------------
@@ -225,6 +226,24 @@ def test_uninstall_refuses_while_a_models_drive_is_missing(machine, monkeypatch,
     got = asyncio.run(inst.uninstall("old-1b"))
     assert got["success"] is False and NOT_CONNECTED in got["error"], got
     assert (held / "m.gguf").exists()
+
+
+def test_mlx_uninstall_finds_the_manifest_on_an_older_root(machine, monkeypatch):
+    """Uninstall must search the older roots too (home-first read sites do):
+    a manifest installed before the home moved cannot be answered with
+    success and 0 files deleted while it still sits on an older root."""
+    from tinyagentos.installers import mlx_installer as mlx
+
+    home = machine.set_home("models", A_ID, machine.mount_a,
+                            seed=machine.default_models)
+    older = machine.default_models / "mlx" / "fresh" / "fresh-1b"
+    older.mkdir(parents=True)
+    (older / "m.safetensors").write_text("x")
+    inst = mlx.MLXInstaller()
+    got = asyncio.run(inst.uninstall("fresh-1b"))
+    assert got["success"] is True, got
+    assert got["deleted"] == 1, got
+    assert not older.exists()
 
 
 # -- LoRA Studio ---------------------------------------------------------------

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from tinyagentos import license_gate
 from tinyagentos.auth_context import require_admin
 from tinyagentos.installers.model_paths import models_root, scan_roots
+from tinyagentos.storage import connected
 from tinyagentos.model_sources import (
     estimate_ram_mb,
     get_compatibility,
@@ -502,10 +503,24 @@ async def download_model(request: Request, body: DownloadRequest):
             "variant_id": body.variant_id,
         }
 
-    models_dir = _models_dir(request)
+    # A single-file download lands in the chosen home (models_root(), read live),
+    # behind the same "drive is connected" check every other writer uses -- not
+    # the legacy data/models folder that _models_dir() still returns for LISTING.
+    # The old folder stays listed. A damaged storage-homes file refuses writes
+    # rather than sending the download to the silent system-disk fallback.
+    from tinyagentos.storage import homes
+
+    broken = homes.fault()
+    if broken is not None:
+        return JSONResponse({"error": broken}, status_code=409)
+    dest_root = models_root()
+    try:
+        await asyncio.to_thread(connected.require, dest_root)
+    except connected.DriveNotConnected as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
     fmt = variant.get("format", "bin")
     filename = f"{body.app_id}-{body.variant_id}.{fmt}"
-    dest = models_dir / filename
+    dest = dest_root / filename
     # Hybrid download: DownloadManager tries the torrent swarm first if
     # the variant declares a magnet URI and the catalog publisher has
     # marked its licence as allowing redistribution. Failures fall back
