@@ -244,7 +244,7 @@ The machines are listed under Cluster, Devices, each with Remove.
 The card names the asking address and, when a machine of that name is already
 there, says that Allow replaces it. The card and its notification leave every
 surface when the request is answered or runs out (checked every 10 s on the
-server, also with no page open); asking again from the same address replaces the
+server, also with no page open); asking again with the same machine name from the same address replaces the
 older card, and an Allow on an ended request answers `409`. Cluster, Devices
 lists an allowed machine that has not collected yet; Remove takes it back. The
 credential is handed out over https only. It is made, and the old one removed,
@@ -253,7 +253,7 @@ same time takes effect wholly before or after it. An answer that could not be
 applied at once is applied by the same check; if it still cannot be before the
 request runs out, a note on the card says so. An
 Allow takes the place of any other open or allowed request for that machine
-name, and Remove also takes back an answered request that is still on its way.
+name, and Remove also takes back an answered request that is still on its way (or one whose card cannot be read).
 A card is retried until it has left every surface. Pairing cards and notifications that
 run out are cleared by the same check.
 

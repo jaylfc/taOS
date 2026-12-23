@@ -90,13 +90,19 @@ async def _apply_stored_answers(app_state, collectors, now: float) -> set[str]:
 
 
 async def answered_requests(app_state, owner: str) -> list[str]:
-    """*owner*'s requests whose card is answered and that have not been told."""
+    """*owner*'s requests whose card is answered and that have not been told.
+    A card that cannot be read counts as answered: Remove takes it back too."""
     decisions = getattr(app_state, "decision_store", None)
     found = []
     for request_id, user, decision_id, _ in (
             await app_state.coding_live_store.unanswered_requests()):
         if user == owner and decision_id and decisions is not None:
-            card = await decisions.get(decision_id)
+            try:
+                card = await decisions.get(decision_id)
+            except Exception:
+                logger.warning("could not read a collector card", exc_info=True)
+                found.append(request_id)
+                continue
             if card is not None and card.get("status") == "answered":
                 found.append(request_id)
     return found

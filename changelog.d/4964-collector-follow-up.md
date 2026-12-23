@@ -6,3 +6,6 @@
   also old pairing notifications behind many newer ones, and the note about an
   Allow that could not be applied is written once.
 - A change to a device's rights is no longer undone on screen by an older read.
+- The machine list can no longer show a machine twice while it is collecting,
+  sessions stored before an update keep their start time, and an address with
+  non-ASCII letters is checked at the same host the collector sends to.

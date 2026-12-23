@@ -222,13 +222,15 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
 
         return await self._write(work, what="collect collector request")
 
-    async def list_collectors(self, user_id: str) -> list[dict]:
+    async def list_collectors(self, user_id: str, *, with_allowed: bool = False) -> list[dict]:
         async with self._tx_lock:  # the time and the rows belong together
             now = _clock()
             rows = await self._all(
                 "SELECT collector_id, machine, created_at, approved_at, last_sync_at, refused, "
                 "container_id, worker, container FROM coding_live_collectors WHERE user_id = ? AND revoked_at IS NULL "
                 "ORDER BY machine, created_at", (user_id,))
+            # Under the same lock: a collect cannot show a machine twice.
+            allowed = await self.allowed_requests(user_id, now) if with_allowed else []
         return [
             {
                 "collector_id": cid,
@@ -239,7 +241,7 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
                 "container_id": container_id, "worker": worker,
             }
             for cid, machine, created, approved, last, refused, container_id, worker, name in rows
-        ]
+        ] + allowed
 
     async def approve(self, user_id: str, collector_id: str) -> bool:
         async def work():
@@ -383,6 +385,10 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
         if before is not None and before[:4] == (
                 row.tool, row.tool_pid, row.tool_started, row.state) and before[5] == reported:
             since = before[4]
+        elif since is not None and since > now and before is not None and before[5] is None \
+                and before[4] is not None and before[:4] == (
+                    row.tool, row.tool_pid, row.tool_started, row.state):
+            since = before[4]  # stored before the reported time was kept
         elif since is not None and since > now:
             since = now
         await self._db.execute(

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from tinyagentos.coding_live import store as live_store, wire
+from tinyagentos.coding_live import wire
 from tinyagentos.coding_live.containers import remember_off, still_stands, with_containers
 from tinyagentos.coding_live.limits import sync_limited
 from tinyagentos.coding_live.store import CREDENTIAL_PREFIX, SyncRefused
@@ -87,8 +87,7 @@ async def create_credential(
 @router.get(_CREDENTIALS)
 async def list_credentials(request: Request, user_id: str = Depends(signed_in_person)):
     store = request.app.state.coding_live_store
-    allowed = await store.allowed_requests(user_id, live_store._clock())
-    lines = await store.list_collectors(user_id) + allowed
+    lines = await store.list_collectors(user_id, with_allowed=True)
     return {"collectors": await with_containers(request.app.state, user_id, lines)}
 
 

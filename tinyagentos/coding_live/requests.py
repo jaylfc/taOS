@@ -132,8 +132,9 @@ class CollectorRequests:
         return await self._write(work, what="answer collector request")
 
     async def allowed_requests(self, owner_id: str, now: float) -> list[dict]:
-        """Allowed and not yet collected, shaped like a collector's line."""
-        rows = await self._read(
+        """Allowed and not yet collected, shaped like a collector's line. The
+        caller holds the store's lock."""
+        rows = await self._all(
             "SELECT request_id, machine, expires_at FROM coding_live_requests "
             "WHERE owner_id = ? AND status = 'accepted' AND expires_at > ? ORDER BY machine",
             (owner_id, now))
