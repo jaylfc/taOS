@@ -442,7 +442,7 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
     One decision is one toast, however many rows announce it. A click opens Decisions, `taos-messages --channel <id>`,
     or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
     the controller. `TAOS_NOTIFYD_CONTROLLER_FEED=0` turns the feed off.
-  * Tested by `test_controllerfeed` against the shared fake controller (`native/testing/fake_controller.py` with the
+  * Tested by `test_controllerfeed` and `test_controlleraccount` against the shared fake controller (`native/testing/fake_controller.py` with the
     chat routes of `native/apps/messages/tests/fake_chat_controller.py`), which enforces the cookie, the User-Agent
     and CSRF as the real one does.
 * **Not built yet:** dismissing in the Notifications app closing the notification in the sender (it needs a

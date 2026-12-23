@@ -43,9 +43,11 @@ taos_notifyd_test(test_lockgate)
 taos_notifyd_test(test_service)
 taos_notifyd_test(test_presenter)
 # The controller feed against the shared fake controller (python3, stdlib only; 127.0.0.1 only).
-taos_notifyd_test(test_controllerfeed)
-target_compile_definitions(test_controllerfeed PRIVATE
-    TAOS_FAKE_CHAT_CONTROLLER="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/messages/tests/fake_chat_controller.py")
+foreach(name test_controllerfeed test_controlleraccount)
+    taos_notifyd_test(${name})
+    target_compile_definitions(${name} PRIVATE
+        TAOS_FAKE_CHAT_CONTROLLER="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/messages/tests/fake_chat_controller.py")
+endforeach()
 
 add_test(NAME notifyd-e2e COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e-notifyd.sh $<TARGET_FILE:taos-notifyd>)
 set_tests_properties(notifyd-e2e PROPERTIES TIMEOUT 180 LABELS e2e SKIP_RETURN_CODE 77)
