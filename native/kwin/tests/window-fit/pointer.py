@@ -9,6 +9,8 @@ import time
 from wlclient import Wire, string
 
 BTN_LEFT = 0x110
+BTN_RIGHT = 0x111
+KEY_LEFTMETA = 125
 
 
 class Pointer:
@@ -29,20 +31,34 @@ class Pointer:
         self.wl.send(self.fake, 9, struct.pack("=ii", int(x * 256), int(y * 256)))
         self.wl.roundtrip()
 
-    def button(self, down):
-        self.wl.send(self.fake, 2, struct.pack("=II", BTN_LEFT, 1 if down else 0))
+    def key(self, code, down):
+        self.wl.send(self.fake, 10, struct.pack("=II", code, 1 if down else 0))
         self.wl.roundtrip()
 
-    def drag(self, x, y, dx, dy):
+    def button(self, down, which=BTN_LEFT):
+        self.wl.send(self.fake, 2, struct.pack("=II", which, 1 if down else 0))
+        self.wl.roundtrip()
+
+    def drag(self, x, y, dx, dy, meta_right=False, held=None):
+        """Press, move, release. meta_right: the Super+right-button resize, for a window with no border to grab.
+        held(): called with the button still down."""
+        which = BTN_RIGHT if meta_right else BTN_LEFT
         self.move(x, y)
         time.sleep(0.15)
-        self.button(True)
+        if meta_right:
+            self.key(KEY_LEFTMETA, True)
+        self.button(True, which)
         time.sleep(0.2)
         for i in range(1, 9):
             self.move(x + dx * i / 8, y + dy * i / 8)
             time.sleep(0.03)
         time.sleep(0.15)
-        self.button(False)
+        if held:
+            time.sleep(0.5)
+            held()
+        self.button(False, which)
+        if meta_right:
+            self.key(KEY_LEFTMETA, False)
         time.sleep(0.4)
 
     def click(self, x, y):

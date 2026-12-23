@@ -28,6 +28,9 @@ FIT_SCRIPT_NAME = "taos-window-fit"
 # Windows stacked by quick tiling get equal heights.
 TILES_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-tiles.js")
 TILES_SCRIPT_NAME = "taos-window-tiles"
+# A resized edge stops at the gap beside the dock.
+EDGES_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-edges.js")
+EDGES_SCRIPT_NAME = "taos-window-edges"
 
 # Named commands a key can run (bridge.js names the key; nothing from the script is executed as text).
 COMMANDS = {
@@ -89,6 +92,7 @@ def window_scripts():
     if os.environ.get("TAOS_KWIN_PROFILE") != "mobile":
         scripts.append((FIT_SCRIPT, FIT_SCRIPT_NAME))
         scripts.append((TILES_SCRIPT, TILES_SCRIPT_NAME))
+        scripts.append((EDGES_SCRIPT, EDGES_SCRIPT_NAME))
     return scripts
 
 

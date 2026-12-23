@@ -34,6 +34,7 @@ session-bin/taos-home	added	the phone's home button, on the session PATH
 share/profiles/mobile/kwinrc	added	phone defaults for KWin, read only by the phone session
 share/profiles/mobile/kscreenlockerrc	added	phone lock timing, read only by the phone session
 share/profiles/mobile/shell.env	added	phone shell component list
+share/kwin-scripts/window-edges.js	added	taOS edge rule: a resized edge stops at the gap beside the dock, loaded by the bridge in the desktop session only
 share/kwin-scripts/window-tiles.js	added	taOS tiling rule: top and bottom quick tiles get equal heights, loaded by the bridge in the desktop session only
 share/kwin-scripts/window-fit.js	added	taOS window rule: a new window fits the usable area (above the dock, below the bar), loaded by the bridge in the desktop session only
 share/kwin-scripts/bridge.js	changed	toasts: the shortcut list gains Meta+Shift+N, which moves the keyboard to the notifications

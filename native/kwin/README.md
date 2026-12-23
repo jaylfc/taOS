@@ -7,7 +7,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | Directory | What it is |
 |---|---|
 | `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
-| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below), the tiling rule (`window-tiles.js`) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
+| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below), the tiling rule (`window-tiles.js`), the edge rule (`window-edges.js`) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
@@ -46,6 +46,16 @@ watcher only ever ends its own KWin: once that is gone it leaves and stops nothi
 A drag anywhere on the taOS title bar moves the window. Only the top 3 px of the bar resize it from the top (with the
 corners there). The sides, the bottom and the corners are also grabbed just outside the window (7 px). Aurorae passes
 no grab area above a window on to KWin, so the top strip is inside the bar.
+
+## Edge rule: a resized edge stops at the gap (`bridge/window-edges.js`)
+
+Dragging an edge towards the dock (or the bar) stops at the edge of the usable area, so the same gap stays as beside
+new, maximised and tiled windows. The area is KWin's own maximise area; no second gap number exists. KWin snaps to it
+within a few pixels while you drag; further than that the window follows the pointer and is brought back when you let
+go. An edge that was already past the area when the drag began (a window moved behind the dock) is left alone, and
+moving windows is unaffected. An edge with no dock or bar beyond it is free. `taos-dock` names its surface `dock` on
+KWin, because KWin otherwise treats it as a window and snaps edges onto the dock itself. Limit: cancelling a resize
+with Escape after dragging past the gap leaves the window ending at the gap. Desktop session only.
 
 ## Tiling rule: stacked windows get equal heights (`bridge/window-tiles.js`)
 

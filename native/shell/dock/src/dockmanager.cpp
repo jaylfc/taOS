@@ -10,6 +10,13 @@
 
 #include "theme.h"
 
+// The layer-shell scope. sway matches its effects on our own names. KWin reads the scope as the window type, and
+// only a "dock" is left out of window snapping: under any other name a window's edge snaps onto the dock itself,
+// over the gap the dock reserves.
+static QString scope(const char *onSway) {
+    return qEnvironmentVariableIsSet("SWAYSOCK") ? QString::fromLatin1(onSway) : QStringLiteral("dock");
+}
+
 DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent)
     : QObject(parent), m_c(c), m_engine(engine), m_theme(theme) {}
 
@@ -115,7 +122,7 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
             w->setScreen(s);
 #endif
             w->setLayer(LayerShellQt::Window::LayerTop);
-            w->setScope(QStringLiteral("taos-taskbar"));   // its own scope: the dock's layer effects (corner radius, blur) do not touch it
+            w->setScope(scope("taos-taskbar"));   // on sway its own scope: the dock's layer effects (corner radius, blur) do not touch it
             w->setAnchors(LayerShellQt::Window::Anchors((bottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
                                                         | LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight));
             w->setMargins(QMargins(0, 0, tray, 0));
@@ -140,7 +147,7 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
         w->setScreen(s);
 #endif
         w->setLayer(LayerShellQt::Window::LayerTop);
-        w->setScope(QStringLiteral("taos-dock"));
+        w->setScope(scope("taos-dock"));
         LayerShellQt::Window::Anchors a;
         if (l.anchorBottom) a |= LayerShellQt::Window::AnchorBottom;
         if (l.anchorLeft) a |= LayerShellQt::Window::AnchorLeft;

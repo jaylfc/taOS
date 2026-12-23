@@ -26,13 +26,19 @@ BASE = (400, 200, 1200, 600)
 
 
 class Desk:
-    def __init__(self, root):
+    def __init__(self, root, dock=()):
+        """dock: None = the plain stand-in dock of the other tests; () = the same; a tuple of wlclient's dock
+        arguments = that dock; False = no dock at all."""
         with open(os.path.join(KWIN_DIR, "profiles/desktop/kwinrc")) as f:
             kwinrc = f.read()
         share = os.path.join(root, "opt/taos/kwin/share")
-        self.s = Session(root, kwinrc=kwinrc, extra_env={
+        own = {} if dock == () else {"dock": None}
+        self.s = Session(root, kwinrc=kwinrc, **own, extra_env={
             "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1", "KWIN_COMPOSE": "Q",
             "XDG_DATA_DIRS": share + ":" + os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")})
+        if dock:
+            self.s.spawn([sys.executable, CLIENT, "dock", *map(str, dock)], "dock.log")
+            self.s.until(lambda: "dock mapped" in self.s.read("dock.log"), "the dock")
         self.pointer = Pointer(self.s.env["XDG_RUNTIME_DIR"], self.s.env["WAYLAND_DISPLAY"])
 
     def window(self, app="bar", size="800x600", *args):
@@ -50,8 +56,8 @@ class Desk:
         time.sleep(0.4)
         return self.get(app)
 
-    def drag(self, x, y, dx, dy, app="bar"):
-        self.pointer.drag(x, y, dx, dy)
+    def drag(self, x, y, dx, dy, app="bar", **how):
+        self.pointer.drag(x, y, dx, dy, **how)
         return self.get(app)
 
 
@@ -150,6 +156,148 @@ def t_after_opening_a_window_is_the_persons(d):
         close(d, app)
 
 
+# ------------------------------------------------------------- resizing towards the dock
+# A dock as taos-dock makes it: 62 high, 4 above the screen edge, so windows end 4 above it too. The scope is not
+# KWin's "dock": that is a dock KWin would also snap a window onto, as on a desktop whose dock predates the fix.
+GAP_DOCK = (62, 4, "bottom", "taos-dock")
+
+
+def edges(w):
+    ax, ay, aw, ah = w["area"]
+    return ax, ay, ax + aw, ay + ah
+
+
+def resize_bottom_to(d, target, app="bar", undecorated=False, corner=False):
+    w = d.place(400, 300, 1200, 500, app=app)
+    bottom = w["y"] + w["h"]
+    if undecorated:     # KWin's Super+right resize takes the edge nearest the pointer
+        x, y = w["x"] + w["w"] // 2, bottom - 20
+    else:
+        x, y = w["x"] + (w["w"] + 3 if corner else w["w"] // 2), bottom + 3
+    a = d.drag(x, y, 40 if corner else 0, target - bottom, app=app, meta_right=undecorated)
+    return a["y"] + a["h"]
+
+
+def bottom_stops_above_the_dock(d, **how):
+    app = how.get("app", "bar")
+    limit = edges(d.get(app))[3]
+    dock_top = limit + 4
+    wrong = []
+    for label, target, want in (("well short", limit - 40, limit - 40), ("within snapping", limit - 6, limit),
+                                ("onto the gap line", limit, limit), ("onto the dock's top", dock_top, limit),
+                                ("just past it", dock_top + 8, limit), ("far past it", dock_top + 30, limit),
+                                ("to the screen's edge", 1199, limit)):
+        got = resize_bottom_to(d, target, **how)
+        if abs(got - want) > 1:
+            wrong.append("%s (%d): ends at %d, wanted %d" % (label, target, got, want))
+    if wrong:
+        raise AssertionError("gap line %d, dock top %d: %s" % (limit, dock_top, "; ".join(wrong)))
+
+
+def t_a_resized_bottom_edge_stops_above_the_dock(d):
+    d.window()
+    bottom_stops_above_the_dock(d)
+    bottom_stops_above_the_dock(d, corner=True)
+
+
+t_a_resized_bottom_edge_stops_above_the_dock.dock = GAP_DOCK
+
+
+def t_a_window_without_a_title_bar_stops_there_too(d):
+    d.s.app("plain", "800x600")
+    bottom_stops_above_the_dock(d, app="plain", undecorated=True)
+
+
+t_a_window_without_a_title_bar_stops_there_too.dock = GAP_DOCK
+
+
+def t_the_largest_window_is_the_whole_area(d):
+    d.window()
+    w = d.place(400, 300, 1200, 500)
+    ax, ay, ar, ab = edges(w)
+    a = d.drag(w["x"] + 600, w["y"] + 1, 0, ay - w["y"], app="bar")
+    a = d.drag(a["x"] + 600, a["y"] + a["h"] + 3, 0, 700, app="bar")
+    if (a["y"], a["y"] + a["h"]) != (ay, ab):
+        raise AssertionError("not as tall as the area %s: %s" % (w["area"], frame(a)))
+
+
+t_the_largest_window_is_the_whole_area.dock = GAP_DOCK
+
+
+def t_a_dock_on_the_left_keeps_its_gap_and_the_other_edges_are_free(d):
+    d.window()
+    w = d.place(400, 300, 1200, 500)
+    limit = edges(w)[0]
+    if limit != 70:
+        raise AssertionError("the stand-in dock reserves %s" % (w["area"],))
+    for target in (limit - 4, limit - 30, 0):
+        w = d.place(400, 300, 1200, 500)
+        a = d.drag(w["x"] - 3, w["y"] + 200, target - w["x"], 0, app="bar")
+        if a["x"] != limit or a["x"] + a["w"] != w["x"] + w["w"]:
+            raise AssertionError("left edge to %d: %s, wanted x %d" % (target, frame(a), limit))
+    got = resize_bottom_to(d, 1180)
+    if abs(got - 1180) > 3:
+        raise AssertionError("no dock below, yet the bottom edge ended at %d, not 1180" % got)
+
+
+t_a_dock_on_the_left_keeps_its_gap_and_the_other_edges_are_free.dock = (62, 4, "left", "taos-dock")
+
+
+def t_without_a_dock_there_is_no_gap(d):
+    d.window()
+    got = resize_bottom_to(d, 1180)
+    if abs(got - 1180) > 3:
+        raise AssertionError("the bottom edge ended at %d, not 1180" % got)
+
+
+t_without_a_dock_there_is_no_gap.dock = False
+
+
+def t_a_window_already_behind_the_dock_is_left_there(d):
+    d.window()
+    w = d.place(400, 300, 1200, 500)
+    w = d.drag(w["x"] + 600, w["y"] + 17, 0, 400, app="bar")             # moved down behind the dock
+    if w["y"] + w["h"] <= edges(w)[3] + 20:
+        raise AssertionError("could not be moved behind the dock: %s" % (frame(w),))
+    a = d.drag(w["x"] + w["w"] + 3, w["y"] + 100, 200, 0, app="bar")
+    if (a["w"], a["y"], a["h"]) != (w["w"] + 200, w["y"], w["h"]):
+        raise AssertionError("a sideways resize changed the height: %s -> %s" % (frame(w), frame(a)))
+
+
+t_a_window_already_behind_the_dock_is_left_there.dock = GAP_DOCK
+
+
+def t_the_real_dock_is_never_snapped_onto(d):
+    # Only where the shell is built: TAOS_DOCK_BIN names taos-dock. Measured with the button still down.
+    binary = os.environ.get("TAOS_DOCK_BIN")
+    if not binary:
+        print("     (no TAOS_DOCK_BIN: the real dock was not tried)")
+        return
+    d.s.spawn(["env", "QT_QPA_PLATFORM=wayland", "TAOS_DOCK_ENGINE=cli", "TAOS_DOCK_GAP=4",
+               *os.environ.get("TAOS_DOCK_ENV", "").split(), binary], "dock.log")
+    d.window()
+    try:
+        d.s.until(lambda: edges(d.get())[3] < 1190, "the real dock's reserved strip")
+    except Exception:
+        raise AssertionError("the real dock did not reserve a strip: %s" % d.s.read("dock.log")[-800:])
+    limit = edges(d.get())[3]
+    wrong = []
+    for target in (limit - 6, limit + 4, limit + 7):
+        w = d.place(1320, 300, 1200, 500)     # over the dock, which is centred
+        seen = []
+        d.drag(w["x"] + 600, w["y"] + w["h"] + 3, 0, target - w["y"] - w["h"], app="bar",
+               held=lambda: seen.append(d.get()))
+        got = seen[0]["y"] + seen[0]["h"]
+        want = limit
+        if got != want:
+            wrong.append("to %d: the edge is at %d while dragging, wanted %d" % (target, got, want))
+    if wrong:
+        raise AssertionError("; ".join(wrong))
+
+
+t_the_real_dock_is_never_snapped_onto.dock = False
+
+
 # ------------------------------------------------------------- tiles
 def tile(d, app, slot):
     d.s.script('workspace.windowList().forEach(function (v) { if (String(v.resourceClass) === "%s") '
@@ -214,7 +362,11 @@ def t_a_minimum_height_is_kept(d):
 
 TESTS = [t_stacked_tiles_are_equal_halves_of_the_usable_area, t_a_dragged_split_lasts_only_as_long_as_its_windows,
          t_a_minimum_height_is_kept, t_every_row_of_the_title_bar_below_the_strip_moves, t_the_strip_and_the_corners_resize,
-         t_the_title_bar_buttons_work, t_after_opening_a_window_is_the_persons]
+         t_the_title_bar_buttons_work, t_after_opening_a_window_is_the_persons,
+         t_a_resized_bottom_edge_stops_above_the_dock, t_a_window_without_a_title_bar_stops_there_too,
+         t_the_largest_window_is_the_whole_area, t_a_dock_on_the_left_keeps_its_gap_and_the_other_edges_are_free,
+         t_without_a_dock_there_is_no_gap, t_a_window_already_behind_the_dock_is_left_there,
+         t_the_real_dock_is_never_snapped_onto]
 
 
 def main():
@@ -235,7 +387,7 @@ def main():
                 continue
             desk = None
             try:
-                desk = Desk(root)
+                desk = Desk(root, getattr(test, "dock", ()))
                 test(desk)
                 passed += 1
                 print("ok   " + name, flush=True)
