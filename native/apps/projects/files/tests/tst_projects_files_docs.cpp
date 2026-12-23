@@ -11,7 +11,9 @@
 #include <QTextList>
 #include <QTextTable>
 
+#include <QClipboard>
 #include "../../tests/shellhelpers.h"
+#include "../src/docengine.h"
 
 class Launcher : public QObject
 {
@@ -66,7 +68,8 @@ class TstProjectsFilesDocs : public QObject
         QObject *e = w->findChild<QObject *>(u"engine"_s);
         if (!e || !waitFor([&] { return e->property("state").toString() == u"ready"_s; }, 15000))
             return nullptr;
-        g_currentContext->announceActivation({u"taos-projects"_s, u"--file"_s, file});
+        // the project by name: an earlier test may have left another one selected
+        g_currentContext->announceActivation({u"taos-projects"_s, u"--project"_s, u"prj-taos"_s, u"--file"_s, file});
         if (!waitFor([&] { return doc(w) != nullptr; }))
             return nullptr;
         doc(w)->setProperty("launcher", QVariant::fromValue<QObject *>(&m_launcher));
@@ -207,7 +210,7 @@ private Q_SLOTS:
 
     void outline_jumps_to_a_heading()
     {
-        for (const auto &size : {QSize(1280, 820), QSize(390, 844)}) {
+        for (const auto &size : {QSize(1280, 820), QSize(800, 900), QSize(390, 844)}) {
             QQuickWindow *w = openDocument(u"reports/weekly.md"_s, size.width(), size.height());
             QVERIFY(w);
             QVERIFY(waitFor([&] { return state(w) == u"ready"_s; }));
@@ -216,9 +219,9 @@ private Q_SLOTS:
             QCOMPARE(headings.at(1).toMap().value(u"text"_s).toString(), u"Highlights"_s);
             QQuickItem *flick = byName(w, u"docFlick"_s);
             QVERIFY(flick);
-            if (size.width() < 700) {
+            if (size.width() < 1280) {
                 clickItem(w, steady(w, {u"docOutlineButton"_s}));
-                shot(w, u"doc-outline-phone"_s);
+                shot(w, u"doc-outline-%1"_s.arg(size.width()));
             }
             QQuickItem *row = steady(w, {u"outline-3"_s});
             QVERIFY(row);
@@ -232,7 +235,7 @@ private Q_SLOTS:
             QVERIFY(waitFor([&] { return flick->property("contentY").toReal() > before + 100; }));
             QObject *view = tab(w)->findChild<QObject *>(u"docView"_s);
             QCOMPARE(view->property("currentHeading").toInt(), 3);
-            if (size.width() < 700)
+            if (size.width() < 1280)
                 QVERIFY(waitFor([&] { return shown(w, u"outline-3"_s) == nullptr; }));   // the sheet closes
             // scrolling marks the heading being read
             flick->setProperty("contentY", 0);
@@ -261,6 +264,73 @@ private Q_SLOTS:
         QCOMPARE(m_launcher.opened.at(0), u"https://example.com/page"_s);
         QVERIFY(str(tab(w)->findChild<QObject *>(u"filesEngine"_s), "notice").isEmpty()
                 || str(doc(w), "message").contains(u"web"_s));
+    }
+
+    void another_project_or_sign_out_closes_the_document()
+    {
+        QQuickWindow *w = openDocument(u"reports/weekly.md"_s);
+        QVERIFY(w);
+        QVERIFY(waitFor([&] { return state(w) == u"ready"_s; }));
+        QPointer<QObject> view = tab(w)->findChild<QObject *>(u"docView"_s);
+        QPointer<QObject> engine = doc(w);
+        g_currentContext->announceActivation({u"taos-projects"_s, u"--project"_s, u"prj-site"_s, u"--tab"_s, u"files"_s});
+        QVERIFY(waitFor([&] { return view && !view->property("shown").toBool(); }));
+        QCOMPARE(engine->property("state").toString(), u"idle"_s);
+        QVERIFY(engine->property("markdown").isValid());
+        QVERIFY(text(w).isEmpty());
+        QVERIFY(engine->property("name").toString().isEmpty());
+        // and leaving drops the page with the document in it
+        m_host->session().signOut();
+        QVERIFY(waitFor([&] { return engine.isNull() || engine->property("state").toString() == u"idle"_s; }));
+        QVERIFY(waitFor([&] { return text(w).isEmpty(); }));
+        m_host->session().signIn(u"alex"_s, u"hunter2-secret-pw"_s);
+        QVERIFY(m_host->waitSignedIn());
+    }
+
+    void a_hostile_name_is_only_ever_a_leaf()
+    {
+        using Taos::ProjectsApp::DocEngine;
+        const QList<QPair<QString, QString>> names{
+            {u".."_s, u"file"_s}, {u"."_s, u"file"_s}, {u""_s, u"file"_s}, {u"../../.escape"_s, u"escape"_s},
+            {u"/etc/passwd"_s, u"passwd"_s}, {u"a/b/c.txt"_s, u"c.txt"_s}, {u"..\\..\\win.txt"_s, u"win.txt"_s},
+            {u"a\nb\tc.md"_s, u"abc.md"_s}, {u"gpj\u202Eexe.md"_s, u"gpjexe.md"_s}, {u"  .bashrc"_s, u"bashrc"_s}};
+        for (const auto &[from, to] : names) {
+            const QString got = DocEngine::safeName(from);
+            QVERIFY2(!got.contains(u'/') && !got.startsWith(u'.') && !got.isEmpty(), qPrintable(from));
+            if (from.contains(u"win.txt"_s))
+                QVERIFY(got.endsWith(u"win.txt"_s));
+            else
+                QCOMPARE(got, to);
+        }
+        QVERIFY(DocEngine::safeName(QString(400, u'x') + u".md"_s).toUtf8().size() <= 200);
+        QVERIFY(DocEngine::safeName(QString(400, u'x') + u".md"_s).endsWith(u".md"_s));
+    }
+
+    void dragging_selects_across_paragraphs_and_copies()
+    {
+        QQuickWindow *w = openDocument(u"reports/weekly.md"_s);
+        QVERIFY(w);
+        QVERIFY(waitFor([&] { return state(w) == u"ready"_s; }));
+        QTest::qWait(300);
+        QQuickItem *edit = byName(w, u"docText"_s);
+        QQuickItem *flick = byName(w, u"docFlick"_s);
+        const auto at = [&](const QString &word) {
+            QRectF r;
+            QMetaObject::invokeMethod(edit, "positionToRectangle", Q_RETURN_ARG(QRectF, r),
+                                      Q_ARG(int, int(text(w).indexOf(word))));
+            return edit->mapToScene(r.center()).toPoint();
+        };
+        const QPoint from = at(u"The native"_s), to = at(u"Folder changes"_s);
+        QTest::mousePress(w, Qt::LeftButton, {}, from);
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(w, from + (to - from) * i / 8, 20);
+        QTest::mouseRelease(w, Qt::LeftButton, {}, to);
+        const QString picked = edit->property("selectedText").toString();
+        QVERIFY2(picked.contains(u"Highlights"_s) && picked.contains(u"Files can be browsed"_s), qPrintable(picked));
+        QCOMPARE(flick->property("contentY").toReal(), 0.0);
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(w, Qt::Key_C, Qt::ControlModifier);
+        QVERIFY(QGuiApplication::clipboard()->text().contains(u"Highlights"_s));
     }
 
     void a_large_file_offers_download()

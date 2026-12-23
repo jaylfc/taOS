@@ -41,6 +41,8 @@ FocusScope {
         id: docs
         objectName: "docEngine"
         slug: view.context ? view.context.slug : ""
+        // another project, or none: the open document was the other one's
+        onSlugChanged: if (view.shown) view.close()
         monoFamily: Look.monoFamily
         colours: ({ text: Look.text, secondary: Look.textSecondary, link: Look.accent,
                     codeGround: Look.tint(Look.text, 0.07), line: Look.tint(Look.text, 0.22) })
@@ -48,8 +50,6 @@ FocusScope {
         onRendered: Qt.callLater(view.follow)
         onMessageChanged: if (message !== "") said.Accessible.announce(message)
     }
-    // the project changed under the page: the document was the other one's
-    Connections { target: view.context ?? null; function onProjectChanged() { if (view.shown && view.context.slug !== docs.slug) view.close() } }
 
     // ---- where the headings are ------------------------------------------------------------------
     function headingY(i) { return edit.y + edit.positionToRectangle(docs.headings[i].position).y }
