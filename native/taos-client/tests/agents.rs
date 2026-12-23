@@ -233,7 +233,7 @@ async fn lifecycle_refusals_keep_the_controllers_sentence() {
         Err(Error::Forbidden { .. })
     ));
     match a.act("x", Lifecycle::Pause).await {
-        Err(Error::Conflict { message }) => {
+        Err(Error::Conflict { message, .. }) => {
             assert!(message.contains("is not running"), "{message}")
         }
         other => panic!("{other:?}"),

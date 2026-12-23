@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "toastmodel.h"
+
+#include <QDateTime>
+#include <algorithm>
+
+#include "toastsettings.h"
+
+using namespace Qt::StringLiterals;
+
+constexpr qint64 kMinAfterHover = 1500; // after the pointer leaves, at least this long to move back or read on
+
+ToastModel::ToastModel(ToastSettings *settings, QObject *parent)
+    : QAbstractListModel(parent), m_settings(settings), m_clock([] { return QDateTime::currentMSecsSinceEpoch(); })
+{
+    m_timer.setInterval(250);
+    connect(&m_timer, &QTimer::timeout, this, [this] { tick(now()); });
+    if (m_settings)
+        connect(m_settings, &ToastSettings::changed, this, &ToastModel::rebuild);
+}
+
+int ToastModel::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : int(m_rows.size()); }
+
+QHash<int, QByteArray> ToastModel::roleNames() const
+{
+    return {{KeyRole, "key"}, {SourceRole, "source"}, {AppRole, "app"}, {AppKeyRole, "appKey"}, {IconRole, "icon"},
+            {SummaryRole, "summary"}, {BodyRole, "body"}, {LocationRole, "location"}, {UrgencyRole, "urgency"},
+            {CriticalRole, "critical"}, {ActionsRole, "actions"}, {HasDefaultRole, "hasDefault"},
+            {InlineReplyRole, "inlineReply"}, {ReplyPlaceholderRole, "replyPlaceholder"}, {StackCountRole, "stackCount"},
+            {OpenReplyRole, "replyOpen"}};
+}
+
+int ToastModel::indexOf(const QString &key) const
+{
+    for (int i = 0; i < m_held.size(); ++i)
+        if (m_held[i].t.key == key)
+            return i;
+    return -1;
+}
+
+QVariant ToastModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() >= m_rows.size())
+        return {};
+    const QString key = m_rows.at(index.row());
+    const int i = indexOf(key);
+    if (i < 0)
+        return {};
+    const Toast &t = m_held[i].t;
+    switch (role) {
+    case KeyRole: return t.key;
+    case SourceRole: return t.source;
+    case AppRole: return t.app;
+    case AppKeyRole: return t.appKey;
+    case IconRole: return t.icon;
+    case SummaryRole: return t.summary;
+    case BodyRole: return t.body;
+    case LocationRole: return t.location;
+    case UrgencyRole: return t.urgency;
+    case CriticalRole: return t.critical();
+    case ActionsRole: {
+        QVariantList out;
+        for (const ToastAction &a : t.actions.mid(0, kMaxButtons))
+            out << QVariantMap{{u"key"_s, a.key}, {u"label"_s, a.label}, {u"style"_s, a.style}};
+        return out;
+    }
+    case HasDefaultRole: return t.hasDefault;
+    case InlineReplyRole: return t.inlineReply;
+    case ReplyPlaceholderRole: return t.replyPlaceholder;
+    case StackCountRole: return m_stack.value(key, 1);
+    case OpenReplyRole: return m_held[i].openReply;
+    }
+    return {};
+}
+
+Verdict ToastModel::add(const Toast &t)
+{
+    if (t.key.isEmpty())
+        return Verdict::Muted;
+    Q_EMIT appSeen(t.appKey, t.app);
+    const QStringList mutedList = m_settings ? m_settings->muted() : QStringList();
+    const Verdict v = decide(t, m_settings && m_settings->dnd(), QSet<QString>(mutedList.begin(), mutedList.end()));
+    if (v != Verdict::Show) {
+        ++m_suppressed;
+        Q_EMIT suppressedChanged();
+        if (indexOf(t.key) >= 0) { // a replace of a toast that may no longer show
+            take(t.key);
+            rebuild();
+        }
+        return v;
+    }
+    const int i = indexOf(t.key);
+    if (i >= 0) {
+        Held &h = m_held[i]; // a replace: same place, fresh time
+        h.t = t;
+        h.deadline = 0;
+        h.remaining = -1;
+        h.armed = false;
+    } else {
+        Held h;
+        h.t = t;
+        h.seq = ++m_seq;
+        m_held.append(h);
+    }
+    rebuild();
+    return v;
+}
+
+void ToastModel::take(const QString &key)
+{
+    const int i = indexOf(key);
+    if (i >= 0)
+        m_held.removeAt(i);
+}
+
+void ToastModel::remove(const QString &key)
+{
+    if (indexOf(key) < 0)
+        return;
+    take(key);
+    rebuild();
+}
+
+void ToastModel::clearSource(const QString &source)
+{
+    m_held.erase(std::remove_if(m_held.begin(), m_held.end(), [&](const Held &h) { return h.t.source == source; }), m_held.end());
+    rebuild();
+}
+
+bool ToastModel::contains(const QString &key) const { return indexOf(key) >= 0; }
+
+Toast ToastModel::toast(const QString &key) const
+{
+    const int i = indexOf(key);
+    return i < 0 ? Toast() : m_held[i].t;
+}
+
+QStringList ToastModel::keys() const
+{
+    QStringList out;
+    for (const Held &h : m_held)
+        out << h.t.key;
+    return out;
+}
+
+int ToastModel::hiddenCount() const { return m_hidden; }
+
+void ToastModel::rebuild()
+{
+    // Group per app; the newest toast of an app stands for the group; the newest groups are shown first.
+    // A toast whose reply field is open stands for its group instead, so a new toast of the same app cannot
+    // replace the one a person is typing into -- and a group with an open reply is always shown, never pushed
+    // into the overflow line by newer toasts of other apps.
+    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; bool openReply = false; };
+    QList<Group> groups;
+    for (const Held &h : std::as_const(m_held)) {
+        auto g = std::find_if(groups.begin(), groups.end(), [&](const Group &x) { return x.app == h.t.appKey; });
+        if (g == groups.end()) {
+            groups.append({h.t.appKey, h.t.key, h.seq, 1, h.openReply || !h.draft.isEmpty()});
+            continue;
+        }
+        ++g->size;
+        if (h.seq > g->newest)
+            g->newest = h.seq; // always: the group's place in the order follows its newest toast
+        if (h.openReply || !h.draft.isEmpty()) {
+            g->openReply = true;
+            g->head = h.t.key; // the card with the open reply (or a typed draft) stands for the group
+        } else if (!g->openReply && h.seq == g->newest) {
+            g->head = h.t.key;
+        }
+    }
+    std::sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.newest > b.newest; });
+    const int max = m_settings ? m_settings->maxVisible() : 4;
+    QStringList rows;
+    QHash<QString, int> stack;
+    int hidden = 0;
+    // First the groups with an open reply (they must stay reachable), then the newest groups for the rest.
+    for (const Group &g : std::as_const(groups)) {
+        if (g.openReply && rows.size() < max) {
+            rows << g.head;
+            stack.insert(g.head, g.size);
+        }
+    }
+    for (const Group &g : std::as_const(groups)) {
+        if (rows.size() >= max)
+            break;
+        if (rows.contains(g.head))
+            continue;
+        rows << g.head;
+        stack.insert(g.head, g.size);
+    }
+    for (const Group &g : std::as_const(groups)) {
+        if (!rows.contains(g.head))
+            hidden += g.size;
+    }
+
+    // Apply the change as removes, moves and inserts, so the view animates rows instead of rebuilding them.
+    for (int i = int(m_rows.size()) - 1; i >= 0; --i) {
+        if (!rows.contains(m_rows[i])) {
+            beginRemoveRows({}, i, i);
+            m_rows.removeAt(i);
+            endRemoveRows();
+        }
+    }
+    for (int i = 0; i < rows.size(); ++i) {
+        const int at = int(m_rows.indexOf(rows[i]));
+        if (at == i)
+            continue;
+        if (at > i) {
+            beginMoveRows({}, at, at, {}, i);
+            m_rows.move(at, i);
+            endMoveRows();
+        } else {
+            beginInsertRows({}, i, i);
+            m_rows.insert(i, rows[i]);
+            endInsertRows();
+        }
+    }
+    m_stack = stack;
+    if (!m_rows.isEmpty())
+        Q_EMIT dataChanged(index(0), index(int(m_rows.size()) - 1));
+    m_hidden = hidden;
+    Q_EMIT countChanged();
+
+    const qint64 t = now();
+    for (Held &h : m_held)
+        if (m_rows.contains(h.t.key) && !h.armed && !h.hovered)
+            arm(h, t);
+    schedule();
+}
+
+void ToastModel::arm(Held &h, qint64 now)
+{
+    const int life = lifetimeMs(h.t, m_settings ? m_settings->timeout() : 6);
+    h.deadline = life > 0 ? now + life : 0;
+    h.armed = true;
+}
+
+void ToastModel::schedule()
+{
+    const bool any = std::any_of(m_held.cbegin(), m_held.cend(), [](const Held &h) { return h.deadline > 0; });
+    if (any && !m_timer.isActive())
+        m_timer.start();
+    else if (!any)
+        m_timer.stop();
+}
+
+void ToastModel::tick(qint64 at)
+{
+    QStringList due;
+    for (const Held &h : std::as_const(m_held))
+        if (h.deadline > 0 && h.deadline <= at && !h.hovered)
+            due << h.t.key;
+    if (due.isEmpty())
+        return;
+    for (const QString &k : due)
+        take(k);
+    rebuild();
+    for (const QString &k : due)
+        Q_EMIT dismissRequested(k, 1);
+}
+
+void ToastModel::setHovered(const QString &key, bool on)
+{
+    const int i = indexOf(key);
+    if (i < 0)
+        return;
+    Held &h = m_held[i];
+    if (h.hovered == on)
+        return;
+    h.hovered = on;
+    const qint64 t = now();
+    if (on) {
+        if (h.deadline > 0) {
+            h.remaining = h.deadline - t;
+            h.deadline = 0;
+        }
+    } else if (h.remaining >= 0) {
+        h.deadline = t + qMax(h.remaining, kMinAfterHover);
+        h.remaining = -1;
+    } else if (!h.armed && m_rows.contains(key)) {
+        arm(h, t);
+    }
+    schedule();
+}
+
+void ToastModel::invoke(const QString &key, const QString &actionKey)
+{
+    const int i = indexOf(key);
+    if (i < 0)
+        return;
+    const auto &acts = m_held[i].t.actions;
+    if (std::none_of(acts.cbegin(), acts.cend(), [&](const ToastAction &a) { return a.key == actionKey; }))
+        return; // only what the toast offered
+    Q_EMIT actionRequested(key, actionKey);
+}
+
+void ToastModel::activate(const QString &key)
+{
+    const int i = indexOf(key);
+    if (i >= 0 && m_held[i].t.hasDefault)
+        Q_EMIT actionRequested(key, u"default"_s);
+}
+
+QString ToastModel::draft(const QString &key) const
+{
+    const int i = indexOf(key);
+    return i < 0 ? QString() : m_held[i].draft;
+}
+
+void ToastModel::setDraft(const QString &key, const QString &text)
+{
+    const int i = indexOf(key);
+    if (i < 0)
+        return;
+    if (m_held[i].draft == text)
+        return;
+    m_held[i].draft = text;
+    // A draft keeps its toast on screen (see rebuild): re-group so the row that shows flips to it when needed.
+    rebuild();
+}
+
+bool ToastModel::replyOpen(const QString &key) const
+{
+    const int i = indexOf(key);
+    return i < 0 ? false : m_held[i].openReply;
+}
+
+bool ToastModel::anyReplyOpen() const
+{
+    for (const Held &h : std::as_const(m_held))
+        if (h.openReply)
+            return true;
+    return false;
+}
+
+void ToastModel::setReplyOpen(const QString &key, bool on)
+{
+    const int i = indexOf(key);
+    if (i < 0 || m_held[i].openReply == on)
+        return;
+    m_held[i].openReply = on;
+    // Whether the field is open keeps its card on screen (see rebuild), the same as a typed draft does.
+    rebuild();
+}
+
+void ToastModel::reply(const QString &key, const QString &text)
+{
+    const int i = indexOf(key);
+    if (i < 0 || !m_held[i].t.inlineReply || text.trimmed().isEmpty())
+        return;
+    // The signal goes out first: a listener can still read the model as it was (the QML handler runs in the row).
+    // Clearing and rebuilding before the emit could take the row, and the handler with it, away mid-call.
+    Q_EMIT replyRequested(key, text);
+    m_held[i].draft.clear(); // sent: the field closes empty
+    m_held[i].openReply = false;
+    rebuild();
+}
+
+void ToastModel::dismiss(const QString &key)
+{
+    if (indexOf(key) < 0)
+        return;
+    take(key);
+    rebuild();
+    Q_EMIT dismissRequested(key, 2);
+}

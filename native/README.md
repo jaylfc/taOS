@@ -86,7 +86,8 @@ downgrade to `ws://`, and there is no private-CA support yet.
 
 One `Error` enum. A 401 anywhere is `Error::Unauthenticated` (`is_unauthenticated()`),
 so a UI can drop to the lock screen. 403 is `Forbidden { csrf }`, then
-`NotFound`, `Conflict`, `RateLimited { retry_after }`, `Validation { fields }`
+`NotFound`, `Conflict { details }` (the body's other keys, such as which field was taken and free values for it;
+Qt reads them with `Error::fields()`), `RateLimited { retry_after }`, `Validation { fields }`
 (422), `BadRequest`, `Http { status }` (other 4xx, for example 410), `Server`
 (5xx), `Transport`, and `Decode { path, body }` with a truncated body. The
 controller mixes `{"detail": ...}` and `{"error": ...}` (and OpenAI-shaped
@@ -331,7 +332,9 @@ once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
 - The board engine counts every change to a card (`m_cardRev`). A read, of one card or of the whole board, that was
   asked before the latest change does not replace the card: it keeps what is on screen and is read again. Anything new
   that writes to the engine's cards bumps the count.
-- `create/tab.cmake` is included like a tab folder's, for the new project form. `create` is not a tab.
+- `create/` holds the new project form (`create/README.md`). It is included like a tab folder but is not a tab. "New
+  project" (sidebar, a phone's project list, the screen with no project), `Ctrl+Shift+N` and `--new-project` open
+  it; `POST /api/projects` (a person's session only) creates, and the new project opens on its board.
 - The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
   `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots
   (desktop, 3840x1200, mid and phone, dark and light; `THEMES="parallax workbench"` repeats them per theme).
@@ -358,13 +361,14 @@ cards chosen) and a memory limit under Advanced. Cards, names and live memory us
 the `/api/gpu/stream` `devices` frames while the page shows); stored choices from `/api/gpu/placement`. A change is
 applied with `PUT`/`DELETE /api/gpu/placement/{kind}/{id}`. Apps in this computer's app groups are listed from
 `taos-appgroups groups|list|placement get --json` and set per app with `taos-appgroups placement set <app-id>
-[--gpu auto | --gpu <pci> ...] --memory none|<n>MiB --json` (reset: `placement clear <app-id> --json`); see
+[--gpu auto | --gpu <pci> ...] --memory default|none|<n>MiB --json` (reset: `placement clear <app-id> --json`); see
 `native/shell/appgroups/README.md`. The controller names a card by uuid and the CLI takes a PCI address: they are
 matched through the `cards` list `placement get --json` returns (uuid from this computer's NVIDIA driver). The
 card list itself is the controller's, which is right only when the controller is this computer; a card this
 computer cannot hand to an app shows "Not available to apps on this computer" and is never guessed. "Any card" for
 such an app is the CLI's automatic card (the one with the most graphics memory), and its memory limit is its app
-group's (a group holds the largest limit of its apps). An app without the `gpu-compute` grant gets the memory limit
+group's (a group holds the largest limit of its apps; with no setting the page shows the app's or the group's default,
+8 GB in a new group, and only switching the limit off sends `none`). An app without the `gpu-compute` grant gets the memory limit
 only. The page asks first, says what the change does, and never restarts anything (it passes on the CLI's
 `restart_needed`). A memory limit is offered for models and apps in app groups only (the controller applies a
 model's cap; an engine's or app's is not applied yet). Graphics memory budget and Combine memory are shown but not
@@ -420,6 +424,16 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   (`tst_touch_kit` holds that with a real touch).
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
+
+### Settings > Notifications (`native/apps/settings`, section `notifications`)
+
+The pop-ups of `taos-toasts` (see `native/shell/README.md`, "Toasts"): Do Not Disturb, the corner they appear in,
+how long they stay, how many show at once, which screens, and a pop-up switch per app for every app that has
+notified (mute keeps the notification in the Notifications history; it only never pops up). It reads and writes
+`~/.config/taos/notifications.json` through the shell's own `ToastSettings` (compiled in from
+`native/shell/toasts/src`), so Settings and `taos-toasts set|mute|dnd` share one set of rules, and a running
+`taos-toasts` follows every change at once. When `taos-toasts` is not installed the page says so and still saves.
+Tests: `tst_settings` (`notifications*`); screenshots: `settings-shots <outdir>`.
 
 ## Sign-in on a paired worker node (pair once, signed in everywhere)
 

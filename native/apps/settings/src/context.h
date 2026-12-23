@@ -19,6 +19,7 @@
 #include "pulsebackend.h"
 #include "theme.h"
 #include "thememanager.h"
+#include "toastsettings.h"
 
 namespace TaosSettings {
 
@@ -28,6 +29,7 @@ namespace TaosSettings {
 struct Options {
     ThemeManager::Options theme;
     QString dockPath, desktopPath, powerPath;
+    QString notificationsPath;             // empty: ToastSettings::defaultPath() (taos-toasts' notifications.json)
     QString supplyRoot = QStringLiteral("/sys/class/power_supply");   // where a battery shows (Lock and screen)
     QStringList lockCommand = {QStringLiteral("loginctl"), QStringLiteral("lock-session")};   // run by Lock now; tests never lock
     SwayRunner *sway = nullptr;            // borrowed; null: a real SwayMsg is created
@@ -51,6 +53,8 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *nav READ navObject CONSTANT)
     Q_PROPERTY(QObject *themes READ themesObject CONSTANT)
     Q_PROPERTY(QObject *dock READ dockObject CONSTANT)
+    Q_PROPERTY(QObject *notifications READ notificationsObject CONSTANT)
+    Q_PROPERTY(bool toastsInstalled READ toastsInstalled CONSTANT)
     Q_PROPERTY(QObject *desktop READ desktopObject CONSTANT)
     Q_PROPERTY(QObject *power READ powerObject CONSTANT)
     Q_PROPERTY(QObject *display READ displayObject CONSTANT)
@@ -69,6 +73,8 @@ public:
     Navigator *nav() { return &m_nav; }
     ThemeManager *themes() { return m_themes.get(); }
     DockSettings *dock() { return &m_dock; }
+    ToastSettings *notifications() { return &m_notifications; }
+    bool toastsInstalled() const;
     DesktopSettings *desktop() { return &m_desktop; }
     PowerSettings *power() { return &m_power; }
     DisplayPage *display() { return m_display.get(); }
@@ -86,6 +92,7 @@ public:
     QObject *navObject() { return &m_nav; }
     QObject *themesObject() { return m_themes.get(); }
     QObject *dockObject() { return &m_dock; }
+    QObject *notificationsObject() { return &m_notifications; }
     QObject *desktopObject() { return &m_desktop; }
     QObject *powerObject() { return &m_power; }
     QObject *displayObject() { return m_display.get(); }
@@ -110,6 +117,7 @@ private:
     Style m_style;
     std::unique_ptr<ThemeManager> m_themes;
     DockSettings m_dock;
+    ToastSettings m_notifications;
     DesktopSettings m_desktop;
     PowerSettings m_power;
     std::unique_ptr<SwayRunner> m_ownSway;

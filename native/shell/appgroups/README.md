@@ -6,7 +6,7 @@ launcher entry on the host and runs the app's window in the person's own desktop
 
     taos-appgroups ensure-default | groups | group create <name> [--display-name TEXT] | catalog | list [--available]
     taos-appgroups install <app-id> [--target group:<name>|host|worker:<name>] [--accept-host-warning]
-    taos-appgroups placement set <app-id> [--gpu <pci> ...|auto] [--memory <12GiB>|none] | get [<app-id>] | clear <app-id>
+    taos-appgroups placement set <app-id> [--gpu <pci> ...|auto] [--memory <12GiB>|none|default] | get [<app-id>] | clear <app-id>
     taos-appgroups move <app-id> --to group:<name>
     taos-appgroups update <app-id> [--check] | backups | backups delete <app-id> <stamp>
     taos-appgroups remove <app-id> [--purge-data] | run <app-id> [args] | status | launchers sync
@@ -24,7 +24,7 @@ fingerprint), `apt-install`, `download-tar` and `download-deb` (https, allowlist
 `etc-default` (writes `/etc/default/<name>`, plain tokens only: how a vendor package is told not to register its own
 source), `remove-apt-source` (deletes `/etc/apt/sources.list.d/<name>.sources` and `/etc/apt/apt.conf.d/52<name>-unattended-upgrades`, the two files a vendor deb writes in its postinst when `etc-default` cannot stop it), `suid-helper`. No shell. `grants` may name `network gpu gpu-compute audio documents downloads nesting camera microphone`; camera and
 microphone are refused today. `launch.argv` starts with an absolute path; `window.app_id` is what the dock and window
-buttons match. Optional: `limits.memory` (a cap for the group, `12GiB`; absent means none) and `default_group` (`{name, display_name}`: the group the Store preselects, made on first use). Unknown fields, ops or grants make the manifest invalid.
+buttons match. Optional: `limits.memory` (a cap for the group, `12GiB`, or `none` for no cap; absent means the group's default, 8GiB) and `default_group` (`{name, display_name}`: the group the Store preselects, made on first use). Unknown fields, ops or grants make the manifest invalid.
 
 ## Grants
 
@@ -59,9 +59,19 @@ the placement can only limit which cards the group can see, not separate two app
 for that). Settings live in `<data>/placement.json`; changing one re-applies the group at once (the device is hot-plugged,
 a stale device for a card nobody chose any more is removed).
 
-`--memory 12GiB` (or `limits.memory` in a manifest) sets Incus `limits.memory` on the group. There is no cap unless
-someone sets one; a group holds the largest cap of its apps, `--memory none` lifts the manifest's cap for one app, and a
-cap this program set is removed again when no app asks for it.
+A new group is made with a memory cap of 8GiB (Incus `limits.memory`). The cap a group has when no app asks for one is its
+default: those 8GiB, what was set by hand with `incus config set`, or none for a group made before there was a default.
+`--memory 12GiB` (or `limits.memory` in a manifest) asks for another cap, `none` asks for no cap (ComfyUI does, in its
+manifest), and `--memory default` withdraws the setting but keeps the cards. A setting wins over the manifest. The group gets the largest
+of what its apps ask for: an app that says nothing counts as the default, and no cap is the largest of all. In a group with no
+default an app that says nothing asks for nothing, so `4GiB` beside it gives the group 4GiB. Caps set by hand are compared in
+every form Incus takes (`16GB`, bytes, `50%`). While an ask replaces the default, the default is kept in
+`user.taos.default_memory` and comes back when nobody asks any more; `user.taos.limits_memory` holds the cap that replaced it.
+A cap set by hand during that time is the default from then on: the ask still wins while it lasts.
+`groups --json` gives each group's `default_memory` (empty: none), the same as `default_memory_mib`, and the cap in force as
+`memory_mib` (null: none, -1: it cannot be read). `placement set|clear --json` answers with the new `group_memory_mib`.
+An app that moves takes its ask along; a failed install or move takes it back. In `placement.json` files from before version
+2 a stored `none` is read as "nothing set": the Settings page of that time wrote it on every apply.
 
 ## Suggested group
 
@@ -81,6 +91,11 @@ recipe removes both, so updates arrive only through the catalogue. The app manag
 server at first run and needs the network. Its models stay inside the container (in the app's home); a grant for a
 models folder on a storage area the person chooses is not built yet.
 
+ComfyUI only ever has one window: a second start raises the first. Its manifest says so with `window.single: true`
+(optional, default false, for any app like that), so its launcher entry carries `SingleMainWindow=true` and the dock
+offers no New window. An app installed before the flag existed gets the line at its next start, or with
+`taos-appgroups launchers sync`; the bundled catalogue decides, since the saved manifest predates the flag.
+
 ## Incus path
 
 If `/var/lib/incus/unix.socket.user` is usable the engine uses it (the person's own restricted project, set up by
@@ -94,7 +109,7 @@ entries of kind `containerapp`. The Store UI calls `StoreEngine::install/remove/
 
 ## Tests
 
-`tst_gpucompute` covers the gpu-compute device, placement, the memory cap, the suggested group and the ComfyUI manifest.
+`tst_gpucompute` covers the gpu-compute device, placement, the memory cap and its default, the suggested group and the ComfyUI manifest.
 `tst_appgroups` drives the real CLI against a fake `incus` (tests/fakeincus.sh): manifest rules, install, refusals
 (checksum, key fingerprint, bad manifest), remove keeps data, listings, targets, exit codes. No container is touched.
 

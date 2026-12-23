@@ -2,6 +2,7 @@
 #include "appgroups.h"
 #include "placement.h"
 #include "callbackbroker.h"
+#include "singlewindow.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -17,6 +18,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
@@ -399,6 +401,7 @@ QString displayNameOf(const QJsonObject &c, const QString &g)
 }
 
 // The person's own groups only: containers this person created (owner uid) and tagged as app groups.
+QString defaultMemoryOf(const QJsonObject &cfg);
 bool ownedGroup(const QJsonObject &c)
 {
     const QJsonObject cfg = c.value(u"config"_s).toObject();
@@ -429,6 +432,9 @@ Result Engine::groups()
                                {u"display_name"_s, displayNameOf(c, g)},
                                {u"container"_s, c.value(u"name"_s)},
                                {u"state"_s, c.value(u"status"_s).toString().toLower()},
+                               {u"default_memory"_s, defaultMemoryOf(c.value(u"config"_s).toObject())},
+                               {u"default_memory_mib"_s, memoryMibJson(defaultMemoryOf(c.value(u"config"_s).toObject()))},
+                               {u"memory_mib"_s, memoryMibJson(c.value(u"config"_s).toObject().value(u"limits.memory"_s).toString())},
                                {u"apps"_s, apps}});
     }
     Result r;
@@ -564,13 +570,15 @@ struct AppLock {
 // default card": the probe for that only runs when the devices are applied.
 struct GroupGrants : Grants {
     QStringList computeRequests;
-    QString memory;
+    QString memory;           // the largest cap an app asks for; "none" (the largest of all) when one asks for no cap
+    bool memoryUnsaid = true; // an app says nothing about memory, or there is no app: the group's default counts too
 };
 
 GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const Manifest *extra = nullptr)
 {
     GroupGrants g;
     const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
+    bool any = false, unsaid = false;
     auto merge = [&](const Manifest &m) {
         const Grants &x = m.grants;
         g.network |= x.network; g.gpu |= x.gpu; g.audio |= x.audio; g.documents |= x.documents;
@@ -580,8 +588,11 @@ GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const
         for (const QString &req : pl.gpus.isEmpty() ? QStringList{QString()} : pl.gpus)
             if (x.gpuCompute && !g.computeRequests.contains(req))
                 g.computeRequests << req;
-        // a placement of "none" lifts the manifest's cap for this app; a group holds the largest cap of its apps
-        g.memory = largerMemory(g.memory, pl.memory == u"none"_s ? QString() : (pl.memory.isEmpty() ? m.limitsMemory : pl.memory));
+        // the placement wins over the manifest; a group holds the largest cap of its apps
+        const QString asks = pl.memory.isEmpty() ? m.limitsMemory : pl.memory;
+        any = true;
+        unsaid |= asks.isEmpty();
+        g.memory = largerMemory(g.memory, asks);
     };
     for (auto it = apps.begin(); it != apps.end(); ++it) {
         const QJsonObject rec = it.value().toObject();
@@ -594,11 +605,42 @@ GroupGrants unionGrants(const QString &group, const QString &withApp = {}, const
     }
     if (extra)
         merge(*extra);
+    g.memoryUnsaid = unsaid || !any;
     return g;
 }
 
 QString docsHost() { return hostHome() + u"/Documents for apps"_s; }
 QString downloadsHost() { return hostHome() + u"/Downloads for apps"_s; }
+
+// The cap a group has when no app asks for one ("" = none): what it has now, or what it had before an app's ask
+// replaced it. user.taos.limits_memory then holds the cap the ask put there ("none": no cap; "1" in groups of earlier
+// versions) and kDefaultMemoryKey the earlier one. A cap that is not the one put there was set by hand since: it is
+// the default from now on.
+QString defaultMemoryOf(const QJsonObject &cfg)
+{
+    const QString now = cfg.value(u"limits.memory"_s).toString(), put = cfg.value(u"user.taos.limits_memory"_s).toString();
+    const bool replaced = put == u"1"_s || (!put.isEmpty() && put == (now.isEmpty() ? u"none"_s : now));
+    return replaced ? cfg.value(QLatin1String(kDefaultMemoryKey)).toString() : now;
+}
+
+// The group's cap: the largest its apps ask for, where an app that says nothing counts as the group's default. A cap
+// that replaces the default remembers it, so it comes back when nobody asks any more. One `config set` for all of it
+// (Incus changes every key or none; an empty value removes the key).
+bool applyMemory(const Engine::Impl *d, const QString &ct, const QJsonObject &cfg, const GroupGrants &g, QString *inForce)
+{
+    const QString normal = defaultMemoryOf(cfg);
+    const QString want = g.memory == u"none"_s ? QString() : (g.memoryUnsaid ? largerMemory(normal, g.memory) : g.memory);
+    const bool replaces = want != normal;
+    const std::pair<QString, QString> keys[] = {{u"limits.memory"_s, want},
+                                                {u"user.taos.limits_memory"_s, !replaces ? QString() : want.isEmpty() ? u"none"_s : want},
+                                                {QLatin1String(kDefaultMemoryKey), replaces ? normal : QString()}};
+    QStringList changes;
+    for (const auto &[key, value] : keys)
+        if (cfg.value(key).toString() != value)
+            changes << key + u"="_s + value;
+    *inForce = want;
+    return changes.isEmpty() || d->incusRun(QStringList{u"config"_s, u"set"_s, ct} + changes).ok();
+}
 
 // Make the container's devices match the grants. forceNetwork keeps the NIC while an install needs to download.
 Result applyGrants(const Engine::Impl *d, const QString &ct, const GroupGrants &g, bool forceNetwork)
@@ -671,21 +713,16 @@ Result applyGrants(const Engine::Impl *d, const QString &ct, const GroupGrants &
             d->incusRun({u"config"_s, u"unset"_s, ct, QString::fromLatin1(k)});
         restartNeeded = running;
     }
-    // The memory cap exists only when someone asked for one; a cap this program set is taken off when nobody asks.
-    if (!g.memory.isEmpty() && cfg.value(u"limits.memory"_s).toString() != g.memory) {
-        if (!d->incusRun({u"config"_s, u"set"_s, ct, u"limits.memory="_s + g.memory}).ok()
-            || !d->incusRun({u"config"_s, u"set"_s, ct, u"user.taos.limits_memory=1"_s}).ok())
-            return Result::fail(ExitIncus, u"cannot set the memory limit on %1"_s.arg(ct));
-    } else if (g.memory.isEmpty() && cfg.value(u"user.taos.limits_memory"_s).toString() == u"1"_s) {
-        d->incusRun({u"config"_s, u"unset"_s, ct, u"limits.memory"_s});
-        d->incusRun({u"config"_s, u"unset"_s, ct, u"user.taos.limits_memory"_s});
-    }
+    QString memory;
+    if (!applyMemory(d, ct, cfg, g, &memory))
+        return Result::fail(ExitIncus, u"cannot set the memory limit on %1"_s.arg(ct));
     const QString nest = c.value(u"config"_s).toObject().value(u"security.nesting"_s).toString();
     if ((nest == u"true"_s) != g.nesting) {
         if (!d->incusRun({u"config"_s, u"set"_s, ct, u"security.nesting="_s + (g.nesting ? u"true"_s : u"false"_s)}).ok())
             return Result::fail(ExitIncus, u"cannot set nesting on %1"_s.arg(ct));
     }
     Result done;
+    done.data[u"memory_mib"_s] = memoryMibJson(memory);
     if (restartNeeded)
         done.data[u"restart_needed"_s] = true;
     return done;
@@ -770,7 +807,8 @@ Result ensureGroupImpl(Engine::Impl *d, const QString &group, bool *created)
         if (Result r = ensureProfile(d); !r.ok)
             return r;
         d->step(u"Creating the %1 container"_s.arg(ct));
-        const Proc r = d->incusRun({u"init"_s, d->image, ct, u"-p"_s, QString::fromLatin1(kProfile)}, {}, 900000);
+        const Proc r = d->incusRun({u"init"_s, d->image, ct, u"-p"_s, QString::fromLatin1(kProfile),
+                                       u"-c"_s, u"limits.memory="_s + QLatin1String(kDefaultMemory)}, {}, 900000);
         if (!r.ok())
             return Result::fail(ExitIncus, u"cannot create container %1: %2"_s.arg(ct, r.err.trimmed()));
         *created = true;
@@ -1083,6 +1121,8 @@ bool writeLauncher(const Manifest &m, const QString &group, QString *err)
     if (!mimes.isEmpty())
         t += u"MimeType=%1;\n"_s.arg(mimes.join(u';'));
     t += u"X-taOS-AppId=%1\nX-taOS-ContainerApp=%2\nX-taOS-AppGroup=%3\n"_s.arg(m.windowAppId, m.id, group);
+    if (isSingleWindow(m))
+        t += u"SingleMainWindow=true\n"_s;
     QSaveFile f(desktopPath(m.id));
     if (!f.open(QIODevice::WriteOnly) || f.write(t.toUtf8()) < 0 || !f.commit()) {
         *err = u"cannot write the launcher entry"_s;
@@ -1204,6 +1244,8 @@ Result Engine::runRecipe(const Manifest &m, const QString &group, bool *created)
     if (Result r = ensureGroupImpl(d, group, created); !r.ok)
         return r;
     const QString ct = containerFor(group);
+    // a step that fails takes the app's access and limit back: the group gets what its installed apps ask for
+    auto takeBack = qScopeGuard([&] { applyGrants(d, ct, unionGrants(group), false); });
     d->step(u"Setting up access for %1"_s.arg(m.name));
     // Downloads need the network whether or not the finished app does.
     {
@@ -1223,17 +1265,14 @@ Result Engine::runRecipe(const Manifest &m, const QString &group, bool *created)
         else if (s.op == u"download-tar"_s || s.op == u"download-deb"_s) text = u"Downloading %1 from the publisher"_s.arg(m.name);
         else text = u"Finishing set-up"_s;
         d->step(text);
-        if (Result r = runStep(d, ct, m, s, log); !r.ok) {
-            applyGrants(d, ct, unionGrants(group), false);
+        if (Result r = runStep(d, ct, m, s, log); !r.ok)
             return r;
-        }
     }
     d->step(u"Checking the install"_s);
-    if (!d->exec(ct, {u"test"_s, u"-x"_s, m.binary}).ok()) {
-        applyGrants(d, ct, unionGrants(group), false);
+    if (!d->exec(ct, {u"test"_s, u"-x"_s, m.binary}).ok())
         return Result::fail(ExitStep, u"the install finished but %1 is not there (log: %2)"_s.arg(m.binary, log));
-    }
     d->exec(ct, {u"install"_s, u"-d"_s, u"-o"_s, u"1000"_s, u"-g"_s, u"1000"_s, kHomeBase + u"/"_s + m.id});
+    takeBack.dismiss();
     return {};
 }
 
@@ -1297,6 +1336,7 @@ Result Engine::install(const QString &appId, const QString &groupIn, const Progr
     if (Result r = runRecipe(m, group, &created); !r.ok)
         return r;
     const QString ct = containerFor(group);
+    auto takeBack = qScopeGuard([&] { applyGrants(d, ct, unionGrants(group), false); });
     d->step(u"Adding %1 to the launcher"_s.arg(m.name));
     extractIcon(d, ct, m);
     if (!writeLauncher(m, group, &err))
@@ -1316,6 +1356,7 @@ Result Engine::install(const QString &appId, const QString &groupIn, const Progr
     idx[u"apps"_s] = apps;
     if (!writeIndex(idx, &err))
         return Result::fail(ExitFailed, err);
+    takeBack.dismiss();
     if (Result r = applyGrants(d, ct, unionGrants(group), false); !r.ok)
         return r;
     Result r;
@@ -1369,9 +1410,10 @@ Result Engine::remove(const QString &appId, bool purgeData, const Progress &p)
     idx[u"apps"_s] = apps;
     if (!writeIndex(idx, &err))
         return Result::fail(ExitFailed, err);
-    if (exists)
-        applyGrants(d, ct, unionGrants(group), false);
     Result r;
+    if (exists)
+        if (const Result a = applyGrants(d, ct, unionGrants(group), false); !a.ok)
+            r = Result::fail(a.exit, u"%1 was removed, but what its app group may use could not be updated: %2"_s.arg(m.name, a.error));
     r.data[u"id"_s] = appId;
     r.data[u"data_kept"_s] = !purgeData;
     return r;
@@ -1386,6 +1428,31 @@ QJsonObject placementJson(const QString &id, const AppPlacement &p)
     return QJsonObject{{u"id"_s, id}, {u"gpus"_s, QJsonArray::fromStringList(p.gpus)}, {u"memory"_s, p.memory}};
 }
 
+// A saved setting of an installed app: its group's devices and limit follow at once. Returns `r` with what the group has
+// now, or the reason why the setting is saved but not in force.
+Result applyPlacement(Engine::Impl *d, const QString &appId, Result r)
+{
+    const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appId).toObject();
+    if (rec.isEmpty())
+        return r;
+    const QString group = rec.value(u"group"_s).toString(), ct = Engine::containerFor(group);
+    bool ok = false, exists = false;
+    d->containerInfo(ct, &exists, &ok);
+    if (!ok)
+        return Result::fail(ExitIncus, u"the setting is saved, but incus cannot be reached to apply it"_s);
+    if (!exists)
+        return r;
+    const Result a = applyGrants(d, ct, unionGrants(group), false);
+    if (!a.ok)
+        return a;
+    r.data[u"group_memory_mib"_s] = a.data.value(u"memory_mib"_s);
+    if (a.data.value(u"restart_needed"_s).toBool()) {
+        r.data[u"restart_needed"_s] = true;
+        QTextStream(stderr) << "taos-appgroups: restart the group " << group << " (close its apps first) for the GPU driver to be available\n";
+    }
+    return r;
+}
+
 } // namespace
 
 Result Engine::placementSet(const QString &appId, const QStringList &gpus, const QString &memory)
@@ -1398,34 +1465,15 @@ Result Engine::placementSet(const QString &appId, const QStringList &gpus, const
     if (Result c = chooseCards(m, gpus, &pl.gpus); !c.ok)
         return c;
     if (!memory.isEmpty()) {
-        if (memory != u"none"_s && !validMemoryLimit(memory))
-            return Result::fail(ExitUsage, u"--memory takes a whole number of MiB or GiB such as 12GiB, or none"_s);
-        pl.memory = memory;
+        if (memory != u"none"_s && memory != u"default"_s && !validMemoryLimit(memory))
+            return Result::fail(ExitUsage, u"--memory takes a whole number of MiB or GiB such as 12GiB, none or default"_s);
+        pl.memory = memory == u"default"_s ? QString() : memory;
     }
     if (!setPlacement(appId, pl, &err))
         return Result::fail(ExitFailed, err);
     Result r;
     r.data = placementJson(appId, pl);
-    // an installed app: its group's devices and limit follow at once
-    const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appId).toObject();
-    if (!rec.isEmpty()) {
-        const QString group = rec.value(u"group"_s).toString();
-        const QString ct = containerFor(group);
-        bool ok = false, exists = false;
-        d->containerInfo(ct, &exists, &ok);
-        if (!ok)
-            return Result::fail(ExitIncus, u"the setting is saved, but incus cannot be reached to apply it"_s);
-        if (exists) {
-            const Result a = applyGrants(d, ct, unionGrants(group), false);
-            if (!a.ok)
-                return a;
-            if (a.data.value(u"restart_needed"_s).toBool()) {
-                r.data[u"restart_needed"_s] = true;
-                QTextStream(stderr) << "taos-appgroups: restart the group " << group << " (close its apps first) for the GPU driver to be available\n";
-            }
-        }
-    }
-    return r;
+    return applyPlacement(d, appId, r);
 }
 
 Result Engine::placementClear(const QString &appId)
@@ -1433,17 +1481,9 @@ Result Engine::placementClear(const QString &appId)
     QString err;
     if (!clearPlacement(appId, &err))
         return Result::fail(ExitFailed, err);
-    const QJsonObject rec = readIndex().value(u"apps"_s).toObject().value(appId).toObject();
-    if (!rec.isEmpty()) {
-        const QString group = rec.value(u"group"_s).toString();
-        bool ok = false, exists = false;
-        d->containerInfo(containerFor(group), &exists, &ok);
-        if (ok && exists)
-            applyGrants(d, containerFor(group), unionGrants(group), false);
-    }
     Result r;
     r.data = placementJson(appId, {});
-    return r;
+    return applyPlacement(d, appId, r);
 }
 
 Result Engine::placementGet(const QString &appId)
@@ -1543,6 +1583,11 @@ Result Engine::move(const QString &appId, const QString &toGroup, const Progress
     QString err;
     if (!parseManifest(QJsonDocument(rec.value(u"manifest"_s).toObject()).toJson(), &m, &err))
         return Result::fail(ExitRefused, err);
+    // Installed before its manifest said anything about memory: the catalogue's word moves with it.
+    if (Manifest now; m.limitsMemory.isEmpty() && findManifest(*this, appId, &now, &err) && !now.limitsMemory.isEmpty()) {
+        m.limitsMemory = now.limitsMemory;
+        m.raw[u"limits"_s] = now.raw.value(u"limits"_s);
+    }
     d->stepOf = 8;
     if (!validGroupName(toGroup))
         return Result::fail(ExitUsage, u"bad group name"_s);
@@ -1596,6 +1641,7 @@ Result Engine::move(const QString &appId, const QString &toGroup, const Progress
     d->step(u"Installing %1 in %2"_s.arg(m.name, toGroup));
     if (Result r = runRecipe(m, toGroup, &created); !r.ok)
         return r;
+    auto targetBack = qScopeGuard([&] { applyGrants(d, dstCt, unionGrants(toGroup), false); });
     // 2. its data
     d->step(u"Copying %1's data"_s.arg(m.name));
     if (!rels.isEmpty()) {
@@ -1627,6 +1673,7 @@ Result Engine::move(const QString &appId, const QString &toGroup, const Progress
     newRec[u"group"_s] = toGroup;
     newRec[u"target"_s] = QJsonObject{{u"kind"_s, u"group"_s}, {u"id"_s, toGroup}};
     newRec[u"previous_group"_s] = from;
+    newRec[u"manifest"_s] = m.raw;
     newRec[u"moved_at"_s] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     apps[appId] = newRec;
     idx[u"apps"_s] = apps;
@@ -1643,7 +1690,10 @@ Result Engine::move(const QString &appId, const QString &toGroup, const Progress
         writeIndex(back, &e2);
         return Result::fail(ExitFailed, err);
     }
-    applyGrants(d, dstCt, unionGrants(toGroup), false);
+    targetBack.dismiss();
+    Result access = applyGrants(d, dstCt, unionGrants(toGroup), false);
+    // whatever happens below, nobody asks for this app in its old group any more
+    auto sourceBack = qScopeGuard([&] { applyGrants(d, srcCt, unionGrants(from), false); });
     // 5. the old data is renamed, never deleted
     d->step(u"Keeping a backup of the old data"_s);
     const QString stamp = QDateTime::currentDateTime().toString(u"yyyyMMdd-HHmmss"_s);
@@ -1684,7 +1734,15 @@ Result Engine::move(const QString &appId, const QString &toGroup, const Progress
         r.error = u"%1 now lives in %2, but removing the old copy from %3 failed: %4"_s.arg(m.name, toGroup, from, u.error);
         return r;
     }
-    applyGrants(d, srcCt, unionGrants(from), false);
+    sourceBack.dismiss();
+    const Result left = applyGrants(d, srcCt, unionGrants(from), false);
+    if (access.ok)
+        access = left;
+    if (!access.ok) {
+        r.ok = false;
+        r.exit = access.exit;
+        r.error = u"%1 now lives in %2, but what the app groups may use could not be updated: %3"_s.arg(m.name, toGroup, access.error);
+    }
     return r;
 }
 
@@ -2085,6 +2143,8 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     QString err;
     if (!parseManifest(QJsonDocument(rec.value(u"manifest"_s).toObject()).toJson(), &m, &err))
         return Result::fail(ExitRefused, err);
+    if (isSingleWindow(m))   // before anything can fail: this is what brings an older install's launcher up to date
+        markSingleWindowLauncher(desktopPath(m.id));
     Session s;
     if (!findSession(&s))
         return Result::fail(ExitNoSession, u"there is no desktop session to show %1 in (XDG_RUNTIME_DIR and WAYLAND_DISPLAY must name a Wayland socket)"_s.arg(m.name));

@@ -9,6 +9,7 @@ C.TextField {
     id: root
     TouchTarget {}
     property string accessibleName: placeholderText
+    property bool invalid: false   // what is in it was refused: the edge says so, beside the words the form gives
     implicitHeight: 32
     font.family: Look.family
     font.pixelSize: Look.body
@@ -23,8 +24,8 @@ C.TextField {
     background: Rectangle {
         radius: Look.radiusControl
         color: Look.field
-        border.width: root.activeFocus ? 2 : 1
-        border.color: root.activeFocus ? Look.focusRing : Look.hairline
+        border.width: root.activeFocus || root.invalid ? 2 : 1
+        border.color: root.invalid ? Look.danger : root.activeFocus ? Look.focusRing : Look.hairline
         Behavior on border.color { ColorAnimation { duration: Look.fast } }
     }
 }

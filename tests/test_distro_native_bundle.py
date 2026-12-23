@@ -167,3 +167,74 @@ def _is_elf(path: Path) -> bool:
             return f.read(4) == b"\x7fELF"
     except OSError:
         return False
+
+def test_bundle_entries_owned_by_root():
+    "Bundle entries must be stored as root:root so unpacking into / keeps system ownership."
+    if not BUNDLE_SCRIPT.is_file():
+        pytest.fail("native/ci/build-native-bundle.sh is missing")
+    with tempfile.TemporaryDirectory(prefix="taos-bundle-owner-") as tmp:
+        tmp_path = Path(tmp)
+        src = tmp_path / "src"
+        (src / "opt" / "taos" / "bin").mkdir(parents=True)
+        f = src / "opt" / "taos" / "bin" / "hello"
+        f.write_text("#!/bin/sh\necho hi\n")
+        f.chmod(0o755)
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        subprocess.run(
+            ["sh", str(BUNDLE_SCRIPT), "--root", str(src), "--out", str(out_dir)],
+            check=True,
+            env=dict(os.environ),
+            cwd=REPO,
+        )
+        archives = list(out_dir.glob("taos-native-*-amd64.tar.zst"))
+        assert archives, f"no archive in {out_dir}"
+        listing = subprocess.run(
+            ["tar", "--numeric-owner", "-tvf", str(archives[0])],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        lines = [ln for ln in listing.splitlines() if ln.strip()]
+        assert lines, "empty archive listing"
+        bad = []
+        for ln in lines:
+            parts = ln.split()
+            if len(parts) < 4:
+                bad.append(ln)
+                continue
+            owner_group = parts[1]
+            if owner_group != "0/0":
+                bad.append(ln)
+        assert not bad, "bundle entries not owned by 0/0:\n" + "\n".join(bad)
+
+
+def test_bundle_rejects_group_or_world_writable_file():
+    "A group/world-writable packed file must fail the build and be named."
+    if not BUNDLE_SCRIPT.is_file():
+        pytest.fail("native/ci/build-native-bundle.sh is missing")
+    with tempfile.TemporaryDirectory(prefix="taos-bundle-perm-") as tmp:
+        tmp_path = Path(tmp)
+        src = tmp_path / "src"
+        (src / "opt" / "taos" / "bin").mkdir(parents=True)
+        ok = src / "opt" / "taos" / "bin" / "ok"
+        ok.write_text("ok\n")
+        ok.chmod(0o755)
+        bad = src / "opt" / "taos" / "bin" / "bad"
+        bad.write_text("bad\n")
+        bad.chmod(0o777)
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        r = subprocess.run(
+            ["sh", str(BUNDLE_SCRIPT), "--root", str(src), "--out", str(out_dir)],
+            capture_output=True,
+            text=True,
+            env=dict(os.environ),
+            cwd=REPO,
+        )
+        assert r.returncode != 0, (
+            "bundle script should fail on group/world-writable entry, got exit 0\n"
+            f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
+        )
+        combined = r.stdout + r.stderr
+        assert "bad" in combined, f"failure should name the offending entry, got:\n{combined}"

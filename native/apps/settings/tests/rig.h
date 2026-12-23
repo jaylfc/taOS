@@ -56,6 +56,7 @@ struct Rig {
         o.theme.mirrorDir = path("mirror");
         o.theme.themeDirs = {path("themes")};
         o.dockPath = path("config/taos/dock.json");
+        o.notificationsPath = path("config/taos/notifications.json");
         o.desktopPath = path("config/taos/desktop.json");
         o.powerPath = path("config/taos/power.json");
         o.supplyRoot = path("power_supply");     // a laptop: the Sleep group shows battery and adapter rows
