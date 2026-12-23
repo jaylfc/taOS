@@ -388,17 +388,6 @@ struct Walker {
         return d;
     }
 
-    /// The clip:true ancestor, or the window edge, that keeps a finger from this point.
-    QString cutBy(const QQuickItem *t, const QPointF &p) const
-    {
-        if (!windowRect().contains(p))
-            return QStringLiteral("window edge");
-        for (const QQuickItem *a = t->parentItem(); a; a = a->parentItem())
-            if (a->clip() && !a->contains(a->mapFromScene(p)))
-                return QStringLiteral("clip of ") + typeName(a) + u' ' + whereDeclared(a);
-        return {};
-    }
-
     /// True when what took the middle of the item belongs to a sheet or scrim: the outermost part of the taker's
     /// branch holds the whole item and fills half the window or more.
     bool isUnderLayer(const QQuickItem *t, const QQuickItem *taker) const
