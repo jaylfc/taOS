@@ -21,10 +21,11 @@ def test_lmstudio_capability_entry_exists():
 
 
 def test_speech_capability_entries_exist():
-    """taOS #3231: whisper advertises asr; kokoro and moss advertise tts."""
-    assert BACKEND_CAPABILITIES["whisper"] == {"asr"}
-    assert BACKEND_CAPABILITIES["kokoro"] == {"tts"}
-    assert BACKEND_CAPABILITIES["moss"] == {"tts"}
+    """taOS #3231: whisper advertises speech-to-text; kokoro and moss
+    advertise text-to-speech."""
+    assert BACKEND_CAPABILITIES["whisper"] == {"speech-to-text"}
+    assert BACKEND_CAPABILITIES["kokoro"] == {"text-to-speech"}
+    assert BACKEND_CAPABILITIES["moss"] == {"text-to-speech"}
 
 
 @pytest.mark.asyncio

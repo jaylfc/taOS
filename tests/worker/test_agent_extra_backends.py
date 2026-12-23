@@ -158,8 +158,8 @@ def test_configured_moss_and_whisper_still_probeable():
     from tinyagentos.worker.worker_manifest import SOFTWARE_TO_BACKEND_TYPE
 
     assert {"moss", "whisper"} <= _PROBEABLE_TYPES
-    assert BACKEND_CAPABILITIES["moss"] == {"tts"}
-    assert BACKEND_CAPABILITIES["whisper"] == {"asr"}
+    assert BACKEND_CAPABILITIES["moss"] == {"text-to-speech"}
+    assert BACKEND_CAPABILITIES["whisper"] == {"speech-to-text"}
     assert SOFTWARE_TO_BACKEND_TYPE["moss"] == "moss"
     assert SOFTWARE_TO_BACKEND_TYPE["whisper"] == "whisper"
 

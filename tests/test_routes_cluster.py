@@ -339,7 +339,7 @@ async def test_capabilities_api(client, app):
     assert "chat" in caps
     assert sorted(caps["chat"]) == ["w1", "w2"]
     assert caps["embed"] == ["w1"]
-    assert caps["tts"] == ["w2"]
+    assert caps["text-to-speech"] == ["w2"] and "tts" not in caps  # w2 registered as legacy "tts"; canonicalised (#3231)
     await app.state.cluster_pairing.close()
 
 

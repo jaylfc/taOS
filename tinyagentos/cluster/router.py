@@ -6,6 +6,7 @@ import httpx
 from fastapi import HTTPException
 
 from tinyagentos.cluster.manager import ClusterManager
+from tinyagentos.cluster.worker_protocol import canonical_capability
 from tinyagentos.cluster.placement import rank as _placement_rank
 
 logger = logging.getLogger(__name__)
@@ -36,15 +37,16 @@ class TaskRouter:
         first, then overflowed workers (load >= OVERFLOW_LOAD) are moved to
         the end so a lightly loaded non-affinity worker is preferred.
 
-        A capability of 'tts' is refused up front: kokoro answers binary
-        audio, so resp.json() would raise and the worker would be counted as
-        failed against the circuit breaker for a perfectly working backend.
-        Callers must call a kokoro worker directly instead.
+        A capability of 'text-to-speech' (or its legacy alias 'tts') is
+        refused up front: kokoro answers binary audio, so resp.json() would
+        raise and the worker would be counted as failed against the circuit
+        breaker for a perfectly working backend. Callers must call a kokoro
+        worker directly instead.
         """
-        if capability == "tts":
+        if canonical_capability(capability) == "text-to-speech":
             raise HTTPException(
                 status_code=503,
-                detail="tts returns binary audio; call the worker directly",
+                detail=f"{capability} returns binary audio; call the worker directly",
             )
 
         workers = self.cluster.get_workers_for_capability(capability)

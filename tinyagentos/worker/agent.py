@@ -231,7 +231,7 @@ _DEFAULT_PROBE_CANDIDATES: tuple[tuple[str, str], ...] = (
 )
 # moss (:30000) and whisper (:9000) deliberately have no default candidate.
 # :30000 is SGLang's stock port, so any ordinary SGLang LLM there would be
-# advertised as a 'tts' backend, and :9000 is shared with MinIO and php-fpm.
+# advertised as a 'text-to-speech' backend, and :9000 is shared with MinIO and php-fpm.
 # Neither type has a server-specific health check either: both fall through to
 # the generic /v1/models probe, which cannot tell them apart from whatever else
 # answers on that port. A configured backend of either type is still probed --
