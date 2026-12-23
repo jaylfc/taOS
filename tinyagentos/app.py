@@ -63,6 +63,8 @@ from tinyagentos.agent_image import is_prefetch_enabled as _is_prefetch_enabled
 from tinyagentos.agent_image import register_prefetch_endpoint
 from tinyagentos.agent_messages import AgentMessageStore
 from tinyagentos.app_containers import AppContainersStore
+from tinyagentos.container_record import recorder
+from tinyagentos.containers import set_creation_recorder
 from tinyagentos.app_orchestrator import AppOrchestrator
 from tinyagentos.auth import AuthManager
 from tinyagentos.auth_context import current_user, require_owner_or_admin
@@ -905,6 +907,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             install_registry_store, app_containers_store, store_submissions,
             skills, themes, knowledge_store, mcp_store,
         ])
+        set_creation_recorder(recorder(app_containers_store, cluster_pairing_store))
         await guest_outbox.prune()
         await forget_removed_devices(device_stores.device, device_pair_requests_store)
         app.state.mail_store = mail_store
@@ -2027,6 +2030,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await contacts_store.close()
         await coding_workspaces_store.close()
         await install_registry_store.close()
+        set_creation_recorder(None)
         await app_containers_store.close()
         await user_memory.close()
         await desktop_settings.close()

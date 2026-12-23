@@ -24,7 +24,8 @@ describe("CollectorList", () => {
     let late: (v: unknown) => void = () => {};
     let gets = 0;
     let items = one;
-    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/cluster/workers") return Promise.resolve({ ok: true, json: async () => [] });
       if (init?.method === "DELETE") {
         items = [];
         return Promise.resolve({ ok: true, json: async () => ({}) });
@@ -54,6 +55,61 @@ describe("CollectorList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText("workbench");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("switches a container off and on again", async () => {
+    let items = [{ collector_id: "c1", container_id: "ac-1", machine: "leads on box", status: "online" }];
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") items = [{ ...items[0]!, collector_id: "ac-1", status: "off" }];
+      if (init?.method === "POST") items = [];
+      return { ok: true, json: async () => ({ collectors: items }) };
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<CollectorList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Switch off leads on box" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Switch on leads on box" }));
+    await waitFor(() => expect(screen.queryByText("leads on box")).toBeNull());
+    expect(fetch).toHaveBeenCalledWith("/api/coding-sessions/collector/containers/ac-1/on", { method: "POST" });
+  });
+
+  it("adds a container on a paired machine, with nothing paired yet", async () => {
+    let items: object[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      // The controller's own machine is in the worker list and is not a paired one.
+      if (url === "/api/cluster/workers") {
+        return { ok: true, json: async () => [{ name: "local" }, { name: "box" }] };
+      }
+      if (init?.method === "POST") {
+        items = [{ collector_id: "c9", container_id: "ac-9", machine: "leads on box", status: "online" }];
+        return { ok: true, json: async () => ({}) };
+      }
+      return { ok: true, json: async () => ({ collectors: items }) };
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<CollectorList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add a container" }));
+    fireEvent.change(screen.getByLabelText("Container name"), { target: { value: "leads" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByText("leads on box");
+    expect(fetch).toHaveBeenCalledWith("/api/cluster/workers/box/containers", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ name: "leads" }),
+    }));
+  });
+
+  it("continues with a container after its machine was paired again", async () => {
+    let items = [{ collector_id: "ac-1", container_id: "ac-1", worker: "box",
+      machine: "leads on box", status: "suspended" }];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/cluster/workers") return { ok: true, json: async () => [] };
+      if (init?.method === "POST") items = [];
+      return { ok: true, json: async () => ({ collectors: items }) };
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<CollectorList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with leads on box" }));
+    await waitFor(() => expect(screen.queryByText("leads on box")).toBeNull());
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/cluster/workers/box/containers/ac-1/resume", { method: "POST" });
   });
 
   it("reads the status again while it stays open", async () => {

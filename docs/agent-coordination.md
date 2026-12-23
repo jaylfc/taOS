@@ -4142,3 +4142,5 @@ A deployed agent reaches its assigned taOS skills as MCP tools: `POST /mcp/agent
 Bearer. The key's agent decides the tool list; calls run the same code as
 `POST /api/skill-exec/{skill}/call`. The controller fills `chat_ref` from the conversation the agent
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
+
+- **Coding sessions collectors on paired workers** (`routes/coding_collector_workers.py`): `POST /api/cluster/coding-collector/containers|credential` (worker-signed) and, for a signed-in admin, `GET|POST /api/cluster/workers/{name}/containers`, `DELETE .../{id}`, `POST .../{id}/resume`. Agent tokens reach none of them. See `docs/coding-sessions-live.md`.

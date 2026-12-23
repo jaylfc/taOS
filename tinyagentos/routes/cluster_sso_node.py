@@ -27,6 +27,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
+from tinyagentos.coding_live.containers import end_worker
 from tinyagentos.device_link_policy import require_owner_session
 
 logger = logging.getLogger(__name__)
@@ -250,6 +251,7 @@ def install_node_revoke_hook(app) -> None:
             if pairing is not None and getattr(pairing, "_db", None) is not None \
                     and await pairing.get_signing_key(m.group(1)) is None:
                 await revoke_worker_sessions(request.app, m.group(1))
+                await end_worker(request.app.state, m.group(1), forget=request.method == "DELETE")
         return response
 
 

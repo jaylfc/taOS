@@ -67,7 +67,7 @@ async def ask(body: AskIn, request: Request):
         return JSONResponse({"error": "too many open requests"}, status_code=429)
     question = f"Show coding sessions from {body.machine} on your devices?"
     for held in await store.list_collectors(owner):
-        if held["machine"] == body.machine:
+        if held["machine"] == body.machine and not held["container_id"]:
             question += f" This replaces {body.machine}, added on {held['created_at'][:10]}."
     card = await decisions.create(
         from_agent="@taOSc", question=question, type="approve_deny", priority="blocking",

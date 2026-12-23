@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from tinyagentos.coding_live import store as live_store, wire
+from tinyagentos.coding_live.containers import remember_off, still_stands, with_containers
 from tinyagentos.coding_live.limits import sync_limited
 from tinyagentos.coding_live.store import CREDENTIAL_PREFIX, SyncRefused
 from tinyagentos.device_auth import extract_bearer
@@ -86,7 +87,8 @@ async def create_credential(
 async def list_credentials(request: Request, user_id: str = Depends(signed_in_person)):
     store = request.app.state.coding_live_store
     allowed = await store.allowed_requests(user_id, live_store._clock())
-    return {"collectors": await store.list_collectors(user_id) + allowed}
+    lines = await store.list_collectors(user_id) + allowed
+    return {"collectors": await with_containers(request.app.state, user_id, lines)}
 
 
 @router.post(_CREDENTIALS + "/{collector_id}/approve")
@@ -105,7 +107,10 @@ async def revoke_credential(
     collector_id: str, request: Request, user_id: str = Depends(signed_in_person)
 ):
     store = request.app.state.coding_live_store
-    if not await store.cancel_requests(user_id, collector_id):
+    switched = await remember_off(request.app.state, user_id, collector_id)
+    if switched:  # after the flag: an issue under way sees it or is ended here
+        await store.end_where("container_id", switched)
+    if not (await store.cancel_requests(user_id, collector_id) or switched):
         return _not_found()
     await announce(request.app.state, user_id, CHANGED, "")
     return {"revoked": True}
@@ -129,7 +134,8 @@ async def collector_sync(request: Request):
         await store.by_credential(token)
         if token and token.startswith(CREDENTIAL_PREFIX) else None
     )
-    if who is None or request.app.state.auth.get_user_by_id(who["user_id"]) is None:
+    if who is None or request.app.state.auth.get_user_by_id(who["user_id"]) is None \
+            or not await still_stands(request.app.state, who):
         return JSONResponse({"error": "invalid_collector_credential"}, status_code=401)
     if who["approved_at"] is None:
         return JSONResponse({"error": "waiting_for_approval"}, status_code=403)
