@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
@@ -31,7 +31,21 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.put("/api/agents/{name}/declared-permissions")
+async def _refuse_agent_credentials(request: Request) -> None:
+    """The record is what the OWNER grants, not what an agent declares.
+
+    An agent's own credential (its bound local token or a registry token) acts
+    for its owner elsewhere; on this route it must never, or an agent could
+    rewrite the grants recorded about itself. Refused exactly as
+    ``_memory_read_target`` in routes/agents.py refuses one. Runs as a
+    dependency so it fires BEFORE ``current_user`` (which would otherwise 401
+    an unattributable agent token instead of the explicit 403).
+    """
+    if getattr(request.state, "via", None) == "agent_token" or getattr(request.state, "agent_name", None):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+@router.put("/api/agents/{name}/declared-permissions", dependencies=[Depends(_refuse_agent_credentials)])
 async def update_declared_permissions(
     request: Request,
     name: str,
@@ -44,6 +58,9 @@ async def update_declared_permissions(
     ``AgentPermissions`` schema and rejected with 400 when a value is out of
     enum or a key is unknown, so a bad declaration is never recorded and
     silently trusted later. The valid grants are persisted on the agent record.
+
+    An agent credential is refused with 403 by ``_refuse_agent_credentials``
+    before the handler runs, so an agent can never rewrite its own record.
     """
     await require_agent_owner_or_admin(request, user, name)
     config = request.app.state.config

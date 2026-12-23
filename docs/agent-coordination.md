@@ -1547,12 +1547,19 @@ exist so enforcement can be layered on later without a migration.
   `network` allow|deny|allowlist (with an optional `network_allowlist`),
   `clipboard` / `camera` / `audio` yes|no. An unknown key or an out-of-enum
   value is rejected at the boundary, so a bad declaration is never recorded and
-  silently trusted later. The same shape is published in
-  `scripts/manifest.schema.json` and accepted on catalog manifests
-  (`AppManifest.permissions`), so a manifest can declare its grants too.
+  silently trusted later. Every field is optional and defaults to None: only
+  the fields actually sent are stored (`exclude_unset`), so a partial
+  declaration never invents the missing grants. The same shape is published in
+  `scripts/manifest.schema.json` (no defaults there either) and accepted on
+  catalog manifests (`AppManifest.permissions`), so a manifest can declare its
+  grants too.
 - `PUT /api/agents/{name}/declared-permissions` (owner-or-admin) validates the
   body against the schema and records the grants on `agent["permissions"]`;
-  an invalid declaration answers 400 and leaves the record untouched.
+  an invalid declaration answers 400 and leaves the record untouched. The
+  record is what the OWNER grants, not what an agent declares: a request
+  carrying an agent credential (bound local token or registry token) is refused
+  with 403 before the handler runs, exactly as the memory-read opt-in refuses
+  one, so an agent can never rewrite its own record.
   `GET /api/agents` already returns the recorded grants (the public agent
   projection passes the whole record through).
 - There is deliberately NO enforcement decision function in the route module or

@@ -193,40 +193,34 @@
   "$defs": {
     "AgentPermissions": {
       "additionalProperties": false,
-      "description": "The permissions an agent declares. Recorded, not enforced.",
+      "description": "The permissions an agent declares. Recorded, not enforced. Every field is optional and undeclared fields stay undeclared: no default invents a grant.",
       "properties": {
         "filesystem": {
-          "default": "write",
           "enum": ["read", "write", "none"],
           "title": "Filesystem",
           "type": "string"
         },
         "network": {
-          "default": "allow",
           "enum": ["allow", "deny", "allowlist"],
           "title": "Network",
           "type": "string"
         },
         "network_allowlist": {
-          "default": [],
           "items": {"type": "string"},
           "title": "Network Allowlist",
           "type": "array"
         },
         "clipboard": {
-          "default": "yes",
           "enum": ["yes", "no"],
           "title": "Clipboard",
           "type": "string"
         },
         "camera": {
-          "default": "no",
           "enum": ["yes", "no"],
           "title": "Camera",
           "type": "string"
         },
         "audio": {
-          "default": "no",
           "enum": ["yes", "no"],
           "title": "Audio",
           "type": "string"

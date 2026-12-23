@@ -5,27 +5,26 @@ import type { Agent, AgentPermissions } from "@/apps/agents/types";
 
 /**
  * Declared per-agent permissions (taOS #133): shown and edited here, recorded
- * by the controller, explicitly NOT enforced. Editing writes the whole
- * declaration through PUT /api/agents/{name}/declared-permissions; an invalid
- * value is rejected by the controller and the form keeps the last good state.
+ * by the controller, explicitly NOT enforced. The record is what the OWNER
+ * grants, so an undeclared field shows "Not declared" instead of an invented
+ * grant, and a save only sends what is on the form. A failed save shows an
+ * error line and keeps the operator's input; "Saved" clears on the next edit.
+ * The parent remounts this component per agent (key={agent.name}).
  */
 
 const FILESYSTEM_OPTIONS: Array<NonNullable<AgentPermissions["filesystem"]>> = ["read", "write", "none"];
 const NETWORK_OPTIONS: Array<NonNullable<AgentPermissions["network"]>> = ["allow", "deny", "allowlist"];
 const YES_NO_OPTIONS: Array<NonNullable<AgentPermissions["clipboard"]>> = ["yes", "no"];
 
-/** The form holds a fully-populated declaration (no undefined fields). */
+/** The form holds the declared grants; a field the agent never declared is ""
+ * (shown as "Not declared") and is not sent on save. */
 type PermissionsForm = {
-  [K in keyof Required<AgentPermissions>]-?: Required<AgentPermissions>[K];
-};
-
-const DEFAULTS: PermissionsForm = {
-  filesystem: "write",
-  network: "allow",
-  network_allowlist: [],
-  clipboard: "yes",
-  camera: "no",
-  audio: "no",
+  filesystem: AgentPermissions["filesystem"] | "";
+  network: AgentPermissions["network"] | "";
+  network_allowlist: string;
+  clipboard: AgentPermissions["clipboard"] | "";
+  camera: AgentPermissions["camera"] | "";
+  audio: AgentPermissions["audio"] | "";
 };
 
 interface PermissionsTabProps {
@@ -34,25 +33,43 @@ interface PermissionsTabProps {
 }
 
 export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
-  const initial: PermissionsForm = { ...DEFAULTS, ...(agent.permissions ?? {}) };
-  const [form, setForm] = useState<PermissionsForm>(initial);
-  const [allowlistText, setAllowlistText] = useState((initial.network_allowlist ?? []).join(", "));
+  const declared = agent.permissions ?? {};
+  const [form, setForm] = useState<PermissionsForm>({
+    filesystem: declared.filesystem ?? "",
+    network: declared.network ?? "",
+    network_allowlist: (declared.network_allowlist ?? []).join(", "),
+    clipboard: declared.clipboard ?? "",
+    camera: declared.camera ?? "",
+    audio: declared.audio ?? "",
+  });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const setField = <K extends keyof PermissionsForm>(key: K, value: PermissionsForm[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
     setSaved(false);
+    setError(null);
   };
 
   const save = async () => {
     setSaving(true);
     setSaved(false);
-    const network_allowlist = allowlistText
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const body = { ...form, network_allowlist };
+    setError(null);
+    // Only the declared (non-empty) fields are sent; an undeclared field stays
+    // undeclared on the record instead of being saved as a grant.
+    const body: Record<string, unknown> = {};
+    if (form.filesystem) body.filesystem = form.filesystem;
+    if (form.network) {
+      body.network = form.network;
+      body.network_allowlist = form.network_allowlist
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    if (form.clipboard) body.clipboard = form.clipboard;
+    if (form.camera) body.camera = form.camera;
+    if (form.audio) body.audio = form.audio;
     try {
       const res = await fetch(`/api/agents/${encodeURIComponent(agent.name)}/declared-permissions`, {
         method: "PUT",
@@ -62,106 +79,80 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
       if (res.ok) {
         setSaved(true);
         onUpdated();
+      } else {
+        let detail = `Save failed (${res.status})`;
+        try {
+          const data = await res.json();
+          if (data && typeof data.error === "string") detail = data.error;
+        } catch {
+          /* keep the status-line detail */
+        }
+        setError(detail);
       }
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Save failed");
     } finally {
       setSaving(false);
     }
   };
 
   const selectCls =
-    "border border-white/10 rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-white/20";
+    "border border-white/10 rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-white/20 disabled:opacity-50";
+
+  const field = (
+    label: string,
+    key: "filesystem" | "network" | "clipboard" | "camera" | "audio",
+    options: string[],
+  ) => (
+    <section>
+      <div className="text-xs uppercase opacity-60 mb-1">{label}</div>
+      <select
+        value={form[key]}
+        onChange={(e) => setField(key, e.target.value as PermissionsForm[typeof key])}
+        className={selectCls}
+        aria-label={label}
+        disabled={saving}
+      >
+        <option value="">Not declared</option>
+        {options.map((o) => (
+          <option key={o} value={o}>{o}</option>
+        ))}
+      </select>
+    </section>
+  );
 
   return (
     <div className="flex flex-col gap-4 p-4 h-full overflow-auto">
       <p className="text-xs opacity-60">
         Declared permissions are recorded for this agent. They are not enforced yet;
-        enforcement is a later change with its own decision.
+        enforcement is a later change with its own decision. Fields shown as
+        "Not declared" were never granted by the owner.
       </p>
 
-      <section>
-        <div className="text-xs uppercase opacity-60 mb-1">Filesystem</div>
-        <select
-          value={form.filesystem}
-          onChange={(e) => setField("filesystem", e.target.value as NonNullable<AgentPermissions["filesystem"]>)}
-          className={selectCls}
-          aria-label="Filesystem"
-        >
-          {FILESYSTEM_OPTIONS.map((o) => (
-            <option key={o} value={o}>{o}</option>
-          ))}
-        </select>
-      </section>
-
-      <section>
-        <div className="text-xs uppercase opacity-60 mb-1">Network</div>
-        <select
-          value={form.network}
-          onChange={(e) => setField("network", e.target.value as NonNullable<AgentPermissions["network"]>)}
-          className={selectCls}
-          aria-label="Network"
-        >
-          {NETWORK_OPTIONS.map((o) => (
-            <option key={o} value={o}>{o}</option>
-          ))}
-        </select>
-        {form.network === "allowlist" && (
+      {field("Filesystem", "filesystem", FILESYSTEM_OPTIONS)}
+      {field("Network", "network", NETWORK_OPTIONS)}
+      {form.network === "allowlist" && (
+        <section>
           <input
-            value={allowlistText}
-            onChange={(e) => { setAllowlistText(e.target.value); setSaved(false); }}
-            className={`${selectCls} mt-2 w-full`}
+            value={form.network_allowlist}
+            onChange={(e) => setField("network_allowlist", e.target.value)}
+            className={`${selectCls} w-full`}
             placeholder="example.com, example.org"
             aria-label="Network allowlist"
+            disabled={saving}
           />
-        )}
-      </section>
-
-      <section>
-        <div className="text-xs uppercase opacity-60 mb-1">Clipboard</div>
-        <select
-          value={form.clipboard}
-          onChange={(e) => setField("clipboard", e.target.value as NonNullable<AgentPermissions["clipboard"]>)}
-          className={selectCls}
-          aria-label="Clipboard"
-        >
-          {YES_NO_OPTIONS.map((o) => (
-            <option key={o} value={o}>{o}</option>
-          ))}
-        </select>
-      </section>
-
-      <section>
-        <div className="text-xs uppercase opacity-60 mb-1">Camera</div>
-        <select
-          value={form.camera}
-          onChange={(e) => setField("camera", e.target.value as NonNullable<AgentPermissions["camera"]>)}
-          className={selectCls}
-          aria-label="Camera"
-        >
-          {YES_NO_OPTIONS.map((o) => (
-            <option key={o} value={o}>{o}</option>
-          ))}
-        </select>
-      </section>
-
-      <section>
-        <div className="text-xs uppercase opacity-60 mb-1">Audio</div>
-        <select
-          value={form.audio}
-          onChange={(e) => setField("audio", e.target.value as NonNullable<AgentPermissions["audio"]>)}
-          className={selectCls}
-          aria-label="Audio"
-        >
-          {YES_NO_OPTIONS.map((o) => (
-            <option key={o} value={o}>{o}</option>
-          ))}
-        </select>
-      </section>
+        </section>
+      )}
+      {field("Clipboard", "clipboard", YES_NO_OPTIONS)}
+      {field("Camera", "camera", YES_NO_OPTIONS)}
+      {field("Audio", "audio", YES_NO_OPTIONS)}
 
       <div className="flex items-center gap-3">
         <Button variant="outline" size="sm" onClick={save} disabled={saving}>
           {saving ? "Saving…" : "Save permissions"}
         </Button>
         {saved && <span className="text-xs text-emerald-400">Saved</span>}
+        {error && <span role="alert" className="text-xs text-red-400">{error}</span>}
       </div>
     </div>
   );

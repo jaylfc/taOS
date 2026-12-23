@@ -114,8 +114,8 @@ export function AgentDetailPanel({
       style={fullHeight ? undefined : { height: "22rem" }}
     >
       <div className="flex items-center justify-between px-4 py-2 border-b border-white/5 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-sm">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-sm shrink-0">
             <span
               className="w-2 h-2 rounded-full"
               style={{ backgroundColor: agent.color }}
@@ -126,7 +126,7 @@ export function AgentDetailPanel({
             </span>
             <span className="font-medium">{agentName}</span>
           </div>
-          <TabsList aria-label="Agent detail tabs">
+          <TabsList aria-label="Agent detail tabs" className="overflow-x-auto max-w-full min-w-0">
             <TabsTrigger value="logs">
               <ScrollText size={13} className="mr-1.5" />
               Logs
@@ -168,7 +168,7 @@ export function AgentDetailPanel({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           onClick={onClose}
           aria-label="Close detail panel"
         >
@@ -197,7 +197,7 @@ export function AgentDetailPanel({
           <FrameworkTab agent={agent} onUpdated={onAgentUpdated} />
         </TabsContent>
         <TabsContent value="permissions" className="h-full mt-0">
-          <PermissionsTab agent={agent} onUpdated={onAgentUpdated} />
+          <PermissionsTab key={agent.name} agent={agent} onUpdated={onAgentUpdated} />
         </TabsContent>
         <TabsContent value="skills" className="h-full mt-0">
           <AgentSkillsPanel

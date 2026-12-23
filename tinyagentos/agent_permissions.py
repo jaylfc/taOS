@@ -32,22 +32,30 @@ YesNo = Literal["yes", "no"]
 
 
 class AgentPermissions(BaseModel):
-    """The permissions an agent declares. Recorded, not enforced."""
+    """The permissions an agent declares. Recorded, not enforced.
+
+    Every field defaults to None and only the fields actually sent are kept
+    (`exclude_unset`): an undeclared field stays undeclared instead of being
+    stored as a grant. The record is what the OWNER grants, so a partial
+    declaration must not invent the missing ones.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    filesystem: FilesystemMode = "write"
-    network: NetworkMode = "allow"
-    # Only meaningful when network == "allowlist"; recorded either way so a
-    # later enforcement pass never has to guess the intent.
-    network_allowlist: list[str] = []
-    clipboard: YesNo = "yes"
-    camera: YesNo = "no"
-    audio: YesNo = "no"
+    filesystem: FilesystemMode | None = None
+    network: NetworkMode | None = None
+    # Only meaningful when network == "allowlist"; recorded when sent.
+    network_allowlist: list[str] | None = None
+    clipboard: YesNo | None = None
+    camera: YesNo | None = None
+    audio: YesNo | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """The declared grants as a plain dict, for recording on the agent."""
-        return self.model_dump()
+        """The declared grants as a plain dict, for recording on the agent.
+
+        Only the fields that were actually sent; undeclared fields are absent.
+        """
+        return self.model_dump(exclude_unset=True)
 
 
 def validate_permissions(raw: Any) -> AgentPermissions:
