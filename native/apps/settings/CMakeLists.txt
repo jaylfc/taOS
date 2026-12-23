@@ -47,6 +47,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
 add_library(settings_core STATIC
   src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
   src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp)
+target_sources(settings_core PRIVATE src/inputdevices.cpp)   # is a keyboard one can type on attached?
 target_include_directories(settings_core PUBLIC src)
 target_link_libraries(settings_core PUBLIC settings_engines taos_store_core taosqt Qt6::Core Qt6::Qml Qt6::Network)
 set_target_properties(settings_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
