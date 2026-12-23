@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import TYPE_CHECKING
 
 from fastapi import Request
@@ -309,3 +310,26 @@ async def archive_smoke_check(request: Request, unique_slug: str, framework: str
             logger.exception("archive smoke-check failed for %s", unique_slug)
             smoke_ok = False
     return smoke_ok
+
+
+def save_persona_to_library(request: Request, body: "DeployAgentRequest") -> None:
+    """Write to the user persona library if the deploy asked for it."""
+    if body.save_to_library:
+        store = getattr(request.app.state, "user_personas", None)
+        if store is not None:
+            store.create(
+                name=body.save_to_library.get("name") or body.name,
+                description=body.save_to_library.get("description"),
+                soul_md=body.soul_md,
+                agent_md=body.agent_md,
+            )
+
+
+def safe_unlink(path: str | None) -> None:
+    """Remove a temporary file, ignoring one that is missing or unremovable."""
+    if not path:
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
