@@ -126,12 +126,17 @@ private Q_SLOTS:
             return i->isVisible() && i->inherits("QQuickListView") && i->height() > 600;
         });
         QVERIFY(view);
+        // The view goes to the newest message a moment after the load, however long the rows took to build.
+        // Scrolling up before that is undone by it, and the button goes away again.
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("originY").toReal() + view->property("contentHeight").toReal()
+                                         - view->property("contentY").toReal() - view->height() < 2, 30000);
         view->setProperty("contentY", view->property("contentY").toReal() - 900);
         QTRY_VERIFY(named(u"jumpToLatest"_s));
         QTest::qWait(400);
         TOUCH_PAGE(m_win, "messages", u"jump-to-latest"_s);
         // the label stands in the middle of the pill
         QQuickItem *pill = named(u"jumpToLatest"_s);
+        QVERIFY2(pill, "the button went away during the walk");
         auto *label = pill->property("contentItem").value<QQuickItem *>();
         const qreal pw = label->property("paintedWidth").toReal(), ph = label->property("paintedHeight").toReal();
         const int h = label->property("horizontalAlignment").toInt(), v = label->property("verticalAlignment").toInt();
