@@ -47,6 +47,7 @@ export function AgentRunsOn() {
 
   const [loadFailed, setLoadFailed] = useState(false);
   const latest = useRef(0);
+  const settled = useRef(0);
 
   const read = useCallback(() => {
     const mine = ++latest.current; // only the newest read may change the page
@@ -60,13 +61,19 @@ export function AgentRunsOn() {
       })
       .catch(() => {
         if (mine === latest.current) setLoadFailed(true);
+      })
+      .finally(() => {
+        if (mine === latest.current) settled.current = mine;
       });
   }, []);
   useEffect(read, [read]);
   useDevicesChanged(read);
   // A session that begins or ends comes with no event, and changes the folders to choose from.
   useEffect(() => {
-    const timer = window.setInterval(read, 10_000);
+    // Not while a read is on its way: a new one would throw away the answer of a slow controller each time.
+    const timer = window.setInterval(() => {
+      if (settled.current === latest.current) read();
+    }, 10_000);
     return () => window.clearInterval(timer);
   }, [read]);
 

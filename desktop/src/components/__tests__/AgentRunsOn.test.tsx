@@ -127,4 +127,22 @@ describe("AgentRunsOn", () => {
     fireEvent.change(await screen.findByLabelText("builder"), { target: { value: "c:ac-1" } });
     expect((await screen.findByRole("alert")).textContent).toContain("builder");
   });
+
+  it("waits for a slow controller instead of asking over it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const slow = vi.fn(
+      () =>
+        new Promise((done) =>
+          setTimeout(() => done({ ok: true, json: async () => ({ agents: [agent()], places }) }), 11_000),
+        ),
+    );
+    vi.stubGlobal("fetch", slow);
+    render(<AgentRunsOn />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_500)));
+    expect(slow).toHaveBeenCalledTimes(1);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+    expect(screen.getByLabelText("builder")).toBeTruthy();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(9_000)));
+    expect(slow).toHaveBeenCalledTimes(2);
+  });
 });
