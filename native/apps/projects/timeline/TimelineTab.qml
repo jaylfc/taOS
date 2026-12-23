@@ -277,16 +277,17 @@ Item {
     Keys.onPressed: (e) => {
         if (!root.active)
             return
-        const rows = engine.rows
-        if (rows.length === 0)
-            return
         if (e.key === Qt.Key_Left) {
             engine.moveRange(-1)
             e.accept()
-        } else if (e.key === Qt.Key_Right) {
+            return
+        }
+        if (e.key === Qt.Key_Right) {
             engine.moveRange(1)
             e.accept()
-        } else if (e.key === Qt.Key_Escape) {
+            return
+        }
+        if (e.key === Qt.Key_Escape) {
             engine.clearSelection()
             if (root.narrow)
                 detailPage.visible = false

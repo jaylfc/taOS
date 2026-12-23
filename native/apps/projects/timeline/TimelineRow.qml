@@ -16,12 +16,7 @@ Item {
 
     objectName: "timelineRow-" + row.id
     implicitHeight: narrow ? Look.space6 * 2 : Look.space6 * 3
-    Layout.preferredWidth: parent.width
-    Layout.fillWidth: true
-
-    readonly property double span: Math.max(1, row.end - row.start)
-    readonly property double from0: Math.max(0, Math.min(row.start, row.end) - span * 0.25)
-    readonly property double to1: Math.max(0, Math.max(row.start, row.end) + span * 0.25)
+    width: parent ? parent.width : 0
 
     Accessible.ignored: false
     Accessible.role: Accessible.ListItem
@@ -73,7 +68,7 @@ Item {
             width: Look.space1 * 3
             height: Look.space1 * 3
             radius: Look.space1 * 2
-            color: Qt.rgba(0, 0, 0, 0)
+            color: "transparent"
             border.width: 2
             border.color: Look.textSecondary
             visible: row.closeMark
@@ -126,7 +121,7 @@ Item {
         anchors.fill: parent
         anchors.margins: -3
         radius: Look.radiusControl + 3
-        color: Qt.rgba(0, 0, 0, 0)
+        color: "transparent"
         border.width: 2
         border.color: Look.focusRing
         visible: selected
@@ -135,11 +130,5 @@ Item {
     TapHandler {
         acceptedButtons: Qt.LeftButton
         onTapped: root.activated(root.row.id)
-    }
-    MouseArea {
-        anchors.fill: parent
-        onClicked: root.activated(root.row.id)
-        cursorShape: Qt.PointingHandCursor
-        Accessible.ignored: true
     }
 }

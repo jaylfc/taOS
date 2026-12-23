@@ -44,7 +44,7 @@ def _mk(i, title, created, claimed, closed, assignee, status):
         "element_id": None,
         "created_by": assignee,
         "created_at": created,
-        "updated_at": max(x for x in (claimed, closed) if x is not None) if (claimed or closed) else created,
+        "updated_at": max((v for v in (created, claimed, closed) if v), default=created),
     }
 
 
@@ -115,20 +115,22 @@ def handle(handler, verb, path, query, body):
         return False
     with lk:
         S["reqs"].append(dict(method=verb, path=path, query=dict(query)))
-    fail = S.get("fail")
+        fail = S.get("fail")
+        delay = S.get("delay_ms") or 0
+        rows = list(S.get("rows") or [])
     if fail:
         handler.send_json(fail.get("body", {"error": "injected failure"}), fail.get("status", 500))
         return True
-    if S.get("delay_ms"):
-        time.sleep(S["delay_ms"] / 1000.0)
-    _answer(handler, query, _fixture(time.time()))
+    if delay:
+        time.sleep(delay / 1000.0)
+    _answer(handler, query, rows)
     return True
 
 
 def seed():
     with lk:
         S.clear()
-        S.update(reqs=[], fail=None, delay_ms=0, cap=False)
+        S.update(reqs=[], fail=None, delay_ms=0, cap=False, rows=_fixture(time.time()))
 
 
 def control(body):
@@ -144,6 +146,28 @@ def control(body):
             S["delay_ms"] = t["delay_ms"]
         if "cap" in t:
             S["cap"] = bool(t["cap"])
+        task_id = t.get("task_id")
+        act = t.get("act")
+        if task_id and act:
+            for row in S.get("rows", []):
+                if row["id"] != task_id:
+                    continue
+                now = time.time()
+                actor = t.get("actor") or row.get("assignee_id")
+                if act == "close":
+                    row["status"] = "closed"
+                    row["closed_at"] = now
+                    row["closed_by"] = actor
+                elif act == "reopen":
+                    row["status"] = "claimed"
+                    row["closed_at"] = None
+                    row["closed_by"] = None
+                    row["assignee_id"] = actor
+                    row["claimed_by"] = actor
+                    if not row.get("claimed_at"):
+                        row["claimed_at"] = now
+                row["updated_at"] = max((v for v in (row.get("created_at"), row.get("claimed_at"), row.get("closed_at")) if v), default=now)
+                break
 
 
 def stats():

@@ -194,8 +194,11 @@ private Q_SLOTS:
     // ---- the bars -----------------------------------------------------------------------------
     void bars_for_open_closed_and_never_claimed()
     {
-        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const qint64 now = QDateTime::fromString(QStringLiteral("2026-03-10T12:00:00Z"), Qt::ISODate).toSecsSinceEpoch();
         const QVariantMap window = TimelineEngine::windowFor(QStringLiteral("week"), now);
+        const qint64 mondayStart = QDateTime::fromString(QStringLiteral("2026-03-09T00:00:00Z"), Qt::ISODate).toSecsSinceEpoch();
+        QCOMPARE(window.value(QStringLiteral("start")).toLongLong(), mondayStart);
+        QCOMPARE(window.value(QStringLiteral("end")).toLongLong(), now);
         QJsonArray tasks;
         tasks << mkTask(QStringLiteral("tsk-open"), QStringLiteral("Open work"), now - 7200, now - 3600, 0,
                         QStringLiteral("ag-7f3a21"), QStringLiteral("claimed"));
@@ -250,8 +253,6 @@ private Q_SLOTS:
     // ---- a reopened card ------------------------------------------------------------------------
     void a_reopened_card_is_shown_open()
     {
-        control({{QStringLiteral("act"), QStringLiteral("close")}, {QStringLiteral("task_id"), QStringLiteral("tsk-90005")}, {QStringLiteral("actor"), QStringLiteral("ct-maya")}});
-        control({{QStringLiteral("act"), QStringLiteral("reopen")}, {QStringLiteral("task_id"), QStringLiteral("tsk-90005")}, {QStringLiteral("actor"), QStringLiteral("ct-maya")}});
         QQuickWindow *w = open(1280, 820);
         QVERIFY2(w, "the page did not open");
         QObject *e = readyEngine(w);
@@ -259,6 +260,28 @@ private Q_SLOTS:
         QQuickItem *row = bar(w, QStringLiteral("Reopen the phone page"));
         QVERIFY2(row, diag(w).constData());
         QCOMPARE(row->property("isOpen").toBool(), true);
+        QCOMPARE(row->property("toText").toString(), QStringLiteral("to now"));
+
+        control({{QStringLiteral("timeline"),
+                  QJsonObject{{QStringLiteral("act"), QStringLiteral("close")},
+                              {QStringLiteral("task_id"), QStringLiteral("tsk-90005")},
+                              {QStringLiteral("actor"), QStringLiteral("ct-maya")}}}});
+        QMetaObject::invokeMethod(e, "refresh");
+        QVERIFY2(waitFor([&] {
+            row = bar(w, QStringLiteral("Reopen the phone page"));
+            return row && row->property("isOpen").toBool() == false;
+        }, 15000), diag(w).constData());
+        QCOMPARE(row->property("toText").toString(), QStringLiteral("closed"));
+
+        control({{QStringLiteral("timeline"),
+                  QJsonObject{{QStringLiteral("act"), QStringLiteral("reopen")},
+                              {QStringLiteral("task_id"), QStringLiteral("tsk-90005")},
+                              {QStringLiteral("actor"), QStringLiteral("ct-maya")}}}});
+        QMetaObject::invokeMethod(e, "refresh");
+        QVERIFY2(waitFor([&] {
+            row = bar(w, QStringLiteral("Reopen the phone page"));
+            return row && row->property("isOpen").toBool() == true;
+        }, 15000), diag(w).constData());
         QCOMPARE(row->property("toText").toString(), QStringLiteral("to now"));
         QCOMPARE(row->property("who").toString(), QStringLiteral("taOS dev"));
         shot(w, QStringLiteral("reopened-desktop"));
@@ -303,13 +326,17 @@ private Q_SLOTS:
         QVERIFY2(w, "the page did not open");
         QObject *e = readyEngine(w);
         QVERIFY2(e, diag(w).constData());
-        QQuickItem *list = shown(w, QStringLiteral("timelineList"));
-        QVERIFY2(list, diag(w).constData());
+        QQuickItem *list = nullptr;
+        QVERIFY2(waitFor([&] {
+            list = shown(w, QStringLiteral("timelineRows"));
+            return list && list->isVisible();
+        }, 8000), diag(w).constData());
+        w->requestActivate();
         list->forceActiveFocus();
-        QVERIFY2(waitFor([&] { return list->hasFocus(); }, 8000), diag(w).constData());
+        QVERIFY2(waitFor([&] { return list->hasActiveFocus(); }, 8000), diag(w).constData());
 
+        QVERIFY2(waitFor([&] { return !e->property("selectedId").toString().isEmpty(); }, 8000), diag(w).constData());
         const QString first = e->property("selectedId").toString();
-        QVERIFY(!first.isEmpty());
         QTest::keyClick(w, Qt::Key_Down);
         QVERIFY2(waitFor([&] { return e->property("selectedId").toString() != first; }, 8000), diag(w).constData());
         const QVariantMap sel = e->property("selected").toMap();

@@ -50,8 +50,10 @@ QVariantMap windowForRange(const QString &range, qint64 now)
     if (range == QLatin1String("today"))
         return {{u"start"_s, qint64(day.toSecsSinceEpoch())}, {u"end"_s, now}};
     qint64 start;
-    if (range == QLatin1String("week"))
-        start = qint64(day.addDays(-(day.date().dayOfWeek() == Qt::Sunday ? 6 : day.date().dayOfWeek() - 1)).toSecsSinceEpoch());
+    if (range == QLatin1String("week")) {
+        const int dow = day.date().dayOfWeek();
+        start = qint64(day.addDays(-((dow + 6) % 7)).toSecsSinceEpoch());
+    }
     else if (range == QLatin1String("month"))
         start = qint64(QDateTime(QDate(day.date().year(), day.date().month(), 1), QTime(0, 0), QTimeZone::UTC).toSecsSinceEpoch());
     else if (range == QLatin1String("quarter"))
@@ -332,7 +334,22 @@ void TimelineEngine::applyRows(const QJsonArray &tasks, const QVariantMap &windo
         return a.toMap().value(u"updated"_s).toDouble() > b.toMap().value(u"updated"_s).toDouble();
     });
     m_rows = all;
+    bool selectionChanged = false;
+    if (m_selectedId.isEmpty() && !m_rows.isEmpty()) {
+        m_selectedId = m_rows.first().toMap().value(u"id"_s).toString();
+        selectionChanged = true;
+    } else if (!m_selectedId.isEmpty()) {
+        const bool stillThere = std::any_of(m_rows.cbegin(), m_rows.cend(), [this](const QVariant &v) {
+            return v.toMap().value(u"id"_s).toString() == m_selectedId;
+        });
+        if (!stillThere) {
+            m_selectedId = m_rows.isEmpty() ? QString() : m_rows.first().toMap().value(u"id"_s).toString();
+            selectionChanged = true;
+        }
+    }
     Q_EMIT rowsChanged();
+    if (selectionChanged)
+        Q_EMIT selectedChanged();
 }
 
 void TimelineEngine::fetchPeople()
