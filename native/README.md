@@ -403,7 +403,8 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   under 44 px. `SidebarItem` is the exception: it grows in every compact window,
   as before. A wide window is unchanged.
   A control that grants rights ("Make project lead") keeps its reach clear of its
-  neighbours' altogether: its margin comes from the real heights of both.
+  neighbours' altogether: its margin comes from the real heights of both. In a compact
+  window without that room it has no reach above its own box (`TouchTarget.upward`).
   A full screen `Inspector` takes every press, so nothing under it can be tapped. Test a control with a real press just
   outside the visible edge (`apps_tst_kit`).
   The touch tests (`*_touch`, sharing `apps/tests/touchwalk.h`) walk every app's pages in a

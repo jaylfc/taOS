@@ -12,6 +12,7 @@ MouseArea {
     anchors.fill: parent
     anchors.margins: -TaosStyle.minHit / 2
     acceptedButtons: Qt.NoButton
+    property bool upward: true   // false: no reach above the control's own box
 
     readonly property QtObject mask: QtObject {
         function contains(point : point) : bool {
@@ -19,7 +20,7 @@ MouseArea {
             const compact = TaosStyle.isCompact(t.Window.width)
             const dx = compact ? Math.max(0, (TaosStyle.minHit - t.width) / 2) : 0
             const dy = compact ? Math.max(0, (TaosStyle.minHit - t.height) / 2) : 0
-            return point.x >= -dx && point.x <= t.width + dx && point.y >= -dy && point.y <= t.height + dy
+            return point.x >= -dx && point.x <= t.width + dx && point.y >= (reach.upward ? -dy : 0) && point.y <= t.height + dy
         }
     }
     Component.onCompleted: parent.containmentMask = mask

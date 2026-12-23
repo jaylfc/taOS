@@ -4,6 +4,7 @@
 #include <QPointingDevice>
 #include <QQmlProperty>
 #include <cmath>
+#include <QScopeGuard>
 
 #include "apphost.h"
 #include "kitprobe.h"
@@ -195,12 +196,19 @@ private Q_SLOTS:
     void a_touch_above_make_project_lead_does_not_tick_it_data()
     {
         QTest::addColumn<bool>("newName");
-        QTest::newRow("under the project list") << false;
-        QTest::newRow("under the new project name") << true;
+        QTest::addColumn<bool>("room");   // false: a compact window that is not a phone (no visible room, reach on)
+        QTest::newRow("under the project list") << false << true;
+        QTest::newRow("under the new project name") << true << true;
+        QTest::newRow("under the project list, no phone room") << false << false;
+        QTest::newRow("under the new project name, no phone room") << true << false;
     }
     void a_touch_above_make_project_lead_does_not_tick_it()
     {
         QFETCH(bool, newName);
+        QFETCH(bool, room);
+        if (!room)
+            qunsetenv("TAOS_PHONE_CHROME");
+        const auto restore = qScopeGuard([] { qputenv("TAOS_PHONE_CHROME", "1"); });
         const std::unique_ptr<QPointingDevice> finger(QTest::createTouchDevice());
         open(u"decisions"_s);
         QVERIFY(waitFor([&] { return m_win->property("accessCount").toInt() > 0; }));
@@ -226,6 +234,7 @@ private Q_SLOTS:
         const QRectF a = touch::sceneRect(above), c = touch::sceneRect(check);
         QVERIFY2(QRectF(0, 0, m_win->width(), m_win->height()).contains(c), "the check box is not on screen");
         QVERIFY2(!card->property("makeLead").toBool(), "ticked before any touch");
+        QVERIFY2(room == (c.top() - a.bottom() > 7), qPrintable(u"the phone room setting did not take: gap %1"_s.arg(c.top() - a.bottom())));
         // every whole pixel of the last three rows of the control above, over the box and over its label
         for (const qreal x : {c.left() + 8, c.left() + 60})
             for (int up = 1; up <= 3; ++up) {
@@ -237,13 +246,97 @@ private Q_SLOTS:
                 QTest::qWait(150);
             }
         // and the two reaches share no point at all
-        for (qreal y = a.bottom() - 4; y < c.top() + 4; y += 0.5) {
+        // (between whole half pixels: two reaches may meet on a line)
+        for (qreal y = a.bottom() - 3.75; y < c.top() + 4; y += 0.5) {
             const QPointF p(c.left() + 8, y);
             QVERIFY2(!(above->contains(above->mapFromScene(p)) && check->contains(check->mapFromScene(p))),
                      qPrintable(u"both reaches hold y=%1 (control ends %2, box starts %3)"_s.arg(y).arg(a.bottom()).arg(c.top())));
         }
         tap(c.center());
         QVERIFY2(card->property("makeLead").toBool(), "control: a touch on the box itself does not tick it");
+    }
+
+    // Allow grants access and Deny refuses it: a finger on the bottom pixels of the control above must send neither
+    void a_touch_above_the_decision_buttons_sends_nothing_data()
+    {
+        QTest::addColumn<QString>("over");   // what stands right above Allow and Deny
+        QTest::addColumn<bool>("room");
+        for (const bool room : {true, false})
+            for (const char *over : {"Make project lead", "Grant project access for", "New project name"})
+                QTest::addRow("under %s%s", over, room ? "" : ", no phone room") << QString::fromLatin1(over) << room;
+    }
+    void a_touch_above_the_decision_buttons_sends_nothing()
+    {
+        QFETCH(QString, over);
+        QFETCH(bool, room);
+        if (!room)
+            qunsetenv("TAOS_PHONE_CHROME");
+        const auto restore = qScopeGuard([] { qputenv("TAOS_PHONE_CHROME", "1"); });
+        const std::unique_ptr<QPointingDevice> finger(QTest::createTouchDevice());
+        open(u"decisions"_s);
+        QVERIFY(waitFor([&] { return m_win->property("accessCount").toInt() > 0; }));
+        QTest::qWait(400);
+        QQuickItem *card = consent(u"Make project lead"_s);
+        while (card && !card->property("makeLead").isValid())
+            card = card->parentItem();
+        QVERIFY(card);
+        const auto within = [&](const QString &name) {
+            return findItem(card, [&](QQuickItem *i) {
+                return i->isVisible() && i->property("accessibleName").isValid()
+                       && (i->property("accessibleName").toString() == name || i->property("text").toString() == name);
+            });
+        };
+        if (over != u"Make project lead"_s)   // a project scope that cannot lead: no check box under the rows
+            card->setProperty("scopes", QStringList{u"files_write"_s, u"memory_read"_s});
+        card->setProperty("selectedProjectId", u"p1"_s);
+        if (over == u"New project name"_s) {
+            card->setProperty("creating", true);
+            card->setProperty("newName", u"Second floor"_s);
+        }
+        QTest::qWait(500);
+        QCOMPARE(within(u"Make project lead"_s) != nullptr, over == u"Make project lead"_s);
+        QQuickItem *above = within(over), *allow = within(u"Allow"_s), *deny = within(u"Deny"_s);
+        QVERIFY(above && allow && deny);
+        QTRY_VERIFY(above->isEnabled() && allow->isEnabled() && deny->isEnabled());
+        const auto sent = [&] {
+            QStringList out;
+            for (const QJsonValue &v : m_fake->calls()) {
+                const QString path = v.toObject().value(u"path"_s).toString();
+                if (path.endsWith(u"/approve"_s) || path.endsWith(u"/deny"_s) || path == u"/api/projects"_s)
+                    out << path;
+            }
+            return out;
+        };
+        const auto tap = [&](const QPointF &p) {
+            QTest::touchEvent(m_win, finger.get()).press(0, p.toPoint(), m_win);
+            QTest::touchEvent(m_win, finger.get()).release(0, p.toPoint(), m_win);
+            QTest::qWait(250);
+        };
+        const QRectF a = touch::sceneRect(above);
+        QVERIFY2(QRectF(0, 0, m_win->width(), m_win->height()).contains(touch::sceneRect(allow)), "Allow is not on screen");
+        QVERIFY2(sent().isEmpty(), "sent before any touch");
+        for (QQuickItem *button : {allow, deny}) {
+            const QString which = button->property("text").toString();
+            const QRectF b = touch::sceneRect(button);
+            const qreal x = b.center().x();
+            QVERIFY2(x >= a.left() && x <= a.right(), "the button is not under the control above");
+            for (int up = 1; up <= 3; ++up) {
+                tap(QPointF(x, std::floor(a.bottom()) - up));
+                QVERIFY2(sent().isEmpty() && !card->property("busy").toBool() && !card->property("denying").toBool(),
+                         qPrintable(u"a touch %1 px above the bottom of the control above pressed %2 (control %3..%4, button %5..%6)"_s
+                                        .arg(up).arg(which).arg(a.top()).arg(a.bottom()).arg(b.top()).arg(b.bottom())));
+                QTest::keyClick(m_win, Qt::Key_Escape);
+                QTest::qWait(150);
+            }
+            // on a phone the two reaches also share no point
+            for (qreal y = a.bottom() - 3.75; room && y < b.top() + 4; y += 0.5) {
+                const QPointF p(x, y);
+                QVERIFY2(!(above->contains(above->mapFromScene(p)) && button->contains(button->mapFromScene(p))),
+                         qPrintable(u"the reaches of the control above and of %1 both hold y=%2"_s.arg(which).arg(y)));
+            }
+        }
+        tap(touch::sceneRect(allow).center());
+        QTRY_VERIFY2(!sent().isEmpty(), "control: a touch on Allow itself sends nothing");
     }
 
     // last: it ends the session

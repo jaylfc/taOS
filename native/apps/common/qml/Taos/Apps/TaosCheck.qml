@@ -9,7 +9,8 @@ import Taos.Style 1.0
 // defaults to the text.
 C.CheckBox {
     id: root
-    TouchTarget {}
+    TouchTarget { id: touch }
+    property alias reachUp: touch.upward
     property string accessibleName: text
     property bool mono: false
     hoverEnabled: true

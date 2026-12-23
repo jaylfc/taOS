@@ -169,6 +169,35 @@ private Q_SLOTS:
         call(named(name), "open");
         TOUCH_PAGE(m_win, "projects", QString::fromLatin1(QTest::currentDataTag()));
     }
+    // the labels field and the buttons under it keep their reaches apart, whatever the font
+    void new_card_reaches_apart()
+    {
+        open();
+        call(named(u"newCardPopup"_s), "open");
+        QTest::qWait(600);
+        const auto spoken = [&](const QString &name) {
+            QQuickItem *found = nullptr;
+            QList<QQuickItem *> q{m_win->contentItem()};
+            while (!q.isEmpty() && !found) {
+                QQuickItem *i = q.takeFirst();
+                if (i->isVisible() && i->property("accessibleName").isValid()
+                    && (i->property("accessibleName").toString() == name || i->property("text").toString() == name))
+                    found = i;
+                q << i->childItems();
+            }
+            return found;
+        };
+        QQuickItem *labels = spoken(u"Labels"_s), *cancel = spoken(u"Cancel"_s);
+        QVERIFY(labels && cancel);
+        const QRectF a = touch::sceneRect(labels), b = touch::sceneRect(cancel);
+        const qreal x = b.center().x();
+        QVERIFY2(x >= a.left() && x <= a.right(), "Cancel is not under the labels field");
+        for (qreal y = a.bottom() - 3.75; y < b.top() + 4; y += 0.5) {
+            const QPointF p(x, y);
+            QVERIFY2(!(labels->contains(labels->mapFromScene(p)) && cancel->contains(cancel->mapFromScene(p))),
+                     qPrintable(u"both reaches hold y=%1 (field ends %2, button starts %3)"_s.arg(y).arg(a.bottom()).arg(b.top())));
+        }
+    }
     void invite()
     {
         open();

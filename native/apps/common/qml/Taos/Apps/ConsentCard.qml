@@ -470,6 +470,8 @@ Item {
             TaosCheck {
                 visible: root.canLead
                 text: "Make project lead"
+                // It grants rights, so without phone room to separate them it has no reach above its own box.
+                reachUp: Look.phoneRoom(Window.width)
                 // This grants rights: on a phone its 44 px reach must share no point with that of the row above it.
                 readonly property real rowAbove: root.creating ? nameRow.implicitHeight : pickRow.implicitHeight
                 Layout.topMargin: Look.phoneRoom(Window.width)
@@ -483,10 +485,16 @@ Item {
 
         // Decision buttons.
         RowLayout {
+            // Allow grants access: on a phone its reach and Deny's share no point with the project row right above
+            // (the check box, when there is one, stands further off).
+            readonly property real rowAbove: root.creating ? nameRow.implicitHeight : pickRow.implicitHeight
+            Layout.topMargin: Look.phoneRoom(Window.width) && root.needsProject && !root.canLead
+                              ? Math.max(0, Math.ceil(Look.minHit - (rowAbove + allow.implicitHeight) / 2 - col.spacing) + 1) : 0
             visible: !root.leadUnconfirmed
             Layout.fillWidth: true
             spacing: 8
             TaosButton {
+                id: allow
                 text: "Allow"
                 glyph: "check"
                 variant: "primary"
