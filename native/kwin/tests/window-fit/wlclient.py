@@ -13,6 +13,7 @@ app options:
   --min WxH       set_min_size
   --fullscreen    ask for fullscreen before the first commit
   --maximized     ask for maximised before the first commit
+  --round N       commit sizes rounded down to a multiple of N, as an app with a size grid does
   --decorated     ask for the compositor's title bar and frame, as Chromium does
 """
 import array
@@ -160,6 +161,7 @@ def dock(height):
 def app(appid, first, args):
     after = size(args[args.index("--after") + 1]) if "--after" in args else None
     stubborn = "--stubborn" in args
+    grid = int(args[args.index("--round") + 1]) if "--round" in args else 1
     race = size(args[args.index("--maximize-late") + 1]) if "--maximize-late" in args else None
     wl = setup()
 
@@ -186,7 +188,7 @@ def app(appid, first, args):
         cw, ch = st["cfg"]
         w, h = st["want"]
         if not stubborn and cw > 0 and ch > 0:
-            w, h = cw, ch
+            w, h = cw - cw % grid, ch - ch % grid
         if (w, h) != st["committed"]:
             st["committed"] = (w, h)
             st["want"] = (w, h)

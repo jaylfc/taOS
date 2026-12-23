@@ -131,8 +131,33 @@ def t_chromium_moves_from_its_title_bar(d):
         raise AssertionError("; ".join(wrong))
 
 
+def close(d, app):
+    d.s.script('workspace.windowList().forEach(function (v) { if (String(v.resourceClass) === "%s") '
+               'v.closeWindow(); });' % app)
+    time.sleep(0.8)
+
+
+def t_after_opening_a_window_is_the_persons(d):
+    # A guard: the window rule fits a new window once, then lets the person's own drags stand, also for an app that
+    # rounds or refuses the size it was asked for.
+    for app, args in (("rounds", ("--round", "16")), ("refuses", ("--stubborn",))):
+        w = d.window(app, "1873x1300", *args)
+        area = w["area"]
+        if w["y"] < area[1]:
+            raise AssertionError("%s: the title bar opened above the area: %s" % (app, w))
+        a = d.drag(w["x"] + 900, w["y"] + 17, 0, 300, app=app)
+        if a["y"] < w["y"] + 290 or a["y"] + a["h"] <= area[1] + area[3]:
+            raise AssertionError("%s: could not be moved behind the dock: %s -> %s" % (app, frame(w), frame(a)))
+        if app == "rounds":
+            b = d.drag(a["x"] + a["w"] + 3, a["y"] + 200, 400, 0, app=app)
+            if b["w"] < a["w"] + 380 or b["y"] != a["y"]:
+                raise AssertionError("%s: the resize did not stay: %s -> %s" % (app, frame(a), frame(b)))
+        close(d, app)
+
+
 TESTS = [t_every_row_of_the_title_bar_below_the_strip_moves, t_the_strip_and_the_corners_resize,
-         t_the_title_bar_buttons_work]
+         t_the_title_bar_buttons_work,
+         t_after_opening_a_window_is_the_persons]
 
 
 def main():
