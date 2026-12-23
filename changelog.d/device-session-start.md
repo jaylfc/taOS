@@ -1,0 +1,2 @@
+### Added
+- The part that will start a coding session on a machine for a paired device: strict checks of each order, which folders a device may choose, storing a person's yes to a folder in Claude Code's own settings, the program that opens the folder and becomes the tool, and ending what was started. When in doubt nothing is trusted and the tool's own question waits at the computer. Nothing is connected to it yet.
